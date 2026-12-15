@@ -247,6 +247,53 @@ int main(){ legacy::PassRegistry r; legacy::initializeDomPass(r); return legacy:
     }
 }
 
+/// WP-5205 checks the interior of a moving declarator as written.
+/// Qualifying the retained names first makes the declarators independently
+/// certifiable, including in signatures, initializers and specializations.
+#[test]
+fn qualified_interiors_preserve_moving_declarators() {
+    let header = "namespace legacy {
+struct Keep {};
+int keep();
+/*M*/
+int moving(::legacy::Keep);
+extern int v;
+struct S { void f(); };
+struct Tag;
+template<class T> int ft(T);
+}
+";
+    let source = r#"#include "lookup.h"
+int legacy::moving(::legacy::Keep) { return ::legacy::keep(); }
+int legacy::v = ::legacy::keep();
+void legacy::S::f() { ::legacy::Keep x; (void)x; }
+struct legacy::Tag { ::legacy::Keep k; };
+template<class T> int legacy::ft(T) { return sizeof(::legacy::Keep); }
+template<> int legacy::ft<int>(int) { return sizeof(::legacy::Keep); }
+"#;
+    check(
+        header,
+        source,
+        &[
+            "Redecl moving@32 | QualifierUnstable | acme | acme | acme acme acme",
+            "Redecl v@96 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl f@134 | QualifierUnstable | acme | acme | acme acme acme",
+            "Redecl Tag@184 | QualifierUnstable | acme | GccPortability | UnsupportedForm UnsupportedForm UnsupportedForm",
+            "Redecl ft@241 | QualifierUnstable | acme | acme | acme acme acme",
+            "SpecTarget ft@305 | QualifierUnstable | acme | acme | DeclarativeRow DeclarativeRow DeclarativeRow",
+        ],
+    );
+    let edited = source.replace(" legacy::", " acme::")
+        + "\nint legacy::keep() { return 7; }
+           int main() { acme::S s; s.f(); acme::Tag tag{};
+                        return acme::moving(tag.k) != 7 || acme::v != 7 || acme::ft(0) != 1; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some(("return ::legacy::keep()", "return keep()", "use of undeclared identifier")),
+    );
+}
+
 #[test]
 fn names_of_a_function() {
     let header = "namespace legacy {\nstruct Keep {};\nint keep();\n/*M*/\nstruct Mv {};\nint moving(Keep &, Mv &, int = 0);\nint helper();\n}\n";
@@ -263,10 +310,10 @@ auto legacy::helper() -> int { return sizeof(Keep) + sizeof(Mv); }\n";
             "Type Mv@73 | ok | acme | acme",
             "Expr keep@87 | QualifierUnstable | legacy | legacy",
             "Expr helper@96 | ok | acme | acme",
-            "Redecl moving@32 | QualifierUnstable | acme | acme | acme acme acme",
+            "Redecl moving@32 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
             "Type Keep@157 | QualifierUnstable | legacy | legacy",
             "Type Mv@172 | ok | acme | acme",
-            "Redecl helper@125 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl helper@125 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
         ],
     );
     let edited_header =
@@ -323,7 +370,7 @@ int legacy::v = keep() + mv();\n";
         header,
         source,
         &[
-            "Redecl v@32 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl v@32 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable TrailingReturnForm",
             "Expr keep@36 | QualifierUnstable | legacy | legacy",
             "Expr mv@45 | ok | acme | acme",
         ],
@@ -353,12 +400,12 @@ int legacy::Keep::kk = sizeof(S);\n";
         header,
         source,
         &[
-            "Nns S@33 | QualifierUnstable | acme | acme",
+            "Nns S@33 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
             "Type Keep@38 | QualifierUnstable | legacy | legacy",
-            "Redecl m@36 | QualifierUnstable | acme | acme | acme acme acme",
-            "Redecl k@80 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl m@36 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
+            "Redecl k@80 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable TrailingReturnForm",
             "Type Keep@91 | QualifierUnstable | legacy | legacy",
-            "Redecl In@116 | QualifierUnstable | acme | GccPortability | DeclaratorId DeclaratorId DeclaratorId",
+            "Redecl In@116 | QualifierUnstable | QualifierUnstable | GccPortability | DeclaratorId DeclaratorId DeclaratorId",
             "Type Keep@121 | QualifierUnstable | legacy | legacy",
             "Nns S@140 | QualifierUnstable | acme | acme",
             "Redecl f@158 | QualifierUnstable | acme | acme | acme UnsupportedForm UnsupportedForm",
@@ -395,9 +442,9 @@ struct legacy::KFwd { Fwd *f; };\n";
         header,
         source,
         &[
-            "Redecl Fwd@35 | QualifierUnstable | acme | GccPortability | UnsupportedForm UnsupportedForm UnsupportedForm",
+            "Redecl Fwd@35 | QualifierUnstable | QualifierUnstable | GccPortability | UnsupportedForm UnsupportedForm UnsupportedForm",
             "Type Keep@41 | QualifierUnstable | legacy | legacy",
-            "Redecl E@71 | QualifierUnstable | acme | GccPortability | UnsupportedForm UnsupportedForm UnsupportedForm",
+            "Redecl E@71 | QualifierUnstable | QualifierUnstable | GccPortability | UnsupportedForm UnsupportedForm UnsupportedForm",
             "Type Keep@92 | QualifierUnstable | legacy | legacy",
             "Redecl KFwd@116 | ok | legacy | GccPortability | UnsupportedForm UnsupportedForm UnsupportedForm",
             "Type Fwd@123 | QualifierUnstable | acme | acme",
@@ -433,17 +480,17 @@ template<> struct legacy::KT<int> { Tm<int> t; };\n";
         header,
         source,
         &[
-            "Nns Tm@51 | QualifierUnstable | acme | acme",
+            "Nns Tm@51 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
             "Type Keep@64 | QualifierUnstable | legacy | legacy",
-            "Redecl m@58 | QualifierUnstable | acme | acme | acme acme acme",
-            "Redecl k@120 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
-            "SpecTarget Tm@164 | QualifierUnstable | acme | GccPortability | DeclarativeRow DeclarativeRow DeclarativeRow",
+            "Redecl m@58 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
+            "Redecl k@120 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable TrailingReturnForm",
+            "SpecTarget Tm@164 | QualifierUnstable | QualifierUnstable | GccPortability | DeclarativeRow DeclarativeRow DeclarativeRow",
             "Type Keep@174 | QualifierUnstable | legacy | legacy",
             "SpecTarget Tm@209 | QualifierUnstable | acme | acme | DeclarativeRow DeclarativeRow DeclarativeRow",
-            "Redecl ft@249 | QualifierUnstable | acme | acme | acme acme acme",
-            "SpecTarget ft@303 | QualifierUnstable | acme | acme | DeclarativeRow DeclarativeRow DeclarativeRow",
+            "Redecl ft@249 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
+            "SpecTarget ft@303 | QualifierUnstable | QualifierUnstable | QualifierUnstable | DeclarativeRow DeclarativeRow DeclarativeRow",
             "SpecTarget ft@362 | QualifierUnstable | acme | acme | DeclarativeRow DeclarativeRow DeclarativeRow",
-            "Redecl vt@408 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl vt@408 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable TrailingReturnForm",
             "Type Keep@420 | QualifierUnstable | legacy | legacy",
             "Redecl m@465 | ok | legacy | legacy | legacy legacy legacy",
             "SpecTarget KT@517 | ok | legacy | GccPortability | DeclarativeRow DeclarativeRow DeclarativeRow",
@@ -513,9 +560,9 @@ int L::moving(legacy::Keep);\n";
         header,
         source,
         &[
-            "Redecl moving@101 | QualifierUnstable | acme | acme | acme acme acme",
+            "Redecl moving@101 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
             "Type Keep@108 | QualifierUnstable | legacy | legacy",
-            "Redecl deep@145 | QualifierUnstable | acme::sub | acme::sub | acme::sub acme::sub acme::sub",
+            "Redecl deep@145 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
             "Type Keep@150 | QualifierUnstable | legacy | legacy",
             "Redecl moving@177 | QualifierUnstable | acme | acme | acme UnsupportedForm UnsupportedForm",
         ],
@@ -691,12 +738,12 @@ int legacy::moving() { struct L { int f() { return mv() + keep(); } }; return L(
         header,
         source,
         &[
-            "Redecl v@32 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl v@32 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable TrailingReturnForm",
             "Type Keep@41 | QualifierUnstable | legacy | legacy",
             "Expr mv@68 | ok | acme | acme",
             "Expr mv@136 | ok | acme | acme",
             "Expr keep@143 | QualifierUnstable | legacy | legacy",
-            "Redecl moving@97 | QualifierUnstable | acme | acme | acme acme acme",
+            "Redecl moving@97 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
         ],
     );
     let edited = source
@@ -724,7 +771,7 @@ int legacy::both() { extern int lm(); return lm(); }\n";
         header,
         source,
         &[
-            "Redecl user@32 | QualifierUnstable | acme | acme | acme acme acme",
+            "Redecl user@32 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
             "Expr le@65 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
             "Redecl both@85 | QualifierUnstable | acme | acme | acme acme acme",
             "Expr lm@118 | ok | QualifierUnstable | QualifierUnstable",
@@ -824,13 +871,13 @@ legacy::Keep legacy::m5() { return {}; }\n";
             "Type Keep@64 | QualifierUnstable | legacy | legacy",
             "Expr keep@80 | QualifierUnstable | legacy | legacy",
             "Type Keep@104 | QualifierUnstable | legacy | legacy",
-            "Redecl moving@32 | QualifierUnstable | acme | acme | acme acme acme",
+            "Redecl moving@32 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
             "Type Keep@153 | QualifierUnstable | legacy | legacy",
-            "Redecl m3@141 | QualifierUnstable | acme | acme | acme UnsupportedForm UnsupportedForm",
+            "Redecl m3@141 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable UnsupportedForm UnsupportedForm",
             "Type Keep@183 | QualifierUnstable | legacy | legacy",
-            "Redecl m4@175 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl m4@175 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
             "Type Keep@226 | QualifierUnstable | legacy | legacy",
-            "Redecl arr@215 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
+            "Redecl arr@215 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable TrailingReturnForm",
             "Type Keep@242 | ok | legacy | legacy",
             "Redecl m5@255 | QualifierUnstable | acme | QualifierGlues | acme acme acme",
         ],
@@ -869,7 +916,9 @@ struct legacy::Tag {};\n";
             let got = lines(fe, header, source);
             assert!(
                 got.iter().any(|row| row.starts_with("Redecl a@")
-                    && row.ends_with("acme::v1 acme::v1 acme::v1")),
+                    && row.ends_with("QualifierUnstable QualifierUnstable QualifierUnstable"))
+                    && got.iter().any(|row| row.starts_with("Redecl b@")
+                        && row.ends_with("acme::v1 acme::v1 acme::v1")),
                 "{got:#?}"
             );
         });
@@ -902,8 +951,19 @@ template int legacy::held<int>;\n";
             let specializations: Vec<_> =
                 got.iter().filter(|row| row.starts_with("SpecTarget value@")).collect();
             assert_eq!(specializations.len(), 3, "{got:#?}");
+            // Both definitions need a separate edit to Keep. The explicit
+            // instantiation has no such reference.
             for row in specializations {
-                assert!(row.contains("| QualifierUnstable | acme | acme |"), "{row}");
+                let explicit = row.starts_with(&format!(
+                    "SpecTarget value@{} ",
+                    source.find("value<long>").unwrap()
+                ));
+                let expected = if explicit {
+                    "| QualifierUnstable | acme | acme |"
+                } else {
+                    "| QualifierUnstable | QualifierUnstable | QualifierUnstable |"
+                };
+                assert!(row.contains(expected), "{row}");
             }
             assert!(
                 got.iter().any(|row| row.starts_with("SpecTarget held@")
