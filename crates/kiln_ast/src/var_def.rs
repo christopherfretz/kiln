@@ -44,12 +44,10 @@ impl Ast {
             return None;
         }
         let pattern = self.decls.var(info.from)?;
-        // A member partial specialization without an initializer only
-        // declares the member. An unevaluated reference can select a
-        // pattern without instantiating its initializer.
-        if (info.from_args.is_some() && pattern.init.is_none())
-            || (pattern.init.is_some() && var.init.is_none())
-        {
+        // [basic.def]/2, [class.static.data]: an out-of-class partial
+        // specialization can define zero-initialized storage. A pattern
+        // with an initializer must have instantiated it on this reference.
+        if pattern.init.is_some() && var.init.is_none() {
             return None;
         }
         self.is_var_definition(info.from).then_some(info.from)

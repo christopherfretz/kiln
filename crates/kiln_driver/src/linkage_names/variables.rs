@@ -19,20 +19,6 @@ pub(super) fn is_member(ast: &Ast, d: DeclId) -> bool {
         .is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Record)
 }
 
-pub(super) fn definition(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    // An out-of-class member partial without an initializer only
-    // declares the member, even when the concrete node is itself
-    // lexically at namespace scope (Sema::instantiate_var_spec_decl).
-    if let Some((_, info)) = ast.spec_info(d)
-        && info.from_args.is_some()
-        && is_member(ast, d)
-        && ast.decls.var(info.from).is_some_and(|v| v.init.is_none())
-    {
-        return None;
-    }
-    ast.redecls_of(d).find(|&r| ast.is_var_definition(r))
-}
-
 impl Record<'_> {
     // Initializers and emission belong to the concrete specialization,
     // but its synthesized declaration may point into the class body.

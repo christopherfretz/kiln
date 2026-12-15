@@ -484,7 +484,7 @@ impl Record<'_> {
                 })
             }),
             LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
-            _ => variables::definition(ast, d),
+            _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
         }
     }
 
