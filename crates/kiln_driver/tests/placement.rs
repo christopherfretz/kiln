@@ -13724,6 +13724,9 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
 fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
     let dir = scratch::scratch("wp5301-compiler-call");
     let source = "\
+#ifndef __has_builtin
+#define __has_builtin(x) 0
+#endif
 #if __has_builtin(__builtin_unreachable)
 #define TERMINAL __builtin_unreachable()
 #elif defined(ALT_COMPILER)
@@ -13735,6 +13738,7 @@ fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
         ("scope_tokens", source.replace("__assume(false)", "namespace moved {")),
         ("extra_tokens", source.replace("__assume(false)", "__assume(false) + 1")),
         ("open_head", format!("#if defined(__builtin_unreachable)\n#endif\n{source}")),
+        ("rewritten_feature_test", source.replace("__has_builtin(x) 0", "__has_builtin(x) x")),
         ("changed_arg", format!("#if 0\n#define false 1\n#endif\n{source}")),
         ("modified_head", format!("#if 0\n#undef __assume\n#endif\n{source}")),
     ];

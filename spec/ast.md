@@ -3292,7 +3292,9 @@ The position must satisfy each step in order.
        `MacroAlias` verdict. Every live file definition and each exactly
        relexed skipped definition must have one of these forms. The call
        identifiers have no recorded definition, undefinition, stack change,
-       or conditional use other than a direct fixed `__has_builtin` operand.
+       or conditional use other than a direct `__has_builtin` operand.
+       Every recorded definition of that feature test is the builtin or a
+       one-parameter function-like macro replacing its argument with `0`.
        The queried macro has no undefinition or stack change. Each skipped
        definition contributes its exact outer non-live arm receipt. An
        unidentified arm, or an arm live in another inclusion, refuses.

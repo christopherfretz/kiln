@@ -1,7 +1,7 @@
 //! Closed compiler-call replacements for A5 discovery and A6 neutrality.
 
-use kiln_lex::{Interner, Punct, TokKind};
-use kiln_pp::{CondKind, CondOutcome, DefSource, PpRecord};
+use kiln_lex::{Interner, Punct, TokKind, Token};
+use kiln_pp::{CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
 use kiln_source::symbol::Symbol;
 
 use super::numeric_fallback::{macro_state_changes, range_tokens};
@@ -40,19 +40,70 @@ pub(super) fn canon_body(syms: &Interner, tokens: &[CanonTok]) -> bool {
     )
 }
 
+fn skipped_define_tokens(
+    index: &NeutralityIndex<'_>,
+    syms: &Interner,
+    row: &SkippedMacro,
+    name: &str,
+) -> Option<Vec<Token>> {
+    if !row.is_define() {
+        return None;
+    }
+    let tokens = range_tokens(index.sm, syms, index.opts, row.hash, row.end, true)?;
+    let [hash, directive, name_token, ..] = tokens.as_slice() else { return None };
+    (hash.kind == TokKind::Punct(Punct::Hash)
+        && directive.kind == TokKind::Identifier(syms.intern("define"))
+        && name_token.kind == TokKind::Identifier(syms.intern(name))
+        && name_token.span == row.name_span)
+        .then_some(tokens)
+}
+
+fn fixed_builtin_test(index: &NeutralityIndex<'_>, pp: &PpRecord) -> bool {
+    let name = "__has_builtin";
+    let zero = |token: &Token| {
+        token.kind == TokKind::PpNumber && index.sm.span_text(token.span) == Some("0")
+    };
+    if macro_state_changes(pp, index.syms, name)
+        || index.defs_by_name.get(name).is_some_and(|definitions| {
+            definitions.iter().any(|d| {
+                if d.def.is_builtin() {
+                    return false;
+                }
+                let mut tokens = d.def.body();
+                !(d.source == DefSource::File
+                    && d.def.is_function_like()
+                    && !d.def.is_variadic()
+                    && d.def.params().len() == 1
+                    && tokens.next().is_some_and(|token| zero(&token))
+                    && tokens.next().is_none())
+            })
+        })
+    {
+        return false;
+    }
+    let syms = Interner::new();
+    pp.skipped_macros().iter().filter(|row| row.name() == Some(name)).all(|row| {
+        if !row.is_function_like() {
+            return false;
+        }
+        let Some(tokens) = skipped_define_tokens(index, &syms, row, name) else { return false };
+        let [open, parameter, close, value] = &tokens[3..] else { return false };
+        open.kind == TokKind::Punct(Punct::LParen)
+            && matches!(parameter.kind, TokKind::Identifier(_))
+            && close.kind == TokKind::Punct(Punct::RParen)
+            && zero(value)
+    })
+}
+
 /// A conditional can make a token externally open. The exact direct builtin
 /// feature test for a compiler identifier checks availability, not its macro
-/// definition. Require every recorded mention to have that form.
+/// definition. Its one-argument zero fallback also ignores the operand.
+/// Require every recorded mention to have that form.
 fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
     let syms = Interner::new();
     let operand = TokKind::Identifier(syms.intern(name));
     let builtin_test = TokKind::Identifier(syms.intern("__has_builtin"));
-    let builtin_test_fixed = index
-        .defs_by_name
-        .get("__has_builtin")
-        .is_none_or(|defs| defs.iter().all(|d| d.def.is_builtin()))
-        && !index.skipped_define_names.contains("__has_builtin")
-        && !macro_state_changes(pp, index.syms, "__has_builtin");
+    let builtin_test_fixed = fixed_builtin_test(index, pp);
     pp.conds().iter().all(|row| {
         let Some(text) = index.sm.span_text(row.condition()) else { return false };
         let may_spell_operand = text.contains(name)
@@ -88,14 +139,14 @@ pub(super) fn prove(
     arms: &CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    let defs = index.defs_by_name.get(name)?;
+    let live_definitions = index.defs_by_name.get(name)?;
     let available = |spelling: &str| {
         !index.all_macro_names.contains(spelling)
             && !macro_state_changes(pp, index.syms, spelling)
             && untested(index, pp, spelling)
     };
     if macro_state_changes(pp, index.syms, name)
-        || defs.iter().any(|d| {
+        || live_definitions.iter().any(|d| {
             d.source != DefSource::File
                 || d.def.is_function_like()
                 || d.def.is_builtin()
@@ -109,24 +160,12 @@ pub(super) fn prove(
 
     let mut deps = A6Deps::None;
     let syms = Interner::new();
-    let macro_name = TokKind::Identifier(syms.intern(name));
-    let define = TokKind::Identifier(syms.intern("define"));
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
-        if !row.is_define() || row.is_function_like() {
+        if row.is_function_like() {
             return None;
         }
-        let tokens = range_tokens(index.sm, &syms, index.opts, row.hash, row.end, true)?;
-        let [hash, directive, name_token, replacement @ ..] = tokens.as_slice() else {
-            return None;
-        };
-        if hash.kind != TokKind::Punct(Punct::Hash)
-            || directive.kind != define
-            || name_token.kind != macro_name
-            || name_token.span != row.name_span
-            || !body(&syms, replacement.iter().map(|t| Some(t.kind)), |id| {
-                available(syms.as_str(id))
-            })
-        {
+        let tokens = skipped_define_tokens(index, &syms, row, name)?;
+        if !body(&syms, tokens[3..].iter().map(|t| Some(t.kind)), |id| available(syms.as_str(id))) {
             return None;
         }
         let (base, _) = index.sm.entry_bounds(row.hash)?;
