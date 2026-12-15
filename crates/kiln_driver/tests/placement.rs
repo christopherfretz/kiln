@@ -6,8 +6,14 @@ mod scratch;
 mod wp5277;
 #[path = "placement/wp5301_includes.rs"]
 mod wp5301_includes;
+#[path = "placement/wp5309_r4.rs"]
+mod wp5309_r4;
+#[path = "placement/wp5312.rs"]
+mod wp5312;
 #[path = "placement/wp5332.rs"]
 mod wp5332;
+#[path = "placement/wp5333.rs"]
+mod wp5333;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -18599,5 +18605,826 @@ public:
                 }
             },
         );
+    }
+}
+
+const WP5309_EXPORT: &str = r#"#ifndef API
+#ifdef _MSC_VER
+#if LINK_SHARED
+#define API __declspec(dllimport)
+#elif CREATE_SHARED
+#define API __declspec(dllexport)
+#endif
+#elif __has_attribute(visibility)
+#define API __attribute__((visibility("default")))
+#endif
+#endif
+#ifndef API
+#define API
+#endif
+"#;
+
+#[test]
+fn wp5309_export_annotation_keeps_the_open_name_and_outer_arm() {
+    let dir = scratch::scratch("wp5309-export");
+    let header =
+        format!("#ifndef DEP_H\n#define DEP_H\n{WP5309_EXPORT}\nAPI int annotate();\n#endif\n");
+    std::fs::write(dir.join("dep.h"), &header).unwrap();
+    let src = "#include \"dep.h\"\nnamespace legacy {\nint moved();\n}\n";
+    let cut = before(src, "int moved()");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+            let discovery =
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+            assert!(u.at(cut).is_err());
+            assert_eq!(
+                u.at_opts(cut, &PlacementOptions::with_a5_discover_all())
+                    .unwrap()
+                    .assumed_external_macros,
+                AssumedExternalMacros::Unknown
+            );
+            let found = u.at_opts(cut, &discovery).unwrap();
+            let names = found.assumed_external_macros.known().expect("complete external names");
+            assert!(names.contains("API"));
+            assert!(
+                u.at_opts(cut, &PlacementOptions::with_a5_allowlist(names.iter().cloned()))
+                    .is_err()
+            );
+            let replay = PlacementOptions::with_a5_allowlist(names.iter().cloned())
+                .with_a6_observed_configurations(true);
+            assert_eq!(u.at_opts(cut, &replay), Ok(found.clone()));
+            let dropped =
+                PlacementOptions::with_a5_allowlist(["LINK_SHARED", "CREATE_SHARED", "visibility"])
+                    .with_a6_observed_configurations(true);
+            assert!(u.at_opts(cut, &dropped).is_err());
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "API"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &discovery);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            let ms = "#ifdef _MSC_VER";
+            let fallback = "#ifndef API";
+            let last = u32::try_from(header.rfind(fallback).unwrap()).unwrap();
+            let expected = [
+                (2, ms, wp5296_directive_range(&header, ms)),
+                (4, fallback, (last, last + u32::try_from(fallback.len()).unwrap())),
+            ]
+            .map(|(chain_id, condition, byte_range)| WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(u.file("dep.h")).to_owned(),
+                chain_id,
+                arm_index: 0,
+                byte_range,
+                condition_text: condition.to_owned(),
+            });
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(expected.into()));
+            assert_eq!(found.assumed_observed_arms, ev.assumed_observed_arms);
+        });
+    }
+}
+
+/// [cpp.cond] A selector can finish without choosing any definition.
+/// A later use cannot retroactively gain coverage from a guarded fallback.
+#[test]
+fn wp5309_missing_selection_charges_the_implicit_arm() {
+    let dir = scratch::scratch("wp5309-no-else");
+    let prefix = "#ifndef EXP\n#if __GNUC__\n#define EXP __attribute__((visibility(\"default\")))\n#elif _WIN32\n#define EXP __declspec(dllexport)\n";
+    let fallback = "#ifndef EXP\n#define EXP\n#endif\n";
+    let tail = "EXP int annotate();\nnamespace legacy { int moved(); }\n";
+    for (choice, gap, guard, implicit) in [
+        ("", "", "", true),
+        ("", "", fallback, false),
+        ("", "EXP int earlier();\n", fallback, true),
+        ("#else\n", "", "", false),
+    ] {
+        let source = format!("{prefix}{choice}#endif\n#endif\n{gap}{guard}{tail}");
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+                let mut expected = vec![(1, 1, "#elif _WIN32", "#elif _WIN32")];
+                if implicit {
+                    expected.push((1, 2, "#endif", "implicit #else"));
+                } else if !choice.is_empty() {
+                    expected.push((1, 2, "#else", "#else"));
+                }
+                if !guard.is_empty() {
+                    expected.push((2, 0, "#ifndef EXP", "#ifndef EXP"));
+                }
+                wp5309_assert_selection(&u, &source, &["EXP"], &expected);
+            });
+        }
+    }
+}
+
+/// An excluded definition of the attribute detector can remove the
+/// only live provider. Its own alternative travels with the declaration.
+#[test]
+fn wp5309_export_selector_charges_skipped_wrapper_fallback() {
+    let dir = scratch::scratch("wp5309-detector");
+    let prefix = "#ifdef __has_attribute\n#define HAVE_ATTR(x) __has_attribute(x)\n#else\n#define HAVE_ATTR(x) 0\n#endif\n";
+    let source = format!(
+        "{prefix}#ifndef EXP\n#if HAVE_ATTR(visibility)\n#define EXP __attribute__((visibility(\"default\")))\n#elif _WIN32\n#define EXP __declspec(dllexport)\n#endif\n#endif\n#ifndef EXP\n#define EXP\n#endif\nEXP int annotate();\nnamespace legacy {{ int moved(); }}\n"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+            wp5309_assert_selection(
+                &u,
+                &source,
+                &["EXP", "visibility"],
+                &[
+                    (0, 1, "#else", "#else"),
+                    (2, 1, "#elif _WIN32", "#elif _WIN32"),
+                    (3, 0, "#ifndef EXP", "#ifndef EXP"),
+                ],
+            );
+        });
+    }
+}
+
+fn wp5309_assert_selection(
+    u: &Unit<'_>,
+    source: &str,
+    names: &[&str],
+    expected: &[(u32, u32, &str, &str)],
+) {
+    let at = before(source, "int moved()");
+    let discovery = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "EXP", &discovery);
+    assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+    let targets = expected
+        .iter()
+        .map(|&(chain_id, arm_index, line, spelling)| {
+            let start = if line == "#ifndef EXP" {
+                source.rfind(line).unwrap()
+            } else {
+                before(source, line)
+            };
+            WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(u.main).to_owned(),
+                chain_id,
+                arm_index,
+                byte_range: (
+                    u32::try_from(start).unwrap(),
+                    u32::try_from(start + line.len()).unwrap(),
+                ),
+                condition_text: spelling.to_owned(),
+            }
+        })
+        .collect();
+    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(targets), "{source}");
+    let found = u.at_opts(at, &discovery).unwrap();
+    assert_eq!(
+        found.assumed_external_macros,
+        AssumedExternalMacros::Known(names.iter().copied().map(str::to_owned).collect())
+    );
+    assert_eq!(found.assumed_observed_arms, ev.assumed_observed_arms);
+    let replay = PlacementOptions::with_a5_allowlist(names.iter().copied())
+        .with_a6_observed_configurations(true);
+    assert_eq!(u.at_opts(at, &replay), Ok(found));
+    for &missing in names {
+        let omitted = PlacementOptions::with_a5_allowlist(
+            names.iter().copied().filter(|&name| name != missing),
+        )
+        .with_a6_observed_configurations(true);
+        assert!(u.at_opts(at, &omitted).is_err(), "{source} omitted {missing}");
+    }
+    assert!(u.at_opts(at, &PlacementOptions::with_a6()).is_err());
+}
+
+#[test]
+fn wp5309_export_annotation_refuses_other_bodies_and_positions() {
+    let dir = scratch::scratch("wp5309-negative");
+    let source =
+        format!("{WP5309_EXPORT}API int annotate();\nnamespace legacy {{ int moved(); }}\n");
+    let mut variants = Vec::new();
+    for body in [
+        "namespace x {",
+        "}",
+        "extern \"C\" {",
+        "int extra;",
+        "A ## B",
+        "# a",
+        "__declspec(dllexport) x",
+        "__declspec(alias)",
+        "OPENX",
+    ] {
+        variants.push(source.replace("__declspec(dllexport)", body));
+    }
+    for extra in [
+        "#if 0\nint n = API value;\n#endif",
+        "#if 0\nvoid f(API);\n#endif",
+        "#define WRAP API",
+        "#define CHK defined(dllimport)",
+        "#if 0\n#define dllimport namespace\n#endif",
+        "#if 0\n#undef API\n#endif",
+        "#define QUOTE(x) #x\nconst char *s = QUOTE(API);",
+    ] {
+        variants.push(format!("{source}{extra}\n"));
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for src in &variants {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "API",
+                    &PlacementOptions::with_a6(),
+                );
+                assert!(matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)), "{src} {ev:?}");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                let replay = PlacementOptions::with_a5_allowlist([
+                    "API",
+                    "LINK_SHARED",
+                    "CREATE_SHARED",
+                    "visibility",
+                ])
+                .with_a6_observed_configurations(true);
+                assert!(u.at_opts(before(src, "int moved()"), &replay).is_err(), "{src}");
+            });
+        }
+    }
+}
+
+const WP5309_EMPTY_FLAGS: [&str; 3] = ["-D_MSC_VER=1930", "-fms-extensions", "-fdeclspec"];
+
+fn wp5309_assert_unproved_position(dir: &std::path::Path, compat: &str, source: &str) {
+    with_front_end(dir, compat, &[], source, PpRecordScope::Full, |u| {
+        for options in [
+            PlacementOptions::off(),
+            PlacementOptions::with_a6(),
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+        ] {
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &options);
+            assert_eq!(
+                ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                "{compat} {options:?}\n{source}"
+            );
+            assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+        }
+    });
+}
+
+/// [cpp.cond], [cpp.subst]: neither inactive group can supply declaration
+/// context for a variadic operand. Its emptiness changes the namespace.
+#[test]
+fn wp5309_inactive_tokens_cannot_disguise_variadic_operands() {
+    let dir = scratch::scratch("wp5309-variadic-position");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let source = r#"#include "port.h"
+#define SECOND(a, b, ...) b
+#define OPENQ(...) SECOND(__VA_OPT__(;,) int live_open;, namespace q {, )
+#define CLOSEQ(...) SECOND(__VA_OPT__(;,) int live_close;, }, )
+OPENQ(
+#if 0
+;
+#endif
+API
+#if 0
+T x;
+#endif
+)
+int inner_marker();
+CLOSEQ(
+#if 0
+;
+#endif
+API
+#if 0
+T x;
+#endif
+)
+namespace legacy { int moved(); }
+"#;
+    let live =
+        format!("{source}int check() {{ return ::inner_marker() + live_open + live_close; }}");
+    let empty = format!("{source}int check() {{ return q::inner_marker(); }}");
+    for (cc, compat) in [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")] {
+        compile_with_clang(cc, dir.as_ref(), &live, &[]);
+        compile_with_clang(cc, dir.as_ref(), &empty, &WP5309_EMPTY_FLAGS);
+        wp5309_assert_unproved_position(dir.as_ref(), compat, source);
+    }
+}
+
+/// An actual declaration after expansion does not make its macro argument
+/// a declaration prefix. Check both expanded and discarded operands, and
+/// keep an independent valid use so the skipped class twin tests its site.
+#[test]
+fn wp5309_annotation_positions_in_arguments_and_skipped_expressions() {
+    let dir = scratch::scratch("wp5309-operand-position");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    for body in [
+        "#define ID(...) __VA_ARGS__\nID(\n#if 0\n;\n#endif\nAPI int idv;\n)",
+        "#define ID(...) __VA_ARGS__\nID(; API int variable;)",
+        "#define IGNORE(...)\nIGNORE(; API int discarded;)",
+        "#if 0\nint z = sizeof(x) class API Q {};\n#endif",
+        "#if 0\nint z = sizeof(x) struct API Q {};\n#endif",
+        "#if 0\nsizeof(4275) class API Q {};\n#endif",
+        "#if 0\nUNSEEN(4275) class API Q {};\n#endif",
+        "#define EMPTY(n)\n#if 0\nEMPTY(4275) class API Q {};\n#endif\nEMPTY(4251)",
+        "#define EMPTY(n)\nEMPTY(4251)\n#if 0\nint z = EMPTY(4275) class API Q {};\n#endif",
+        "#define EMPTY(n)\nEMPTY(4251)\n#undef EMPTY\n#if 0\nEMPTY(4275) class API Q {};\n#endif",
+        "#define NONEMPTY(n) ;\nNONEMPTY(4251)\n#if 0\nNONEMPTY(4275) class API Q {};\n#endif",
+        "API\n#if 0\nint dead;\n#endif\nint split();",
+        "#define IGNORE(...)\nIGNORE(\n#if 0\n)\n#endif\n; API int hidden; )",
+        "#define WRAPPED(x) IGNORE(namespace flags { API int x; })",
+    ] {
+        let source = format!(
+            "#include \"port.h\"\nAPI int valid();\n{body}\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &source, &[]);
+            compile_with_clang(cc, dir.as_ref(), &source, &WP5309_EMPTY_FLAGS);
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
+    }
+}
+
+/// [cpp.subst], [cpp.stringize]: BEGIN supplies the opening parenthesis
+/// from a replacement list. A raw semicolon or brace cannot end the call.
+#[test]
+fn wp5309_annotation_inside_macro_supplied_parentheses() {
+    let dir = scratch::scratch("wp5309-replacement-paren");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let ignore = "#define IGNORE(...)\n#define BEGIN IGNORE(";
+    for (defs, body) in [
+        (ignore, "BEGIN ; API int discarded; )"),
+        (ignore, "BEGIN { API int discarded; } )"),
+        ("#define ID(...) __VA_ARGS__\n#define BEGIN ID(", "BEGIN ; API int variable; )"),
+        (
+            "#define S2(...) #__VA_ARGS__\n#define S1(...) S2(__VA_ARGS__)\n#define BEGIN S1(",
+            "const char *spelled = BEGIN ; API int f(); );",
+        ),
+    ] {
+        let source = format!(
+            "#include \"port.h\"\n{defs}\nAPI int valid();\n{body}\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &source, &[]);
+            compile_with_clang(cc, dir.as_ref(), &source, &WP5309_EMPTY_FLAGS);
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
+    }
+}
+
+/// [cpp.cond]: an unobserved arm can start an invocation that discards
+/// the declaration. The preceding declaration boundary cannot cross it.
+#[test]
+fn wp5309_annotation_after_skipped_invocation_opener() {
+    let dir = scratch::scratch("wp5309-skipped-opener");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let source = r#"#include "port.h"
+#define IGNORE(...)
+API int valid();
+#if HIDE
+IGNORE(
+#endif
+API int hidden();
+#if HIDE
+)
+#endif
+namespace legacy { int moved(); }
+"#;
+    let visible = format!("{source}int check() {{ return ::hidden(); }}");
+    // A variable of the same name would conflict with a surviving function.
+    let hidden = format!("{source}int hidden;");
+    let storage = "#include \"port.h\"\nAPI int valid();\n#if HIDE\nstatic\n#endif\nAPI int hidden();\nnamespace legacy { int moved(); }\n";
+    for (cc, compat) in [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")] {
+        for flags in [&[][..], WP5309_EMPTY_FLAGS.as_slice()] {
+            compile_with_clang(cc, dir.as_ref(), &visible, flags);
+            compile_with_clang(cc, dir.as_ref(), &hidden, &[flags, &["-DHIDE=1"]].concat());
+        }
+        compile_with_clang(cc, dir.as_ref(), storage, &[]);
+        compile_with_clang(cc, dir.as_ref(), storage, &["-DHIDE=1"]);
+        wp5309_assert_unproved_position(dir.as_ref(), compat, storage);
+        wp5309_assert_unproved_position(dir.as_ref(), compat, source);
+    }
+}
+
+/// A recorded empty expansion preserves a boundary only when its
+/// inactive replacement is also empty or a warning directive.
+#[test]
+fn wp5309_warning_endpoints_check_skipped_alternatives() {
+    let dir = scratch::scratch("wp5309-warning-endpoints");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    for (call, params, pragma) in [
+        ("POP()", "()", "__pragma(warning(pop))"),
+        ("PUSH(4251)", "(n)", "__pragma(warning(push)) __pragma(warning(disable : n))"),
+    ] {
+        let name = call.split_once('(').unwrap().0;
+        for replacement in [pragma, "static"] {
+            let source = format!(
+                r#"#include "port.h"
+#ifdef OTHER
+#define {name}{params} {replacement}
+#else
+#define {name}{params}
+#endif
+API int first();
+#if 1
+int x;
+{call}
+#endif
+API int after();
+namespace legacy {{ int moved(); }}
+"#
+            );
+            for (cc, compat) in
+                [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+            {
+                compile_with_clang(cc, dir.as_ref(), &source, &[]);
+                if replacement == "static" {
+                    compile_with_clang(cc, dir.as_ref(), &source, &["-DOTHER"]);
+                    wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+                } else {
+                    with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            "API",
+                            &PlacementOptions::with_a6(),
+                        );
+                        assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+                    });
+                }
+            }
+        }
+    }
+}
+
+const WP5309_DECLARE: &str = "#define DECLARE(n) namespace flags { API extern bool n; }";
+
+/// [cpp.replace]: every call of the wrapper is a declaration, and a
+/// skipped replacement requires its own receipt, separate from API's.
+#[test]
+fn wp5309_annotation_wrapper_charges_alternative_definition() {
+    let dir = scratch::scratch("wp5309-annotation-wrapper");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let alternative = format!(
+        "#ifdef X\n#define DECLARE(n) namespace other {{ extern bool n; }}\n#else\n{WP5309_DECLARE}\n#endif"
+    );
+    for (defs, switched) in [(WP5309_DECLARE, false), (alternative.as_str(), true)] {
+        let source = format!(
+            "#include \"port.h\"\n{defs}\nAPI int valid();\nDECLARE(one); DECLARE(two);\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            let normal = format!("{source}bool check() {{ return flags::one && flags::two; }}");
+            compile_with_clang(cc, dir.as_ref(), &normal, &[]);
+            compile_with_clang(cc, dir.as_ref(), &normal, &WP5309_EMPTY_FLAGS);
+            if switched {
+                let other = format!("{source}bool check() {{ return other::one && other::two; }}");
+                compile_with_clang(cc, dir.as_ref(), &other, &["-DX"]);
+            }
+            with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+                let mut expected = BTreeSet::new();
+                for (chain_id, guard) in [(1, "#ifdef _MSC_VER"), (3, "#ifndef API")] {
+                    let at = WP5309_EXPORT.rfind(guard).unwrap();
+                    expected.insert(WaivedArmTarget::ConditionalArm {
+                        file: u.sm.file_name(u.file("port.h")).to_owned(),
+                        chain_id,
+                        arm_index: 0,
+                        byte_range: (
+                            u32::try_from(at).unwrap(),
+                            u32::try_from(at + guard.len()).unwrap(),
+                        ),
+                        condition_text: guard.to_owned(),
+                    });
+                }
+                if switched {
+                    expected.insert(wp5296_fallback_arm(&u, &source, 0, "#ifdef X"));
+                }
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "API"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                );
+                let arms = AssumedObservedArms::Known(expected);
+                for options in [
+                    PlacementOptions::with_a6(),
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+                ] {
+                    let answer =
+                        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &options);
+                    assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+                    assert_eq!(
+                        answer.assumptions,
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                    );
+                    assert_eq!(
+                        answer.assumed_observed_arms, arms,
+                        "{compat} {options:?}\n{source}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+/// A valid raw occurrence and two ordinary calls cannot cover a third
+/// invocation nested in a pass-through or discarded macro argument.
+#[test]
+fn wp5309_annotation_wrapper_refuses_argument_sites() {
+    let dir = scratch::scratch("wp5309-wrapper-operand");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    for (defs, invocation) in [
+        ("#define ID(...) __VA_ARGS__", "ID(DECLARE(three));"),
+        ("#define IGNORE(...)\n#define BEGIN IGNORE(", "BEGIN DECLARE(three) )"),
+    ] {
+        let source = format!(
+            "#include \"port.h\"\n{WP5309_DECLARE}\n{defs}\nAPI int valid();\nDECLARE(one); DECLARE(two);\n{invocation}\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &source, &[]);
+            compile_with_clang(cc, dir.as_ref(), &source, &WP5309_EMPTY_FLAGS);
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
+    }
+}
+
+/// [cpp.concat], [cpp.subst]: neither a pasted expansion nor a latent
+/// invocation in skipped text has a checked raw API token at the use site.
+#[test]
+fn wp5309_pasted_annotation_changes_variadic_operand_emptiness() {
+    let dir = scratch::scratch("wp5309-pasted-operand");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let preamble = r#"#include "port.h"
+#define SECOND(a, b, ...) b
+#define OPENQ(...) SECOND(__VA_OPT__(;,) int live_open;, namespace q {, )
+#define CLOSEQ(...) SECOND(__VA_OPT__(;,) int live_close;, }, )
+#define CAT(a, b) a##b
+API int valid();
+"#;
+    let pasted = "OPENQ(CAT(A, PI))\nint inner_marker();\nCLOSEQ(CAT(A, PI))";
+    let skipped = format!("#if PASTE_ON\n{pasted}\n#endif");
+    let wrappers = r"#if PASTE_ON
+#define OPEN_IT OPENQ(CAT(A, PI))
+#define CLOSE_IT CLOSEQ(CAT(A, PI))
+#else
+#define OPEN_IT
+#define CLOSE_IT
+#endif
+OPEN_IT
+int inner_marker();
+CLOSE_IT";
+    let enabled = ["-DPASTE_ON=1"];
+    for (body, flags) in
+        [(pasted, &[][..]), (skipped.as_str(), enabled.as_slice()), (wrappers, enabled.as_slice())]
+    {
+        let source = format!("{preamble}{body}\nnamespace legacy {{ int moved(); }}\n");
+        let live =
+            format!("{source}int check() {{ return ::inner_marker() + live_open + live_close; }}");
+        let empty = format!("{source}int check() {{ return q::inner_marker(); }}");
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &live, flags);
+            compile_with_clang(
+                cc,
+                dir.as_ref(),
+                &empty,
+                &[flags, WP5309_EMPTY_FLAGS.as_slice()].concat(),
+            );
+            // Keep PASTE_ON off in the observed run for both skipped twins.
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
+    }
+}
+
+#[test]
+fn wp5309_live_log_paste_stays_held() {
+    let dir = scratch::scratch("wp5309-log");
+    let src = "#if !defined(LOG)\n#define LOG(severity) sink(GTEST_##severity)\n#endif\nenum { GTEST_Info }; inline int sink(int s) { return s; } inline int log() { return LOG(Info); }\nnamespace legacy { int moved(); }\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+            let discover =
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+            assert!(u.at_opts(before(src, "int moved()"), &discover).is_err());
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LOG", &discover);
+            assert_eq!(
+                ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
+            );
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
+
+#[test]
+fn wp5309_export_annotation_in_friend_and_macro_declarations() {
+    let dir = scratch::scratch("wp5309-friend");
+    let source = format!(
+        "{WP5309_EXPORT}
+namespace detail {{
+struct Mutex {{}};
+#define DECLARE_MUTEX(name) extern ::detail::Mutex name
+API DECLARE_MUTEX(guard);
+template<class> struct Local {{}};
+#if 0
+void unused();
+#endif
+#define EMPTY_WARNING(n)
+EMPTY_WARNING(4251)
+#if 0
+EMPTY_WARNING(4275)
+class API Skipped {{}};
+#endif
+class API Token {{
+    Token() {{}}
+    friend API Token get_token();
+}};
+API Token get_token();
+API extern Local<Token*> slot;
+}}
+namespace legacy {{ int moved(); }}
+"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "API",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 2);
+        });
+    }
+}
+
+fn wp5313_query(u: &Unit<'_>, name: &str, expected: &ExternalMacroNeutrality) {
+    for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+        let result = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, name, &options);
+        assert_eq!(&result.verdict, expected, "{name} {options:?}");
+        assert_eq!(result.assumptions, PlacementAssumptions::NONE, "{name}");
+        assert_eq!(result.assumed_observed_arms, AssumedObservedArms::None, "{name}");
+    }
+}
+
+/// [cpp.cond], [cpp.replace]: both switch and empty bodies can be checked
+/// from read text. A separate [cpp.concat] obligation still propagates.
+#[test]
+fn wp5313_statement_blocker_and_logging_paste() {
+    let dir = scratch::scratch("wp5313-statement-blocker");
+    let source = r"
+#ifdef __INTEL_COMPILER
+#define GTEST_AMBIGUOUS_ELSE_BLOCKER_
+#else
+#define GTEST_AMBIGUOUS_ELSE_BLOCKER_ \
+  switch (0)                          \
+  case 0:                             \
+  default:  // NOLINT
+#endif
+#define GTEST_LOG_(severity) GTEST_##severity
+#define GTEST_CHECK_(condition) GTEST_AMBIGUOUS_ELSE_BLOCKER_ \
+  if (condition) ; else (void)GTEST_LOG_(FATAL)
+enum { GTEST_FATAL = 0 };
+void f(bool b) { GTEST_CHECK_(b); }
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for args in [&["-std=c++17"][..], &["-std=c++17", "-D__INTEL_COMPILER"]] {
+            for (src, expected) in [
+                (
+                    source.to_owned(),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
+                ),
+                (source.replace("GTEST_##severity", "(0)"), ExternalMacroNeutrality::HeadNeutral),
+            ] {
+                with_front_end(dir.as_ref(), compat, args, &src, PpRecordScope::Full, |u| {
+                    let blocker = "GTEST_AMBIGUOUS_ELSE_BLOCKER_";
+                    assert!(u.pp.skipped_macros().iter().any(|d| d.name() == Some(blocker)));
+                    wp5313_query(&u, blocker, &ExternalMacroNeutrality::HeadNeutral);
+                    wp5313_query(&u, "GTEST_LOG_", &expected);
+                    wp5313_query(&u, "GTEST_CHECK_", &expected);
+                });
+            }
+        }
+    }
+}
+
+/// [cpp.replace]: each alternative must stand on its own with the exact
+/// signature. In particular, never resolve skipped names in the live arm.
+#[test]
+fn wp5313_skipped_sibling_definitions_require_independent_bodies() {
+    let dir = scratch::scratch("wp5313-skipped-siblings");
+    let src = include_str!("fixtures/wp5313-skipped-siblings.cpp");
+    let guards = include_str!("fixtures/wp5313-skipped-guards.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // Use a separate unit: the sibling fixture redefines the keyword
+        // `default` and would independently invalidate the switch bodies.
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], guards, PpRecordScope::Full, |u| {
+            wp5313_query(&u, "CLEAN", &ExternalMacroNeutrality::HeadNeutral);
+            for name in [
+                "TRI_SPLICE",
+                "TRI_BRACE",
+                "TRI_PASTE",
+                "COMMENT",
+                "SPLICE",
+                "LIVE_UNDEF",
+                "SKIPPED_UNDEF",
+                "STACK",
+            ] {
+                wp5313_query(
+                    &u,
+                    name,
+                    &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+            }
+        });
+        with_front_end(dir.as_ref(), compat, &["-DCMD={"], src, PpRecordScope::Full, |u| {
+            for name in ["SIMPLE", "PAIR", "ZERO"] {
+                wp5313_query(&u, name, &ExternalMacroNeutrality::HeadNeutral);
+            }
+            for name in [
+                "INDIRECT",
+                "LATER",
+                "FROM_COMMAND",
+                "KEYWORD",
+                "OPEN",
+                "CLOSE",
+                "SCOPE",
+                "BAD_PARENS",
+                "BAD_BRACKETS",
+                "STRAY",
+                "EXTENSION",
+                "UNSAFE",
+                "PASTED",
+                "STRINGIFIED",
+                "KIND",
+                "ARITY",
+                "RENAMED",
+                "VARIADIC",
+                "MULTIPLE",
+            ] {
+                wp5313_query(
+                    &u,
+                    name,
+                    &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+            }
+            wp5313_query(
+                &u,
+                "CALLER",
+                &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+            );
+            let verdict = external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_LIVE");
+            assert!(matches!(&verdict, ExternalMacroNeutrality::NonNeutral(p)
+                if p.reason == NonNeutralMacroReason::ScopeKeyword
+                    && p.line as usize == src.lines().position(|s| s.starts_with("#define BAD_LIVE namespace")).unwrap() + 1));
+            wp5313_query(&u, "LIVE_ALIAS", &verdict);
+        });
+    }
+}
+
+/// [cpp.include]: sibling proof discharges no unread text. Only the unread
+/// inclusion contributes a receipt under A6.
+#[test]
+fn wp5313_sibling_proof_preserves_unread_include_obligation() {
+    let dir = scratch::scratch("wp5313-unread");
+    std::fs::write(dir.join("hidden.h"), "#define BLOCK namespace evil {\n").unwrap();
+    let inc = "#include \"hidden.h\"";
+    let src = format!(
+        "#ifdef OTHER\n#define BLOCK\n{inc}\n#else\n#define BLOCK switch (0) case 0: default:\n#endif\n"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], &src, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "BLOCK"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+            );
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "BLOCK",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            assert_eq!(
+                ev.assumed_observed_arms,
+                AssumedObservedArms::Known(
+                    [WaivedArmTarget::SkippedInclude {
+                        file: u.sm.file_name(u.main).to_owned(),
+                        chain_id: 0,
+                        arm_index: 0,
+                        byte_range: wp5296_directive_range(&src, inc),
+                        include_text: inc.to_owned(),
+                    }]
+                    .into()
+                )
+            );
+        });
     }
 }
