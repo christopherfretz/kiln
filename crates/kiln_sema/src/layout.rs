@@ -189,8 +189,18 @@ impl Sema<'_, '_> {
     /// A successful enum layout read also accounts for its representation
     /// in the current written-reference key or declaration extent.
     pub(crate) fn query_type_size_align(&mut self, ty: QualType) -> Option<(u64, u64)> {
+        self.query_size_align(ty, true)
+    }
+
+    /// Maintains the layout cache and digest during a sizeof/alignof operand
+    /// check. Validity alone does not observe the representation of a complete enum.
+    pub(crate) fn record_trait_operand_layout(&mut self, ty: QualType) {
+        self.query_size_align(ty, false);
+    }
+
+    fn query_size_align(&mut self, ty: QualType, reads_enum_layout: bool) -> Option<(u64, u64)> {
         let res = size_align(&self.ast, ty, &self.abi);
-        if res.is_some() {
+        if reads_enum_layout && res.is_some() {
             self.note_enum_layout_read(ty);
         }
         if self.ast.decl_extents.is_on() {

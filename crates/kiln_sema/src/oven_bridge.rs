@@ -474,6 +474,7 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         ctx: &MetaCtx,
         oven: &mut Oven,
     ) -> Result<(), MetaError> {
+        self.sema.ast.written_refs.note_instantiation_gap();
         // The one hook for every op that instantiates (WP-1248): an error
         // in an instantiation the op requires names the evaluation's call
         // frames (`Sema::meta_call_notes`).

@@ -400,6 +400,8 @@ pub struct TestSpec {
     /// that the test file's compile then reads with `-include-pch`
     /// (`spec/harness.md` "Precompiled headers"; WP-1023).
     pub pch: Option<PathBuf>,
+    /// Keep the producer's written-reference mode independent of the ambient verifier.
+    pub pch_no_ref_verifier: bool,
     /// `min-oracle: N`: every clang the test runs must be release N or
     /// later; otherwise a SKIP (`ir_vs_clang` compares the case only under
     /// such an oracle).
@@ -655,6 +657,7 @@ struct Parser {
     pch: Option<PathBuf>,
     /// Line of `pch:` (0: absent).
     pch_line: usize,
+    pch_no_ref_verifier_line: usize,
     min_oracle: Option<u32>,
     requires_llvm: Option<u32>,
     requires_llvm_below: Option<u32>,
@@ -742,6 +745,7 @@ impl Parser {
             as_header_unit_line: 0,
             pch: None,
             pch_line: 0,
+            pch_no_ref_verifier_line: 0,
             min_oracle: None,
             requires_llvm: None,
             requires_llvm_below: None,
@@ -1014,6 +1018,15 @@ impl Parser {
                 } else {
                     self.pch_line = line;
                     self.pch = Some(PathBuf::from(value));
+                }
+            }
+            "pch-no-ref-verifier" => {
+                if value.is_empty() {
+                    self.err(line, "`pch-no-ref-verifier` needs a reason");
+                } else if self.pch_no_ref_verifier_line != 0 {
+                    self.err(line, "duplicate `pch-no-ref-verifier`");
+                } else {
+                    self.pch_no_ref_verifier_line = line;
                 }
             }
             "min-oracle" => match value.parse::<u32>() {
@@ -1621,6 +1634,9 @@ impl Parser {
             let line = self.pch_line;
             self.err(line, "`pch` only applies to `compile-ok`, `compile-fail` and `run` tests");
         }
+        if self.pch_no_ref_verifier_line != 0 && self.pch_line == 0 {
+            self.err(self.pch_no_ref_verifier_line, "`pch-no-ref-verifier` needs `pch:`");
+        }
         if self.two_step_line != 0
             && ((self.module_line == 0 && self.header_unit_line == 0) || expect == Expect::Run)
         {
@@ -1716,6 +1732,7 @@ impl Parser {
             two_step: self.two_step_line != 0,
             as_header_unit: self.as_header_unit_line != 0,
             pch: self.pch,
+            pch_no_ref_verifier: self.pch_no_ref_verifier_line != 0,
             min_oracle: self.min_oracle,
             requires_llvm: self.requires_llvm,
             requires_llvm_below: self.requires_llvm_below,
@@ -2288,6 +2305,22 @@ mod tests {
         }
         let e = errs("//@ expect: pp\n//@ pch: p.h\n");
         assert!(e.iter().any(|e| e.contains("`pch` only applies")), "{e:?}");
+    }
+
+    #[test]
+    fn pch_ref_verifier_opt_out_requires_a_pch_and_a_reason() {
+        assert!(!ok("//@ pch: p.h\n").pch_no_ref_verifier);
+        assert!(
+            ok("//@ pch: p.h\n//@ pch-no-ref-verifier: test an unrecorded prefix\n")
+                .pch_no_ref_verifier
+        );
+        let e = errs("//@ pch: p.h\n//@ pch-no-ref-verifier:\n");
+        assert!(e.iter().any(|e| e.contains("`pch-no-ref-verifier` needs a reason")), "{e:?}");
+        let e = errs("//@ pch-no-ref-verifier: test an unrecorded prefix\n");
+        assert!(e.iter().any(|e| e.contains("`pch-no-ref-verifier` needs `pch:`")), "{e:?}");
+        let e =
+            errs("//@ pch: p.h\n//@ pch-no-ref-verifier: first\n//@ pch-no-ref-verifier: second\n");
+        assert!(e.iter().any(|e| e.contains("duplicate `pch-no-ref-verifier`")), "{e:?}");
     }
 
     /// WP-1802: `as-header-unit`, and `two-step` with `header-unit:`
