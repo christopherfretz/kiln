@@ -648,6 +648,7 @@ impl Sema<'_, '_> {
         }
         if m.implicit && self.is_static_method(d) {
             if let Some(targs) = m.targs {
+                self.note_folded_template_args(targs, loc);
                 self.discard_resolved_nttp_exprs_in_list(targs);
             }
             let e = self.build_decl_ref_qualified(d, loc, shadow, m.nns);
@@ -693,8 +694,7 @@ impl Sema<'_, '_> {
             if self.ast.exprs.get(e).kind() == ExprKind::MemberExpr {
                 // Kept as written for printing (`s.get<0>()`, clang's
                 // `StmtPrinter::VisitMemberExpr`).
-                let targs = self.resolved_written_arg_list_id(targs);
-                let _ = self.ast.exprs.set_member_template_args(e, targs);
+                self.keep_member_template_args(e, targs);
             } else {
                 self.discard_resolved_nttp_exprs_in_list(targs);
             }

@@ -13,7 +13,7 @@ use kiln_source::{Loc, SourceManager};
 use super::{
     A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
     check_skipped_inclusions_for_neutrality, collect_entered_files, condition_stack,
-    has_live_never_entered_header, is_scope_keyword, is_type_head_keyword,
+    has_live_never_entered_header, is_scope_keyword, is_type_head_keyword, short_range_tokens,
 };
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
@@ -159,23 +159,31 @@ pub(super) fn range_tokens(
     }
 }
 
-fn is_guarded_fallback_atom(
+enum FallbackAtom {
+    Integer(u128),
+    PlainIdent,
+}
+
+fn classify_guarded_fallback_atom(
     sm: &SourceManager,
     syms: &Interner,
     opts: LexOptions,
     tokens: &[Token],
-) -> bool {
-    let [token] = unparenthesized(tokens) else { return false };
-    if integer(sm, opts, *token, "").is_some() {
-        return true;
+) -> Option<FallbackAtom> {
+    let [token] = unparenthesized(tokens) else { return None };
+    if let Some(value) = integer(sm, opts, *token, "") {
+        return Some(FallbackAtom::Integer(value));
     }
     if let TokKind::Identifier(id) = token.kind {
         let spelling = syms.as_str(id);
-        return !matches!(spelling, "defined" | "_Pragma" | "__VA_ARGS__" | "__VA_OPT__")
+        if !matches!(spelling, "defined" | "_Pragma" | "__VA_ARGS__" | "__VA_OPT__")
             && !is_scope_keyword(spelling)
-            && !is_type_head_keyword(spelling);
+            && !is_type_head_keyword(spelling)
+        {
+            return Some(FallbackAtom::PlainIdent);
+        }
     }
-    false
+    None
 }
 
 fn is_guarded_fallback_replacement(
@@ -183,18 +191,33 @@ fn is_guarded_fallback_replacement(
     syms: &Interner,
     opts: LexOptions,
     replacement: &[Token],
+    expected: LiveConstant,
 ) -> bool {
     let inner = unparenthesized(replacement);
-    if is_guarded_fallback_atom(sm, syms, opts, inner) {
-        return true;
+    if let Some(atom) = classify_guarded_fallback_atom(sm, syms, opts, inner) {
+        return match (expected, atom) {
+            (LiveConstant::Integer(v), FallbackAtom::Integer(n)) => n == v,
+            (LiveConstant::Integer(_) | LiveConstant::SignedMin(_), FallbackAtom::PlainIdent) => {
+                true
+            }
+            (LiveConstant::SignedMin(_), FallbackAtom::Integer(_)) => false,
+        };
     }
     // Signed-minimum idiom such as `((-INT64_MAX)-1)` or `(-9223372036854775807LL - 1)`.
+    let LiveConstant::SignedMin(expected_mag) = expected else { return false };
     let [lhs @ .., minus, one] = inner else { return false };
     if minus.kind != TokKind::Punct(Punct::Minus) || integer(sm, opts, *one, "") != Some(1) {
         return false;
     }
     let [neg, atom @ ..] = unparenthesized(lhs) else { return false };
-    neg.kind == TokKind::Punct(Punct::Minus) && is_guarded_fallback_atom(sm, syms, opts, atom)
+    if neg.kind != TokKind::Punct(Punct::Minus) {
+        return false;
+    }
+    match classify_guarded_fallback_atom(sm, syms, opts, atom) {
+        Some(FallbackAtom::Integer(n)) => n == expected_mag,
+        Some(FallbackAtom::PlainIdent) => true,
+        None => false,
+    }
 }
 
 /// Audits the full physical body `lo..hi` of a non-taken single-arm
@@ -212,6 +235,7 @@ fn audit_guarded_fallback_body(
     lo: Loc,
     hi: Loc,
     name: &str,
+    expected: LiveConstant,
 ) -> bool {
     const MAX_BODY_TOKENS: usize = 512;
     const MAX_NESTING_DEPTH: u32 = 64;
@@ -314,7 +338,7 @@ fn audit_guarded_fallback_body(
                         });
                         complete
                             && !func_like
-                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl)
+                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl, expected)
                     } else {
                         false
                     }
@@ -336,6 +360,7 @@ fn guarded_fallback_arm(
     opts: LexOptions,
     row: &SkippedMacro,
     name: &str,
+    expected: LiveConstant,
     audited_arms: &mut FxHashSet<CondIx>,
 ) -> Option<CondIx> {
     match (row.parent(), pp.inclusion_of(sm, row.hash)) {
@@ -350,8 +375,7 @@ fn guarded_fallback_arm(
         }
         _ => return None,
     }
-    let (base, _) = sm.entry_bounds(row.hash)?;
-    let arm = condition_stack(sm, pp, base, row.hash)
+    let arm = std::iter::successors(row.cond(), |&c| pp.enclosing(c))
         .filter(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
         .last()?;
     if audited_arms.contains(&arm) {
@@ -366,7 +390,7 @@ fn guarded_fallback_arm(
         return None;
     }
     let syms = Interner::new();
-    let toks = range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
+    let toks = short_range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
     let name_kind = TokKind::Identifier(syms.intern(name));
     let defined = TokKind::Identifier(syms.intern("defined"));
     let kinds: Vec<_> = toks.iter().map(|t| t.kind).collect();
@@ -386,7 +410,7 @@ fn guarded_fallback_arm(
         ) if *d == defined && *id == name_kind => {}
         _ => return None,
     }
-    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name) {
+    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name, expected) {
         return None;
     }
     audited_arms.insert(arm);
@@ -410,8 +434,7 @@ fn skipped_undef_arm(
         }
         _ => return None,
     }
-    let (base, _) = sm.entry_bounds(row.hash)?;
-    let arm = condition_stack(sm, pp, base, row.hash)
+    let arm = std::iter::successors(row.cond(), |&c| pp.enclosing(c))
         .filter(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
         .last()?;
     let cond = pp.cond(arm);
@@ -455,8 +478,9 @@ fn resource_stdint_alternative(
     {
         return None;
     }
-    let (base, _) = sm.entry_bounds(row.hash)?;
-    let arm = condition_stack(sm, pp, base, row.hash)
+    // A skipped directive already records its innermost group. Follow
+    // those links instead of building the unit-wide location index.
+    let arm = std::iter::successors(row.cond(), |&c| pp.enclosing(c))
         .find(|&c| pp.cond(c).outcome() == CondOutcome::NotTaken)?;
     let alt = pp.cond(arm);
     let chain = alt.opener()?;
@@ -471,16 +495,13 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-/// Proves that every skipped `#define` and skipped `#undef` of `name` is
-/// unreachable under the returned A6 conditional-arm receipts (without scanning
-/// unrelated skipped `#include`s; callers layer their own skipped-include
-/// receipts).
-pub(super) fn prove_definitions(
+/// Collects the non-live `(chain, arm)` targets proving every skipped `#define`
+/// and skipped `#undef` of `name` is unreachable under those arms.
+fn collect_definition_targets(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    arms: &CondArmMap,
     name: &str,
-) -> Option<A6Deps> {
+) -> Option<Vec<(CondIx, CondIx)>> {
     let sm = index.sm;
     if live_macro_state_changes(pp, index.syms, name) {
         return None;
@@ -498,7 +519,7 @@ pub(super) fn prove_definitions(
         // including a file whose include guard uses the queried name itself.
         if cond.outcome() != CondOutcome::Taken
             || !cond.is_guard()
-            || range_tokens(sm, &syms, index.opts, cond.cond, cond.end, true)?
+            || short_range_tokens(sm, &syms, index.opts, cond.cond, cond.end, true)?
                 .iter()
                 .any(|token| token.kind == name_kind)
         {
@@ -507,10 +528,10 @@ pub(super) fn prove_definitions(
     }
     let body: Vec<_> = live.def.body().collect();
     let value = live_constant(index, pp, &body)?;
-    let mut deps = A6Deps::None;
+    let mut targets = Vec::new();
     let mut audited_arms = FxHashSet::default();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
-        let (chain, arm) = if row.is_undef() {
+        let target = if row.is_undef() {
             let (chain, arm) = skipped_undef_arm(sm, pp, row)?;
             if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                 != std::cmp::Ordering::Less
@@ -520,7 +541,7 @@ pub(super) fn prove_definitions(
             (chain, arm)
         } else if row.is_define() && !row.function_like {
             if let Some(arm) =
-                guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audited_arms)
+                guarded_fallback_arm(sm, pp, index.opts, row, name, value, &mut audited_arms)
             {
                 if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                     != std::cmp::Ordering::Less
@@ -534,7 +555,25 @@ pub(super) fn prove_definitions(
         } else {
             return None;
         };
-        let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
+        targets.push(target);
+    }
+    (!targets.is_empty()).then_some(targets)
+}
+
+/// Proves that every skipped `#define` and skipped `#undef` of `name` is
+/// unreachable under the returned A6 conditional-arm receipts (without scanning
+/// unrelated skipped `#include`s; callers layer their own skipped-include
+/// receipts).
+pub(super) fn prove_definitions(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+) -> Option<A6Deps> {
+    let targets = collect_definition_targets(index, pp, name)?;
+    let mut deps = A6Deps::None;
+    for (chain, arm) in targets {
+        let target @ ArmTargetLookup::Target(_) = arms.arm_target(index.sm, pp, chain, arm) else {
             return None;
         };
         deps.insert_lookup(target);
@@ -542,25 +581,33 @@ pub(super) fn prove_definitions(
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }
 
-pub(super) fn prove(
+pub(super) fn prove<'a>(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    arms: &CondArmMap,
+    arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    let mut deps = prove_definitions(index, pp, arms, name)?;
+    let targets = collect_definition_targets(index, pp, name)?;
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
-    deps.merge(
-        &check_skipped_inclusions_for_neutrality(
-            index.sm,
-            pp,
-            &entered,
-            &PlacementOptions::with_a6(),
-        )
-        .ok()?,
-    );
+    // Keep the map lazy until both the fallback shape and the cheap
+    // inclusion conflicts have been checked, even for a resource-only row.
+    let arms = std::cell::LazyCell::new(arms);
+    let mut deps = check_skipped_inclusions_for_neutrality(
+        || *arms,
+        index,
+        pp,
+        &entered,
+        &PlacementOptions::with_a6(),
+    )
+    .ok()?;
+    for (chain, arm) in targets {
+        let target @ ArmTargetLookup::Target(_) = arms.arm_target(index.sm, pp, chain, arm) else {
+            return None;
+        };
+        deps.insert_lookup(target);
+    }
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }
