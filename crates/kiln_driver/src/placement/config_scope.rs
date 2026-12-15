@@ -1162,6 +1162,8 @@ struct NameTable {
 mod cond_reach;
 #[allow(dead_code, reason = "Shared API consumed by the subsequent placement passes")]
 mod macro_closure;
+#[allow(dead_code, reason = "Used by Step 7 and the following annotation proof")]
+mod macro_record;
 mod pieces;
 
 impl NameTable {
