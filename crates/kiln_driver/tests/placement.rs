@@ -13880,8 +13880,8 @@ fn wp5301_resource_only_integer_fallback_receipt() {
     }
 }
 
-/// [cpp.replace], [cpp.rescan]. The audited UINT64_MAX line alone does
-/// not establish what its UINT64_C replacement will expand to.
+/// [cpp.replace], [cpp.rescan]. The meaning of the audited `UINT64_MAX`
+/// directive also depends on the replacement for `UINT64_C`.
 fn wp5301_resource_helper_twin(options: &PlacementOptions) {
     let dir = scratch::scratch("wp5301-resource-helper");
     let system = dir.join("sys");
