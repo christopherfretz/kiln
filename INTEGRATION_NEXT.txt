@@ -1,0 +1,5 @@
+integration/next (best effort; never a landing input)
+main 5c5dd1ccf582e2e2d76d11dfb0036eb01c10ec9e
+pr ext/combo-next 15f3ac282de933a36b76b765193e94119031954a (resolved config_scope.rs vs main)
+pr #1773 661623abeabfa57832f4d720f8caff95d87553ec (incl. #1769; lib.rs export union, spec/ast.md union)
+skipped none
