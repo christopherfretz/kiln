@@ -4,9 +4,22 @@
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
-use super::super::paste::*;
+use super::super::paste::{
+    A7PasteProductPolicy, AssumedPasteProducts, MacroNamePresence, MacroNamePresenceKind,
+    MacroNameStatus, MacroNameStatusEvidence, PasteClosure, PasteProduct, PasteProductClass,
+    PasteSite, PasteSiteKind, PasteUnclosed,
+};
 use super::derived_tests::{Atom, Definition, Inputs, arguments};
-use super::*;
+use super::{
+    A6Deps, AssumedObservedArms, Ast, BTreeSet, CondKind, CondOutcome, ConfigScopeIndex, FxHashMap,
+    FxHashSet, HazardCause, InstanceScan, Interner, LexOptions, Lexer, Loc, MacroA6Provenance,
+    NameTable, PlacementAssumptions, PlacementIndex, PlacementOptions, PlacementReason, PpRecord,
+    PpRecordScope, Punct, RawInstance, ScanEvent, SkippedChildEdge, SkippedHeaderCache,
+    SkippedIncSiteResolution, SourceManager, Span, Step7Evidence, Symbol, TokKind,
+    UnknownNeutralityReason, check_skipped_inclusions_for_neutrality, collect_entered_files,
+    has_live_never_entered_header, is_fixed_builtin_macro, is_pp_cond_builtin_op, is_scope_keyword,
+    is_type_head_keyword, lex_paste, macro_neutrality_record_complete,
+};
 
 #[derive(Default)]
 struct Caches {
@@ -650,7 +663,7 @@ impl Proofs {
                     CondKind::Endif => live = stack.pop().unwrap_or(false),
                     _ => {
                         live = stack.last().copied().unwrap_or(false)
-                            && row.outcome() == CondOutcome::Taken
+                            && row.outcome() == CondOutcome::Taken;
                     }
                 }
             }
@@ -662,7 +675,7 @@ impl Proofs {
             }
             let &ScanEvent::Ident { span, sym } = ev else { continue };
             let Some(e) = ctx.table.entries.get(&sym) else { continue };
-            if !e.a7_closed && !(e.user_def && e.has_paste) {
+            if !(e.a7_closed || e.user_def && e.has_paste) {
                 continue;
             }
             let mut names = self.products.get(&sym).cloned().unwrap_or_default();
@@ -736,7 +749,7 @@ impl Proofs {
                     if ctx.syms.as_str(s) == "defined"
                         && matches!(ctx.syms.as_str(kw), "if" | "elif") =>
                 {
-                    defined_operand = true
+                    defined_operand = true;
                 }
                 TokKind::Identifier(s) if self.index.closures.contains_key(ctx.syms.as_str(s)) => {
                     self.index.located_site(
@@ -952,6 +965,7 @@ pub fn macro_name_status(
 
 #[cfg(test)]
 mod tests {
+    use super::super::NameEntry;
     use super::*;
 
     #[test]
