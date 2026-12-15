@@ -6,7 +6,10 @@ use std::process::Command;
 use super::{PpRecordScope, R, before, compile_with_clang, scratch, with_front_end};
 
 const FRAME: &str = "namespace legacy { int HAVE_Z; int moved(); }\n";
+const INITIALIZER: &str = "namespace legacy { int value = HAVE_Z; int moved(); }\n";
 const ATTACK: &str = "-DHAVE_Z=x; } namespace shifted { int y";
+
+const ALIAS: &str = "#define HAVE_Z stable\n#if HAVE_Z\n#endif\n";
 
 fn check(dir: &Path, label: &str, source: &str, flags: &[&str], admits: bool) {
     let cut = before(source, "int moved();");
@@ -62,17 +65,26 @@ fn site_source(dir: &Path, site: Site, body: &str) -> String {
 fn platform(dir: &Path) -> String {
     let sys = dir.join("sys");
     std::fs::create_dir_all(&sys).unwrap();
-    std::fs::write(sys.join("dead.h"), "#if 0\n#define HAVE_Z stable\n#endif\n").unwrap();
-    std::fs::write(sys.join("late.h"), "#define HAVE_Z stable\n").unwrap();
+    std::fs::write(sys.join("dead.h"), "#if 0\n#define HAVE_Z 1\n#endif\n").unwrap();
+    std::fs::write(sys.join("late.h"), "#define HAVE_Z 1\n").unwrap();
     format!("-isystem{}", sys.display())
+}
+
+// A live numeric definition must occur in an initializer. Using a bare
+// identifier as its replacement would independently test that identifier.
+fn twin_frame(label: &str, site: Site) -> (&'static str, &'static str) {
+    if label == "R3" && site != Site::SkippedInclude {
+        (INITIALIZER, "-DHAVE_Z=0; } namespace shifted { int y")
+    } else {
+        (FRAME, ATTACK)
+    }
 }
 
 fn twins(mut run: impl FnMut(&str, &str, &str)) {
     for (label, setup, test, tail) in [
         ("R1", "#if 0\n#define HAVE_Z 1\n#endif\n", "HAVE_Z", ""),
         ("R2", "", "HAVE_Z", "#undef HAVE_Z\n#define HAVE_Z 1\n"),
-        // An identifier keeps 'int HAVE_Z;' well formed with the live definition.
-        ("R3", "#ifndef NO_Z\n#define HAVE_Z stable\n#endif\n", "HAVE_Z", ""),
+        ("R3", "#ifndef NO_Z\n#define HAVE_Z 1\n#endif\n", "HAVE_Z", ""),
         ("R4", "", "HAVE_Z", "#define HAVE_Z 1\n"),
         (
             "R6",
@@ -98,11 +110,13 @@ fn wp5332_unbound_value_tests_open_the_cut() {
     twins(|label, body, tail| {
         for site in [Site::Direct, Site::SkippedInclude, Site::UnconfirmedGuard] {
             let prefix = site_source(&dir, site, body);
-            let source = format!("{prefix}{FRAME}{tail}");
+            let (frame, _) = twin_frame(label, site);
+            let source = format!("{prefix}{frame}{tail}");
             let label = format!("{label} {site:?}");
             check(&dir, &label, &source, &[&sys], false);
             // Isolate the open name from any other reason to reject the header.
-            let control = source.replace("int HAVE_Z;", "int unrelated;");
+            let control =
+                source.replace(frame, "namespace legacy { int unrelated; int moved(); }\n");
             check(&dir, &label, &control, &[&sys], true);
         }
     });
@@ -117,6 +131,13 @@ fn wp5332_native_placement_witnesses() {
         .filter(|clang| Command::new(clang).arg("--version").output().is_ok())
         .collect();
     assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+    for clang in &clangs {
+        let renamed = format!("{ALIAS}{FRAME}auto witness = &legacy::renamed;\n");
+        compile_with_clang(clang, &dir, &renamed, &["-Dstable=renamed"]);
+        let bound =
+            format!("#define stable stable\n{ALIAS}{FRAME}auto witness = &legacy::stable;\n");
+        compile_with_clang(clang, &dir, &bound, &[]);
+    }
     twins(|label, body, tail| {
         for site in [Site::Direct, Site::SkippedInclude, Site::UnconfirmedGuard] {
             // The direct sibling #elif would evaluate the injected tokens.
@@ -125,8 +146,9 @@ fn wp5332_native_placement_witnesses() {
                 continue;
             }
             let prefix = site_source(&dir, site, body);
-            let source = format!("{prefix}{FRAME}{tail}");
-            let mut flags = vec![sys.as_str(), ATTACK];
+            let (frame, attack) = twin_frame(label, site);
+            let source = format!("{prefix}{frame}{tail}");
+            let mut flags = vec![sys.as_str(), attack];
             if label == "R3" {
                 flags.push("-DNO_Z");
             } else if label == "R8" {
@@ -153,9 +175,15 @@ fn wp5332_dominating_definitions_bind_value_tests() {
         "#ifndef CONFIG_H\n#define CONFIG_H\n#define LLVM_ENABLE_THREADS 1\n#endif\n",
     )
     .unwrap();
+    // C1: the definition binds HAVE_Z, but rescanning its replacement
+    // reaches stable. The original alias stays open until stable also binds.
+    let alias = format!("{ALIAS}{FRAME}");
+    check(&dir, "C1-open-alias", &alias, &[], false);
+    let bound = format!("#define stable stable\n{alias}");
+    check(&dir, "C1-bound-alias", &bound, &[], true);
     for (label, config, member) in [
-        ("C1", "#define HAVE_Z stable\n#if HAVE_Z\n#endif\n", "int HAVE_Z;"),
-        ("C2", "#ifdef A\n#define N stable\n#if N\n#endif\n#endif\n", "int N;"),
+        ("C1", "#define HAVE_Z 1\n#if HAVE_Z\n#endif\n", "int v = HAVE_Z;"),
+        ("C2", "#ifdef A\n#define N 1\n#if N\n#endif\n#endif\n", "int N;"),
         (
             "C3",
             "#include \"config.h\"\n#if LLVM_ENABLE_THREADS\n#endif\n",
@@ -175,7 +203,8 @@ fn wp5332_dominating_definitions_bind_value_tests() {
         let source = format!("{config}namespace legacy {{ {member} int moved(); }}\n");
         check(&dir, label, &source, &[], true);
         if label == "C2" {
-            check(&dir, label, &source, &["-DA"], true);
+            let live = source.replace("int N;", "int value = N;");
+            check(&dir, label, &live, &["-DA"], true);
         } else if label == "C4" {
             check(&dir, label, &source, &["-DALT"], true);
         }
@@ -227,10 +256,9 @@ fn wp5332_live_platform_and_feature_operands_stay_closed() {
 fn wp5332_binding_uses_includer_arms_and_instance_order() {
     let dir = scratch::scratch("wp5332-includers");
     let sys = platform(&dir);
-    std::fs::write(dir.join("def.h"), "#define HAVE_Z stable\n").unwrap();
+    std::fs::write(dir.join("def.h"), "#define HAVE_Z 1\n").unwrap();
     std::fs::write(dir.join("test.h"), "#if HAVE_Z\n#endif\n").unwrap();
-    std::fs::write(dir.join("sys/maybe.h"), "#ifdef READY\n#define HAVE_Z stable\n#endif\n")
-        .unwrap();
+    std::fs::write(dir.join("sys/maybe.h"), "#ifdef READY\n#define HAVE_Z 1\n#endif\n").unwrap();
     std::fs::write(dir.join("sys/reset.h"), "#undef HAVE_Z\n").unwrap();
     for (label, prefix, admits) in [
         ("same_arm", "#ifdef A\n#include \"def.h\"\n#include \"test.h\"\n#endif\n", true),
@@ -254,7 +282,12 @@ fn wp5332_binding_uses_includer_arms_and_instance_order() {
         ),
         ("platform_undef", "#include <late.h>\n#include <reset.h>\n#if HAVE_Z\n#endif\n", false),
     ] {
-        let source = format!("{prefix}{FRAME}");
+        let frame = if matches!(label, "skipped_does_not_bind" | "platform_undef") {
+            FRAME
+        } else {
+            INITIALIZER
+        };
+        let source = format!("{prefix}{frame}");
         let mut flags = vec![sys.as_str()];
         if matches!(label, "same_arm" | "sibling") {
             flags.push("-DA");
