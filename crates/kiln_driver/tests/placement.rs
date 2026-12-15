@@ -14073,6 +14073,137 @@ fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
     }
 }
 
+/// [cpp.cond], [dcl.inline], [dcl.attr.grammar].
+#[test]
+fn wp5303_feature_test_attributes_preserve_function_scope() {
+    let dir = scratch::scratch("wp5303-attribute-chain");
+    let source = "\
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define ATTR __forceinline
+#else
+#define ATTR inline
+#endif
+struct C { ATTR void f() {} };
+int cut;
+";
+    let cpp = source
+        .replace("__has_attribute(always_inline)", "__has_cpp_attribute(nodiscard)")
+        .replace("inline __attribute__((always_inline))", "[[nodiscard]] inline")
+        .replace("void f() {}", "int f() { return 1; }");
+    let combined = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for src in [source, &cpp] {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let cut = src.find("int cut").unwrap();
+                for options in [&PlacementOptions::off(), &combined] {
+                    let ev = u
+                        .at_opts(cut, options)
+                        .unwrap_or_else(|e| panic!("{compat} {src} {options:?} {e:?}"));
+                    assert!(ev.assumptions.contains(PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO));
+                }
+            });
+        }
+    }
+}
+
+/// A system fallback can erase a GNU attribute. It cannot introduce a
+/// scope token in its place ([cpp.replace], [namespace.def]).
+#[test]
+fn wp5303_system_attribute_eraser_must_be_empty() {
+    let dir = scratch::scratch("wp5303-system-attribute");
+    let system = dir.join("system");
+    std::fs::create_dir_all(&system).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    let src = "\
+#include <platform.h>
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#else
+#define ATTR inline
+#endif
+ATTR void f() {}
+int cut;
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for replacement in ["", "namespace moved {"] {
+            std::fs::write(
+                system.join("platform.h"),
+                format!("#if 0\n#define __attribute__(x) {replacement}\n#endif\n"),
+            )
+            .unwrap();
+            with_front_end(dir.as_ref(), compat, &args, src, PpRecordScope::Full, |u| {
+                let verdict = u.at(src.find("int cut").unwrap());
+                assert_eq!(
+                    verdict.is_ok(),
+                    replacement.is_empty(),
+                    "{compat} {replacement:?} {verdict:?}"
+                );
+            });
+        }
+    }
+}
+
+/// An inline namespace changes lookup even with balanced braces ([namespace.def]).
+#[test]
+fn wp5303_feature_test_attributes_refuse_unsafe_twins() {
+    let dir = scratch::scratch("wp5303-unsafe-attributes");
+    let source = "\
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define ATTR __forceinline
+#else
+#define ATTR inline
+#endif
+ATTR void f() {}
+int cut;
+";
+    let namespace = source
+        .replace("inline __attribute__((always_inline))", "inline")
+        .replace("ATTR void f() {}", "ATTR namespace N { int member; }")
+        .replace("__forceinline", "");
+    let mut cases = vec![
+        (
+            "indirect",
+            format!("#define OPEN namespace moved {{\n{}", source.replace("__forceinline", "OPEN")),
+        ),
+        ("skipped_defined", format!("#if 0\n#define CHK defined(always_inline)\n#endif\n{source}")),
+        ("skipped", format!("#if 0\n#define always_inline namespace moved {{\n#endif\n{source}")),
+        ("inline_namespace", namespace.clone()),
+        (
+            "namespace_alias",
+            format!("#define NS namespace\n{}", namespace.replace("ATTR namespace", "ATTR NS")),
+        ),
+    ];
+    for replacement in
+        ["{", "}", "namespace moved {", "extern \"C\" {", "int other;", "in ## line", "# arg"]
+    {
+        cases.push((replacement, source.replace("__forceinline", replacement)));
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // An unguarded definition has no conditional chain to cite.
+        let wrapped = format!("#define CHK defined(always_inline)\n#if CHK\n#endif\n{source}");
+        with_front_end(dir.as_ref(), compat, &[], &wrapped, PpRecordScope::Full, |u| {
+            let cut = wrapped.find("int cut").unwrap();
+            let combined =
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+            assert_eq!(u.at(cut), Err(R::UnknownText));
+            assert_eq!(u.at_opts(cut, &combined), Err(R::UnknownText));
+        });
+        for (label, src) in &cases {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let verdict = u.at(src.find("int cut").unwrap());
+                assert!(
+                    matches!(verdict, Err(R::ConditionalArmChangesScope { .. })),
+                    "{label} {compat} {verdict:?}"
+                );
+            });
+        }
+    }
+}
+
 #[test]
 fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
     let dir = scratch::scratch("wp5301-compiler-call");
