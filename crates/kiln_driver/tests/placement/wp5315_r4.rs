@@ -142,3 +142,58 @@ fn wp5315_command_line_pieces_reach_the_tested_product() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// WP-5315, [cpp.include]. Re-entering a guarded header in the R4 gap
+/// must not turn a denied paste into an extra diagnostic at the cut.
+#[test]
+fn wp5315_report_guard_reentry_preserves_opening_hazards() {
+    use PlacementHazardRule::{R2UnstableMacro, R4H1OpeningDirective, R4H2Chain};
+
+    let dir = scratch::scratch("wp5315-guard-reentry");
+    std::fs::write(dir.join("h.h"), "#ifndef H_H\n#define H_H\nint MK(One);\n#endif\n").unwrap();
+    let source = r#"#if 1
+#define MK(x) item_##x
+#endif
+#include "h.h"
+int before_ns;
+#include "h.h"
+namespace outer
+#ifdef NOPE
+#endif
+{ namespace legacy { int x; int moved(); } }
+"#;
+    native(&dir, source, &[]);
+    for compat in COMPATS {
+        with_front_end(&dir, compat, &[], source, PpRecordScope::Full, |u| {
+            let cut = before(source, "int moved");
+            for opts in [PlacementOptions::off(), PlacementOptions::with_a5_discover_all()] {
+                let opts = opts.with_a7_allowlist(Vec::<String>::new());
+                let report = u.hazards(cut, &opts);
+                assert_eq!(report.verdict, Err(PlacementReason::UnknownText));
+                let rows: Vec<_> = report
+                    .hazards
+                    .iter()
+                    .map(|h| {
+                        let site = h.raising_site.as_ref().unwrap();
+                        (
+                            h.rule,
+                            std::path::Path::new(&site.file).file_name().unwrap().to_str().unwrap(),
+                            site.line,
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    rows,
+                    [
+                        (R2UnstableMacro, "h.h", 3),
+                        (R4H1OpeningDirective, "unit.cpp", 8),
+                        (R4H1OpeningDirective, "unit.cpp", 9),
+                        (R4H2Chain, "unit.cpp", 8),
+                        (R4H2Chain, "unit.cpp", 9),
+                    ],
+                    "{compat} {opts:?}"
+                );
+            }
+        });
+    }
+}
