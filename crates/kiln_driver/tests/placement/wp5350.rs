@@ -36,7 +36,21 @@ const INPUTS: &[&str] = &[
     "struct S { int a; S(); };\nS::S() : a{1}\n#ifdef ALT\n{} int va\n#endif\n{}",
     "struct S { int a; S(); };\nS::S() :\n#ifdef ALT\na{1} {} int va\n#else\na{1}\n#endif\n{}",
     "struct S { int a; S(); };\n#ifndef ALT\n#define INIT a{1}\n#else\n#define INIT a{1} {} int va\n#endif\nS::S() : INIT {}",
+    // The last handler ([except.pre]) or its parameter can be
+    // replaced in a sibling arm even when both outer braces stay put.
+    "int f() try { return 0; } catch (int) { return 1; }\n#ifdef ALT\n; int va\n#else\ncatch (...)\n#endif\n{}",
+    "#ifndef ALT\n#define LAST catch (...)\n#else\n#define LAST ; int va\n#endif\nint f() try { return 0; } catch (int) { return 1; } LAST {}",
+    "int f() try { return 0; } catch (int) { return 1; } catch (\n#ifdef ALT\nlong) { return 3; } int va\n#else\n...)\n#endif\n{}",
+    "struct S { int a; S(); }; S::S() try : a{1} {} catch (int) {}\n#ifdef ALT\n; int va\n#else\ncatch (...)\n#endif\n{}",
+    // The conditional in mid.h belongs to another file instance.
+    "int f()\n#include \"mid.h\"\n{}",
 ];
+
+fn with_mid_header(name: &str) -> scratch::ScratchDir {
+    let dir = scratch::scratch(name);
+    std::fs::write(dir.join("mid.h"), "#ifdef ALT\n; int va\n#endif\n").unwrap();
+    dir
+}
 
 const COMPLETE: &[&str] = &[
     "",
@@ -49,6 +63,8 @@ const COMPLETE: &[&str] = &[
     "struct S { int x{}; };",
     "struct S { int a; S(); }; S::S() : a{1} {}",
     "struct S { int a; S(); }; S::S() try : a{1} {} catch (...) {}",
+    // The final compound statement is beyond the handler heads.
+    "int f() try { return 0; } catch (int) { return 1; } catch (...) {\n#ifdef ALT\nreturn 2;\n#endif\nreturn 3;\n}",
     "namespace inner {}",
     "extern \"C\" {}",
     "enum E { zero };",
@@ -92,7 +108,7 @@ fn check(u: &Unit<'_>, src: &str, accept: bool) {
 
 #[test]
 fn wp5350_initializer_ends_only_at_semicolon() {
-    let dir = scratch::scratch("wp5350-init");
+    let dir = with_mid_header("wp5350-init");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
             for (cases, accept) in [(INPUTS, false), (COMPLETE, true)] {
@@ -107,9 +123,40 @@ fn wp5350_initializer_ends_only_at_semicolon() {
     }
 }
 
+// The synthesized coroutine wrapper does not change the written
+// function-body boundaries ([dcl.fct.def.coroutine]).
+#[test]
+fn wp5350_coroutine_compound_ends_the_function() {
+    let dir = scratch::scratch("wp5350-coroutine");
+    let head = "struct T {
+    struct promise_type {
+        T get_return_object() { return {}; }
+        std::suspend_never initial_suspend() noexcept { return {}; }
+        std::suspend_never final_suspend() noexcept { return {}; }
+        void return_void() {}
+        void unhandled_exception() {}
+    };
+};
+T co() { co_return; }";
+    let src = format!("#include <coroutine>\n{}", source(head));
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(&dir, compat, &["-UALT"], &src, scope, |u| check(&u, &src, true));
+        }
+    }
+    let mut pasted = src;
+    pasted.insert_str(cut_offset(&pasted), "namespace pasted { int x; }\n");
+    for clang in ["clang++-19", "clang++-22"] {
+        if Command::new(clang).arg("--version").output().is_ok() {
+            compile_with_clang(clang, &dir, &pasted, &["-UALT"]);
+            compile_with_clang(clang, &dir, &pasted, &["-DALT"]);
+        }
+    }
+}
+
 #[test]
 fn wp5350_native_paste_needs_the_conditional_semicolon() {
-    let dir = scratch::scratch("wp5350-native");
+    let dir = with_mid_header("wp5350-native");
     for clang in ["clang++-19", "clang++-22"] {
         if Command::new(clang).arg("--version").output().is_err() {
             continue;
