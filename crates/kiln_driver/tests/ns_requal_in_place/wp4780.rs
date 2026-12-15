@@ -67,6 +67,7 @@ fn redecl_row(fe: &FrontEnd<'_, '_>, source: &str, declarator: &str) -> WrittenR
         .unwrap_or_else(|| panic!("missing declarator row for {declarator}"))
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn assert_selected_refuses(
     sources: &Sources,
     compat: &str,
@@ -85,19 +86,20 @@ fn assert_selected_refuses(
         let terminal = redecl_row(fe, source, anchor);
         assert_eq!(
             respell_out_of_line_in_place(&session, terminal, &[chosen], acme),
-            Err(expected),
+            Err(expected.clone()),
             "{label} c{compat} out_of_line"
         );
         for form in FORMS {
             assert_eq!(
                 respell_namespace_declarator_in_place(&session, terminal, &[chosen], acme, form),
-                Err(expected),
+                Err(expected.clone()),
                 "{label} c{compat} {form:?}"
             );
         }
     });
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn assert_silent_change_and_refuse(
     label: &str,
     source: &str,
@@ -120,7 +122,7 @@ fn assert_silent_change_and_refuse(
             source,
             sel_nth,
             "legacy::detail::anchor",
-            expected,
+            expected.clone(),
         );
     }
 }

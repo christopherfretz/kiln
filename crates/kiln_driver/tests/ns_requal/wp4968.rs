@@ -446,13 +446,13 @@ fn ptr_operator_declarators_refuse_parentheses_members_and_rebinding() {
         for (written, reasons) in [
             // A function returning a pointer to function or a reference to
             // an array has a parenthesized declarator.
-            ("N::fp", [RequalReason::UnsupportedForm; 2]),
-            ("N::arr", [RequalReason::UnsupportedForm; 2]),
-            ("N::mp", [RequalReason::UnsupportedForm; 2]),
-            ("N::paren", [RequalReason::UnsupportedForm; 2]),
-            ("N::alt", [RequalReason::UnsupportedForm; 2]),
-            ("N::trivia", [RequalReason::TriviaInExtent; 2]),
-            ("N::expand", [RequalReason::InsideMacroInvocation; 2]),
+            ("N::fp", [const { RequalReason::UnsupportedForm }; 2]),
+            ("N::arr", [const { RequalReason::UnsupportedForm }; 2]),
+            ("N::mp", [const { RequalReason::UnsupportedForm }; 2]),
+            ("N::paren", [const { RequalReason::UnsupportedForm }; 2]),
+            ("N::alt", [const { RequalReason::UnsupportedForm }; 2]),
+            ("N::trivia", [const { RequalReason::TriviaInExtent }; 2]),
+            ("N::expand", [const { RequalReason::InsideMacroInvocation }; 2]),
         ] {
             let id = row(fe, src.rfind(written).unwrap() + "N::".len(), RefRole::Redecl);
             for (form, reason) in rooted.into_iter().zip(reasons) {
@@ -657,9 +657,9 @@ int main() {
 /// starts its declarator-id with the key.
 const PROBE_DEFS: [(&str, [Option<RequalReason>; 3]); 28] = {
     use RequalReason::{DeclarativeRow, TrailingReturnForm};
-    const OK: [Option<RequalReason>; 3] = [None; 3];
+    const OK: [Option<RequalReason>; 3] = [const { None }; 3];
     const NO_TRAILING: [Option<RequalReason>; 3] = [None, None, Some(TrailingReturnForm)];
-    const SPECIALIZATION: [Option<RequalReason>; 3] = [Some(DeclarativeRow); 3];
+    const SPECIALIZATION: [Option<RequalReason>; 3] = [const { Some(DeclarativeRow) }; 3];
     [
         ("detail::operator-(const Big &a) {", OK),
         ("detail::operator!", OK),
@@ -745,7 +745,7 @@ fn review_probe_operator_declarators_take_certified_forms() {
                 for ((form, edits), expected) in FORMS.into_iter().zip(&mut edits).zip(expected) {
                     let result =
                         respell_namespace_declarator_admissible(&session, id, 1, target, form);
-                    match (result, expected) {
+                    match (result, expected.clone()) {
                         (Ok(edit), None) => {
                             edits.extend(form_edits(fe, PROBE, &edit, form, (&written, LEGACY)));
                         }

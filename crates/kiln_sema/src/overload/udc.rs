@@ -268,7 +268,7 @@ impl Sema<'_, '_> {
         if self.is_err_expr(mem) {
             return Ok(mem);
         }
-        let Some(call) = self.try_member_call(mem, &[], &mut [], loc, loc) else {
+        let Some(call) = self.try_member_call(mem, &[], &mut [], &mut None, loc, loc) else {
             return Ok(self.recover_err(&[mem], loc));
         };
         if self.is_err_expr(call) {

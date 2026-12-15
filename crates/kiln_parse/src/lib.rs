@@ -841,6 +841,7 @@ fn finish_tu<'a, 'sm>(
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
     let shadow_failed_repeat_mismatches = s.take_shadow_failed_repeat_mismatches();
+    s.finalize_stringized_call_checks();
     let (mut ast, oven) = if let Some(out) = keep_state {
         let (ast, oven, state) = s.into_parts_with_state();
         *out = state;

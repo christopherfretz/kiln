@@ -643,8 +643,8 @@ impl ReturnName {
         at: Loc,
         expected: &[FoundKey],
     ) -> Result<(), RequalReason> {
+        const REFUSAL: RequalReason = RequalReason::TrailingReturnLookup;
         let edited = session.edited_lookup()?;
-        let refusal = RequalReason::TrailingReturnLookup;
         let after = edited
             .lookup_reentered_declarator_name(
                 (at, self.lexical),
@@ -653,13 +653,13 @@ impl ReturnName {
                 self.rooted,
                 (self.name, self.kind),
             )
-            .map_err(|_| refusal)?
-            .ok_or(refusal)?;
+            .map_err(|_| REFUSAL)?
+            .ok_or(REFUSAL)?;
         positioned_found_set(session.ast, edited, self.kind, &after)
             .and_then(|keys| forwarded_found_set(keys, RefRole::Redecl, true))
             .is_some_and(|after_set| found_set_matches(edited, self.kind, &after_set, expected))
             .then_some(())
-            .ok_or(refusal)
+            .ok_or(REFUSAL)
     }
 }
 
@@ -753,12 +753,12 @@ fn return_name(
     word: Symbol,
     tokens: &[Token],
 ) -> Result<(ReturnName, DeclId), RequalReason> {
+    const REFUSAL: RequalReason = RequalReason::TrailingReturnLookup;
     let ast = session.ast;
     let refs = &ast.written_refs;
-    let refusal = RequalReason::TrailingReturnLookup;
     let row = refs.get(id);
     let kind = if row.role == RefRole::Nns { LookupKind::Nested } else { LookupKind::Ordinary };
-    let entity = ast.strip_shadow(row.entity.ok_or(refusal)?);
+    let entity = ast.strip_shadow(row.entity.ok_or(REFUSAL)?);
     let entity = if kind == LookupKind::Nested { ast.resolve_alias(entity) } else { entity };
     let mut component = id;
     let mut parts = Vec::new();
@@ -767,22 +767,22 @@ fn return_name(
         if entry.flags & (REF_DEPENDENT | REF_INEXACT | REF_UNRESOLVED) != 0
             || entry.extra_flags & REF_WOULD_BE_DEPENDENT != 0
         {
-            return Err(refusal);
+            return Err(REFUSAL);
         }
         match entry.qualifier.link() {
             QualLink::None => break (entry.range.lo, false),
-            QualLink::Global => break (refs.global_colon(component).ok_or(refusal)?, true),
+            QualLink::Global => break (refs.global_colon(component).ok_or(REFUSAL)?, true),
             QualLink::Entry(parent) if parent < component => {
                 let range = refs.get(parent).range;
                 let Some(Token { kind: TokKind::Identifier(word), .. }) =
                     tokens.iter().find(|token| token.span == range)
                 else {
-                    return Err(refusal);
+                    return Err(REFUSAL);
                 };
                 parts.push(*word);
                 component = parent;
             }
-            _ => return Err(refusal),
+            _ => return Err(REFUSAL),
         }
     };
     parts.reverse();

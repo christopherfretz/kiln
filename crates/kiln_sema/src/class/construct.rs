@@ -205,7 +205,9 @@ impl Sema<'_, '_> {
             (InitEntity::Base { .. }, _) | (_, ConstructionKind::Delegating)
         );
         let collecting = self.push_attempt_collector();
+        self.written_walk_prov.stringized_probes.pending_ctor = None;
         let sel = self.resolve_ctor_ex(class, args, style, actual);
+        let ctor_probe = self.written_walk_prov.stringized_probes.pending_ctor.take();
         let attempts = if collecting {
             self.pop_attempt_collector()
         } else {
@@ -289,6 +291,10 @@ impl Sema<'_, '_> {
         let k = if args.is_empty() { SpecialKind::DefaultCtor } else { SpecialKind::CopyCtor };
         self.ctor_diag_ty = diag_ty;
         let built = self.use_ctor(sel, ty, class, k, call, loc, entity, site.sites);
+        if let (Some(probe), Some(b)) = (ctor_probe, built) {
+            let target_expr = self.selected_ctor_of_expr(b).map_or(b, |(e, _)| e);
+            self.attach_stringized_probe(probe, target_expr);
+        }
         if matches!(style, InitStyle::Direct | InitStyle::DirectList) {
             self.finish_selected_ctor_attempts(sel, built, attempts);
         } else {

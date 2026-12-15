@@ -5543,15 +5543,70 @@ rows of one written site share it. File-text rows never build one.
 For an edit written in macro argument text,
 `respell_stringized_argument_admissible` returns the namespace path and a
 placement certificate that accepts stringized argument copies alongside
-the delivered name landings (WP-5161, [cpp.stringize]). It requires at
+the delivered name landings (WP-5161, WP-5330, [cpp.stringize]). It requires at
 least one delivered name, and every delivered landing must pass the
 ordinary checks. Each made literal must be delivered unchanged exactly
-once. `Landing::stringized_at` reports that delivered location. The
-caller checks the effects of changing the literal's contents. A
-non-delivery fate refuses by name, and an empty or multiple-delivery
-answer with no other fate gives `Landing(Unrecorded)`. The ordinary
-respell and certificate queries still refuse a stringized copy as
-`Landing(Stringized)`.
+once. `Landing::stringized_at` reports that delivered location and
+`Landing::stringized_kind` reports its AST landing classification
+(`StringizedLandingKind`):
+
+- `Decays`: every AST node containing that delivered string-literal token
+  (including concatenated literals such as `#a "x"` and `"x" #a`) is proved
+  to undergo array-to-pointer decay to a character pointer (for example
+  `const char *` in `std::string("x") + #a`, `printf`/`fputs`/`puts`/`strcmp`,
+  plain `const char *` stream/logger calls, or a pointer initializer) with no
+  overload, converting constructor, template argument deduction, CTAD guide,
+  type query, or array-length-observing operation observing the literal's array
+  bound, and without reaching a constant-evaluation context. For a literal that
+  lands as a call, member call, overloaded-operator, constructor, or CTAD
+  deduction-guide (`[over.match.class.deduct]`) argument without an intervening
+  explicit pointer cast, `Decays` is proved strictly by inspecting sema's
+  complete recorded candidate set (never by finite length sampling): the
+  selected candidate's conversion sequence must decay the array to a pointer
+  (`[conv.array]`), and no candidate in sema's recorded set—viable or
+  non-viable—may be able to deduce or bind from the literal's array type
+  (excluding function/member/operator/constructor templates with
+  `const T(&)[N]`, `const T&`, `T&&`, or reference packs, constrained or
+  SFINAE'd templates, user-defined converting-constructor templates or array
+  overloads, CTAD guides taking array references or `const T&`/`T&&`, and
+  non-template `const char(&)[M]` overloads of any bound, including reversed
+  C++20 comparison slots). If any such candidate exists, if an argument is
+  braced, or if sema recorded no candidate check, the landing answers `Unknown`.
+- `LengthObserved`: the literal's array type or bound is directly observed (for
+  example by `sizeof`, `alignof`, `decltype`, `typeof`, `typeid`, `&#expr`,
+  binding to `const char(&)[N]`/`auto&`/`decltype(auto)`, a selected overload,
+  operator, constructor, or CTAD deduction guide whose conversion sequence
+  binds the array without array-to-pointer decay, `char[]` array initialization,
+  structured bindings, subscripting/pointer arithmetic, conditional-operator
+  `sizeof`/`decltype`, or a string user-defined literal).
+- `Unknown`: the landing could not be proved either `Decays` or
+  `LengthObserved` (for example inside an uninstantiated dependent template;
+  when sema's recorded candidate set or CTAD guide set contains any
+  array-type-sensitive competing candidate—including known over-refusals on
+  libstdc++ `std::cout << #a`, whose candidate set contains the rvalue-stream
+  inserter template `operator<<(_Ostream&&, const _Tp&)`, and C++17+
+  `std::string(#a)`, whose constructor set contains the SFINAE-constrained
+  `basic_string(const _Tp&, const _Alloc& = _Alloc())`; inside a constant-
+  evaluation or constant-usable context per `[expr.const]` such as a non-type
+  template argument, lambda default template argument, `static_assert`,
+  `if constexpr`, `if consteval`, array bound, `constexpr`/`consteval` function
+  or constructor body, `constexpr`/`constinit` variable initializer, or
+  non-volatile `const` integral/enumeration variable initializer; a
+  `static_assert` or attribute message; an `asm` template; a braced argument;
+  an unrecorded call; or an unrecognized AST context). Runtime content or
+  computed-length observation (such as `strlen` or diagnostic printing) is
+  outside this contract, because the stringized content changes with any
+  respelling and callers decide whether runtime text changes are acceptable.
+
+Multiple AST nodes for the same delivered token (such as a template pattern
+and its instantiations) combine with the fail-closed lattice
+`LengthObserved > Unknown > Decays`. `respell_stringized_argument_admissible`
+certifies only when every stringized copy's landing is `Decays`, and otherwise
+refuses with `Landing(StringizedLanding(kinds))` listing every delivered
+stringized landing's classification in preprocessing order. A non-delivery
+fate refuses by name, and an empty or multiple-delivery answer with no other
+fate gives `Landing(Unrecorded)`. The ordinary respell and certificate queries
+still refuse a stringized copy as `Landing(Stringized)`.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members

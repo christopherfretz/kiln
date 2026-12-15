@@ -601,6 +601,21 @@ impl Sema<'_, '_> {
                     return Some(UnresolvedCall::Resolved(self.recover_err(&[e], n.loc()), false));
                 }
                 self.ovl.adl_single = adl.then_some(e);
+                if self.records_written_refs() && braced.iter().all(Option::is_none) {
+                    let probed_args = self.collect_probed_args(args, 0, 0);
+                    if !probed_args.is_empty() {
+                        self.written_walk_prov.stringized_probes.pending_call =
+                            Some(super::stringized_probe::PendingStringizedCall {
+                                call_expr: None,
+                                probed_args,
+                                kind: super::stringized_probe::PendingProbeKind::Call {
+                                    cands: cands.iter().map(|&(c, _)| c).collect(),
+                                    num_args: args.len(),
+                                    winner_ics: None,
+                                },
+                            });
+                    }
+                }
                 return Some(UnresolvedCall::Resolved(e, adl_found.contains(&d)));
             }
         }
@@ -653,6 +668,24 @@ impl Sema<'_, '_> {
         }
         let out = self.resolve_set(&mut set);
         self.ovl.lists.truncate(base);
+        if self.records_written_refs()
+            && let OvlOutcome::Success(b) = out
+            && braced.iter().all(Option::is_none)
+        {
+            let probed_args = self.collect_probed_args(args, 0, 0);
+            if !probed_args.is_empty() {
+                self.written_walk_prov.stringized_probes.pending_call =
+                    Some(super::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: super::stringized_probe::PendingProbeKind::Call {
+                            cands: cands.iter().map(|&(c, _)| c).collect(),
+                            num_args: args.len(),
+                            winner_ics: Some(set.ics_of(b).to_vec()),
+                        },
+                    });
+            }
+        }
         let r = self.finish_overloaded_call(&set, out, name, at, n.loc(), naming, nns, ule, addr);
         self.end_set(set);
         self.discard_explicit_nttp_resolutions(explicit);

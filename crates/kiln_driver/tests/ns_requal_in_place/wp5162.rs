@@ -363,10 +363,10 @@ fn a_macro_opened_namespace_checks_properties_and_member_positions() {
                         #define CLOSE int last = 8; }\nOPEN\nint keep = 2;\nint move_me = 4;\n\
                         CLOSE\nint u(){ return legacy::first + legacy::last; }\n";
     for compat in ["19", "22"] {
-        for &(src, reason) in cases {
+        for (src, reason) in cases {
             Sources::new("", src).check(compat, |fe| {
                 let refusal = session(fe, src, cut).err().unwrap_or_else(|| panic!("{src}"));
-                assert_eq!(refusal.reason, reason, "{src}");
+                assert_eq!(&refusal.reason, reason, "{src}");
                 assert!(refusal.opening.is_some());
             });
         }

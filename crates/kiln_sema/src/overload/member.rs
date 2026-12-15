@@ -579,6 +579,25 @@ impl Sema<'_, '_> {
         }
         let out = self.resolve_set(&mut set);
         self.ovl.lists.truncate(mark);
+        if self.records_written_refs()
+            && let super::OvlOutcome::Success(b) = out
+            && braced.iter().all(Option::is_none)
+            && set.object.is_some()
+        {
+            let probed_args = self.collect_probed_args(args, 0, 0);
+            if !probed_args.is_empty() {
+                self.written_walk_prov.stringized_probes.pending_call =
+                    Some(super::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: super::stringized_probe::PendingProbeKind::MemberCall {
+                            cands: m.decls.clone(),
+                            num_args: args.len(),
+                            winner_ics: set.ics_of(b).to_vec(),
+                        },
+                    });
+            }
+        }
         let won = self.call_winner(&set, out, name, loc, loc, true);
         let won = won.map(|b| {
             let c = set.cand(b);

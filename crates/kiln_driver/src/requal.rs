@@ -75,8 +75,8 @@ pub use introductions::{
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
-    Before, Landing, LandingReason, PlacementCertificate, RenamedHeader, placement_certificate,
-    respell_stringized_argument_admissible,
+    Before, Landing, LandingReason, PlacementCertificate, RenamedHeader, StringizedLandingKind,
+    placement_certificate, respell_stringized_argument_admissible,
 };
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
@@ -1525,7 +1525,7 @@ pub struct AddedUsingDirective<'a> {
 }
 
 /// Why a namespace qualifier edit could not be certified at the written site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RequalReason {
     /// An insertion needs the leader of an unqualified name.
     NotLeader,

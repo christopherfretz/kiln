@@ -80,6 +80,24 @@ impl Sema<'_, '_> {
         no_udc: bool,
     ) -> Selected {
         let (set, out) = self.ctor_overload(class, args, style, actual_ctor, no_udc);
+        if self.records_written_refs()
+            && let OvlOutcome::Success(b) = out
+            && set.args.iter().all(|a| a.list.is_none())
+        {
+            let probed_args = self.collect_probed_args(args, 0, 0);
+            if !probed_args.is_empty() {
+                self.written_walk_prov.stringized_probes.pending_ctor =
+                    Some(crate::overload::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: crate::overload::stringized_probe::PendingProbeKind::Construct {
+                            class,
+                            num_args: args.len(),
+                            winner_ics: set.ics_of(b).to_vec(),
+                        },
+                    });
+            }
+        }
         self.selected_of(set, out)
     }
 

@@ -756,7 +756,7 @@ fn in_place_whole_opening_inside_extern_cxx_certifies_and_runs() {
 /// shadows, and in-place templates remain refused with exact reasons.
 #[test]
 fn in_place_extern_c_export_retained_and_template_refusals() {
-    for &(label, source, select_name, declarator, expected) in LINKAGE_AND_TEMPLATE_REFUSAL_CASES {
+    for (label, source, select_name, declarator, expected) in LINKAGE_AND_TEMPLATE_REFUSAL_CASES {
         let sources = Sources::new("", source);
         for compat in ["19", "22"] {
             sources.check(compat, |fe| {
@@ -772,13 +772,13 @@ fn in_place_extern_c_export_retained_and_template_refusals() {
                 let id = row(fe, source, declarator);
                 assert_eq!(
                     respell_out_of_line_in_place(&session, id, &[chosen], acme),
-                    Err(expected),
+                    Err(expected.clone()),
                     "c{compat} {label} out_of_line"
                 );
                 for form in FORMS {
                     assert_eq!(
                         respell_namespace_declarator_in_place(&session, id, &[chosen], acme, form),
-                        Err(expected),
+                        Err(expected.clone()),
                         "c{compat} {label} {form:?}"
                     );
                 }
@@ -925,13 +925,13 @@ legacy::route::Number &legacy::route::operator+=(legacy::route::Number &a, long 
 /// corresponding rewrite breaks compilation when friendship splits.
 #[test]
 fn in_place_friend_refuses_every_unsound_shape() {
-    for &(label, source, select_idx, expected) in UNSOUND_FRIEND_CASES {
+    for (label, source, select_idx, expected) in UNSOUND_FRIEND_CASES {
         let sources = Sources::new("", source);
         for compat in ["19", "22"] {
             sources.check(compat, |fe| {
                 let ast = fe.ast;
                 let acme = ast.symbols().intern("acme");
-                let chosen = legacy_openings(fe)[select_idx];
+                let chosen = legacy_openings(fe)[*select_idx];
                 let session = RequalSession::new(
                     ast,
                     fe.sm,
@@ -941,13 +941,13 @@ fn in_place_friend_refuses_every_unsound_shape() {
                 let id = row(fe, source, "legacy::route::f");
                 assert_eq!(
                     respell_out_of_line_in_place(&session, id, &[chosen], acme),
-                    Err(expected),
+                    Err(expected.clone()),
                     "c{compat} {label} out_of_line"
                 );
                 for form in FORMS {
                     assert_eq!(
                         respell_namespace_declarator_in_place(&session, id, &[chosen], acme, form),
-                        Err(expected),
+                        Err(expected.clone()),
                         "c{compat} {label} {form:?}"
                     );
                 }

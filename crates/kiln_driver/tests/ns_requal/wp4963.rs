@@ -375,7 +375,7 @@ fn rooted_operator_forms_refuse_trivia_expansion_and_class_members() {
             for form in FORMS {
                 assert_eq!(
                     respell_namespace_declarator_admissible(&session, id, 1, target, form),
-                    Err(reason),
+                    Err(reason.clone()),
                     "{spelling} {form:?}"
                 );
             }

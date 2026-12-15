@@ -1478,7 +1478,7 @@ fn qualified_templates_in_an_inline_child_report_gcc_portability() {
                 };
             assert_eq!(
                 respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
-                Err(reason),
+                Err(reason.clone()),
                 "{}",
                 &src[at..]
             );
@@ -1486,7 +1486,7 @@ fn qualified_templates_in_an_inline_child_report_gcc_portability() {
                 let prefix = row(fe, at, RefRole::Nns);
                 assert_eq!(
                     respell_admissible(&session, prefix, 0, NsRef::Real(ast.tu), false),
-                    Err(reason),
+                    Err(reason.clone()),
                     "{}",
                     &src[at..]
                 );
@@ -3615,7 +3615,7 @@ fn moved_member_forms_keep_separate_source_boundaries() {
             assert_eq!(check(MemberDeclaratorForm::Unrooted), Ok(()));
             assert_eq!(
                 check(MemberDeclaratorForm::ParenthesizedRooted),
-                if directive.is_empty() { Ok(()) } else { Err(can_expand) },
+                if directive.is_empty() { Ok(()) } else { Err(can_expand.clone()) },
             );
             assert_eq!(
                 check(MemberDeclaratorForm::TrailingReturn),
@@ -3916,6 +3916,8 @@ mod wp5204;
 mod wp5230;
 #[path = "ns_requal/wp5250.rs"]
 mod wp5250;
+#[path = "ns_requal/wp5330.rs"]
+mod wp5330;
 
 #[path = "ns_requal/introductions.rs"]
 mod introductions;

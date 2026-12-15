@@ -77,7 +77,7 @@ pub mod written_ref_coverage;
 pub mod written_refs;
 mod x86_builtins;
 
-pub use ast::{Ast, UsingNamed};
+pub use ast::{Ast, StringizedCallCheck, UsingNamed};
 pub use builder::{AstBuilder, DeclHead};
 pub use friend_form::{FriendBinding, FriendBindingRule, FriendBindingStatus};
 pub use friend_view::{AsIf, BeforeFriend, FriendAnswer, FriendRefusal, FriendView};

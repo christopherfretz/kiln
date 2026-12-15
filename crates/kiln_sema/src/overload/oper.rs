@@ -267,7 +267,7 @@ impl Sema<'_, '_> {
     }
 
     /// The class type of `e`, if any.
-    fn operand_class(&self, e: ExprId) -> Option<DeclId> {
+    pub(super) fn operand_class(&self, e: ExprId) -> Option<DeclId> {
         self.ast.types.as_record(self.ety(e))
     }
 
@@ -401,7 +401,7 @@ impl Sema<'_, '_> {
         rewrites: bool,
         overloadable: bool,
     ) -> (OverloadCandidateSet, OvlOutcome, Vec<QualType>, bool) {
-        self.oper_set_inner(form, op, ops, brs, nargs, loc, rewrites, overloadable, None)
+        self.oper_set_inner(form, op, ops, brs, nargs, loc, rewrites, overloadable, None, None)
     }
 
     #[allow(clippy::too_many_arguments, reason = "the operator form and its operands")]
@@ -416,6 +416,7 @@ impl Sema<'_, '_> {
         rewrites: bool,
         overloadable: bool,
         mut provs: Option<&mut Vec<crate::lookup::OperWalkEntry>>,
+        out_nonmembers: Option<&mut Vec<(DeclId, DeclId, bool)>>,
     ) -> (OverloadCandidateSet, OvlOutcome, Vec<QualType>, bool) {
         let member_only = matches!(
             form,
@@ -515,6 +516,14 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        if let Some(out) = out_nonmembers {
+            for &(d, f) in &fns[..n_unqual] {
+                out.push((d, f, false));
+            }
+            for &(d, f) in &fns[n_unqual..] {
+                out.push((d, f, true));
+            }
+        }
         // /3.3: built-in candidates.
         self.add_builtin_candidates(&mut set, op, form, ops, &types);
         let out = self.resolve_set(&mut set);
@@ -600,6 +609,12 @@ impl Sema<'_, '_> {
         }
         let mut oper_provs = Vec::new();
         let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
+        let oper_probed_args = if self.records_written_refs() && brs.iter().all(Option::is_none) {
+            self.collect_probed_args(&ops, 0, 0)
+        } else {
+            Vec::new()
+        };
+        let mut oper_nonmember_cands = Vec::new();
         self.lmarks.suspend(true);
         let (set, out, types, reversible) = self.oper_set_inner(
             form,
@@ -611,6 +626,7 @@ impl Sema<'_, '_> {
             rewrites,
             true,
             track_prov.then_some(&mut oper_provs),
+            (!oper_probed_args.is_empty()).then_some(&mut oper_nonmember_cands),
         );
         self.lmarks.suspend(false);
         // The operator's lookups ran: the mark is taken once they have
@@ -674,9 +690,46 @@ impl Sema<'_, '_> {
                 let c = set.cand(b);
                 let chosen =
                     Chosen { f: c.func(), found: c.found, rewrite: c.rewrite, adl: c.adl_only };
+                let oper_probe = if !oper_probed_args.is_empty() && set.object.is_some() {
+                    let winner_ics = set.ics_of(b).to_vec();
+                    let mut probed_args = oper_probed_args;
+                    if chosen.rewrite.is_reversed() {
+                        for arg in &mut probed_args {
+                            if arg.ast_arg_idx == 0 {
+                                arg.ast_arg_idx = 1;
+                            } else if arg.ast_arg_idx == 1 {
+                                arg.ast_arg_idx = 0;
+                            }
+                        }
+                    }
+                    let extra = if rewrites && matches!(form, OperForm::Binary(_)) {
+                        rewritten_of(op)
+                    } else {
+                        None
+                    };
+                    Some(super::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: super::stringized_probe::PendingProbeKind::Operator {
+                            op,
+                            extra,
+                            reversible,
+                            ops: ops.clone(),
+                            num_operands: 1 + set.args.len(),
+                            nonmember_cands: oper_nonmember_cands
+                                .into_iter()
+                                .map(|(d, _, _)| d)
+                                .collect(),
+                            winner_ics,
+                        },
+                    })
+                } else {
+                    None
+                };
                 self.end_set(set);
-                return self
-                    .finish_operator(form, op, chosen, &ops, &mut brs, args, loc, end, oper_provs);
+                return self.finish_operator(
+                    form, op, chosen, &ops, &mut brs, args, loc, end, oper_provs, oper_probe,
+                );
             }
             OvlOutcome::Deleted(b) => {
                 let f = set.cand(b).func();
@@ -1273,6 +1326,7 @@ impl Sema<'_, '_> {
     /// a rewritten comparison ([over.match.oper]/10-11).
     #[allow(clippy::too_many_arguments, reason = "operator selection and its operands")]
     #[allow(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "finishes operator overload resolution and attaches selection attempts"
     )]
@@ -1287,6 +1341,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         end: Loc,
         oper_provs: Vec<crate::lookup::OperWalkEntry>,
+        oper_probe: Option<super::stringized_probe::PendingStringizedCall>,
     ) -> OperResult {
         let Chosen { f, found, rewrite, adl } = chosen;
         let mut order: Vec<ExprId> = ops.to_vec();
@@ -1349,6 +1404,10 @@ impl Sema<'_, '_> {
             }
             return OperResult::Done(self.recover_err(written, loc));
         };
+        if let Some(probe) = oper_probe {
+            let inner = self.written_oper_peel(call);
+            self.attach_stringized_probe(probe, inner);
+        }
         // clang `DiagnoseUseOfDecl` of the chosen operator function at the
         // operator (the `(` of a call to an object), its return type
         // deduced: an SVE parameter or return type without SVE support.

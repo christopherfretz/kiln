@@ -2253,6 +2253,7 @@ impl Sema<'_, '_> {
                 let result = if matches!(out, OvlOutcome::NoViable) {
                     None
                 } else {
+                    self.record_ctad_init_list_unknown(l);
                     Some(self.ctad_outcome(&set, out, declared, name, how, loc))
                 };
                 self.ovl.lists.truncate(base);
@@ -2265,6 +2266,7 @@ impl Sema<'_, '_> {
         let mut set = self.begin_set(SetKind::Normal, loc);
         let base = self.push_call_args(&mut set, args, braced);
         let out = self.ctad_resolve(&mut set, guides, how, loc);
+        self.record_ctad_stringized_check(args, braced, guides, &set, out);
         let result = self.ctad_outcome(&set, out, declared, name, how, loc);
         self.ovl.lists.truncate(base);
         self.end_set(set);

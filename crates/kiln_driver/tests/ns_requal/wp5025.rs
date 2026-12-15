@@ -46,7 +46,7 @@ fn landing(reason: LandingReason) -> Result<Vec<Symbol>, RequalReason> {
 }
 
 fn verdicts(cert: &kiln_driver::PlacementCertificate) -> Vec<Result<(), RequalReason>> {
-    cert.landings.iter().map(|l| l.verdict).collect()
+    cert.landings.iter().map(|l| l.verdict.clone()).collect()
 }
 
 /// The plain case: a declarator qualifier written in argument text and
@@ -244,7 +244,11 @@ fn undelivered_copies_refuse_by_name() {
             let [c] = spelled(fe, find(&src, "M(C)") + 2, RefRole::Nns)[..] else {
                 panic!("{src}")
             };
-            assert_eq!(respell_admissible(&session, c, 0, n, false), landing(reason), "{src}");
+            assert_eq!(
+                respell_admissible(&session, c, 0, n, false),
+                landing(reason.clone()),
+                "{src}"
+            );
             let cert = placement_certificate(&session, c, 0, n, false).unwrap();
             assert_eq!(cert.admissible(), Err(RequalReason::Landing(reason)), "{cert:?}");
         });
@@ -428,7 +432,7 @@ fn transformed_stringized_copies_still_refuse() {
                 );
                 assert_eq!(
                     respell_stringized_argument_admissible(&session, row, 1, target, false),
-                    Err(RequalReason::Landing(reason)),
+                    Err(RequalReason::Landing(reason.clone())),
                     "{replacement}, compat {compat}"
                 );
             });
@@ -1006,7 +1010,7 @@ fn operand_accessors_with_several_definitions_stay_admitted() {
             assert_eq!(spell(ast, &path, false), "N::");
         }
         let cert = placement_certificate(&session, rows[0], 0, n, false).unwrap();
-        assert_eq!(verdicts(&cert), [Ok(()); 5], "{cert:?}");
+        assert_eq!(verdicts(&cert), [const { Ok(()) }; 5], "{cert:?}");
     });
 }
 

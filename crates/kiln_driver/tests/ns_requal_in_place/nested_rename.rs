@@ -203,6 +203,7 @@ fn check(
 }
 
 /// `build` refuses the session with `reason`.
+#[allow(clippy::needless_pass_by_value)]
 fn refused(
     src: &str,
     build: impl for<'a> Fn(

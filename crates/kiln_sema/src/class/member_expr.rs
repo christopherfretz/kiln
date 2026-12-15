@@ -3340,11 +3340,16 @@ impl Sema<'_, '_> {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches bound member, explicit-object, and pointer-to-member calls"
+    )]
     pub(crate) fn try_member_call(
         &mut self,
         callee: ExprId,
         args: &[ExprId],
         braced: &mut [Option<InitList>],
+        call_probe: &mut Option<crate::overload::stringized_probe::PendingStringizedCall>,
         loc: Loc,
         rparen: Loc,
     ) -> Option<ExprId> {
@@ -3368,7 +3373,15 @@ impl Sema<'_, '_> {
             ExprKind::MemberExpr if self.has_explicit_object(self.ast.exprs.decl(x)) => {
                 let m = self.ast.exprs.decl(x);
                 let resolved = resolved == Some(x);
-                return Some(self.explicit_object_call(x, m, args, braced, resolved, loc, rparen));
+                let mut probe = call_probe.take();
+                if let Some(p) = &mut probe {
+                    for arg in &mut p.probed_args {
+                        arg.ast_arg_idx += 1;
+                    }
+                }
+                return Some(
+                    self.explicit_object_call(x, m, args, braced, resolved, probe, loc, rparen),
+                );
             }
             ExprKind::MemberExpr => {
                 let m = self.ast.exprs.decl(x);
@@ -3408,6 +3421,7 @@ impl Sema<'_, '_> {
                  other member access)"
             );
         };
+        let any_braced = braced.iter().any(Option::is_some);
         let named = method.map(|d| CallCallee { decl: d, overloadable: false, enable_if: true });
         let Some(conv_args) =
             self.convert_call_args(named, callee, args, braced, &proto, loc, rparen)
@@ -3450,6 +3464,23 @@ impl Sema<'_, '_> {
             rparen,
             ExprFlags::NONE,
         );
+        if let Some(probe) = call_probe.take() {
+            self.attach_stringized_probe(probe, call);
+        } else if self.records_written_refs() && !any_braced {
+            let probed_args = self.collect_probed_args(args, 0, 0);
+            if !probed_args.is_empty() {
+                self.attach_stringized_probe(
+                    crate::overload::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: crate::overload::stringized_probe::PendingProbeKind::FnProto {
+                            fn_ty,
+                        },
+                    },
+                    call,
+                );
+            }
+        }
         let call = self.maybe_bind_temporary(call);
         Some(match method {
             Some(m) => self.check_immediate_invocation(call, m, None),
@@ -3471,6 +3502,7 @@ impl Sema<'_, '_> {
         args: &[ExprId],
         braced: &mut [Option<InitList>],
         resolved: bool,
+        call_probe: Option<crate::overload::stringized_probe::PendingStringizedCall>,
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
@@ -3487,7 +3519,16 @@ impl Sema<'_, '_> {
         let mut all_braced = Vec::with_capacity(braced.len() + 1);
         all_braced.push(None);
         all_braced.extend(braced.iter_mut().map(Option::take));
-        self.explicit_object_call_with(m, n.loc(), &kids, &mut all_braced, resolved, loc, rparen)
+        self.explicit_object_call_with(
+            m,
+            n.loc(),
+            &kids,
+            &mut all_braced,
+            resolved,
+            call_probe,
+            loc,
+            rparen,
+        )
     }
 
     /// A call of explicit object member function `m` rebuilt by a
@@ -3505,7 +3546,7 @@ impl Sema<'_, '_> {
         rparen: Loc,
     ) -> ExprId {
         let mut braced = vec![None; args.len()];
-        self.explicit_object_call_with(m, name, args, &mut braced, true, loc, rparen)
+        self.explicit_object_call_with(m, name, args, &mut braced, true, None, loc, rparen)
     }
 
     /// [`Self::explicit_object_call`] given the arguments `kids`, the
@@ -3518,6 +3559,7 @@ impl Sema<'_, '_> {
         kids: &[ExprId],
         all_braced: &mut [Option<InitList>],
         resolved: bool,
+        call_probe: Option<crate::overload::stringized_probe::PendingStringizedCall>,
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
@@ -3536,6 +3578,7 @@ impl Sema<'_, '_> {
             return self.recover_err(kids, loc);
         };
         let f = conv::decay(self, r);
+        let any_braced = all_braced.iter().any(Option::is_some);
         let named = Some(CallCallee { decl: m, overloadable: false, enable_if: !resolved });
         let conv_args = self.convert_call_args(named, r, kids, all_braced, &proto, loc, rparen);
         let Some(conv_args) = conv_args else {
@@ -3548,6 +3591,23 @@ impl Sema<'_, '_> {
         let (ty, vk) = self.call_result(proto.ret(), loc);
         let call =
             self.builder().call(f, &conv_args, ty, vk, loc, rparen, ExprFlags::MEMBER_SYNTAX);
+        if let Some(probe) = call_probe {
+            self.attach_stringized_probe(probe, call);
+        } else if self.records_written_refs() && !any_braced {
+            let probed_args = self.collect_probed_args(kids, 0, 0);
+            if !probed_args.is_empty() {
+                self.attach_stringized_probe(
+                    crate::overload::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: crate::overload::stringized_probe::PendingProbeKind::FnProto {
+                            fn_ty,
+                        },
+                    },
+                    call,
+                );
+            }
+        }
         let call = self.maybe_bind_temporary(call);
         self.check_immediate_invocation(call, m, Some(r))
     }
