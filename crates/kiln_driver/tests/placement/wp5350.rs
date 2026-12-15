@@ -115,3 +115,106 @@ fn wp5350_native_paste_needs_the_conditional_semicolon() {
         }
     }
 }
+
+// Reduced LLVM Compression.cpp: the inactive first definition ends with
+// a brace for which there is no parsed body. The next inactive arm is
+// impossible because its literal include was conclusively NotFound.
+const INHERITED: &str = "namespace num {
+#ifdef USE_FIRST
+int first() { return 1; }
+#else
+int first() { return 0; }
+#endif
+#ifdef USE_SECOND
+#include \"wp5350-does-not-exist.h\"
+int second() { return 1; }
+#else
+int second() { return 0; }
+#endif
+}
+";
+
+fn with_resolved(src: &str, inspect: impl Fn(&Unit<'_>) + Sync) {
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch::scratch("wp5350-inherited");
+    let path = dir.join("unit.cpp");
+    std::fs::write(&path, src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let mut opts = FrontEndOptions::default();
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        opts.pp_record_resolve_skipped = true;
+        opts.decl_extents = true;
+        let args = vec![
+            "-std=c++20".into(),
+            compat.into(),
+            "-fsyntax-only".into(),
+            path.to_string_lossy().into_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let pp = fe.pp.record().unwrap();
+            assert_eq!(pp.skipped_inclusions().len(), 1);
+            assert!(matches!(
+                pp.skipped_inclusions()[0].resolution,
+                kiln_pp::SkippedIncResolution::NotFound
+            ));
+            inspect(&Unit { ast: fe.ast, sm: fe.sm, pp, main: fe.main_file.unwrap() });
+        })
+        .unwrap();
+        assert_eq!((report.errors, report.driver_errors), (0, 0));
+        assert!(report.value.is_some());
+    }
+}
+
+#[test]
+fn wp5350_inherited_edge_keeps_the_original_receipt() {
+    use super::{PlacementHazardRule, WaivedArmTarget, placement_hazards};
+    let cut = INHERITED.rfind("int second()").unwrap();
+    with_resolved(INHERITED, |u| {
+        assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
+        assert!(u.at_opts(cut, &PlacementOptions::with_a5_discover_all()).is_err());
+        let policy = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+        let ev = u.at_opts(cut, &policy).unwrap();
+        assert_eq!(ev, u.at_opts(cut, &PlacementOptions::with_a6()).unwrap());
+        assert_eq!(ev, u.check_in_opts(u.main, cut, u.ns("num"), &policy).unwrap());
+        let arms = ev.assumed_observed_arms.known().unwrap();
+        assert_eq!(arms.len(), 1);
+        assert!(matches!(arms.first(), Some(WaivedArmTarget::ConditionalArm {
+            chain_id: 0, arm_index: 0, condition_text, ..
+        }) if condition_text == "#ifdef USE_FIRST"));
+        // Checking just the aggregate would miss a dropped receipt on
+        // the inherited edge: the previous chain also needs this arm.
+        let report =
+            placement_hazards(u.ast, u.sm, u.pp, u.main, u32::try_from(cut).unwrap(), &policy);
+        let chain = kiln_pp::CondIx::from_index(3);
+        let arm = kiln_pp::CondIx::from_index(4);
+        assert!(
+            report.waived_hazards().any(|h| h.rule == PlacementHazardRule::R4H2Chain
+                && h.reason == R::ConditionalArmChangesScope { chain, arm }
+                && h.a6_receipt == ev.assumed_observed_arms),
+            "{report}"
+        );
+    });
+}
+
+#[test]
+fn wp5350_inherited_edge_cannot_repair_a_dirty_live_entry() {
+    let src = INHERITED
+        .replace("int first() { return 0; }", "int va {}")
+        .replace("int second() { return 0; }", ";");
+    let cut = cut_offset(&src);
+    with_resolved(&src, |u| {
+        let chain = kiln_pp::CondIx::from_index(3);
+        for policy in [
+            PlacementOptions::off(),
+            PlacementOptions::with_a6(),
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+        ] {
+            assert_eq!(
+                u.at_opts(cut, &policy).unwrap_err(),
+                R::ConditionalArmChangesScope { chain, arm: chain }
+            );
+        }
+    });
+}

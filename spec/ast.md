@@ -3895,6 +3895,12 @@ The position must satisfy each step in order.
      It matches the close by nesting within the same arm or through
      the single-arm paired-chain proof above. The same boundary state
      supplies H4's entered-file summary.
+     When an inactive arm is impossible under A1 and A3′ because a
+     literal include is unresolvable, its closing edge inherits the
+     chain's entry boundary. At a live parent, if only the live entry is
+     clean, A6 may carry that entry's exact nonempty known receipt to the
+     inherited edge. This gives no credit for the impossible arm's own
+     tokens. A dirty live entry remains dirty.
      (**H3**) Every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
