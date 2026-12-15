@@ -9,7 +9,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
 
 use super::annotation_uses::Uses;
-use super::compiler_call::{definition_tests_operand, may_spell, skipped_define_tokens};
+use super::compiler_call::{definition_tests_operand, skipped_define_tokens};
 use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{
     A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameTable, NeutralityIndex,
@@ -207,6 +207,7 @@ fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind)
 }
 
 struct Sites<'a> {
+    shape: &'a super::text_shape::TextShape,
     syms: &'a Interner,
     sm: &'a SourceManager,
     operand: TokKind,
@@ -320,13 +321,16 @@ impl Sites<'_> {
         }
     }
 
-    fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
+    fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
         use TokKind::Punct as P;
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
-        let mut context = Context { parens: Some(0), boundary: true };
+        let mut context = Context { parens: Some(0), boundary: entry };
         let mut stack: Vec<Branch> = Vec::new();
         let mut code = Vec::new();
+        if !entry {
+            code.push(TokKind::Eod);
+        }
         let mut candidates = Vec::new();
         loop {
             let tok = lexer.next();
@@ -412,6 +416,7 @@ impl Sites<'_> {
             {
                 return false;
             }
+            context.boundary = self.shape.after(tok.span.lo, context.boundary);
             code.clear();
             if !context.boundary {
                 code.push(TokKind::Eod);
@@ -437,7 +442,16 @@ pub(super) fn positions(
     };
     let closure = super::macro_record::get(placement, ast, sm, pp);
     let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps, closure) else { return false };
+    let shape =
+        placement.text_shape(|| super::text_shape::TextShape::build(sm, pp, index.opts, closure));
+    let wrappers = closure.spellers(name);
+    if !shape.allows(closure, name)
+        || wrappers.iter().any(|&m| !shape.allows(closure, closure.name(m)))
+    {
+        return false;
+    }
     let mut sites = Sites {
+        shape,
         uses,
         syms: &syms,
         sm,
@@ -466,13 +480,17 @@ pub(super) fn positions(
         _ => None,
     });
     for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
-        if (sites.uses.bases.contains(&base) || may_spell(index, sm.text(file), name))
-            && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts))
+        let text = sm.text(file);
+        if (sites.uses.bases.contains(&base)
+            || shape.odd(file)
+            || text.contains(name)
+            || wrappers.iter().any(|&m| text.contains(closure.name(m))))
+            && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts), shape.entry(file))
         {
             return false;
         }
     }
-    sites.used && sites.uses.complete() && !super::annotation_paste::may_form(index, pp, name)
+    sites.used && sites.uses.complete()
 }
 
 pub(super) fn receipt(

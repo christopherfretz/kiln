@@ -1,0 +1,370 @@
+//! One scan of the read file instances. Argument collection is raw: a
+//! delimiter supplied by a different arm, file or macro must not turn a
+//! declaration prefix into a macro argument in another configuration.
+use super::macro_closure::{Flags, MacroClosure};
+use super::pieces::Pieces;
+use super::{
+    CondKind, FileId, FxHashMap, FxHashSet, IncKind, IncOutcome, Interner, LexOptions, LexSeverity,
+    Lexer, Loc, PpRecord, Punct, SkippedIncResolution, SourceManager, Symbol, TokFlags, TokKind,
+    Token,
+};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Exit {
+    Dirty,
+    #[default]
+    Inherit,
+    Clean,
+}
+
+#[derive(Default)]
+pub(super) struct TextShape {
+    complete: bool,
+    args: Pieces,
+    escaped: bool,
+    exits: FxHashMap<Loc, Exit>,
+    dirty: FxHashSet<FileId>,
+    odd: FxHashSet<FileId>,
+}
+
+impl TextShape {
+    pub(super) fn allows(&self, graph: &MacroClosure, name: &str) -> bool {
+        let flags = graph.all_flags();
+        self.complete
+            && graph.complete()
+            && !flags.intersects(Flags::OPENS_PAREN | Flags::CLOSES_PAREN | Flags::ESCAPED)
+            && !self.escaped
+            && (!flags.contains(Flags::PASTE)
+                || !graph.can_form(name, graph.all_pieces(), &self.args))
+    }
+
+    pub(super) fn odd(&self, file: FileId) -> bool {
+        self.odd.contains(&file)
+    }
+
+    pub(super) fn entry(&self, file: FileId) -> bool {
+        !self.dirty.contains(&file)
+    }
+
+    pub(super) fn after(&self, hash: Loc, before: bool) -> bool {
+        match self.exits.get(&hash) {
+            Some(Exit::Dirty) => false,
+            Some(Exit::Clean) => true,
+            _ => before,
+        }
+    }
+
+    pub(super) fn build(
+        sm: &SourceManager,
+        pp: &PpRecord,
+        opts: LexOptions,
+        graph: &MacroClosure,
+    ) -> Self {
+        let syms = Interner::new();
+        let mut scan = Scan {
+            sm,
+            opts,
+            graph,
+            syms: &syms,
+            text: Self::default(),
+            conditions: pp.conds().iter().map(|c| (c.hash, c.kind())).collect(),
+            sites: FxHashMap::default(),
+            prior: FxHashMap::default(),
+            inherited: FxHashMap::default(),
+            seen: FxHashSet::default(),
+        };
+        for inc in pp.incs().iter().filter(|i| i.kind != IncKind::Embed) {
+            if let Some(file) = inc.file {
+                let base = match inc.outcome {
+                    IncOutcome::Entered { base } => Some(base),
+                    _ => None,
+                };
+                scan.sites.insert(inc.hash, (file, base));
+            }
+        }
+        for inc in pp.skipped_inclusions() {
+            if inc.kind != IncKind::Embed
+                && let SkippedIncResolution::Found(f) = inc.resolution
+            {
+                scan.sites.insert(inc.hash, (f, None));
+            }
+        }
+        if graph.all_flags().contains(Flags::BUILTIN) {
+            for digit in b'0'..=b'9' {
+                scan.text.args.insert(&char::from(digit).to_string());
+            }
+        }
+        let mut roots: Vec<_> = pp
+            .prefix_main_files()
+            .iter()
+            .copied()
+            .chain(pp.main_file())
+            .map(|f| (f, sm.loc(f, 0)))
+            .collect();
+        // Forced includes have no directive in the main file.
+        roots.extend(pp.incs().iter().filter_map(|inc| match inc.outcome {
+            IncOutcome::Entered { base } => Some((inc.file?, base)),
+            _ => None,
+        }));
+        for (file, base) in roots {
+            if !scan.seen.contains(&base) && scan.file(file, base).is_none() {
+                return scan.text;
+            }
+        }
+        // A header beginning with another include passes on its own
+        // incoming state. Resolve these edges after all sites are known.
+        let mut pending: Vec<_> = scan.text.dirty.iter().copied().collect();
+        while let Some(parent) = pending.pop() {
+            for &child in scan.inherited.get(&parent).into_iter().flatten() {
+                if scan.text.dirty.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
+        scan.text.complete = true;
+        scan.text
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct State {
+    depth: usize,
+    exit: Exit,
+    paste_run: bool,
+    after_call: bool,
+}
+
+struct Branch {
+    entry: State,
+    joined: Option<State>,
+    has_else: bool,
+}
+
+impl Branch {
+    fn add(&mut self, arm: State) -> Option<()> {
+        let joined = self.joined.get_or_insert(arm);
+        if joined.depth != arm.depth {
+            return None;
+        }
+        joined.exit = joined.exit.min(arm.exit);
+        joined.paste_run |= arm.paste_run;
+        joined.after_call |= arm.after_call;
+        Some(())
+    }
+}
+
+#[derive(Default)]
+struct Stream {
+    state: State,
+    stack: Vec<Branch>,
+    group: Vec<Symbol>,
+    fed: bool,
+    escaped: bool,
+}
+
+impl Stream {
+    fn publish(&mut self, text: &mut TextShape, syms: &Interner) {
+        if self.fed {
+            text.escaped |= self.escaped;
+            for id in self.group.drain(..) {
+                text.args.insert(syms.as_str(id));
+            }
+        }
+        self.group.clear();
+        self.escaped = false;
+    }
+
+    fn arm(&mut self, kind: CondKind, text: &mut TextShape, syms: &Interner) -> Option<()> {
+        if self.state.depth > 0 {
+            self.fed = true;
+            self.publish(text, syms);
+        }
+        if kind.is_opener() {
+            self.stack.push(Branch { entry: self.state, joined: None, has_else: false });
+        } else {
+            let mut branch = self.stack.pop()?;
+            branch.add(self.state)?;
+            if kind == CondKind::Endif {
+                if !branch.has_else {
+                    branch.add(branch.entry)?;
+                }
+                self.state = branch.joined?;
+            } else {
+                self.state = branch.entry;
+                branch.has_else |= kind == CondKind::Else;
+                self.stack.push(branch);
+            }
+        }
+        self.fed = self.state.depth > 0;
+        Some(())
+    }
+}
+
+struct Scan<'a> {
+    sm: &'a SourceManager,
+    graph: &'a MacroClosure,
+    syms: &'a Interner,
+    opts: LexOptions,
+    text: TextShape,
+    conditions: FxHashMap<Loc, CondKind>,
+    sites: FxHashMap<Loc, (FileId, Option<Loc>)>,
+    prior: FxHashMap<FileId, Exit>,
+    inherited: FxHashMap<FileId, Vec<FileId>>,
+    seen: FxHashSet<Loc>,
+}
+
+impl Scan<'_> {
+    fn token(&mut self, file: FileId, flow: &mut Stream, tok: Token) -> Option<()> {
+        use TokKind::Punct as P;
+        let state = &mut flow.state;
+        let mut paste = false;
+        match tok.kind {
+            TokKind::Identifier(id) => {
+                let name = self.syms.as_str(id);
+                paste =
+                    self.graph.id(name).is_some_and(|m| self.graph.reach(m).contains(Flags::PASTE));
+                let odd = self.sm.span_text(tok.span) != Some(name);
+                if odd {
+                    self.text.odd.insert(file);
+                }
+                if state.depth > 0 {
+                    flow.escaped |= odd;
+                    flow.fed |= paste;
+                    flow.group.push(id);
+                }
+            }
+            TokKind::PpNumber if state.depth > 0 => {
+                let s = self.sm.span_text(tok.span)?;
+                flow.escaped |= s.contains('\\');
+                flow.group.push(self.syms.intern(s));
+            }
+            P(Punct::LParen) => {
+                if state.depth == 0 {
+                    flow.fed = state.paste_run || state.after_call;
+                }
+                state.depth += 1;
+            }
+            P(Punct::RParen) => state.depth = state.depth.checked_sub(1)?,
+            _ => {}
+        }
+        state.paste_run = paste || (state.paste_run && matches!(tok.kind, TokKind::Identifier(_)));
+        state.exit = if matches!(tok.kind, P(Punct::Semi | Punct::LBrace | Punct::RBrace)) {
+            Exit::Clean
+        } else {
+            Exit::Dirty
+        };
+        let finish = state.depth == 0 && tok.kind == P(Punct::RParen);
+        state.after_call = finish && flow.fed;
+        if finish {
+            flow.publish(&mut self.text, self.syms);
+        }
+        Some(())
+    }
+
+    fn include(&mut self, file: FileId, state: &mut State, hash: Loc) -> Option<()> {
+        if state.depth != 0 || state.paste_run {
+            return None;
+        }
+        let Some(&(target, base)) = self.sites.get(&hash) else { return Some(()) };
+        match state.exit {
+            Exit::Dirty => {
+                self.text.dirty.insert(target);
+            }
+            Exit::Inherit => self.inherited.entry(file).or_default().push(target),
+            Exit::Clean => {}
+        }
+        let exit = if let Some(base) = base {
+            self.file(target, base)?
+        } else {
+            self.prior.get(&target).copied().unwrap_or(Exit::Dirty)
+        };
+        self.text.exits.insert(hash, exit);
+        if exit != Exit::Inherit {
+            state.exit = exit;
+        }
+        Some(())
+    }
+
+    fn directive(
+        &mut self,
+        file: FileId,
+        flow: &mut Stream,
+        hash: Loc,
+        lex: &mut Lexer<'_>,
+    ) -> Option<()> {
+        lex.set_in_directive(true);
+        let word = lex.next();
+        if word.is_eof() || word.kind == TokKind::Eod {
+            lex.set_in_directive(false);
+            return Some(());
+        }
+        let name = match word.kind {
+            TokKind::Identifier(id) => self.syms.as_str(id),
+            _ => "",
+        };
+        let is_define = name == "define";
+        let is_include = matches!(name, "include" | "include_next" | "import" | "embed");
+        let cond = matches!(
+            name,
+            "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
+        );
+        if cond {
+            flow.arm(*self.conditions.get(&hash)?, &mut self.text, self.syms)?;
+        }
+        if is_include {
+            self.include(file, &mut flow.state, hash)?;
+        }
+        let mut operand = Stream::default();
+        loop {
+            let token = lex.next();
+            if token.is_eof() || token.kind == TokKind::Eod {
+                break;
+            }
+            if is_define {
+                if let TokKind::Identifier(id) = token.kind
+                    && self.sm.span_text(token.span) != Some(self.syms.as_str(id))
+                {
+                    self.text.odd.insert(file);
+                }
+            } else if is_include || cond {
+                self.token(file, &mut operand, token)?;
+            }
+        }
+        lex.set_in_directive(false);
+        (operand.state.depth == 0).then_some(())
+    }
+
+    fn file(&mut self, file: FileId, base: Loc) -> Option<Exit> {
+        if !self.seen.insert(base) {
+            return None;
+        }
+        let mut flow = Stream::default();
+        let syms = self.syms;
+        let mut lex = Lexer::new(self.sm, syms, file, base, self.opts);
+        lex.set_keep_comments(false);
+        lex.set_record_comments(false);
+        loop {
+            let tok = lex.next();
+            if tok.is_eof() {
+                break;
+            }
+            if tok.kind == TokKind::Punct(Punct::Hash)
+                && tok.flags.contains(TokFlags::START_OF_LINE)
+            {
+                self.directive(file, &mut flow, tok.span.lo, &mut lex)?;
+            } else {
+                self.token(file, &mut flow, tok)?;
+            }
+        }
+        if !flow.stack.is_empty()
+            || flow.state.depth != 0
+            || flow.state.paste_run
+            || lex.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error)
+        {
+            return None;
+        }
+        let exit = flow.state.exit;
+        self.prior.entry(file).and_modify(|old| *old = (*old).min(exit)).or_insert(exit);
+        Some(exit)
+    }
+}
