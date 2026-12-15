@@ -2018,7 +2018,11 @@ fn respell_can_name_a_namespace_created_at_the_known_paste() {
         };
         let at = u32::try_from(src.find("\n\n").unwrap() + 1).unwrap();
         let file = fe.main_file.unwrap();
-        assert_eq!(fe.placement_admissible(file, at).unwrap().opening, ast.tu);
+        let adm = fe.placement_admissible(file, at);
+        let rep = fe.placement_hazards(file, at, &kiln_driver::PlacementOptions::off());
+        assert_eq!(rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), adm);
+        assert_eq!(rep.blocking_hazards().count(), 0);
+        assert_eq!(adm.unwrap().opening, ast.tu);
         let paste = [(f, fe.sm.loc(file, at))];
         let session =
             RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &paste)
@@ -2124,7 +2128,11 @@ fn accepted_insertions_preserve_namespace_view_answers_at_both_extremes() {
         for (edge, offset) in [("after {", left), ("before }", right)] {
             let offset = u32::try_from(offset).unwrap();
             let file = fe.main_file.unwrap();
-            let placement = fe.placement_admissible(file, offset).unwrap();
+            let adm = fe.placement_admissible(file, offset);
+            let rep = fe.placement_hazards(file, offset, &kiln_driver::PlacementOptions::off());
+            assert_eq!(rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), adm);
+            assert_eq!(rep.blocking_hazards().count(), 0);
+            let placement = adm.unwrap();
             assert_eq!(ast.first(placement.opening), target);
             let sites_at = [(moved, fe.sm.loc(file, offset))];
             let session =

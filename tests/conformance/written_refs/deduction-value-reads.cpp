@@ -18,9 +18,9 @@
 // to from the trailing return type in `b3`), and a clean sibling deduction
 // next to a charged one in one alias (`fc` in `Both`). A value a partial
 // specialization selects whose `noexcept` operand is proven (`vbp`, read in
-// `fbp` and `fbdp`) charges in both twins: the partial specialization's
-// namespace-scope declaration extent charges the `noexcept` operator
-// (conservative, WP-5062). The answers are checked at the end against `Yes`, so the twin
+// `fbp` and `fbdp`) stays complete in both twins under WP-5099: the partial
+// specialization's namespace-scope declaration extent proves `noexcept(Wn())`.
+// The answers are checked at the end against `Yes`, so the twin
 // over `sizeof(long)` differs only in `W`.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys

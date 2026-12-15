@@ -4,6 +4,7 @@
 mod config_scope;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ns_placement::{
@@ -519,6 +520,383 @@ pub struct ExternalMacroNeutralityEvidence {
     pub assumed_observed_arms: AssumedObservedArms,
 }
 
+/// Physical file location (file name, decoded byte range, and 1-based line)
+/// of a diagnostic site such as a conditional chain opener, directive, or
+/// macro mention (WP-5294).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlacementSite {
+    /// Source file name (or synthetic name such as `"<stdin>"`).
+    pub file: String,
+    /// Decoded byte range `(start, end)` in `file`.
+    pub byte_range: (u32, u32),
+    /// 1-based physical line number of `byte_range.0` (`0` when unavailable).
+    pub line: u32,
+}
+
+impl fmt::Display for PlacementSite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line > 0 {
+            write!(f, "{}:{} ({}..{})", self.file, self.line, self.byte_range.0, self.byte_range.1)
+        } else {
+            write!(f, "{} ({}..{})", self.file, self.byte_range.0, self.byte_range.1)
+        }
+    }
+}
+
+/// Liveness of one conditional arm in the raising inclusion instance (WP-5294).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ArmLiveness {
+    /// Evaluated true and preprocessed (`CondOutcome::Taken`, or taken implicit `#else`).
+    Taken,
+    /// Evaluated false or untaken sibling (`CondOutcome::NotTaken`, `NotEvaluated`,
+    /// or untaken implicit `#else`).
+    NotTaken,
+    /// Nested inside an already-skipped conditional group (`CondOutcome::Dead`).
+    Skipped,
+    /// Liveness could not be determined (incomplete or synthetic chain).
+    Unknown,
+}
+
+impl fmt::Display for ArmLiveness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Taken => "taken",
+            Self::NotTaken => "not-taken",
+            Self::Skipped => "skipped",
+            Self::Unknown => "unknown",
+        })
+    }
+}
+
+/// One conditional arm (or implicit `#else` arm) attached to a diagnostic
+/// [`PlacementHazard`] (WP-5294).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlacementHazardArm {
+    /// Source file name containing the conditional chain.
+    pub file: String,
+    /// 0-based conditional chain index within `file` in physical source order.
+    pub chain_id: u32,
+    /// 0-based arm index within the chain (`0` for `#if`/`#ifdef`/`#ifndef`,
+    /// `1..` for `#elif*`/`#else`, or the number of explicit arms for an
+    /// implicit `#else` keyed at `#endif`).
+    pub arm_index: u32,
+    /// Decoded byte range `(start, end)` of the directive (or `#endif` for an
+    /// implicit `#else`) in `file`.
+    pub byte_range: (u32, u32),
+    /// Exact trimmed source slice of the controlling directive line, or
+    /// `"implicit #else"`.
+    pub condition_text: String,
+    /// Whether this arm was live in the inclusion instance that raised the hazard.
+    pub liveness: ArmLiveness,
+}
+
+impl fmt::Display for PlacementHazardArm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}[chain={},arm={},{}..{},{}]: {}",
+            self.file,
+            self.chain_id,
+            self.arm_index,
+            self.byte_range.0,
+            self.byte_range.1,
+            self.liveness,
+            self.condition_text,
+        )
+    }
+}
+
+/// Why an A5 external-macro assumption set could not be closed to a finite
+/// `Known` name set (WP-5294).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ExternalMacroUnknown {
+    /// A macro alias or macro-body reference could not be closed locally.
+    MacroAlias,
+    /// An open macro underwent `#undef` / redefinition in user text.
+    UndefRedefChain,
+    /// The preprocessing record or source provenance was incomplete or opaque.
+    IncompleteOrOpaque,
+}
+
+impl fmt::Display for ExternalMacroUnknown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::MacroAlias => "macro-alias",
+            Self::UndefRedefChain => "undef-redef-chain",
+            Self::IncompleteOrOpaque => "incomplete-or-opaque",
+        })
+    }
+}
+
+/// Typed step/rule that raised a diagnostic [`PlacementHazard`] (WP-5294).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PlacementHazardRule {
+    /// Steps 1–6 lexical / structural / gap / outer-enclosing check.
+    GapOrBoundary,
+    /// Step 7 pre-check (`DefinedInMacro`, BMI image, or `SystemIncludesUserText`).
+    Step7Precheck,
+    /// Step 7 R1: conditional chain with a non-inert / scope-changing arm.
+    R1InactiveBranch,
+    /// Step 7 R1: skipped `#include` / `#include_next` / `#import` directive.
+    R1SkippedInclude,
+    /// Step 7 R1: unterminated conditional chain crossing the cut.
+    R1CrossesChain,
+    /// Step 7 R2: unstable or hot macro expansion before the cut.
+    R2UnstableMacro,
+    /// Step 7 R3: live non-inert directive, `#pragma`, failed `#include`, or lex error.
+    R3LiveDirectiveOrText,
+    /// Step 7 R4 (H1): directive inside an enclosing namespace opening head.
+    R4H1OpeningDirective,
+    /// Step 7 R4 (H2): conditional directive in gap not at declaration boundary.
+    R4H2Chain,
+    /// Step 7 R4 (H3): unstable macro mention in gap.
+    R4H3GapMacro,
+    /// Step 7 R4 (H4): entered or guard-skipped `#include` in gap not ending at boundary.
+    R4H4GapInclude,
+    /// Step 7 Rule E: conditional or non-unique entry along the includer path.
+    RuleEConditionalEntry,
+    /// Step 7 A5: external-macro openness hazard (waivable under A5).
+    A5ExternalMacro,
+    /// Step 7 A6: candidate waived arm or `#include` site was live in another
+    /// inclusion instance of the same compile command (fail-closed conflict).
+    A6LiveConflict,
+    /// Step 7 A6: non-live arm or skipped `#include` site lacked stable
+    /// provenance (`AssumedObservedArms::Unknown`).
+    A6UnidentifiableArm,
+    /// Step 7 prefix / forced-include boundary hazard.
+    PrefixBoundary,
+}
+
+impl fmt::Display for PlacementHazardRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::GapOrBoundary => "GapOrBoundary",
+            Self::Step7Precheck => "Step7Precheck",
+            Self::R1InactiveBranch => "R1InactiveBranch",
+            Self::R1SkippedInclude => "R1SkippedInclude",
+            Self::R1CrossesChain => "R1CrossesChain",
+            Self::R2UnstableMacro => "R2UnstableMacro",
+            Self::R3LiveDirectiveOrText => "R3LiveDirectiveOrText",
+            Self::R4H1OpeningDirective => "R4H1OpeningDirective",
+            Self::R4H2Chain => "R4H2Chain",
+            Self::R4H3GapMacro => "R4H3GapMacro",
+            Self::R4H4GapInclude => "R4H4GapInclude",
+            Self::RuleEConditionalEntry => "RuleEConditionalEntry",
+            Self::A5ExternalMacro => "A5ExternalMacro",
+            Self::A6LiveConflict => "A6LiveConflict",
+            Self::A6UnidentifiableArm => "A6UnidentifiableArm",
+            Self::PrefixBoundary => "PrefixBoundary",
+        })
+    }
+}
+
+/// First leaf contributor of an unclosable [`AssumedExternalMacros::Unknown`]
+/// dependency in a diagnostic [`PlacementHazardReport`] (spec/ast.md §4.3.1,
+/// WP-5294).
+///
+/// Recorded directly from the first unmerged per-chain or leaf hazard whose A5
+/// dependency set is `Unknown`, separately from the cut's first blocking
+/// refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct A5UnknownContributor {
+    /// Why the A5 dependency set could not be closed to a finite `Known` set.
+    pub reason: ExternalMacroUnknown,
+    /// Originating macro name when known (e.g. an alias or `#undef`-redefined
+    /// macro).
+    pub macro_name: Option<String>,
+    /// Source site of the controlling conditional chain opener, if any.
+    pub chain_opener: Option<PlacementSite>,
+    /// Exact source site (macro mention or directive) that raised the `Unknown`
+    /// hazard, if available.
+    pub raising_site: Option<PlacementSite>,
+}
+
+impl fmt::Display for A5UnknownContributor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Unknown({}", self.reason)?;
+        if let Some(name) = &self.macro_name {
+            write!(f, ": {name}")?;
+        }
+        f.write_str(")")?;
+        if let Some(site) = &self.chain_opener {
+            write!(f, " at {site}")?;
+        }
+        if let Some(site) = &self.raising_site
+            && self.chain_opener.as_ref() != Some(site)
+        {
+            write!(f, " raised_at {site}")?;
+        }
+        Ok(())
+    }
+}
+
+/// One diagnostic hazard raised while analyzing a placement cut (spec/ast.md
+/// §4.3.1, WP-5294).
+///
+/// Diagnostic-only: never alters certification verdicts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacementHazard {
+    /// Exact [`PlacementReason`] this hazard raises when non-waived.
+    pub reason: PlacementReason,
+    /// Typed step/rule that raised this hazard.
+    pub rule: PlacementHazardRule,
+    /// Source site of the controlling conditional chain opener (or directive /
+    /// include site when there is no enclosing conditional witness), if
+    /// available.
+    pub chain_opener: Option<PlacementSite>,
+    /// Exact source site (macro mention, directive, or include) that raised
+    /// this hazard, distinguishing multiple entries from the same conditional
+    /// chain.
+    pub raising_site: Option<PlacementSite>,
+    /// All arms of the associated conditional chain (when applicable), each
+    /// with its canonical coordinates and liveness in the raising instance.
+    pub arms: Vec<PlacementHazardArm>,
+    /// External macro names needed to waive this hazard under A5 (or
+    /// [`AssumedExternalMacros::Unknown`] when unclosable; `None` when not A5).
+    pub a5_macros: AssumedExternalMacros,
+    /// Typed cause when `a5_macros` is [`AssumedExternalMacros::Unknown`].
+    pub a5_unknown_reason: Option<ExternalMacroUnknown>,
+    /// Originating macro name when `a5_macros` is
+    /// [`AssumedExternalMacros::Unknown`], if known.
+    pub a5_unknown_macro: Option<String>,
+    /// A6 waived-arm receipt(s) this hazard needs or already relies upon
+    /// (`ConditionalArm` / `SkippedInclude` / `Unknown` / `None`).
+    pub a6_receipt: AssumedObservedArms,
+    /// Assumptions that waived this hazard under the caller's [`PlacementOptions`].
+    /// Empty ([`PlacementAssumptions::NONE`]) iff this hazard is still blocking.
+    pub waived_by: PlacementAssumptions,
+}
+
+impl PlacementHazard {
+    /// Constructs a blocking steps 1–6 (`GapOrBoundary`) hazard at `site`.
+    #[must_use]
+    pub(crate) fn gap_or_boundary(reason: PlacementReason, site: Option<PlacementSite>) -> Self {
+        Self {
+            reason,
+            rule: PlacementHazardRule::GapOrBoundary,
+            chain_opener: site.clone(),
+            raising_site: site,
+            arms: Vec::new(),
+            a5_macros: AssumedExternalMacros::None,
+            a5_unknown_reason: None,
+            a5_unknown_macro: None,
+            a6_receipt: AssumedObservedArms::None,
+            waived_by: PlacementAssumptions::NONE,
+        }
+    }
+
+    /// Formats this hazard with a caller-chosen status label (e.g. `"BLOCKING"`,
+    /// `"WAIVED"`, or `"EXEMPTED"`).
+    ///
+    /// # Errors
+    /// Propagates any formatting error from `f`.
+    pub fn fmt_with_status(&self, f: &mut fmt::Formatter<'_>, status: &str) -> fmt::Result {
+        write!(f, "[{status}] {} ({:?})", self.rule, self.reason)?;
+        if let Some(site) = &self.chain_opener {
+            write!(f, " at {site}")?;
+        }
+        if let Some(site) = &self.raising_site
+            && self.chain_opener.as_ref() != Some(site)
+        {
+            write!(f, " raised_at {site}")?;
+        }
+        if !self.waived_by.is_empty() {
+            write!(f, " waived_by={:?}", self.waived_by.tags())?;
+        }
+        match &self.a5_macros {
+            AssumedExternalMacros::None => {}
+            AssumedExternalMacros::Known(names) => {
+                write!(f, " a5={names:?}")?;
+            }
+            AssumedExternalMacros::Unknown => {
+                match (self.a5_unknown_reason, &self.a5_unknown_macro) {
+                    (Some(cause), Some(name)) => write!(f, " a5=Unknown({cause}: {name})")?,
+                    (Some(cause), None) => write!(f, " a5=Unknown({cause})")?,
+                    (None, Some(name)) => write!(f, " a5=Unknown({name})")?,
+                    (None, None) => f.write_str(" a5=Unknown")?,
+                }
+            }
+        }
+        match &self.a6_receipt {
+            AssumedObservedArms::None => {}
+            AssumedObservedArms::Known(arms) => {
+                write!(f, " a6={arms:?}")?;
+            }
+            AssumedObservedArms::Unknown => {
+                write!(f, " a6=Unknown")?;
+            }
+        }
+        for arm in &self.arms {
+            write!(f, "\n  arm: {arm}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for PlacementHazard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let status = if self.waived_by.is_empty() { "BLOCKING" } else { "WAIVED" };
+        self.fmt_with_status(f, status)
+    }
+}
+
+/// Full multi-hazard diagnostic report for one placement cut (spec/ast.md
+/// §4.3.1, WP-5294).
+///
+/// Diagnostic-only: `verdict` is guaranteed to equal
+/// [`placement_admissible_with_options`] / [`placement_admissible_in_with_options`],
+/// and `verdict.is_ok()` holds if and only if `blocking_hazards()` is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacementHazardReport {
+    /// Exact certification verdict matching `placement_admissible[_in]_with_options`.
+    pub verdict: Result<PlacementEvidence, PlacementReason>,
+    /// Every hazard raised across the cut in deterministic evaluation order
+    /// (both blocking and waived).
+    pub hazards: Vec<PlacementHazard>,
+    /// First unmerged leaf/per-chain contributor of
+    /// [`AssumedExternalMacros::Unknown`], recorded separately from the cut's
+    /// first blocking refusal.
+    pub first_unknown_a5: Option<A5UnknownContributor>,
+}
+
+impl PlacementHazardReport {
+    /// Iterates over every non-waived (blocking) hazard in evaluation order.
+    pub fn blocking_hazards(&self) -> impl Iterator<Item = &PlacementHazard> {
+        self.hazards.iter().filter(|h| h.waived_by.is_empty())
+    }
+
+    /// Iterates over every hazard waived under the caller's [`PlacementOptions`].
+    pub fn waived_hazards(&self) -> impl Iterator<Item = &PlacementHazard> {
+        self.hazards.iter().filter(|h| !h.waived_by.is_empty())
+    }
+}
+
+impl fmt::Display for PlacementHazardReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.verdict {
+            Ok(ev) => write!(
+                f,
+                "verdict: OK (assumptions={:?}, hazards={})",
+                ev.assumptions.tags(),
+                self.hazards.len()
+            )?,
+            Err(r) => write!(
+                f,
+                "verdict: REFUSED ({r:?}, blocking={}, total={})",
+                self.blocking_hazards().count(),
+                self.hazards.len()
+            )?,
+        }
+        if let Some(unknown) = &self.first_unknown_a5 {
+            write!(f, "\nfirst_unknown_a5: {unknown}")?;
+        }
+        for h in &self.hazards {
+            write!(f, "\n- {h}")?;
+        }
+        Ok(())
+    }
+}
+
 /// Why a file offset cannot be certified as a place for a paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlacementReason {
@@ -685,6 +1063,83 @@ pub fn placement_admissible_in_with_options(
 ) -> Result<PlacementEvidence, PlacementReason> {
     placement_admissible_in_with_evidence_and_base(ast, sm, pp, file, offset, outer, options)
         .map(|(ev, _)| ev)
+}
+
+/// Diagnostic-only multi-hazard query for a TU-wide placement cut (spec/ast.md
+/// §4.3.1, WP-5294).
+///
+/// Unlike [`placement_admissible_with_options`], which stops at the first
+/// refusal, this collects **every** step-7 hazard across the cut in a single
+/// pass (both blocking and waived under `options`) while guaranteeing exact
+/// verdict equality with [`placement_admissible_with_options`].
+#[must_use]
+pub fn placement_hazards(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    options: &PlacementOptions,
+) -> PlacementHazardReport {
+    placement_hazards_in(ast, sm, pp, file, offset, ast.tu, options)
+}
+
+/// Diagnostic-only multi-hazard query for a scoped placement cut relative to
+/// `outer` (spec/ast.md §4.3.1, WP-5294).
+///
+/// Collects **every** step-7 hazard across the cut in a single pass while
+/// guaranteeing exact verdict equality with
+/// [`placement_admissible_in_with_options`].
+#[must_use]
+pub fn placement_hazards_in(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+    options: &PlacementOptions,
+) -> PlacementHazardReport {
+    let single_early = |reason: PlacementReason| {
+        let site = sm.file_len(file).map(|len| {
+            let off = offset.min(len);
+            let loc = sm.loc(file, off);
+            let line = sm.line_col(loc).map_or(0, |lc| lc.line);
+            PlacementSite { file: sm.file_name(file).to_owned(), byte_range: (off, off), line }
+        });
+        PlacementHazardReport {
+            verdict: Err(reason),
+            hazards: vec![PlacementHazard::gap_or_boundary(reason, site)],
+            first_unknown_a5: None,
+        }
+    };
+    let (placement, base, at, gap_lo) =
+        match placement_admissible_lexical(ast, sm, pp, file, offset) {
+            Ok(v) => v,
+            Err(reason) => return single_early(reason),
+        };
+    let outer_first = match outer_first_decl(ast, sm, base, at, placement.opening, outer) {
+        Ok(v) => v,
+        Err(reason) => return single_early(reason),
+    };
+    let Some(index) =
+        ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+    else {
+        return single_early(PlacementReason::NoRecord);
+    };
+    config_scope::collect_config_scope_hazards(
+        ast,
+        sm,
+        pp,
+        index,
+        placement,
+        gap_lo,
+        base,
+        at,
+        outer_first,
+        &[],
+        options,
+    )
 }
 
 /// Evaluates whether external macro `name` is head-neutral across the compile
@@ -1116,6 +1571,38 @@ impl crate::front_end::FrontEnd<'_, '_> {
     ) -> Result<PlacementEvidence, PlacementReason> {
         let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
         placement_admissible_in_with_options(self.ast, self.sm, pp, file, offset, outer, options)
+    }
+
+    /// Diagnostic-only multi-hazard query for a TU-wide placement cut
+    /// (spec/ast.md §4.3.1, WP-5294). See [`placement_hazards`].
+    #[must_use]
+    pub fn placement_hazards(
+        &self,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+    ) -> PlacementHazardReport {
+        self.placement_hazards_in(file, offset, self.ast.tu, options)
+    }
+
+    /// Diagnostic-only multi-hazard query for a scoped placement cut relative
+    /// to `outer` (spec/ast.md §4.3.1, WP-5294). See [`placement_hazards_in`].
+    #[must_use]
+    pub fn placement_hazards_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+        options: &PlacementOptions,
+    ) -> PlacementHazardReport {
+        let Some(pp) = self.pp.record() else {
+            return PlacementHazardReport {
+                verdict: Err(PlacementReason::NoRecord),
+                hazards: vec![PlacementHazard::gap_or_boundary(PlacementReason::NoRecord, None)],
+                first_unknown_a5: None,
+            };
+        };
+        placement_hazards_in(self.ast, self.sm, pp, file, offset, outer, options)
     }
 
     /// Evaluates whether external macro `name` is head-neutral across this

@@ -87,6 +87,20 @@ constexpr int kLater = UNUSED_OPEN;
                 at_boundary: Some(BoundarySide::StartsSegment),
             }];
 
+            // Verify diagnostic-mode verdict equality across all A5 policies on cut_off.
+            let allow_partial = PlacementOptions::with_a5_allowlist(["PATH_MAX"]);
+            for opts in
+                [&PlacementOptions::off(), &discover, &allow_exact, &allow_partial, &allow_empty]
+            {
+                let norm = fe.placement_admissible_with_options(main, cut_off, opts);
+                let rep = fe.placement_hazards(main, cut_off, opts);
+                assert_eq!(rep.verdict, norm, "{compat} wp5278 cut_off verdict mismatch");
+                match &norm {
+                    Ok(_) => assert_eq!(rep.blocking_hazards().count(), 0),
+                    Err(r) => assert_eq!(rep.blocking_hazards().next().unwrap().reason, *r),
+                }
+            }
+
             // 1. Split cut: discovery returns exact 2-name set (no UNUSED_OPEN).
             let sess_disc = RequalSession::with_split_segments_options(
                 fe.ast,
