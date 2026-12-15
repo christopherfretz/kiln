@@ -139,7 +139,7 @@ impl A6Deps {
     fn insert_lookup(&mut self, lookup: ArmTargetLookup) {
         match (self, lookup) {
             (slot, ArmTargetLookup::LiveElsewhere | ArmTargetLookup::Unterminated) => {
-                *slot = Self::Conflict
+                *slot = Self::Conflict;
             }
             (Self::Conflict | Self::Unknown, _) => {}
             (slot, ArmTargetLookup::Unidentifiable) => *slot = Self::Unknown,
@@ -14435,7 +14435,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
 
     let cond_arm_map = *map;
     for sinc in unentered {
-        deps.insert_lookup(skipped_inclusion_lookup(sm, pp, &cond_arm_map, sinc.hash));
+        deps.insert_lookup(skipped_inclusion_lookup(sm, pp, cond_arm_map, sinc.hash));
     }
 
     if deps.has_conflict() {
@@ -14497,6 +14497,15 @@ pub(crate) fn external_macro_neutrality(
     external_macro_neutrality_with_options(ast, sm, pp, name, &PlacementOptions::off()).verdict
 }
 
+fn plain_neutrality(verdict: ExternalMacroNeutrality) -> ExternalMacroNeutralityEvidence {
+    ExternalMacroNeutralityEvidence {
+        verdict,
+        assumptions: PlacementAssumptions::NONE,
+        assumed_observed_arms: AssumedObservedArms::None,
+        assumed_paste_products: AssumedPasteProducts::None,
+    }
+}
+
 /// Per-command external-macro head-neutrality query accepting caller opt-in
 /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
 /// (spec/ast.md §4.3.1, WP-5282).
@@ -14507,14 +14516,10 @@ pub(crate) fn external_macro_neutrality_with_options(
     name: &str,
     options: &PlacementOptions,
 ) -> ExternalMacroNeutralityEvidence {
-    let plain = |verdict| ExternalMacroNeutralityEvidence {
-        verdict,
-        assumptions: PlacementAssumptions::NONE,
-        assumed_observed_arms: AssumedObservedArms::None,
-        assumed_paste_products: AssumedPasteProducts::None,
-    };
     if pp.scope() != PpRecordScope::Full {
-        return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
+        return plain_neutrality(ExternalMacroNeutrality::Unknown(
+            UnknownNeutralityReason::IncompleteRecord,
+        ));
     }
     // The same command supplies both the fallback and skipped-include
     // receipts. Index its arms only after the cheap checks succeed.
@@ -14527,7 +14532,7 @@ pub(crate) fn external_macro_neutrality_with_options(
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
-                return plain(ExternalMacroNeutrality::NonNeutral(prov));
+                return plain_neutrality(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
                 if !matches!(
@@ -14536,7 +14541,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                 ) || !options.a6_observed_configurations
                     || !macro_neutrality_record_complete(pp)
                 {
-                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                    return plain_neutrality(ExternalMacroNeutrality::Unknown(reason));
                 }
                 let proof = match reason {
                     UnknownNeutralityReason::SkippedDefine => {
@@ -14559,13 +14564,13 @@ pub(crate) fn external_macro_neutrality_with_options(
                     _ => unreachable!("checked fallback reason"),
                 };
                 let Some(deps) = proof else {
-                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                    return plain_neutrality(ExternalMacroNeutrality::Unknown(reason));
                 };
                 if !external.is_none()
                     && (!matches!(options.a5, A5ExternalMacroPolicy::Allowlist(_))
                         || !a5_policy_admits(options, &external))
                 {
-                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                    return plain_neutrality(ExternalMacroNeutrality::Unknown(reason));
                 }
                 fallback = Some((reason, deps));
             }
@@ -14573,27 +14578,29 @@ pub(crate) fn external_macro_neutrality_with_options(
         }
     }
     if !macro_neutrality_record_complete(pp) {
-        return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
+        return plain_neutrality(ExternalMacroNeutrality::Unknown(
+            UnknownNeutralityReason::IncompleteRecord,
+        ));
     }
     let entered_files = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered_files) {
-        return plain(ExternalMacroNeutrality::Unknown(
+        return plain_neutrality(ExternalMacroNeutrality::Unknown(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
     match check_skipped_inclusions_for_neutrality(|| &arms, &index, pp, &entered_files, options) {
-        Err(()) => {
-            plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
-        }
+        Err(()) => plain_neutrality(ExternalMacroNeutrality::Unknown(
+            UnknownNeutralityReason::NeverEnteredHeader,
+        )),
         Ok(mut deps) => {
             if let Some((reason, fallback_deps)) = fallback {
                 deps.merge(&fallback_deps);
                 if matches!(deps, A6Deps::Unknown | A6Deps::Conflict) {
-                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                    return plain_neutrality(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
             let mut result = match deps {
-                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
+                A6Deps::None => plain_neutrality(ExternalMacroNeutrality::HeadNeutral),
                 deps => ExternalMacroNeutralityEvidence {
                     verdict: ExternalMacroNeutrality::HeadNeutral,
                     assumptions: if external.is_none() {

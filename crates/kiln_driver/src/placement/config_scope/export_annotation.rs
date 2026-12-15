@@ -375,6 +375,16 @@ impl Sites<'_> {
         context.boundary = boundary(code);
     }
 
+    fn wrapper_use(&mut self, tok: &Token, context: &Context, active: bool) -> bool {
+        if self.uses.pasted.contains(&tok.kind) && !active {
+            return false;
+        }
+        !self.uses.wrappers.contains(&tok.kind)
+            || (context.parens == Some(0)
+                && context.boundary
+                && (!active || self.uses.calls.remove(&tok.span.lo)))
+    }
+
     fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
         use TokKind::Punct as P;
         lexer.set_keep_comments(false);
@@ -391,15 +401,7 @@ impl Sites<'_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
-                if self.uses.wrappers.contains(&tok.kind)
-                    && (context.parens != Some(0)
-                        || !context.boundary
-                        || (stack.iter().all(|arm| arm.active)
-                            && !self.uses.calls.remove(&tok.span.lo)))
-                {
-                    return false;
-                }
-                if self.uses.pasted.contains(&tok.kind) && !stack.iter().all(|arm| arm.active) {
+                if !self.wrapper_use(&tok, &context, stack.iter().all(|arm| arm.active)) {
                     return false;
                 }
                 if tok.kind == self.operand {

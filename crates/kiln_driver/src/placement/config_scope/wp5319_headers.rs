@@ -1,4 +1,4 @@
-//! WP-5316 §1, §6. Unedited `llvmorg-19.1.7` tree and corresponding CMake build.
+//! WP-5316 §1, §6. Unedited `llvmorg-19.1.7` tree and corresponding `CMake` build.
 //! ```sh
 //! KILN_RESOURCE_DIR="$PWD/resource" LLVM_PROJECT=/path/to/llvm-project LLVM_BUILD=/path/to/build \
 //!   cargo test -p kiln_driver --lib wp5319_headers -- --ignored --nocapture
