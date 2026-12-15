@@ -117,3 +117,36 @@ fn projected_call_keys_match_an_independent_parse() {
         });
     }
 }
+
+/// [expr.prim.req.general] and [temp.over.link]. A nested requirement
+/// can refer to either its own parameter or an enclosing parameter in
+/// the same slot. Compare independently parsed signatures so no prior
+/// declaration supplies the canonical entity of the other.
+#[test]
+fn nested_requirement_parameter_depth_is_part_of_the_key() {
+    let outer = "template<class T> void probe() requires requires(T x) { requires requires(T y) { x.f(); }; };";
+    let local = outer.replace("x.f()", "y.f()");
+    let keys = Mutex::new(Vec::new());
+    for source in [outer, &local] {
+        parse(source, true, |fe| {
+            let ast = fe.ast;
+            let d = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == DeclKind::FunctionTemplate
+                        && n.name()
+                            .as_ident()
+                            .is_some_and(|name| ast.symbols().as_str(name) == "probe")
+                })
+                .unwrap();
+            keys.lock().unwrap().push(decl_identity_key(ast, fe.sm, d, None).unwrap());
+        });
+    }
+    let keys = keys.into_inner().unwrap();
+    assert_eq!(keys.len(), 4);
+    assert_eq!(keys[0], keys[1]);
+    assert_eq!(keys[2], keys[3]);
+    assert_ne!(keys[0], keys[2]);
+}
