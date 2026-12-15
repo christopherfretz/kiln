@@ -3175,7 +3175,9 @@ The position must satisfy each step in order.
      directly before `(` inside a mention's groups is not a macro in `C'`.
    - **A3' (external definitions).** `C'` gives an identifier an external
      definition (`-D`, `-U`) only if this run's command line names it or user
-     read text tests its definedness in a non-guard conditional. `C'` has
+     read text tests its definedness in a non-guard conditional. Only
+     this run grants those permissions. Reading a name solely in another
+     configuration does not license an external definition of it. `C'` has
      this run's forced-include, `-imacros` and PCH-prefix files, or fewer.
      `C'` has this run's source files and include search path; a directive
      that reaches a platform header in this run reaches a platform header in
@@ -3777,15 +3779,12 @@ The position must satisfy each step in order.
        more of its pieces concatenate to that identifier, allowing reuse.
        Add those names to reach and follow their replacements as above,
        repeating until neither names nor pieces grow. Keep sites separate.
-       For a late identifier paste query, the site cannot prove absence
-       when it reaches both an unbound name and a parameter occurrence
-       subject to argument prescan. The two need not belong to the same
-       call. A3' permits an external replacement that supplies a missing
-       piece. For example, with `MKA(x)` expanding to `HA##x` and
-       `CALL(x)` to `MKA(x)`, `#if CALL(X)` can test `HAVE_W` through
-       `-DX=VE_W` even when this run has no definition of `X`. In contrast
-       `#if MKA(X)` pastes the spelling `X` directly. This uncertainty
-       does not affect a proof that the product is a number.
+       For example, with `MKA(x)` expanding to `HA##x` and `CALL(x)`
+       to `MKA(x)`, the test `#if CALL(X)` reaches `HAVE_W` when this
+       run supplies `-DX=VE_W`. Without a definition for `X`, it pastes
+       `HAX`. A direct `#if MKA(X)` uses the raw spelling `X` in both
+       runs. A command-line `-U` invalidates an earlier binding without
+       supplying a replacement list.
        Step 7 needs the shared product graph only after it follows a paste.
        Reuse across tests requires the same token shape, stable bindings
        dominating both sites, and evidence that each seed set recovers

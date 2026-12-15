@@ -241,6 +241,14 @@ impl Definition {
 }
 
 impl Inputs {
+    // A binding that cannot stop the ordinary reach walk cannot justify
+    // omitting the replacement of a written argument either.
+    fn stable(&self, sym: Symbol, table: &NameTable) -> bool {
+        !self.invalid.contains(&sym)
+            && !table.pragma_pushed_or_popped.contains(&sym)
+            && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline)
+    }
+
     // A sequence of identifiers before a written defined operand can
     // supply a callee without a paste. Only inspect the reachable lists
     // for the two relevant flags, without constructing the product graph.
@@ -604,11 +612,9 @@ impl<'a> Lists<'a> {
             return;
         };
         let Some(defs) = self.inputs.defs.get(id) else { return };
-        if id == arg
-            || !table.entries.get(arg).is_some_and(|e| e.cmdline)
-            || self.inputs.invalid.contains(id)
-            || table.pragma_pushed_or_popped.contains(id)
-            || table.entries.get(id).is_some_and(|e| e.has_undef || e.cmdline)
+        // A command-line argument cannot equal the stable callee.
+        if !table.entries.get(arg).is_some_and(|e| e.cmdline)
+            || !self.inputs.stable(*id, table)
             || !defs.iter().all(|d| {
                 let [param] = d.params.as_slice() else { return false };
                 d.func_like
@@ -645,9 +651,7 @@ impl<'a> Lists<'a> {
             .bindings
             .entry(sym)
             .or_insert_with(|| self.inputs.bindings(cx, sym, defs, &self.instances, &self.errors));
-        let stable = !self.inputs.invalid.contains(&sym)
-            && !table.pragma_pushed_or_popped.contains(&sym)
-            && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);
+        let stable = self.inputs.stable(sym, table);
         let depth = origins.iter().filter_map(|b| b.user_depth(cx, at)).min();
         let user = stable && depth.is_some();
         let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, at));
