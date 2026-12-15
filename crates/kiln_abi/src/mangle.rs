@@ -4235,6 +4235,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             match *s {
                 Step::Field { field, .. } => {
                     let Some(name) = self.field_designator_name(field) else { return false };
+                    self.anon.visit(field);
                     if let Some(ty) = derived.take() {
                         match self.count_member_designators(ty, &name, field) {
                             Some(1) => {}
@@ -4691,7 +4692,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 if !self.union_zero(img, &members, at) {
                     // <braced-expression> ::= di <field source-name> <expr>
                     self.out.push_str("di");
-                    if let Some(n) = m.field.and_then(|f| self.field_designator_name(f)) {
+                    if let Some(field) = m.field
+                        && let Some(n) = self.field_designator_name(field)
+                    {
+                        self.anon.visit(field);
                         self.source_name(&n);
                     }
                     self.member_value(img, m, at, true);
