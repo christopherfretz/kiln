@@ -405,3 +405,57 @@ using c17 = A17<CE9>;
 using c8 = A8<CE9>;
 using c8To = A8To<CE9>;
 using c8From = A8From<CE10>;
+
+// Signedness transforms read the enum representation. A convertibility
+// probe to a fixed arithmetic destination asks only whether the operation
+// exists. The concept follows the two checks in std::convertible_to.
+template <class U> U &&qDeclval() noexcept;
+template <class U> using P1 = IC<bool, __is_same(__make_signed(U), signed char)>;
+template <class U> using P1u = IC<unsigned long, sizeof(__make_unsigned(U))>;
+template <class U> using Q4 = IC<bool, __is_convertible(U, char)>;
+template <class U> concept QConvertible = __is_convertible(U, int) &&
+    requires { static_cast<int>(qDeclval<U>()); };
+template <class U> using Q2 = IC<bool, QConvertible<U>>;
+void qFixed(int);
+template <class U> using QFixed = IC<bool, __is_same(decltype(qFixed(qDeclval<U>())), void)>;
+using p1 = P1<E9>;
+using p1u = P1u<E9>;
+using cp1 = P1<CE9>;
+using cp1u = P1u<CE9>;
+using q4 = Q4<E9>;
+using qconvertible = Q2<E9>;
+using qfixed = QFixed<E9>;
+
+// An unevaluated use can still need the representation to choose an
+// overload or to check whether a list element narrows.
+int qRanked(char);
+long qRanked(int);
+template <class U> using QRanked = IC<bool, __is_same(decltype(qRanked(qDeclval<U>())), int)>;
+template <class U> using QPromoted = IC<bool, __is_same(decltype(+qDeclval<U>()), int)>;
+struct CharBox { CharBox(char); };
+template <class U, class = void> struct FitsChar { static constexpr bool value = false; };
+template <class U> struct FitsChar<U, decltype(void(CharBox{qDeclval<U>()}))> {
+    static constexpr bool value = true;
+};
+template <class U> using QNarrow = IC<bool, FitsChar<U>::value>;
+enum CleanChar : char {};
+using qranked = QRanked<E9>;
+using qpromoted = QPromoted<E9>;
+using qnarrow = QNarrow<E9>;
+using cqranked = QRanked<CE9>;
+using cqpromoted = QPromoted<CE9>;
+using cqnarrow = QNarrow<CleanChar>;
+
+// A size read can be nested in a representation trait or a rejected
+// substitution. A char member leaves padding before the int member.
+template <class U> struct EnumStorage { U a; int b; };
+template <class U> using R5 = IC<bool, __has_unique_object_representations(EnumStorage<U>)>;
+template <class U, class = void> struct EnumBitCastable { static constexpr bool value = false; };
+template <class U> struct EnumBitCastable<U, decltype(void(__builtin_bit_cast(U, 0)))> {
+    static constexpr bool value = true;
+};
+template <class U> using R9 = IC<bool, EnumBitCastable<U>::value>;
+using enum_r5 = R5<E9>;
+using enum_r9 = R9<E9>;
+using enum_c5 = R5<CE9>;
+using enum_c9 = R9<CE9>;

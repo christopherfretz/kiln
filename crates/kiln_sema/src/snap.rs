@@ -138,7 +138,7 @@ impl FinishedSema<'_, '_> {
         oven: &kiln_oven::Oven,
         w: &mut Writer,
     ) -> Result<(), String> {
-        self.0.put_snapshot(ast, oven, w)
+        self.0.put_snapshot(ast, oven, w, false)
     }
 }
 
@@ -584,7 +584,7 @@ macro_rules! root_impl {
                     None => return Err("Sema.oven: an evaluation is running".to_owned()),
                     Some(o) => o.snap_ready().map_err(|why| format!("Sema.oven > {why}"))?,
                 }
-                self.state_ready()
+                self.state_ready(false)
             }
 
             /// Writes the state of a quiescent `Sema` and its AST and Oven
@@ -598,13 +598,23 @@ macro_rules! root_impl {
                 let Some(oven) = &self.oven else {
                     return Err("Sema.oven: an evaluation is running".to_owned());
                 };
-                self.put_snapshot(&self.ast, oven, w)
+                self.put_snapshot(&self.ast, oven, w, false)
             }
 
-            fn put_snapshot(&self, ast: &Ast, oven: &kiln_oven::Oven, w: &mut Writer) -> Result<(), String> {
+            fn put_snapshot(
+                &self,
+                ast: &Ast,
+                oven: &kiln_oven::Oven,
+                w: &mut Writer,
+                for_verifier: bool,
+            ) -> Result<(), String> {
                 let Sema { $($s,)* $($c: _,)* $($t: _,)* $($x: _,)* $($b: _,)* $($f: _,)* $($o: _,)* } = self;
                 put_ast(ast, w);
-                put_oven(oven, w)?;
+                if for_verifier {
+                    oven.snap_put_for_verifier(w)?;
+                } else {
+                    put_oven(oven, w)?;
+                }
                 $( w.put($s); )*
                 Ok(())
             }
@@ -667,6 +677,47 @@ macro_rules! root_impl {
                 }
                 mark("fields");
                 Ok(())
+            }
+
+            /// Run an end-of-unit semantic check on a private AST, evaluation
+            /// state and diagnostic sink. The snapshot keeps declaration and
+            /// expression ids stable for comparison with the original.
+            #[allow(clippy::clone_on_copy, reason = "the configuration census lists both Copy and owned fields")]
+            pub(crate) fn with_verifier_copy<R>(
+                &self,
+                run: impl FnOnce(&mut Sema<'_, 'sm>) -> R,
+            ) -> Result<R, String> {
+                // The completed unit keeps its end-of-TU phase bit. A
+                // verifier copy replays earlier points of instantiation and
+                // starts with that bit clear, like an ordinary restore.
+                self.state_ready(true)?;
+                let oven = self.oven.as_ref().ok_or("an evaluation is running")?;
+                let mut w = Writer::new();
+                w.put(&self.ast.symbols_arc());
+                self.put_snapshot(&self.ast, oven, &mut w, true)?;
+                let buf = w.into_bytes();
+                let mut r = Reader::new(&buf);
+                let symbols = r.get().map_err(|e| e.to_string())?;
+                let mut ast = Ast::new(symbols, kiln_ast::types::TypeContext::default());
+                ast.written_refs.set_on(self.ast.written_refs.is_on());
+                ast.written_refs.set_keys_on(self.ast.written_refs.subst_keys_on());
+                let options = kiln_diag::DiagOptions {
+                    clang_compat: self.clang_compat,
+                    ..kiln_diag::DiagOptions::default()
+                };
+                let diags = kiln_diag::DiagEngine::new(
+                    self.diags.sm(),
+                    &options,
+                    kiln_diag::MemorySink::new(),
+                );
+                let mut copy = Sema::for_target(ast, &diags, self.abi.clone());
+                copy.snap_restore(&mut r).map_err(|e| e.to_string())?;
+                $( copy.$c = self.$c.clone(); )*
+                copy.inst.limits = self.inst.limits;
+                // The verifier copy restores `decl_extents` as recorded on the
+                // live unit; run its end-of-unit replay inside a TU diagnostic
+                // frame so exact-path answer recording has an active frame.
+                Ok(copy.with_tu_diagnostic_frame(run))
             }
 
             /// The encoded size of each part [`Self::snap_put`] writes, in
@@ -748,14 +799,14 @@ impl Sema<'_, '_> {
     /// The parts of state fields that are transient (the instantiation
     /// stack, open template heads, the pending immediate invocations of a
     /// full-expression): at rest at the snapshot point.
-    fn state_ready(&self) -> Result<(), String> {
+    fn state_ready(&self, end_of_unit_verifier: bool) -> Result<(), String> {
         if !self.inst.stack.is_empty() {
             return Err("Sema.inst.stack: an instantiation is running".to_owned());
         }
         if !self.written_memos.at_rest() {
             return Err("Sema.written_memos: an alias lookup capture is open".to_owned());
         }
-        if let Some(why) = self.inst.not_at_rest() {
+        if let Some(why) = self.inst.not_at_rest(end_of_unit_verifier) {
             return Err(format!("Sema.inst.{why}: not at rest"));
         }
         if let Some(why) = self.templ.not_at_rest() {

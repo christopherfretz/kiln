@@ -6228,21 +6228,34 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 214 (WP-5111) requires
-written-reference evidence for reads of enum underlying and promoted types
-in the existing extent and key records (spec/ast.md §18.14.11).
+**Versioning and the fingerprint.** Version 221 (WP-5105) requires Rule T's
+type-fact and written-part evidence in the existing miss records
+(spec/ast.md §18.14.11). Version 216 (WP-5111) requires
+written-reference evidence for reads of enum size, alignment, underlying and
+promoted types in the existing extent and key records (spec/ast.md §18.14.11).
 If a declaration image header names a different version, the preprocessor
 replays the source capsule before the parser receives the image.
-Version 212 (WP-5249) carries
+Version 215 (WP-5232) carries
+function-template deduction-input provenance (`deduction_inputs`) after
+`place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
+carried selection place, its place, template declaration word, optional key
+index, optional specialization declaration word, completeness flag, and
+per-parameter `(kind, operand expr words)` list (operands from uncarried bodies
+fail closed by degrading `Deduced` to `Other` and setting `complete = 0`;
+spec/ast.md §18.14.12). Version 214 (WP-5165) carries the
+unit's quiet-window count (`suspended_instantiations`), parsed template
+argument-list spans (`arg_lists`), and the selection-coverage region
+parts (`DeclType`, `EnumBase`, `Contract`, `Body`, `Members`,
+`FunctionDefault`) in `refs` (spec/ast.md §18.19). Version 213 (WP-5243)
+carries keys-only written template-id recognition records (`template_ids`)
+in `refs` (spec/ast.md §18.18). Version 212 (WP-5249) carries
 the ADL reach of a dependent pattern entry in two bits of the
 `refs` entry's `extra_flags` byte. The reader validates the dependent
 lookup state and drops the reach for a consumer with keys off
 (spec/ast.md §18.12.8).
 
 Version 213 (WP-5243) carries the keys-only written template-id records
-(spec/ast.md §18.18). Version 214 (WP-5105) requires Rule T's type-fact
-and written-part evidence in the existing miss records (spec/ast.md
-§18.14.11).
+(spec/ast.md §18.18).
 
 Version 192 (WP-4987) carries
 `inst_caller_events` at the end of `refs`: per carried instantiation (its

@@ -379,7 +379,7 @@ impl Sema<'_, '_> {
         } else {
             crate::written_keys::AttemptBuf::new()
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             self.stash_expr_attempts(call, attempts);
         }
         self.record_udl_prov(call, sfx, forms, prov);
