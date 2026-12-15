@@ -3301,6 +3301,16 @@ The position must satisfy each step in order.
        be accounted for and its arm must be
        identifiable and non-live throughout the command. The receipts
        describe observed configurations and must be discharged for the fleet.
+       The same inclusion checks apply to a main-file fallback, an
+       entered-header fallback and the audited resource arm alone, as
+       well as to combinations of these cases. For every live computed
+       include the proof checks the operand through rescan, including
+       forwarded arguments and identifiers that remained unexpanded.
+       It requires the receipts for alternative definitions or
+       undefinitions and for the conditional path to a live definition
+       through its enclosing includes. An unprovable path refuses the
+       query. No fallback arm substitutes for an operand receipt.
+
        The proof also requires that every never-entered inclusion has an
        identifiable skipped-include receipt, and returns those receipts with
        the integer fallback receipts. A live unentered inclusion or an
