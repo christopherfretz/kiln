@@ -13013,6 +13013,71 @@ fn wp5296_integer_fallback_refuses_unproved_alternatives() {
     }
 }
 
+#[test]
+fn wp5301_entered_header_integer_fallback_receipts() {
+    let dir = scratch::scratch("wp5301-integer-fallback-header");
+    let header = dir.join("fallback.h");
+    let arm = "#if !defined(LIMIT)";
+    let positive = "#if !defined(LIMIT)\n#define LIMIT 0xffffffffffffffffULL\n#endif\n";
+    let main = "#define SUFFIX(n) n ## UL\n#define LIMIT (SUFFIX(18446744073709551615))\n\
+                #include \"fallback.h\"\nnamespace N { auto read() { return LIMIT; } }";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        std::fs::write(&header, positive).unwrap();
+        with_front_end(dir.as_ref(), compat, &[], main, PpRecordScope::Full, |u| {
+            let row = u.pp.skipped_macros().iter().find(|d| d.name() == Some("LIMIT")).unwrap();
+            let (file, _) = u.sm.offset_of(row.hash).unwrap();
+            let target = WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(file).to_owned(),
+                chain_id: 0,
+                arm_index: 0,
+                byte_range: (0, u32::try_from(arm.len()).unwrap()),
+                condition_text: arm.to_owned(),
+            };
+            assert!(row.parent().is_some());
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+            for options in [
+                PlacementOptions::with_a6(),
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+            ] {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &options);
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(
+                    ev.assumed_observed_arms,
+                    AssumedObservedArms::Known(BTreeSet::from([target.clone()]))
+                );
+            }
+        });
+        for (body, source) in [
+            (positive.replace("0xffffffffffffffffULL", "1ULL"), main),
+            (positive.replace("0xffffffffffffffffULL", "1.0"), main),
+            (positive.replace("0xffffffffffffffffULL", "{"), main),
+            (positive.replace("#endif", "namespace alternate {\n#endif"), main),
+            (positive.replace("#endif", "#define OTHER 1\n#endif"), main),
+            (positive.to_owned(), "#include \"fallback.h\"\n#include \"fallback.h\"\n"),
+        ] {
+            std::fs::write(&header, body).unwrap();
+            with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            });
+        }
+    }
+}
+
 /// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
 /// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
 /// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
