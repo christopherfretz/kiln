@@ -279,13 +279,14 @@ pub(super) fn prove<'a>(
             {
                 return None;
             }
+            main_fallback = true;
             (arm, arm)
         } else {
             resource_stdint_alternative(sm, pp, row, name, value)?
         };
         targets.push(target);
     }
-    if deps.is_none() {
+    if !main_fallback {
         return None;
     }
     let entered = collect_entered_files(pp);
