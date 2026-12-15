@@ -14522,7 +14522,7 @@ mod tests {
     fn r4_h3_numeric_fallback_boundary_and_dep_guards() {
         let src = "int a = 0;\nint b = 0;\n";
         let sm = SourceManager::new();
-        let interner = Interner::new();
+        let interner = std::sync::Arc::new(Interner::new());
         let main = sm.add_virtual("nf_guard.cpp", src.to_owned()).unwrap();
         let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
         let mut opts = PpOptions::new(Std::Cxx20);
@@ -14534,7 +14534,7 @@ mod tests {
         let rec = pp.take_record().unwrap();
 
         let mut ast =
-            Ast::new(std::sync::Arc::new(Interner::new()), kiln_ast::types::TypeContext::default());
+            Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
         ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
         let index = ast
             .placement_index(&sm, std::ptr::from_ref(&rec).addr(), || {
@@ -14739,7 +14739,7 @@ mod tests {
         ];
         for (fname, src) in cases {
             let sm = SourceManager::new();
-            let interner = Interner::new();
+            let interner = std::sync::Arc::new(Interner::new());
             let main = sm.add_virtual(fname, src.to_owned()).unwrap();
             let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
             let mut opts = PpOptions::new(Std::Cxx20);
@@ -14750,10 +14750,8 @@ mod tests {
             while !pp.next().is_eof() {}
             let rec = pp.take_record().unwrap();
 
-            let mut ast = Ast::new(
-                std::sync::Arc::new(Interner::new()),
-                kiln_ast::types::TypeContext::default(),
-            );
+            let mut ast =
+                Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
             ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
             let index = ast
                 .placement_index(&sm, std::ptr::from_ref(&rec).addr(), || {
