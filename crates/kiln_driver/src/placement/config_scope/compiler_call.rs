@@ -1,7 +1,9 @@
 //! Closed compiler-call replacements for A5 discovery and A6 neutrality.
 
-use kiln_lex::{Interner, Punct, TokKind, Token};
+use kiln_lex::{Interner, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, Read, SkippedMacro};
+use kiln_source::Span;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
 use super::numeric_fallback::{macro_state_changes, range_tokens};
@@ -177,6 +179,115 @@ fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
     })
 }
 
+/// With no evaluated reads, conservatively follow all possible definitions.
+/// Keep the scratch symbols separate from those of the parsed unit.
+#[derive(Default)]
+struct ConditionReach {
+    seen: FxHashSet<Symbol>,
+    pending: Vec<Symbol>,
+}
+
+impl ConditionReach {
+    fn token(&mut self, syms: &Interner, kind: TokKind, body: bool) -> Option<()> {
+        match kind {
+            TokKind::Punct(Punct::HashHash) if body => return None,
+            TokKind::Identifier(id) => {
+                let name = syms.as_str(id);
+                if body && name == "defined" {
+                    return None;
+                }
+                if self.seen.insert(id) {
+                    self.pending.push(id);
+                }
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// Read the whole logical line. Real skipped conditions can be much
+    /// longer than the bounded compiler-call replacement templates.
+    fn scan(
+        &mut self,
+        index: &NeutralityIndex<'_>,
+        syms: &Interner,
+        span: Span,
+        definition: Option<&SkippedMacro>,
+    ) -> Option<()> {
+        let sm = index.sm;
+        let (file, start) = sm.offset_of(span.lo)?;
+        let (_, end) = sm.offset_of(span.hi)?;
+        let (base, _) = sm.entry_bounds(span.lo)?;
+        sm.span_text(span)?;
+        if sm.same_entry_distance(span.lo, span.hi)? != end.checked_sub(start)? {
+            return None;
+        }
+        let mut lexer = Lexer::new_in_range(sm, syms, file, start..end, base, index.opts);
+        lexer.set_in_directive(true);
+        lexer.set_keep_comments(false);
+        if definition.is_some_and(SkippedMacro::is_function_like) {
+            if lexer.next().kind != TokKind::Punct(Punct::LParen) {
+                return None;
+            }
+            loop {
+                let token = lexer.next();
+                match token.kind {
+                    TokKind::Punct(Punct::RParen) => break,
+                    TokKind::Identifier(_) | TokKind::Punct(Punct::Comma | Punct::Ellipsis) => {}
+                    _ => return None,
+                }
+            }
+        }
+        loop {
+            let token = lexer.next();
+            if token.is_eof() || token.kind == TokKind::Eod {
+                return (lexer.offset() == end && lexer.diagnostics().is_empty()).then_some(());
+            }
+            self.token(syms, token.kind, definition.is_some())?;
+        }
+    }
+}
+
+fn check_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+    let syms = Interner::new();
+    let mut reach = ConditionReach::default();
+    for row in pp.conds() {
+        if matches!(row.outcome(), CondOutcome::Dead | CondOutcome::NotEvaluated)
+            && !matches!(row.kind(), CondKind::Endif | CondKind::Else)
+        {
+            reach.scan(index, &syms, row.condition(), None)?;
+        }
+    }
+    let mut skipped = FxHashMap::<_, Vec<_>>::default();
+    for row in pp.skipped_macros().iter().filter(|r| r.is_define()) {
+        if let Some(name) = row.name() {
+            skipped.entry(name).or_default().push(row);
+        }
+    }
+    while let Some(id) = reach.pending.pop() {
+        let name = syms.as_str(id);
+        if let Some(defs) = index.defs_by_name.get(name) {
+            for def in defs {
+                for token in def.def.body() {
+                    let kind = match token.kind {
+                        TokKind::Identifier(id) => {
+                            TokKind::Identifier(syms.intern(index.syms.as_str(id)))
+                        }
+                        other => other,
+                    };
+                    reach.token(&syms, kind, true)?;
+                }
+            }
+        }
+        if let Some(rows) = skipped.get(name) {
+            for row in rows {
+                reach.scan(index, &syms, Span::new(row.name_span.hi, row.end), Some(row))?;
+            }
+        }
+    }
+    Some(())
+}
+
 /// Reopen only a bare alias whose live and exactly relexed skipped definitions
 /// are all closed compiler calls. Identify each skipped outer arm in the
 /// full preprocessing record so another live inclusion defeats the proof.
@@ -213,6 +324,8 @@ pub(super) fn prove(
     {
         return None;
     }
+
+    check_unevaluated(index, pp)?;
 
     let mut deps = A6Deps::None;
     let syms = Interner::new();

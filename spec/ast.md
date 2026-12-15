@@ -3305,8 +3305,13 @@ The position must satisfy each step in order.
        a definedness test even when the condition omits the identifier.
        The proof also refuses when any evaluated condition obtained its
        `defined` operator from expansion. The operator and operand may
-       come from separate macros, including a pasted operand. An unused
-       definition of the operator alone does not trigger this rule.
+       come from separate macros, including a pasted operand. A condition
+       in a skipped group or an unevaluated `#elif` lacks those reads.
+       From every identifier in such a condition, follow every read
+       definition, live and skipped, transitively. Refuse if a reached
+       replacement contains `defined` or a paste operator (`##` or `%:%:`),
+       or if the tokens cannot be recovered. An unrelated definition of
+       the operator alone does not trigger this rule.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
        The queried macro has no undefinition or stack change. Each skipped
