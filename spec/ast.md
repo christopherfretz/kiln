@@ -3210,7 +3210,9 @@ The position must satisfy each step in order.
      own A5 dependency when the call head and argument identifiers have no
      read or open macro definition and no macro state change. A non-open
      function-like macro with a bare forwarding replacement to that object
-     macro can carry the same A5 dependency. All read definitions still pass
+     macro can carry the same A5 dependency. Ordinary non-alias definitions
+     may coexist with the forwarding definition. Their external names also
+     contribute to the required set. All read definitions still pass
      the ordinary head-neutrality and Rule B checks. This proof neither
      waives an open attribute operand under A6 nor establishes per-command
      neutrality for an uninspected skipped definition.
@@ -3340,11 +3342,12 @@ The position must satisfy each step in order.
        uncertified skipped `#include` in a non-live arm) compose cleanly and
        report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
        `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
-       In `DiscoverAll` with A6 enabled, a hazard with a known A5 name
-       set retains that A5 proof. If its only A5 route has unknown names,
-       an independent A6 waiver with a complete, nonempty arm set takes
-       precedence for that hazard. An unknown or conflicting arm set
-       leaves the A5 route in place. The answer combines the A5 names
+       With A6 enabled, `DiscoverAll` and replay under `Allowlist` both
+       retain an admitted, known A5 proof for each hazard. If its only
+       A5 route has unknown names, an independent A6 waiver with a
+       complete, nonempty arm set takes precedence for that hazard.
+       An unknown or conflicting arm set leaves the unknown A5 route
+       available only to discovery. The answer combines the A5 names
        and A6 arms from the routes used to waive each hazard.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end

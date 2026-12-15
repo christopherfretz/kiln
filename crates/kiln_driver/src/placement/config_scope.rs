@@ -2576,8 +2576,8 @@ impl InstanceScan {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
             return true;
         }
-        let combined_discovery = options.a6_observed_configurations
-            && matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll);
+        // Discovery and allowlist replay use the same per-hazard ordering.
+        // Prefer a closed, admitted A5 proof over a redundant arm receipt.
         let cancellation = h
             .cancelled_after_a5
             .as_ref()
@@ -2587,20 +2587,21 @@ impl InstanceScan {
             .into_iter()
             .chain(h.waived_by_a5.as_deref())
             .filter(|deps| a5_policy_admits(&options.a5, deps))
-            .min_by_key(|deps| combined_discovery && matches!(deps, A5Deps::Unknown));
+            .min_by_key(|deps| {
+                options.a6_observed_configurations && matches!(deps, A5Deps::Unknown)
+            });
+        // Unknown names are never admitted under an allowlist. Both a
+        // missing A5 proof and an unknown one can use complete A6 evidence.
+        if options.a6_observed_configurations
+            && matches!(a5_route, None | Some(A5Deps::Unknown))
+            && let Some(arms @ A6Deps::Known(known)) = h.waived_by_a6.as_deref()
+            && !known.is_empty()
+        {
+            ev.record_a6(arms);
+            return true;
+        }
         if let Some(deps) = a5_route {
-            // Discovery can expose an unclosable set of external macros.
-            // Use the independent A6 route only if it gives a complete
-            // alternative for this hazard.
-            if combined_discovery
-                && matches!(deps, A5Deps::Unknown)
-                && let Some(arms @ A6Deps::Known(known)) = h.waived_by_a6.as_deref()
-                && !known.is_empty()
-            {
-                ev.record_a6(arms);
-            } else {
-                ev.record_a5(deps);
-            }
+            ev.record_a5(deps);
             return true;
         }
         if options.a6_observed_configurations {
@@ -13815,14 +13816,20 @@ mod tests {
         let unknown_hazard =
             Hazard::a5_waivable(Loc::from_raw(36), None, HazardCause::OpenByTest, A5Deps::Unknown)
                 .with_a6(Some(needed_arms.clone()));
-        let mut evidence = Step7Evidence::default();
-        for hazard in [&named_hazard, &unknown_hazard] {
-            assert!(InstanceScan::try_waive_hazard(hazard, at, &[], &options, &mut evidence));
+        let replay = PlacementOptions::with_a5_allowlist(["visibility"])
+            .with_a6_observed_configurations(true);
+        for policy in [&options, &replay] {
+            let mut evidence = Step7Evidence::default();
+            for hazard in [&named_hazard, &unknown_hazard] {
+                assert!(InstanceScan::try_waive_hazard(hazard, at, &[], policy, &mut evidence));
+            }
+            assert_eq!(evidence.assumed_external_macros, known.to_public());
+            assert_eq!(evidence.assumed_observed_arms, needed_arms.to_public());
+            assert!(evidence.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(
+                evidence.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+            );
         }
-        assert_eq!(evidence.assumed_external_macros, known.to_public());
-        assert_eq!(evidence.assumed_observed_arms, needed_arms.to_public());
-        assert!(evidence.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
-        assert!(evidence.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
 
         for deps in [A6Deps::Unknown, A6Deps::LiveConflict] {
             // Set the live conflict directly to exercise route selection.
