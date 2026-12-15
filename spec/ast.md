@@ -3995,6 +3995,23 @@ The position must satisfy each step in order.
        the preprocessor's `main_is_header` rule).
        **E3 (order):** every member of `K(f)` comes after `σ` in this run's
        translation-unit order.
+       Under opt-in **A6 (`A6-observed-configurations`, WP-5282, WP-5305)**,
+       when strict E1–E3 do not already hold: skipped `#include` sites in
+       non-live conditional arms (not live in any other inclusion instance of
+       the command) may be waived from `K(f)` and recorded in
+       `AssumedObservedArms`; if live sites remain in `K(f)`, **E1** may waive
+       the non-live sibling arms of live enclosing non-guard conditionals along
+       the includer path (recognizing both strict and A6-sound ancestor include
+       guards without spuriously listing their guard arms), and **E2** accepts
+       an *A6-sound guard* shield `σ` at the direct `#define G` of a live
+       A4-confirmed whole-file include guard whose controlling macro `G` has a
+       single physical definition site, is neither open, platform-defined,
+       prefix-defined, pragma-tainted, nor `#undef`'d in live text, and has an
+       admissible non-conflicting `AssumedObservedArms` set (e.g., entering the
+       header inside a live platform `#ifdef`), recording those waived arms
+       alongside any waived `K(f)` sites at or before `σ` and refusing
+       fail-closed whenever any live site in `K(f)` precedes `σ`, `G` is
+       modified in live text, or a required waived arm is live elsewhere.
      - A file that fails refuses with `ConditionalEntry { file: f }`.
 
      *Argument.* A known site has the same target in every `C'` (A3'). So up

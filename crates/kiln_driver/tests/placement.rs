@@ -4,6 +4,8 @@
 mod scratch;
 #[path = "placement/wp5277.rs"]
 mod wp5277;
+#[path = "placement/wp5305.rs"]
+mod wp5305;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
