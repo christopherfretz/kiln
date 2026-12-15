@@ -549,7 +549,7 @@ impl Inputs {
                     // Do not rely on absence from the known pieces if this
                     // site can also prescan a macro argument. Numeric paste
                     // proofs do not depend on identifier absence.
-                    if reach.open_name && reach.prescan {
+                    if reach.prescan.open_name && reach.prescan.expands_argument {
                         pieces.open_prescan();
                     }
                     table.paste_sites.push(pieces);
@@ -670,18 +670,27 @@ impl<'a> Lists<'a> {
         let user = stable && depth.is_some();
         let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, at));
         if !user && !platform_only {
-            reach.open_name = true;
+            reach.prescan.open_name = true;
             table.mark_tested_opt(sym, site.witness);
         }
         if defs.is_empty() {
             return Some(0);
         }
-        reach.prescan |= defs.iter().any(Definition::prescans);
+        // A bare function-like -D is tested, but there is no following
+        // token that could supply an invocation, even after rescan.
+        if matches!(site.expression.as_slice(), [Atom::Ident(id, _)] if *id == sym)
+            && table.entries.get(&sym).is_some_and(|e| e.cmdline)
+            && defs.iter().all(|d| d.func_like)
+        {
+            return None;
+        }
         if self.project.as_ref().is_some_and(|p| p.include(cx, reach, sym)) {
+            reach.prescan.expands_argument |= defs.iter().any(Definition::prescans);
             return depth.filter(|_| stable);
         }
         for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
             if !platform_only || origin.at(cx, at) {
+                reach.prescan.expands_argument |= def.prescans();
                 let numeric =
                     def.params.first().copied().filter(|_| reach.numeric_first.contains(&sym));
                 let summary = self
@@ -708,10 +717,15 @@ struct Summary {
 }
 
 #[derive(Default)]
+struct Prescan {
+    open_name: bool,
+    expands_argument: bool,
+}
+
+#[derive(Default)]
 struct Reach {
     seen: FxHashSet<Symbol>,
-    open_name: bool,
-    prescan: bool,
+    prescan: Prescan,
     pieces: PieceSet,
     extra: Pieces,
     walked: Seen,
@@ -955,8 +969,8 @@ impl Reach {
         let reads = cx.pp.reads(cix);
         let symbol = |sym| cx.syms.intern(cx.ast.symbols().as_str(sym));
         // The expansion trace is an independent oracle. Only a pasted
-        // spelling or an exempt operand can
-        // introduce additional reads. Carry these exemptions through
+        // spelling or an exempt operand can introduce additional reads.
+        // Carry these exemptions through
         // the recorded replacements, including argument rescans.
         for read in reads {
             if cx.sm.is_written_in_scratch_space(cx.sm.spelling_loc(read.at)) {

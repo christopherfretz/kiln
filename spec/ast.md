@@ -3747,8 +3747,19 @@ The position must satisfy each step in order.
        Repeatedly add the non-parameter identifiers in each reached name's replacement
        lists with the same exclusions. For a name bound only by (b3), use
        the live platform definitions preceding the site. Otherwise use all
-       read user and platform definitions, live and skipped. External
-       replacements supplied only by a command line do not add names.
+       read user and platform definitions, live and skipped, including
+       this command's object-like and function-like `-D` replacements
+       (WP-5364). They contribute identifiers and paste pieces through
+       aliases and pasted names too. Neither `-D` nor `-U` binds a name.
+       When the complete test is the bare name of a command-line macro
+       and all its definitions are function-like, the name is tested but
+       the replacement is never invoked.
+       A command-line argument spelling needs no replacement lookup when
+       the entire expression is one direct call with a distinct single
+       identifier argument, the callee has a dominating stable user binding
+       and every read definition takes one parameter and consumes each
+       occurrence in a paste with a non-disappearing neighbour. The
+       spelling still contributes a piece.
        In a replacement list, `##` (including `%:%:`) consumes an operand
        without looking up its spelling only when its neighbour cannot
        disappear. This holds for a literal identifier or number and for
@@ -3766,6 +3777,15 @@ The position must satisfy each step in order.
        more of its pieces concatenate to that identifier, allowing reuse.
        Add those names to reach and follow their replacements as above,
        repeating until neither names nor pieces grow. Keep sites separate.
+       For a late identifier paste query, the site cannot prove absence
+       when it reaches both an unbound name and a parameter occurrence
+       subject to argument prescan. The two need not belong to the same
+       call. A3' permits an external replacement that supplies a missing
+       piece. For example, with `MKA(x)` expanding to `HA##x` and
+       `CALL(x)` to `MKA(x)`, `#if CALL(X)` can test `HAVE_W` through
+       `-DX=VE_W` even when this run has no definition of `X`. In contrast
+       `#if MKA(X)` pastes the spelling `X` directly. This uncertainty
+       does not affect a proof that the product is a number.
        Step 7 needs the shared product graph only after it follows a paste.
        Reuse across tests requires the same token shape, stable bindings
        dominating both sites, and evidence that each seed set recovers
