@@ -777,6 +777,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             Some(pair),
             options,
         )
+        .and_then(|session| {
+            split::check_root_import(&session, pair)?;
+            Ok(session)
+        })
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
     }
 

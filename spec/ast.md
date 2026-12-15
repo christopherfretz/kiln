@@ -6762,6 +6762,43 @@ or ambiguous component ends replay of that spelling. Evidence that cannot
 establish the site or binding refuses. Clients use the declarator form
 queries to check the other requirements of a complete declarator edit.
 
+###### Guarded root imports (WP-5369)
+
+When the written directive nominates the split root itself,
+`with_split_directive_pair` accepts a one-component `retained` path and a
+required `SplitGuardedImport` whose one-component `target` names the
+destination. The guard starts at the first token of the file-scope
+directive. The caller inserts an empty opening of the **retained** root
+and a rooted import of the destination, and writes the original directive
+with its rooted retained spelling. For example, with `retained = [legacy]`
+and `target = [acme]`, the replacement at the directive is
+
+```cpp
+namespace legacy {}
+using namespace ::acme;
+using namespace ::legacy;
+```
+
+The destination must already be visible there. The retained namespace
+must have an independent retained opening or segment somewhere in the
+unit. Its stub introduces the original namespace identity at the insertion
+point. It neither moves the declarations of a later opening forward nor
+makes the namespace visible to an earlier directive
+([namespace.def], [basic.scope.pdecl], [namespace.udir]). The split root
+must be a non-inline namespace at global scope. Ordinary lookup checks
+both stub and destination for conflicts, including using-declarations.
+
+The driver checks other written directives and namespace aliases at
+their own locations, without assuming another respelling. It rechecks
+later using-declarations, shadow references and names found through
+using-directives with the ordinary unchanged-spelling query. In particular,
+a later `using namespace sys;` can nominate the corresponding child of
+either root, but two distinct children make the unchanged nomination
+ambiguous. A failure to prove a binding refuses the root pair. The
+existing per-site checks still apply to other edits. The nested-only
+emptiness and unresolved-opening independence proofs do not apply to a
+root pair.
+
 ###### Unresolved-opening independence for guarded directive pairs (WP-5254)
 
 `RequalSession::split_directive_pair_independence(unresolved_openings,

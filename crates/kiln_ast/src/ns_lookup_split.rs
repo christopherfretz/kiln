@@ -146,12 +146,14 @@ pub struct SplitNomination {
     pub target: NsRef,
 }
 
-/// The optional new-root namespace stub and import in a guarded pair.
+/// The namespace stub and destination import in a guarded pair.
+/// A root pair stubs the retained root before importing the destination.
+/// A nested pair stubs the destination chain it imports.
 #[derive(Clone, Copy, Debug)]
 pub struct SplitGuardedImport<'a> {
     /// Insertion before the original token at a file-scope declaration boundary.
     pub at: Loc,
-    /// The stub's absolute namespace path, starting with the destination root.
+    /// Absolute path of the guarded import, starting with the destination root.
     pub target: &'a [Symbol],
     /// Stable plan identity of the inserted directive.
     pub id: u64,
@@ -164,7 +166,8 @@ pub struct SplitDirectivePair<'a> {
     pub retained_directive: DeclId,
     /// Absolute path to write, with a leading `::`, on the retained leg.
     pub retained: &'a [Symbol],
-    /// Stub followed by a rooted import. Omit this to model the unguarded image.
+    /// Stub followed by a rooted import. A root pair requires the guard
+    /// at the written directive. A nested pair can omit it.
     pub guard: Option<SplitGuardedImport<'a>>,
 }
 
@@ -245,15 +248,16 @@ enum NsStart {
     Opening(DeclId),
     /// Reopen of `opening` at cut boundary `at` (directly or via a descendant).
     Reopen { opening: DeclId, at: Loc },
-    /// A nested stub inserted at file scope. The translation unit anchors its provenance.
-    Stub { tu: DeclId, at: Loc },
+    /// A file-scope stub. Real starts must return the original namespace
+    /// declaration to ordinary lookup. New namespaces use the TU as anchor.
+    Stub { anchor: DeclId, at: Loc },
 }
 
 impl NsStart {
     fn opening_decl(self) -> DeclId {
         match self {
             NsStart::Opening(op) | NsStart::Reopen { opening: op, .. } => op,
-            NsStart::Stub { tu, .. } => tu,
+            NsStart::Stub { anchor, .. } => anchor,
         }
     }
 
@@ -335,9 +339,12 @@ impl OpeningSplit {
             return Err(refuse);
         };
         let target = ast.using_target(directive).ok_or(refuse)?;
-        let chain = Self::nested_chain(ast, root, ast.primary_context(ast.resolve_alias(target)))
-            .ok_or(refuse)?;
+        let nominee = ast.primary_context(ast.resolve_alias(target));
         self.retained_directive = Some((directive, pair.retained.to_vec()));
+        if nominee == root {
+            return self.set_root_pair(ast, sm, pair, root);
+        }
+        let chain = Self::nested_chain(ast, root, nominee).ok_or(refuse)?;
         let Some(guard) = pair.guard else { return Ok(()) };
         let refuse = NsViewError::InvalidAddedDirective(guard.at);
         if sm.offset_of(guard.at).is_none() || guard.target.len() != chain.len() {
@@ -358,9 +365,40 @@ impl OpeningSplit {
             if self.parent(ast, ns) != Some(parent) {
                 return Err(refuse);
             }
-            self.record_start(ns, NsStart::Stub { tu: ast.tu, at: guard.at });
+            self.record_start(ns, NsStart::Stub { anchor: ast.tu, at: guard.at });
             parent = ns;
         }
+        self.pair_guard = Some((guard.at, guard.target.to_vec(), guard.id));
+        Ok(())
+    }
+
+    /// A written import of the split root is a different operation from
+    /// creating a nested destination. Keep the original identity visible
+    /// at the directive even when its first retained opening comes later.
+    fn set_root_pair(
+        &mut self,
+        ast: &Ast,
+        sm: &SourceManager,
+        pair: SplitDirectivePair<'_>,
+        root: DeclId,
+    ) -> Result<(), NsViewError> {
+        let directive = pair.retained_directive;
+        let guard = pair.guard.ok_or(NsViewError::Unanswerable(directive))?;
+        let refuse = NsViewError::InvalidAddedDirective(guard.at);
+        let old = ast.decls.get(root).name().as_ident().ok_or(refuse)?;
+        let new = self.name(0).ok_or(refuse)?;
+        if pair.retained != [old]
+            || guard.target != [new]
+            || ast.is_inline_namespace(root)
+            || semantic_namespace(ast, root) != ast.tu
+            || ast.decls.lexical_ctx(directive) != Some(ast.tu)
+            || ast.decl_extent(directive).is_none_or(|e| e.full.lo != guard.at)
+            || sm.offset_of(guard.at).is_none()
+            || self.ns_starts.get(&NsRef::Real(root)).is_none_or(Vec::is_empty)
+        {
+            return Err(refuse);
+        }
+        self.record_start(NsRef::Real(root), NsStart::Stub { anchor: root, at: guard.at });
         self.pair_guard = Some((guard.at, guard.target.to_vec(), guard.id));
         Ok(())
     }
@@ -374,6 +412,29 @@ impl OpeningSplit {
         let ast = view.ast;
         let refuse = NsViewError::InvalidAddedDirective(guard.at);
         let mut scope = NsRef::Real(ast.tu);
+        if guard.target.len() == 1 {
+            // Only ordinary declarations of this namespace may coexist
+            // with the retained stub. A namespace alias is not a reopening.
+            let owned = view
+                .finish(self.own(
+                    lookup,
+                    scope,
+                    ast.decls.get(self.root).name(),
+                    LookupKind::Ordinary,
+                    LookupLimit::EndOfTu,
+                    true,
+                ))
+                .map_err(|_| refuse)?;
+            if !owned.new.is_empty()
+                || owned.raw.is_empty()
+                || owned.raw.iter().any(|&d| {
+                    ast.decls.get(d).kind() != DeclKind::Namespace
+                        || ast.primary_context(d) != self.root
+                })
+            {
+                return Err(refuse);
+            }
+        }
         for &component in guard.target {
             // A namespace definition is an ordinary declaration in the
             // enclosing scope. A namespace-only nomination would hide
