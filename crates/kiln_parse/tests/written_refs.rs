@@ -46987,15 +46987,16 @@ static_assert(clean_var_tmpl::value == 42);
 /// WP-5098 (spec/ast.md §18.14.11): compile-time constant evaluations inside a
 /// `constexpr` function body whose operands are baked into types, template
 /// arguments, enumerators or array bounds (`H<read_i()>::k`, local alias,
-/// local enumerator, local array bound) must mark the enclosing function in
-/// `body_miss` while clean twins (including clean instantiated function
-/// template calls/pointers, template constructors, and template destructors
-/// evaluated inside a body compile-time evaluation) stay complete (`cert=1`);
-/// also pins controls (`if constexpr`, local `constexpr` variable,
-/// namespace-scope template arg) and the fail-closed variable-initializer
-/// behavior for a clean non-template `constexpr` function calling a dependent
-/// function template (`uses_tmpl`).
-const WP5098_BODY_COMPILE_TIME_EVAL_SRC: &str = r"
+/// local enumerator, local array bound, plus instantiated function-template
+/// calls, function-template pointers, user-defined literals, template
+/// constructors, and template destructors whose bodies reach a missed read)
+/// must mark the enclosing function in `body_miss` (`unaccounted=1 cert=0`)
+/// while clean twins stay complete (`unaccounted=0 cert=1`); also pins
+/// controls (`if constexpr`, local `constexpr` variable, namespace-scope
+/// template arg) and the fail-closed variable-initializer behavior for a clean
+/// non-template `constexpr` function calling a dependent function template
+/// (`uses_tmpl`).
+const WP5098_BODY_COMPILE_TIME_EVAL_SRC: &str = r#"
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(SZ)); };
 template <int N> struct H { static constexpr int k = N; };
@@ -47225,9 +47226,100 @@ using nvc_dtor_u = NVDtorClean<int>;
 template <class T> struct SMDtorCleanHolder { static constexpr int k = c_dtor(); };
 template <class T> using SMDtorClean = IC<int, SMDtorCleanHolder<T>::k>;
 using smc_dtor_u = SMDtorClean<int>;
-";
 
-const WP5098_BODY_EVAL_CHARGED: [&str; 23] = [
+// 9. Charged siblings for instantiated function template, function-template
+//    pointer, template UDL, template constructor (member-init and body), and
+//    template destructor evaluated inside a body compile-time evaluation
+//    (spec/ast.md §18.14.11; must charge: unaccounted=1, cert=0).
+template <class T> constexpr T mxr(T a) { return a + read_i(); }
+constexpr int b_mx_body() { return H<mxr(0)>::k; }
+template <class T> constexpr T v_mx_body = b_mx_body();
+template <class T> using VMxBody = IC<T, v_mx_body<T>>;
+using v_mx_body_u = VMxBody<int>;
+template <class T> using DMxBody = IC<int, b_mx_body() + 0 * sizeof(T)>;
+using d_mx_body_u = DMxBody<int>;
+constexpr int nv_mx_body = b_mx_body();
+template <class T> using NVMxBody = IC<int, nv_mx_body + 0 * sizeof(T)>;
+using nv_mx_body_u = NVMxBody<int>;
+template <class T> struct SMMxBodyHolder { static constexpr int k = b_mx_body(); };
+template <class T> using SMMxBody = IC<int, SMMxBodyHolder<T>::k>;
+using sm_mx_body_u = SMMxBody<int>;
+
+template <class T> constexpr T mxpr(T a, T b) { return a + b + read_i(); }
+constexpr int b_mx_ptr() { return H<apply_mx_ptr(&mxpr<int>, 0, 0)>::k; }
+template <class T> constexpr T v_mx_ptr = b_mx_ptr();
+template <class T> using VMxPtr = IC<T, v_mx_ptr<T>>;
+using v_mx_ptr_u = VMxPtr<int>;
+template <class T> using DMxPtr = IC<int, b_mx_ptr() + 0 * sizeof(T)>;
+using d_mx_ptr_u = DMxPtr<int>;
+
+template <char... Cs> constexpr int operator""_udl_r() {
+  return static_cast<int>(sizeof...(Cs)) - 1 + read_i();
+}
+constexpr int b_mx_udl() { return H<0_udl_r>::k; }
+template <class T> constexpr T v_mx_udl = b_mx_udl();
+template <class T> using VMxUdl = IC<T, v_mx_udl<T>>;
+using v_mx_udl_u = VMxUdl<int>;
+template <class T> using DMxUdl = IC<int, b_mx_udl() + 0 * sizeof(T)>;
+using d_mx_udl_u = DMxUdl<int>;
+
+template <class T> struct TCr {
+  T x;
+  constexpr TCr(T v) : x(v + read_i()) {}
+};
+constexpr int b_ctor() { return H<TCr<int>(0).x>::k; }
+template <class T> constexpr T v_ctor = b_ctor();
+template <class T> using VCtorBad = IC<T, v_ctor<T>>;
+using v_ctor_u = VCtorBad<int>;
+template <class T> using DCtorBad = IC<int, b_ctor() + 0 * sizeof(T)>;
+using d_ctor_u = DCtorBad<int>;
+constexpr int nv_ctor = b_ctor();
+template <class T> using NVCtorBad = IC<int, nv_ctor + 0 * sizeof(T)>;
+using nv_ctor_u = NVCtorBad<int>;
+template <class T> struct SMCtorBadHolder { static constexpr int k = b_ctor(); };
+template <class T> using SMCtorBad = IC<int, SMCtorBadHolder<T>::k>;
+using sm_ctor_u = SMCtorBad<int>;
+
+template <class T> struct TCrBody {
+  T x;
+  constexpr TCrBody(T v) : x(v) { x += read_i(); }
+};
+constexpr int b_ctor_body() { return H<TCrBody<int>(0).x>::k; }
+template <class T> constexpr T v_ctor_body = b_ctor_body();
+template <class T> using VCtorBodyBad = IC<T, v_ctor_body<T>>;
+using v_ctor_body_u = VCtorBodyBad<int>;
+template <class T> using DCtorBodyBad = IC<int, b_ctor_body() + 0 * sizeof(T)>;
+using d_ctor_body_u = DCtorBodyBad<int>;
+constexpr int nv_ctor_body = b_ctor_body();
+template <class T> using NVCtorBodyBad = IC<int, nv_ctor_body + 0 * sizeof(T)>;
+using nv_ctor_body_u = NVCtorBodyBad<int>;
+template <class T> struct SMCtorBodyBadHolder { static constexpr int k = b_ctor_body(); };
+template <class T> using SMCtorBodyBad = IC<int, SMCtorBodyBadHolder<T>::k>;
+using sm_ctor_body_u = SMCtorBodyBad<int>;
+
+template <class T> struct TDr {
+  T x;
+  constexpr ~TDr() {
+    if (T(0) + read_i() == T(0)) {
+      x = T(0);
+    }
+  }
+};
+constexpr int b_dtor() { return H<TDr<int>{0}.x>::k; }
+template <class T> constexpr T v_dtor = b_dtor();
+template <class T> using VDtorBad = IC<T, v_dtor<T>>;
+using v_dtor_u = VDtorBad<int>;
+template <class T> using DDtorBad = IC<int, b_dtor() + 0 * sizeof(T)>;
+using d_dtor_u = DDtorBad<int>;
+constexpr int nv_dtor = b_dtor();
+template <class T> using NVDtorBad = IC<int, nv_dtor + 0 * sizeof(T)>;
+using nv_dtor_u = NVDtorBad<int>;
+template <class T> struct SMDtorBadHolder { static constexpr int k = b_dtor(); };
+template <class T> using SMDtorBad = IC<int, SMDtorBadHolder<T>::k>;
+using sm_dtor_u = SMDtorBad<int>;
+"#;
+
+const WP5098_BODY_EVAL_CHARGED: [&str; 43] = [
     "alias:VCls<int>",
     "alias:DCls<int>",
     "alias:NVCls<int>",
@@ -47251,6 +47343,26 @@ const WP5098_BODY_EVAL_CHARGED: [&str; 23] = [
     "alias:CtrlNsCls<int>",
     "alias:KRti<int>",
     "alias:KSm<int>",
+    "alias:VMxBody<int>",
+    "alias:DMxBody<int>",
+    "alias:NVMxBody<int>",
+    "alias:SMMxBody<int>",
+    "alias:VMxPtr<int>",
+    "alias:DMxPtr<int>",
+    "alias:VMxUdl<int>",
+    "alias:DMxUdl<int>",
+    "alias:VCtorBad<int>",
+    "alias:DCtorBad<int>",
+    "alias:NVCtorBad<int>",
+    "alias:SMCtorBad<int>",
+    "alias:VCtorBodyBad<int>",
+    "alias:DCtorBodyBad<int>",
+    "alias:NVCtorBodyBad<int>",
+    "alias:SMCtorBodyBad<int>",
+    "alias:VDtorBad<int>",
+    "alias:DDtorBad<int>",
+    "alias:NVDtorBad<int>",
+    "alias:SMDtorBad<int>",
 ];
 
 const WP5098_BODY_EVAL_COMPLETE: [&str; 27] = [
@@ -47318,6 +47430,16 @@ static_assert(vc_ctor_u::value == 1 && dc_ctor_u::value == 1);
 static_assert(nvc_ctor_u::value == 1 && smc_ctor_u::value == 1);
 static_assert(vc_dtor_u::value == 1 && dc_dtor_u::value == 1);
 static_assert(nvc_dtor_u::value == 1 && smc_dtor_u::value == 1);
+static_assert(v_mx_body_u::value == {val} && d_mx_body_u::value == {val});
+static_assert(nv_mx_body_u::value == {val} && sm_mx_body_u::value == {val});
+static_assert(v_mx_ptr_u::value == {val} && d_mx_ptr_u::value == {val});
+static_assert(v_mx_udl_u::value == {val} && d_mx_udl_u::value == {val});
+static_assert(v_ctor_u::value == {val} && d_ctor_u::value == {val});
+static_assert(nv_ctor_u::value == {val} && sm_ctor_u::value == {val});
+static_assert(v_ctor_body_u::value == {val} && d_ctor_body_u::value == {val});
+static_assert(nv_ctor_body_u::value == {val} && sm_ctor_body_u::value == {val});
+static_assert(v_dtor_u::value == 0 && d_dtor_u::value == 0);
+static_assert(nv_dtor_u::value == 0 && sm_dtor_u::value == 0);
 "
             );
             let (accounts, dump) = key_accounts("wp5098_body_ct_eval.cpp", &twin, compat);
@@ -47326,6 +47448,16 @@ static_assert(nvc_dtor_u::value == 1 && smc_dtor_u::value == 1);
                     accounts.get(label),
                     Some(&Some(1)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+                let (head, args) = label.split_once('<').expect("template key label");
+                let uncertified = dump.lines().any(|line| {
+                    line.contains(&format!("key={head}@"))
+                        && line.contains(&format!("<{args} "))
+                        && line.contains("unaccounted=1 cert=0")
+                });
+                assert!(
+                    uncertified,
+                    "{label} expected unaccounted=1 cert=0 sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             for label in WP5098_BODY_EVAL_COMPLETE {
@@ -47351,10 +47483,11 @@ static_assert(nvc_dtor_u::value == 1 && smc_dtor_u::value == 1);
 
 /// WP-5098 (spec/ast.md §18.14.11): exercises `CXXDeleteExpr` in a walked
 /// `constexpr` body run, implicit member and base destructors in
-/// `push_var_init_run`, non-template `constexpr` bodies reading variable-
-/// template partials, class-template partials, and variable-template
-/// initializers (where the body extent bit decides and the partial/class-
-/// selection and delegation checks in `var_init_var_charges` act as
+/// `push_var_init_run`, non-template `constexpr` bodies reading a variable-
+/// template initializer (decided by `VarInitAccount::Charge` in
+/// `var_init_var_charges`) as well as variable-template and class-template
+/// partials (where the body extent bit decides and the partial/class-selection
+/// and uncertified-`Delegate` checks in `var_init_var_charges` act as
 /// defensive guards), root-walk constructor/destructor `body_missed` arms,
 /// and `function_body_is_proved` / `concrete_init_is_proved` `body_missed`
 /// checks, each with value-flip twins and clean twins at compat 19 and 22.
@@ -47467,9 +47600,11 @@ template <class T> constexpr T v_dtor_base_clean = dtor_base_clean_fn();
 template <class T> using DtorBaseCleanVar = IC<T, v_dtor_base_clean<T>>;
 using dtor_base_clean_u = DtorBaseCleanVar<int>;
 
-// 3. Non-template constexpr bodies reading partial/class selections and
-//    variable templates (decided by body extent bit; guarded defensively in
-//    `var_init_var_charges`).
+// 3. Non-template constexpr bodies reading partial/class selections (decided
+//    by the body extent bit; guarded defensively by `partial_selection_missed`,
+//    `class_selection_missed`, and uncertified `Delegate` in
+//    `var_init_var_charges`) and variable-template initializers (decided by
+//    `VarInitAccount::Charge` in `var_init_var_charges`).
 template <class T> constexpr int pv = 2;
 template <class T> requires (noexcept(W<T>())) constexpr int pv<T *> = 1;
 static_assert(pv<long *> == EXP_VAL);
