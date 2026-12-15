@@ -8121,7 +8121,14 @@ impl Sema<'_, '_> {
             while let Some(s) = stmts.pop() {
                 run.nodes += 1;
                 if run.nodes > BODY_CLOSURE_BUDGET
-                    || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut locals, &mut run.dtors)
+                    || !self.body_stmt_parts(
+                        s,
+                        &mut stmts,
+                        &mut exprs,
+                        &mut locals,
+                        &mut run.dtors,
+                        &mut false,
+                    )
                 {
                     return false;
                 }
@@ -20506,7 +20513,8 @@ impl Sema<'_, '_> {
             nodes += 1;
             if nodes > BODY_CLOSURE_BUDGET
                 || !self.stmt_decl_operands(s, &mut exprs)
-                || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen)
+                || !self
+                    .body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen, &mut false)
             {
                 charge(self);
                 return;
