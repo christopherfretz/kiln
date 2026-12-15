@@ -1,9 +1,11 @@
-//! Final exception specifications of constructors inherited through a base.
+//! Final exception specifications of inherited and defaulted constructors.
 #![forbid(unsafe_code)]
 
 mod scratch;
 
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::types::{ExcSpec, NoexceptValue};
+use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 const SOURCE: &str = "\
@@ -34,10 +36,11 @@ template<class B> void templated_local() {
 template void templated_local<Root>();
 ";
 
-#[test]
-fn throwing_base_does_not_leave_an_inherited_constructor_deferred() {
+fn check_constructors(source: &str, select: fn(&Ast, DeclId) -> bool, expected: &[(&str, bool)]) {
     let dir = scratch::scratch("inherited-ctor-exception-specs");
-    std::fs::write(dir.join("ctors.cpp"), SOURCE).unwrap();
+    std::fs::write(dir.join("ctors.cpp"), source).unwrap();
+    let expected: Vec<_> =
+        expected.iter().map(|&(owner, nothrow)| (owner.to_owned(), Some(nothrow), true)).collect();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let args = ["-std=c++20", compat, "-fsyntax-only", "ctors.cpp"].map(str::to_owned);
         let mut options = FrontEndOptions::default();
@@ -47,7 +50,7 @@ fn throwing_base_does_not_leave_an_inherited_constructor_deferred() {
             let mut ctors: Vec<_> = ast
                 .decls
                 .ids()
-                .filter(|&ctor| ast.decls.inherited_ctor(ctor).is_some())
+                .filter(|&ctor| select(ast, ctor))
                 .map(|ctor| {
                     let decl = ast.decls.get(ctor);
                     let class = ast.decls.get(decl.ctx().unwrap());
@@ -69,15 +72,43 @@ fn throwing_base_does_not_leave_an_inherited_constructor_deferred() {
         })
         .unwrap();
         assert_eq!(report.errors, 0, "{compat}: {:?}", report.diagnostics);
-        let expected = [
+        assert_eq!(report.value.unwrap(), expected, "{compat}");
+    }
+}
+
+#[test]
+fn throwing_base_does_not_leave_an_inherited_constructor_deferred() {
+    check_constructors(
+        SOURCE,
+        |ast, ctor| ast.decls.inherited_ctor(ctor).is_some(),
+        &[
             ("LocalIntermediate", true),
             ("LocalOuter", false),
             ("NamespaceIntermediate", true),
             ("NamespaceOuter", false),
             ("TemplateIntermediate", true),
             ("TemplateOuter", false),
-        ]
-        .map(|(owner, nothrow)| (owner.to_owned(), Some(nothrow), true));
-        assert_eq!(report.value.unwrap(), expected, "{compat}");
-    }
+        ],
+    );
+}
+
+#[test]
+fn throwing_member_does_not_leave_a_later_defaulted_constructor_deferred() {
+    check_constructors(
+        include_str!("../../../tests/conformance/except.spec/later-defaulted-member.cpp"),
+        |ast, ctor| {
+            let decl = ast.decls.get(ctor);
+            if decl.kind() != DeclKind::CXXConstructor {
+                return false;
+            }
+            let class = ast.decls.get(decl.ctx().unwrap());
+            !class.has(DeclFlags::DEPENDENT_CTX)
+                && class
+                    .name()
+                    .as_ident()
+                    .is_some_and(|name| matches!(ast.symbols().as_str(name), "LInner" | "TInner"))
+                && ast.types.proto_of(decl.ty().unwrap().ty()).unwrap().num_params() == 0
+        },
+        &[("LInner", true), ("TInner", true)],
+    );
 }

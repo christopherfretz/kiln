@@ -202,16 +202,16 @@ impl Sema<'_, '_> {
         inherited: &[crate::class::inhctor::InheritedBase],
         depth: usize,
     ) -> bool {
-        // An inherited base may materialize an inheriting constructor of
-        // its own. Resolve its specification at this use even after a
-        // preceding subobject establishes the potentially throwing result.
+        // [except.spec]/13: each selected callee's specification is needed,
+        // even after an earlier subobject made this function potentially
+        // throwing (clang ImplicitExceptionSpecification::CalledDecl).
         let mut nothrow = true;
         self.visit_implicit_callees(f, class, k, inherited, &mut |s, c| {
             nothrow &= match c {
                 Callee::Member(m, at) => s.resolve_exc(m, depth + 1, at),
                 Callee::ThrowingInit => false,
             };
-            nothrow || !inherited.is_empty()
+            true
         });
         nothrow
     }

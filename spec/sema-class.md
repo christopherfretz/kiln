@@ -1492,6 +1492,16 @@ assignment are errors with clang's wording (WP-1470). Tests:
 `defaulted-mismatch-cxx11.cpp`, `defaulted-mismatch-cxx20.cpp`.
 
 ### 4.5 Implicit definition
+When the implicit exception specification of a special member is needed
+([except.spec]/13), `implicit_nothrow` resolves each selected callee's
+specification even after an earlier subobject makes the result potentially
+throwing (clang `ImplicitExceptionSpecification::CalledDecl`). The same
+rule applies recursively to defaulted special members reached from
+inheriting constructors (§4.10). A later ill-formed specification or
+default member initializer still requires a diagnostic
+(`tests/conformance/except.spec/later-subobject-instantiation.cpp`,
+`later-defaulted-member.cpp`, WP-5120).
+
 An implicit or defaulted-on-first-declaration member is defined when odr-used
 (`mark_function_referenced` → `define_implicit_*`, clang's `DefineImplicitX`),
 when its exception specification is needed (spec only), or when the Oven asks
