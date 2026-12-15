@@ -27,7 +27,7 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::{
-    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
+    AssumedPasteProducts, A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
     ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason,
     PlacementAssumptions, PlacementOptions, PlacementReason, UnknownNeutralityReason,
     WaivedArmTarget, condition_stack,
@@ -41,6 +41,7 @@ pub(crate) struct Step7Evidence {
     pub assumptions: PlacementAssumptions,
     pub assumed_external_macros: AssumedExternalMacros,
     pub assumed_observed_arms: AssumedObservedArms,
+    pub assumed_paste_products: AssumedPasteProducts,
 }
 
 impl Step7Evidence {
@@ -48,6 +49,7 @@ impl Step7Evidence {
         self.assumptions.insert(other.assumptions);
         self.assumed_external_macros.merge(&other.assumed_external_macros);
         self.assumed_observed_arms.merge(&other.assumed_observed_arms);
+        self.assumed_paste_products.merge(&other.assumed_paste_products);
     }
 
     fn insert_assumptions(&mut self, a: PlacementAssumptions) {
@@ -13900,6 +13902,7 @@ pub(crate) fn external_macro_neutrality_with_options(
         verdict,
         assumptions: PlacementAssumptions::NONE,
         assumed_observed_arms: AssumedObservedArms::None,
+        assumed_paste_products: AssumedPasteProducts::None,
     };
     if pp.scope() != PpRecordScope::Full {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
@@ -13928,6 +13931,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                                 verdict: ExternalMacroNeutrality::HeadNeutral,
                                 assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                                 assumed_observed_arms: deps.to_public(),
+                    assumed_paste_products: AssumedPasteProducts::None,
                             };
                         }
                         export_annotation::prove(ast, &index, pp, &arms, name)
@@ -13972,6 +13976,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                     verdict: ExternalMacroNeutrality::HeadNeutral,
                     assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                     assumed_observed_arms: deps.to_public(),
+                    assumed_paste_products: AssumedPasteProducts::None,
                 },
             }
         }
