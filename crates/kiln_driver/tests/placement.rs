@@ -18947,3 +18947,787 @@ public:
         );
     }
 }
+
+/// WP-5304, spec/ast.md §4.3.1: R4 H3 admits a bare numeric-fallback gap macro
+/// using the exact A6 integer-fallback neutrality proof while preserving A5
+/// external-macro allowlist/discovery dependencies and complete A6 receipts.
+#[test]
+fn wp5304_r4_h3_numeric_fallback_gap_macro_certifies_with_a5_and_a6() {
+    let dir = scratch::scratch("wp5304-r4-h3-numeric-ok");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let datatypes_hdr = "\
+#include <limits-fixture.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+";
+    std::fs::write(dir.join("datatypes.h"), datatypes_hdr).unwrap();
+    let source = "\
+#include \"datatypes.h\"
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let args = ["-isystem", system.to_str().unwrap()];
+    let cut = before(source, "struct Tracker {};");
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["LIMIT"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &args, source, PpRecordScope::Full, |u| {
+            // Default, A6-only (A5 off), A5-only (A6 off), and A5 allowlist
+            // omitting `LIMIT` (empty or unrelated name) all refuse.
+            for refused in [
+                PlacementOptions::off(),
+                PlacementOptions::with_a6(),
+                PlacementOptions::with_a5_discover_all(),
+                PlacementOptions::with_a5_allowlist(["LIMIT"]),
+                PlacementOptions::with_a5_allowlist(["OTHER"])
+                    .with_a6_observed_configurations(true),
+                PlacementOptions::with_a5_allowlist([] as [&str; 0])
+                    .with_a6_observed_configurations(true),
+            ] {
+                assert!(
+                    u.at_opts(cut, &refused).is_err(),
+                    "{compat} must refuse under {refused:?}"
+                );
+            }
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let found = u.at_opts(cut, &discover).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+            assert!(found.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(found.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["LIMIT".to_owned()].into()),
+                "{compat}"
+            );
+            assert_eq!(
+                found.assumed_observed_arms, neutrality.assumed_observed_arms,
+                "{compat}: R4 H3 must report the exact numeric-fallback A6 receipts"
+            );
+            assert_eq!(u.at_opts(cut, &allow), Ok(found), "{compat}: replay must match discovery");
+        });
+
+        // Incomplete `PpRecordScope::Structure` must fail closed.
+        with_front_end(dir.as_ref(), compat, &args, source, PpRecordScope::Structure, |u| {
+            assert!(
+                u.at_opts(cut, &discover).is_err(),
+                "{compat}: Structure-only record must refuse R4 H3 numeric fallback"
+            );
+        });
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: real hosted `<stdint.h>` `UINT64_MAX` fallback
+/// in an R4 H3 gap certifies with exact A5 + A6 receipts, refuses when non-open
+/// (`A5Deps::None` without a user fallback guard), and refuses under
+/// `-ffreestanding`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5304_r4_h3_hosted_uint64_max_gap_matches_neutrality_receipts() {
+    let dir = scratch::scratch("wp5304-r4-h3-uint64-max");
+    let source = "\
+#include <stdint.h>
+#if !defined(UINT64_MAX)
+# define UINT64_MAX 0xffffffffffffffffULL
+#endif
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  uint64_t epoch = UINT64_MAX;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let cut = before(source, "struct Tracker {};");
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["UINT64_MAX"]).with_a6_observed_configurations(true);
+    let non_open_source = "\
+#include <stdint.h>
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  uint64_t epoch = UINT64_MAX;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let non_open_cut = before(non_open_source, "struct Tracker {};");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+            assert!(u.at(cut).is_err(), "{compat}");
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
+            assert!(u.at_opts(cut, &PlacementOptions::with_a5_allowlist(["UINT64_MAX"])).is_err());
+            assert!(
+                u.at_opts(
+                    cut,
+                    &PlacementOptions::with_a5_allowlist(["OTHER"])
+                        .with_a6_observed_configurations(true),
+                )
+                .is_err(),
+                "{compat}: allowlist omitting UINT64_MAX must refuse"
+            );
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let found = u.at_opts(cut, &discover).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["UINT64_MAX".to_owned()].into()),
+                "{compat}"
+            );
+            let neutrality_cond_arms: BTreeSet<_> = neutrality
+                .assumed_observed_arms
+                .known()
+                .expect("complete A6 receipts")
+                .iter()
+                .filter(|arm| matches!(arm, WaivedArmTarget::ConditionalArm { .. }))
+                .cloned()
+                .collect();
+            assert_eq!(neutrality_cond_arms.len(), 2, "{compat}");
+            assert_eq!(
+                found.assumed_observed_arms,
+                AssumedObservedArms::Known(neutrality_cond_arms),
+                "{compat}"
+            );
+            assert_eq!(u.at_opts(cut, &allow), Ok(found), "{compat}");
+        });
+
+        // Without a user fallback guard, `UINT64_MAX` is a non-open platform
+        // macro (`A5Deps::None`); R4 H3 requires closed `A5Deps::Known` and
+        // refuses even though `<stdint.h>` has its own `#else` alternative.
+        with_front_end(dir.as_ref(), compat, &[], non_open_source, PpRecordScope::Full, |u| {
+            assert!(
+                u.at_opts(non_open_cut, &PlacementOptions::with_a6()).is_err(),
+                "{compat}: non-open A5Deps::None must refuse under A6-only"
+            );
+            assert!(
+                u.at_opts(non_open_cut, &discover).is_err(),
+                "{compat}: non-open A5Deps::None must refuse under DiscoverAll + A6"
+            );
+        });
+
+        // Freestanding `<stdint.h>` uses an unproved paste -> must refuse.
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-ffreestanding"],
+            source,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(cut, &discover).is_err(), "{compat}: freestanding must refuse");
+            },
+        );
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: fail-closed refused twins for R4 H3 numeric
+/// fallback (mismatched value, non-integer/different literal kind, macro alias,
+/// token paste in fallback, extra arm contents, conditional/self-guarded live
+/// definition, `#undef`, fallback arm live in another inclusion, function-like
+/// call site, macro-argument mention, and scope-keyword suffix helper where
+/// `NeutralityIndex` reports `NonNeutral`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5304_r4_h3_numeric_fallback_refuses_unproved_twins() {
+    let dir = scratch::scratch("wp5304-r4-h3-numeric-refuse");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let live_def = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
+    std::fs::write(system.join("limits-cond.h"), format!("#ifdef __linux__\n{live_def}#endif\n"))
+        .unwrap();
+    std::fs::write(
+        system.join("limits-self-guard.h"),
+        format!("#ifndef LIMIT\n{live_def}#endif\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        system.join("limits-scope-helper.h"),
+        "#define module(n) n ## UL\n#define LIMIT (module(18446744073709551615))\n",
+    )
+    .unwrap();
+
+    let template = "\
+#include <HEADER>
+PREAMBLE
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let args = ["-isystem", system.to_str().unwrap(), "-D__linux__"];
+    let twins = [
+        // Mismatched integer value.
+        ("limits-fixture.h", "#if !defined(LIMIT)\n# define LIMIT 1ULL\n#endif"),
+        // Non-integer literal kind (floating point).
+        ("limits-fixture.h", "#if !defined(LIMIT)\n# define LIMIT 1.0\n#endif"),
+        // Non-numeric literal kind (string literal).
+        ("limits-fixture.h", "#if !defined(LIMIT)\n# define LIMIT \"max\"\n#endif"),
+        // Macro alias fallback.
+        (
+            "limits-fixture.h",
+            "#define ALT_LIMIT 0xffffffffffffffffULL\n#if !defined(LIMIT)\n# define LIMIT ALT_LIMIT\n#endif",
+        ),
+        // Token paste inside fallback definition.
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffff ## ULL\n#endif",
+        ),
+        // Extra directive inside fallback guard arm.
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n# define OTHER 1\n#endif",
+        ),
+        // Fallback guard with `#else`.
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#else\n#endif",
+        ),
+        // Live definition inside a non-guard conditional (`#ifdef __linux__`).
+        ("limits-cond.h", "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif"),
+        // Live definition inside a guard controlled by `LIMIT` itself.
+        (
+            "limits-self-guard.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif",
+        ),
+        // Macro state change (`#undef` in unit).
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif\n#undef LIMIT\n#define LIMIT 0xffffffffffffffffULL",
+        ),
+    ];
+
+    let func_call_src = "\
+#include <limits-fixture.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT(1);
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let macro_arg_src = "\
+#include <limits-fixture.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+#define ID(v) v
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = ID(LIMIT);
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let scope_helper_src = "\
+#include <limits-scope-helper.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (hdr, preamble) in twins {
+            let source = template.replace("HEADER", hdr).replace("PREAMBLE", preamble);
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                let cut = before(&source, "struct Tracker {};");
+                assert!(
+                    u.at_opts(cut, &discover).is_err(),
+                    "{compat} R4 H3 must refuse twin:\n{source}"
+                );
+            });
+        }
+
+        // Function-like use `LIMIT(` and mention as a macro argument both refuse.
+        for (label, src) in [("func_like_use", func_call_src), ("macro_arg", macro_arg_src)] {
+            with_front_end(dir.as_ref(), compat, &args, src, PpRecordScope::Full, |u| {
+                let cut = before(src, "struct Tracker {};");
+                assert!(u.at_opts(cut, &discover).is_err(), "{compat}: R4 H3 must refuse {label}");
+            });
+        }
+
+        // Live suffix helper named as a scope keyword (`module`) is judged
+        // `NonNeutral(ScopeKeyword)` by `NeutralityIndex` even though
+        // `prove_definitions` would accept the suffix paste; R4 H3 must refuse.
+        with_front_end(dir.as_ref(), compat, &args, scope_helper_src, PpRecordScope::Full, |u| {
+            let cut = before(scope_helper_src, "struct Tracker {};");
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert!(
+                matches!(
+                    neutrality.verdict,
+                    ExternalMacroNeutrality::NonNeutral(ref prov)
+                        if prov.reason == NonNeutralMacroReason::ScopeKeyword
+                ),
+                "{compat}: expected NonNeutral(ScopeKeyword), got {:?}",
+                neutrality.verdict
+            );
+            assert!(
+                u.at_opts(cut, &discover).is_err(),
+                "{compat}: R4 H3 must refuse when NeutralityIndex is not Unknown(SkippedDefine)"
+            );
+        });
+
+        // Fallback arm live in an earlier inclusion of the same header (`LiveElsewhere`).
+        std::fs::write(
+            dir.join("reentered_fallback.h"),
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif\n",
+        )
+        .unwrap();
+        let reentered_src = "\
+#include \"reentered_fallback.h\"
+#include \"reentered_fallback.h\"
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+        with_front_end(dir.as_ref(), compat, &args, reentered_src, PpRecordScope::Full, |u| {
+            let cut = before(reentered_src, "struct Tracker {};");
+            assert!(
+                u.at_opts(cut, &discover).is_err(),
+                "{compat}: fallback arm live in another inclusion must refuse"
+            );
+        });
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: unread skipped user `#include` handling
+/// (`Opaque` `SkippedInclude` receipt, `LiveConflict` refusal, and skipped-lex
+/// budget-overflow refusal) and lexed never-entered user header twins
+/// (scope tokens, alias of skipped scope-bearing macro, benign alias giving
+/// `A5Deps::Unknown`, unclosable paste, and head-neutral alternative integer).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5304_r4_h3_unread_and_lexed_skipped_include_twins() {
+    let dir = scratch::scratch("wp5304-r4-h3-skipped-inc");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let target_hdr = "\
+#ifndef WP5304_TARGET_H
+#define WP5304_TARGET_H
+#include <limits-fixture.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+#endif
+";
+    std::fs::write(dir.join("target.h"), target_hdr).unwrap();
+    std::fs::write(dir.join("empty.h"), "").unwrap();
+    std::fs::write(dir.join("multi_inc.h"), "#ifdef FLAG\n#include HDR_NAME\n#endif\n").unwrap();
+    for d in 0..66 {
+        let body = if d < 65 { format!("#include \"depth_{}.h\"\n", d + 1) } else { String::new() };
+        std::fs::write(dir.join(format!("depth_{d}.h")), body).unwrap();
+    }
+    std::fs::write(dir.join("alt_scope.h"), "#define LIMIT namespace evil {\n").unwrap();
+    std::fs::write(
+        dir.join("alt_paste.h"),
+        "#define PASTE_H(x) x ## ULL\n#define LIMIT PASTE_H(1)\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("alt_alias_evil.h"), "#define LIMIT EVIL_SKIPPED\n").unwrap();
+    std::fs::write(dir.join("alt_alias_benign.h"), "#define LIMIT BENIGN_ALIAS\n").unwrap();
+    std::fs::write(dir.join("alt_other_int.h"), "#define LIMIT 1ULL\n").unwrap();
+
+    let args = ["-isystem", system.to_str().unwrap()];
+    let cut_in_target = before(target_hdr, "struct Tracker {};");
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["LIMIT"]).with_a6_observed_configurations(true);
+
+    // 1. Opaque unread skipped `#include` after `target.h` (Rule E does not
+    //    waive it; only R4 H3's unread-include merge emits its SkippedInclude
+    //    receipt).
+    let opaque_src = "\
+#include \"target.h\"
+#ifdef UNSEEN
+#include UNSEEN_HDR
+#endif
+";
+    // 2. Opaque unread skipped `#include` whose site was live in an earlier
+    //    inclusion (`LiveConflict`).
+    let live_conflict_src = "\
+#include \"target.h\"
+#define FLAG 1
+#define HDR_NAME \"empty.h\"
+#include \"multi_inc.h\"
+#undef FLAG
+#include \"multi_inc.h\"
+";
+    // 3. Skipped user header chain exceeding `MAX_SKIPPED_DEPTH` (`budget_exceeded`).
+    let budget_src = "\
+#include \"target.h\"
+#ifdef UNSEEN
+#include \"depth_0.h\"
+#endif
+";
+    // 4. Lexed never-entered user headers after `target.h` (so only `NameTable`
+    //    candidate-filter flags / closed `A5Deps::Known` decide admission).
+    let alt_scope_src = "\
+#include \"target.h\"
+#ifdef ALT
+#include \"alt_scope.h\"
+#endif
+";
+    let alt_paste_src = "\
+#include \"target.h\"
+#ifdef ALT
+#include \"alt_paste.h\"
+#endif
+";
+    let alt_alias_evil_src = "\
+#include \"target.h\"
+#if 0
+#define EVIL_SKIPPED namespace evil {
+#endif
+#ifdef ALT
+#include \"alt_alias_evil.h\"
+#endif
+";
+    let alt_alias_benign_src = "\
+#include \"target.h\"
+#define BENIGN_ALIAS 1ULL
+#ifdef ALT
+#include \"alt_alias_benign.h\"
+#endif
+";
+    let alt_other_int_src = "\
+#include \"target.h\"
+#ifdef ALT
+#include \"alt_other_int.h\"
+#endif
+";
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // Opaque unread skipped include: refuses with A6 off; certifies under
+        // A5 + A6 ONLY with both the fallback ConditionalArm and the exact
+        // SkippedInclude receipt matching `external_macro_neutrality_with_options`.
+        with_front_end(dir.as_ref(), compat, &args, opaque_src, PpRecordScope::Full, |u| {
+            let hdr = u.file("target.h");
+            assert!(
+                u.check_opts(hdr, cut_in_target, &PlacementOptions::with_a5_discover_all())
+                    .is_err(),
+                "{compat}: A6 off must refuse"
+            );
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let found = u
+                .check_opts(hdr, cut_in_target, &discover)
+                .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["LIMIT".to_owned()].into()),
+                "{compat}"
+            );
+            let inc_text = "#include UNSEEN_HDR";
+            let inc_start = u32::try_from(before(opaque_src, inc_text)).unwrap();
+            let expected_inc = WaivedArmTarget::SkippedInclude {
+                file: u.sm.file_name(u.main).to_owned(),
+                chain_id: 0,
+                arm_index: 0,
+                byte_range: (inc_start, inc_start + u32::try_from(inc_text.len()).unwrap()),
+                include_text: inc_text.to_owned(),
+            };
+            let known_arms =
+                found.assumed_observed_arms.known().expect("complete A6 receipts for opaque");
+            assert!(
+                known_arms.contains(&expected_inc),
+                "{compat}: placement must carry SkippedInclude receipt {expected_inc:?}, got {known_arms:?}"
+            );
+            assert_eq!(
+                found.assumed_observed_arms, neutrality.assumed_observed_arms,
+                "{compat}: placement and neutrality A6 receipts must match on opaque include"
+            );
+            assert_eq!(u.check_opts(hdr, cut_in_target, &allow), Ok(found), "{compat}");
+        });
+
+        // LiveConflict unread skipped include and budget overflow both refuse.
+        for (label, src) in [("live_conflict", live_conflict_src), ("budget_exceeded", budget_src)]
+        {
+            with_front_end(dir.as_ref(), compat, &args, src, PpRecordScope::Full, |u| {
+                let hdr = u.file("target.h");
+                assert!(
+                    u.check_opts(hdr, cut_in_target, &discover).is_err(),
+                    "{compat}: {label} must refuse"
+                );
+            });
+        }
+
+        // Lexed never-entered user headers with scope tokens, paste, skipped
+        // scope-bearing alias, or benign alias (`A5Deps::Unknown`) all refuse.
+        for (label, src) in [
+            ("alt_scope", alt_scope_src),
+            ("alt_paste", alt_paste_src),
+            ("alt_alias_evil", alt_alias_evil_src),
+            ("alt_alias_benign_unknown_a5", alt_alias_benign_src),
+        ] {
+            with_front_end(dir.as_ref(), compat, &args, src, PpRecordScope::Full, |u| {
+                let hdr = u.file("target.h");
+                assert!(
+                    u.check_opts(hdr, cut_in_target, &discover).is_err(),
+                    "{compat}: lexed never-entered {label} must refuse"
+                );
+            });
+        }
+
+        // Lexed never-entered user header defining a different plain integer
+        // (`1ULL`) passes `NameTable` head-neutrality and closed `A5Deps::Known`
+        // (matching spec/ast.md §4.3.1), certifying under A5 + A6 while still
+        // refusing without A6 or without `LIMIT` in the A5 allowlist.
+        with_front_end(dir.as_ref(), compat, &args, alt_other_int_src, PpRecordScope::Full, |u| {
+            let hdr = u.file("target.h");
+            assert!(
+                u.check_opts(hdr, cut_in_target, &PlacementOptions::with_a5_discover_all())
+                    .is_err(),
+                "{compat}: A6 off must refuse alt_other_int"
+            );
+            assert!(
+                u.check_opts(
+                    hdr,
+                    cut_in_target,
+                    &PlacementOptions::with_a5_allowlist(["OTHER"])
+                        .with_a6_observed_configurations(true),
+                )
+                .is_err(),
+                "{compat}: allowlist without LIMIT must refuse alt_other_int"
+            );
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let found = u
+                .check_opts(hdr, cut_in_target, &discover)
+                .unwrap_or_else(|e| panic!("{compat}: alt_other_int: {e:?}"));
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["LIMIT".to_owned()].into()),
+                "{compat}"
+            );
+            let neutrality_cond_arms: BTreeSet<_> = neutrality
+                .assumed_observed_arms
+                .known()
+                .expect("complete A6 receipts")
+                .iter()
+                .filter(|arm| matches!(arm, WaivedArmTarget::ConditionalArm { .. }))
+                .cloned()
+                .collect();
+            assert_eq!(
+                found.assumed_observed_arms,
+                AssumedObservedArms::Known(neutrality_cond_arms),
+                "{compat}: ConditionalArm receipts must match neutrality"
+            );
+            assert_eq!(u.check_opts(hdr, cut_in_target, &allow), Ok(found), "{compat}");
+        });
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: R4 H3 numeric-fallback admission for (a) a
+/// live mention inside the gap in the same arm as the cut (enclosing namespace
+/// opening head gap) and (b) a mention in a skipped arm of an unrelated
+/// conditional chain spanning the gap start.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5304_r4_h3_gap_positions_live_same_arm_and_spanning_chain() {
+    let dir = scratch::scratch("wp5304-r4-h3-gap-pos");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["LIMIT"]).with_a6_observed_configurations(true);
+
+    // Live mention in the same arm as the cut, inside the enclosing opening's
+    // gap `[g_lo, lbrace_lo)`.
+    let live_same_arm_src = "\
+#include <limits-fixture.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+namespace [[vendor::ver(LIMIT)]] legacy {
+int stay();
+}
+";
+    let live_cut = before(live_same_arm_src, "int stay();");
+
+    // Mention in a skipped arm of an unrelated conditional chain (`#if OUTER`)
+    // that opens before `int prev();` and therefore spans `g_lo`.
+    let spanning_chain_src = "\
+#include <limits-fixture.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+namespace legacy {
+#if OUTER
+int prev();
+#else
+unsigned long long epoch = LIMIT;
+#endif
+int stay();
+}
+";
+    let spanning_cut = before(spanning_chain_src, "int stay();");
+
+    let args_base = ["-isystem", system.to_str().unwrap()];
+    let args_outer = ["-isystem", system.to_str().unwrap(), "-DOUTER=1"];
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &args_base,
+            live_same_arm_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(live_cut, &PlacementOptions::off()).is_err(), "{compat}");
+                assert!(u.at_opts(live_cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
+                assert!(
+                    u.at_opts(live_cut, &PlacementOptions::with_a5_discover_all()).is_err(),
+                    "{compat}"
+                );
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                let found =
+                    u.at_opts(live_cut, &discover).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+                assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(["LIMIT".to_owned()].into()),
+                    "{compat}"
+                );
+                assert_eq!(
+                    found.assumed_observed_arms, neutrality.assumed_observed_arms,
+                    "{compat}: live-same-arm opening-gap receipts must match neutrality"
+                );
+                assert_eq!(u.at_opts(live_cut, &allow), Ok(found), "{compat}");
+            },
+        );
+
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &args_outer,
+            spanning_chain_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(spanning_cut, &PlacementOptions::off()).is_err(), "{compat}");
+                assert!(u.at_opts(spanning_cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
+                assert!(
+                    u.at_opts(spanning_cut, &PlacementOptions::with_a5_discover_all()).is_err(),
+                    "{compat}"
+                );
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                let found = u
+                    .at_opts(spanning_cut, &discover)
+                    .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+                assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(["LIMIT".to_owned()].into()),
+                    "{compat}"
+                );
+                let found_arms = found
+                    .assumed_observed_arms
+                    .known()
+                    .expect("complete A6 receipts for spanning chain");
+                let neutrality_arms = neutrality
+                    .assumed_observed_arms
+                    .known()
+                    .expect("complete neutrality A6 receipts");
+                for arm in neutrality_arms {
+                    assert!(
+                        found_arms.contains(arm),
+                        "{compat}: spanning-chain receipts must include fallback arm {arm:?}"
+                    );
+                }
+                assert_eq!(u.at_opts(spanning_cut, &allow), Ok(found), "{compat}");
+            },
+        );
+    }
+}

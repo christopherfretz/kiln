@@ -3996,8 +3996,33 @@ The position must satisfy each step in order.
      macro, or none); (**H3**) every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
-     platform and open names), subject to the boundary proofs below; and
-     (**H4**) every entered user `#include` in
+     platform and open names), subject to the boundary proofs below,
+     except that a bare (`num_groups == 0`),
+     head-neutral mention strictly inside `G` (`m.lo >= g_lo`, never a
+     mention supplying the previous sibling's final token) is admitted under
+     A6 when all of the following hold: (i) `options.a6_observed_configurations`
+     is enabled and the unit has a full, complete `PpRecord` with no live
+     never-entered header; (ii) the mention has closed, non-empty
+     `A5Deps::Known` external-macro dependencies (rejecting both `A5Deps::None`
+     and `A5Deps::Unknown`) that `options.a5` admits; (iii) the macro passes
+     the whole-unit `NameTable` candidate filter (`!hot_a5`, `!any_func_like`,
+     `!unclosable_paste`, no `push_macro`/`pop_macro` or `all_unstable` taint)
+     and evaluates locally to `Unknown(SkippedDefine)` in `NeutralityIndex`;
+     (iv) `numeric_fallback::prove_definitions` certifies every skipped
+     `#define` row of that macro in `pp.skipped_macros` (entered files) as an
+     identical-value fallback guard (`#ifndef N` / `#if !defined(N)` after a
+     single unconditional or include-guarded file integer definition with no
+     `#undef`/`push_macro`/`pop_macro`) or a table-audited freestanding `#else`
+     alternative in the shipped resource `<stdint.h>` wrapper, while
+     definitions in lexed never-entered user headers are judged only via the
+     `NameTable` candidate-filter flags and closed `A5Deps::Known` above; and
+     (v) every unread skipped user `#include` site (direct `Opaque`, skipped
+     `#include_next`/`#import`, or skipped user header transitively reaching an
+     `Opaque` edge) yields an exact `WaivedArmTarget::SkippedInclude` receipt
+     with no `LiveConflict` (failing closed on any skipped-header lexing budget
+     overflow, unidentifiable site/arm, or unrepresented unread site),
+     recording both the admitted A5 name(s) and the complete admissible A6
+     receipts (WP-5304); and (**H4**) every entered user `#include` in
      `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
      is empty, and every guard- or once-skipped `#include` of file `f` in `G`
      either has every entered instance of `f` ending at a declaration
