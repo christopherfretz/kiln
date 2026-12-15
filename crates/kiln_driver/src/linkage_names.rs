@@ -20,8 +20,8 @@ pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
 mod attribution;
 pub use attribution::{
-    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, SiteCause,
-    Undetermined,
+    AttributionUnknown, DependencyBound, DependencyMatches, DependencySites, LinkageDependency,
+    SiteCause, Undetermined,
 };
 use attribution::{Attributor, ReverseIndex};
 mod modules;

@@ -42,10 +42,10 @@ mod host_test;
 pub mod link;
 pub mod linkage_names;
 pub use linkage_names::{
-    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, LinkageEntity,
-    LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant, SiteCause,
-    TuLinkage, Undetermined, attributed_linkage_names, attributed_linkage_names_after_move,
-    linkage_names, linkage_names_after_move,
+    AttributionUnknown, DependencyBound, DependencyMatches, DependencySites, LinkageDependency,
+    LinkageEntity, LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant,
+    SiteCause, TuLinkage, Undetermined, attributed_linkage_names,
+    attributed_linkage_names_after_move, linkage_names, linkage_names_after_move,
 };
 pub mod llvm;
 mod mason_meta;
