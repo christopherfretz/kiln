@@ -40497,18 +40497,15 @@ static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
     }
 }
 
-/// Keys of `extent-part-gaps.cpp` that are known gaps (WP-5105): a
-/// templated function's body (its ctor-initializers included) reads a
-/// partial selection it does not record, or an unproved `noexcept`, and the
-/// key stays complete.
-const WP5078_PART_GAPS: [&str; 3] = ["alias:P5<int>", "alias:P25<int>", "alias:P30<int>"];
 /// Former gaps of `extent-part-gaps.cpp` that the member and namespace-scope
-/// declaration extents (WP-5068, WP-5062) hold: they charge.
-const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
+/// declaration extents (WP-5068, WP-5062) or required constexpr body
+/// evaluations (WP-5084) now hold: they charge.
+const WP5078_PART_GAPS_CLOSED: [&str; 14] = [
     "alias:P1<int>",
     "alias:P2<int>",
     "alias:P3<int>",
     "alias:P4<int>",
+    "alias:P5<int>",
     "alias:P6<int>",
     "alias:P7<int>",
     "alias:P8<int>",
@@ -40516,18 +40513,16 @@ const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
     "alias:P10<int>",
     "alias:P11<int>",
     "alias:P12<int>",
+    "alias:P25<int>",
+    "alias:P30<int>",
 ];
 
-/// WP-5078 r5 (spec/ast.md §18.14.11): the known gaps of the part read
-/// scopes are pinned open. Each key of `extent-part-gaps.cpp` in
-/// `WP5078_PART_GAPS` stays complete at compat 19 and 22 while its value
-/// flips with `sizeof(int)` against `sizeof(long)` (16 or 8, and 8 or 4 for
-/// the size of `E4`); the array-bound and class-head `alignas` controls over
-/// the same selection charge, and so do the former gaps the member and
-/// namespace-scope declaration extents hold (`WP5078_PART_GAPS_CLOSED`). A
-/// fix for WP-5105 turns the pinned rows to 1.
+/// The former WP-5078 gaps (spec/ast.md §18.14.11) charge at both compats.
+/// Their values flip with `sizeof(int)` against `sizeof(long)`, including
+/// required template arguments inside two constexpr function bodies and a
+/// constructor's initializer. Array-bound and class-head controls also charge.
 #[test]
-fn wp5078_part_gaps_pinned_open() {
+fn wp5078_part_reads_and_required_body_arguments_charge() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-part-gaps.cpp");
     for compat in [19, 22] {
@@ -40546,14 +40541,6 @@ static_assert(p25::value == {v} * 8 && p30::value == {v} * 8);
 "
             );
             let (accounts, dump) = key_accounts("part_gaps_flip.cpp", &twin, compat);
-            for label in WP5078_PART_GAPS {
-                // Known gap, WP-5105: complete although the value flips.
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(0)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
             for label in WP5078_PART_GAPS_CLOSED.iter().chain(&["alias:P15<int>", "alias:P16<int>"])
             {
                 assert_eq!(
@@ -40736,14 +40723,13 @@ using u6 = Ctor<T6, Src2>;
 /// closure, through a using-declaration, in a base-specifier or an
 /// elaborated-type-specifier); and the conservative charges `Ret<UD>` and
 /// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
-/// its type or address) and `Inv<..>` (the invocability of a closure whose
-/// body missed), charged while their values do not flip. Last, a constexpr
+/// its type or address), charged while their values do not flip. Last, a constexpr
 /// function's body read by a constant evaluation (`CF<int>`) and a generic
 /// lambda's body whose call operator is specialized after its declaration
 /// ended (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
 /// inline function), charged through the body closure (WP-4641) in every
 /// order (WP-5089).
-const WP5062_NS_CHARGED: [&str; 53] = [
+const WP5062_NS_CHARGED: [&str; 52] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -40780,7 +40766,6 @@ const WP5062_NS_CHARGED: [&str; 53] = [
     "alias:CLF<int>",
     "alias:CLG<int>",
     "alias:CLQ<int>",
-    "alias:Inv<(lambda)>",
     "alias:P5<int>",
     "alias:PS<int>",
     "alias:PV<int>",
@@ -40804,11 +40789,12 @@ const WP5062_NS_CHARGED: [&str; 53] = [
 /// reads, the bindings' clean twins, and a variable holding a closure whose
 /// body under a written return type missed (`Ret<UL>`, `Ret<ULV>`,
 /// `Ret<UK>`, the closure type), calls of a body that did not miss
-/// (`CLZC<int>`, `CLPC<int>`), an alias over a clean type named as a
-/// qualifier (`Ret<UN4>`).
-const WP5062_NS_COMPLETE: [&str; 20] = [
+/// (`CLZC<int>`, `CLPC<int>`), a closure's invocability via its written
+/// signature (`Inv<..>`), and a clean type named as a qualifier (`Ret<UN4>`).
+const WP5062_NS_COMPLETE: [&str; 21] = [
     "alias:CLZC<int>",
     "alias:CLPC<int>",
+    "alias:Inv<(lambda)>",
     "alias:Ret<ULV>",
     "alias:Ret<UK>",
     "alias:Ret<USC>",
@@ -40828,12 +40814,11 @@ const WP5062_NS_COMPLETE: [&str; 20] = [
     "alias:Ret<UI>",
     "alias:Ret<UN4>",
 ];
-/// The lambdas' keys, by enclosing variable or function: written and
-/// deduced return types charge, their clean twins do not, and a body under a
-/// written return type that missed charges the call (conservatively: the
-/// call's type does not read it); a lambda in a function body is the same.
+/// Call type keys by enclosing variable or function. A missed part read by
+/// the written or deduced return type charges, including in a function body.
+/// A miss confined to a body under a written return type leaves the key clear.
 const WP5062_NS_LAMBDAS: [(&str, &str); 6] =
-    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "1"), ("blk()", "1"), ("blkc()", "0")];
+    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "0"), ("blk()", "1"), ("blkc()", "0")];
 
 /// The account of the `Call` key over the closure of the lambda in
 /// namespace-scope variable or function `var`, read from the dump (the
@@ -40911,7 +40896,7 @@ static_assert(k19::value == {yes} && k20::value == {yes} && k24::value == {yes})
 static_assert(k25::value == {yes} && k26::value == {yes} && __is_same(k27, Meta) == {yes});
 static_assert(__is_same(c1, Meta) && __is_same(c3, Meta) && __is_same(c6, Meta));
 static_assert(__is_same(c7, Meta) && __is_same(c8, Meta) && __is_same(c9, Meta));
-static_assert(__is_same(c12, Meta) && __is_same(o13, Meta) && __is_same(c14, Meta));
+static_assert(__is_same(c12, Meta) && __is_same(c13, Meta) && __is_same(c14, Meta));
 static_assert(__is_same(c15, Meta &) && c16::value && __is_same(c21, Meta));
 static_assert(__is_same(c22, int) && __is_same(c23, int) && __is_same(c27, Meta));
 static_assert(__is_same(k28, Meta) == {yes} && __is_same(k29, Meta &) == {yes});
@@ -40921,7 +40906,7 @@ static_assert(__is_same(o2, const bool *) && __is_same(c32, decltype(lamw)));
 static_assert(k33::value == {yes} && __is_same(k34, IC<bool, {yes}>));
 static_assert(k35::value == {yes} && k36::value == {yes} && k37::value == {yes});
 static_assert(k38::value == {yes} && k39::value == {yes} && k40::value == {yes});
-static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(o44, bool));
+static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(c44, bool));
 static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
 static_assert(k45::value == {yes} && k46::value == {yes} && k47::value == {yes});
 static_assert(k48::value == {yes} && k49::value == {yes} && k50::value == {yes});
@@ -40953,6 +40938,282 @@ static_assert(k64::value == {yes});
                     wp5062_lambda_account(&dump, var).as_deref(),
                     Some(account),
                     "{var} sizeof({size}) compat {compat}"
+                );
+            }
+        }
+    }
+}
+
+/// A body read at an executed indirect call must charge even when no
+/// expression on the call path names the closure type. A local lambda
+/// also needs a body bit when its definition has no enclosing holder.
+/// See spec/ast.md §18.14.11.
+#[test]
+fn wp5084_lambda_body_reads() {
+    let src = r"
+template<bool Value> struct Bit { static constexpr bool value = Value; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(ValueType)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+
+inline auto ns = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+inline auto generic = [](auto x) -> bool {
+    using A = typename Reads<decltype(x)>::type;
+    return __is_same(A, int);
+};
+using Pointer = bool (*)();
+constexpr Pointer ptr = +decltype(ns){};
+constexpr bool (*generic_ptr)(long) = decltype(generic){};
+constexpr bool call(Pointer p) { return p(); }
+struct Ctor { bool value; constexpr Ctor(Pointer p) : value(p()) {} };
+constexpr bool relay(int n) { return ptr() && n; }
+void warm_without_a_key() { static_assert(relay(1) == noexcept(Test<long>())); }
+
+template<class T> using Immediate = Bit<(+decltype(ns){})() && sizeof(T)>;
+template<class T> using Stored = Bit<ptr() && sizeof(T)>;
+template<class T> using Generic = Bit<generic_ptr(static_cast<long>(sizeof(T)))>;
+template<class T> using Passed = Bit<call(ptr) && sizeof(T)>;
+template<class T> using Constructed = Bit<Ctor(ptr).value && sizeof(T)>;
+template<class T> using MemoPath = Bit<relay(sizeof(T) > 0)>;
+template<class T> using Address = Bit<((+decltype(ns){}) != nullptr) && sizeof(T)>;
+template<class T> using Skipped = Bit<(sizeof(T) == 0) && ptr()>;
+using A = Immediate<int>;
+using B = Stored<int>;
+using G = Generic<int>;
+using C = Passed<int>;
+using E = Constructed<int>;
+using M = MemoPath<int>;
+using N = Address<int>;
+using S = Skipped<int>;
+static_assert(A::value == noexcept(Test<long>()) && B::value == A::value && G::value == A::value);
+static_assert(C::value == A::value && E::value == A::value && M::value == A::value);
+static_assert(N::value && !S::value);
+
+template<class F> using LocalType = decltype(F{}());
+template<class F> using LocalValue = Bit<F{}()>;
+template<class F> using LocalGenericType = decltype(F{}(0));
+template<class F> using LocalGenericValue = Bit<F{}(0)>;
+void ordinary_block() {
+    auto lambda = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+    auto generic = [](auto) -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+    using Type = LocalType<decltype(lambda)>;
+    using GenericType = LocalGenericType<decltype(generic)>;
+    static_assert(decltype(generic){}(0) == noexcept(Test<long>()));
+    using Value = LocalValue<decltype(lambda)>;
+    using GenericValue = LocalGenericValue<decltype(generic)>;
+    static_assert(__is_same(Type, bool) && __is_same(GenericType, bool));
+    static_assert(Value::value == noexcept(Test<long>()) && GenericValue::value == Value::value);
+}
+";
+    for compat in [19, 22] {
+        for ty in ["int", "long"] {
+            let twin = src.replace("ValueType", ty);
+            let (accounts, dump) = key_accounts("lambda_body_reads.cpp", &twin, compat);
+            for key in [
+                "Immediate<int>",
+                "Stored<int>",
+                "Generic<int>",
+                "Passed<int>",
+                "Constructed<int>",
+                "MemoPath<int>",
+                "LocalValue<(lambda)>",
+                "LocalGenericValue<(lambda)>",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in [
+                "Address<int>",
+                "Skipped<int>",
+                "LocalType<(lambda)>",
+                "LocalGenericType<(lambda)>",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}")),
+                    Some(&Some(0)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// A required trait read in an instantiated constexpr body replays the
+/// failed candidates without a performer (spec/ast.md §18.14.12). The
+/// original trait and constructor places survive, but cannot account for
+/// the extra attempt. Reduced from the libstdc++ regex fixtures.
+#[test]
+fn wp5084_required_trait_replay_preserves_the_original_places() {
+    use kiln_ast::written_refs::{
+        DeductionExtra, DeductionStep, PlaceIncomplete, SelectionPlace, SubstKind, SubstOutcome,
+        TokenLessRole,
+    };
+
+    let declarations = r"
+template<class> struct No {};
+struct S {
+  S(const S&);
+  template<class U, class = typename No<U>::type> S(const U&);
+  S& operator=(const S&);
+  template<class U> typename No<U>::type operator=(const U&);
+};
+template<class T, class U> inline constexpr bool build = __is_constructible(T, U);
+template<class T, class U> inline constexpr bool assign = __is_assignable(T, U);
+";
+    let body = r"
+template<class T> constexpr bool test() {
+  if constexpr (build<T, T&>) {
+    if constexpr (assign<const T&, T>) return false;
+    return true;
+  }
+  return false;
+}
+static_assert(test<S>());
+";
+    let direct = "static_assert(build<S, S&> && !assign<const S&, S>);";
+    for (read, replay) in [(direct, false), (body, true)] {
+        for copy in [false, true] {
+            let use_ctor = if copy { "S copy(S& x) { return S(x); }" } else { "" };
+            let src = format!("{declarations}{read}\n{use_ctor}");
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: true,
+                std: kiln_lex::Std::Cxx26,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, _| {
+                let refs = &ast.written_refs;
+                let certified = refs.subst_certified(ast);
+                let mut seen = [false; 2];
+                for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                    let step = DeductionExtra::decode(key.extra).unwrap().step;
+                    let ctor = step == DeductionStep::Default;
+                    assert!(ctor || step == DeductionStep::Signature);
+                    seen[usize::from(ctor)] = true;
+                    assert_eq!(key.outcome, SubstOutcome::Failed);
+                    assert!(certified[id.index()]);
+                    let places = refs.subst_attempt_places(id);
+                    assert_eq!(places.len(), 1 + usize::from(ctor && copy));
+                    assert!(places.iter().any(|p| matches!(p, SelectionPlace::SpecEntry { .. })));
+                    if ctor && copy {
+                        assert!(places.iter().any(|p| matches!(p, SelectionPlace::TokenLess(t)
+                            if refs.token_less(*t).role == TokenLessRole::SelectedCtor)));
+                    }
+                    let expected = if replay {
+                        Some(PlaceIncomplete::UnsweptSpecReplay)
+                    } else if ctor && copy {
+                        None
+                    } else {
+                        Some(PlaceIncomplete::UnrecordedSelection)
+                    };
+                    assert_eq!(refs.subst_place_incomplete(id), expected, "{src}");
+                    assert_eq!(refs.subst_discard_marks(id).is_empty(), replay, "{src}");
+                }
+                assert_eq!(seen, [true, true]);
+            });
+        }
+    }
+}
+
+/// Required constant evaluations inside a constexpr body account for values
+/// already folded into the body, even when the caller cannot see the call.
+/// See spec/ast.md §18.14.11.
+#[test]
+fn wp5084_nested_constexpr_body_evaluations() {
+    let src = r"
+template<bool Value> struct Bit { static constexpr bool value = Value; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(ValueType)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+
+inline auto lam = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+inline auto clean = []() -> bool { return true; };
+using Ptr = bool (*)();
+constexpr bool call(Ptr p) { return p(); }
+constexpr bool dirtyfn() { using A = Reads<long>::type; return __is_same(A, int); }
+
+constexpr bool direct_arg() { return Bit<decltype(lam){}()>::value; }
+constexpr bool indirect_arg() { return Bit<call(+decltype(lam){})>::value; }
+constexpr bool plain_if() { if constexpr ((+decltype(lam){})()) return true; else return false; }
+template<class T> constexpr bool template_arg() { return Bit<decltype(lam){}()>::value; }
+template<class T> constexpr bool template_if() {
+    if constexpr ((+decltype(lam){})()) return true; else return false;
+}
+template<class T> constexpr bool template_local() { constexpr bool v = call(+decltype(lam){}); return v; }
+template<class T> struct Class {
+    static constexpr bool member() { if constexpr ((+decltype(lam){})()) return true; else return false; }
+};
+template<class F> constexpr bool dependent_arg() { return Bit<F{}()>::value; }
+template<class F> struct DependentClass {
+    static constexpr bool member() { if constexpr ((+F{})()) return true; else return false; }
+};
+constexpr bool plain_arg_control() { return Bit<dirtyfn()>::value; }
+constexpr bool clean_arg() { return Bit<call(+decltype(clean){})>::value; }
+constexpr bool skipped_arg() { return Bit<false && call(+decltype(lam){})>::value; }
+
+template<class T> using KDirect = Bit<direct_arg() && sizeof(T)>;
+template<class T> using KIndirect = Bit<indirect_arg() && sizeof(T)>;
+template<class T> using KIf = Bit<plain_if() && sizeof(T)>;
+template<class T> using KTemplateArg = Bit<template_arg<T>()>;
+template<class T> using KTemplateIf = Bit<template_if<T>()>;
+template<class T> using KLocal = Bit<template_local<T>()>;
+template<class T> using KMember = Bit<Class<T>::member()>;
+template<class F> using KDependentArg = Bit<dependent_arg<F>()>;
+template<class F> using KDependentMember = Bit<DependentClass<F>::member()>;
+template<class T> using Q1 = Bit<plain_arg_control() && sizeof(T)>;
+template<class T> using KClean = Bit<clean_arg() && sizeof(T)>;
+template<class T> using KSkipped = Bit<skipped_arg() && sizeof(T)>;
+constexpr bool expected = noexcept(Test<long>());
+static_assert(KDirect<int>::value == expected && KIndirect<int>::value == expected);
+static_assert(KIf<int>::value == expected && KTemplateArg<int>::value == expected);
+static_assert(KTemplateIf<int>::value == expected && KLocal<int>::value == expected);
+static_assert(KMember<int>::value == expected && Q1<int>::value == expected);
+static_assert(KDependentArg<decltype(lam)>::value == expected);
+static_assert(KDependentMember<decltype(lam)>::value == expected);
+static_assert(KClean<int>::value);
+static_assert(!KSkipped<int>::value);
+";
+    for compat in [19, 22] {
+        for ty in ["int", "long"] {
+            let twin = src.replace("ValueType", ty);
+            let (accounts, dump) = key_accounts("nested_body_evaluations.cpp", &twin, compat);
+            for key in [
+                "KDirect",
+                "KIndirect",
+                "KIf",
+                "KTemplateArg",
+                "KTemplateIf",
+                "KLocal",
+                "KMember",
+                "Q1",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<int>")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in ["KDependentArg", "KDependentMember"] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<(lambda)>")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in ["KClean", "KSkipped"] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<int>")),
+                    Some(&Some(0)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
         }
@@ -48020,5 +48281,120 @@ static_assert(sb20::value == EXPECT);
                 }
             }
         }
+    }
+}
+
+fn constexpr_body_dag(depth: u32, keys: u32) -> String {
+    use std::fmt::Write as _;
+    let mut src = String::from("template<int V> struct Value {};\n");
+    for n in 0..depth {
+        let _ = writeln!(src, "constexpr int g{n}(int x) {{");
+        if n >= 2 {
+            let _ = writeln!(src, "  if (x < 0) return g{}(x) + g{}(x);", n - 1, n - 2);
+        }
+        let _ = writeln!(src, "  return x{};\n}}", " + (x & 0)".repeat(11));
+    }
+    let _ = writeln!(src, "template<int N> using Probe = Value<g{}(N)>;", depth - 1);
+    for n in 0..keys {
+        let _ = writeln!(src, "using R{n} = Probe<{n}>;");
+    }
+    src
+}
+
+/// A shared DAG's bodies are scanned once per generation. Their costs still
+/// count against each evaluation's budget, with the common children counted
+/// once. Parsing the same bodies with no evaluating key scans no closure.
+#[test]
+fn constexpr_bodies_memoizes_ast_work_and_preserves_budget() {
+    for compat in [19, 22] {
+        let measure = |depth, keys, expected| {
+            kiln_sema::reset_body_closure_work();
+            let (accounts, dump) =
+                key_accounts("constexpr_body_dag.cpp", &constexpr_body_dag(depth, keys), compat);
+            let probes: Vec<_> =
+                accounts.iter().filter(|(label, _)| label.starts_with("alias:Probe<")).collect();
+            assert_eq!(probes.len(), keys as usize, "depth {depth} compat {compat}:\n{dump}");
+            for (label, account) in probes {
+                assert_eq!(*account, Some(expected), "{label} depth {depth} compat {compat}");
+            }
+            kiln_sema::body_closure_work()
+        };
+        assert_eq!(measure(44, 0, 0), 0);
+        let once = measure(44, 1, 0);
+        assert!((3500..=4096).contains(&once), "compat {compat}: {once} actual visits");
+        assert_eq!(measure(44, 1000, 0), once, "compat {compat}");
+        let required = constexpr_body_dag(44, 0)
+            + "constexpr int within_body() {\n\
+                 if constexpr (g43(1) == 1) return 1; else return 0;\n\
+               }\n\
+               static_assert(within_body() == 1);\n\
+               using R0 = Probe<0>;\n";
+        kiln_sema::reset_body_closure_work();
+        let (accounts, dump) = key_accounts("constexpr_body_dag_required.cpp", &required, compat);
+        assert!(
+            accounts.iter().any(|(label, &account)| {
+                label.starts_with("alias:Probe<") && account == Some(0)
+            }),
+            "compat {compat}:\n{dump}"
+        );
+        assert_eq!(kiln_sema::body_closure_work(), once, "compat {compat}");
+
+        // Each charged alias also charges its namespace declaration extent.
+        // Those extent misses cannot invalidate the shared body walk.
+        assert_eq!(measure(50, 1000, 1), 4096, "compat {compat}");
+
+        let more_budget = constexpr_body_dag(50, 1)
+            + "template<int N> using Short = Value<g43(N)>;\nusing S = Short<0>;\n";
+        let (accounts, dump) = key_accounts("constexpr_body_dag_shorter.cpp", &more_budget, compat);
+        assert!(
+            accounts.iter().any(|(label, &account)| {
+                label.starts_with("alias:Short<") && account == Some(0)
+            }),
+            "compat {compat}:\n{dump}"
+        );
+
+        let mixed = constexpr_body_dag(44, 1)
+            + &format!(
+                "constexpr int extra(int x) {{ return x{}; }}\n\
+                 template<int N> using Extra = Value<extra(N)>;\nusing E = Extra<0>;\n\
+                 template<int N> using Both = Value<g43(N) + extra(N)>;\nusing B = Both<0>;\n",
+                " + (x & 0)".repeat(60)
+            );
+        let (accounts, dump) = key_accounts("constexpr_body_dag_mixed.cpp", &mixed, compat);
+        for (name, expected) in [("alias:Probe<", 0), ("alias:Extra<", 0), ("alias:Both<", 1)] {
+            assert!(
+                accounts
+                    .iter()
+                    .any(|(label, &account)| label.starts_with(name) && account == Some(expected)),
+                "{name} compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
+/// A replayed caller still observes a forward-declared callee's eventual
+/// body miss. The runtime path in both evaluations returns its parameter.
+#[test]
+fn constexpr_bodies_memo_observes_later_definition_miss() {
+    let src = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct Read { static constexpr bool value = noexcept(W<T>()); };
+template <int N> struct Value {};
+constexpr int later();
+constexpr int entry(int x) { return x < 0 ? later() : x; }
+template <int N> using Before = Value<entry(N)>;
+using First = Before<1>;
+constexpr int later() { return Read<long>::value ? 2 : 3; }
+template <int N> using After = Value<entry(N)>;
+using Second = After<1>;
+static_assert(__is_same(First, Second));
+";
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("constexpr_body_memo_later.cpp", src, compat);
+        let account = |name| {
+            accounts.iter().find_map(|(label, &account)| label.starts_with(name).then_some(account))
+        };
+        assert_eq!(account("alias:Before<"), Some(Some(0)), "compat {compat}:\n{dump}");
+        assert_eq!(account("alias:After<"), Some(Some(1)), "compat {compat}:\n{dump}");
     }
 }

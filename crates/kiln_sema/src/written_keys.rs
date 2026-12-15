@@ -362,6 +362,46 @@ struct VarInitRun {
     children: Vec<ExprId>,
 }
 
+/// The holder-independent part of one body walk (WP-5083).
+/// Each node count is local to this body. The callers' shared walk
+/// set still determines how many distinct bodies count toward its budget.
+#[derive(Debug)]
+struct BodyClosureMemo {
+    body: kiln_ast::StmtId,
+    nodes: usize,
+    /// Absent when the walk reached its budget within the body. Then
+    /// `nodes` is a lower bound, usable only to prove exhaustion again.
+    callees: Option<Box<[DeclId]>>,
+    /// A walk from just this function exhausted its worklist with every
+    /// reachable body formed and accounted for by a completed local walk.
+    whole_closure_proved: bool,
+}
+
+#[cfg(any(test, feature = "inst-work-counter"))]
+thread_local! {
+    static BODY_CLOSURE_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Resets the current thread's count of actual constexpr closure AST visits.
+#[cfg(any(test, feature = "inst-work-counter"))]
+#[doc(hidden)]
+pub fn reset_body_closure_work() {
+    BODY_CLOSURE_WORK.with(|c| c.set(0));
+}
+
+/// Counts statement and expression visits, excluding memoized node costs.
+#[cfg(any(test, feature = "inst-work-counter"))]
+#[doc(hidden)]
+pub fn body_closure_work() -> u64 {
+    BODY_CLOSURE_WORK.with(std::cell::Cell::get)
+}
+
+#[inline]
+fn bump_body_closure_work() {
+    #[cfg(any(test, feature = "inst-work-counter"))]
+    BODY_CLOSURE_WORK.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
 /// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
 /// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
 /// are pure functions of the class's (fixed) subobject structure and of
@@ -510,10 +550,16 @@ struct NsDecl {
     class_body: bool,
 }
 
-/// A lambda body's watch on the extent that holds its reads
-/// ([`Sema::hold_lambda_body`], WP-5089).
+/// The extent recording a lambda body's reads.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct LambdaBodyHold {
+pub(crate) enum LambdaBodyHold {
+    Watch(LambdaBodyWatch),
+    Body(MemberExtent),
+}
+
+/// The watch on an existing extent ([`Sema::hold_lambda_body`], WP-5089).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LambdaBodyWatch {
     /// The extent's depth and serial: released only while it is the
     /// innermost open extent.
     depth: u32,
@@ -531,7 +577,7 @@ impl LambdaBodyHold {
     /// Whether the body is held out of a namespace-scope declaration's
     /// extent ([`Sema::release_ns_lambda_body`]).
     pub(crate) const fn is_ns(self) -> bool {
-        self.ns
+        matches!(self, Self::Watch(watch) if watch.ns)
     }
 }
 
@@ -540,6 +586,8 @@ impl LambdaBodyHold {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MemoAccount {
     probe: bool,
+    /// This constraint check is a required evaluation in a constexpr body.
+    body_reader: bool,
     /// The late-wait journal's mark (WP-5121).
     late_mark: usize,
     /// Length of `base_choice_reads` when the memo compute began (WP-5094):
@@ -826,7 +874,7 @@ enum ExtentKind {
     /// A regular declaration extent.
     Normal,
     /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
-    /// records what the body reads, not what its evaluations' walks deny.
+    /// records what the body reads, including required local evaluations.
     Body,
     /// A memo-account probe extent opened by [`Sema::begin_memo_account`]
     /// when a cached satisfaction or atom check runs with no active recording
@@ -1850,16 +1898,24 @@ pub(crate) struct KeyScopes {
     /// is open, so never carried. Transient.
     trait_init_memo: FxHashMap<TraitInitKey, TraitInitMemo>,
     trait_init_memo_gen: u32,
+    /// Constexpr body walks for the current body-miss generation.
+    /// Survives holder exits, but never crosses a snapshot or module image.
+    body_closure_memo: FxHashMap<DeclId, BodyClosureMemo>,
+    body_closure_memo_gen: u32,
+    /// A memoized namespace-function walk reads only body bits. Ordinary
+    /// extent misses, including those charged by a walk, leave it valid.
+    body_miss_gen: u32,
     /// Counts the reads whose answer depends on the reader's context (an
     /// open extent, a class being defined or completed, the holder's own
     /// arguments; WP-5059 r3): an evaluation that made one is memoized for
     /// its own holder in its own outermost evaluation only. Transient.
     trait_init_ctx: u32,
-    /// Bumped whenever `TemplState::extent_miss` or `exc_spec_miss`
-    /// changes, or an open extent records its first miss: the generation
-    /// [`TraitInitMemo`] entries are valid for. Every mutation of the miss
-    /// sets goes through [`Sema::insert_extent_miss`],
-    /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`] or
+    /// Bumped whenever `TemplState::extent_miss`, `exc_spec_miss`, or
+    /// `body_miss` changes, or an open extent records its first miss: the
+    /// generation [`TraitInitMemo`] entries are valid for. Every mutation of
+    /// the miss sets goes through [`Sema::insert_extent_miss`],
+    /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`],
+    /// [`Sema::insert_body_miss`] or
     /// [`Sema::miss_sets_replaced`] (module image restore included); an
     /// extent's `missed` is set only in [`Sema::note_extent_miss`].
     /// Transient.
@@ -7548,7 +7604,7 @@ impl Sema<'_, '_> {
         };
         self.key_scopes.memo_frames.push(frame);
         let late_mark = self.late_journal_begin();
-        Some(MemoAccount { probe, late_mark, bcr_mark })
+        Some(MemoAccount { probe, body_reader: body_extent, late_mark, bcr_mark })
     }
 
     /// Ends [`Self::begin_memo_account`]: whether the computation charged a
@@ -7582,6 +7638,17 @@ impl Sema<'_, '_> {
             let mut waits = self.late_journal_end(m.late_mark);
             if !charged && let Some(bw) = bcr_waits {
                 waits = self.merge_late_edges(waits, bw);
+            }
+            // The non-body probe protects the memo's own account (WP-5094).
+            // The body also reads this satisfaction result, including on a
+            // cold fill. Transfer its evidence after removing the probe so
+            // that the body's proof agrees with a cache hit (WP-5084).
+            if m.body_reader {
+                if charged {
+                    self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                } else if let Some(edge) = waits {
+                    self.late_read_edge(edge);
+                }
             }
             return (charged, waits.filter(|_| !charged));
         }
@@ -8059,11 +8126,20 @@ impl Sema<'_, '_> {
         new
     }
 
-    /// Advances the miss-set generation (WP-5059 r2) after `TemplState` was
-    /// replaced as a whole (a PCH snapshot restore, which also requires the
-    /// transient memo to be empty).
+    /// Publishes a body miss (including an imported one) and invalidates
+    /// body walks recorded in the previous generation.
+    pub(crate) fn insert_body_miss(&mut self, target: DeclId) {
+        if self.templ.body_miss.insert(target) {
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+            self.key_scopes.body_miss_gen = self.key_scopes.body_miss_gen.wrapping_add(1);
+        }
+    }
+
+    /// Advances both memo generations after `TemplState` was replaced
+    /// as a whole by a PCH snapshot restore.
     pub(crate) fn miss_sets_replaced(&mut self) {
         self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        self.key_scopes.body_miss_gen = self.key_scopes.body_miss_gen.wrapping_add(1);
     }
 
     /// Removes `target` from `TemplState::extent_miss` (a retired function
@@ -8618,9 +8694,7 @@ impl Sema<'_, '_> {
         if missed && let Some(owner) = owner {
             match part {
                 PartRead::ExceptionSpec => self.note_exc_spec_read_miss(owner),
-                PartRead::Body => {
-                    let _ = self.templ.body_miss.insert(self.ast.first(owner));
-                }
+                PartRead::Body => self.insert_body_miss(self.ast.first(owner)),
                 PartRead::DefaultArg
                 | PartRead::MemberInit
                 | PartRead::Enumerator
@@ -9084,7 +9158,14 @@ impl Sema<'_, '_> {
             while let Some(s) = stmts.pop() {
                 run.nodes += 1;
                 if run.nodes > BODY_CLOSURE_BUDGET
-                    || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut locals, &mut run.dtors)
+                    || !self.body_stmt_parts(
+                        s,
+                        &mut stmts,
+                        &mut exprs,
+                        &mut locals,
+                        &mut run.dtors,
+                        &mut false,
+                    )
                 {
                     return false;
                 }
@@ -10859,13 +10940,19 @@ impl Sema<'_, '_> {
     /// it ([`Self::body_closure`]). A templated function's body
     /// records what its definition reads non-dependently, for every
     /// specialization; a specialization's instantiated body records what it
-    /// reads. Only reads are recorded: an evaluation in the body charges the
-    /// holder below ([`Self::with_body_extents_hidden`]). The miss is also
+    /// reads. Required evaluations that determine the body also account for
+    /// their reads in its extent. Evaluation accounting for the holder below
+    /// continues through [`Self::with_body_extents_hidden`]. The miss is also
     /// observed by the holder below (a class extent re-opened for a
     /// placeholder member's body, an enclosing body). Paired with
     /// [`Self::act_on_finish_body_extent`].
     pub fn act_on_start_body_extent(&mut self, f: DeclId) {
-        let me = (self.extent_events_possible()
+        let extent = self.begin_constexpr_body_extent(f);
+        self.key_scopes.body_extents.push(extent);
+    }
+
+    fn begin_constexpr_body_extent(&mut self, f: DeclId) -> Option<MemberExtent> {
+        (self.extent_events_possible()
             && self
                 .ast
                 .decls
@@ -10879,18 +10966,15 @@ impl Sema<'_, '_> {
                 ext.kind = ExtentKind::Body;
             }
             me
-        });
-        self.key_scopes.body_extents.push(me);
+        })
     }
 
     /// Runs `walk`, the default-deny account of a constant evaluation's root
     /// (spec/ast.md §18.14.11), with the body extents of `constexpr`
-    /// functions out of the way: a body extent records only what the body
-    /// reads (a specialization whose extent missed, an exception
-    /// specification), never what an evaluation in the body (a speculative
-    /// fold, a local constant) cannot prove, which every key that evaluates
-    /// the function proves again through its body closure. The walk
-    /// charges the holder below the body extents, as before they existed
+    /// functions out of the way to account for the enclosing holder. In a
+    /// speculative fold this is the only walk: an evaluation of the function
+    /// checks the expressions that remain in its body through the closure.
+    /// The walk charges the holder below the body extents, as before they existed
     /// (none for a body parsed outside every extent, so no callee closure
     /// is walked while such a body is parsed).
     pub(crate) fn with_body_extents_hidden(&mut self, walk: impl FnOnce(&mut Self)) {
@@ -10911,13 +10995,38 @@ impl Sema<'_, '_> {
         self.key_scopes.extents.extend(hidden);
     }
 
+    /// Required evaluations can fold away the expressions their callers
+    /// would otherwise read. Account for the body and retain the enclosing
+    /// holder's separate proof (spec/ast.md §18.14.11, WP-5084).
+    fn with_constexpr_eval_holders(&mut self, required: bool, mut account: impl FnMut(&mut Self)) {
+        if required
+            && self
+                .key_scopes
+                .extents
+                .last()
+                .is_some_and(|e| e.kind == ExtentKind::Body && !e.missed)
+            && self.extent_holder() == ExtentHolder::Extent
+        {
+            account(self);
+        }
+        self.with_body_extents_hidden(account);
+    }
+
     /// Ends the extent [`Self::act_on_start_body_extent`] opened: a miss
     /// puts `f` in `TemplState::body_miss`.
     pub fn act_on_finish_body_extent(&mut self, f: DeclId) {
-        if let Some(Some(me)) = self.key_scopes.body_extents.pop() {
-            if self.end_member_extent_as(me, None) {
-                let _ = self.templ.body_miss.insert(self.ast.first(f));
-            } else if let Some(v) = self.key_scopes.last_late.take() {
+        if let Some(Some(extent)) = self.key_scopes.body_extents.pop() {
+            self.end_constexpr_body_extent(extent, Some(f));
+        }
+    }
+
+    fn end_constexpr_body_extent(&mut self, extent: MemberExtent, f: Option<DeclId>) {
+        let missed = self.end_member_extent_as(extent, None);
+        let late = self.key_scopes.last_late.take();
+        if let Some(f) = f {
+            if missed {
+                self.insert_body_miss(self.ast.first(f));
+            } else if let Some(v) = late {
                 self.late_publish_vertex(LateNode::Body(self.ast.first(f)), v);
             }
         }
@@ -12982,7 +13091,21 @@ impl Sema<'_, '_> {
     /// [`Self::note_key_constexpr_eval_walk`] with the body extents of
     /// `constexpr` functions out of the way ([`Self::with_body_extents_hidden`]).
     pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
+        // Speculative folds inside only body extents have no reader once those
+        // extents are hidden. Avoid removing and restoring them for that case.
+        if self.key_scopes.scopes.is_empty()
+            && self.key_scopes.deduced_default_attempts.is_empty()
+            && self.key_scopes.extents.iter().all(|extent| extent.kind == ExtentKind::Body)
+        {
+            return;
+        }
         self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
+    }
+
+    /// Accounts for a required value, such as a template argument or an
+    /// `if constexpr` condition, before it is folded into a body.
+    pub(crate) fn note_required_constexpr_eval(&mut self, root: ExprId) {
+        self.with_constexpr_eval_holders(true, |this| this.note_key_constexpr_eval_walk(root));
     }
 
     /// Closed root walk for constant evaluations (H5, spec/ast.md §18.14.11,
@@ -12998,7 +13121,17 @@ impl Sema<'_, '_> {
             || (self.key_scopes.scopes.is_empty()
                 && self.key_scopes.extents.is_empty()
                 && self.key_scopes.deduced_default_attempts.is_empty())
-            || self
+        {
+            return;
+        }
+        let holder = self.extent_holder();
+        // A body extent opened *inside* the on-demand frame owns required
+        // evaluations such as an instantiated static_assert. The frame
+        // still blocks the hidden-body pass and unrelated holders.
+        let body_reader = holder == ExtentHolder::Extent
+            && self.key_scopes.extents.last().is_some_and(|e| e.kind == ExtentKind::Body);
+        if !body_reader
+            && self
                 .inst
                 .stack
                 .frames
@@ -13007,7 +13140,6 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let holder = self.extent_holder();
         if matches!(holder, ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None)
             || self.is_no_value_suppressed(holder)
         {
@@ -13272,6 +13404,40 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Whether this evaluation can read a lambda body through a function
+    /// pointer. A generic lambda body may first instantiate during the
+    /// evaluation, so existing body bits alone cannot decide this.
+    pub(crate) fn observe_indirect_lambda_calls(&self) -> bool {
+        if !self.reach_part_active() || self.ast.exprs.lambdas.is_empty() {
+            return false;
+        }
+        let holder = self.extent_holder();
+        !matches!(holder, ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None)
+            && !self.is_no_value_suppressed(holder)
+    }
+
+    /// Accounts for an executed pointer call to a static lambda call
+    /// operator or to the invoker that forwards to it.
+    pub(crate) fn note_indirect_lambda_call(&mut self, f: DeclId, required: bool) {
+        let op = match self.ast.closure_thunk(f) {
+            Some(kiln_ast::lambda::ClosureThunk::Invoker { call_op }) => call_op,
+            _ => f,
+        };
+        if self.is_lambda_call_op(op) {
+            self.with_constexpr_eval_holders(required, |this| {
+                let holder = this.extent_holder();
+                if !matches!(
+                    holder,
+                    ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None
+                ) && !this.is_no_value_suppressed(holder)
+                    && let Some(ev) = this.body_closure(vec![op], Vec::new(), holder)
+                {
+                    this.note_extent_miss(None, ev);
+                }
+            });
+        }
+    }
+
     /// Pushes the virtual member functions of the class of type `ty` (an
     /// array's element class) and of its bases: a virtual call on the
     /// constructed object can dispatch to any of them (spec/ast.md
@@ -13325,6 +13491,21 @@ impl Sema<'_, '_> {
         seed_exprs: Vec<ExprId>,
         holder: ExtentHolder,
     ) -> Option<ExtentChargeEvent> {
+        let generation = self.key_scopes.body_miss_gen;
+        if self.key_scopes.body_closure_memo_gen != generation {
+            self.key_scopes.body_closure_memo.clear();
+            self.key_scopes.body_closure_memo_gen = generation;
+        }
+        let mut whole_root = seeds.first().map(|&f| self.ast.first(f)).filter(|&first| {
+            !self.late_body_pending()
+                && seed_exprs.is_empty()
+                && seeds.iter().all(|&f| self.ast.first(f) == first)
+        });
+        if whole_root.is_some_and(|root| {
+            self.key_scopes.body_closure_memo.get(&root).is_some_and(|m| m.whole_closure_proved)
+        }) {
+            return None;
+        }
         let mut seen: FxHashSet<DeclId> = FxHashSet::default();
         let mut work: Vec<DeclId> = Vec::new();
         let mut nodes = 0usize;
@@ -13345,18 +13526,48 @@ impl Sema<'_, '_> {
         }
         let mut exprs: Vec<ExprId> = seed_exprs;
         let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        let mut memo = None;
+        let mut memo_callees = Vec::new();
+        let mut walked_body = false;
         // The seed expressions are walked first, as a body without a
         // function.
-        loop {
+        'walk: loop {
             while let Some(e) = exprs.pop() {
                 nodes += 1;
                 if nodes > BODY_CLOSURE_BUDGET {
-                    return Some(ExtentChargeEvent::NodeKind);
+                    break 'walk;
                 }
+                bump_body_closure_work();
                 let ex = &self.ast.exprs;
+                let kind = ex.get(e).kind();
+                // Only structural expressions, parameter reads, and direct
+                // references to non-dependent functions can avoid replay.
+                // Everything else follows the holder-sensitive walk below.
+                if memo.is_some()
+                    && !matches!(
+                        kind,
+                        ExprKind::IntegerLiteral
+                            | ExprKind::FloatingLiteral
+                            | ExprKind::CharacterLiteral
+                            | ExprKind::StringLiteral
+                            | ExprKind::CXXBoolLiteralExpr
+                            | ExprKind::CXXNullPtrLiteralExpr
+                            | ExprKind::DeclRefExpr
+                            | ExprKind::CallExpr
+                            | ExprKind::UnaryOperator
+                            | ExprKind::BinaryOperator
+                            | ExprKind::CompoundAssignOperator
+                            | ExprKind::ConditionalOperator
+                            | ExprKind::ParenExpr
+                            | ExprKind::ImplicitCastExpr
+                            | ExprKind::ConstantExpr
+                    )
+                {
+                    memo = None;
+                }
                 let mut descend = true;
                 let mut named: [Option<DeclId>; 2] = [None, None];
-                match ex.get(e).kind() {
+                match kind {
                     ExprKind::RequiresExpr
                     | ExprKind::CXXNoexceptExpr
                     | ExprKind::UnaryExprOrTypeTraitExpr
@@ -13373,9 +13584,13 @@ impl Sema<'_, '_> {
                         let decl = ex.decl(e);
                         if self.kind_of(decl).is_function() {
                             named[0] = Some(decl);
-                        } else if self.var_partial_selection_charges(decl, holder) {
-                            return Some(ExtentChargeEvent::VarInit);
                         } else {
+                            if self.kind_of(decl) != DeclKind::ParmVar {
+                                memo = None;
+                            }
+                            if self.var_partial_selection_charges(decl, holder) {
+                                return Some(ExtentChargeEvent::VarInit);
+                            }
                             match self.var_template_init_account(e, None) {
                                 VarInitAccount::Complete => {}
                                 VarInitAccount::Delegate(deleg) => {
@@ -13394,7 +13609,12 @@ impl Sema<'_, '_> {
                     ExprKind::CallExpr
                     | ExprKind::CXXMemberCallExpr
                     | ExprKind::CXXOperatorCallExpr
-                    | ExprKind::UserDefinedLiteral => named[0] = self.callee_decl(e),
+                    | ExprKind::UserDefinedLiteral => {
+                        named[0] = self.callee_decl(e);
+                        if named[0].is_none() {
+                            memo = None;
+                        }
+                    }
                     ExprKind::CXXConstructExpr
                     | ExprKind::CXXTemporaryObjectExpr
                     | ExprKind::CXXInheritedCtorInitExpr => {
@@ -13463,6 +13683,13 @@ impl Sema<'_, '_> {
                     if self.body_missed(g) {
                         return Some(ExtentChargeEvent::FunctionBody);
                     }
+                    if memo.is_some() {
+                        if self.body_memo_function(g) {
+                            memo_callees.push(g);
+                        } else {
+                            memo = None;
+                        }
+                    }
                     if self.has_dependent_constexpr_definition(g) {
                         if let Some(d) = self.collect_constexpr_body_delegation(g)
                             && self.record_delegation_on_holder(holder, d)
@@ -13483,7 +13710,30 @@ impl Sema<'_, '_> {
                     self.ast.exprs.children_into(e, &self.ast.lists, &mut exprs);
                 }
             }
-            let Some(f) = work.pop() else { break };
+            if let Some((first, body, start)) = memo.take()
+                && self.key_scopes.body_miss_gen == generation
+            {
+                let completed = BodyClosureMemo {
+                    body,
+                    nodes: nodes - start,
+                    callees: Some(std::mem::take(&mut memo_callees).into_boxed_slice()),
+                    whole_closure_proved: false,
+                };
+                let _ = self.key_scopes.body_closure_memo.insert(first, completed);
+            } else if walked_body {
+                whole_root = None;
+            }
+            walked_body = false;
+            memo_callees.clear();
+            let Some(f) = work.pop() else {
+                if let Some(root) = whole_root
+                    && self.key_scopes.body_miss_gen == generation
+                    && let Some(cached) = self.key_scopes.body_closure_memo.get_mut(&root)
+                {
+                    cached.whole_closure_proved = true;
+                }
+                return None;
+            };
             if self.body_missed(f) {
                 return Some(ExtentChargeEvent::FunctionBody);
             }
@@ -13496,6 +13746,35 @@ impl Sema<'_, '_> {
                     let p = self.ast.function_pattern(f);
                     self.ast.definition(p).unwrap_or(p)
                 });
+            let body = self.ast.decls.function(def).and_then(|x| x.body);
+            // A pending body bit must replay each read in its original
+            // holder, including reads before a walk exhausts its budget.
+            if !self.late_body_pending()
+                && self.key_scopes.body_miss_gen == generation
+                && let Some(body) = body
+                && self.body_memo_function(f)
+            {
+                let first = self.ast.first(f);
+                if let Some(cached) = self.key_scopes.body_closure_memo.get(&first)
+                    && cached.body == body
+                {
+                    if nodes + cached.nodes > BODY_CLOSURE_BUDGET {
+                        return Some(ExtentChargeEvent::NodeKind);
+                    }
+                    if let Some(callees) = &cached.callees {
+                        for &g in callees {
+                            if self.body_missed(g) {
+                                return Some(ExtentChargeEvent::FunctionBody);
+                            }
+                            enqueue(self, g, &mut seen, &mut work);
+                        }
+                        nodes += cached.nodes;
+                        continue;
+                    }
+                }
+                memo = Some((first, body, nodes));
+            }
+            walked_body = true;
             // An implicitly destroyed subobject's destructor runs too.
             if self.kind_of(def) == DeclKind::CXXDestructor
                 && let Some(class) = self.ast.decls.get(def).ctx()
@@ -13517,18 +13796,54 @@ impl Sema<'_, '_> {
                 }
             }
             exprs.extend(self.ast.ctor_inits(def).map(|i| i.init));
-            stmts.extend(self.ast.decls.function(def).and_then(|x| x.body));
+            stmts.extend(body);
             while let Some(s) = stmts.pop() {
                 nodes += 1;
                 if nodes > BODY_CLOSURE_BUDGET {
+                    break 'walk;
+                }
+                bump_body_closure_work();
+                let mut reads_local_decl = false;
+                if !self.body_stmt_parts(
+                    s,
+                    &mut stmts,
+                    &mut exprs,
+                    &mut work,
+                    &mut seen,
+                    &mut reads_local_decl,
+                ) {
                     return Some(ExtentChargeEvent::NodeKind);
                 }
-                if !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen) {
-                    return Some(ExtentChargeEvent::NodeKind);
+                if reads_local_decl {
+                    memo = None;
                 }
             }
         }
-        None
+        if let Some((first, body, start)) = memo
+            && self.key_scopes.body_miss_gen == generation
+        {
+            let exhausted = BodyClosureMemo {
+                body,
+                nodes: nodes - start,
+                callees: None,
+                whole_closure_proved: false,
+            };
+            let _ = self.key_scopes.body_closure_memo.insert(first, exhausted);
+        }
+        Some(ExtentChargeEvent::NodeKind)
+    }
+
+    /// A plain function can keep a fixed local walk. Exclude patterned
+    /// definitions and the implicit callees of special member functions.
+    fn body_memo_function(&self, f: DeclId) -> bool {
+        self.kind_of(f) == DeclKind::Function
+            // A namespace function does not read a class selection bit.
+            && self.ast.semantic_parent(f).is_none_or(|parent| {
+                matches!(self.kind_of(parent), DeclKind::TranslationUnit | DeclKind::Namespace)
+            })
+            && !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            && self.ast.function_pattern(f) == f
+            && !self.written_tl_patterns.contains_key(&f)
     }
 
     /// Whether function `f`, a specialization, has an instantiated body.
@@ -13548,7 +13863,11 @@ impl Sema<'_, '_> {
     /// its sub-statements, its expressions, a local variable's initializer
     /// and the destructor of its class. `false` for a statement form the
     /// walk does not list (a coroutine, `asm`): the evaluation charges.
-    #[allow(clippy::too_many_lines, reason = "closed walk over StmtKind")]
+    #[allow(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "closed walk over StmtKind"
+    )]
     fn body_stmt_parts(
         &self,
         s: kiln_ast::StmtId,
@@ -13556,12 +13875,14 @@ impl Sema<'_, '_> {
         exprs: &mut Vec<ExprId>,
         work: &mut Vec<DeclId>,
         seen: &mut FxHashSet<DeclId>,
+        reads_local_decl: &mut bool,
     ) -> bool {
         use kiln_ast::stmt::StmtKind;
         let st = &self.ast.stmts;
         let lists = &self.ast.lists;
         let mut local = |d: Option<DeclId>, exprs: &mut Vec<ExprId>| {
             let Some(d) = d else { return };
+            *reads_local_decl = true;
             match self.kind_of(d) {
                 DeclKind::Var => {
                     exprs.extend(self.ast.decls.var(d).and_then(|v| v.init));
@@ -21988,29 +22309,34 @@ impl Sema<'_, '_> {
     /// body is not the closure's declaration: it is held out of the
     /// innermost namespace-scope declaration's extent, as a function body
     /// is (`ns`). Under a deduced return type the extent is the closure's
-    /// own declaration extent. `None` when no extent holds the body's
-    /// reads.
-    pub(crate) fn hold_lambda_body(&mut self) -> Option<LambdaBodyHold> {
+    /// own declaration extent. A body parsed without a holder opens
+    /// its own constexpr body extent, as in an ordinary block.
+    pub(crate) fn hold_lambda_body(&mut self, f: DeclId) -> Option<LambdaBodyHold> {
         let ns = self.ns_decl_innermost().is_some();
-        if !ns && self.extent_holder() != ExtentHolder::Extent {
-            return None;
+        let holder = self.extent_holder();
+        if !ns && holder != ExtentHolder::Extent {
+            return if holder == ExtentHolder::None {
+                self.begin_constexpr_body_extent(f).map(LambdaBodyHold::Body)
+            } else {
+                None
+            };
         }
         let depth = self.key_scopes.extents.len() as u32;
         let e = self.key_scopes.extents.last_mut()?;
-        Some(LambdaBodyHold {
+        Some(LambdaBodyHold::Watch(LambdaBodyWatch {
             depth,
             serial: e.serial,
             before: e.missed,
             charged: std::mem::replace(&mut e.charged, false),
             ns,
-        })
+        }))
     }
 
     /// Ends the watch `hold` ([`Self::hold_lambda_body`]) while its extent
     /// is still the innermost open one: whether the body itself missed.
     /// The extent's `charged` bit keeps the body's charge for an enclosing
     /// lambda's watch.
-    fn take_lambda_body_charge(&mut self, hold: LambdaBodyHold) -> bool {
+    fn take_lambda_body_charge(&mut self, hold: LambdaBodyWatch) -> bool {
         if self.key_scopes.extents.len() != hold.depth as usize {
             return false;
         }
@@ -22041,22 +22367,24 @@ impl Sema<'_, '_> {
         call_op: Option<DeclId>,
         formed: bool,
     ) {
-        if self.take_lambda_body_charge(hold)
-            && formed
-            && let Some(c) = call_op
-        {
-            let _ = self.templ.body_miss.insert(self.ast.first(c));
+        let call_op = call_op.filter(|_| formed);
+        match hold {
+            LambdaBodyHold::Body(extent) => self.end_constexpr_body_extent(extent, call_op),
+            LambdaBodyHold::Watch(watch) => {
+                if self.take_lambda_body_charge(watch)
+                    && let Some(c) = call_op
+                {
+                    self.insert_body_miss(self.ast.first(c));
+                }
+            }
         }
     }
 
     /// The end of the lambda-expression `lambda` (`None` when its body
     /// failed) whose body under a written return type
     /// [`Self::hold_lambda_body`] held out of the innermost namespace-scope
-    /// declaration's extent. A miss of the body itself goes to the
-    /// closure's call operator, static invoker and conversion function
-    /// ([`Self::insert_held_body_callers`]), so a use naming one (a call,
-    /// wherever the closure came from) charges, and to `body_miss` as in
-    /// [`Self::release_lambda_body`], whatever the declaration read before
+    /// declaration's extent. A miss of the body itself goes to
+    /// `body_miss` as in [`Self::release_lambda_body`], whatever the declaration read before
     /// the body and wherever the lambda-expression is written in it. The
     /// declaration reads the miss too, unless the lambda-expression is in
     /// a declarator's initializer: then the declarator whose whole
@@ -22068,11 +22396,11 @@ impl Sema<'_, '_> {
     pub(crate) fn release_ns_lambda_body(
         &mut self,
         hold: LambdaBodyHold,
-        closure: DeclId,
         call_op: Option<DeclId>,
         lambda: Option<ExprId>,
     ) {
         let Some(i) = self.ns_decl_innermost() else { return };
+        let LambdaBodyHold::Watch(hold) = hold else { return };
         if !self.take_lambda_body_charge(hold) {
             return;
         }
@@ -22085,36 +22413,8 @@ impl Sema<'_, '_> {
             }
             self.key_scopes.ns_decls[i].lambda_bodies.push(lambda);
         }
-        self.insert_held_body_callers(closure, call_op);
         if let Some(c) = call_op {
-            let _ = self.templ.body_miss.insert(self.ast.first(c));
-        }
-    }
-
-    /// A held lambda body (under a written return type) missed: puts the
-    /// members that call it, the call operator, the static invoker and the
-    /// conversion to a function pointer (and their templates, for a generic
-    /// lambda), in `extent_miss`. A use naming one (a call, an overload
-    /// candidate, the conversion) charges; the closure type alone does not
-    /// (spec/ast.md §18.14.11).
-    fn insert_held_body_callers(&mut self, closure: DeclId, call_op: Option<DeclId>) {
-        let invoke = self.ast.symbols().intern("__invoke");
-        let targets: Vec<DeclId> = self
-            .ast
-            .decls
-            .members_after(closure, None)
-            .filter(|&m| {
-                let name = self.ast.decls.get(m).name();
-                Some(m) == call_op
-                    || call_op.is_some_and(|c| self.ast.described_template(c) == Some(m))
-                    || name.kind() == kiln_ast::names::DeclNameKind::Conversion
-                    || name.as_operator() == Some(kiln_ast::names::OverloadedOperator::Call)
-                    || name.as_ident() == Some(invoke)
-            })
-            .chain(call_op)
-            .collect();
-        for t in targets {
-            let _ = self.insert_extent_miss(self.ast.first(t));
+            self.insert_body_miss(self.ast.first(c));
         }
     }
 
@@ -22209,7 +22509,8 @@ impl Sema<'_, '_> {
             nodes += 1;
             if nodes > BODY_CLOSURE_BUDGET
                 || !self.stmt_decl_operands(s, &mut exprs)
-                || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen)
+                || !self
+                    .body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen, &mut false)
             {
                 charge(self);
                 return;

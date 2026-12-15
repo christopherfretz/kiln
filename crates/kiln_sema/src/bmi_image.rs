@@ -284,7 +284,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// enum underlying and promoted types in the existing extent and key records.
 /// Version 217 (WP-5244) adds the folded-operand bit to the extra flags
 /// of written-reference entries.
-pub const IMAGE_VERSION: u32 = 217;
+/// Version 222 (WP-5084) carries lambda body evidence and misses from required
+/// evaluations inside constexpr bodies in `body_miss`. Provisional versions
+/// 219 and 220 can lack the latter evidence and must replay the source capsule.
+pub const IMAGE_VERSION: u32 = 222;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
