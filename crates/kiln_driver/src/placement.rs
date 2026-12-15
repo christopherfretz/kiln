@@ -83,6 +83,9 @@ impl PlacementAssumptions {
     /// without being observed by another compile command in the caller's
     /// closed world (WP-5282).
     pub const A6_OBSERVED_CONFIGURATIONS: Self = Self(1 << 9);
+    /// **`R4-conditional-last-member`**: every arm supplies a complete
+    /// declaration at the preceding member's macro invocation (WP-5277).
+    pub const R4_CONDITIONAL_LAST_MEMBER: Self = Self(1 << 10);
 
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
@@ -140,6 +143,9 @@ impl PlacementAssumptions {
         }
         if self.contains(Self::A6_OBSERVED_CONFIGURATIONS) {
             out.push("A6-observed-configurations");
+        }
+        if self.contains(Self::R4_CONDITIONAL_LAST_MEMBER) {
+            out.push("R4-conditional-last-member");
         }
         out
     }
@@ -463,7 +469,7 @@ pub enum UnknownNeutralityReason {
     /// A definition of the macro is an alias for (or invokes) another macro
     /// whose expansion cannot be closed locally.
     MacroAlias,
-    /// A definition of the macro contains token pasting (`##` / `%:%:`).
+    /// A definition of the macro or a referenced macro uses an unproved token paste.
     TokenPaste,
     /// A `#define` of the macro occurred inside a skipped conditional group
     /// (`PpRecord::skipped_macros`), which carries no replacement list.
@@ -682,6 +688,46 @@ impl fmt::Display for PlacementHazardRule {
     }
 }
 
+/// First leaf contributor of an unclosable [`AssumedExternalMacros::Unknown`]
+/// dependency in a diagnostic [`PlacementHazardReport`] (spec/ast.md §4.3.1,
+/// WP-5294).
+///
+/// Recorded directly from the first unmerged per-chain or leaf hazard whose A5
+/// dependency set is `Unknown`, separately from the cut's first blocking
+/// refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct A5UnknownContributor {
+    /// Why the A5 dependency set could not be closed to a finite `Known` set.
+    pub reason: ExternalMacroUnknown,
+    /// Originating macro name when known (e.g. an alias or `#undef`-redefined
+    /// macro).
+    pub macro_name: Option<String>,
+    /// Source site of the controlling conditional chain opener, if any.
+    pub chain_opener: Option<PlacementSite>,
+    /// Exact source site (macro mention or directive) that raised the `Unknown`
+    /// hazard, if available.
+    pub raising_site: Option<PlacementSite>,
+}
+
+impl fmt::Display for A5UnknownContributor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Unknown({}", self.reason)?;
+        if let Some(name) = &self.macro_name {
+            write!(f, ": {name}")?;
+        }
+        f.write_str(")")?;
+        if let Some(site) = &self.chain_opener {
+            write!(f, " at {site}")?;
+        }
+        if let Some(site) = &self.raising_site
+            && self.chain_opener.as_ref() != Some(site)
+        {
+            write!(f, " raised_at {site}")?;
+        }
+        Ok(())
+    }
+}
+
 /// One diagnostic hazard raised while analyzing a placement cut (spec/ast.md
 /// §4.3.1, WP-5294).
 ///
@@ -692,9 +738,14 @@ pub struct PlacementHazard {
     pub reason: PlacementReason,
     /// Typed step/rule that raised this hazard.
     pub rule: PlacementHazardRule,
-    /// Source site of the chain opener, directive, include, or macro mention
-    /// that raised this hazard, if available.
+    /// Source site of the controlling conditional chain opener (or directive /
+    /// include site when there is no enclosing conditional witness), if
+    /// available.
     pub chain_opener: Option<PlacementSite>,
+    /// Exact source site (macro mention, directive, or include) that raised
+    /// this hazard, distinguishing multiple entries from the same conditional
+    /// chain.
+    pub raising_site: Option<PlacementSite>,
     /// All arms of the associated conditional chain (when applicable), each
     /// with its canonical coordinates and liveness in the raising instance.
     pub arms: Vec<PlacementHazardArm>,
@@ -703,6 +754,9 @@ pub struct PlacementHazard {
     pub a5_macros: AssumedExternalMacros,
     /// Typed cause when `a5_macros` is [`AssumedExternalMacros::Unknown`].
     pub a5_unknown_reason: Option<ExternalMacroUnknown>,
+    /// Originating macro name when `a5_macros` is
+    /// [`AssumedExternalMacros::Unknown`], if known.
+    pub a5_unknown_macro: Option<String>,
     /// A6 waived-arm receipt(s) this hazard needs or already relies upon
     /// (`ConditionalArm` / `SkippedInclude` / `Unknown` / `None`).
     pub a6_receipt: AssumedObservedArms,
@@ -711,12 +765,38 @@ pub struct PlacementHazard {
     pub waived_by: PlacementAssumptions,
 }
 
-impl fmt::Display for PlacementHazard {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let status = if self.waived_by.is_empty() { "BLOCKING" } else { "WAIVED" };
+impl PlacementHazard {
+    /// Constructs a blocking steps 1–6 (`GapOrBoundary`) hazard at `site`.
+    #[must_use]
+    pub(crate) fn gap_or_boundary(reason: PlacementReason, site: Option<PlacementSite>) -> Self {
+        Self {
+            reason,
+            rule: PlacementHazardRule::GapOrBoundary,
+            chain_opener: site.clone(),
+            raising_site: site,
+            arms: Vec::new(),
+            a5_macros: AssumedExternalMacros::None,
+            a5_unknown_reason: None,
+            a5_unknown_macro: None,
+            a6_receipt: AssumedObservedArms::None,
+            waived_by: PlacementAssumptions::NONE,
+        }
+    }
+
+    /// Formats this hazard with a caller-chosen status label (e.g. `"BLOCKING"`,
+    /// `"WAIVED"`, or `"EXEMPTED"`).
+    ///
+    /// # Errors
+    /// Propagates any formatting error from `f`.
+    pub fn fmt_with_status(&self, f: &mut fmt::Formatter<'_>, status: &str) -> fmt::Result {
         write!(f, "[{status}] {} ({:?})", self.rule, self.reason)?;
         if let Some(site) = &self.chain_opener {
             write!(f, " at {site}")?;
+        }
+        if let Some(site) = &self.raising_site
+            && self.chain_opener.as_ref() != Some(site)
+        {
+            write!(f, " raised_at {site}")?;
         }
         if !self.waived_by.is_empty() {
             write!(f, " waived_by={:?}", self.waived_by.tags())?;
@@ -727,10 +807,11 @@ impl fmt::Display for PlacementHazard {
                 write!(f, " a5={names:?}")?;
             }
             AssumedExternalMacros::Unknown => {
-                if let Some(cause) = self.a5_unknown_reason {
-                    write!(f, " a5=Unknown({cause})")?;
-                } else {
-                    write!(f, " a5=Unknown")?;
+                match (self.a5_unknown_reason, &self.a5_unknown_macro) {
+                    (Some(cause), Some(name)) => write!(f, " a5=Unknown({cause}: {name})")?,
+                    (Some(cause), None) => write!(f, " a5=Unknown({cause})")?,
+                    (None, Some(name)) => write!(f, " a5=Unknown({name})")?,
+                    (None, None) => f.write_str(" a5=Unknown")?,
                 }
             }
         }
@@ -750,13 +831,19 @@ impl fmt::Display for PlacementHazard {
     }
 }
 
+impl fmt::Display for PlacementHazard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let status = if self.waived_by.is_empty() { "BLOCKING" } else { "WAIVED" };
+        self.fmt_with_status(f, status)
+    }
+}
+
 /// Full multi-hazard diagnostic report for one placement cut (spec/ast.md
 /// §4.3.1, WP-5294).
 ///
 /// Diagnostic-only: `verdict` is guaranteed to equal
 /// [`placement_admissible_with_options`] / [`placement_admissible_in_with_options`],
-/// and when `verdict` is `Err(r)`, the first blocking hazard
-/// (`waived_by.is_empty()`) has `reason == r`.
+/// and `verdict.is_ok()` holds if and only if `blocking_hazards()` is empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlacementHazardReport {
     /// Exact certification verdict matching `placement_admissible[_in]_with_options`.
@@ -764,6 +851,10 @@ pub struct PlacementHazardReport {
     /// Every hazard raised across the cut in deterministic evaluation order
     /// (both blocking and waived).
     pub hazards: Vec<PlacementHazard>,
+    /// First unmerged leaf/per-chain contributor of
+    /// [`AssumedExternalMacros::Unknown`], recorded separately from the cut's
+    /// first blocking refusal.
+    pub first_unknown_a5: Option<A5UnknownContributor>,
 }
 
 impl PlacementHazardReport {
@@ -793,6 +884,9 @@ impl fmt::Display for PlacementHazardReport {
                 self.blocking_hazards().count(),
                 self.hazards.len()
             )?,
+        }
+        if let Some(unknown) = &self.first_unknown_a5 {
+            write!(f, "\nfirst_unknown_a5: {unknown}")?;
         }
         for h in &self.hazards {
             write!(f, "\n- {h}")?;
@@ -1013,16 +1107,8 @@ pub fn placement_hazards_in(
         });
         PlacementHazardReport {
             verdict: Err(reason),
-            hazards: vec![PlacementHazard {
-                reason,
-                rule: PlacementHazardRule::GapOrBoundary,
-                chain_opener: site,
-                arms: Vec::new(),
-                a5_macros: AssumedExternalMacros::None,
-                a5_unknown_reason: None,
-                a6_receipt: AssumedObservedArms::None,
-                waived_by: PlacementAssumptions::NONE,
-            }],
+            hazards: vec![PlacementHazard::gap_or_boundary(reason, site)],
+            first_unknown_a5: None,
         }
     };
     let (placement, base, at, gap_lo) =
@@ -1510,16 +1596,8 @@ impl crate::front_end::FrontEnd<'_, '_> {
         let Some(pp) = self.pp.record() else {
             return PlacementHazardReport {
                 verdict: Err(PlacementReason::NoRecord),
-                hazards: vec![PlacementHazard {
-                    reason: PlacementReason::NoRecord,
-                    rule: PlacementHazardRule::GapOrBoundary,
-                    chain_opener: None,
-                    arms: Vec::new(),
-                    a5_macros: AssumedExternalMacros::None,
-                    a5_unknown_reason: None,
-                    a6_receipt: AssumedObservedArms::None,
-                    waived_by: PlacementAssumptions::NONE,
-                }],
+                hazards: vec![PlacementHazard::gap_or_boundary(PlacementReason::NoRecord, None)],
+                first_unknown_a5: None,
             };
         };
         placement_hazards_in(self.ast, self.sm, pp, file, offset, outer, options)
@@ -1680,50 +1758,52 @@ fn check_gap(
     lexer.set_start_of_line(lo == 0);
     lexer.set_keep_comments(false);
     lexer.set_record_comments(true);
-    let mut directive = None;
+    // `(raw_lo, start)`: `raw_lo` precedes any leading Phase-2 line splice,
+    // while `start` defaults to `#`'s physical byte (`tok_lo`). Continuing and
+    // closing conditionals (`#else`, `#elif*`, `#endif`) switch `start` back to
+    // `raw_lo` so they stay aligned with `PpRecord` and a spliced `#` stays
+    // `InsideDirective` without bypassing preceding-branch liveness (WP-5283).
+    let mut directive: Option<(Loc, Loc)> = None;
     let mut directive_name = false;
     let mut empty_until = Loc::INVALID;
     let mut empty_macros = empty_macros.peekable();
     let mut unknown = false;
+    let at_splice_start = |loc| {
+        sm.offset_of(loc)
+            .is_some_and(|(_, o)| precedes_line_splice(text, o as usize, opts.trigraphs))
+    };
     loop {
         let token = lexer.next();
-        if lexer.take_comments().into_iter().any(|span| {
-            span.lo < at
-                && (at < span.hi
-                    || (sm.span_text(span).is_some_and(|t| {
-                        kiln_lex::clean(t, TokKind::Comment, opts.trigraphs).starts_with("//")
-                    }) && (logical_newline(sm, span.hi)
-                        .is_some_and(|end| span.hi <= at && at <= end)
-                        || (at == span.hi
-                            && sm.offset_of(at).is_some_and(|(_, o)| {
-                                precedes_line_splice(text, o as usize, opts.trigraphs)
-                            })))))
-        }) {
+        if lexer.take_comments().into_iter().any(|span| comment_covers_at(sm, text, opts, span, at))
+        {
             return Err(R::InsideComment);
         }
         if token.kind == TokKind::Eof {
             break;
         }
-        if let Some(start) = directive {
+        if let Some((raw_lo, start)) = directive {
             if token.kind == TokKind::Eod {
                 let eod = token.span.lo;
                 let end = logical_newline(sm, eod).unwrap_or(eod);
-                let splice_at_eod = at == eod
-                    && sm.offset_of(eod).is_some_and(|(_, o)| {
-                        precedes_line_splice(text, o as usize, opts.trigraphs)
-                    });
-                if (start < at && at < eod) || (eod < at && at <= end) || splice_at_eod {
+                if (start < at && at < eod)
+                    || (eod < at && at <= end)
+                    || (at == eod && at_splice_start(eod))
+                {
                     return Err(R::InsideDirective);
                 }
                 directive = None;
+                directive_name = false;
             } else if directive_name {
-                if let TokKind::Identifier(id) = token.kind
-                    && matches!(
-                        ast.symbols().as_str(id),
-                        "include" | "include_next" | "import" | "embed"
-                    )
-                {
-                    lexer.set_mode(LexMode::HeaderName);
+                if let TokKind::Identifier(id) = token.kind {
+                    match ast.symbols().as_str(id) {
+                        "include" | "include_next" | "import" | "embed" => {
+                            lexer.set_mode(LexMode::HeaderName);
+                        }
+                        "else" | "elif" | "elifdef" | "elifndef" | "endif" => {
+                            directive = Some((raw_lo, raw_lo));
+                        }
+                        _ => {}
+                    }
                 }
                 directive_name = false;
             }
@@ -1743,7 +1823,7 @@ fn check_gap(
         {
             lexer.set_in_directive(true);
             directive_name = true;
-            directive = Some(token.span.lo);
+            directive = Some((token.span.lo, tok_lo));
         } else if !unknown
             && !(token.kind == TokKind::Punct(Punct::Semi) && (at <= tok_lo || at >= token.span.hi))
             && is_live(sm, pp, base, tok_lo)
@@ -1761,6 +1841,24 @@ fn check_gap(
     } else {
         Ok(())
     }
+}
+
+fn comment_covers_at(
+    sm: &SourceManager,
+    text: &str,
+    opts: kiln_lex::LexOptions,
+    span: Span,
+    at: Loc,
+) -> bool {
+    span.lo < at
+        && (at < span.hi
+            || (sm.span_text(span).is_some_and(|t| {
+                kiln_lex::clean(t, TokKind::Comment, opts.trigraphs).starts_with("//")
+            }) && (logical_newline(sm, span.hi).is_some_and(|end| span.hi <= at && at <= end)
+                || (at == span.hi
+                    && sm.offset_of(at).is_some_and(|(_, o)| {
+                        precedes_line_splice(text, o as usize, opts.trigraphs)
+                    })))))
 }
 
 /// Whether `offset` lies strictly inside a Phase-2 line splice (`\`, or `??/`
