@@ -1398,6 +1398,9 @@ pub struct PpRecord {
     /// as new arguments append; not carried by a snapshot.
     #[snap(skip)]
     arg_pos: OnceLock<ArgPosIndex>,
+    /// Query-only driver evidence for finished conditional and definition tables.
+    #[snap(skip)]
+    condition_reach: OnceLock<Box<dyn std::any::Any + Send + Sync>>,
     /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
     /// include verification (WP-5271); not carried by a snapshot.
     #[snap(skip)]
@@ -1577,8 +1580,29 @@ record_methods! {
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
             arg_pos: OnceLock::new(),
+            condition_reach: OnceLock::new(),
             skipped_lookup: None,
         }
+    }
+
+    /// Memoizes the driver's unevaluated-condition proof on this record.
+    /// The private result type distinguishes independent consumers. Never
+    /// reuse a result across lex modes, source managers or table changes.
+    #[doc(hidden)]
+    pub fn cached_condition_reach<T: Copy + Send + Sync + 'static>(
+        &self,
+        sm: &SourceManager,
+        opts: kiln_lex::LexOptions,
+        build: impl Fn() -> T,
+    ) -> T {
+        let stamp = (std::ptr::from_ref(sm).addr(), opts);
+        let value = self.condition_reach.get_or_init(|| Box::new((stamp, build())));
+        if let Some(&(key, result)) = value.downcast_ref::<((usize, kiln_lex::LexOptions), T)>()
+            && stamp == key
+        {
+            return result;
+        }
+        build()
     }
 
     /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
@@ -1657,6 +1681,7 @@ record_methods! {
         };
         let (k, o) = cond_bits(kind, outcome);
         self.s3.cond_index_reset();
+        self.condition_reach.take();
         self.conds.push(Conditional { hash, cond, end, opener: opener | k, next: IX_MASK | o });
         c
     }
@@ -1965,6 +1990,7 @@ record_methods! {
             self.pending_params.clear();
             self.params.extend(std::iter::repeat_n(Loc::INVALID, n));
         }
+        self.condition_reach.take();
         self.defs.push(Definition {
             def: Arc::clone(def),
             source,
@@ -2424,6 +2450,7 @@ record_methods! {
             self.set_flag(RecordFlags::TRUNCATED);
             return;
         }
+        self.condition_reach.take();
         self.skipped_macros.push(SkippedMacro {
             hash,
             end,

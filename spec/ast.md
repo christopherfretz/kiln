@@ -3309,11 +3309,10 @@ The position must satisfy each step in order.
        in a skipped group or an unevaluated `#elif` lacks those reads.
        Analyze each such `#if` or `#elif` separately. Starting with its
        identifiers, follow all read definitions, live and skipped,
-       transitively. For a name defined only in platform headers, follow
-       just the live definitions if one precedes the condition in the
-       same translation-unit root and the record contains no `#undef` or
-       macro-stack change for that name. A command-line definition or
-       undefinition also prevents this exception.
+       transitively, including skipped alternatives of a platform macro
+       with a preceding live definition. Compute each reachable name's
+       replacement summary once per record and combine the summaries
+       separately for each condition.
        Refuse if a reached replacement spells `defined` or the tokens
        cannot be recovered. If a reached replacement contains `##` or
        `%:%:`, also refuse when two or more identifier or preprocessing-number

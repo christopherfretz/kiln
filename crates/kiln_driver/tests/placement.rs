@@ -14294,6 +14294,16 @@ fn wp5301_compiler_call_paste_pieces_belong_to_one_condition() {
         // The formal def cannot contribute a piece. A same-spelled
         // argument in the caller's body can.
         (
+            "cycle_reaches_both_halves",
+            "#define A B def\n#define B A ined\n#define CAT(a,b) a##b\n#ifdef OTHER\n#if A\n#elif CAT(B,x)\n#endif\n",
+            false,
+        ),
+        (
+            "shared_suffix_disjoint_users",
+            "#define CAT(a,b) a##b\n#define A CAT(def,x)\n#define B CAT(ined,y)\n#ifdef OTHER\n#if A\n#elif B\n#endif\n",
+            true,
+        ),
+        (
             "formal_only",
             "#define CAT(def,b) def##b\n#ifdef OTHER\n#if CAT(word,ined)\n#endif\n#endif\n",
             true,
@@ -14319,7 +14329,7 @@ fn wp5301_compiler_call_paste_pieces_belong_to_one_condition() {
 }
 
 #[test]
-fn wp5301_compiler_call_platform_binding_is_ordered() {
+fn wp5301_compiler_call_checks_all_platform_alternatives() {
     let dir = scratch::scratch("wp5301-platform");
     let sys = dir.join("sys");
     std::fs::create_dir_all(&sys).unwrap();
@@ -14330,7 +14340,8 @@ fn wp5301_compiler_call_platform_binding_is_ordered() {
     let include = "#include <feature.h>\n";
     let test = "#define CHK D(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n";
     for (label, prefix, neutral) in [
-        ("platform_before", format!("{include}{test}"), true),
+        ("platform_before", format!("{include}{test}"), false),
+        ("open_selector", format!("{include}#ifdef ALTERNATE\n#endif\n{test}"), false),
         ("platform_after", format!("{test}{include}"), false),
         ("user_before", format!("#include \"user.h\"\n{test}"), false),
         ("undef", format!("{include}#undef D\n{test}"), false),

@@ -3,9 +3,9 @@
 use super::pieces::Pieces;
 use kiln_lex::{Interner, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, Read, SkippedMacro};
+use kiln_source::Span;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, Span};
 
 use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{A6Deps, ArmTargetLookup, CanonTok, CondArmMap, NeutralityIndex, condition_stack};
@@ -182,12 +182,23 @@ fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
 
 /// With no evaluated reads, conservatively follow all possible definitions.
 /// Keep the scratch symbols separate from those of the parsed unit.
-#[derive(Default)]
-struct ConditionReach {
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct Summary {
     pieces: Pieces,
     paste: bool,
-    seen: FxHashSet<Symbol>,
-    pending: Vec<Symbol>,
+}
+
+impl Summary {
+    fn extend(&mut self, other: Self) {
+        self.pieces.extend(other.pieces);
+        self.paste |= other.paste;
+    }
+}
+
+#[derive(Default)]
+struct ConditionReach {
+    summary: Summary,
+    names: FxHashSet<Symbol>,
 }
 
 impl ConditionReach {
@@ -199,18 +210,17 @@ impl ConditionReach {
         params: Option<&[Symbol]>,
     ) -> Option<()> {
         match t.kind {
-            TokKind::Punct(Punct::HashHash) if params.is_some() => self.paste = true,
+            TokKind::Punct(Punct::HashHash) if params.is_some() => self.summary.paste = true,
             TokKind::Identifier(id) => {
                 let name = syms.as_str(id);
                 if params.is_some() && name == "defined" {
                     return None;
                 }
-                if !params.is_some_and(|p| p.contains(&id)) && self.seen.insert(id) {
-                    self.pieces.insert(name);
-                    self.pending.push(id);
+                if !params.is_some_and(|p| p.contains(&id)) && self.names.insert(id) {
+                    self.summary.pieces.insert(name);
                 }
             }
-            TokKind::PpNumber => self.pieces.insert(index.sm.span_text(t.span)?),
+            TokKind::PpNumber => self.summary.pieces.insert(index.sm.span_text(t.span)?),
             _ => {}
         }
         Some(())
@@ -262,49 +272,68 @@ impl ConditionReach {
     }
 }
 
-/// Only prune skipped platform alternatives when a live system definition
-/// precedes this expression. Different TU roots do not establish order.
-fn platform_bound(
+/// Parse each reached name once. A reached spelling of `defined` or
+/// unreadable body rejects the whole record immediately. Neither result
+/// depends on the condition that first led to the name.
+fn definition_summary(
     index: &NeutralityIndex<'_>,
-    pp: &PpRecord,
-    placement: Option<&super::PlacementIndex>,
-    name: &str,
-    at: Loc,
-    rows: &[&SkippedMacro],
-) -> bool {
-    let Some(placement) = placement else { return false };
-    let sm = index.sm;
-    let Some(defs) = index.defs_by_name.get(name) else { return false };
-    let Some((base, _)) = sm.entry_bounds(at) else { return false };
-    let site = super::tu_path(sm, placement, base, at);
-    let platform = |loc| {
-        let (base, _) = sm.entry_bounds(loc)?;
-        pp.incs()
-            .iter()
-            .find(|inc| {
-                inc.outcome == super::IncOutcome::Entered { base }
-                    && super::is_tu_system_header(
-                        sm,
-                        placement,
-                        inc.kind,
-                        inc.hash,
-                        base,
-                        inc.resolved_system,
-                    )
-            })
-            .map(|_| base)
-    };
-    !macro_state_changes(pp, index.syms, name)
-        && rows.iter().all(|r| platform(r.hash).is_some())
-        && defs.iter().all(|d| d.source == DefSource::File && platform(d.hash).is_some())
-        && defs.iter().any(|d| {
-            let Some((base, _)) = sm.entry_bounds(d.hash) else { return false };
-            let path = super::tu_path(sm, placement, base, d.hash);
-            path[0].0 == site[0].0 && super::tu_cmp_paths_order(&[], &path, &site).is_lt()
-        })
+    syms: &Interner,
+    skipped: &FxHashMap<&str, Vec<&SkippedMacro>>,
+    id: Symbol,
+) -> Option<ConditionReach> {
+    let mut reach = ConditionReach::default();
+    let name = syms.as_str(id);
+    if let Some(defs) = index.defs_by_name.get(name) {
+        let intern = |id| syms.intern(index.syms.as_str(id));
+        for def in defs {
+            let params: Vec<_> = def.def.params().iter().copied().map(intern).collect();
+            for mut token in def.def.body() {
+                if let TokKind::Identifier(id) = token.kind {
+                    token.kind = TokKind::Identifier(intern(id));
+                }
+                reach.token(index, syms, token, Some(&params))?;
+            }
+        }
+    }
+    if let Some(rows) = skipped.get(name) {
+        for def in rows {
+            reach.scan(index, syms, Span::new(def.name_span.hi, def.end), Some(def))?;
+        }
+    }
+    Some(reach)
 }
 
-fn check_unevaluated(ast: &super::Ast, index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+#[derive(Default)]
+struct Node {
+    summary: Summary,
+    users: Vec<Symbol>,
+}
+
+/// Propagate only new bits back to callers. Cycles converge without
+/// recursion: each edge can transmit at most one change per summary bit.
+fn close_names(graph: &mut FxHashMap<Symbol, Node>) {
+    let mut changed: Vec<_> = graph
+        .iter()
+        .filter_map(|(&id, node)| (node.summary != Summary::default()).then_some(id))
+        .collect();
+    while let Some(id) = changed.pop() {
+        let summary = graph[&id].summary;
+        for i in 0..graph[&id].users.len() {
+            let user = graph[&id].users[i];
+            let node = graph.get_mut(&user).expect("reachable caller");
+            let old = node.summary;
+            node.summary.extend(summary);
+            if old != node.summary {
+                changed.push(user);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Safe(bool);
+
+fn check_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
     let syms = Interner::new();
     let mut skipped = FxHashMap::<_, Vec<_>>::default();
     for row in pp.skipped_macros().iter().filter(|r| r.is_define()) {
@@ -312,7 +341,9 @@ fn check_unevaluated(ast: &super::Ast, index: &NeutralityIndex<'_>, pp: &PpRecor
             skipped.entry(name).or_default().push(row);
         }
     }
-    let mut placement = None;
+    let mut conditions = Vec::new();
+    let mut graph = FxHashMap::<Symbol, Node>::default();
+    let mut pending = Vec::new();
     for row in pp.conds() {
         if !matches!(row.outcome(), CondOutcome::Dead | CondOutcome::NotEvaluated)
             || !matches!(row.kind(), CondKind::If | CondKind::Elif)
@@ -321,39 +352,35 @@ fn check_unevaluated(ast: &super::Ast, index: &NeutralityIndex<'_>, pp: &PpRecor
         }
         let mut reach = ConditionReach::default();
         reach.scan(index, &syms, row.condition(), None)?;
-        while let Some(id) = reach.pending.pop() {
-            let name = syms.as_str(id);
-            if let Some(defs) = index.defs_by_name.get(name) {
-                let intern = |id| syms.intern(index.syms.as_str(id));
-                for def in defs {
-                    let params: Vec<_> = def.def.params().iter().copied().map(intern).collect();
-                    for mut token in def.def.body() {
-                        if let TokKind::Identifier(id) = token.kind {
-                            token.kind = TokKind::Identifier(intern(id));
-                        }
-                        reach.token(index, &syms, token, Some(&params))?;
-                    }
-                }
-            }
-            if let Some(rows) = skipped.get(name) {
-                let pos = placement.get_or_insert_with(|| {
-                    ast.placement_index(index.sm, std::ptr::from_ref(pp).addr(), || {
-                        super::super::source_instances(index.sm, pp)
-                    })
-                });
-                if !platform_bound(index, pp, *pos, name, row.hash, rows) {
-                    for def in rows {
-                        reach.scan(
-                            index,
-                            &syms,
-                            Span::new(def.name_span.hi, def.end),
-                            Some(def),
-                        )?;
-                    }
-                }
-            }
+        for &id in &reach.names {
+            graph.entry(id).or_insert_with(|| {
+                pending.push(id);
+                Node::default()
+            });
         }
-        if reach.paste && reach.pieces.can_form("defined") {
+        conditions.push(reach);
+    }
+    while let Some(id) = pending.pop() {
+        let reach = definition_summary(index, &syms, &skipped, id)?;
+        graph.get_mut(&id)?.summary = reach.summary;
+        for dep in reach.names {
+            graph
+                .entry(dep)
+                .or_insert_with(|| {
+                    pending.push(dep);
+                    Node::default()
+                })
+                .users
+                .push(id);
+        }
+    }
+    close_names(&mut graph);
+    for reach in conditions {
+        let mut summary = reach.summary;
+        for name in reach.names {
+            summary.extend(graph[&name].summary);
+        }
+        if summary.paste && summary.pieces.can_form_defined() {
             return None;
         }
     }
@@ -364,7 +391,6 @@ fn check_unevaluated(ast: &super::Ast, index: &NeutralityIndex<'_>, pp: &PpRecor
 /// are all closed compiler calls. Identify each skipped outer arm in the
 /// full preprocessing record so another live inclusion defeats the proof.
 pub(super) fn prove(
-    ast: &super::Ast,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -398,7 +424,12 @@ pub(super) fn prove(
         return None;
     }
 
-    check_unevaluated(ast, index, pp)?;
+    let safe = pp.cached_condition_reach(index.sm, index.opts, || {
+        Safe(check_unevaluated(index, pp).is_some())
+    });
+    if !safe.0 {
+        return None;
+    }
 
     let mut deps = A6Deps::None;
     let syms = Interner::new();
