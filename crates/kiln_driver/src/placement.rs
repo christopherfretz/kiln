@@ -932,7 +932,7 @@ pub(crate) fn check_placement_config_scope_exempt(
     at: Loc,
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
-) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms), PlacementReason> {
+) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts), PlacementReason> {
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
@@ -949,7 +949,7 @@ pub(crate) fn check_placement_config_scope_exempt(
         exempt_pairs,
         options,
     )
-    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms))
+    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms, ev.assumed_paste_products))
     .map_err(|(reason, _)| reason)
 }
 

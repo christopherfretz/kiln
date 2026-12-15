@@ -37,8 +37,9 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{
-    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementOptions, is_live,
-    placement_admissible_with_base_and_options, precedes_line_splice, source_instances,
+    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, PlacementAssumptions,
+    PlacementOptions, is_live, placement_admissible_with_base_and_options, precedes_line_splice,
+    source_instances,
 };
 
 mod adl_call;
@@ -103,9 +104,10 @@ struct BoundaryCache {
 static DEFAULT_PLACEMENT_OPTIONS: PlacementOptions = PlacementOptions::off();
 static ASSUMED_EXTERNAL_MACROS_NONE: AssumedExternalMacros = AssumedExternalMacros::None;
 static ASSUMED_OBSERVED_ARMS_NONE: AssumedObservedArms = AssumedObservedArms::None;
+static ASSUMED_PASTE_PRODUCTS_NONE: AssumedPasteProducts = AssumedPasteProducts::None;
 
-/// Heap-allocated step-7 placement options, assumed external-macro sets (A5),
-/// and assumed non-live conditional arms (A6) kept behind `Option<Box<...>>`
+/// Heap-allocated step-7 placement options and A5, A6 and A7 receipts
+/// kept behind `Option<Box<...>>`
 /// so `size_of::<RequalSession>()` stays compact (WP-5278, WP-5282).
 #[derive(Clone, Debug, Default)]
 struct RequalPlacementState {
@@ -114,6 +116,8 @@ struct RequalPlacementState {
     directive_assumed: AssumedExternalMacros,
     split_cut_or_paste_observed_arms: AssumedObservedArms,
     directive_observed_arms: AssumedObservedArms,
+    split_cut_or_paste_products: AssumedPasteProducts,
+    directive_products: AssumedPasteProducts,
 }
 
 /// The finished unit and proposed namespace edits for exact-site spelling
@@ -326,6 +330,40 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
     }
 
+    /// All plain token-paste products assumed absent under A7 by placement,
+    /// split-cut and added using-directive checks during session construction.
+    /// A numerical or leaf product can use A7 without adding a name. Consult
+    /// [`Self::placement_assumptions`] to check whether A7 was used.
+    #[must_use]
+    pub fn assumed_paste_products(&self) -> AssumedPasteProducts {
+        let Some(state) = &self.placement_state else {
+            return AssumedPasteProducts::None;
+        };
+        let mut products = state.split_cut_or_paste_products.clone();
+        products.merge(&state.directive_products);
+        products
+    }
+
+    /// Plain token-paste products assumed absent under A7 by split cuts only.
+    #[must_use]
+    pub fn split_cut_assumed_paste_products(&self) -> &AssumedPasteProducts {
+        if !self.opening_split {
+            return &ASSUMED_PASTE_PRODUCTS_NONE;
+        }
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_PASTE_PRODUCTS_NONE, |state| &state.split_cut_or_paste_products)
+    }
+
+    /// Plain token-paste products assumed absent under A7 by added
+    /// using-directives, including a split directive pair's guard.
+    #[must_use]
+    pub fn directive_assumed_paste_products(&self) -> &AssumedPasteProducts {
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_PASTE_PRODUCTS_NONE, |state| &state.directive_products)
+    }
+
     /// Uses the actual, independently admissible paste offsets for added
     /// declarations. Each location belongs to the destination opening in
     /// this unit. An addition without a supplied offset may have unknown
@@ -346,7 +384,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Like [`Self::with_placements`], threading caller opt-in
     /// [`PlacementOptions`] into step-7 placement certification and recording
     /// the relied-upon [`PlacementAssumptions`] and [`AssumedExternalMacros`]
-    /// on the returned session (WP-5275, WP-5278).
+    /// on the returned session, alongside [`Self::assumed_paste_products`].
     ///
     /// # Errors
     /// A placement is invalid, repeated, or belongs to a different namespace.
@@ -365,6 +403,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let mut assumptions = PlacementAssumptions::NONE;
         let mut assumed_macros = AssumedExternalMacros::None;
         let mut assumed_arms = AssumedObservedArms::None;
+        let mut products = AssumedPasteProducts::None;
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
             let (ev, live_base) =
@@ -374,6 +413,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             assumptions.insert(ev.assumptions);
             assumed_macros.merge(&ev.assumed_external_macros);
             assumed_arms.merge(&ev.assumed_observed_arms);
+            products.merge(&ev.assumed_paste_products);
             let passed_base = Loc::from_raw(at.to_raw() - offset);
             // Accept either the exact entered inclusion instance or the
             // buffer's own `SourceManager::loc(file, offset)` range (for
@@ -391,6 +431,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let placement_state = if *options == DEFAULT_PLACEMENT_OPTIONS
             && assumed_macros.is_none()
             && assumed_arms.is_none()
+            && products.is_none()
         {
             None
         } else {
@@ -400,6 +441,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 directive_assumed: AssumedExternalMacros::None,
                 split_cut_or_paste_observed_arms: assumed_arms,
                 directive_observed_arms: AssumedObservedArms::None,
+                split_cut_or_paste_products: products,
+                directive_products: AssumedPasteProducts::None,
             }))
         };
         let session = Self {
@@ -457,7 +500,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// Like [`Self::with_retained_openings`], threading [`PlacementOptions`]
     /// into embedded placement checks and recording [`PlacementAssumptions`]
-    /// and [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
+    /// and A5, A6 and A7 receipts on the returned session.
     ///
     /// # Errors
     /// An opening rename, insertion boundary, or directive binding is uncertain.
@@ -529,7 +572,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`Self::directive_placement_assumptions`],
     /// [`Self::assumed_external_macros`],
     /// [`Self::split_cut_assumed_external_macros`], and
-    /// [`Self::directive_assumed_external_macros`] (WP-5275, WP-5278).
+    /// [`Self::directive_assumed_external_macros`]. See also
+    /// [`Self::assumed_observed_arms`] and [`Self::assumed_paste_products`].
     ///
     /// # Errors
     /// As [`Self::with_split_segments`].
@@ -596,7 +640,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Like [`Self::with_nested_split_segments`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
     /// check and exposing the relied-upon [`PlacementAssumptions`] and
-    /// [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
+    /// A5, A6 and A7 receipts on the returned session.
     ///
     /// # Errors
     /// As [`Self::with_nested_split_segments`].
@@ -702,7 +746,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Like [`Self::with_split_directive_pair`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
     /// check and exposing the relied-upon [`PlacementAssumptions`] and
-    /// [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
+    /// A5, A6 and A7 receipts on the returned session.
     ///
     /// # Errors
     /// As [`Self::with_split_directive_pair`].
