@@ -1,8 +1,8 @@
 //! WP-5336. The eager symbol walk is the authority for reverse queries.
 #![forbid(unsafe_code)]
-mod scratch;
 #[path = "linkage_attribution/block_extern.rs"]
 mod block_extern;
+mod scratch;
 #[path = "linkage_attribution/sites.rs"]
 mod sites;
 #[path = "linkage_attribution/specializations.rs"]
