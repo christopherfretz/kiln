@@ -20,6 +20,14 @@ enum Expected {
     Refused(RequalReason),
 }
 
+fn declarator_offsets(src: &str, definition: &str) -> (usize, usize) {
+    // The template head may qualify a concept in the same namespace.
+    let qualifier_start = definition.find("yaml::ScalarTraits").unwrap();
+    let start = src.find(definition).unwrap() + qualifier_start;
+    let terminal = start + definition[qualifier_start..].find(">::").unwrap() + 3;
+    (start, terminal)
+}
+
 fn check(decl: &str, definition: &str, call: &str, expected: Expected) {
     let src = format!(
         "namespace legacy {{ namespace yaml {{
@@ -35,10 +43,7 @@ int main() {{ return {call}; }}
     );
     let cut =
         src.find(if matches!(expected, Expected::PrimaryStays) { decl } else { PRIMARY }).unwrap();
-    // The template head may qualify a concept in the same namespace.
-    let qualifier_start = definition.find("yaml::ScalarTraits").unwrap();
-    let start = src.find(definition).unwrap() + qualifier_start;
-    let terminal = start + definition[qualifier_start..].find(">::").unwrap() + 3;
+    let (start, terminal) = declarator_offsets(&src, definition);
     let files = Sources::new("", &src);
     for compat in ["19", "22"] {
         files.check_with_args(compat, &["-std=c++20"], |fe| {
