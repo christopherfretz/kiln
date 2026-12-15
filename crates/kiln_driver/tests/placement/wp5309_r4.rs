@@ -186,16 +186,17 @@ fn wp5309_file_depth() {
 /// H5 and H6 reject an ill-formed skipped token or a paste-ready identifier at a file boundary.
 #[test]
 fn wp5309_file_lexing_and_paste_tail() {
+    // Reset the boundary after the skipped string so only lexer errors matter.
     case(
         "lexer error",
         &[("odd.h", "#if 0\n\"unfinished\n#endif\n")],
-        "#include \"odd.h\"\nAPI int hidden();",
+        "#include \"odd.h\"\n; API int hidden();",
         false,
     );
     case(
         "well formed",
         &[("odd.h", "#if 0\n\"complete\"\n#endif\n")],
-        "#include \"odd.h\"\nAPI int visible();",
+        "#include \"odd.h\"\n; API int visible();",
         true,
     );
     case(
