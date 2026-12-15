@@ -3204,6 +3204,18 @@ The position must satisfy each step in order.
      its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
+     When A6 is enabled, both policies prefer a complete, nonempty A6 receipt
+     over an independent A5 waiver for the same hazard (WP-5301).
+
+     For placement (WP-5297), an object-like macro whose read replacements
+     are exactly `__builtin_unreachable()` or `__assume(false)` can name its
+     own A5 dependency when the call head and argument identifiers have no
+     read or open macro definition and no macro state change. A non-open
+     function-like macro with a bare forwarding replacement to that object
+     macro can carry the same A5 dependency. All read definitions still pass
+     the ordinary head-neutrality and Rule B checks. This proof neither
+     waives an open attribute operand under A6 nor establishes per-command
+     neutrality for an uninspected skipped definition.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3225,11 +3237,12 @@ The position must satisfy each step in order.
        macro that evaluates to `NonNeutral` (inheriting that referent's
        provenance; cycle-safe via an active visiting stack);
      - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
-       neutrality cannot be proven for this compile command because of token
-       pasting (`##`), an unclosable macro alias (`UnknownNeutralityReason::MacroAlias`:
-       a bare alias to an undefined name, a reference cycle `A -> B -> A` with no
-       non-neutral branch, or a reference to a macro whose own verdict is
-       `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
+       neutrality cannot be proven for this compile command because of an
+       unproved token paste (`##` or `%:%:`, reported as `TokenPaste` even through
+       macro aliases), an unclosable macro alias
+       (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
+       a reference cycle `A -> B -> A` with no non-neutral branch, or a reference to
+       an unresolved skipped `#define` or `push_macro` referent),
        a skipped `#define` (`skipped_macros`, which carries no replacement
        list), `push_macro`/`pop_macro`, a never-entered `#include`
        (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
@@ -3240,6 +3253,54 @@ The position must satisfy each step in order.
        conditional arms and false `#if __has_include(...)` groups), an opaque
        builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
        record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+       One replacement-list call can discharge a paste when its sole raw
+       argument is exactly one preprocessing-number token. Every recorded
+       definition of the helper must have one non-variadic parameter and just
+       that parameter pasted with a supported integer suffix (`u`, `l` or
+       `ll`, with standard case and unsigned combinations). The helper must
+       have no macro-stack event. Every skipped definition of the helper must
+       have an exact physical directive span that relexes completely to the same
+       one-parameter suffix form. Pasting uses the raw argument ([cpp.concat]).
+       The result remains a preprocessing number ([lex.ppnumber]) and cannot
+       rescan as a macro name ([cpp.rescan]).
+       The helper itself and calls with other argument forms retain their
+       paste obligation.
+       A skipped definition of the queried macro still causes a refusal
+       unless the following A6 integer fallback proof applies. The full
+       record must show one file definition and no `#undef` or macro-stack
+       change for the name. The definition must be outside conditional arms
+       other than a confirmed include guard controlled by a different name.
+       A `#ifndef NAME`, `#if !defined NAME`, or `#if !defined(NAME)`
+       that was not taken in the main file or an entered `#include` or
+       `#include_next` instance can supply a receipt when its only contents
+       are a definition of that name as an integer literal. The observed definition
+       must precede the guard and have the same integer value, either as a
+       literal or a literal-suffix helper call as above. Optional balanced
+       parentheses are transparent to the proof. The shipped resource
+       `<stdint.h>` has a separate inactive freestanding arm for
+       `UINT64_MAX`. The proof checks the wrapper contents and reports the
+       observed exclusion of that arm as a separate dependency, including
+       when it is the only skipped alternative. Every skipped definition must
+       be accounted for and its arm must be
+       identifiable and non-live throughout the command. The receipts
+       describe observed configurations and must be discharged for the fleet.
+       The proof also requires that every never-entered inclusion has an
+       identifiable skipped-include receipt, and returns those receipts with
+       the integer fallback receipts. A live unentered inclusion or an
+       indeterminate receipt leaves the proof unknown.
+       Equal literal values do not establish equal C++ expression types.
+       Placement still treats an externally open macro as an A5 dependency.
+       With A6 enabled (WP-5301), the direct object-like compiler-call forms
+       `__builtin_unreachable()` and `__assume(false)` can also close a
+       `MacroAlias` verdict. Every live file definition and each exactly
+       relexed skipped definition must have one of these forms. The call
+       identifiers have no recorded definition, undefinition, stack change,
+       or conditional use other than a direct `__has_builtin` operand.
+       Every recorded definition of that feature test is the builtin or a
+       one-parameter function-like macro replacing its argument with `0`.
+       The queried macro has no undefinition or stack change. Each skipped
+       definition contributes its exact outer non-live arm receipt. An
+       unidentified arm, or an arm live in another inclusion, refuses.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
@@ -3322,14 +3383,31 @@ The position must satisfy each step in order.
        verification, or `RequalSession` split-cut `macro_state_stable` checks):
        a move or split crossing `#define`/`#undef` that flips which conditional
        arm is live in this command still refuses with A6 on.
-     - **A5 + A6 composition:** Knowing which conditional arms are live does not
-       pin the replacement list of an *open* external (`-D` / definedness-tested)
-       macro, so A6 alone NEVER waives `entry.is_open()` hazards (only A5 can).
+     - **Local defining writes (WP-5293):** In the R2 running-text check, a
+       definedness-tested object-like macro can have a neutral replacement
+       pinned by a live `#define`. This requires a closed, flat conditional
+       at a declaration boundary with an explicit `#else` and a direct
+       `#define` of the name in every arm. The arms contain only defining
+       writes and the replacement closure is independently neutral. The proof
+       requires known targets for all non-live arms and reaches the first
+       possible macro expansion in the same file instance. An intervening
+       write to the name, include, conditional, or opaque directive
+       invalidates the proof. The answer lists the non-live arms and needs no
+       external-macro assumption for the written name. A later `#undef`
+       affects subsequent uses. R1 and R4 still check live scope and gaps.
+     - **A5 + A6 composition:** Observed arms alone leave the replacement
+       list of an *open* external (`-D` / definedness-tested) macro unconstrained
+       whenever no local write pins it.
        When both A5 (`Allowlist` / `DiscoverAll`) and A6 are enabled, hazards
        requiring both (including an A5 open macro in a unit that also has an
        uncertified skipped `#include` in a non-live arm) compose cleanly and
        report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
        `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
+       In `DiscoverAll` with A6 enabled, an independent A6 waiver with a
+       complete, nonempty arm set takes precedence over an A5 waiver of
+       the same running-text hazard. The answer reports every arm used
+       by that proof. Hazards whose proofs still require A5 report their
+       external-macro assumptions as usual.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
