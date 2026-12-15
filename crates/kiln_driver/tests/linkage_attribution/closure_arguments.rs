@@ -1,0 +1,230 @@
+//! WP-5353. Itanium §5.1.8, spec/ast.md §29.4 and spec/abi.md
+//! “Template specializations”. A closure can carry its owner's linkage
+//! into a specialization even though the closure has no formal linkage.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+use kiln_ast::names::DeclName;
+use kiln_ast::types::ArgView;
+use kiln_driver::linkage_names::{Emission, Linkage, LinkageUnknown, OnUse};
+
+use super::{
+    AttributionUnknown, DependencyMatches, Undetermined, attributed_linkage_names, compare,
+    decl_identity_key, key, meets, parse,
+};
+
+const K: &str = "template<class T> int k(T) { return 0; }\n";
+const DEFAULTS: &str = "struct S {
+  static int f(int a = k([](auto x){ return 1; }),
+               int b = k([](auto x){ return 2; }),
+               int c = k([]<class T>(T x){ return 3; })) { return a + b + c; }
+};
+int use() { return S::f(); }
+";
+
+/// [dcl.fct.default], [expr.prim.lambda.closure]. The first two
+/// closures have equal signatures and ordinals in different parameters.
+#[test]
+fn member_defaults_retain_each_specialization_and_owner_dependency() {
+    let expected = [
+        "_Z1kIZN1S1fEiiiEd0_UlT_E_EiS1_",
+        "_Z1kIZN1S1fEiiiEd1_UlT_E_EiS1_",
+        "_Z1kIZN1S1fEiiiEd_UlTyT_E_EiS1_",
+    ];
+    let images = Mutex::new(Vec::new());
+    let renamed =
+        DEFAULTS.replace("int a =", "int renamed =").replace("return a +", "return renamed +");
+    for src in [format!("{K}{DEFAULTS}"), format!("int unrelated();\n{K}{renamed}")] {
+        parse(&src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let class = key(&tu, "S");
+            let function = key(&tu, "S::f");
+            let mut groups = BTreeMap::new();
+            for e in tu.entities.iter().filter(|e| e.qualified_name.as_ref() == "k") {
+                assert_eq!(e.linkage, Linkage::External);
+                assert_eq!(e.emission, Emission::OnUse(OnUse::ImplicitInstantiation));
+                assert!(e.defined_here);
+                let [s] = e.symbols.as_deref().unwrap() else { panic!("{e:?}") };
+                let (_, spec) = fe.ast.spec_info(e.decl).unwrap();
+                let ArgView::Type(ty) = fe.ast.types.args(spec.args)[0].view() else { panic!() };
+                let closure = fe.ast.types.as_record(ty).unwrap();
+                let arg = decl_identity_key(fe.ast, fe.sm, closure, None).unwrap();
+                for dep in [class, function, &arg] {
+                    assert!(meets(s, dep), "{s:?}");
+                    compare(&tu, &[dep]);
+                }
+                assert!(groups.insert(s.name.clone(), (e.key.clone().unwrap(), arg)).is_none());
+            }
+            assert_eq!(groups.keys().map(AsRef::as_ref).collect::<Vec<&str>>(), expected);
+            assert_eq!(groups.values().map(|(k, _)| k).collect::<BTreeSet<_>>().len(), 3);
+            assert_eq!(groups.values().map(|(_, arg)| arg).collect::<BTreeSet<_>>().len(), 3);
+            compare(&tu, &[class, function]);
+            images.lock().unwrap().push(groups);
+        });
+    }
+    let images = images.into_inner().unwrap();
+    assert_eq!(images.len(), 4);
+    assert!(images.windows(2).all(|w| w[0] == w[1]));
+}
+
+/// [basic.link], [dcl.fct.default]. The definition need not be inline.
+/// An anonymous-namespace owner and an unnumbered free-function default
+/// still yield internal specializations.
+#[test]
+fn default_arguments_follow_the_enclosing_function() {
+    let src = r"
+template<class T> int k(T) { return 0; }
+struct Out { static int f(int = k([]{})); };
+int Out::f(int x) { return x; }
+namespace { struct Hidden { static int f(int x = k([]{})) { return x; } }; }
+static int local(int y = k([]{})) { return y; }
+int use() { return Out::f() + Hidden::f() + local(); }
+";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let mut internal = 0;
+        let mut external = 0;
+        let k = DeclName::ident(fe.ast.symbols().get("k").unwrap());
+        for d in fe.ast.decls.ids() {
+            if fe.ast.spec_info(d).is_none() || fe.ast.decls.get(d).name() != k {
+                continue;
+            }
+            let e = tu.entities.iter().find(|e| e.decl == d);
+            match fe.ast.linkage(d) {
+                Linkage::Internal => {
+                    assert!(e.is_none());
+                    internal += 1;
+                }
+                Linkage::External => {
+                    let s = &e.unwrap().symbols.as_ref().unwrap()[0];
+                    assert!(meets(s, key(&tu, "Out::f")));
+                    external += 1;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!((internal, external), (2, 1));
+    });
+}
+
+/// [class.mem.general], [class.static.data], [dcl.inline]. A field and
+/// an inline variable provide different contexts for a numbered closure.
+#[test]
+fn member_and_inline_initializers_preserve_external_specializations() {
+    for (source, expected) in [
+        (
+            "struct S { int a = k([](auto x){ return 1; }); int b = k([]<class T>(T x){ return 2; }); };
+             int use() { S s; return s.a + s.b; }",
+            [("_Z1kIN1S1aMUlT_E_EEiS2_", "S"), ("_Z1kIN1S1bMUlTyT_E_EEiS2_", "S")],
+        ),
+        (
+            "struct S { static inline int a = k([](auto x){ return 1; }); };
+             inline int b = k([]<class T>(T x){ return 2; });
+             int use() { return S::a + b; }",
+            [("_Z1kIN1S1aMUlT_E_EEiS2_", "S::a"), ("_Z1kIN1bMUlTyT_E_EEiS1_", "b")],
+        ),
+    ] {
+        parse(&format!("{K}{source}"), true, |fe| {
+            let tu = attributed_linkage_names(fe,None);
+            for (name, owner) in expected {
+                let s = super::named_symbol(&tu, name);
+                assert!(meets(s, key(&tu,owner)));
+                compare(&tu, &[key(&tu,owner)]);
+            }
+        });
+    }
+}
+
+/// [temp.param], [basic.link]. These free default arguments and non-inline
+/// variable initializers produce local k symbols at both compatibility levels.
+#[test]
+fn internal_closure_specializations_stay_local() {
+    for source in [
+        "int f(int x = k([](auto){ return 1; })) { return x; } int use() { return f(); }",
+        "struct S { static int a; }; int S::a = k([](auto){ return 1; }); int use() { return S::a; }",
+        "template<auto F = [](auto){ return 1; }> struct S { static int f() { return k(F); } };
+         int use() { return S<>::f(); }",
+        "template<class F = decltype([](auto){ return 1; })> struct S { static int f() { return k(F{}); } };
+         int use() { return S<>::f(); }",
+    ] {
+        parse(&format!("{K}{source}"), true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let k = DeclName::ident(fe.ast.symbols().get("k").unwrap());
+            let d = fe.ast.decls.ids().find(|&d| fe.ast.spec_info(d).is_some() && fe.ast.decls.get(d).name() == k).unwrap();
+            assert_eq!(fe.ast.linkage(d), Linkage::Internal);
+            assert!(!tu.entities.iter().any(|e| e.decl == d));
+        });
+    }
+}
+
+/// [temp.constr.decl], [expr.prim.req]. An unsupported constraint expression
+/// leaves the emitted function in the reverse index as an explicit unknown.
+#[test]
+fn constrained_functions_cannot_silently_disappear() {
+    for requirement in
+        ["(k([](auto x){ return 1; }) == 1)", "requires(T x) { k([](auto x){ return 1; }); }"]
+    {
+        let src = format!(
+            "template<class T> constexpr int k(T) {{ return 1; }}
+            template<class T> requires {requirement}
+            int f(T) {{ return 2; }}
+            int use() {{ return f(0); }}"
+        );
+        parse(&src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let entity = tu
+                .entities
+                .iter()
+                .position(|e| {
+                    e.qualified_name.as_ref() == "f" && fe.ast.spec_info(e.decl).is_some()
+                })
+                .unwrap();
+            let user = key(&tu, "use");
+            compare(&tu, &[user]);
+            let DependencyMatches::Partial { undetermined, .. } = tu.symbols_depending_on(&[user])
+            else {
+                panic!("missing constrained specialization")
+            };
+            assert!(undetermined.contains(&Undetermined {
+                entity,
+                symbol: None,
+                cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity)
+            }));
+        });
+    }
+}
+
+/// [temp.param]. In a named namespace the default template argument
+/// closures give externally visible specializations. Their template
+/// parameter owners have no standalone identity.
+#[test]
+fn named_namespace_template_defaults_remain_undetermined() {
+    let source = "namespace A {
+        template<auto F=[](auto){return 1;}> struct S { static int f() { return k(F); } };
+        template<class F=decltype([]{})> struct T { static int f() { return k(F{}); } };
+    }
+    int use() { return A::S<>::f() + A::T<>::f(); }";
+    parse(&format!("{K}{source}"), true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let owner = key(&tu, "use");
+        compare(&tu, &[owner]);
+        let DependencyMatches::Partial { undetermined, .. } = tu.symbols_depending_on(&[owner])
+        else {
+            panic!("unclassified default template arguments");
+        };
+        for (qualified, expected) in [("k", 2), ("A::S<>::f", 1), ("A::T<>::f", 1)] {
+            assert_eq!(
+                undetermined
+                    .iter()
+                    .filter(|row| {
+                        row.symbol.is_none()
+                            && row.cause == AttributionUnknown::SymbolSet(LinkageUnknown::Identity)
+                            && tu.entities[row.entity].qualified_name.as_ref() == qualified
+                    })
+                    .count(),
+                expected,
+                "{qualified}"
+            );
+        }
+    });
+}

@@ -2815,6 +2815,14 @@ The reverse index uses the resulting group positions.
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
 
+A specialization whose argument is a numbered closure from a member
+function's default argument has its own group when externally visible
+(WP-5353, spec/ast.md §29.4). Its local-name encoding includes the
+enclosing function and the default-argument discriminator. A reverse
+query on the function or its enclosing class therefore includes that
+specialization. An unavailable identity, including an unsupported
+constraint expression, keeps the group explicitly undetermined.
+
 ### Symbol dependencies (WP-5336)
 
 For planning, retain `FrontEndOptions::written_refs` before parsing the

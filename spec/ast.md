@@ -14183,7 +14183,11 @@ closures use their semantic owner, call-operator template head and
 signature without a deduced result, and the discriminator among equal
 signatures. The template head records whether each parameter was
 written or invented for an `auto` parameter, distinguishing `[](auto) {}`
-from `[]<class T>(T) {}`. An unnumbered closure has no such identity.
+from `[]<class T>(T) {}`. A numbered closure in a function's default
+argument uses the function's identity and the zero-based parameter slot
+as its owner (WP-5353). Equal signatures can restart numbering in each
+parameter. Renaming that parameter leaves the key unchanged. An
+unnumbered closure has no such identity.
 
 An unconstrained namespace friend instantiated from a class template
 uses its instantiated signature, which also identifies its
@@ -24790,6 +24794,13 @@ of `Ast::linkage`, returning `None` when undecidable (cycles, unpopulated
 `DataMemberSpec`, or dependent arguments). Both walks use cycle-safe
 memoization that never permanently caches cycle-tainted intermediate
 results.
+
+For a numbered closure in a default argument, the linkage walk takes
+the linkage of the parameter's function (WP-5353, Itanium §5.1.8).
+This applies even when a member function is defined out of line.
+The parameter itself has no linkage. An internal function still limits
+the specialization to its translation unit, as does an unnumbered
+closure. The closure type's formal linkage remains unchanged.
 
 ### 29.5 Tests
 
