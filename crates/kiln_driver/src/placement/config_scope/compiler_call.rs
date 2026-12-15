@@ -155,7 +155,7 @@ pub(super) fn may_spell(index: &NeutralityIndex<'_>, text: &str, name: &str) -> 
 /// feature test for a compiler identifier checks availability, not its macro
 /// definition. Its one-argument zero fallback also ignores the operand.
 /// Require every recorded mention to have that form.
-fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+pub(super) fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
     let syms = Interner::new();
     let operand = TokKind::Identifier(syms.intern(name));
     let builtin_test = TokKind::Identifier(syms.intern("__has_builtin"));
@@ -334,7 +334,7 @@ fn close_names(graph: &mut FxHashMap<Symbol, Node>) {
     }
 }
 
-fn cached_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+pub(super) fn cached_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
     struct ResultForUnit {
         source: usize,
         opts: kiln_lex::LexOptions,

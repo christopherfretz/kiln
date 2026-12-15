@@ -3244,6 +3244,15 @@ The position must satisfy each step in order.
      (WP-5312). The open macro is still an A5 dependency even when every
      argument is a literal. Check all uses in the entered files and the
      skipped headers read by placement before retaining that name.
+     A function-like `__builtin_*` call macro whose live definitions expand
+     directly to an unbound, untested `__builtin_*` call on its parameters
+     (WP-5362) can likewise clear its `MacroAlias` block under A6 when every
+     skipped definition, selector alternative, and skipped `#include` carries
+     an exact A6 receipt and every live use sits strictly inside an explicit
+     non-lambda function body. Placement attaches those A6 arm receipts to the
+     macro's A5 dependency set (requiring A6 to admit), while uses at namespace
+     scope, in a declarator, or in a template argument of a namespace-scope
+     declaration stay `Unknown`.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3518,6 +3527,34 @@ The position must satisfy each step in order.
        replacement lists, arguments or conditions, and uses interrupted
        by a directive. Only the definition name and direct definedness
        tests are exempt from the site check.
+
+       For a function-like `__builtin_*` call macro (WP-5362), A6 can also
+       close a `MacroAlias` verdict when all of the following hold:
+       1. The macro has at least one live file definition and no `#undef` or
+          macro-stack change; every live definition is a non-variadic
+          function-like file macro with at least one parameter whose body is a
+          single balanced call `__builtin_*(args...)` where the callee is
+          unbound, has no macro-stack change, and is untested except via a
+          fixed `__has_builtin(callee)` test (with no expanded `defined` in
+          evaluated or unevaluated conditions), and `args` contain only
+          declared parameters, balanced parentheses, commas, preprocessing
+          numbers, and non-macro non-alias C++ keywords.
+       2. Every skipped definition of the macro, every untaken alternative of
+          each live defining chain (plus skipped definitions of selector
+          helper macros), and every skipped `#include` carries an exact
+          non-conflicting A6 receipt, producing a non-empty A6 receipt set.
+       3. No wrapper macro or non-file definition spells the macro, the shared
+          text-shape summary admits the macro (balanced parentheses, no paste
+          forming the name), no live expansion is passed inside another
+          macro's arguments, and every live expansion lies strictly inside the
+          compound-statement body (or function-try-block / catch body) of an
+          explicit non-lambda function, member function, constructor,
+          destructor, conversion function, or function template pattern.
+          Mentions in skipped conditional arms require exact A6 arm receipts;
+          un-invoked live mentions, non-test directive mentions, and any use
+          at namespace scope, in a declarator, in a constructor
+          member-initializer, in a default member initializer, or in a
+          template argument of a namespace-scope declaration stay `Unknown`.
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.
