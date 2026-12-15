@@ -25,7 +25,7 @@ D::Tp<int> external_template;
 D::Ty::Inner external_inner;
 D::Tp<long>::Item external_item;
 Take<D::Tp> template_argument;
-struct TypeBase : D::Ty {};
+struct Derived : D::Ty {};
 struct TemplateBase : D::Tp<float> {};
 ";
 
@@ -53,7 +53,7 @@ fn class_forwarders_and_direct_twins_have_complete_origins() {
                     ("D::Ty::Inner", "Ty", RefRole::Nns),
                     ("D::Tp<long>::Item", "Tp", RefRole::Nns),
                     ("Take<D::Tp>", "Tp", RefRole::Template),
-                    ("TypeBase : D::Ty", "Ty", RefRole::Base),
+                    ("Derived : D::Ty", "Ty", RefRole::Base),
                     ("TemplateBase : D::Tp", "Tp", RefRole::Base),
                 ] {
                     assert_chain(fe, &src, (phrase, name, role), expected);

@@ -510,22 +510,14 @@ static_assert(D::sf(2) == 1);
                 ("Ty x", "Ty", RefRole::Type),
                 ("Tp<char> y", "Tp", RefRole::Template),
                 ("sf(1)", "sf", RefRole::Expr),
+                ("D::sf(2)", "sf", RefRole::Expr),
+                ("decltype(D{})::Ty", "Ty", RefRole::Type),
             ] {
                 let id = at(fe, src, phrase, name, role);
-                assert_eq!(
-                    using_declaration_routes(fe.ast, fe.sm, id, None),
-                    UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin),
-                    "{phrase}",
-                );
+                let (binding, adl) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
+                assert_eq!(chain(fe, &binding), ["D"], "{phrase}");
+                assert_eq!(adl, AdlUsingRoutes::NotUsed, "{phrase}");
             }
-            let id = at(fe, src, "D::sf(2)", "sf", RefRole::Expr);
-            let (binding, adl) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
-            assert_eq!(chain(fe, &binding), ["D"]);
-            assert_eq!(adl, AdlUsingRoutes::NotUsed);
-
-            let id = at(fe, src, "decltype(D{})::Ty", "Ty", RefRole::Type);
-            let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
-            assert_eq!(chain(fe, &binding), ["D"]);
         });
     }
 }
