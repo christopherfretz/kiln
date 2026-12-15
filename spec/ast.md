@@ -3049,6 +3049,12 @@ assumptions, assumed external-macro sets, and assumed observed arms through
 `FrontEnd::external_macro_neutrality_with_options`, and
 `FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
 query over a full preprocessing record (WP-5278, WP-5282).
+`placement_hazards`, `placement_hazards_in`, `FrontEnd::placement_hazards`,
+`FrontEnd::placement_hazards_in`, `RequalSession::placement_hazards`, and
+`RequalSession::placement_hazards_in` provide an opt-in **diagnostic-only**
+multi-hazard report (`PlacementHazardReport`, WP-5294) that collects every
+step-7 hazard on a cut in a single pass without altering verdicts or adding
+overhead to the normal early-exit path.
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3488,6 +3494,61 @@ The position must satisfy each step in order.
        H1 admits A5 with unknown names or A6 with arm X, and H2 admits
        only A6 with arm Y, combined discovery reports A5 `Unknown` and
        exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+   - **Multi-hazard diagnostic mode (diagnostic-only, WP-5294).**
+     The normal certification functions (`placement_admissible`,
+     `placement_admissible_in`, and their `*_with_evidence` / `*_with_options`
+     variants) run the step-7 checker in `FirstRefusal` mode and stop at the
+     first refusal with zero diagnostic overhead. Callers that want every
+     hazard for a cut in a single pass use the separate **diagnostic-only**
+     entry points `placement_hazards` / `placement_hazards_in` (plus
+     `FrontEnd::placement_hazards[_in]` and
+     `RequalSession::placement_hazards[_in]`), which thread a diagnostic sink
+     through the **same** step-7 checker in `CollectAll` mode and return
+     `PlacementHazardReport { verdict, hazards, first_unknown_a5 }`:
+     - **Diagnostic-only verdict-equality contract:** `report.verdict` is
+       guaranteed to equal `placement_admissible[_in]_with_options` (identical
+       `Ok(PlacementEvidence)` including `assumptions`,
+       `assumed_external_macros`, and `assumed_observed_arms`, or identical
+       `Err(PlacementReason)`). `report.verdict.is_ok()` holds if and only if
+       `report.blocking_hazards()` is empty, and whenever `report.verdict` is
+       `Err(r)`, the first blocking hazard's `reason` equals `r` (exact
+       `PlacementReason` equality, including chain/site witness) under every
+       `PlacementOptions` policy. When an entered child header's summary batch
+       refuses and per-chain expansion already yields that exact witness as the
+       child's first blocking entry, only the per-chain entries are emitted;
+       otherwise (for instance when a partial allowlist waives an earlier child
+       chain or when per-chain entries are individually waived while the header
+       summary merges their A5 dependencies), the refusing summary hazard is
+       prepended right before the child's per-chain entries with its merged
+       A5/A6 payload so the first blocking hazard always matches `r`.
+     - **Single-pass per-hazard payload (`PlacementHazard`):** continues past
+       every step-7 early return (prechecks, R1/R2/R3 across instances and
+       recursively expanded entered child headers—emitting each distinct child
+       chain with only its own A5 names and A6 receipts rather than merged
+       header summaries—R4 H1–H4 including `R4-conditional-last-member` waivers
+       on `at` and every enclosing opening, Rule E, includer chain, and
+       prefix/forced-include headers) in a single pass over the cached
+       `ConfigScopeIndex`. Each entry records `reason: PlacementReason`,
+       `rule: PlacementHazardRule`, optional `chain_opener: PlacementSite`,
+       optional `raising_site: PlacementSite` (exact mention or directive site,
+       distinguishing distinct entries raised from the same conditional chain),
+       associated chain `arms: Vec<PlacementHazardArm>` (with `ArmLiveness`:
+       `Taken | NotTaken | Skipped | Unknown`), `a5_macros: AssumedExternalMacros`
+       with typed `a5_unknown_reason: Option<ExternalMacroUnknown>`
+       (`MacroAlias | UndefRedefChain | IncompleteOrOpaque`) and
+       `a5_unknown_macro: Option<String>` when `Unknown`,
+       `a6_receipt: AssumedObservedArms`, and
+       `waived_by: PlacementAssumptions` (`NONE` iff blocking). Repeated
+       entries with identical payloads collapse to their first `raising_site`
+       while entries with different payloads from the same chain stay separate
+       with their distinct `raising_site`s.
+     - **First `Unknown` A5 contributor (`first_unknown_a5: Option<A5UnknownContributor>`):**
+       records the first unmerged leaf/per-chain hazard that contributes an
+       unclosable `AssumedExternalMacros::Unknown` dependency (typed `reason`,
+       originating `macro_name`, `chain_opener`, and `raising_site`) before any
+       header-summary category merging and separately from the cut's first
+       blocking refusal. All diagnostic types implement `Display`. No PCH or
+       BMI format changes.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
@@ -14121,8 +14182,15 @@ The encoding of dependent return expressions includes qualified identifiers
 with their qualifier, terminal name and any explicit template arguments.
 An alias return type may reach these expressions through its canonical
 underlying type. Function parameter references record their scope depth,
-position, pack flag and type. Unsupported expressions still make the key
-unavailable. An unconstrained namespace friend instantiated from a
+position, pack flag and type. Written partial specializations include
+dependent array bounds. Dependent calls encode their callee and ordered
+arguments. A lookup that remains unresolved records its name, canonical
+qualifier and explicit template arguments, plus the object and access form
+for a member. The key also preserves pack expansions, the operand and kind
+of a unary type or expression trait, and value initialization. A deduction
+guide identifies its class template and keeps its function signature.
+Unsupported expressions still make the key unavailable. An unconstrained
+namespace friend instantiated from a
 class template uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
@@ -14136,10 +14204,25 @@ Components include inline namespaces. Encode the original with the rule and
 encode the revised parse without it. The caller supplies the correspondence
 between namespaces in its edit. If an unchanged name occupies the
 destination prefix in the original, its key is unavailable under the rule.
-Unsupported identities, including block-scope entities, unnamed types,
-translation-unit-local entities without a cross-parse name, and unsupported
-dependent expressions, return `None`. The client can handle those cases with
-its own correspondence evidence.
+An unnamed class or enumeration with a typedef name for linkage
+([dcl.typedef]/9) uses that name in the tag's semantic scope, including
+when the tag occurs in a parameter type. The tag and typedef keep distinct
+declaration identities. The first qualifying declarator supplies the
+name. A subsequent typedef of a previously declared type cannot change
+its identity. A C-linkage function retains its C name domain.
+
+An unnamed, unscoped enumeration at namespace or class scope without
+a typedef name for linkage uses its first enumerator as its linkage
+name ([dcl.enum]). The enclosing scope, including any template
+arguments of a class specialization, is part of the key. Function
+signatures use the same enum identity. The enumerator name is
+encoded distinctly from ordinary tag names
+and linkage typedefs. A declaration's position and physical source
+path do not enter its identity. An unnamed record without a linkage
+typedef, or an unnamed enumeration with neither a linkage typedef nor
+an enumerator, has no key. A signature requiring such a type also
+returns `None`. Internal-linkage C++ declarations, block-scope entities
+and unsupported dependent expressions return `None`. The client can handle those cases with its own correspondence evidence.
 
 **Selective namespace correspondence (WP-5220).**
 `DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
@@ -14147,7 +14230,9 @@ prepares a partial move on the pre-edit parse. The paths have the same
 meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
 Selecting a namespace moves its entire subtree. Selecting a declaration
 selects its canonical entity, including all redeclarations, nested
-members, and specializations. A friend defined in a moved class follows
+members, and specializations. Selecting a typedef that names an anonymous
+tag for linkage or selecting that tag moves both together. A friend defined
+in a moved class follows
 the class's placement through its entity anchor (§4.4, [temp.friend]).
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
