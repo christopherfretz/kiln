@@ -14,7 +14,7 @@ use kiln_ast::ns_lookup::{
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use kiln_ast::written_refs::{QualLink, RefRole, RefUdirPath, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
@@ -868,12 +868,71 @@ fn validate_directive_pair(
                 R::DirectiveSite,
             ));
         }
+        if let [old] = pair.retained {
+            check_macro(session, *old, guard.at).map_err(refuse)?;
+        }
         meta.extend(sites);
         assumptions.insert(guard_assumptions);
         assumed_macros.merge(&guard_assumed);
         assumed_arms.merge(&guard_arms);
     }
     Ok((assumptions, assumed_macros, assumed_arms))
+}
+
+/// A root stub is paired with an import of the other half of the
+/// namespace. Recheck later written nominations and the actual users of
+/// both roots, including calls through a nested directive. A directive
+/// which would work only after a further respelling is not unchanged.
+pub(super) fn check_root_import(
+    session: &RequalSession<'_, '_>,
+    pair: SplitDirectivePair<'_>,
+) -> Result<(), SplitSegmentRefusal> {
+    let Some(guard) = pair.guard.filter(|g| g.target.len() == 1) else { return Ok(()) };
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let fail = |reason| {
+        SplitSegmentRefusal::new(
+            None,
+            Some(ast.tu),
+            Some(guard.at),
+            Some(pair.retained_directive),
+            reason,
+        )
+    };
+    let lookup = session.edited_lookup().map_err(fail)?;
+    for (id, row) in refs.iter() {
+        if row.enclosing == Some(pair.retained_directive) {
+            continue;
+        }
+        // Check nominations on both sides of the guard. A later stub
+        // cannot make an earlier directive or namespace alias well formed.
+        if let Some(directive) = directive_decl(ast, id) {
+            if !matches!(lookup.split_directive_renamed(directive), Ok(None)) {
+                return Err(fail(RequalReason::DirectiveNomination));
+            }
+            continue;
+        }
+        if is_before_in_tu(session.sm, session.sm.expansion_loc(row.range.lo), guard.at) {
+            continue;
+        }
+        if matches!(refs.ref_udir_path_status(id), RefUdirPath::FailClosed) {
+            return Err(fail(RequalReason::NoEvidence));
+        }
+        // A using-declaration can lose its qualified target before
+        // anything uses its shadow. It need not carry a directive route.
+        if row.role == RefRole::UsingDecl
+            || row.found.is_some_and(|d| ast.shadow_using(d).is_some())
+            || refs.using_directive(id).is_some()
+            || !refs.ref_udir_path(id).is_empty()
+            || refs
+                .routes(id)
+                .iter()
+                .any(|r| !refs.route_udirs(r).is_empty() || ast.shadow_using(r.found).is_some())
+        {
+            respell_admissible(session, id, 0, NsRef::Real(ast.tu), false).map_err(fail)?;
+        }
+    }
+    Ok(())
 }
 
 fn finalize_reopen_chains(
