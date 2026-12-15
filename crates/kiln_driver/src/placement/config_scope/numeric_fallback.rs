@@ -1,5 +1,5 @@
 //! Evidence for skipped `#if !defined(NAME)` / `#ifndef NAME` fallback
-//! definitions under A6.
+//! definitions and skipped-arm `#undef NAME` directives under A6.
 
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
@@ -49,9 +49,43 @@ fn unparenthesized(mut tokens: &[Token]) -> &[Token] {
 }
 
 pub(super) fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
+    live_macro_state_changes(pp, syms, name)
+        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
+}
+
+fn live_macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
     pp.undefs().iter().any(|row| syms.as_str(row.name) == name)
         || pp.stack_events().iter().any(|row| syms.as_str(row.name) == name)
-        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveConstant {
+    /// Plain non-negative integer literal (or literal-suffix helper call).
+    Integer(u128),
+    /// Signed-minimum idiom `(-X - 1)` where `X` is a live integer literal or helper call.
+    SignedMin(u128),
+}
+
+fn live_constant(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    tokens: &[Token],
+) -> Option<LiveConstant> {
+    if let Some(value) = live_integer(index, pp, tokens) {
+        return Some(LiveConstant::Integer(value));
+    }
+    let inner = unparenthesized(tokens);
+    let [lhs @ .., minus, one] = inner else { return None };
+    if minus.kind != TokKind::Punct(Punct::Minus)
+        || integer(index.sm, index.opts, *one, "") != Some(1)
+    {
+        return None;
+    }
+    let [neg, operand @ ..] = unparenthesized(lhs) else { return None };
+    if neg.kind != TokKind::Punct(Punct::Minus) {
+        return None;
+    }
+    Some(LiveConstant::SignedMin(live_integer(index, pp, operand)?))
 }
 
 fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) -> Option<u128> {
@@ -125,13 +159,13 @@ pub(super) fn range_tokens(
     }
 }
 
-fn is_guarded_fallback_replacement(
+fn is_guarded_fallback_atom(
     sm: &SourceManager,
     syms: &Interner,
     opts: LexOptions,
-    replacement: &[Token],
+    tokens: &[Token],
 ) -> bool {
-    let [token] = unparenthesized(replacement) else { return false };
+    let [token] = unparenthesized(tokens) else { return false };
     if integer(sm, opts, *token, "").is_some() {
         return true;
     }
@@ -142,6 +176,25 @@ fn is_guarded_fallback_replacement(
             && !is_type_head_keyword(spelling);
     }
     false
+}
+
+fn is_guarded_fallback_replacement(
+    sm: &SourceManager,
+    syms: &Interner,
+    opts: LexOptions,
+    replacement: &[Token],
+) -> bool {
+    let inner = unparenthesized(replacement);
+    if is_guarded_fallback_atom(sm, syms, opts, inner) {
+        return true;
+    }
+    // Signed-minimum idiom such as `((-INT64_MAX)-1)` or `(-9223372036854775807LL - 1)`.
+    let [lhs @ .., minus, one] = inner else { return false };
+    if minus.kind != TokKind::Punct(Punct::Minus) || integer(sm, opts, *one, "") != Some(1) {
+        return false;
+    }
+    let [neg, atom @ ..] = unparenthesized(lhs) else { return false };
+    neg.kind == TokKind::Punct(Punct::Minus) && is_guarded_fallback_atom(sm, syms, opts, atom)
 }
 
 /// Audits the full physical body `lo..hi` of a non-taken single-arm
@@ -340,30 +393,65 @@ fn guarded_fallback_arm(
     Some(arm)
 }
 
-/// The shipped resource wrapper has its own alternative `UINT64_MAX` definition.
-/// Bind this exception to the audited header contents and the inactive hosted
-/// dispatch arm. A system search path or basename alone cannot establish it.
+fn skipped_undef_arm(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    row: &SkippedMacro,
+) -> Option<(CondIx, CondIx)> {
+    match (row.parent(), pp.inclusion_of(sm, row.hash)) {
+        (None, IncContext::Main) => {}
+        (Some(parent), IncContext::Inclusion(actual)) if parent == actual => {
+            let inc = pp.inc(parent);
+            if !matches!(inc.kind, IncKind::Include | IncKind::IncludeNext)
+                || !matches!(inc.outcome, IncOutcome::Entered { .. })
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let (base, _) = sm.entry_bounds(row.hash)?;
+    let arm = condition_stack(sm, pp, base, row.hash)
+        .filter(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
+        .last()?;
+    let cond = pp.cond(arm);
+    if cond.outcome() != CondOutcome::NotTaken {
+        return None;
+    }
+    let chain = cond.opener().unwrap_or(arm);
+    Some((chain, arm))
+}
+
+/// The shipped resource wrapper has its own alternative `INT64_MAX`,
+/// `INT64_MIN`, and `UINT64_MAX` definitions. Bind this exception to the
+/// audited header contents and the inactive hosted dispatch arm. A system
+/// search path or basename alone cannot establish it.
 fn resource_stdint_alternative(
     sm: &SourceManager,
     pp: &PpRecord,
     row: &SkippedMacro,
     name: &str,
-    value: u128,
+    value: LiveConstant,
 ) -> Option<(CondIx, CondIx)> {
-    if name != "UINT64_MAX" || value != u128::from(u64::MAX) {
-        return None;
-    }
+    let i64_max = u128::from(i64::MAX.cast_unsigned());
+    let expected: &[&str] = match (name, value) {
+        ("UINT64_MAX", LiveConstant::Integer(v)) if v == u128::from(u64::MAX) => {
+            &["#", "define", "UINT64_MAX", "UINT64_C(18446744073709551615)"]
+        }
+        ("INT64_MAX", LiveConstant::Integer(v)) if v == i64_max => {
+            &["#", "define", "INT64_MAX", "INT64_C(", "9223372036854775807)"]
+        }
+        ("INT64_MIN", LiveConstant::SignedMin(v)) if v == i64_max => {
+            &["#", "define", "INT64_MIN", "(-INT64_C(", "9223372036854775807)-1)"]
+        }
+        _ => return None,
+    };
     let inc = pp.inc(row.parent()?);
     let file = inc.file?;
     if !inc.resolved_system
         || file != sm.offset_of(row.hash)?.0
         || sm.text(file) != include_str!("../../../../../resource/include/stdint.h")
-        || !sm.span_text(row.directive())?.split_whitespace().eq([
-            "#",
-            "define",
-            "UINT64_MAX",
-            "UINT64_C(18446744073709551615)",
-        ])
+        || !sm.span_text(row.directive())?.split_whitespace().eq(expected.iter().copied())
     {
         return None;
     }
@@ -383,9 +471,10 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-/// Proves that every skipped `#define` of `name` is unreachable under the
-/// returned A6 conditional-arm receipts (without scanning unrelated skipped
-/// `#include`s; callers layer their own skipped-include receipts).
+/// Proves that every skipped `#define` and skipped `#undef` of `name` is
+/// unreachable under the returned A6 conditional-arm receipts (without scanning
+/// unrelated skipped `#include`s; callers layer their own skipped-include
+/// receipts).
 pub(super) fn prove_definitions(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
@@ -393,7 +482,7 @@ pub(super) fn prove_definitions(
     name: &str,
 ) -> Option<A6Deps> {
     let sm = index.sm;
-    if macro_state_changes(pp, index.syms, name) {
+    if live_macro_state_changes(pp, index.syms, name) {
         return None;
     }
     let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };
@@ -417,24 +506,33 @@ pub(super) fn prove_definitions(
         }
     }
     let body: Vec<_> = live.def.body().collect();
-    let value = live_integer(index, pp, &body)?;
+    let value = live_constant(index, pp, &body)?;
     let mut deps = A6Deps::None;
     let mut audited_arms = FxHashSet::default();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
-        if !row.is_define() || row.function_like {
-            return None;
-        }
-        let (chain, arm) = if let Some(arm) =
-            guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audited_arms)
-        {
+        let (chain, arm) = if row.is_undef() {
+            let (chain, arm) = skipped_undef_arm(sm, pp, row)?;
             if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                 != std::cmp::Ordering::Less
             {
                 return None;
             }
-            (arm, arm)
+            (chain, arm)
+        } else if row.is_define() && !row.function_like {
+            if let Some(arm) =
+                guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audited_arms)
+            {
+                if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
+                    != std::cmp::Ordering::Less
+                {
+                    return None;
+                }
+                (arm, arm)
+            } else {
+                resource_stdint_alternative(sm, pp, row, name, value)?
+            }
         } else {
-            resource_stdint_alternative(sm, pp, row, name, value)?
+            return None;
         };
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
             return None;
