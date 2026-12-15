@@ -2761,12 +2761,12 @@ impl InstanceScan {
             .chain(h.waived_by_a5.as_deref())
             .filter(|deps| a5_policy_admits(&options.a5, deps))
             .min_by_key(|deps| {
-                options.a6_observed_configurations && matches!(deps, A5Deps::Unknown)
+                options.a6_observed_configurations && matches!(deps, A5Deps::Unknown(_))
             });
         // Unknown names are never admitted under an allowlist. Both a
         // missing A5 proof and an unknown one can use complete A6 evidence.
         if options.a6_observed_configurations
-            && matches!(a5_route, None | Some(A5Deps::Unknown))
+            && matches!(a5_route, None | Some(A5Deps::Unknown(_)))
             && let Some(arms @ A6Deps::Known(known)) = h.waived_by_a6.as_deref()
             && !known.is_empty()
         {
@@ -15970,7 +15970,7 @@ mod tests {
             Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, known.clone())
                 .with_a6(Some(unnecessary_arms));
         let unknown_hazard =
-            Hazard::a5_waivable(Loc::from_raw(36), None, HazardCause::OpenByTest, A5Deps::Unknown)
+            Hazard::a5_waivable(Loc::from_raw(36), None, HazardCause::OpenByTest, A5Deps::Unknown(ExternalMacroUnknown::MacroAlias))
                 .with_a6(Some(needed_arms.clone()));
         let replay = PlacementOptions::with_a5_allowlist(["visibility"])
             .with_a6_observed_configurations(true);
