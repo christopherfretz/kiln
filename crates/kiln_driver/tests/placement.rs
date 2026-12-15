@@ -17267,7 +17267,6 @@ int windows_file();
 #endif
 ";
     let combined = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
-    let alignment_else = before(&compiler, "#else\n# define LLVM_ASSUME_ALIGNED(p, a) (p)");
     let cut = before(source, "int stay();");
     let flags = ["-std=c++17", "-DLLVM_UNREACHABLE_OPTIMIZE=1", "-DLLVM_ON_UNIX", "-U_WIN32"];
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
@@ -17279,7 +17278,6 @@ int windows_file();
             assert_eq!(found.assumed_external_macros, AssumedExternalMacros::Unknown);
             let windows_guard = "#if defined(_WIN32)";
             let windows_include = "#include \"Windows/Path.inc\"";
-            let compiler_elif = "#elif defined(LLVM_BUILTIN_UNREACHABLE)";
             let range = |start: usize, text: &str| {
                 (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap())
             };
@@ -17291,13 +17289,7 @@ int windows_file();
                     byte_range: range(start, text),
                     condition_text: text.to_owned(),
                 };
-            let [alternate, fallback] =
-                wp5319_alignment_alternatives(u.sm.file_name(u.file("Compiler.h")), &compiler);
             let expected = [
-                arm(u.file("Compiler.h"), 4, 1, before(&compiler, compiler_elif), compiler_elif),
-                arm(u.file("Compiler.h"), 4, 2, alignment_else, "#else"),
-                alternate,
-                fallback,
                 arm(u.main, 2, 0, before(source, windows_guard), windows_guard),
                 WaivedArmTarget::SkippedInclude {
                     file: u.sm.file_name(u.main).to_owned(),
@@ -17307,13 +17299,54 @@ int windows_file();
                     include_text: windows_include.to_owned(),
                 },
             ];
+            // The admitted A5 route, even with unknown names, makes
+            // alignment credit redundant. The Windows include still
+            // needs a separate receipt. An allowlist cannot admit Unknown.
             assert_eq!(
                 found.assumed_observed_arms,
                 AssumedObservedArms::Known(expected.into()),
                 "{compat}"
             );
+            let replay =
+                PlacementOptions::with_a5_allowlist(["nodiscard", "LLVM_BUILTIN_UNREACHABLE"])
+                    .with_a6_observed_configurations(true);
+            assert!(u.at_opts(cut, &replay).is_err());
         });
+
+        wp5319_alignment_credit(dir, compat, &flags, &compiler);
     }
+}
+
+fn wp5319_alignment_credit(dir: &std::path::Path, compat: &str, flags: &[&str], compiler: &str) {
+    let alignment_else = before(compiler, "#else\n# define LLVM_ASSUME_ALIGNED(p, a) (p)");
+    // Without the other A5 dependencies the same alignment call can
+    // use A6 alone. Both non-live definitions must then be listed.
+    let aligned = "#include \"Compiler.h\"\ninline void *aligned(void *p) { return LLVM_ASSUME_ALIGNED(p, 8); }\nnamespace path { int stay(); }\n";
+    with_front_end(dir, compat, flags, aligned, PpRecordScope::Full, |u| {
+        let at = before(aligned, "int stay();");
+        let ev = u.at_opts(at, &PlacementOptions::with_a6()).unwrap();
+        let file = u.sm.file_name(u.file("Compiler.h"));
+        let arm = |arm_index, start, text: &str| WaivedArmTarget::ConditionalArm {
+            file: file.to_owned(),
+            chain_id: 4,
+            arm_index,
+            byte_range: (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap()),
+            condition_text: text.to_owned(),
+        };
+        let compiler_elif = "#elif defined(LLVM_BUILTIN_UNREACHABLE)";
+        let [alternate, fallback] = wp5319_alignment_alternatives(file, compiler);
+        let expected = [
+            arm(1, before(compiler, compiler_elif), compiler_elif),
+            arm(2, alignment_else, "#else"),
+            alternate,
+            fallback,
+        ];
+        assert_eq!(
+            ev.assumed_observed_arms,
+            AssumedObservedArms::Known(expected.into()),
+            "{compat}"
+        );
+    });
 }
 
 const WP5309_EXPORT: &str = r#"#ifndef API
