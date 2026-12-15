@@ -16918,15 +16918,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not
   being in `body_miss`. A completed walk of a plain non-dependent
-  function that reads only parameters and names plain non-dependent
+  namespace function that reads only parameters and names other such
   functions can reuse its local node count and outgoing declarations
-  for the same definition in the same miss generation (WP-5083).
+  for the same definition in the same body-miss generation (WP-5083).
   The walk counts each distinct body once toward the 4096-node budget.
   An evaluation with a single body root can reuse that root's
   completed closure when every body in it was formed and independent
   of the holder. Reads that need a holder's proof or delegation run in
-  that holder again. Published and imported body misses advance the
-  generation and the memo remains transient. With
+  that holder again. Published and imported body misses and snapshot
+  replacement advance the generation. Other declaration misses leave
+  the memo valid. Pending body reads still replay for their holders.
+  The memo remains transient. With
   only body extents open, a speculative fold skips even the root
   walk setup. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
