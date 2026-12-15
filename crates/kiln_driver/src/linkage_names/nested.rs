@@ -32,13 +32,15 @@ impl Record<'_> {
             return None;
         }
         let mut current = d;
-        let mut closure = false;
+        let mut closure = None;
         loop {
             // A closure's written owner can differ from its declaration
             // context. Remember crossing it even if the chain ends at a
             // namespace or an owner that cannot supply a record.
             let written = ast.closure_owner(current);
-            closure |= written.is_some();
+            if written.is_some() {
+                closure = Some(current);
+            }
             let Some(owner) = written.or_else(|| ast.semantic_parent(current)) else { break };
             if matches!(
                 ast.decls.get(owner).kind(),
@@ -67,10 +69,10 @@ impl Record<'_> {
                 ))
                 && let owner_linkage @ (Linkage::External | Linkage::Module) = ast.linkage(current)
             {
-                if closure
+                if closure.is_some()
                     && (!self.group_candidate(current)
                         || k == DeclKind::CXXDeductionGuide
-                        || (ast.is_function_local(current) && ast.is_static_local(current)))
+                        || ast.is_static_local(current))
                 {
                     return self.closure_group(d, kind, Group::Unattributed(owner_linkage));
                 }
@@ -80,10 +82,14 @@ impl Record<'_> {
         // No owner was available. An externally emitted closure member
         // still has to make reverse queries partial, even for a context
         // we did not classify above.
-        if closure {
-            return self.closure_group(d, kind, Group::Unattributed(Linkage::External));
-        }
-        None
+        let outer = closure?;
+        let linkage =
+            if ast.semantic_parent(outer).is_some_and(|p| ast.linkage(p) == Linkage::Module) {
+                Linkage::Module
+            } else {
+                Linkage::External
+            };
+        self.closure_group(d, kind, Group::Unattributed(linkage))
     }
 
     fn closure_group(&self, d: DeclId, kind: K, group: Group) -> Option<Group> {
