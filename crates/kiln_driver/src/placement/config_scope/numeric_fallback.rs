@@ -289,23 +289,22 @@ pub(super) fn prove<'a>(
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
-    let arms = arms();
-    let mut deps = A6Deps::None;
+    // Keep the map lazy until both the fallback shape and the cheap
+    // inclusion conflicts have been checked, even for a resource-only row.
+    let arms = std::cell::LazyCell::new(arms);
+    let mut deps = check_skipped_inclusions_for_neutrality(
+        || *arms,
+        index,
+        pp,
+        &entered,
+        &PlacementOptions::with_a6(),
+    )
+    .ok()?;
     for (chain, arm) in targets {
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
             return None;
         };
         deps.insert_lookup(target);
     }
-    deps.merge(
-        &check_skipped_inclusions_for_neutrality(
-            || arms,
-            index,
-            pp,
-            &entered,
-            &PlacementOptions::with_a6(),
-        )
-        .ok()?,
-    );
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }
