@@ -188,12 +188,18 @@ fn imported_inline_storage_uses_the_importers_comdat() {
             assert_eq!(local.key, original.key, "{name}");
             // The same inline names are provided independently in both units.
             let mut expected = original.symbols.as_ref().unwrap().clone();
-            for s in &mut expected {
+            let imported = local.symbols.as_ref().unwrap();
+            for (s, copy) in expected.iter_mut().zip(imported.iter()) {
+                // The BMI was built with the relative spelling m.cppm.
+                let site = s.provider.as_mut().unwrap();
+                let file = &copy.provider.as_ref().unwrap().file;
+                assert_eq!(dir.join(file.as_ref()), Path::new(site.file.as_ref()));
+                site.file.clone_from(file);
                 assert_eq!(s.provider_kind, Some(ProviderKind::Pattern));
                 assert_eq!(s.provider_unit, module.main_file);
                 s.provider_unit.clone_from(&tu.main_file);
             }
-            assert_eq!(local.symbols.as_ref().unwrap(), &expected, "{name}");
+            assert_eq!(imported, &expected, "{name}");
         }
         assert_eq!(row(&tu, "fixed").emission, Emission::OnUse(OnUse::Inline));
         for name in ["plain", "tls"] {
