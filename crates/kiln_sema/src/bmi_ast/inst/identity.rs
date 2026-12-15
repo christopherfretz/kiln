@@ -687,6 +687,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         let exprs = &ast.exprs;
         let n = exprs.get(expr);
         let kind = n.kind();
+        if matches!(kind, ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr) {
+            return self.identity_expr(ExprId::try_new(n.a())?, depth + 1);
+        }
         self.out.extend_from_slice(&(kind as u16).to_le_bytes());
         match kind {
             ExprKind::ParenExpr => self.identity_expr(exprs.operand(expr), depth + 1)?,
@@ -710,6 +713,10 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.out.push(1);
                     self.ent(decl, depth + 1)?;
                 }
+                self.written_template_arguments(
+                    exprs.decl_ref_extra(expr).and_then(|r| r.template_args),
+                    depth + 1,
+                )?;
             }
             ExprKind::DependentScopeDeclRefExpr => {
                 let nns = ast.types.canonical_nns(NnsId::from_raw(n.a())?);
@@ -751,7 +758,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.identity_expr(operand, depth + 1)?;
                 }
             }
-            _ => return None,
+            _ => self.written_expression(expr, depth + 1)?,
         }
         Some(())
     }
