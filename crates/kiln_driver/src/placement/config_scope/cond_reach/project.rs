@@ -63,9 +63,13 @@ impl<'a> Project<'a> {
     }
 
     pub(super) fn include(&self, cx: &Context<'_>, reach: &mut Reach, sym: Symbol) -> bool {
+        if reach.expanded.contains(&sym) {
+            return true;
+        }
         let Some(m) = self.graph.id(cx.syms.as_str(sym)).filter(|&m| self.ordinary(m)) else {
             return false;
         };
+        reach.products_closed = false;
         self.add_roots(cx, reach, &[m]);
         true
     }
@@ -74,7 +78,9 @@ impl<'a> Project<'a> {
         let graph = self.graph;
         let mut seen = std::mem::take(&mut reach.walked);
         graph.for_each_reachable(roots, &mut seen, |m| {
-            reach.add(cx.syms.intern(graph.name(m)), false);
+            let sym = cx.syms.intern(graph.name(m));
+            reach.expanded.insert(sym);
+            reach.add(sym, false);
             for &p in graph.idents(m) {
                 reach.add(cx.syms.intern(graph.piece(p)), false);
             }
@@ -101,6 +107,7 @@ impl<'a> Project<'a> {
             reach.pieces = pieces;
             reach.flags = flags;
             self.add_roots(cx, reach, &found);
+            reach.products_closed = true;
             if defined && !found.is_empty() {
                 return false;
             }

@@ -416,7 +416,9 @@ impl Inputs {
                 if !reach.flags.contains(Flags::PASTE) {
                     break;
                 }
-                if reach.opaque || !project.products(cx, &mut reach, defined) {
+                if reach.opaque
+                    || (!reach.products_closed && !project.products(cx, &mut reach, defined))
+                {
                     table.note_defined_in_body(site.witness);
                     return false;
                 }
@@ -457,6 +459,8 @@ struct Reach {
     pieces: PieceSet,
     extra: Pieces,
     walked: Seen,
+    expanded: FxHashSet<Symbol>,
+    products_closed: bool,
     flags: Flags,
     opaque: bool,
     // A second call without the proof invalidates it permanently at
@@ -635,6 +639,7 @@ impl Reach {
     }
 
     fn include(&mut self, cx: &Context<'_>, summary: &Summary) {
+        self.products_closed = false;
         self.flags |= summary.flags;
         self.opaque |= summary.opaque;
         self.exempt.extend(&summary.exempt);
