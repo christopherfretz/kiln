@@ -15946,12 +15946,108 @@ namespace legacy { int moved(); }
     let visible = format!("{source}int check() {{ return ::hidden(); }}");
     // A variable of the same name would conflict with a surviving function.
     let hidden = format!("{source}int hidden;");
+    let storage = "#include \"port.h\"\nAPI int valid();\n#if HIDE\nstatic\n#endif\nAPI int hidden();\nnamespace legacy { int moved(); }\n";
     for (cc, compat) in [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")] {
         for flags in [&[][..], WP5309_EMPTY_FLAGS.as_slice()] {
             compile_with_clang(cc, dir.as_ref(), &visible, flags);
             compile_with_clang(cc, dir.as_ref(), &hidden, &[flags, &["-DHIDE=1"]].concat());
         }
+        compile_with_clang(cc, dir.as_ref(), storage, &[]);
+        compile_with_clang(cc, dir.as_ref(), storage, &["-DHIDE=1"]);
+        wp5309_assert_unproved_position(dir.as_ref(), compat, storage);
         wp5309_assert_unproved_position(dir.as_ref(), compat, source);
+    }
+}
+
+const WP5309_DECLARE: &str = "#define DECLARE(n) namespace flags { API extern bool n; }";
+
+/// [cpp.replace]: every call of the wrapper is a declaration, and a
+/// skipped replacement requires its own receipt, separate from API's.
+#[test]
+fn wp5309_annotation_wrapper_charges_alternative_definition() {
+    let dir = scratch::scratch("wp5309-annotation-wrapper");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let alternative = format!(
+        "#ifdef X\n#define DECLARE(n) namespace other {{ extern bool n; }}\n#else\n{WP5309_DECLARE}\n#endif"
+    );
+    for (defs, switched) in [(WP5309_DECLARE, false), (alternative.as_str(), true)] {
+        let source = format!(
+            "#include \"port.h\"\n{defs}\nAPI int valid();\nDECLARE(one); DECLARE(two);\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            let normal = format!("{source}bool check() {{ return flags::one && flags::two; }}");
+            compile_with_clang(cc, dir.as_ref(), &normal, &[]);
+            compile_with_clang(cc, dir.as_ref(), &normal, &WP5309_EMPTY_FLAGS);
+            if switched {
+                let other = format!("{source}bool check() {{ return other::one && other::two; }}");
+                compile_with_clang(cc, dir.as_ref(), &other, &["-DX"]);
+            }
+            with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+                let mut expected = BTreeSet::new();
+                for (chain_id, guard) in [(1, "#ifdef _MSC_VER"), (3, "#ifndef API")] {
+                    let at = WP5309_EXPORT.rfind(guard).unwrap();
+                    expected.insert(WaivedArmTarget::ConditionalArm {
+                        file: u.sm.file_name(u.file("port.h")).to_owned(),
+                        chain_id,
+                        arm_index: 0,
+                        byte_range: (
+                            u32::try_from(at).unwrap(),
+                            u32::try_from(at + guard.len()).unwrap(),
+                        ),
+                        condition_text: guard.to_owned(),
+                    });
+                }
+                if switched {
+                    expected.insert(wp5296_fallback_arm(&u, &source, 0, "#ifdef X"));
+                }
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "API"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                );
+                let arms = AssumedObservedArms::Known(expected);
+                for options in [
+                    PlacementOptions::with_a6(),
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+                ] {
+                    let answer =
+                        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &options);
+                    assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+                    assert_eq!(
+                        answer.assumptions,
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                    );
+                    assert_eq!(
+                        answer.assumed_observed_arms, arms,
+                        "{compat} {options:?}\n{source}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+/// A valid raw occurrence and two ordinary calls cannot cover a third
+/// invocation nested in a pass-through or discarded macro argument.
+#[test]
+fn wp5309_annotation_wrapper_refuses_argument_sites() {
+    let dir = scratch::scratch("wp5309-wrapper-operand");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    for (defs, invocation) in [
+        ("#define ID(...) __VA_ARGS__", "ID(DECLARE(three));"),
+        ("#define IGNORE(...)\n#define BEGIN IGNORE(", "BEGIN DECLARE(three) )"),
+    ] {
+        let source = format!(
+            "#include \"port.h\"\n{WP5309_DECLARE}\n{defs}\nAPI int valid();\nDECLARE(one); DECLARE(two);\n{invocation}\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &source, &[]);
+            compile_with_clang(cc, dir.as_ref(), &source, &WP5309_EMPTY_FLAGS);
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
     }
 }
 
