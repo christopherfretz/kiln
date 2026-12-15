@@ -3323,6 +3323,12 @@ The position must satisfy each step in order.
        indeterminate receipt leaves the proof unknown.
        Equal literal values do not establish equal C++ expression types.
        Placement still treats an externally open macro as an A5 dependency.
+       For example, a header that defines `LIMIT` under `#ifndef LIMIT`
+       leaves `LIMIT` open. A command-line definition can bypass both
+       that definition and a later main-file integer fallback. The A6
+       receipt for the skipped fallback can establish head neutrality
+       for this command. Placement still requires A5 for `LIMIT`, and
+       discovery must report it even with A6 enabled.
        With A6 enabled (WP-5301), the direct object-like compiler-call forms
        `__builtin_unreachable()` and `__assume(false)` can also close a
        `MacroAlias` verdict. Every live file definition and each exactly
