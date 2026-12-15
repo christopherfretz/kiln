@@ -645,6 +645,7 @@ impl Sema<'_, '_> {
                                     self.probe_named_extent(decl);
                                 }
                             }
+                            self.probe_nns_typedef_owner(decl);
                             written = false;
                             t = underlying;
                         }

@@ -2781,6 +2781,16 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         if self.decltype_scope_at(self.pos).is_some() {
             return true;
         }
+        let hold = self.s.begin_ns_nns_audit();
+        let ok = self.annotate_decltype_scope_inner();
+        let nns = ok
+            .then(|| self.decltype_scope_at(self.pos).and_then(|d| d.qual.map(|q| q.1)))
+            .flatten();
+        self.s.end_ns_nns_audit(hold, nns, None);
+        ok
+    }
+
+    fn annotate_decltype_scope_inner(&mut self) -> bool {
         let loc = self.loc();
         if self.kw() == Some(Kw::Template) && self.peek_is(1, Punct::SpliceOpen) {
             // `template [: r :] < args > ::`: the specialization is the scope.
@@ -3490,11 +3500,26 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// Also captures the argument entries of a partial specialization
     /// named in a qualified member declarator-id (§18.19).
-    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
     pub(crate) fn parse_nested_name_with_partial_args(
         &mut self,
         limit: Option<usize>,
+        partial_args: Option<&mut Option<(u32, u32)>>,
+    ) -> Result<Option<Qualifier>, ()> {
+        let hold = self.s.begin_ns_nns_audit();
+        let mut prefix_nns = None;
+        let res =
+            self.parse_nested_name_with_partial_args_inner(limit, partial_args, &mut prefix_nns);
+        let nns = res.as_ref().ok().and_then(|o| o.as_ref().map(|q| q.nns));
+        self.s.end_ns_nns_audit(hold, nns, prefix_nns);
+        res
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
+    fn parse_nested_name_with_partial_args_inner(
+        &mut self,
+        limit: Option<usize>,
         mut partial_args: Option<&mut Option<(u32, u32)>>,
+        prefix_nns: &mut Option<NnsId>,
     ) -> Result<Option<Qualifier>, ()> {
         let mut start = self.loc();
         let mut qual: Option<(DeclId, NnsId)> = None;
@@ -3509,7 +3534,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             self.bump();
             start = d.loc;
             link = d.link;
-            qual = Some(d.qual.ok_or(())?);
+            let q = d.qual.ok_or(())?;
+            *prefix_nns = Some(q.1);
+            qual = Some(q);
         } else if self.at(Punct::ColonColon) {
             let colon = self.bump().span.lo;
             qual = Some((self.s.ast.tu, self.s.nns_global()));

@@ -490,6 +490,11 @@ pub struct TemplState {
     /// Templates and specializations never share a key. Carried in PCH
     /// snapshots and module images.
     pub(crate) selection_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Out-of-line member declarations whose nested-name-specifier
+    /// resolution missed and could attach the member to another class not
+    /// covered by a single class template's selection bit (spec/ast.md
+    /// §18.14.11, WP-5143). Carried in PCH snapshots and module images.
+    pub(crate) ool_owner_miss: kiln_source::fx::FxHashSet<crate::written_keys::OolOwnerKey>,
     /// Functions whose computed implicit or defaulted exception
     /// specification (a lazy member extent) read a part no written proof
     /// or key covers, keyed by first declaration (spec/ast.md §18.14.11,

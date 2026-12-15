@@ -21,10 +21,12 @@
 //! scope also holds its key's root (§18.14.10), set once by the site and
 //! committed with the rows.
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, EnumData};
+use kiln_ast::decl::{
+    ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, EnumData, FriendKind,
+};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, TypeTrait, UnaryOp};
 use kiln_ast::ids::ListId;
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
@@ -48,7 +50,9 @@ use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
 mod late;
-pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
+pub(crate) use late::{
+    LateBits, LateEdge, LateNode, OolMemberName, OolOwnerKey, push_edge as push_late_edge,
+};
 
 fn accounts_for_dependent_values(kind: SubstKind) -> bool {
     matches!(
@@ -511,6 +515,36 @@ struct NsDecl {
     /// accounted where the class's extent began
     /// ([`Sema::note_class_head_extent`], WP-5106).
     class_body: bool,
+    /// Per-nested-name-specifier resolution audits captured while this
+    /// namespace-scope declaration was open (spec/ast.md §18.14.11,
+    /// WP-5143), so an out-of-line member declaration distinguishes a
+    /// missed qualifier resolution from a miss in its decl-specifiers,
+    /// initializer, or body.
+    nns_audits: Vec<NsNnsAudit>,
+}
+
+/// Resolution audit of one nested-name-specifier parsed inside an open
+/// namespace-scope declaration (spec/ast.md §18.14.11, WP-5143).
+#[derive(Debug)]
+struct NsNnsAudit {
+    nns: NnsId,
+    missed: bool,
+    quals: Vec<DeclId>,
+    late: Vec<LateEdge>,
+}
+
+/// Guard returned by [`Sema::begin_ns_nns_audit`] and passed to
+/// [`Sema::end_ns_nns_audit`] around a nested-name-specifier parse
+/// (spec/ast.md §18.14.11, WP-5143).
+#[derive(Clone, Copy, Debug)]
+pub struct NsNnsHold {
+    ns_idx: usize,
+    depth: u32,
+    serial: u32,
+    saved_missed: bool,
+    saved_charged: bool,
+    late_start: usize,
+    quals_start: usize,
 }
 
 /// A lambda body's watch on the extent that holds its reads
@@ -1855,6 +1889,9 @@ pub(crate) struct KeyScopes {
     /// The open namespace-scope declaration extents, innermost last
     /// (spec/ast.md §18.14.11, WP-5062). Transient.
     ns_decls: Vec<NsDecl>,
+    /// Nesting depth of active [`Sema::begin_ns_nns_audit`] guards
+    /// (WP-5143). Transient.
+    pub(super) nns_audit_depth: u32,
     /// The body extents open for the parsed definitions of `constexpr` and
     /// `consteval` functions (spec/ast.md §18.14.11), innermost last.
     /// Transient.
@@ -3443,7 +3480,8 @@ impl Sema<'_, '_> {
             return;
         }
         let pending = std::mem::take(&mut ext.pending);
-        if ext.missed {
+        let already_missed = ext.missed;
+        if already_missed && self.key_scopes.nns_audit_depth == 0 {
             return;
         }
         let certified =
@@ -3451,6 +3489,26 @@ impl Sema<'_, '_> {
                 Some(k) => self.key_certified(k),
                 None => self.delegation_trivial(d),
             });
+        if already_missed {
+            if certified {
+                let index = self.key_scopes.extents.len() - 1;
+                let target = ChargeTarget {
+                    holder: ExtentHolder::Extent,
+                    index,
+                    serial: self.key_scopes.extents[index].serial,
+                    in_default: false,
+                    suppressed: false,
+                };
+                for &d in &pending {
+                    if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+                        let _ = self.late_conserve(target, k);
+                    }
+                }
+            } else if let Some(ext) = self.key_scopes.extents.last_mut() {
+                ext.charged = true;
+            }
+            return;
+        }
         if certified {
             let index = self.key_scopes.extents.len() - 1;
             let target = ChargeTarget {
@@ -5718,7 +5776,10 @@ impl Sema<'_, '_> {
         // defines `spec` and its members. Every completion request reads
         // it, and the bits and marks of the classes enclosing `spec`,
         // whenever the name was formed.
-        if self.templ.extent_miss.contains(&spec) || self.completion_selection_missed(spec, false) {
+        if self.templ.extent_miss.contains(&spec)
+            || self.completion_selection_missed(spec, false)
+            || self.completion_ool_owner_missed(spec, false)
+        {
             let deferred = !reads_bases
                 && !being_defined
                 && self.inst.stack.is_empty()
@@ -5744,6 +5805,7 @@ impl Sema<'_, '_> {
             self.late_read(LateNode::Extent(spec));
             // Rule S's facts take part in late charges as the bit does.
             let _ = self.completion_selection_missed(spec, true);
+            let _ = self.completion_ool_owner_missed(spec, true);
         }
         if reads_bases && !being_defined {
             self.note_completion_base_read(spec);
@@ -7987,6 +8049,18 @@ impl Sema<'_, '_> {
         }
         if new && matches!(self.key_scopes.operand_walks.get(&target), Some(OperandWalk::Clean(_)))
         {
+            self.drop_clean_operand_walks();
+        }
+        new
+    }
+
+    /// Records an out-of-line member declaration whose qualifier resolution
+    /// missed and could attach the member to another class not covered by
+    /// rule S (spec/ast.md §18.14.11, WP-5143).
+    pub(crate) fn insert_ool_owner_miss(&mut self, key: OolOwnerKey) -> bool {
+        let new = self.templ.ool_owner_miss.insert(key);
+        if new {
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
             self.drop_clean_operand_walks();
         }
         new
@@ -10465,6 +10539,559 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// A member typedef or type alias `decl` was used as a
+    /// nested-name-specifier component (spec/ast.md §18.14.11, WP-5143):
+    /// if its enclosing class missed (or is pending), charge the active
+    /// holder immediately rather than letting
+    /// [`Self::settle_ns_decl_quals`] excuse the class when it also
+    /// encloses the resolved target class.
+    pub(crate) fn probe_nns_typedef_owner(&mut self, decl: DeclId) {
+        if self.no_extent_bits()
+            || !self.extent_events_recorded()
+            || !self.inst.stack.is_empty()
+            || self.ns_decl_innermost().is_none()
+        {
+            return;
+        }
+        let Some(parent) = self.ast.semantic_parent(decl) else { return };
+        if !matches!(
+            self.kind_of(parent),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        ) {
+            return;
+        }
+        let first = self.ast.first(parent);
+        let being_defined = self
+            .defining
+            .iter()
+            .chain(&self.suspended_defining)
+            .any(|&x| self.ast.first(x) == first);
+        if !being_defined && self.extent_bit(first) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Starts auditing a nested-name-specifier parsed under an open
+    /// namespace-scope declaration extent (spec/ast.md §18.14.11,
+    /// WP-5143), paired with [`Self::end_ns_nns_audit`].
+    pub fn begin_ns_nns_audit(&mut self) -> Option<NsNnsHold> {
+        let ns_idx = self.ns_decl_innermost()?;
+        self.drain_base_choice_reads();
+        self.resolve_extent_pending();
+        let depth = self.key_scopes.extents.len() as u32;
+        let e = self.key_scopes.extents.last_mut()?;
+        let hold = NsNnsHold {
+            ns_idx,
+            depth,
+            serial: e.serial,
+            saved_missed: e.missed,
+            saved_charged: std::mem::replace(&mut e.charged, false),
+            late_start: e.late.len(),
+            quals_start: self.key_scopes.ns_decls[ns_idx].quals.len(),
+        };
+        self.key_scopes.nns_audit_depth += 1;
+        Some(hold)
+    }
+
+    /// Ends [`Self::begin_ns_nns_audit`], recording whether resolving `nns`
+    /// (plus any pre-annotated `prefix_nns` such as a `decltype(...)::`)
+    /// missed or waited on late charges.
+    pub fn end_ns_nns_audit(
+        &mut self,
+        hold: Option<NsNnsHold>,
+        nns: Option<NnsId>,
+        prefix_nns: Option<NnsId>,
+    ) {
+        let Some(hold) = hold else { return };
+        if self.key_scopes.extents.len() != hold.depth as usize
+            || self.key_scopes.extents.last().is_none_or(|e| e.serial != hold.serial)
+        {
+            self.key_scopes.nns_audit_depth = self.key_scopes.nns_audit_depth.saturating_sub(1);
+            return;
+        }
+        self.drain_base_choice_reads();
+        self.resolve_extent_pending();
+        self.key_scopes.nns_audit_depth = self.key_scopes.nns_audit_depth.saturating_sub(1);
+        let Some(e) = self.key_scopes.extents.last_mut() else { return };
+        let mut missed = e.charged;
+        e.charged |= hold.saved_charged;
+        let late_start = hold.late_start.min(e.late.len());
+        let mut late = e.late[late_start..].to_vec();
+        if hold.saved_missed {
+            e.late.truncate(late_start);
+        }
+        let Some(nns) = nns else { return };
+        if hold.ns_idx >= self.key_scopes.ns_decls.len() {
+            return;
+        }
+        let n = &mut self.key_scopes.ns_decls[hold.ns_idx];
+        let quals_start = hold.quals_start.min(n.quals.len());
+        let mut quals = n.quals[quals_start..].to_vec();
+        if let Some(pre) = prefix_nns
+            && let Some(prev) = n.nns_audits.iter().rev().find(|a| a.nns == pre)
+        {
+            missed |= prev.missed;
+            for &q in &prev.quals {
+                if !quals.contains(&q) {
+                    quals.push(q);
+                }
+            }
+            for &edge in &prev.late {
+                late::push_edge(&mut late, edge);
+            }
+        }
+        n.nns_audits.push(NsNnsAudit { nns, missed, quals, late });
+    }
+
+    /// Whether `d` is a written out-of-line declaration of a class member
+    /// (not a friend, implicit declaration, or implicit instantiation
+    /// synthesized into the namespace while evaluating another declaration).
+    fn is_out_of_line_class_member(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        if n.has(DeclFlags::IMPLICIT) || n.misc().friend() != FriendKind::None {
+            return false;
+        }
+        let first = self.ast.first(d);
+        if self
+            .ast
+            .spec_info(first)
+            .is_some_and(|(_, i)| i.kind != SpecKind::ExplicitSpecialization)
+            || self
+                .ast
+                .member_spec_info(first)
+                .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
+        {
+            return false;
+        }
+        let has_lex = n.has(DeclFlags::HAS_LEXICAL_CTX)
+            || self
+                .ast
+                .template_info(d)
+                .and_then(|t| t.pattern)
+                .is_some_and(|p| self.ast.decls.get(p).has(DeclFlags::HAS_LEXICAL_CTX));
+        if !has_lex || self.ast.decl_qualifier(d).is_none() {
+            return false;
+        }
+        let Some(p) = self.ast.semantic_parent(d) else { return false };
+        matches!(
+            self.kind_of(p),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        )
+    }
+
+    /// Whether class `c` (a first declaration) encloses declaration `d`.
+    fn decl_encloses(&self, c: DeclId, d: DeclId) -> bool {
+        let mut p = self.ast.semantic_parent(d);
+        for _ in 0..32 {
+            let Some(x) = p else { return false };
+            if self.ast.first(x) == c {
+                return true;
+            }
+            p = self.ast.semantic_parent(x);
+        }
+        false
+    }
+
+    /// Whether out-of-line member declaration `d`'s written qualifier `q`
+    /// can only ever name a member of a specialization of one class
+    /// template (so rule S's per-template selection bit already covers it,
+    /// spec/ast.md §18.14.11, WP-5143).
+    fn qualifier_covered_by_rule_s(&self, d: DeclId, q: NnsId) -> bool {
+        let mut steps = Vec::new();
+        let mut cur = Some(q);
+        for _ in 0..32 {
+            let Some(id) = cur else { break };
+            match self.ast.types.nns_view(id) {
+                Nns::Global => break,
+                Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
+                    let mut ns = prefix;
+                    for _ in 0..32 {
+                        let Some(p) = ns else { break };
+                        match self.ast.types.nns_view(p) {
+                            Nns::Global => break,
+                            Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
+                                ns = prefix;
+                            }
+                            _ => return false,
+                        }
+                    }
+                    break;
+                }
+                Nns::Type { prefix, ty, .. } => {
+                    steps.push(ty);
+                    cur = prefix;
+                }
+                _ => return false,
+            }
+        }
+        if steps.is_empty() {
+            return false;
+        }
+        let unwrap_elab = |mut ty: QualType| {
+            for _ in 0..8 {
+                match self.ast.types.view(ty.ty()) {
+                    TypeView::Elaborated { named, .. } => ty = named,
+                    _ => break,
+                }
+            }
+            ty
+        };
+        let root_ty = unwrap_elab(steps[steps.len() - 1]);
+        let TypeView::TemplateSpecialization { name, alias: false, .. } =
+            self.ast.types.view(root_ty.ty())
+        else {
+            return false;
+        };
+        let Some(tmpl) = self.ast.types.template_decl(name) else {
+            return false;
+        };
+        if self.kind_of(tmpl) != DeclKind::ClassTemplate {
+            return false;
+        }
+        let tmpl = self.ast.first(tmpl);
+        let mut parent = self.ast.semantic_parent(d);
+        for &step_ty in &steps[..steps.len() - 1] {
+            let Some(p) = parent else { return false };
+            let st = unwrap_elab(step_ty);
+            let TypeView::Record(decl) = self.ast.types.view(st.ty()) else {
+                return false;
+            };
+            if self.ast.first(decl) != self.ast.first(p) {
+                return false;
+            }
+            parent = self.ast.semantic_parent(p);
+        }
+        let Some(root_parent) = parent else { return false };
+        let root_first = self.ast.first(root_parent);
+        let parent_tmpl = self
+            .ast
+            .described_template(root_first)
+            .or_else(|| self.ast.partial_spec_info(root_first).map(|(_, i)| i.template))
+            .or_else(|| self.ast.spec_info(root_first).map(|(_, i)| i.template))
+            .map(|t| self.ast.first(t));
+        if parent_tmpl != Some(tmpl) {
+            return false;
+        }
+        if steps.len() == 1 {
+            return true;
+        }
+        // Multi-step (`T<args>::In::...`): only proved to stay inside `T`
+        // in every world when `T` has no partial or explicit class
+        // specializations and its pattern has no missed/pending extent.
+        if !self.ast.templates.partials_of(tmpl).is_empty() {
+            return false;
+        }
+        if self.ast.templates.specs_of(tmpl).iter().any(|&s| {
+            self.ast
+                .spec_info(self.ast.first(s))
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+        }) {
+            return false;
+        }
+        let pat = self.ast.template_info(tmpl).and_then(|t| t.pattern).map(|p| self.ast.first(p));
+        pat.is_some_and(|p| {
+            !self.templ.extent_miss.contains(&p) && !self.late_pending(LateNode::Extent(p))
+        })
+    }
+
+    /// Whether class `c` or any enclosing class is a non-explicit
+    /// specialization (implicit instantiation or partial specialization) of
+    /// a class template.
+    fn has_enclosing_non_explicit_spec(&self, c: DeclId) -> bool {
+        let mut cur = Some(c);
+        for _ in 0..16 {
+            let Some(p) = cur else { return false };
+            if !matches!(
+                self.kind_of(p),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            ) {
+                return false;
+            }
+            let first = self.ast.first(p);
+            if self.ast.described_template(first).is_some()
+                || self.ast.partial_spec_info(first).is_some()
+                || self
+                    .ast
+                    .spec_info(first)
+                    .is_some_and(|(_, i)| i.kind != SpecKind::ExplicitSpecialization)
+            {
+                return true;
+            }
+            cur = self.ast.semantic_parent(p);
+        }
+        false
+    }
+
+    /// Member name key for `d` (invariant across candidate owner classes).
+    fn ool_name_of(&self, d: DeclId) -> OolMemberName {
+        let mut name = self.ast.decls.get(d).name();
+        if name.is_empty() {
+            let first = self.ast.first(d);
+            if let Some(t) = self
+                .ast
+                .spec_info(first)
+                .map(|(_, i)| i.template)
+                .or_else(|| self.ast.partial_spec_info(first).map(|(_, i)| i.template))
+            {
+                name = self.ast.decls.get(t).name();
+            }
+        }
+        match name.kind() {
+            DeclNameKind::Identifier => {
+                name.as_ident().map_or(OolMemberName::Other, OolMemberName::Ident)
+            }
+            DeclNameKind::Operator => name
+                .as_operator()
+                .map_or(OolMemberName::Other, |op| OolMemberName::Operator(op as u8)),
+            DeclNameKind::Constructor => OolMemberName::Constructor,
+            DeclNameKind::Destructor => OolMemberName::Destructor,
+            DeclNameKind::Conversion => OolMemberName::Conversion,
+            _ => OolMemberName::Other,
+        }
+    }
+
+    /// Computes the [`OolOwnerKey`] for out-of-line member declaration `d`.
+    fn ool_owner_key_for_decl(&self, d: DeclId) -> Option<OolOwnerKey> {
+        let parent = self.ast.semantic_parent(d)?;
+        let first = self.ast.first(d);
+        let spec = self.ast.member_spec_info(first).is_some()
+            || self.ast.partial_spec_info(first).is_some()
+            || self.ast.spec_info(first).is_some()
+            || self.has_enclosing_non_explicit_spec(parent);
+        Some(OolOwnerKey { spec, name: self.ool_name_of(d) })
+    }
+
+    /// Definition declaration of `d` without triggering `trait_read_audit`,
+    /// only when marked as a definition.
+    fn decl_def_raw(&self, d: DeclId) -> Option<DeclId> {
+        let def = if self.ast.decls.get(d).misc().is_definition() {
+            Some(d)
+        } else {
+            self.ast.decls.redecl(d).and_then(|r| self.ast.redecls.get(r.group).definition)
+        }?;
+        self.ast.decls.get(def).misc().is_definition().then_some(def)
+    }
+
+    /// Whether member `d` (or a member template's pattern) was defined
+    /// inside its class body rather than left declared-only or defined out
+    /// of line (spec/ast.md §18.14.11, WP-5143).
+    fn member_defined_in_class(&self, d: DeclId) -> bool {
+        let target = match self.kind_of(d) {
+            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate => {
+                let Some(p) = self.ast.template_info(d).and_then(|t| t.pattern) else {
+                    return false;
+                };
+                p
+            }
+            _ => d,
+        };
+        let first = self.ast.first(target);
+        let first_node = self.ast.decls.get(first);
+        if first_node.has(DeclFlags::IMPLICIT) {
+            return true;
+        }
+        if !first_node.has(DeclFlags::HAS_LEXICAL_CTX) {
+            if first_node.kind() == DeclKind::Var
+                && self.ast.decls.var(first).is_some_and(|v| v.init.is_some())
+            {
+                return true;
+            }
+            if first_node.kind().is_function()
+                && self.ast.decls.function(first).is_some_and(|f| {
+                    f.body.is_some() || f.spec.is_deleted() || f.spec.defaulted() != Defaulted::No
+                })
+            {
+                return true;
+            }
+        }
+        self.decl_def_raw(target)
+            .is_some_and(|def| !self.ast.decls.get(def).has(DeclFlags::HAS_LEXICAL_CTX))
+    }
+
+    /// Checks whether a single member declaration `d` could be affected by
+    /// an out-of-line member declaration whose qualifier resolution missed
+    /// (spec/ast.md §18.14.11, WP-5143).
+    fn single_member_ool_owner_missed(&self, d: DeclId, late: bool) -> bool {
+        let Some(parent) = self.ast.semantic_parent(d) else { return false };
+        if !matches!(
+            self.kind_of(parent),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        ) {
+            return false;
+        }
+        let k = self.kind_of(d);
+        if matches!(
+            k,
+            DeclKind::Field | DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TypeAliasTemplate
+        ) {
+            return false;
+        }
+        let name = self.ool_name_of(d);
+        let first = self.ast.first(d);
+        let enclosing_impl = self.has_enclosing_non_explicit_spec(parent);
+        let is_spec_member = enclosing_impl
+            || self.ast.spec_info(first).is_some()
+            || self.ast.partial_spec_info(first).is_some();
+        if is_spec_member && self.ool_owner_fact(OolOwnerKey { spec: true, name }, late) {
+            return true;
+        }
+        if !enclosing_impl {
+            let target = self.ast.spec_info(first).map_or(d, |(_, i)| i.template);
+            if !self.member_defined_in_class(target)
+                && self.ool_owner_fact(OolOwnerKey { spec: false, name }, late)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether a use of member `d` (including an enumerator of a member
+    /// enumeration, or a member of an enclosing out-of-line nested class)
+    /// reads an out-of-line member owner bit (spec/ast.md §18.14.11,
+    /// WP-5143).
+    pub(crate) fn member_ool_owner_missed(&self, d: DeclId, late: bool) -> bool {
+        if self.no_ool_owner_bits() {
+            return false;
+        }
+        let target = if self.kind_of(d) == DeclKind::EnumConstant {
+            let Some(e) = self.ast.semantic_parent(d) else { return false };
+            e
+        } else {
+            d
+        };
+        if self.single_member_ool_owner_missed(target, late) {
+            return true;
+        }
+        self.completion_ool_owner_missed_opt(self.ast.semantic_parent(target), late)
+    }
+
+    /// Whether completing class `c` reads an out-of-line member owner bit
+    /// (for `c` itself or any enclosing member class, spec/ast.md
+    /// §18.14.11, WP-5143).
+    pub(crate) fn completion_ool_owner_missed(&self, c: DeclId, late: bool) -> bool {
+        if self.no_ool_owner_bits() {
+            return false;
+        }
+        self.completion_ool_owner_missed_opt(Some(c), late)
+    }
+
+    fn completion_ool_owner_missed_opt(&self, mut cur: Option<DeclId>, late: bool) -> bool {
+        for _ in 0..16 {
+            let Some(c) = cur else { return false };
+            if !matches!(
+                self.kind_of(c),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            ) {
+                return false;
+            }
+            if self.single_member_ool_owner_missed(c, late) {
+                return true;
+            }
+            cur = self.ast.semantic_parent(c);
+        }
+        false
+    }
+
+    /// Accounts an out-of-line member declaration `d` in namespace-scope
+    /// declaration `ns_idx` (spec/ast.md §18.14.11, WP-5143).
+    fn note_out_of_line_member_nns(
+        &mut self,
+        ns_idx: usize,
+        d: DeclId,
+        fallback_missed: bool,
+        fallback_waits: &[LateEdge],
+    ) {
+        if !self.is_out_of_line_class_member(d) {
+            return;
+        }
+        let q = self.ast.decl_qualifier(d);
+        if let Some(q) = q
+            && self.qualifier_covered_by_rule_s(d, q)
+        {
+            return;
+        }
+        let audit = q.and_then(|q| {
+            self.key_scopes
+                .ns_decls
+                .get(ns_idx)?
+                .nns_audits
+                .iter()
+                .rev()
+                .find(|a| a.nns == q)
+                .map(|a| (a.missed, a.quals.clone(), a.late.clone()))
+        });
+        let (nns_missed, nns_late) = match audit {
+            Some((missed, quals, late)) => {
+                let qual_missed = quals.iter().any(|&c| !self.decl_encloses(c, d));
+                (missed || qual_missed, late)
+            }
+            None => (fallback_missed, fallback_waits.to_vec()),
+        };
+        if !nns_missed && nns_late.is_empty() {
+            return;
+        }
+        let Some(key) = self.ool_owner_key_for_decl(d) else { return };
+        if nns_missed {
+            let _ = self.insert_ool_owner_miss(key);
+        } else {
+            let _ = self.late_publish(LateNode::OolOwner(key), &nns_late);
+        }
+    }
+
+    /// Variant of [`Self::note_out_of_line_member_nns`] for a popped
+    /// [`NsDecl`] whose `nns_audits` are passed directly.
+    fn note_out_of_line_member_nns_with(
+        &mut self,
+        audits: &[NsNnsAudit],
+        d: DeclId,
+        fallback_missed: bool,
+        fallback_waits: &[LateEdge],
+    ) {
+        if !self.is_out_of_line_class_member(d) {
+            return;
+        }
+        let q = self.ast.decl_qualifier(d);
+        if let Some(q) = q
+            && self.qualifier_covered_by_rule_s(d, q)
+        {
+            return;
+        }
+        let audit = q.and_then(|q| {
+            audits
+                .iter()
+                .rev()
+                .find(|a| a.nns == q)
+                .map(|a| (a.missed, a.quals.clone(), a.late.clone()))
+        });
+        let (nns_missed, nns_late) = match audit {
+            Some((missed, quals, late)) => {
+                let qual_missed = quals.iter().any(|&c| !self.decl_encloses(c, d));
+                (missed || qual_missed, late)
+            }
+            None => (fallback_missed, fallback_waits.to_vec()),
+        };
+        if !nns_missed && nns_late.is_empty() {
+            return;
+        }
+        let Some(key) = self.ool_owner_key_for_decl(d) else { return };
+        if nns_missed {
+            let _ = self.insert_ool_owner_miss(key);
+        } else {
+            let _ = self.late_publish(LateNode::OolOwner(key), &nns_late);
+        }
+    }
+
     /// The late twin of [`Self::insert_head_bits`] (WP-5121): a head part
     /// of `d` that ended clear while it waited on late charges (`waits`)
     /// leaves the bits its miss would set pending on one vertex for them,
@@ -12318,6 +12945,8 @@ impl Sema<'_, '_> {
                         // Rule S: a static data member reads what selected
                         // its class's definition.
                         || self.class_selection_missed(self.ast.semantic_parent(decl), true)
+                        // Out-of-line member whose qualifier missed (WP-5143).
+                        || self.member_ool_owner_missed(decl, true)
                     {
                         charge = Some(ExtentChargeEvent::VarInit);
                     } else {
@@ -12463,7 +13092,9 @@ impl Sema<'_, '_> {
         if !self.kind_of(f).is_function() {
             return false;
         }
-        if self.class_selection_missed(self.ast.semantic_parent(f), true) {
+        if self.class_selection_missed(self.ast.semantic_parent(f), true)
+            || self.member_ool_owner_missed(f, true)
+        {
             return true;
         }
         if self.no_body_bits() {
@@ -12586,7 +13217,9 @@ impl Sema<'_, '_> {
                         let decl = ex.decl(e);
                         if self.kind_of(decl).is_function() {
                             named[0] = Some(decl);
-                        } else if self.var_partial_selection_charges(decl, holder) {
+                        } else if self.var_partial_selection_charges(decl, holder)
+                            || self.member_ool_owner_missed(decl, true)
+                        {
                             return Some(ExtentChargeEvent::VarInit);
                         } else {
                             match self.var_template_init_account(e, None) {
@@ -20878,6 +21511,7 @@ impl Sema<'_, '_> {
             quals: Vec::new(),
             spec_quals: Vec::new(),
             class_body: false,
+            nns_audits: Vec::new(),
         });
     }
 
@@ -21033,6 +21667,9 @@ impl Sema<'_, '_> {
                     let head_waits = waits[..n.min(waits.len())].to_vec();
                     self.publish_head_bits(v, &head_waits);
                 }
+                let before_init = at_init.map_or(missed, |(b, _)| b);
+                let before_init_n = init_late.unwrap_or(waits.len()).min(waits.len());
+                self.note_out_of_line_member_nns(i, v, before_init, &waits[..before_init_n]);
             }
             self.key_scopes.ns_decls[i].declarators.push(v);
         }
@@ -21117,6 +21754,7 @@ impl Sema<'_, '_> {
                     } else {
                         self.publish_head_bits(d, &late);
                     }
+                    self.note_out_of_line_member_nns_with(&n.nns_audits, d, missed, &late);
                 }
             }
         }
@@ -21320,7 +21958,7 @@ impl Sema<'_, '_> {
                 let name = self.ast.decls.get(m).name();
                 Some(m) == call_op
                     || call_op.is_some_and(|c| self.ast.described_template(c) == Some(m))
-                    || name.kind() == kiln_ast::names::DeclNameKind::Conversion
+                    || name.kind() == DeclNameKind::Conversion
                     || name.as_operator() == Some(kiln_ast::names::OverloadedOperator::Call)
                     || name.as_ident() == Some(invoke)
             })
@@ -21589,11 +22227,15 @@ impl Sema<'_, '_> {
         self.settle_ns_decl_quals(&[r]);
         self.drain_base_choice_reads();
         self.resolve_extent_pending();
-        if !self.key_scopes.extents.last().is_some_and(|e| e.missed) {
+        let head = self.ast.described_template(r).unwrap_or(r);
+        let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
+        if !missed {
+            let waits = self.key_scopes.extents.last().map(|e| e.late.clone()).unwrap_or_default();
+            self.note_out_of_line_member_nns(i, head, false, &waits);
             self.publish_class_head_bits(r);
             return;
         }
-        let head = self.ast.described_template(r).unwrap_or(r);
+        self.note_out_of_line_member_nns(i, head, true, &[]);
         let _ = self.insert_head_bits(head);
     }
 
@@ -21646,7 +22288,9 @@ impl Sema<'_, '_> {
     /// charges the reader. A class is read through its completion (X3) and
     /// its walk instead.
     pub(crate) fn probe_named_extent(&mut self, d: DeclId) {
-        if (self.no_extent_bits() && self.no_selection_facts()) || !self.extent_events_recorded() {
+        if (self.no_extent_bits() && self.no_selection_facts() && self.no_ool_owner_bits())
+            || !self.extent_events_recorded()
+        {
             return;
         }
         let k = self.kind_of(d);
@@ -21683,9 +22327,11 @@ impl Sema<'_, '_> {
             missed = self.named_extent_missed(self.ast.first(v));
         }
         // Rule S: a member of a class reads what selected the class's
-        // definition.
+        // definition; an out-of-line member owner bit (WP-5143) covers
+        // missed qualifiers among unrelated classes.
         if !missed {
-            missed = self.class_selection_missed(self.ast.semantic_parent(d), true);
+            missed = self.class_selection_missed(self.ast.semantic_parent(d), true)
+                || self.member_ool_owner_missed(d, true);
         }
         #[cfg(debug_assertions)]
         self.note_naming_audit_probe(d);

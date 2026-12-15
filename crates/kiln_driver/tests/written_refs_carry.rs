@@ -18429,6 +18429,204 @@ fn wp5142_accounts(dump: &str) -> std::collections::BTreeMap<String, String> {
     out
 }
 
+const WP5143_CARRY_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; };
+struct OB0 { using type = Other; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+struct MC1 { static const int s; struct In; };
+struct OC1 { static const int s; struct In; };
+using MO1 = Pick<__is_same(SN<long>::type, Meta), MC1, OC1>::type;
+struct MF1 { static constexpr bool f(); };
+struct MF2 { static constexpr bool f(); };
+using ABf = Pick<__is_same(SN<long>::type, Meta), MF1, MF2>::type;
+using BAf = Pick<__is_same(SN<long>::type, Meta), MF2, MF1>::type;
+template <class T> struct TA1 { static const int xs; };
+template <class T> struct TB1 { static const int xs; };
+using TAB1 = Pick<__is_same(SN<long>::type, Meta), TA1<char>, TB1<char>>::type;
+struct CleanIn { static constexpr int s = 1; };
+";
+const WP5143_CARRY_TAIL: &str = "\
+constexpr int MO1::s = 1;
+struct MO1::In {};
+constexpr bool ABf::f() { return true; }
+constexpr bool BAf::f() { return false; }
+template <class T> constexpr int TA1<T>::xs = 0;
+template <class T> constexpr int TB1<T>::xs = 0;
+template <> constexpr int TAB1::xs = 1;
+";
+const WP5143_CARRY_CONSUMER: &str = "\
+template <class T> concept HasS = requires { typename IC<int, T::s>; };
+template <class U> using HS1 = IC<bool, HasS<typename Pick<sizeof(U) == 1, MC1, int>::type>>;
+using hs1 = HS1<char>;
+template <class U> using HC1 = IC<bool, IsC<typename Pick<sizeof(U) == 1, MC1, int>::type::In>::value>;
+using hc1 = HC1<char>;
+template <class U> using HF1 = IC<bool, sizeof(U) == 1 && MF1::f()>;
+using hf1 = HF1<char>;
+template <class U> using HX1 = IC<bool, TA1<U>::xs == 1>;
+using hx1 = HX1<char>;
+template <class U> using HK1 = IC<bool, sizeof(U) == 1 && CleanIn::s == 1>;
+using hk1 = HK1<char>;
+static_assert(hs1::value == {m} && hc1::value == {m} && hf1::value == {m} && hx1::value == {m});
+static_assert(hk1::value);
+";
+
+/// WP-5143 (spec/ast.md §18.14.11): out-of-line member owner bits
+/// (`TemplState::ool_owner_miss`) carry through PCH snapshots and module
+/// images (and module replay) in both value worlds; in-class defined members
+/// stay certified.
+#[test]
+fn wp5143_out_of_line_member_owner_carries_through_pch_and_bmi() {
+    for (size, m) in [("int", "false"), ("long", "true")] {
+        let dir = scratch(&format!("wp5143-ool-owner-carry-{size}"));
+        let shared = WP5143_CARRY_SHARED
+            .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let consumer = WP5143_CARRY_CONSUMER.replace("{m}", m);
+        let header = format!("{shared}{WP5143_CARRY_TAIL}");
+        std::fs::write(dir.join("one.cpp"), format!("{header}{consumer}")).unwrap();
+        std::fs::write(dir.join("h.h"), &header).unwrap();
+        std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{shared}}}\n{WP5143_CARRY_TAIL}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+        let run = |args: &[&str]| {
+            let o = Command::new(kilnpp())
+                .args(args)
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let (code, stderr) =
+                (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+            assert_eq!(code, 0, "{args:?}:\n{stderr}");
+            assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+        for k in ["HS1<char>", "HC1<char>", "HF1<char>", "HX1<char>"] {
+            let a = one.get(k).map_or("", String::as_str);
+            assert!(a.ends_with(" cert=0"), "{k} sizeof({size}): {one:?}");
+        }
+        let hk1 = one.get("HK1<char>").map_or("", String::as_str);
+        assert!(hk1.ends_with(" cert=1"), "HK1<char> sizeof({size}): {one:?}");
+        let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+        assert_eq!(include, one, "-include sizeof({size})");
+        let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch =
+            wp5142_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+        assert_eq!(pch, one, "PCH consumer sizeof({size})");
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_image =
+            wp5142_accounts(&run(
+                &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_image, one, "module consumer (image) sizeof({size})");
+        let via_replay =
+            wp5142_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+        assert_eq!(via_replay, one, "module consumer (replay) sizeof({size})");
+    }
+}
+
+/// WP-5143 (spec/ast.md §18.14.11): pending out-of-line member owner bits
+/// (`LateNode::OolOwner`) carry through PCH snapshots and module images
+/// (and module replay) so a late charge arriving in the consumer charges
+/// readers of both plain out-of-line members and cross-template explicit
+/// member specializations.
+#[test]
+fn wp5143_out_of_line_member_late_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5143-ool-owner-late-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+namespace n1 { struct Tag {}; }
+template <class T> auto p1(T t) -> decltype(f1(t), 0) { return 0; }
+constexpr long p1(...) { return 1; }
+constexpr long v1 = p1(n1::Tag{});
+struct MA1 { static const long s; };
+struct MB1 { static const long s; };
+using MO1 = Pick<v1 == 0, MA1, MB1>::type;
+template <class T> struct XA1 { static const long xs; };
+template <class T> struct XB1 { static const long xs; };
+using XAB1 = Pick<v1 == 0, XA1<char>, XB1<char>>::type;
+";
+    let tail = "\
+constexpr long MO1::s = 1;
+template <class T> constexpr long XA1<T>::xs = 0;
+template <class T> constexpr long XB1<T>::xs = 0;
+template <> constexpr long XAB1::xs = 1;
+";
+    let consumer = "\
+template <class T> concept HasS = requires { typename IC<long, T::s>; };
+template <class U> using HS1 = IC<bool, HasS<typename Pick<sizeof(U) == 1, MA1, int>::type>>;
+template <class U> using HX1 = IC<bool, XA1<U>::xs == 1>;
+using hs1 = HS1<char>;
+using hx1 = HX1<char>;
+static_assert(!hs1::value && !hx1::value);
+namespace n1 { int f1(Tag); }
+long x1 = p1(n1::Tag{});
+";
+    let header = format!("{shared}{tail}");
+    std::fs::write(dir.join("one.cpp"), format!("{header}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), &header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n{tail}"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    for k in ["HS1<char>", "HX1<char>"] {
+        let a = one.get(k).map_or("", String::as_str);
+        assert!(a.ends_with(" cert=0"), "{k}: {one:?}");
+    }
+    let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch = wp5142_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        wp5142_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        wp5142_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
 /// The declarations of [`holder_charges_warm_forms_carry_through_pch_and_bmi`]
 /// (a header or a module interface): the prelude of
 /// `tests/conformance/written_refs/holder-charges-*.cpp` and one producer

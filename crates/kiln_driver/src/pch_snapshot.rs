@@ -499,7 +499,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 338 (WP-5094) adds `TemplState::atom_memo_miss` and
 /// `TemplState::atom_memo_late` for atomic-constraint memo taint and late
 /// waits carried alongside `ConceptState::atom_cache`.
-pub(crate) const FORMAT_VERSION: u32 = 338;
+/// Version 339 (WP-5143) adds `TemplState::ool_owner_miss` and
+/// `LateNode::OolOwner` for out-of-line member declarations whose qualifier
+/// resolution missed.
+pub(crate) const FORMAT_VERSION: u32 = 339;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

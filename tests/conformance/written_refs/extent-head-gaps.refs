@@ -969,7 +969,7 @@ keys  key=alias:GI1s@193:26<char> rows=0 unaccounted=0 cert=0
 keys  key=alias:GI1s@193:26<char> delegation=sat:GCE@188:28<GR1<char, Meta>>
 keys  key=alias:GI1s@193:26<char> place=written:template@194:14
 keys  key=alias:GI1s@193:26<char> root[0]=IC<bool, GCE<GR1<char, Meta>>>
-keys  key=alias:GI3s@199:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:GI3s@199:26<char> rows=1 unaccounted=0 cert=0
 keys  key=alias:GI3s@199:26<char> delegation=sat:GCE@188:28<GMB>
 keys  key=alias:GI3s@199:26<char> place=written:template@200:14
 keys  key=alias:GI3s@199:26<char> made=spec:199:87-199:91 type 'type' -> Pick<true, GMB, int>::type@16:58 spec=GI3s@199:26
@@ -1299,10 +1299,11 @@ keys  key=sat:CC2@97:28<char> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CC2@97:28<char> place=subst:alias:GC2@98:26<char>
 keys  key=sat:CC2@97:28<char> root[0]=SN<long>::v == 1
 keys  key=sat:CC2@97:28<char> unaccounted-misses=1
-keys  key=sat:GCE@188:28<GMB> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:GCE@188:28<GMB> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:GCE@188:28<GMB> place=subst:alias:GI3s@199:26<char>
 keys  key=sat:GCE@188:28<GMB> made=spec:188:65-188:66 expr 's' -> GMB::s@195:31 spec=GCE@188:28
 keys  key=sat:GCE@188:28<GMB> root[0]=requires { }
+keys  key=sat:GCE@188:28<GMB> unaccounted-misses=1
 keys  key=sat:GCE@188:28<GR1<char, Meta>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:GCE@188:28<GR1<char, Meta>> place=subst:alias:GI1s@193:26<char>
 keys  key=sat:GCE@188:28<GR1<char, Meta>> made=spec:188:65-188:66 expr 's' -> GR1<char, Meta>::s@190:59 spec=GCE@188:28

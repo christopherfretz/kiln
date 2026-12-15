@@ -280,7 +280,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 215 (WP-5232) carries function-template deduction-input provenance
 /// (`deduction_inputs`) after `place_attempts` in `refs`, failing closed when
 /// an operand expression lives in an uncarried body.
-pub(crate) const IMAGE_VERSION: u32 = 215;
+/// Version 216 (WP-5143) carries `TemplState::ool_owner_miss` (after
+/// `template_ids`) and pending `LateNode::OolOwner` entries (`late_ool_nodes`
+/// in `late`) in `refs` for out-of-line member declarations whose qualifier
+/// resolution missed.
+pub(crate) const IMAGE_VERSION: u32 = 216;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

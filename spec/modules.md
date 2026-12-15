@@ -6228,7 +6228,12 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 215 (WP-5232) carries
+**Versioning and the fingerprint.** Version 216 (WP-5143) carries
+`TemplState::ool_owner_miss` (after `template_ids`) and pending
+`LateNode::OolOwner` entries (`late_ool_nodes` in `late`) in `refs` when
+`keys_on`, strictly sorted and validated for `spec <= 1`, valid member-name
+kind/payload, and in-bounds `route_strings` / `late_vertices` indices
+(spec/ast.md §18.14.11). Version 215 (WP-5232) carries
 function-template deduction-input provenance (`deduction_inputs`) after
 `place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
 carried selection place, its place, template declaration word, optional key

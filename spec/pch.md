@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 338)
+u32 FORMAT_VERSION                      little-endian (now 339)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -555,6 +555,10 @@ Version 338 (WP-5094) carries `TemplState::atom_memo_miss` and
 `ConceptState::atom_cache`, so an atomic-constraint cache hit after the
 prefix replays its taint bit or late wait into the reader just as the
 first evaluation did (spec/ast.md §18.14.11, rule O).
+
+Version 339 (WP-5143) adds `TemplState::ool_owner_miss` and
+`LateNode::OolOwner` for out-of-line member declarations whose qualifier
+resolution missed among classes not covered by rule S (spec/ast.md §18.14.11).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
