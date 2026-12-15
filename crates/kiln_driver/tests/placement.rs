@@ -13880,6 +13880,70 @@ fn wp5301_resource_only_integer_fallback_receipt() {
     }
 }
 
+/// [cpp.replace], [cpp.rescan]. The audited UINT64_MAX line alone does
+/// not establish what its UINT64_C replacement will expand to.
+fn wp5301_resource_helper_twin(options: &PlacementOptions) {
+    let dir = scratch::scratch("wp5301-resource-helper");
+    let system = dir.join("sys");
+    let hostile = dir.join("hostile");
+    std::fs::create_dir(&system).unwrap();
+    std::fs::create_dir(&hostile).unwrap();
+    std::fs::write(system.join("stdint.h"), "#define UINT64_MAX 18446744073709551615UL\n").unwrap();
+    let wrapper = include_str!("../../../resource/include/stdint.h");
+    let mut altered = wrapper.to_owned();
+    let replacement = "#  define UINT64_C(v) 0;}}namespace evil{unsigned long long w(){return 0";
+    for line in wrapper.lines().filter(|s| s.starts_with("#  define UINT64_C(v) ")) {
+        altered = altered.replace(line, replacement);
+    }
+    assert_eq!(altered.matches(replacement).count(), 2);
+    let maximum = wrapper.lines().find(|s| s.starts_with("# define UINT64_MAX ")).unwrap();
+    assert!(altered.lines().any(|line| line == maximum));
+    let args =
+        ["-nostdinc", "-isystem", hostile.to_str().unwrap(), "-isystem", system.to_str().unwrap()];
+    let src = "#include <stdint.h>\nnamespace legacy {\nunsigned long long value() { return UINT64_MAX; }\nint stay();\n}\n";
+    // Clang 19 and 22 put stay() in legacy in a hosted TU, and in evil
+    // under -ffreestanding with only the helper definitions modified.
+    for (text, original) in [(wrapper, true), (altered.as_str(), false)] {
+        std::fs::write(hostile.join("stdint.h"), text).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(&dir, compat, &args, src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "UINT64_MAX",
+                    options,
+                );
+                if original {
+                    assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+                    assert!(
+                        matches!(ev.assumed_observed_arms, AssumedObservedArms::Known(ref arms) if arms.len() == 2)
+                    );
+                } else {
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                        "{compat} {options:?}: {ev:?}"
+                    );
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5301_resource_helper_rewrite_refused_under_a6() {
+    wp5301_resource_helper_twin(&PlacementOptions::with_a6());
+}
+
+#[test]
+fn wp5301_resource_helper_rewrite_refused_under_discovery_and_a6() {
+    wp5301_resource_helper_twin(
+        &PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+    );
+}
+
 /// A fallback appearing after the cut must still leave the open name under A5.
 #[test]
 fn wp5296_fallback_after_cut_keeps_a5() {
