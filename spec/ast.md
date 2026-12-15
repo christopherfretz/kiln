@@ -3220,13 +3220,15 @@ The position must satisfy each step in order.
      waives an open attribute operand under A6 nor establishes per-command
      neutrality for an uninspected skipped definition.
 
-     An object-like export annotation (WP-5309) can likewise retain its
-     own A5 name when A6 is enabled and the full-record proof below
-     succeeds. Placement carries every required arm together with the
-     name. A5 alone still reports an unknown name set in discovery and
-     refuses under an allowlist. The caller may supply the name before
-     a file's `#ifndef`, so excluding skipped alternative definitions
-     does not by itself close the name.
+     An object-like export or attribute annotation (WP-5309, WP-5324) can
+     likewise retain its A5 dependency set (whether its own open name or an
+     open attribute operand such as `noinline` from a wrapped `__has_attribute`
+     test) when A6 is enabled and the full-record proof below succeeds.
+     Placement carries every required arm together with the external names. A5
+     alone still reports an unknown name set in discovery and refuses under an
+     allowlist. The caller may supply the name before a file's `#ifndef`, so
+     excluding skipped alternative definitions does not by itself close an open
+     name or open attribute operand.
      Ordinary transitive dependencies and the remaining head-neutrality
      checks still apply.
 
@@ -3318,24 +3320,36 @@ The position must satisfy each step in order.
        The queried macro has no undefinition or stack change. Each skipped
        definition contributes its exact outer non-live arm receipt. An
        unidentified arm, or an arm live in another inclusion, refuses.
-       A6 can also close an export annotation's `SkippedDefine` or
-       `MacroAlias` (WP-5309).
-       Every live definition must be the object-like file replacement
-       `__attribute__((visibility("default")))`. Each skipped definition
-       must be empty, that same visibility form, `__declspec(dllimport)`
-       or `__declspec(dllexport)`, including at least one DLL alternative.
+       A6 can also close an export or attribute annotation's `SkippedDefine` or
+       `MacroAlias` (WP-5309, WP-5324).
+       For export annotations (`__declspec(dllimport)` or
+       `__declspec(dllexport)` in any arm), every live definition must be the
+       object-like file replacement `__attribute__((visibility("default")))`,
+       each skipped definition must be empty, that visibility form, or a DLL
+       form, and uses must occupy declaration prefixes or class-head attribute
+       positions across entered files (rejecting calls, stringification, paste,
+       ordinary aliases, and expression uses).
+       For general non-DLL attribute annotations (WP-5324), every live file
+       definition and each exactly relexed skipped definition must be object-like
+       and either empty or an allowlisted non-name-forming attribute spelling:
+       `__attribute__((attr))` (with optional `__` wrapping around `noinline`,
+       `noreturn`, `malloc`, `pure`, `const`, `cold`, `hot`, `used`, `unused`,
+       `minsize`, `nodebug`, `returns_nonnull`, `always_inline`, `flatten`,
+       `deprecated`, `nothrow`, `warn_unused_result`, or `optnone`),
+       `__attribute__((visibility("default" | "hidden")))`,
+       `[[noreturn | nodiscard | maybe_unused | deprecated]]`,
+       `[[gnu::...]]` for those same attributes, or `__declspec(arg)` for
+       `noinline`, `noreturn`, `restrict`, `noalias`, `nothrow`, `novtable`,
+       `empty_bases`, `selectany`, or `deprecated`, with at least one non-empty
+       and at least one skipped definition.
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
-       nested definitions it excludes. Changes to the macro or annotation
-       identifiers, replacements manufacturing a definedness test, and
-       missing or conflicting arm evidence block this proof. The only
-       accepted helper definition is a skipped empty one-argument
-       `__attribute__` shim with its own exact exclusion receipt.
-       Uses must occupy declaration prefixes or class-head attribute
-       positions. Inspect entered files including skipped text, checking
-       unexpanded operands and replacement-list occurrences as well as
-       parsed declarations. Calls, stringification, paste, ordinary
-       aliases and expression uses cannot establish this proof.
+       nested definitions it excludes. Changes to the macro or any identifier
+       appearing in its live or skipped replacements, replacements
+       manufacturing a definedness test, conditional-directive mentions of
+       `__declspec` or `__attribute__`, and missing or conflicting arm evidence
+       block this proof. The only accepted helper definition is a skipped empty
+       one-argument `__attribute__` shim with its own exact exclusion receipt.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

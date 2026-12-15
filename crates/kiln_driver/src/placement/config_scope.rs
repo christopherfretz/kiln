@@ -1926,6 +1926,11 @@ impl NameTable {
                 if !e.hot_a5 && !add_a5_deps.is_none() {
                     let prev = e.a5_deps.clone();
                     e.a5_deps.merge(&add_a5_deps);
+                    if let A5Deps::Known(_, arms) = &mut e.a5_deps
+                        && let Some(ann_arms) = e.annotation_arms.as_deref()
+                    {
+                        arms.get_or_insert_with(Box::default).merge(ann_arms);
+                    }
                     if e.has_alias_def || (e.is_open() && e.has_undef) {
                         e.a5_deps = A5Deps::Unknown;
                     }
