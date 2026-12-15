@@ -1055,6 +1055,15 @@ struct NameEntry {
     /// `#define` with `##`, otherwise Fixed (ignoring `has_paste`), Rule-B-clean,
     /// and all body identifiers Fixed, non-hot, non-paste, and non-open.
     static_paste_eligible: bool,
+    /// Any read user `#define` of this name was NOT an object-like identity
+    /// self-definition (`#define X X`).
+    has_non_identity_def: bool,
+    /// Finalized: every read `#define` of this name is an object-like identity
+    /// self-definition (`#define X X`), with no platform/prefix/cmdline def, no
+    /// `#undef`, no conditional-directive or macro-`#include` operand mention,
+    /// no `push_macro`/`pop_macro` taint, and no unread skipped `#include` in
+    /// the unit (WP-5326).
+    identity_self_def: bool,
     /// Any read user `#define` of this name occurred in a prefix / PCH file.
     defined_in_prefix: bool,
     /// Any `#undef` of this name occurred in user text (live or skipped).
@@ -1154,6 +1163,12 @@ struct NameTable {
     /// Identifiers exempted from A3' definedness tests because they appeared
     /// inside a feature-test operator or certified wrapper operand (WP-5274).
     feature_test_exempted: FxHashSet<Symbol>,
+    /// Every non-`defined` identifier appearing on any conditional directive
+    /// line (`#if`, `#ifdef`, `#ifndef`, `#elif`, `#elifdef`, `#elifndef`),
+    /// live or skipped, guard or non-guard (WP-5326).
+    cond_mentioned: FxHashSet<Symbol>,
+    /// Identifiers appearing in any macro-form `#include` operand (WP-5326).
+    include_operand_mentioned: FxHashSet<Symbol>,
 }
 
 impl NameTable {
@@ -1167,6 +1182,8 @@ impl NameTable {
             used_in_body_or_running: FxHashSet::default(),
             pragma_pushed_or_popped: FxHashSet::default(),
             feature_test_exempted: FxHashSet::default(),
+            cond_mentioned: FxHashSet::default(),
+            include_operand_mentioned: FxHashSet::default(),
         }
     }
 
@@ -1356,6 +1373,7 @@ impl NameTable {
         let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
         let is_alias = is_alias_def(interner, name, &canon);
+        let is_identity_def = is_identity_self_define(interner, name, &canon);
         let is_live_op = matches!(
             a6_prov,
             MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
@@ -1414,6 +1432,7 @@ impl NameTable {
         }
         e.cmdline |= cmdline;
         e.defined_in_prefix |= in_prefix;
+        e.has_non_identity_def |= !is_identity_def;
         Self::record_split_def_site(
             pure_opener_braces,
             def_site.clone(),
@@ -1543,8 +1562,39 @@ impl NameTable {
         pp: &PpRecord,
         interner: &Interner,
         cond_arm_map: &CondArmMap,
+        any_unread_skipped_include: bool,
     ) {
         let syms: Vec<Symbol> = self.entries.keys().copied().collect();
+
+        // 0. Identify pure object-like identity self-definitions (`#define X X`,
+        //    WP-5326): rescanning paints `X` blue and yields `X` unchanged
+        //    (`[cpp.rescan]/2`), so when `X` has no non-identity/platform/
+        //    prefix/cmdline definition, no `#undef`, no conditional-directive
+        //    or macro-`#include` operand mention, no `push_macro`/`pop_macro`
+        //    taint, and no unread skipped `#include` in the unit, defining `X`
+        //    is completely unobservable in every configuration `C'`.
+        for &sym in &syms {
+            let is_identity = !any_unread_skipped_include
+                && !self.all_unstable
+                && !self.pragma_pushed_or_popped.contains(&sym)
+                && !self.cond_mentioned.contains(&sym)
+                && !self.include_operand_mentioned.contains(&sym)
+                && {
+                    let e = &self.entries[&sym];
+                    e.user_def
+                        && !e.has_non_identity_def
+                        && !e.any_func_like
+                        && !e.platform_def
+                        && !e.cmdline
+                        && !e.defined_in_prefix
+                        && !e.has_undef
+                        && !e.tested
+                        && e.pragma_targets.is_empty()
+                };
+            if is_identity {
+                self.entries.get_mut(&sym).expect("key exists").identity_self_def = true;
+            }
+        }
 
         // 1. Seed `paste_star` from `has_paste`, then close `cc*` and `paste*`
         //    over `body_refs`.
@@ -1696,6 +1746,16 @@ impl NameTable {
             let e = self.entries.get_mut(&sym).expect("key exists");
             e.breaks_b3 |= b3;
             e.uses_ft_exempted = ft_hit;
+            if e.identity_self_def {
+                e.unstable_local = false;
+                e.unstable = false;
+                e.unstable_witness = None;
+                e.hot = false;
+                e.hot_a5 = false;
+                e.hot_cause = None;
+                e.a5_deps = A5Deps::None;
+                continue;
+            }
             let is_open = e.is_open();
 
             // Base `unstable(n)`.
@@ -1935,6 +1995,11 @@ impl NameTable {
         for &sym in &syms {
             let pragma_tainted = self.all_unstable || self.pragma_pushed_or_popped.contains(&sym);
             let e = self.entries.get_mut(&sym).expect("key exists");
+            if e.identity_self_def {
+                e.unstable_a6 = false;
+                e.a6_deps = A6Deps::None;
+                continue;
+            }
             let local_unstable_a6 = e.is_open()
                 || e.platform_def
                 || pragma_tainted
@@ -2234,6 +2299,9 @@ impl NameTable {
         visiting: &mut FxHashSet<Symbol>,
     ) -> Option<(i32, i32)> {
         let e = self.entries.get(&sym)?;
+        if e.identity_self_def {
+            return Some((0, 0));
+        }
         if !e.user_def
             || e.platform_def
             || e.cmdline
@@ -3154,6 +3222,9 @@ impl SkippedHeaderCache {
                                     opts,
                                     ck,
                                 );
+                                for &sym in &cond_scan.all_idents {
+                                    table.cond_mentioned.insert(sym);
+                                }
                                 let is_own_guard_opener =
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
                                 if !is_own_guard_opener {
@@ -3272,6 +3343,11 @@ impl SkippedHeaderCache {
                                                 &mut lexer,
                                                 opts,
                                             );
+                                        if !is_header_name {
+                                            for &sym in &operand_idents {
+                                                table.include_operand_mentioned.insert(sym);
+                                            }
+                                        }
                                         if ik == IncDirKind::Embed {
                                             events.push(ScanEvent::NonInertDir { hash });
                                         } else {
@@ -4713,7 +4789,10 @@ fn eval_skipped_file_local(
                     continue;
                 }
 
-                let Some(entry) = table.entries.get(&sym).filter(|e| e.has_def() || e.is_open())
+                let Some(entry) = table
+                    .entries
+                    .get(&sym)
+                    .filter(|e| (e.has_def() || e.is_open()) && !e.identity_self_def)
                 else {
                     if table.feature_test_exempted.contains(&sym) {
                         if let Some(frame) = stack.last_mut() {
@@ -5408,9 +5487,21 @@ impl ConfigScopeIndex {
         // `push_macro`/`pop_macro` strings when mentioned inside a conditional arm.
         attach_pragma_macro_witnesses(pp, &confirmed_guards, &raw_instances, &mut table);
 
+        // True iff any skipped `#include` site or transitive child could not
+        // be lexed into `NameTable` (`Opaque`, `budget_exceeded`, or a skipped
+        // `#include_next`/`#import` not submitted to `skipped_cache`), so
+        // unseen `#define`s or conditional tests could exist outside the unit's
+        // macro table.
+        let any_unread_skipped_include = skipped_cache.has_any_unread_include();
+        let any_unread_skipped_any = any_unread_skipped_include
+            || deferred
+                .skipped_inc_sites
+                .iter()
+                .any(|&(_, hash, _)| !skipped_cache.sites.contains_key(&hash));
+
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
-        table.finalize(sm, pp, &interner, &cond_arm_map);
+        table.finalize(sm, pp, &interner, &cond_arm_map, any_unread_skipped_any);
 
         let pragma_op_sym = interner.intern("_Pragma");
         let va_opt_sym = interner.intern("__VA_OPT__");
@@ -5427,11 +5518,6 @@ impl ConfigScopeIndex {
             va_opt_sym,
             defined_sym,
         );
-
-        // True iff any skipped `#include` site or transitive child could not
-        // be lexed into `NameTable` (`Opaque` or `budget_exceeded`), so unseen
-        // `#define`s could exist outside the unit's macro table.
-        let any_unread_skipped_include = skipped_cache.has_any_unread_include();
 
         // Build Rule 3 certified paired linkage/scope macro tables (e.g.
         // `C_BEGIN` / `C_END` defined 1-to-1 across arms of the same chain,
@@ -5744,7 +5830,9 @@ impl ConfigScopeIndex {
                 }
                 if !e.non_pure_ns_opener_def
                     && !e.pure_opener_defs.is_empty()
-                    && e.body_refs.iter().all(|r| !table.entries.contains_key(r))
+                    && e.body_refs
+                        .iter()
+                        .all(|r| table.entries.get(r).is_none_or(|re| re.identity_self_def))
                 {
                     pure_split_openers
                         .insert(interner.as_str(sym).to_owned(), e.pure_opener_defs.clone());
@@ -5763,11 +5851,7 @@ impl ConfigScopeIndex {
             &table,
             &raw_instances,
             &instances,
-            any_unread_skipped_include
-                || deferred
-                    .skipped_inc_sites
-                    .iter()
-                    .any(|&(_, hash, _)| !skipped_cache.sites.contains_key(&hash)),
+            any_unread_skipped_any,
         );
         Self {
             has_bmi_image,
@@ -7459,6 +7543,9 @@ fn lex_user_instance(
                     let kw = interner.as_str(id);
                     if let Some(ck) = parse_cond_kind(kw) {
                         let cond_scan = scan_cond_directive(sm, &mut lexer, interner, opts, ck);
+                        for &sym in &cond_scan.all_idents {
+                            table.cond_mentioned.insert(sym);
+                        }
                         if let Some(&cix) = expected_conds.get(cond_cursor)
                             && pp.cond(cix).hash == hash
                             && pp.cond(cix).kind() == ck
@@ -7659,6 +7746,11 @@ fn lex_user_instance(
                                 };
                                 let (is_header_name, operand_idents, parsed_hdr) =
                                     scan_include_operand(sm, &mut lexer, opts);
+                                if !is_header_name {
+                                    for &sym in &operand_idents {
+                                        table.include_operand_mentioned.insert(sym);
+                                    }
+                                }
                                 let outer_non_live = cond_stack
                                     .iter()
                                     .find(|f| pp.cond(f.cur_arm).outcome() != CondOutcome::Taken)
@@ -8386,6 +8478,8 @@ fn build_paired_macro_tables(
 struct CondDirectiveScan {
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
+    /// Every non-`defined` identifier appearing anywhere on the directive line.
+    all_idents: Vec<Symbol>,
     not_defined_guard: Option<Symbol>,
     direct_ft_idents: Vec<Symbol>,
     wrapper_calls: Vec<(Symbol, usize, Vec<Symbol>)>,
@@ -8396,6 +8490,7 @@ struct CondDirectiveScan {
 /// Scans a conditional directive's condition tokens to EOD, collecting:
 /// - `tested`: macro names explicitly tested for definedness,
 /// - `bare_if`: other identifiers in `#if`/`#elif` expressions,
+/// - `all_idents`: every non-`defined` identifier on the condition line,
 /// - `not_defined_guard`: `Some(G)` for bare `#ifndef G` / `#if !defined(G)`,
 /// - `direct_ft_idents`: identifiers inside direct feature-test operator operands,
 /// - `wrapper_calls`: `W(...)` calls deferred for Rule 2 feature-test wrappers,
@@ -8410,6 +8505,7 @@ fn scan_cond_directive(
 ) -> CondDirectiveScan {
     let mut tested = Vec::new();
     let mut bare_if = Vec::new();
+    let mut all_idents = Vec::new();
     let mut not_defined_guard = None;
     let mut direct_ft_idents = Vec::new();
     let mut wrapper_calls = Vec::new();
@@ -8421,6 +8517,7 @@ fn scan_cond_directive(
             let t = lexer.next();
             if let TokKind::Identifier(sym) = t.kind {
                 tested.push(sym);
+                all_idents.push(sym);
                 let after = lexer.next();
                 let clean = matches!(after.kind, TokKind::Eod | TokKind::Eof);
                 if clean {
@@ -8454,6 +8551,12 @@ fn scan_cond_directive(
                 let t = lexer.next();
                 if matches!(t.kind, TokKind::Eod | TokKind::Eof) {
                     break;
+                }
+                if let TokKind::Identifier(id) = t.kind
+                    && interner.as_str(id) != "defined"
+                    && !all_idents.contains(&id)
+                {
+                    all_idents.push(id);
                 }
                 raw_toks.push(t);
             }
@@ -8676,6 +8779,7 @@ fn scan_cond_directive(
     CondDirectiveScan {
         tested,
         bare_if,
+        all_idents,
         not_defined_guard,
         direct_ft_idents,
         wrapper_calls,
@@ -9199,7 +9303,10 @@ fn parse_user_define_into_table(
         consume_to_eod(lexer, name_tok.kind);
         return None;
     };
-    let pparams = parse_define_params(lexer, interner)?;
+    let Some(pparams) = parse_define_params(lexer, interner) else {
+        table.entries.entry(name).or_default().has_non_identity_def = true;
+        return None;
+    };
 
     let mut tokens: Vec<CanonTok> = Vec::new();
     let mut body: Vec<BodyTok> = Vec::new();
@@ -11303,7 +11410,10 @@ fn analyze_instance(
 
                 // Mention = any running-text identifier with a read definition
                 // or that is open.
-                let Some(entry) = table.entries.get(&sym).filter(|e| e.has_def() || e.is_open())
+                let Some(entry) = table
+                    .entries
+                    .get(&sym)
+                    .filter(|e| (e.has_def() || e.is_open()) && !e.identity_self_def)
                 else {
                     if table.feature_test_exempted.contains(&sym) {
                         assumptions.push((span.lo, PlacementAssumptions::A3_FEATURE_TEST_OPERAND));
@@ -12696,7 +12806,7 @@ fn scan_macro_group(
                 if is_non_block_head_keyword(sym_str) {
                     has_non_block_head_kw = true;
                 }
-                if let Some(ae) = table.entries.get(&sym) {
+                if let Some(ae) = table.entries.get(&sym).filter(|ae| !ae.identity_self_def) {
                     if ae.has_scope_keyword {
                         has_scope_keyword = true;
                     }
@@ -13330,6 +13440,88 @@ fn is_skipped_literal_suffix_helper(
         && lexer.diagnostics().is_empty()
 }
 
+/// Whether `name` is eligible for object-like identity self-definition
+/// recognition (`#define X X`, WP-5326), excluding special preprocessing
+/// operators/keywords and fixed compiler dynamic built-ins.
+fn is_identity_self_define_name(name: &str) -> bool {
+    !matches!(name, "defined" | "__VA_OPT__" | "__VA_ARGS__" | "push_macro" | "pop_macro")
+        && !is_fixed_builtin_macro(name)
+}
+
+/// Returns true iff `canon` is a strict object-like identity self-definition
+/// (`#define X X`: non-function-like, non-variadic, single identifier token
+/// identical to `name`).
+fn is_identity_self_define(interner: &Interner, name: Symbol, canon: &CanonDef) -> bool {
+    if canon.func_like || canon.variadic {
+        return false;
+    }
+    let [CanonTok::Ident(tok)] = canon.tokens.as_slice() else {
+        return false;
+    };
+    *tok == name && is_identity_self_define_name(interner.as_str(name))
+}
+
+/// Reads only an exact physical object-like identity self-definition
+/// (`#define X X`) from a skipped directive without mutating the AST's
+/// interner (WP-5326).
+fn is_skipped_identity_self_define(
+    sm: &SourceManager,
+    opts: LexOptions,
+    row: &SkippedMacro,
+    syms: &Interner,
+) -> bool {
+    if !row.is_define()
+        || row.function_like
+        || sm.is_macro_loc(row.hash)
+        || sm.is_macro_loc(row.end)
+    {
+        return false;
+    }
+    let Some(row_name) = row.name() else {
+        return false;
+    };
+    if !is_identity_self_define_name(row_name) {
+        return false;
+    }
+    let (Some((base, _)), Some(len), Some((file, lo)), Some((end_file, hi))) = (
+        sm.entry_bounds(row.hash),
+        sm.same_entry_distance(row.hash, row.end),
+        sm.offset_of(row.hash),
+        sm.offset_of(row.end),
+    ) else {
+        return false;
+    };
+    let text = sm.text(file);
+    if file != end_file
+        || hi.checked_sub(lo) != Some(len)
+        || !text.is_char_boundary(lo as usize)
+        || !text.is_char_boundary(hi as usize)
+    {
+        return false;
+    }
+    let mut lexer = Lexer::new_in_range(sm, syms, file, lo..hi, base, opts);
+    lexer.set_in_directive(true);
+    lexer.set_keep_comments(false);
+    let [hash, directive, name, body, eod] = [(); 5].map(|()| lexer.next());
+    let (
+        TokKind::Identifier(directive),
+        TokKind::Identifier(name_id),
+        TokKind::Identifier(body_id),
+    ) = (directive.kind, name.kind, body.kind)
+    else {
+        return false;
+    };
+    hash.kind == TokKind::Punct(Punct::Hash)
+        && hash.span.lo == row.hash
+        && syms.as_str(directive) == "define"
+        && syms.as_str(name_id) == row_name
+        && name.span == row.name_span
+        && syms.as_str(body_id) == row_name
+        && matches!(eod.kind, TokKind::Eod | TokKind::Eof)
+        && lexer.offset() == hi
+        && lexer.diagnostics().is_empty()
+}
+
 /// Inspects a single live `Definition` for Part (2) per-command neutrality
 /// without mutating `syms` (WP-5278 / WP-5282).
 ///
@@ -13355,6 +13547,18 @@ fn analyze_pp_def_neutrality<'a>(
         };
     }
     let body: Vec<Token> = d.def.body().collect();
+    // Object-like identity self-definition `#define X X`: rescanning paints `X`
+    // blue and yields `X` unchanged (`[cpp.rescan]/2`), so it introduces no new
+    // scope keyword or bracket structure on expansion (WP-5326).
+    if !d.def.is_function_like()
+        && !d.def.is_variadic()
+        && is_identity_self_define_name(name)
+        && let [tok] = body.as_slice()
+        && let TokKind::Identifier(id) = tok.kind
+        && syms.as_str(id) == name
+    {
+        return (None, None, Vec::new());
+    }
     let params = d.def.params();
     let variadic_param = if d.def.is_variadic() { params.last().copied() } else { None };
 
@@ -13575,7 +13779,19 @@ impl<'a> NeutralityIndex<'a> {
                 && let Some(name) = row.name()
             {
                 all_macro_names.insert(name);
-                skipped_define_names.insert(name);
+                let has_live_func = defs_by_name.get(name).is_some_and(|defs| {
+                    defs.iter().any(|d| !d.def.is_builtin() && d.def.is_function_like())
+                });
+                let is_skipped_identity = !has_live_func
+                    && is_skipped_identity_self_define(
+                        sm,
+                        opts,
+                        row,
+                        scratch_syms.get_or_insert_with(Interner::new),
+                    );
+                if !is_skipped_identity {
+                    skipped_define_names.insert(name);
+                }
                 if literal_suffix_helpers.contains(name)
                     && !is_skipped_literal_suffix_helper(
                         sm,

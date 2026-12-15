@@ -3259,6 +3259,14 @@ The position must satisfy each step in order.
        rescan as a macro name ([cpp.rescan]).
        The helper itself and calls with other argument forms retain their
        paste obligation.
+       Likewise, an object-like identity self-definition (`#define X X`, with no
+       parameter list and a replacement list of strictly the single identifier
+       token `X`, excluding `defined`, `__VA_OPT__`, `__VA_ARGS__`,
+       `push_macro`, `pop_macro`, and fixed compiler dynamic built-ins) yields
+       `X` unchanged under `[cpp.rescan]/2` and is locally head-neutral; an
+       exact physical skipped `#define X X` of the same object-like form does
+       not trigger `Unknown(SkippedDefine)` unless the command also holds a
+       live function-like definition of `X` (WP-5326).
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
@@ -3522,8 +3530,34 @@ The position must satisfy each step in order.
      literal such as `_Pragma(...)`; any unparseable form or bare identifier
      outside `#pragma` marks every name unstable); `unstable*` closes over
      body identifiers. A name is *Fixed* if `!unstable*(n)`.
+   - **Identity self-definitions (WP-5326):** A user macro name `n` (excluding
+     `defined`, `__VA_OPT__`, `__VA_ARGS__`, `push_macro`, `pop_macro`, and
+     fixed compiler dynamic built-ins) whose every read `#define` across the
+     entire unit is an object-like identity self-definition (`#define n n`, no
+     parameter list and a replacement list of strictly the single identifier
+     token `n`) is neither `hot*` nor `unstable*`—and occurrences of `n` in
+     running text or macro argument groups are treated as ordinary non-macro
+     identifiers—when **all** of the following hold: (i) `n` has no non-identity,
+     function-like, platform, prefix (`-include`/`-imacros`/PCH), or
+     command-line (`-D`/`-U`) definition anywhere in the unit; (ii) `n` has no
+     `#undef n` anywhere in the unit (live or skipped); (iii) `n` does not
+     appear anywhere on any conditional directive line (`#if`, `#ifdef`,
+     `#ifndef`, `#elif`, `#elifdef`, `#elifndef`, live or skipped, guard or
+     non-guard) or in any macro-form `#include` operand; (iv) `n` has no
+     `push_macro`/`pop_macro` taint (`!all_unstable`); and (v) the unit has no
+     unread skipped inclusion (`Opaque`, exceeded lexing budget, or skipped
+     `#include_next`/`#import`). *Soundness:* Under `[cpp.rescan]/2`,
+     expanding `#define n n` paints `n` blue and produces the single token `n`
+     unchanged; because no conditional directive tests `n`, no `#undef` or
+     non-identity/external definition exists, and no unread skipped inclusion
+     can introduce one, defining or omitting `#define n n` produces identical
+     token streams in every configuration `C'`. Directives appearing after the
+     insertion point are *not* ignored by textual ordering alone: non-identity
+     conditional definitions (such as `#define namespace inline namespace`)
+     after the cut continue to populate the whole-unit name table and refuse.
    - **Mention:** a running-text identifier `n` that has a read definition or
-     is open, together with every paren group directly following it.
+     is open (excluding certified identity self-definitions above), together
+     with every paren group directly following it.
      `Hot(m)` holds if `hot*(n)`, its groups break B, a group (counted or
      shielded) holds a `hot*` identifier or an unclosed `paste*` reference,
      `n` is itself an unclosed `paste*` reference, or a group is unclosed or
