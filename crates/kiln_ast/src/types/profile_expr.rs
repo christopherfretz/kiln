@@ -386,8 +386,32 @@ impl Ast {
         remap: ProfileRemap<'_>,
         s: &mut EquivScratch,
     ) -> bool {
+        self.try_exprs_equivalent_shifted_remapped_in(a, b, shift, remap, s).unwrap_or(false)
+    }
+
+    /// Compare the shifted expression profiles if both can be formed.
+    /// Returns `None` when a profile refers to a removed enclosing parameter
+    /// or cannot otherwise be represented.
+    pub fn try_exprs_equivalent_shifted_in(
+        &self,
+        a: ExprId,
+        b: ExprId,
+        shift: DepthShift,
+        s: &mut EquivScratch,
+    ) -> Option<bool> {
+        self.try_exprs_equivalent_shifted_remapped_in(a, b, shift, ProfileRemap::NONE, s)
+    }
+
+    fn try_exprs_equivalent_shifted_remapped_in(
+        &self,
+        a: ExprId,
+        b: ExprId,
+        shift: DepthShift,
+        remap: ProfileRemap<'_>,
+        s: &mut EquivScratch,
+    ) -> Option<bool> {
         if !shift.is_active() && remap.is_empty() {
-            return self.exprs_equivalent_in(a, b, s);
+            return Some(self.exprs_equivalent_in(a, b, s));
         }
         let decls_active = !remap.decls.is_empty();
         s.a.clear();
@@ -400,7 +424,7 @@ impl Ast {
             &mut s.a,
             &mut s.stack,
         ) {
-            return false;
+            return None;
         }
         if !self.profile_walk_mode(
             Work::Expr(b),
@@ -410,9 +434,9 @@ impl Ast {
             &mut s.b,
             &mut s.stack,
         ) {
-            return false;
+            return None;
         }
-        s.a == s.b
+        Some(s.a == s.b)
     }
 
     /// True if canonical types `a` (at `shift.target`) and `b` (at
@@ -426,11 +450,24 @@ impl Ast {
         shift: DepthShift,
         s: &mut EquivScratch,
     ) -> bool {
+        self.try_types_equivalent_shifted_in(a, b, shift, s).unwrap_or(false)
+    }
+
+    /// Compare the shifted canonical type profiles if both can be formed.
+    /// Returns `None` when a profile refers to a removed enclosing parameter
+    /// or cannot otherwise be represented.
+    pub fn try_types_equivalent_shifted_in(
+        &self,
+        a: QualType,
+        b: QualType,
+        shift: DepthShift,
+        s: &mut EquivScratch,
+    ) -> Option<bool> {
         if !shift.is_active()
             || (!self.types.qflags(a).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
                 && !self.types.qflags(b).intersects(TypeFlags::DEPENDENT_INSTANTIATION))
         {
-            return self.types.same_type(a, b);
+            return Some(self.types.same_type(a, b));
         }
         s.a.clear();
         s.b.clear();
@@ -442,7 +479,7 @@ impl Ast {
             &mut s.a,
             &mut s.stack,
         ) {
-            return false;
+            return None;
         }
         if !self.profile_walk_mode(
             Work::Type(b),
@@ -452,9 +489,9 @@ impl Ast {
             &mut s.b,
             &mut s.stack,
         ) {
-            return false;
+            return None;
         }
-        s.a == s.b
+        Some(s.a == s.b)
     }
 
     fn profile_walk(&self, root: ExprId, out: &mut Vec<u32>, stack: &mut Vec<Work>) {

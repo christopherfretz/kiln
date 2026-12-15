@@ -4155,9 +4155,23 @@ Admission reports the first failed check in this order.
 10. Refuse an overlapping redeclaration, unqualified friend, block-scope
     declaration, or unqualified explicit specialization or instantiation.
     For friends, use the recorded entity binding or the selected
-    template-id's primary. This includes written friends in uninstantiated
-    class templates and in out-of-line class definitions. An ordinary
-    friend must belong to the receiving namespace after the edit.
+    template-id's primary. A directly written pre-paste friend with a
+    detached entity and a named class specialization can also conflict with
+    a corresponding overload in the receiving namespace. Compare the
+    parameters and template heads at the namespace template depth. Keep a
+    possible conflict when the signature depends on an enclosing class
+    parameter, including a non-template friend such as `friend int f(T);`.
+    An independently distinguishable overload is still admissible.
+    An ordinary friend must belong to the receiving namespace after the edit. A directly written unqualified friend that
+    declares a function or function template in a namespace-scope primary
+    class template before the paste does not conflict if the observed
+    translation unit has no named specialization in its family. Keep the
+    conflict as soon as the family has a specialization record, including a
+    named but uninstantiated specialization or a partial specialization. Such a friend is introduced at
+    instantiation ([temp.friend]/1). GCC can instantiate a specialization
+    that Kiln and Clang only name, for example as the type of a static data
+    member of another instantiated class. Continue to check written friends
+    after the paste and friends in out-of-line class definitions.
     An unqualified friend template-id can also conflict in a descendant
     namespace when it names the brought primary. A direct declaration of
     that primary visible in a closer namespace hides the forwarder.
