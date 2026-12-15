@@ -16,7 +16,7 @@ use kiln_lex::{
 use kiln_pp::{
     CondIx, CondKind, CondOutcome, DefSource, IncKind, IncOutcome, PpRecord, PpRecordScope,
     RecordFlags, ResolvedSkippedHeader, SkippedIncOperandKind, SkippedIncResolution,
-    SkippedIncludeLookup, SkippedLookupResult, SkippedTargetKey,
+    SkippedIncludeLookup, SkippedLookupResult, SkippedMacro, SkippedTargetKey,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -542,6 +542,8 @@ fn a5_policy_admits(policy: &A5ExternalMacroPolicy, deps: &A5Deps) -> bool {
     }
 }
 
+mod conditional_last_member;
+
 /// A witnessing conditional `(chain_opener, offending_arm)`.
 type CondWitness = (CondIx, CondIx);
 
@@ -956,6 +958,9 @@ struct NameEntry {
     /// Any read definition is object-like.
     any_obj_like: bool,
     first_canon: Option<CanonDef>,
+    /// One narrow declaration-shaped definition per site, or unavailable
+    /// if any user definition does not have that shape and conditional path.
+    conditional_member_defs: Option<Vec<conditional_last_member::Definition>>,
     /// Read definition violated B1 (bracket nesting) or B2 (bare `,`/variadic
     /// in counted group), or B3 (populated in `finalize` from `paren_refs`).
     breaks_b1: bool,
@@ -1356,6 +1361,16 @@ impl NameTable {
             MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
         );
         let e = self.entries.entry(name).or_default();
+        if !e.user_def || e.conditional_member_defs.is_some() {
+            e.conditional_member_defs =
+                conditional_last_member::Definition::read(interner, &canon, def_site.as_ref()).map(
+                    |def| {
+                        let mut defs = e.conditional_member_defs.take().unwrap_or_default();
+                        defs.push(def);
+                        defs
+                    },
+                );
+        }
         match (def_phys, e.single_def_site) {
             (Some(site), None) if !e.multiple_def_sites => e.single_def_site = Some(site),
             (Some(site), Some(prev)) if prev == site => {}
@@ -2329,6 +2344,7 @@ enum ScanEvent {
     Cond {
         hash: Loc,
         cond_ix: CondIx,
+        clean: bool,
     },
     Include {
         hash: Loc,
@@ -2834,6 +2850,7 @@ pub(crate) struct ConfigScopeIndex {
     /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop
     /// taint, mapped to all their read `#define` sites.
     pure_split_closers: FxHashMap<String, Vec<SplitMacroDefSite>>,
+    conditional_members: FxHashMap<String, conditional_last_member::ClosedChain>,
 }
 
 /// Bounds for transitive skipped-`#include` lex verification (WP-5271).
@@ -3165,8 +3182,11 @@ impl SkippedHeaderCache {
                                 }
                                 cond_kinds.push(ck);
                                 cond_norms.push(cond_scan.norm);
-                                events
-                                    .push(ScanEvent::Cond { hash, cond_ix: CondIx::from_index(0) });
+                                events.push(ScanEvent::Cond {
+                                    hash,
+                                    cond_ix: CondIx::from_index(0),
+                                    clean: cond_scan.clean,
+                                });
                             } else {
                                 match kw {
                                     "define" => {
@@ -5039,6 +5059,7 @@ impl ConfigScopeIndex {
                 pragma_pushed_or_popped: FxHashSet::default(),
                 pure_split_openers: FxHashMap::default(),
                 pure_split_closers: FxHashMap::default(),
+                conditional_members: FxHashMap::default(),
             };
         };
 
@@ -5735,6 +5756,19 @@ impl ConfigScopeIndex {
             }
         }
 
+        let conditional_members = conditional_last_member::closed_chains(
+            pp,
+            &interner,
+            opts,
+            &table,
+            &raw_instances,
+            &instances,
+            any_unread_skipped_include
+                || deferred
+                    .skipped_inc_sites
+                    .iter()
+                    .any(|&(_, hash, _)| !skipped_cache.sites.contains_key(&hash)),
+        );
         Self {
             has_bmi_image,
             defined_in_macro: table.defined_in_macro,
@@ -5757,6 +5791,7 @@ impl ConfigScopeIndex {
             pragma_pushed_or_popped: table.pragma_pushed_or_popped,
             pure_split_openers,
             pure_split_closers,
+            conditional_members,
         }
     }
 }
@@ -5832,7 +5867,7 @@ fn split_macro_pair_is_matched(
 /// `pop_macro`-tainted, and their read `#define` sites form a 1-to-1 bijection
 /// by `(instance_base, cond_arm_path)` with equal brace counts strictly before
 /// `opener_loc` in TU order.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_config_scope_with_exemptions(
     ast: &Ast,
     sm: &SourceManager,
@@ -5845,6 +5880,37 @@ pub(crate) fn check_config_scope_with_exemptions(
     outer_first: Option<DeclId>,
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
+) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
+    check_config_scope(
+        ast,
+        sm,
+        pp,
+        index,
+        opening,
+        at_gap_lo,
+        base,
+        at,
+        outer_first,
+        exempt_pairs,
+        options,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn check_config_scope(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    opening: DeclId,
+    at_gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    outer_first: Option<DeclId>,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+    allow_conditional_last_member: bool,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
     if cs.has_bmi_image {
@@ -5890,7 +5956,53 @@ pub(crate) fn check_config_scope_with_exemptions(
     evidence.merge(&check_instance_in_span_exempt(cs, base, floor, at, &exempt_locs, options)?);
 
     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
-    evidence.merge(&check_gap_r4(sm, pp, index, cs, base, at_gap_lo, at, &exempt_locs, options)?);
+    let conditional_member = (allow_conditional_last_member && !cs.conditional_members.is_empty())
+        .then(|| {
+            let member = index.neighbours(opening, base, at).0?;
+            if member.span.hi != at_gap_lo {
+                return None;
+            }
+            let start = conditional_last_member::member_start(ast, sm, pp, cs, base, member)?;
+            let (file, offset) = sm.offset_of(start)?;
+            let (before, before_base, before_at, before_gap) =
+                super::placement_admissible_lexical(ast, sm, pp, file, offset).ok()?;
+            if before.opening != opening
+                || before.next != Some(member.decl)
+                || before_base != base
+                || before_at != start
+            {
+                return None;
+            }
+            let evidence = check_config_scope(
+                ast,
+                sm,
+                pp,
+                index,
+                opening,
+                before_gap,
+                base,
+                start,
+                outer_first,
+                exempt_pairs,
+                options,
+                false,
+            )
+            .ok()?;
+            Some((start, evidence))
+        })
+        .flatten();
+    evidence.merge(&check_gap_r4(
+        sm,
+        pp,
+        index,
+        cs,
+        base,
+        at_gap_lo,
+        at,
+        &exempt_locs,
+        options,
+        conditional_member.as_ref(),
+    )?);
 
     // R4 for every enclosing namespace opening `O` of `at` (from `outer`
     // inwards, including `outer`, when `outer_first` is `Some`).
@@ -5936,7 +6048,18 @@ pub(crate) fn check_config_scope_with_exemptions(
         // R4 for the `#include` site on the includer path.
         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
-        evidence.merge(&check_gap_r4(sm, pp, index, cs, parent_base, g_lo, hash, &[], options)?);
+        evidence.merge(&check_gap_r4(
+            sm,
+            pp,
+            index,
+            cs,
+            parent_base,
+            g_lo,
+            hash,
+            &[],
+            options,
+            None,
+        )?);
         cur_base = parent_base;
     }
 
@@ -6706,7 +6829,18 @@ fn check_enclosing_openings_r4(
         // When `{` itself came from a macro invocation (e.g. `BEGIN_V`),
         // extend `g_hi` past the invocation so H3 inspects that mention too.
         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
-        evidence.merge(&check_gap_r4(sm, pp, index, cs, o_base, g_lo, g_hi, exempt_locs, options)?);
+        evidence.merge(&check_gap_r4(
+            sm,
+            pp,
+            index,
+            cs,
+            o_base,
+            g_lo,
+            g_hi,
+            exempt_locs,
+            options,
+            None,
+        )?);
 
         if stop_at_outer == Some(cur) {
             break;
@@ -6814,6 +6948,7 @@ fn check_gap_r4(
     g_hi: Loc,
     exempt_locs: &[Loc],
     options: &PlacementOptions,
+    conditional_member: Option<&(Loc, Step7Evidence)>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     if cs.tu_system_instances.contains(&base) {
         return Ok(Step7Evidence::default());
@@ -6859,6 +6994,14 @@ fn check_gap_r4(
             && !exempt_locs.contains(&m.lo)
             && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi)
         {
+            if let Some((start, prefix_evidence)) = conditional_member
+                && m.lo == *start
+                && m.hi == g_lo
+            {
+                evidence.merge(prefix_evidence);
+                evidence.insert_assumptions(PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER);
+                continue;
+            }
             if options.a6_observed_configurations
                 && let Some(deps) = &m.a6_deps
                 && deps.is_admissible()
@@ -7383,7 +7526,11 @@ fn lex_user_instance(
                             }
                             update_pass1_cond_stack(pp, cix, ck, &mut cond_stack);
                             cond_norms.push(cond_scan.norm);
-                            events.push(ScanEvent::Cond { hash, cond_ix: cix });
+                            events.push(ScanEvent::Cond {
+                                hash,
+                                cond_ix: cix,
+                                clean: cond_scan.clean,
+                            });
                         } else {
                             row_mismatch = true;
                         }
@@ -8243,6 +8390,7 @@ struct CondDirectiveScan {
     direct_ft_idents: Vec<Symbol>,
     wrapper_calls: Vec<(Symbol, usize, Vec<Symbol>)>,
     norm: Option<NormArmCond>,
+    clean: bool,
 }
 
 /// Scans a conditional directive's condition tokens to EOD, collecting:
@@ -8266,6 +8414,7 @@ fn scan_cond_directive(
     let mut direct_ft_idents = Vec::new();
     let mut wrapper_calls = Vec::new();
     let mut norm = None;
+    let mut clean_endif = false;
 
     match ck {
         CondKind::Ifdef | CondKind::Ifndef | CondKind::Elifdef | CondKind::Elifndef => {
@@ -8517,11 +8666,22 @@ fn scan_cond_directive(
             }
         }
         CondKind::Endif => {
-            consume_to_eod(lexer, TokKind::Other('#'));
+            let t = lexer.next();
+            clean_endif = matches!(t.kind, TokKind::Eod | TokKind::Eof);
+            consume_to_eod(lexer, t.kind);
         }
     }
 
-    CondDirectiveScan { tested, bare_if, not_defined_guard, direct_ft_idents, wrapper_calls, norm }
+    let clean = clean_endif || norm.is_some();
+    CondDirectiveScan {
+        tested,
+        bare_if,
+        not_defined_guard,
+        direct_ft_idents,
+        wrapper_calls,
+        norm,
+        clean,
+    }
 }
 
 fn update_pass1_cond_stack(
@@ -9824,7 +9984,7 @@ fn analyze_instance(
     while i < events.len() {
         let all_live = cond_stack.iter().all(|f| f.arm_is_live);
         match &events[i] {
-            &ScanEvent::Cond { hash, cond_ix } => {
+            &ScanEvent::Cond { hash, cond_ix, .. } => {
                 let norm = raw.cond_norms.get(cond_norm_idx).cloned().flatten();
                 cond_norm_idx += 1;
                 let crow = pp.cond(cond_ix);
@@ -10532,13 +10692,19 @@ fn analyze_instance(
                     f.known_undef.clear();
                 }
 
+                // Physical `#` location after any leading Phase-2 line splices
+                // (WP-5283): `inc_by_hash` and `open_operand_hashes` key on raw
+                // `hash`, while hazard/child positions use `tok_hash` so a cut
+                // at `#` of a spliced `#include` sits before that inclusion.
+                let tok_hash = after_leading_splices(sm, hash, opts);
+
                 // R3: macro-form operand must be all fixed (no unstable/platform/open/builtin ident).
                 if !is_header_name && open_operand_hashes.contains(&hash) {
                     let w = operand_idents
                         .iter()
                         .find_map(|&s| table.is_unstable(s).then(|| table.unstable_witness(s)))
                         .flatten();
-                    hazards.push(Hazard::new(hash, w, HazardCause::Other));
+                    hazards.push(Hazard::new(tok_hash, w, HazardCause::Other));
                     mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                     mark_innermost_live_hard(&mut cond_stack);
                     for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
@@ -10561,7 +10727,7 @@ fn analyze_instance(
 
                 let Some(&inc_idx) = inc_by_hash.get(&hash) else {
                     has_opaque_macro_effect = true;
-                    hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                    hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                     mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                     mark_innermost_live_hard(&mut cond_stack);
                     for f in &mut cond_stack {
@@ -10582,7 +10748,7 @@ fn analyze_instance(
                 match pp.incs()[inc_idx].outcome {
                     IncOutcome::Entered { base: child_base } => {
                         if tu_system_instances.contains(&child_base) {
-                            entered_sys_children.push(hash);
+                            entered_sys_children.push(tok_hash);
                             for f in &mut cond_stack {
                                 for p in &mut f.pending_pairs {
                                     p.note_sys_include(table, cxx_sym);
@@ -10593,7 +10759,7 @@ fn analyze_instance(
                             }
                             if system_includes_user.contains(&child_base) {
                                 hazards.push(Hazard::new(
-                                    hash,
+                                    tok_hash,
                                     None,
                                     HazardCause::SystemIncludesUserText,
                                 ));
@@ -10609,9 +10775,9 @@ fn analyze_instance(
                             live_at_boundary = true;
                             live_boundary_a6_deps = A6Deps::None;
                         } else if let Some(child) = done_children.get(&child_base) {
-                            entered_children.push(EnteredChild { hash, child_base });
+                            entered_children.push(EnteredChild { hash: tok_hash, child_base });
                             if !child.all_assumptions.is_empty() {
-                                assumptions.push((hash, child.all_assumptions));
+                                assumptions.push((tok_hash, child.all_assumptions));
                                 all_assumptions.insert(child.all_assumptions);
                             }
                             all_macro_ops.extend(child.all_macro_ops.iter().copied());
@@ -10639,7 +10805,7 @@ fn analyze_instance(
                                 }
                             }
                             if child.row_mismatch {
-                                hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                                hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                                 mark_innermost_non_guard_non_inert(
                                     &mut cond_stack,
                                     HazardCause::Other,
@@ -10653,7 +10819,7 @@ fn analyze_instance(
                                 let mut any_hard_for_a6 = false;
                                 let mut first_cause = None;
                                 for (_, mut ch_h) in child_summaries {
-                                    ch_h.at = hash;
+                                    ch_h.at = tok_hash;
                                     first_cause.get_or_insert(ch_h.cause);
                                     if ch_h.waived_by_a5.is_none() {
                                         any_non_a5 = true;
@@ -10753,7 +10919,7 @@ fn analyze_instance(
                             }
                         } else {
                             has_opaque_macro_effect = true;
-                            hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                            hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                             mark_innermost_non_guard_non_inert(
                                 &mut cond_stack,
                                 HazardCause::Other,
@@ -10775,7 +10941,7 @@ fn analyze_instance(
                         }
                     }
                     IncOutcome::SkippedOnce | IncOutcome::SkippedGuard { .. } => {
-                        skipped_guard_children.push((hash, pp.incs()[inc_idx].file));
+                        skipped_guard_children.push((tok_hash, pp.incs()[inc_idx].file));
                         for f in &mut cond_stack {
                             for p in &mut f.pending_pairs {
                                 p.note_guard_skipped_include(table);
@@ -10792,7 +10958,7 @@ fn analyze_instance(
                     | IncOutcome::Malformed
                     | IncOutcome::Embedded => {
                         has_opaque_macro_effect = true;
-                        hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                        hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                         mark_innermost_non_guard_non_inert(
                             &mut cond_stack,
                             HazardCause::Other,
@@ -13059,6 +13225,111 @@ fn def_provenance(
     NonNeutralMacroProvenance { file, line, loc, reason }
 }
 
+/// Recognizes only a helper whose sole parameter occurs once, as the left
+/// operand of a literal-suffix paste ([cpp.concat], [lex.ppnumber]).
+fn is_literal_suffix_helper(def: &kiln_pp::MacroDef, syms: &Interner) -> bool {
+    let [param] = def.params() else { return false };
+    if def.is_builtin() || !def.is_function_like() || def.is_variadic() {
+        return false;
+    }
+    let mut body = def.body().map(|t| t.kind);
+    let (Some(left), Some(paste), Some(right), None) =
+        (body.next(), body.next(), body.next(), body.next())
+    else {
+        return false;
+    };
+    is_literal_suffix_paste(*param, [left, paste, right], syms)
+}
+
+fn is_literal_suffix_paste(param: Symbol, body: [TokKind; 3], syms: &Interner) -> bool {
+    let [TokKind::Identifier(left), TokKind::Punct(Punct::HashHash), TokKind::Identifier(suffix)] =
+        body
+    else {
+        return false;
+    };
+    left == param
+        && suffix != param
+        && matches!(
+            syms.as_str(suffix),
+            "u" | "U"
+                | "l"
+                | "L"
+                | "ll"
+                | "LL"
+                | "ul"
+                | "uL"
+                | "Ul"
+                | "UL"
+                | "lu"
+                | "lU"
+                | "Lu"
+                | "LU"
+                | "ull"
+                | "uLL"
+                | "Ull"
+                | "ULL"
+                | "llu"
+                | "llU"
+                | "LLu"
+                | "LLU"
+        )
+}
+
+/// Reads only an exact physical definition of the suffix helper from a
+/// skipped directive. The scratch lexer leaves the AST's symbols alone.
+fn is_skipped_literal_suffix_helper(
+    sm: &SourceManager,
+    opts: LexOptions,
+    row: &SkippedMacro,
+    syms: &Interner,
+) -> bool {
+    if !row.is_define()
+        || !row.function_like
+        || sm.is_macro_loc(row.hash)
+        || sm.is_macro_loc(row.end)
+    {
+        return false;
+    }
+    let (Some((base, _)), Some(len), Some((file, lo)), Some((end_file, hi))) = (
+        sm.entry_bounds(row.hash),
+        sm.same_entry_distance(row.hash, row.end),
+        sm.offset_of(row.hash),
+        sm.offset_of(row.end),
+    ) else {
+        return false;
+    };
+    let text = sm.text(file);
+    if file != end_file
+        || hi.checked_sub(lo) != Some(len)
+        || !text.is_char_boundary(lo as usize)
+        || !text.is_char_boundary(hi as usize)
+    {
+        return false;
+    }
+    let mut lexer = Lexer::new_in_range(sm, syms, file, lo..hi, base, opts);
+    lexer.set_in_directive(true);
+    lexer.set_keep_comments(false);
+    let [hash, directive, name, open, param, close, left, paste, right, eod] =
+        [(); 10].map(|()| lexer.next());
+    let (TokKind::Identifier(directive), TokKind::Identifier(name_id), TokKind::Identifier(param)) =
+        (directive.kind, name.kind, param.kind)
+    else {
+        return false;
+    };
+    hash.kind == TokKind::Punct(Punct::Hash)
+        && hash.span.lo == row.hash
+        && syms.as_str(directive) == "define"
+        && row.name() == Some(syms.as_str(name_id))
+        && name.span == row.name_span
+        && open.kind == TokKind::Punct(Punct::LParen)
+        && !open.has(TokFlags::LEADING_SPACE)
+        && close.kind == TokKind::Punct(Punct::RParen)
+        && is_literal_suffix_paste(param, [left.kind, paste.kind, right.kind], syms)
+        && eod.kind == TokKind::Eod
+        && lexer.offset() == hi
+        && lexer.diagnostics().is_empty()
+}
+
 /// Inspects a single live `Definition` for Part (2) per-command neutrality
 /// without mutating `syms` (WP-5278 / WP-5282).
 ///
@@ -13074,6 +13345,7 @@ fn analyze_pp_def_neutrality<'a>(
     name: &str,
     d: &kiln_pp::Definition,
     all_macro_names: &FxHashSet<&'a str>,
+    literal_suffix_helpers: &FxHashSet<&'a str>,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     if d.def.is_builtin() {
         return if is_fixed_builtin_macro(name) {
@@ -13184,6 +13456,18 @@ fn analyze_pp_def_neutrality<'a>(
                     if is_scope_keyword(s) {
                         has_scope_keyword = true;
                     }
+                    // The argument adjacent to ## is used as written. A
+                    // single pp-number stays a pp-number after suffix
+                    // pasting and its result cannot be rescanned as a name.
+                    if let [_, open, arg, close, ..] = &body[k..]
+                        && open.kind == TokKind::Punct(Punct::LParen)
+                        && arg.kind == TokKind::PpNumber
+                        && close.kind == TokKind::Punct(Punct::RParen)
+                        && literal_suffix_helpers.contains(s)
+                    {
+                        k += 4;
+                        continue;
+                    }
                     if s != name
                         && !matches!(s, "__VA_OPT__" | "__VA_ARGS__")
                         && !is_fixed_builtin_macro(s)
@@ -13248,9 +13532,9 @@ fn analyze_pp_def_neutrality<'a>(
 /// cycle detection:
 /// - Any referenced macro that evaluates to `NonNeutral(prov)` makes the
 ///   referring macro `NonNeutral(prov)` (precedence over `Unknown`).
-/// - Cycles (`A -> B -> A`), unresolved bare aliases, token pastes (`##`), and
-///   references to `Unknown` macros stay `Unknown(MacroAlias)` (or the local
-///   `Unknown` reason).
+/// - Unproved token pastes remain `Unknown(TokenPaste)` through references.
+///   Cycles, unresolved bare aliases and other unresolved references use
+///   `Unknown(MacroAlias)` or retain the local `Unknown` reason.
 /// - If every referenced macro closes to `HeadNeutral` and the body itself is
 ///   balanced and head-neutral, the referring macro closes to `HeadNeutral`.
 struct NeutralityIndex<'a> {
@@ -13261,6 +13545,7 @@ struct NeutralityIndex<'a> {
     skipped_define_names: FxHashSet<&'a str>,
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
+    literal_suffix_helpers: FxHashSet<&'a str>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
 }
 
@@ -13277,13 +13562,30 @@ impl<'a> NeutralityIndex<'a> {
             all_macro_names.insert(dname);
             defs_by_name.entry(dname).or_default().push(d);
         }
-        let mut skipped_define_names: FxHashSet<&'a str> = FxHashSet::default();
-        for sm_row in pp.skipped_macros() {
-            if sm_row.is_define()
-                && let Some(sname) = sm_row.name()
+        let mut literal_suffix_helpers: FxHashSet<&str> = defs_by_name
+            .iter()
+            .filter_map(|(&name, defs)| {
+                defs.iter().all(|d| is_literal_suffix_helper(&d.def, syms)).then_some(name)
+            })
+            .collect();
+        let mut skipped_define_names = FxHashSet::default();
+        let mut scratch_syms = None;
+        for row in pp.skipped_macros() {
+            if row.is_define()
+                && let Some(name) = row.name()
             {
-                all_macro_names.insert(sname);
-                skipped_define_names.insert(sname);
+                all_macro_names.insert(name);
+                skipped_define_names.insert(name);
+                if literal_suffix_helpers.contains(name)
+                    && !is_skipped_literal_suffix_helper(
+                        sm,
+                        opts,
+                        row,
+                        scratch_syms.get_or_insert_with(Interner::new),
+                    )
+                {
+                    literal_suffix_helpers.remove(name);
+                }
             }
         }
         let mut push_pop_names: FxHashSet<&'a str> = FxHashSet::default();
@@ -13291,6 +13593,7 @@ impl<'a> NeutralityIndex<'a> {
             let ename = syms.as_str(ev.name);
             all_macro_names.insert(ename);
             push_pop_names.insert(ename);
+            literal_suffix_helpers.remove(ename);
         }
         Self {
             sm,
@@ -13300,6 +13603,7 @@ impl<'a> NeutralityIndex<'a> {
             skipped_define_names,
             push_pop_names,
             all_macro_names,
+            literal_suffix_helpers,
             memo: FxHashMap::default(),
         }
     }
@@ -13367,13 +13671,16 @@ impl<'a> NeutralityIndex<'a> {
                     name,
                     d,
                     &self.all_macro_names,
+                    &self.literal_suffix_helpers,
                 );
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
                 }
                 if let Some(u) = unk
-                    && first_unknown.is_none()
+                    && (first_unknown.is_none()
+                        || (u == UnknownNeutralityReason::TokenPaste
+                            && first_unknown == Some(UnknownNeutralityReason::MacroAlias)))
                 {
                     first_unknown = Some(u);
                 }
@@ -13394,7 +13701,7 @@ impl<'a> NeutralityIndex<'a> {
 
         // Close referenced macros transitively; `NonNeutral` always takes
         // precedence over `Unknown`.
-        let mut any_ref_unknown = false;
+        let mut ref_unknown = None;
         let mut hit_cycle = false;
         for ref_name in referenced {
             let (ref_verdict, ref_cycle) = self.eval_local_rec(ref_name, visiting, cycle_unknown);
@@ -13408,8 +13715,11 @@ impl<'a> NeutralityIndex<'a> {
                     self.memo.insert(name, v.clone());
                     return (v, false);
                 }
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste) => {
+                    ref_unknown = Some(UnknownNeutralityReason::TokenPaste);
+                }
                 ExternalMacroNeutrality::Unknown(_) => {
-                    any_ref_unknown = true;
+                    ref_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
                 }
                 ExternalMacroNeutrality::HeadNeutral => {}
             }
@@ -13417,10 +13727,15 @@ impl<'a> NeutralityIndex<'a> {
 
         visiting.remove(name);
 
-        let verdict = if let Some(u) = first_unknown {
+        let unknown = match (first_unknown, ref_unknown) {
+            (
+                Some(UnknownNeutralityReason::MacroAlias),
+                Some(UnknownNeutralityReason::TokenPaste),
+            ) => ref_unknown,
+            _ => first_unknown.or(ref_unknown),
+        };
+        let verdict = if let Some(u) = unknown {
             ExternalMacroNeutrality::Unknown(u)
-        } else if any_ref_unknown {
-            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
         } else if self.skipped_define_names.contains(name) {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
         } else if self.push_pop_names.contains(name) {
@@ -13822,6 +14137,7 @@ mod tests {
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
             pure_split_closers: FxHashMap::default(),
+            conditional_members: FxHashMap::default(),
         };
         let default_opts = PlacementOptions::off();
         assert!(matches!(
