@@ -2397,7 +2397,15 @@ fn namespace_member(ast: &Ast, mut d: DeclId) -> Result<Option<DeclId>, NsViewEr
         {
             member = None;
             Some(owner)
-        } else if is_friend_decl(ast, d) || ast.is_block_scope_extern(d) {
+        } else if ast.is_block_scope_extern(d)
+            || (is_friend_decl(ast, d)
+                && ast.decls.lexical_ctx(d).is_some_and(|owner| {
+                    ast.enclosing_namespace_by_ctx(owner) == ast.enclosing_namespace_by_ctx(d)
+                }))
+        {
+            // An unqualified friend follows its enclosing class. A friend
+            // naming a member of a different namespace uses that member's
+            // owner after its declarator-id ([basic.lookup.unqual]).
             ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx())
         } else {
             if !matches!(

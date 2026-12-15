@@ -2496,7 +2496,7 @@ fn certify_friend_only_declarator(
     }
     let Some(entity) = row.entity.map(|d| ast.first(d)) else { return Ok(false) };
     if !ast.decls.get(entity).kind().is_function()
-        || ast.decls.get(entity).misc().friend() == kiln_ast::decl::FriendKind::None
+        || ast.decls.get(entity).misc().friend() == FriendKind::None
     {
         return Ok(false);
     }
@@ -2663,6 +2663,16 @@ fn verify_split_ool_body_rows(
             continue;
         }
         let interior = refs.get(row_id);
+        if interior.role == RefRole::Redecl
+            && let Some(block) = refs.declared(row_id)
+            && ast.is_block_scope_extern(block)
+        {
+            // Its unqualified declarator is attached to the namespace
+            // of the enclosing definition. Check that attachment against
+            // every owning declaration of the same entity.
+            session.projected_owner(block).map_err(|_| R::QualifierUnstable)?;
+            continue;
+        }
         if interior.qualifier.link() != QualLink::None
             || matches!(interior.role, RefRole::Member | RefRole::Designator | RefRole::Label)
             || interior.how == RefLookup::Builtin

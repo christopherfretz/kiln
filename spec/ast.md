@@ -6499,10 +6499,12 @@ The replacement and declarator form queries require their spelling to name
 an earlier declaration of the entity in a namespace that the lexical namespace
 of the site encloses. For a member declarator, the namespace portion follows
 the first class component. A class whose owning declarations all move carries
-its out-of-line members with it. The declarator certificate covers its name.
-The remaining names in the declaration are checked separately in the same
-projection. A declaration of an entity that stays continues to use the
-retained namespace.
+its out-of-line members with it. A moving declarator also requires the
+interior lookup check from WP-5205. An interior name can have a valid
+separate edit while its current spelling still prevents certification of
+the declarator. A block-scope extern must remain attached to the same
+projected entity as its owning declarations. An entity that stays continues
+to use the retained namespace.
 
 ###### Split redeclaration detail queries (WP-5198)
 
