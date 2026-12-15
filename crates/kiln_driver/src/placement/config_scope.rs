@@ -7,11 +7,13 @@
 //! [`PlacementIndex`].
 
 mod compiler_call;
+mod enum_alias;
 mod export_annotation;
 mod numeric_fallback;
 mod pieces;
 mod skipped_definition;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
@@ -16687,15 +16689,17 @@ fn analyze_replacement<'a>(
 /// - If every referenced macro closes to `HeadNeutral` and the body itself is
 ///   balanced and head-neutral, the referring macro closes to `HeadNeutral`.
 struct NeutralityIndex<'a> {
+    ast: &'a Ast,
     sm: &'a SourceManager,
+    pp: &'a PpRecord,
     syms: &'a Interner,
     opts: LexOptions,
     defs_by_name: FxHashMap<&'a str, Vec<&'a kiln_pp::Definition>>,
-    pp: &'a PpRecord,
     skipped_defines: FxHashMap<&'a str, Vec<&'a SkippedMacro>>,
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
+    enumerator_locs: OnceCell<FxHashMap<Symbol, Vec<Loc>>>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
 }
 
@@ -16746,15 +16750,17 @@ impl<'a> NeutralityIndex<'a> {
             literal_suffix_helpers.remove(ename);
         }
         Self {
+            ast,
             sm,
+            pp,
             syms,
             opts,
             defs_by_name,
-            pp,
             skipped_defines,
             push_pop_names,
             all_macro_names,
             literal_suffix_helpers,
+            enumerator_locs: OnceCell::new(),
             memo: FxHashMap::default(),
         }
     }
@@ -16815,7 +16821,13 @@ impl<'a> NeutralityIndex<'a> {
                         any_obj = true;
                     }
                 }
-                let (nn, unk, refs) = analyze_pp_def_neutrality(self, name, d);
+                let (nn, mut unk, refs) = analyze_pp_def_neutrality(self, name, d);
+                if nn.is_none()
+                    && unk == Some(UnknownNeutralityReason::MacroAlias)
+                    && enum_alias::prove_def(self, name, d)
+                {
+                    unk = None;
+                }
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;

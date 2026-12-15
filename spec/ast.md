@@ -3432,6 +3432,21 @@ The position must satisfy each step in order.
        a single live definition, no changes to its macro state and a
        declaration boundary before the invocation. Calls, stringification,
        paste, ordinary aliases and expression uses cannot establish this proof.
+       An object-like file definition whose replacement list (after stripping
+       optional balanced outer parentheses) is a single non-keyword identifier
+       `I` also closes a bare-alias obligation when the preprocessing record is
+       complete and proves `I` is a non-macro enumerator (WP-5318): `I` has no
+       recorded live or skipped definition, undefinition, macro-stack change,
+       conditional-directive mention, or live/skipped macro definition pairing
+       `defined` with `I`; and `I` is declared at a non-macro file location as
+       an `EnumConstant` of a complete, non-template, file-scope (translation
+       unit, linkage specification, or namespace) unscoped `enum` strictly
+       preceding the `#define` in the same inclusion instance, with every
+       conditional arm enclosing the enumerator also enclosing the `#define`.
+       Ordinary record-completeness, skipped-definition, and never-entered
+       header checks still apply (so unentered skipped inclusions stay
+       `Unknown(NeverEnteredHeader)` when A6 is OFF and produce
+       `SkippedInclude` receipts when A6 is ON).
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
