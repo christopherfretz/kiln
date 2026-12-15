@@ -78,12 +78,16 @@ fn wp5333_derived_tests_preserve_other_products_and_unexpanded_operands() {
 #[test]
 fn wp5333_forwarding_preserves_unrelated_products() {
     // Argument prescan can substitute -DVE_Z=VE_W before MKA
-    // receives the operand. Binding VE_Z removes that uncertainty.
+    // receives the operand. Bind both pieces, including HA which could rescan
+    // if the other operand disappeared.
     let call = "#define CALL(x) MKA(x)\n#if CALL(VE_Z)\n#endif\n#define NUMBER(x) 1##x";
     check("open forwarded", call, "MK(W)", false);
     check("open numeric", call, "v = NUMBER(2)", true);
     for (label, test) in [
-        ("bound forwarded", "#define VE_Z VE_Z\n#define CALL(x) MKA(x)\n#if CALL(VE_Z)"),
+        (
+            "bound forwarded",
+            "#define HA HA\n#define VE_Z VE_Z\n#define CALL(x) MKA(x)\n#if CALL(VE_Z)",
+        ),
         ("variadic", "#define CALL(...) HA##__VA_ARGS__\n#if CALL(VE_Z)"),
         ("va_opt", "#define CALL(...) __VA_OPT__(HA##VE_Z)\n#if CALL(x)"),
         ("bare alias", "#define CALL MKA\n#if CALL(VE_Z)"),
