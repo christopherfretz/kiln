@@ -2,16 +2,13 @@
 
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
-use kiln_pp::{
-    CondIx, CondKind, CondOutcome, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
-    SkippedMacro,
-};
+use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
 use kiln_source::{Loc, SourceManager};
 
 use super::{
     A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
     check_skipped_inclusions_for_neutrality, collect_entered_files, condition_stack,
-    has_live_never_entered_header,
+    has_live_never_entered_header, short_range_tokens,
 };
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
@@ -24,11 +21,16 @@ fn integer(sm: &SourceManager, opts: LexOptions, token: Token, suffix: &str) -> 
     let mut spelling = kiln_lex::clean(spelling, token.kind, opts.trigraphs);
     spelling.push_str(suffix);
     let number = classify_number_in(&spelling, opts.std, opts.c);
-    let NumberClass::Integer(lit) = number.class else { return None };
+    let NumberClass::Integer(lit) = number.class else {
+        return None;
+    };
     if number.has_error
         || lit.imaginary
         || lit.ud_suffix.is_some()
-        || !matches!(lit.suffix.size, IntSize::None | IntSize::Long | IntSize::LongLong)
+        || !matches!(
+            lit.suffix.size,
+            IntSize::None | IntSize::Long | IntSize::LongLong
+        )
     {
         return None;
     }
@@ -48,8 +50,14 @@ fn unparenthesized(mut tokens: &[Token]) -> &[Token] {
 
 pub(super) fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
     pp.undefs().iter().any(|row| syms.as_str(row.name) == name)
-        || pp.stack_events().iter().any(|row| syms.as_str(row.name) == name)
-        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
+        || pp
+            .stack_events()
+            .iter()
+            .any(|row| syms.as_str(row.name) == name)
+        || pp
+            .skipped_macros()
+            .iter()
+            .any(|row| row.is_undef() && row.name() == Some(name))
 }
 
 fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) -> Option<u128> {
@@ -59,7 +67,9 @@ fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) ->
             if open.kind == TokKind::Punct(Punct::LParen)
                 && close.kind == TokKind::Punct(Punct::RParen) =>
         {
-            let TokKind::Identifier(sym) = name.kind else { return None };
+            let TokKind::Identifier(sym) = name.kind else {
+                return None;
+            };
             let name = index.syms.as_str(sym);
             if !index.literal_suffix_helpers.contains(name)
                 || macro_state_changes(pp, index.syms, name)
@@ -136,23 +146,13 @@ fn fallback_guard(
     if cond.outcome() != CondOutcome::NotTaken
         || endif.kind() != CondKind::Endif
         || endif.outcome() != CondOutcome::Closes
+        || row.parent().is_some()
+        || Some(sm.offset_of(row.hash)?.0) != pp.main_file()
     {
         return None;
     }
-    match (row.parent(), pp.inclusion_of(sm, row.hash)) {
-        (None, IncContext::Main) => {}
-        (Some(parent), IncContext::Inclusion(actual)) if parent == actual => {
-            let inc = pp.inc(parent);
-            if !matches!(inc.kind, IncKind::Include | IncKind::IncludeNext)
-                || !matches!(inc.outcome, IncOutcome::Entered { .. })
-            {
-                return None;
-            }
-        }
-        _ => return None,
-    }
     let syms = Interner::new();
-    let toks = range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
+    let toks = short_range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
     let name_kind = TokKind::Identifier(syms.intern(name));
     let defined = TokKind::Identifier(syms.intern("defined"));
     let kinds: Vec<_> = toks.iter().map(|t| t.kind).collect();
@@ -173,8 +173,8 @@ fn fallback_guard(
         _ => return None,
     }
     // This excludes other directives, ordinary tokens and scope changes.
-    if !range_tokens(sm, &syms, opts, cond.end, row.hash, false)?.is_empty()
-        || !range_tokens(sm, &syms, opts, row.end, endif.hash, false)?.is_empty()
+    if !short_range_tokens(sm, &syms, opts, cond.end, row.hash, false)?.is_empty()
+        || !short_range_tokens(sm, &syms, opts, row.end, endif.hash, false)?.is_empty()
     {
         return None;
     }
@@ -188,8 +188,10 @@ fn skipped_integer(
     name: &str,
 ) -> Option<u128> {
     let syms = Interner::new();
-    let toks = range_tokens(sm, &syms, opts, row.hash, row.end, true)?;
-    let [hash, directive, macro_name, replacement @ ..] = toks.as_slice() else { return None };
+    let toks = short_range_tokens(sm, &syms, opts, row.hash, row.end, true)?;
+    let [hash, directive, macro_name, replacement @ ..] = toks.as_slice() else {
+        return None;
+    };
     if hash.kind != TokKind::Punct(Punct::Hash)
         || directive.kind != TokKind::Identifier(syms.intern("define"))
         || macro_name.kind != TokKind::Identifier(syms.intern(name))
@@ -197,7 +199,9 @@ fn skipped_integer(
     {
         return None;
     }
-    let [number] = unparenthesized(replacement) else { return None };
+    let [number] = unparenthesized(replacement) else {
+        return None;
+    };
     integer(sm, opts, *number, "")
 }
 
@@ -244,69 +248,80 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-pub(super) fn prove(
+pub(super) fn prove<'a>(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    arms: &CondArmMap,
+    arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
     let sm = index.sm;
-    if macro_state_changes(pp, index.syms, name) {
+    // No user fallback can come from the resource header alone.
+    if !pp.skipped_macros().iter().any(|row| {
+        row.parent().is_none()
+            && row.name() == Some(name)
+            && row
+                .cond()
+                .is_some_and(|arm| pp.cond(arm).outcome() == CondOutcome::NotTaken)
+    }) || macro_state_changes(pp, index.syms, name)
+    {
         return None;
     }
-    let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };
+    let [live] = index.defs_by_name.get(name)?.as_slice() else {
+        return None;
+    };
     if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
         return None;
     }
-    let (base, _) = sm.entry_bounds(live.hash)?;
-    let syms = Interner::new();
-    let name_kind = TokKind::Identifier(syms.intern(name));
-    for arm in condition_stack(sm, pp, base, live.hash) {
-        let cond = pp.cond(arm);
-        // A conditional provider can be displaced by an external definition,
-        // including a file whose include guard uses the queried name itself.
-        if cond.outcome() != CondOutcome::Taken
-            || !cond.is_guard()
-            || range_tokens(sm, &syms, index.opts, cond.cond, cond.end, true)?
-                .iter()
-                .any(|token| token.kind == name_kind)
-        {
-            return None;
-        }
-    }
     let body: Vec<_> = live.def.body().collect();
     let value = live_integer(index, pp, &body)?;
-    let mut deps = A6Deps::None;
-    for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
+    let mut main_fallback = false;
+    let mut targets = Vec::new();
+    for row in pp
+        .skipped_macros()
+        .iter()
+        .filter(|row| row.name() == Some(name))
+    {
         if !row.is_define() || row.function_like {
             return None;
         }
-        let (chain, arm) = if let Some(arm) = fallback_guard(sm, pp, index.opts, row, name) {
+        let target = if let Some(arm) = fallback_guard(sm, pp, index.opts, row, name) {
             if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                 != std::cmp::Ordering::Less
                 || skipped_integer(sm, index.opts, row, name)? != value
             {
                 return None;
             }
+            main_fallback = true;
             (arm, arm)
         } else {
             resource_stdint_alternative(sm, pp, row, name, value)?
         };
-        let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
-            return None;
-        };
-        deps.insert_lookup(target);
+        targets.push(target);
     }
-    if deps.is_none() {
+    if !main_fallback {
         return None;
     }
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
+    let arms = arms();
+    let mut deps = A6Deps::None;
+    for (chain, arm) in targets {
+        let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
+            return None;
+        };
+        deps.insert_lookup(target);
+    }
     deps.merge(
-        &check_skipped_inclusions_for_neutrality(sm, pp, &entered, &PlacementOptions::with_a6())
-            .ok()?,
+        &check_skipped_inclusions_for_neutrality(
+            || arms,
+            index,
+            pp,
+            &entered,
+            &PlacementOptions::with_a6(),
+        )
+        .ok()?,
     );
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }

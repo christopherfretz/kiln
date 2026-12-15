@@ -47,6 +47,7 @@ using namespace leaf;
 using namespace right;
 template<class T> int bridge_call(T v) { return combine(v); }
 using late::combine;
+using right::combine;
 inline int instantiate() { return bridge_call(short(1)); }
 }
 namespace extra_ops {
@@ -68,4 +69,27 @@ template<class T> auto qualified_call(T value) {
 }
 inline int instantiate() { return qualified_call(short(1)); }
 template<class T> void deferred(T value) { T::unknown(value); }
+}
+namespace route_source {
+constexpr int replaced_pick(int) { return 1; }
+}
+namespace route_short {
+using route_source::replaced_pick;
+}
+namespace route_source {
+constexpr int replaced_pick(long) { return 2; }
+}
+namespace route_wide {
+using route_source::replaced_pick;
+}
+namespace route_late {
+using route_source::replaced_pick;
+}
+namespace replaced_scope {
+using route_short::replaced_pick;
+using route_wide::replaced_pick;
+template<class T> constexpr int call(T v) { return replaced_pick(v); }
+template<class T> constexpr int qualified_call(T v) { return replaced_scope::replaced_pick(v); }
+using route_late::replaced_pick;
+inline int instantiate() { return call(1) + qualified_call(1); }
 }

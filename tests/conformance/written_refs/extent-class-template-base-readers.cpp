@@ -8,11 +8,11 @@
 // constant expression. Every reader whose value depends on the choice
 // charges (`unaccounted=1`), with the class first instantiated under the key
 // (`k`), before it (`i`), or the property itself evaluated before the key
-// (`w`). The clean twins (`c`, a pure choice) of the class-property traits
-// stay complete; the other clean twins charge (known conservative charges),
-// since the layout, the implicit members' exception specifications and the
-// constant evaluation of a class template specialization are not proved part
-// by part.
+// (`w`). The clean twins (`c`, a pure choice) of the class-property traits and
+// aggregate initialization in `KAgg` (`KAg<Agc<long>>`, WP-5099) stay
+// complete; the other clean twins charge (known conservative charges), since
+// the layout, the implicit members' exception specifications and the constant
+// evaluation of a class template specialization are not proved part by part.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-base-readers.refs
