@@ -14173,6 +14173,16 @@ both arms of a conditional expression. A substituted non-type parameter
 encodes its replacement. Unsupported expressions still make the key
 unavailable.
 
+A block-scope function declaration or `extern` variable declaration
+(WP-5356, [basic.link]/6, [dcl.meaning.general]) names an entity of the
+innermost enclosing namespace, including the global namespace. Its
+identity uses that owner even when the first declaration appears inside
+a member function, lambda or nested block. A namespace redeclaration
+and the block declaration share one key in either order. An instantiated
+block declaration uses its substituted signature. The C language linkage
+rule still applies. A block declaration by itself introduces no binding
+into namespace lookup.
+
 A specialization key (WP-5342) contains its kind, its primary template's
 identity and canonical arguments. Type aliases transparently name the
 same type. Each named entity in an argument uses its own semantic
@@ -14216,8 +14226,9 @@ and linkage typedefs. A declaration's position and physical source
 path do not enter its identity. An unnamed record without a linkage
 typedef, or an unnamed enumeration with neither a linkage typedef nor
 an enumerator, has no key. A signature requiring such a type also
-returns `None`. Internal-linkage C++ declarations, block-scope entities
-and unsupported dependent expressions return `None`. The client can handle those cases with its own correspondence evidence.
+returns `None`. Internal-linkage C++ declarations, entities whose target
+scope is a block and unsupported dependent expressions return `None`.
+The client can handle those cases with its own correspondence evidence.
 
 **Selective namespace correspondence (WP-5220).**
 `DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
@@ -14258,7 +14269,10 @@ the target key for `decl_key` and the introduction key for `found_key`.
 Plan construction checks the pre-edit destination paths and names,
 including candidates found through inline namespaces and using-directives.
 It also checks directly recorded declarations hidden from qualified lookup,
-including hidden friends and declarations invisible under module lookup.
+including hidden friends, block-scope extern declarations targeting
+that namespace and declarations invisible under module lookup. The
+namespace entity named by a block declaration has its own placement,
+independent of the function containing the declaration.
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],

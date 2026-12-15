@@ -1027,3 +1027,6 @@ inline namespace y {{ namespace dest {{}} }}
 
 #[path = "decl_identity_move/written.rs"]
 mod written;
+
+#[path = "decl_identity_move/block_externs.rs"]
+mod block_externs;
