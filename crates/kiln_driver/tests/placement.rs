@@ -15959,6 +15959,58 @@ namespace legacy { int moved(); }
     }
 }
 
+/// A recorded empty expansion preserves a boundary only when its
+/// inactive replacement is also empty or a warning directive.
+#[test]
+fn wp5309_warning_endpoints_check_skipped_alternatives() {
+    let dir = scratch::scratch("wp5309-warning-endpoints");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    for (call, params, pragma) in [
+        ("POP()", "()", "__pragma(warning(pop))"),
+        ("PUSH(4251)", "(n)", "__pragma(warning(push)) __pragma(warning(disable : n))"),
+    ] {
+        let name = call.split_once('(').unwrap().0;
+        for replacement in [pragma, "static"] {
+            let source = format!(
+                r#"#include "port.h"
+#ifdef OTHER
+#define {name}{params} {replacement}
+#else
+#define {name}{params}
+#endif
+API int first();
+#if 1
+int x;
+{call}
+#endif
+API int after();
+namespace legacy {{ int moved(); }}
+"#
+            );
+            for (cc, compat) in
+                [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+            {
+                compile_with_clang(cc, dir.as_ref(), &source, &[]);
+                if replacement == "static" {
+                    compile_with_clang(cc, dir.as_ref(), &source, &["-DOTHER"]);
+                    wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+                } else {
+                    with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            "API",
+                            &PlacementOptions::with_a6(),
+                        );
+                        assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+                    });
+                }
+            }
+        }
+    }
+}
+
 const WP5309_DECLARE: &str = "#define DECLARE(n) namespace flags { API extern bool n; }";
 
 /// [cpp.replace]: every call of the wrapper is a declaration, and a

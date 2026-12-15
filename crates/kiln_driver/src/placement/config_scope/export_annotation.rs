@@ -8,6 +8,7 @@ use kiln_pp::{CondKind, CondOutcome, Conditional, DefSource, IncOutcome, PpRecor
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
 
+use super::annotation_uses::Uses;
 use super::compiler_call::{definition_tests_operand, may_spell, skipped_define_tokens};
 use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{
@@ -152,22 +153,35 @@ struct Branch {
     incoming: Context,
     taken: Option<Context>,
     active: bool,
+    all_boundaries: bool,
+    has_else: bool,
 }
 
 fn switch_arm(stack: &mut Vec<Branch>, context: &mut Context, row: &Conditional) -> bool {
     let active = row.outcome() == CondOutcome::Taken;
     if row.kind().is_opener() {
-        stack.push(Branch { incoming: *context, taken: None, active });
+        stack.push(Branch {
+            incoming: *context,
+            taken: None,
+            active,
+            all_boundaries: true,
+            has_else: false,
+        });
     } else {
         let Some(branch) = stack.last_mut() else { return false };
+        branch.all_boundaries &= context.boundary && context.parens == Some(0);
         if branch.active {
             branch.taken = Some(*context);
         }
         *context = branch.incoming;
         if row.kind() == CondKind::Endif {
             *context = branch.taken.unwrap_or(*context);
+            context.boundary = branch.all_boundaries
+                && (branch.has_else
+                    || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
             stack.pop();
         } else {
+            branch.has_else = row.kind() == CondKind::Else;
             branch.active = active;
         }
     }
@@ -201,8 +215,11 @@ struct Sites<'a> {
     operand: TokKind,
     prefixes: FxHashSet<Loc>,
     empty_calls: FxHashSet<Loc>,
+    empty_zero: FxHashSet<Loc>,
+    closed_calls: FxHashSet<Loc>,
     empty_controls: FxHashMap<TokKind, Loc>,
     conditions: FxHashMap<Loc, &'a Conditional>,
+    uses: Uses,
     used: bool,
 }
 
@@ -243,16 +260,45 @@ impl Sites<'_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
+                if self.uses.wrappers.contains(&tok.kind)
+                    && (context.parens != Some(0)
+                        || !context.boundary
+                        || !self.uses.calls.remove(&tok.span.lo))
+                {
+                    return false;
+                }
                 if tok.kind == self.operand {
                     if context.parens != Some(0) {
                         return false;
                     }
                     let skipped = stack.iter().any(|arm| !arm.active).then_some(tok.span.lo);
+                    if skipped.is_none() && !self.uses.direct.remove(&tok.span.lo) {
+                        return false;
+                    }
+                    if code.as_slice() == [TokKind::Eod] {
+                        return false;
+                    }
                     candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
                     self.used = true;
                 }
                 context.token(tok.kind);
                 code.push(tok.kind);
+                if tok.kind == P(Punct::RParen) && context.parens == Some(0) {
+                    if self.closed_calls.contains(&tok.span.lo) {
+                        context.boundary = true;
+                    } else if self.empty_zero.contains(&tok.span.lo)
+                        && matches!(
+                            code.as_slice(),
+                            [.., Id(_), P(Punct::LParen), P(Punct::RParen)]
+                        )
+                    {
+                        code.truncate(code.len() - 3);
+                        context.boundary = matches!(
+                            code.last(),
+                            None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace))
+                        );
+                    }
+                }
                 // A recorded empty warning-control call may precede a class.
                 // A bare ')' (for instance after sizeof) is never a boundary.
                 if tok.kind == P(Punct::RParen)
@@ -295,6 +341,9 @@ impl Sites<'_> {
                 if token.is_eof() || token.kind == TokKind::Eod {
                     break;
                 }
+                if token.kind == self.operand {
+                    self.uses.bodies.remove(&token.span.lo);
+                }
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
@@ -321,37 +370,53 @@ impl Sites<'_> {
     }
 }
 
-pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+pub(super) fn positions(
+    ast: &Ast,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
+    let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps) else { return false };
     let mut sites = Sites {
+        uses,
         syms: &syms,
         sm,
         operand: TokKind::Identifier(syms.intern(name)),
         prefixes: FxHashSet::default(),
         empty_calls: FxHashSet::default(),
+        empty_zero: FxHashSet::default(),
+        closed_calls: FxHashSet::default(),
         empty_controls: FxHashMap::default(),
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
     };
-    let mut expanded = FxHashSet::default();
     for e in pp.exps() {
         if !e.name.is_file() {
             continue;
         }
         let def = &pp.def(e.def).def;
-        if index.syms.as_str(def.name()) == name {
-            expanded.insert(e.name);
+        if super::annotation_uses::closes_declaration(index, pp.def(e.def)) {
+            sites.closed_calls.insert(e.end);
         }
         if def.is_function_like() && def.body().next().is_none() && !e.entry.is_valid() {
-            sites.empty_calls.insert(e.end);
             let control = index.syms.as_str(def.name());
             if pp.def(e.def).source == DefSource::File
                 && !def.is_variadic()
-                && def.params().len() == 1
-                && index.defs_by_name.get(control).is_some_and(|defs| defs.len() == 1)
-                && !macro_state_changes(pp, index.syms, control)
+                && def.params().is_empty()
+                && super::annotation_uses::empty_control(index, pp, control, false)
             {
+                sites.empty_zero.insert(e.end);
+            }
+            if pp.def(e.def).source == DefSource::File
+                && !def.is_variadic()
+                && def.params().len() == 1
+                && super::annotation_uses::empty_control(index, pp, control, true)
+            {
+                sites.empty_calls.insert(e.end);
                 sites
                     .empty_controls
                     .entry(TokKind::Identifier(syms.intern(control)))
@@ -363,7 +428,7 @@ pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, n
         let kind = ast.decls.get(decl).kind();
         if kind.is_function() || kind == DeclKind::Var {
             let start = sm.expansion_loc(ext.full.lo);
-            if expanded.contains(&start) {
+            if sites.uses.direct.contains(&start) {
                 sites.prefixes.insert(start);
             }
         }
@@ -374,16 +439,16 @@ pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, n
         _ => None,
     });
     for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
-        if may_spell(index, sm.text(file), name)
+        if (sites.uses.bases.contains(&base) || may_spell(index, sm.text(file), name))
             && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts))
         {
             return false;
         }
     }
-    sites.used
+    sites.used && sites.uses.complete() && !super::annotation_paste::may_form(index, pp, name)
 }
 
-fn receipt(
+pub(super) fn receipt(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -519,7 +584,7 @@ pub(super) fn prove(
         dll |= replacement(index.sm, &syms, tokens.into_iter().skip(3))? == Annotation::Dll;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !dll || !positions(ast, index, pp, name) {
+    if !dll || !positions(ast, index, pp, name, arms, &mut deps) {
         return None;
     }
     for d in definitions {
