@@ -1585,24 +1585,14 @@ record_methods! {
         }
     }
 
-    /// Memoizes the driver's unevaluated-condition proof on this record.
-    /// The private result type distinguishes independent consumers. Never
-    /// reuse a result across lex modes, source managers or table changes.
+    /// Shares the driver's private condition-reach summary across queries.
+    /// The caller checks its concrete type, source manager and lex mode.
     #[doc(hidden)]
-    pub fn cached_condition_reach<T: Copy + Send + Sync + 'static>(
+    pub fn cached_condition_reach(
         &self,
-        sm: &SourceManager,
-        opts: kiln_lex::LexOptions,
-        build: impl Fn() -> T,
-    ) -> T {
-        let stamp = (std::ptr::from_ref(sm).addr(), opts);
-        let value = self.condition_reach.get_or_init(|| Box::new((stamp, build())));
-        if let Some(&(key, result)) = value.downcast_ref::<((usize, kiln_lex::LexOptions), T)>()
-            && stamp == key
-        {
-            return result;
-        }
-        build()
+        build: impl FnOnce() -> Box<dyn std::any::Any + Send + Sync>,
+    ) -> &(dyn std::any::Any + Send + Sync) {
+        self.condition_reach.get_or_init(build).as_ref()
     }
 
     /// Read-only `#include` lookup snapshot for post-preprocessing skipped-

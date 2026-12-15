@@ -330,8 +330,24 @@ fn close_names(graph: &mut FxHashMap<Symbol, Node>) {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Safe(bool);
+fn cached_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+    struct ResultForUnit {
+        source: usize,
+        opts: kiln_lex::LexOptions,
+        result: Option<()>,
+    }
+    let source = std::ptr::from_ref(index.sm).addr();
+    let cached = pp.cached_condition_reach(|| {
+        Box::new(ResultForUnit { source, opts: index.opts, result: check_unevaluated(index, pp) })
+    });
+    if let Some(unit) = cached.downcast_ref::<ResultForUnit>()
+        && unit.source == source
+        && unit.opts == index.opts
+    {
+        return unit.result;
+    }
+    check_unevaluated(index, pp)
+}
 
 fn check_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
     let syms = Interner::new();
@@ -424,12 +440,7 @@ pub(super) fn prove(
         return None;
     }
 
-    let safe = pp.cached_condition_reach(index.sm, index.opts, || {
-        Safe(check_unevaluated(index, pp).is_some())
-    });
-    if !safe.0 {
-        return None;
-    }
+    cached_unevaluated(index, pp)?;
 
     let mut deps = A6Deps::None;
     let syms = Interner::new();
