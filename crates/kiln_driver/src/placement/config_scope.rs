@@ -14506,6 +14506,18 @@ fn plain_neutrality(verdict: ExternalMacroNeutrality) -> ExternalMacroNeutrality
     }
 }
 
+fn observed_neutrality(deps: &A6Deps, external: &A5Deps) -> ExternalMacroNeutralityEvidence {
+    let mut result = plain_neutrality(ExternalMacroNeutrality::HeadNeutral);
+    if !matches!(deps, A6Deps::None) {
+        result.assumptions.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        result.assumed_observed_arms = deps.to_public();
+        if !external.is_none() {
+            result.assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+        }
+    }
+    result
+}
+
 /// Per-command external-macro head-neutrality query accepting caller opt-in
 /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
 /// (spec/ast.md §4.3.1, WP-5282).
@@ -14546,12 +14558,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                 let proof = match reason {
                     UnknownNeutralityReason::SkippedDefine => {
                         if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
-                            return ExternalMacroNeutralityEvidence {
-                                verdict: ExternalMacroNeutrality::HeadNeutral,
-                                assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-                                assumed_observed_arms: deps.to_public(),
-                                assumed_paste_products: AssumedPasteProducts::None,
-                            };
+                            return observed_neutrality(&deps, &A5Deps::None);
                         }
                         export_annotation::prove(ast, &index, pp, &arms, name, &mut external)
                             .or_else(|| observed::neutrality(ast, sm, pp, name, options))
@@ -14599,20 +14606,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                     return plain_neutrality(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            let mut result = match deps {
-                A6Deps::None => plain_neutrality(ExternalMacroNeutrality::HeadNeutral),
-                deps => ExternalMacroNeutralityEvidence {
-                    verdict: ExternalMacroNeutrality::HeadNeutral,
-                    assumptions: if external.is_none() {
-                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
-                    } else {
-                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
-                            .union(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
-                    },
-                    assumed_observed_arms: deps.to_public(),
-                    assumed_paste_products: AssumedPasteProducts::None,
-                },
-            };
+            let mut result = observed_neutrality(&deps, &external);
             if let Some(names) = index.assumed_products {
                 result.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
                 if !names.is_empty() {
