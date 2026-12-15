@@ -5967,7 +5967,7 @@ impl ConfigScopeIndex {
         }
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
-        let declaration_braces = DeclarationBraces::collect(ast, sm, pp);
+        let declaration_braces = DeclarationBraces::collect(ast, sm, pp, &raw_instances, &table);
         let empty_ft_sites: Vec<Loc> = Vec::new();
         for raw in &raw_instances {
             let base = raw.base;
@@ -11755,7 +11755,13 @@ struct DeclarationBraces {
 }
 
 impl DeclarationBraces {
-    fn collect(ast: &Ast, sm: &SourceManager, pp: &PpRecord) -> Self {
+    fn collect(
+        ast: &Ast,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        instances: &[RawInstance],
+        table: &NameTable,
+    ) -> Self {
         use kiln_ast::decl::{DeclKind, PayloadClass};
         // A different arm can replace a function head with a declarator
         // or lambda and leave exactly the same braces in shared text.
@@ -11767,6 +11773,20 @@ impl DeclarationBraces {
             .chain(pp.skipped_inclusions().iter().map(|inc| inc.hash))
             .collect();
         directives.sort_unstable();
+        // Use the raw identifiers, including names with no expansion in
+        // this command. Even an empty alternative to `#define SUFFIX ()`
+        // changes a function definition into a braced initializer.
+        let mut unstable = Vec::new();
+        for instance in instances {
+            for event in &instance.events {
+                if let ScanEvent::Ident { span, sym } = event
+                    && table.is_unstable(*sym)
+                {
+                    unstable.push(span.lo);
+                }
+            }
+        }
+        unstable.sort_unstable();
         let mut result = Self::default();
         for (d, extent) in ast.decl_extents.iter() {
             let body = extent.body;
@@ -11790,6 +11810,19 @@ impl DeclarationBraces {
                 || directives.get(next).is_some_and(|&at| at < open)
             {
                 continue;
+            }
+            if kind.is_function() {
+                // A shared close can belong to an initializer in the
+                // sibling arm. Head-neutrality alone (even under A5)
+                // does not establish that the declarator is unchanged.
+                let close = sm.expansion_loc(body.hi);
+                let first = unstable.partition_point(|&at| at < start);
+                if sm.same_entry_distance(open, close).is_none()
+                    || pp.cond_at(sm, open) != pp.cond_at(sm, close)
+                    || unstable.get(first).is_some_and(|&at| at < open)
+                {
+                    continue;
+                }
             }
             if body.lo.is_file() {
                 result.opens.insert(body.lo);
