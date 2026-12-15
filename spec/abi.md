@@ -2759,7 +2759,11 @@ discardable inline variable, static data member or implicit instantiation
 can supply storage in the importer. The importer records its own
 emission, guard and shared reference temporary as it would for a local
 definition. Its `provider_unit` then identifies the current TU while
-`module` still identifies the attachment. Unavailable initializer
+`module` still identifies the attachment. For a static member variable
+template instantiated from an out-of-class definition, the record uses
+the concrete specialization for emission and static initialization.
+The definition and provider locations point to the selected written
+pattern ([temp.inst]/7, spec/ast.md §29.1). Unavailable initializer
 evidence invalidates the group.
 
 TLS entry points are distinct from their storage. An initializer with

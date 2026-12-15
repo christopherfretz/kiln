@@ -24258,8 +24258,15 @@ without an initializer, unless that declaration itself carries GNU
 not a variable is not. Helpers: `Ast::is_in_class_static`,
 `Ast::is_static_local`, `Ast::is_function_local`.
 
-The finished-unit answer is complete: every input is a declaration's own
-specifiers, initializer, attributes and contexts.
+A specialization of a static member variable template may be listed
+in the class while its definition was instantiated from a pattern at
+namespace scope ([temp.inst]/7). In that case
+`Ast::out_of_line_var_instantiation` returns the defining pattern and the
+concrete variable counts as a definition. An explicit instantiation
+declaration, an uninitialized member partial specialization and a
+reference that has yet to instantiate the pattern's initializer do not
+supply such a definition. A primary pattern defined out of class can
+supply a zero-initialized object without an explicit initializer.
 
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 

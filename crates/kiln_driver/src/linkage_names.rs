@@ -326,7 +326,7 @@ fn collect(
                     }
                     continue;
                 }
-                if ast.is_in_class_static(d) {
+                if variables::is_member(ast, d) {
                     LinkageKind::StaticMember
                 } else {
                     LinkageKind::Variable
@@ -440,7 +440,7 @@ impl Record<'_> {
                 })
             }),
             LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
-            _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
+            _ => variables::definition(ast, d),
         }
     }
 
@@ -534,10 +534,10 @@ impl Record<'_> {
             linkage,
             qualified_name: qualified_name.into(),
             location: self.location(d),
-            definition: def.and_then(|r| self.location(r)),
+            definition: def.and_then(|r| self.definition_location(r)),
             defined_here: def
                 .is_some_and(|r| local_storage || !self.emit.owned_by_imported_unit(r)),
-            provider: provider_decl.and_then(|r| self.location(r)),
+            provider: provider_decl.and_then(|r| self.definition_location(r)),
             provider_unit,
             module: modules::attachment(ast, d),
             language: ast.language_linkage(d),
