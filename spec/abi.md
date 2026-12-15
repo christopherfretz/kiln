@@ -2883,12 +2883,18 @@ substitutions.
 The implementation never substitutes a referenced type's declaration
 for a missing use. `sites` is `DependencySites::Exact` when every retained
 visit has matching evidence. Otherwise it is `Incomplete(cause)`, and
-the list can still contain independently proven sites. The cause
-identifies a macro expansion that obscures the signature boundary
-(`MacroExpansion`), an unmatched conversion template
-(`ConversionTemplate`), an unmatched specialized result
-(`SpecializationResult`) or another missing spelling such as an
-implicit prefix (`NotWritten`). These locations are diagnostic.
+the list can still contain independently proven sites. The first unmatched visit determines the
+cause. A candidate for that target and signature position can share
+a macro expansion point with a body, a default argument or an
+initializer. When this prevents identifying its spelling, the cause is
+`MacroExpansion`. The declaration's macro origin alone does not imply
+that a spelling was lost. For a written explicit specialization or
+explicit instantiation, an unmatched template argument supplied by
+a conversion-type-id gives `ConversionTemplate`. An unmatched result
+in such a signature gives `SpecializationResult`. Other missing
+spellings, including implicit prefixes and unwritten arguments or
+results of implicit instantiations, give `NotWritten`.
+These locations are diagnostic.
 The mangler determines dependency keys. Incomplete sites leave the
 key, tag condition and reverse lookup unchanged.
 
