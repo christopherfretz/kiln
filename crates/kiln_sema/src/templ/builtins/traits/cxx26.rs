@@ -18,7 +18,6 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::class::{Selected, SpecialKind};
-use crate::templ::stack::FrameKind;
 
 /// The recursion bound of the subobject walk.
 const MAX_DEPTH: usize = 256;
@@ -64,7 +63,7 @@ impl Sema<'_, '_> {
         }
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let r = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();

@@ -68,6 +68,35 @@ fn dump(src: &str, r: MemoryResolver) -> String {
 }
 
 #[test]
+fn tested_read_tracks_the_operator_separately_from_its_operand() {
+    let src = r#"
+#pragma clang diagnostic ignored "-Wexpansion-to-defined"
+#define D defined
+#define P(x) defined(x)
+#if D(X) || defined(Y)
+#endif
+#if 0 && P(Z)
+#endif
+#ifdef Q
+#endif
+#if 1
+#elif D(SKIPPED)
+#endif
+"#;
+    with_record(src, MemoryResolver::new(), |sm, syms, rec, _| {
+        let reads: Vec<_> = (0..rec.conds().len())
+            .flat_map(|i| rec.reads(CondIx::from_index(i)))
+            .filter(|r| r.kind() == ReadKind::Tested)
+            .map(|r| (syms.as_str(r.name), r.is_expanded_defined(), sm.is_macro_loc(r.at)))
+            .collect();
+        assert_eq!(
+            reads,
+            [("X", true, false), ("Y", false, false), ("Z", true, true), ("Q", false, false)]
+        );
+    });
+}
+
+#[test]
 fn spelled_in_follows_arguments_to_their_exact_spelling() {
     let src = "\
 #define ID(x) x

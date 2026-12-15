@@ -30,6 +30,8 @@ tests/conformance/basic.contract.eval/run-default-handler-libstdcxx-exp.cpp unre
 tests/conformance/basic.contract.eval/run-enforce.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-evaluation-exception.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-lambda-capture.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-lambda-template-post.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-lambda-template-pre.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-quick-enforce.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-stacktrace-links-cxx26.cpp unrecorded-selection=574
 tests/conformance/basic.def.odr/odr-use/clang19/m08-protocols-clean.cpp unrecorded-selection=32
@@ -400,8 +402,8 @@ tests/conformance/over.match.viable/p3-friend-constraint-access.cpp unrecorded-s
 tests/conformance/over.match.viable/select.cpp unrecorded-selection=3
 tests/conformance/over.oper/arrow-in-template-run.cpp unswept:spec-replay=13 unrecorded-selection=260
 tests/conformance/re.alg/regex-match-libcxx.cpp unswept:spec-replay=15 unrecorded-selection=452
-tests/conformance/re.alg/regex-match-libstdcxx.cpp unswept:spec-replay=30 unswept:hook=1 unrecorded-selection=621
-tests/conformance/re.alg/regex-match-libstdcxx16.cpp unswept:spec-replay=32 unswept:hook=1 unrecorded-selection=461
+tests/conformance/re.alg/regex-match-libstdcxx.cpp unswept:spec-replay=32 unswept:hook=1 unrecorded-selection=463
+tests/conformance/re.alg/regex-match-libstdcxx16.cpp unswept:spec-replay=34 unswept:hook=1 unrecorded-selection=382
 tests/conformance/stmt.expand/consteval-only-element-lambda.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/stmt.expand/consteval-only-element-run.cpp unswept:spec-replay=1 unrecorded-selection=195
 tests/conformance/stmt.expand/constexpr-destructuring-in-template.cpp unrecorded-selection=62
@@ -657,7 +659,7 @@ tests/conformance/written_refs/extent-head-gaps.cpp unrecorded-selection=4
 tests/conformance/written_refs/extent-head-rule-h.cpp unrecorded-selection=1
 tests/conformance/written_refs/extent-holder-totality.cpp unrecorded-selection=11
 tests/conformance/written_refs/extent-namespace-declarations.cpp unrecorded-selection=6
-tests/conformance/written_refs/extent-namespace-read-coverage.cpp unrecorded-selection=3
+tests/conformance/written_refs/extent-namespace-read-coverage.cpp unrecorded-selection=4
 tests/conformance/written_refs/extent-part-gaps.cpp unrecorded-selection=1
 tests/conformance/written_refs/extent-part-reads.cpp unrecorded-selection=3
 tests/conformance/written_refs/extent-signature-member.cpp unrecorded-selection=2

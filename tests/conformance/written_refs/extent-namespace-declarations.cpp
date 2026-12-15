@@ -108,9 +108,9 @@ struct UG3 { GT3 f() const; };
 using k11 = Ret<UG3>;
 
 // Lambdas: a written and a deduced return type; a body read under a
-// written return type is not the closure's declaration, but it charges a
-// use naming the call operator (`o13`: conservative, the call's type does
-// not read it).
+// written return type goes to the call operator's body bit. The call's
+// type alone (`c13`) uses the signature, and constant evaluation reads
+// the body.
 inline auto lam = []() -> TrB<long>::type { return {}; };
 using k12 = Call<decltype(lam)>;
 inline auto lamc = []() -> TrBC<long>::type { return {}; };
@@ -118,7 +118,7 @@ using c12 = Call<decltype(lamc)>;
 inline auto lamd = [] { return TrB<long>::type{}; };
 using k13 = Call<decltype(lamd)>;
 inline auto lamw = []() -> Meta { (void)TrB<long>::type{}; return {}; };
-using o13 = Call<decltype(lamw)>;
+using c13 = Call<decltype(lamw)>;
 
 // An alias template's pattern, read by every substitution.
 template <class U> using NG = TrB<long>::type;
@@ -271,7 +271,7 @@ inline const auto lamk = []() -> bool { return noexcept(W<long>()); };
 struct UK { decltype(lamk) f() const; };
 using c43 = Ret<UK>;
 template <class F> using Inv = decltype((void)(*(F *)0)(), true);
-using o44 = Inv<decltype(lamv)>;
+using c44 = Inv<decltype(lamv)>;
 
 // `k45`..`k47`: a generic lambda's call operator is a template specialized
 // after the declaration has ended. `vb` read `noexcept(W<long>())` first,
