@@ -9,7 +9,7 @@ use super::super::paste::{
     MacroNameStatus, MacroNameStatusEvidence, PasteClosure, PasteProduct, PasteProductClass,
     PasteSite, PasteSiteKind, PasteUnclosed,
 };
-use super::derived_tests::{Atom, Definition, Inputs, arguments};
+use super::paste_defs::{Atom, Definition, Inputs, arguments};
 use super::{
     A6Deps, AssumedObservedArms, Ast, BTreeSet, CondKind, CondOutcome, ConfigScopeIndex, FxHashMap,
     FxHashSet, HazardCause, InstanceScan, Interner, LexOptions, Lexer, Loc, MacroA6Provenance,
@@ -61,6 +61,7 @@ type Names = BTreeSet<String>;
 pub(super) struct Index {
     names: FxHashMap<String, MacroNamePresence>,
     taint: bool,
+    paste_sites: super::pieces::TestSites,
     closures: FxHashMap<String, PasteClosure>,
     receipts: FxHashMap<Loc, Vec<(Loc, Names)>>,
 }
@@ -78,9 +79,6 @@ struct Body {
 pub(super) struct Proofs {
     pub(super) index: Index,
     pub(super) unread: bool,
-    /// A forwarded numeric test would taint the older static rule. Keep
-    /// that rule unchanged, including when the caller has opted into A7.
-    pub(super) numeric_test: bool,
     invalid: FxHashSet<(bool, Loc)>,
     // Actual pass-two uses, excluding static Rule P and locally undefined
     // names. The scratch source manager has its own location space.
@@ -240,7 +238,9 @@ impl Context<'_> {
         {
             return Err(PasteUnclosed::ProductReserved);
         }
-        if self.table.derived_test_taint {
+        if self.table.defined_in_macro != super::DefinedInMacro::Absent
+            || self.table.possibly_derived(spelling)
+        {
             return Err(PasteUnclosed::DerivedTestTaint);
         }
         Ok(PasteProductClass::Plain)
@@ -415,7 +415,8 @@ impl Proofs {
 
     fn inventory(&mut self, table: &NameTable, syms: &Interner, sm: &SourceManager, pp: &PpRecord) {
         use MacroNamePresenceKind as K;
-        self.index.taint = table.derived_test_taint;
+        self.index.taint = table.defined_in_macro != super::DefinedInMacro::Absent;
+        self.index.paste_sites.clone_from(&table.paste_sites);
         for (&s, e) in &table.entries {
             let (kind, loc, live) = if table.pragma_pushed_or_popped.contains(&s) {
                 (K::PushPop, Loc::INVALID, true)
@@ -605,7 +606,7 @@ impl Proofs {
         raw: &[RawInstance],
         skipped: &SkippedHeaderCache,
     ) {
-        let ctx = Context { table, inputs: &table.derived_tests, syms, opts };
+        let ctx = Context { table, inputs: &table.paste_defs, syms, opts };
         let mut summaries = FxHashMap::default();
         for (key, file) in &skipped.files {
             let sites = self.file(&ctx, &skipped.scratch_sm, None, &file.events);
@@ -997,6 +998,8 @@ pub fn macro_name_status(
                 )))
             } else if let Some(p) = index.names.get(name) {
                 plain(MacroNameStatus::Present(p.clone()))
+            } else if index.paste_sites.can_form(name) {
+                plain(MacroNameStatus::Unknown(UnknownNeutralityReason::DerivedTest))
             } else {
                 absent.clone()
             }

@@ -37,3 +37,27 @@ impl Pieces {
         false
     }
 }
+
+/// Vocabularies freeze when conditional reach completes. Share them with
+/// the observed projection and the post-build A7 absence query without
+/// copying the strings, and never combine pieces from different tests.
+#[derive(Clone, Default)]
+pub(super) struct TestSites(std::sync::Arc<Vec<Pieces>>);
+
+impl TestSites {
+    pub(super) fn clear(&mut self) {
+        self.building().clear();
+    }
+
+    pub(super) fn push(&mut self, pieces: Pieces) {
+        self.building().push(pieces);
+    }
+
+    fn building(&mut self) -> &mut Vec<Pieces> {
+        std::sync::Arc::get_mut(&mut self.0).expect("only shared after conditional reach")
+    }
+
+    pub(super) fn can_form(&self, spelling: &str) -> bool {
+        self.0.iter().any(|pieces| pieces.can_form(spelling))
+    }
+}

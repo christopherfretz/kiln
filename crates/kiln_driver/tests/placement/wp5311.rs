@@ -59,14 +59,34 @@ fn wp5311_derived_tests_preserve_other_products_and_unexpanded_operands() {
     check("defined bare", "#if defined MKA\n#endif", "MK(Z)", true);
     check("ifdef", "#ifdef MKA\n#endif", "MK(Z)", true);
     let known = "#define HAVE_Z stable\n#if MKA(VE_Z)\n#endif";
-    // A read definition does not become open through a value test. Static
-    // paste closure still rejects a product already in the macro table.
-    check("known spelled", known, "HAVE_Z", true);
+    // The test reaches the unbound alias stable. Binding it first
+    // restores the closed control (WP-5332 C1).
+    let dir = scratch::scratch("wp5311-unbound-alias");
+    let source = format!("{DEFS}{known}\nnamespace legacy {{ int HAVE_Z; int moved(); }}\n");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(&dir, compat, &[], &source, scope, |u| {
+                let cut = before(&source, "int moved();");
+                assert!(u.at(cut).is_err());
+                assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+                // A5 discovery can waive this only with an incomplete name
+                // set. An allowlist cannot silently reproduce that waiver.
+                let opts =
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+                let evidence = u.at_opts(cut, &opts).unwrap();
+                assert_eq!(evidence.assumed_external_macros, super::AssumedExternalMacros::Unknown);
+                let allow = PlacementOptions::with_a5_allowlist(["stable"])
+                    .with_a6_observed_configurations(true);
+                assert!(u.at_opts(cut, &allow).is_err());
+            });
+        }
+    }
+    check("bound alias", &format!("#define stable stable\n{known}"), "HAVE_Z", true);
     check("known pasted", known, "MK(Z)", false);
 }
 
 #[test]
-fn wp5311_unreplayable_tests_block_identifier_but_not_number_pastes() {
+fn wp5311_conditional_pieces_block_only_related_identifier_pastes() {
     for (label, test) in [
         ("forwarded", "#define CALL(x) MKA(x)\n#if CALL(VE_Z)"),
         ("variadic", "#define CALL(...) HA##__VA_ARGS__\n#if CALL(VE_Z)"),
@@ -75,7 +95,10 @@ fn wp5311_unreplayable_tests_block_identifier_but_not_number_pastes() {
         ("skipped malformed", "#if 0\n#if MKA(+)\n#endif"),
     ] {
         let condition = format!("{test}\n#endif\n#define NUMBER(x) 1##x");
-        check(label, &condition, "MK(W)", false);
+        // None of these tests can form HAVE_W. Each reaches HA and
+        // permits its reuse as HA + HA at a single site (WP-5333).
+        check(label, &condition, "MK(W)", true);
+        check(label, &format!("{condition}\n#define PART(x) H##x"), "PART(AHA)", false);
         check(label, &condition, "v = NUMBER(2)", true);
     }
 }

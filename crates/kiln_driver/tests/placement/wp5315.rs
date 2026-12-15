@@ -676,19 +676,14 @@ fn wp5315_name_absence_is_verified_in_each_command() {
 #[test]
 fn wp5315_forwarded_integer_suffix_in_a_condition() {
     let dir = scratch::scratch("wp5315-forwarded-suffix");
-    // The command tests a forwarded literal. An unresolved identifier paste
-    // here would also prevent proving absence for unrelated names.
+    // WP-5333 keeps pieces local to the test even when helpers forward
+    // non-literals. An unrelated product is still eligible for closure.
     let helpers = "#define JOIN(a,b) a##b\n#define ADD_U(v,suffix) JOIN(v##U, suffix)\n#define SUFFIX LL\n#define UINT_C(v) ADD_U(v, SUFFIX)\n";
     let use_site = "#if LIMIT > 0\n#endif\n";
-    for (label, defs, limit, numeric) in [
-        ("typed literal", helpers.to_owned(), "UINT_C(4294967295)", true),
-        ("non-numeric", helpers.to_owned(), "UINT_C(STEM)", false),
-        (
-            "mixed sites",
-            format!("{helpers}#define SECOND UINT_C(STEM)\n"),
-            "UINT_C(1) || SECOND",
-            false,
-        ),
+    for (label, defs, limit) in [
+        ("typed literal", helpers.to_owned(), "UINT_C(4294967295)"),
+        ("non-numeric", helpers.to_owned(), "UINT_C(STEM)"),
+        ("mixed sites", format!("{helpers}#define SECOND UINT_C(STEM)\n"), "UINT_C(1) || SECOND"),
         (
             "skipped helper",
             helpers.replace(
@@ -696,55 +691,99 @@ fn wp5315_forwarded_integer_suffix_in_a_condition() {
                 "#if 1\n#define JOIN(a,b) a##b\n#else\n#define JOIN(a,b) OTHER_##b\n#endif",
             ),
             "UINT_C(2)",
-            false,
         ),
     ] {
-        let source = format!(
-            "{defs}#define LIMIT {limit}\n{use_site}{CONDITIONAL}namespace n {{ int MK(Info); int end(); }}"
-        );
-        // WP-5311 taints the original always-on proof even for a Fixed
-        // MK. The new numeric proof must go through A7 and charge the
-        // product on discovery, including on a later query of this unit.
-        if numeric {
-            let fixed = source.replace(CONDITIONAL, "#define MK(x) item_##x\n");
-            native(&dir, &fixed, &[]);
-            for compat in COMPATS {
-                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
-                    with_front_end(&dir, compat, &[], &fixed, scope, |u| {
-                        let cut = before(&fixed, "int end");
-                        assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
-                        replay(&u, cut, &[], &["item_Info"]);
-                    });
+        // JOIN and U occur together in the reached lists. JOINU must
+        // be refused even though no written identifier spells that name.
+        for (body, arg, product, open) in
+            [("item_##x", "Info", "item_Info", false), ("J##x", "OINU", "JOINU", true)]
+        {
+            let fixed = format!("#define MK(x) {body}\n");
+            let guarded = format!("#if 1\n{fixed}#endif\n");
+            for (definition, conditional) in [(&guarded, true), (&fixed, false)] {
+                let source = format!(
+                    "{defs}#define LIMIT {limit}\n{use_site}{definition}namespace n {{ int MK({arg}); int end(); }}"
+                );
+                let input = source.as_str();
+                native(&dir, input, &[]);
+                for compat in COMPATS {
+                    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                        with_front_end(&dir, compat, &[], input, scope, |u| {
+                            let cut = before(input, "int end");
+                            let opts = PlacementOptions::off().with_a7_discover_all();
+                            if open {
+                                assert!(u.at_opts(cut, &opts).is_err(), "{label} {scope:?}");
+                                assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
+                            } else if conditional {
+                                replay(&u, cut, &[], &[product]);
+                            } else {
+                                let baseline = u.at_opts(cut, &PlacementOptions::off()).unwrap();
+                                assert!(baseline.assumed_paste_products.is_none());
+                                assert_eq!(u.at_opts(cut, &opts), Ok(baseline));
+                            }
+                            if scope == PpRecordScope::Full {
+                                let result =
+                                    macro_name_status(u.ast, u.sm, u.pp, &[product], &opts);
+                                let expected = if open {
+                                    MacroNameStatus::Unknown(
+                                        super::UnknownNeutralityReason::DerivedTest,
+                                    )
+                                } else {
+                                    MacroNameStatus::Absent
+                                };
+                                assert_eq!(result[0].verdict, expected, "{label}");
+                            }
+                        });
+                    }
                 }
             }
         }
-        native(&dir, &source, &[]);
-        for compat in COMPATS {
-            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
-                with_front_end(&dir, compat, &[], &source, scope, |u| {
-                    let cut = before(&source, "int end");
-                    if numeric {
-                        replay(&u, cut, &[], &["item_Info"]);
-                    } else {
-                        let policy = PlacementOptions::off().with_a7_discover_all();
-                        assert!(u.at_opts(cut, &policy).is_err(), "{label} {scope:?}");
-                    }
-                    if scope == PpRecordScope::Full {
-                        let results = macro_name_status(
-                            u.ast,
-                            u.sm,
-                            u.pp,
-                            &["item_Info"],
-                            &PlacementOptions::off(),
-                        );
-                        let expected = if numeric {
-                            MacroNameStatus::Absent
-                        } else {
-                            MacroNameStatus::Unknown(super::UnknownNeutralityReason::DerivedTest)
-                        };
-                        assert_eq!(results[0].verdict, expected, "{label}");
-                    }
-                });
+    }
+}
+
+#[test]
+fn wp5315_lazy_conditional_products_stay_open_in_both_tables() {
+    let dir = scratch::scratch("wp5315-conditional-vocabulary");
+    // Direct replay sees HA1 and WZ. At this one conditional site the
+    // vocabulary can also form HA1Z. Only a later paste spells it, so
+    // there is no written identifier to seed the ordinary test inventory.
+    let prefix = "#define JOIN(a,b) a##b\n#if 1\n#elif JOIN(HA,1) || JOIN(W,Z)\n#endif\n\
+                  #if 1\n#define MAKE(x) H##x\n#endif\n";
+    for (label, code) in [
+        ("direct", "namespace n { int MAKE(A1Z); int anchor(); int end(); }"),
+        (
+            "projected",
+            "#ifdef ALT\n#define DECL() namespace changed {\n#else\n\
+            #define DECL() namespace t { extern bool MAKE(A1Z); }\n#endif\n\
+            namespace n { DECL(); int anchor(); int end(); }",
+        ),
+    ] {
+        for (suffix, product, open) in [("A1Z", "HA1Z", true), ("A2Z", "HA2Z", false)] {
+            let source = format!("{prefix}{}", code.replace("A1Z", suffix));
+            native(&dir, &source, &[]);
+            for compat in COMPATS {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(&dir, compat, &[], &source, scope, |u| {
+                        let context = format!("{label} {product} {compat} {scope:?}");
+                        let policy = PlacementOptions::with_a6().with_a7_discover_all();
+                        let cut = before(&source, "int end");
+                        let verdict = u.at_opts(cut, &policy);
+                        assert_eq!(verdict.is_err(), open, "{context}: {verdict:?}");
+                        if scope == PpRecordScope::Full {
+                            let results = macro_name_status(u.ast, u.sm, u.pp, &[product], &policy);
+                            let expected = if open {
+                                MacroNameStatus::Unknown(
+                                    super::UnknownNeutralityReason::DerivedTest,
+                                )
+                            } else {
+                                MacroNameStatus::Absent
+                            };
+                            assert_eq!(results[0].verdict, expected, "{context}");
+                            let closure = paste_closure(u.ast, u.sm, u.pp, "MAKE");
+                            assert_eq!(closure.products.is_none(), open, "{context}: {closure:?}");
+                        }
+                    });
+                }
             }
         }
     }
