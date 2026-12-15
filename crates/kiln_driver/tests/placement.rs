@@ -9634,6 +9634,62 @@ END
                 );
             });
         }
+        let expected = match label {
+            "bad_ft_wrapper_uses_param_outside" => 206,
+            "explicit_defined_still_taints_operand" => 245,
+            "cond_redefined_ft_wrapper" => 255,
+            _ => continue,
+        };
+        assert_eq!(before(src, "int stay();"), expected, "{label}");
+        assert_wp5295_known_visibility(dir.as_ref(), src, expected);
+    }
+}
+
+fn assert_wp5295_known_visibility(dir: &std::path::Path, src: &str, cut: usize) {
+    let allow = PlacementOptions::with_a5_allowlist(["visibility"]);
+    let allow_a6 = allow.clone().with_a6_observed_configurations(true);
+    let discover = PlacementOptions::with_a5_discover_all();
+    let discover_a6 = discover.clone().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for flag in ["-UALT", "-DALT"] {
+            with_front_end(
+                dir,
+                compat,
+                &["-std=c++17", flag],
+                src,
+                PpRecordScope::Structure,
+                |u| {
+                    let allowed = u.at_opts(cut, &allow).unwrap();
+                    assert_eq!(allowed.placement.opening, u.ns("legacy"));
+                    assert_eq!(
+                        allowed.assumed_external_macros,
+                        AssumedExternalMacros::Known(["visibility".to_owned()].into())
+                    );
+                    assert!(
+                        allowed
+                            .assumptions
+                            .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    );
+                    assert_eq!(allowed.assumed_observed_arms, AssumedObservedArms::None);
+                    for options in [&allow_a6, &discover, &discover_a6] {
+                        assert_eq!(
+                            u.at_opts(cut, options),
+                            Ok(allowed.clone()),
+                            "{compat} {flag} {cut}"
+                        );
+                    }
+                    let a6 = u.at_opts(cut, &PlacementOptions::with_a6());
+                    if flag == "-UALT" {
+                        assert!(
+                            a6.unwrap().assumed_observed_arms.known().is_some(),
+                            "{compat} {cut}"
+                        );
+                    } else {
+                        assert!(a6.is_err(), "{compat} {cut}");
+                    }
+                },
+            );
+        }
     }
 }
 
@@ -13494,6 +13550,161 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
                 assert!(u.at_opts(at_stay, &allow_second).is_err());
             });
         }
+    }
+}
+
+const WP5295_ARM: &str = "#ifdef A6_SCOPE\n\
+#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n#define WRAP }\nWRAP\n#endif\n";
+
+fn wp5295_receipt(file: &str) -> AssumedObservedArms {
+    AssumedObservedArms::Known(
+        [WaivedArmTarget::ConditionalArm {
+            file: file.to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (0, 15),
+            condition_text: "#ifdef A6_SCOPE".to_owned(),
+        }]
+        .into(),
+    )
+}
+
+/// WP-5295, spec/ast.md §4.3.1. Both commands must return the same
+/// physical receipt. A command that executes the redefinition refuses.
+#[test]
+fn wp5295_two_commands_keep_the_a6_only_receipt() {
+    let dir = scratch::scratch("wp5295-observers");
+    let header = format!(
+        "{WP5295_ARM}namespace legacy {{\n\
+        inline int move() {{ return 1; }}\nnamespace {{\n\
+        int stay() {{ return 2; }}\nint other() {{ return 3; }}\n}}\n}}\n"
+    );
+    std::fs::write(dir.join("placement.h"), &header).unwrap();
+    let discovery = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let replay =
+        PlacementOptions::with_a5_allowlist([] as [&str; 0]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (name, flag) in
+            [("first", "-UA6_SCOPE"), ("second", "-UA6_SCOPE"), ("second", "-DA6_SCOPE")]
+        {
+            let src = format!(
+                "#include \"placement.h\"\nint {name}() {{ return legacy::move() + legacy::stay() + legacy::other(); }}\n"
+            );
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", flag],
+                &src,
+                PpRecordScope::Full,
+                |u| {
+                    let file = u.file("placement.h");
+                    let expected = wp5295_receipt(u.sm.file_name(file));
+                    for at in [110, 111, 142, 143, 154, 155, 179, 180, 205, 206, 207, 208] {
+                        let query = |options: &PlacementOptions| u.check_opts(file, at, options);
+                        assert!(query(&PlacementOptions::off()).is_err());
+                        assert!(query(&PlacementOptions::with_a5_discover_all()).is_err());
+                        let a6 = query(&PlacementOptions::with_a6());
+                        assert_eq!(query(&discovery), a6);
+                        assert_eq!(query(&replay), a6);
+                        if flag == "-DA6_SCOPE" {
+                            assert!(a6.is_err());
+                        } else {
+                            let ev = a6.unwrap();
+                            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
+                            assert_eq!(ev.assumed_observed_arms, expected);
+                        }
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// WP-5295, spec/ast.md §4.3.1. A genuinely external name and an
+/// independent skipped arm both contribute to the same answer.
+#[test]
+fn wp5295_known_name_and_independent_arm_replay_together() {
+    let dir = scratch::scratch("wp5295-both");
+    let src = format!(
+        "{WP5295_ARM}#ifndef EXT_FLAG\n#define EXT_FLAG 42\n#endif\n\
+        constexpr int k = EXT_FLAG;\nnamespace legacy {{ int stay(); }}\n"
+    );
+    let at = before(&src, "int stay();");
+    let discover = PlacementOptions::with_a5_discover_all();
+    let combined = discover.clone().with_a6_observed_configurations(true);
+    let replay =
+        PlacementOptions::with_a5_allowlist(["EXT_FLAG"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-UA6_SCOPE"], &src, PpRecordScope::Full, |u| {
+            assert!(u.at_opts(at, &discover).is_err());
+            assert!(u.at_opts(at, &PlacementOptions::with_a6()).is_err());
+            let ev = u.at_opts(at, &combined).unwrap();
+            assert_eq!(ev, u.at_opts(at, &replay).unwrap());
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Known(["EXT_FLAG".to_owned()].into())
+            );
+            assert_eq!(ev.assumed_observed_arms, wp5295_receipt(u.sm.file_name(u.main)));
+        });
+    }
+}
+
+/// WP-5295, spec/ast.md §4.3.1. A definedness-tested macro in live text
+/// still needs an A5 proof when its defining chain supplies no A6 waiver.
+#[test]
+fn wp5295_definedness_tested_macro_has_no_arm_receipt() {
+    let dir = scratch::scratch("wp5295-definedness-tested");
+    let source = r#"#if defined(HIDDEN_VISIBILITY)
+#endif
+#if !defined(ALT)
+#define HIDDEN_VISIBILITY __attribute__((visibility("hidden")))
+#else
+#define HIDDEN_VISIBILITY
+#endif
+
+HIDDEN_VISIBILITY int verify;
+#undef HIDDEN_VISIBILITY
+
+namespace legacy {
+int stay();
+}
+"#;
+    let at = before(source, "int stay();");
+    assert_eq!(at, 235);
+    assert_eq!(source.find("#else"), Some(120));
+    let discover = PlacementOptions::with_a5_discover_all();
+    let combined = discover.clone().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], source, PpRecordScope::Full, |u| {
+            for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                assert!(matches!(
+                    u.at_opts(at, &options),
+                    Err(R::ConditionalArmChangesScope { .. })
+                ));
+            }
+            let evidence = u.at_opts(at, &combined).unwrap();
+            assert_eq!(evidence, u.at_opts(at, &discover).unwrap());
+            assert_eq!(evidence.assumed_external_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(evidence.assumed_observed_arms, AssumedObservedArms::None);
+        });
+
+        // A second, independent hazard must still contribute its arm.
+        let mixed = format!("{WP5295_ARM}{source}");
+        let cut = before(&mixed, "int stay();");
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UA6_SCOPE"],
+            &mixed,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(cut, &discover).is_err());
+                assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+                let ev = u.at_opts(cut, &combined).unwrap();
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(ev.assumed_observed_arms, wp5295_receipt(u.sm.file_name(u.main)));
+            },
+        );
     }
 }
 
