@@ -2692,10 +2692,11 @@ fn substitution_evidence_refuses_unsubstituted_friend_parts() {
 }
 
 #[test]
-fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
+fn substitution_evidence_checks_non_friend_parts() {
     let dir = scratch("selection-coverage-evidence-non-friends");
     let prelude = "struct X { using type = int; constexpr X() {} };\n\
                    constexpr int chk(X) { return 1; }\n";
+    let missing_contract = "incomplete(uncovered(unsubstituted-part)) part=Contract[0] rows=0";
     let cases = [
         (
             "block_fn_noexcept.cpp",
@@ -2704,7 +2705,8 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> int fn(T t) {{ void bf3(T) noexcept(noexcept(chk(T{{}}))); return 0; }}\n\
                  int u = fn(X{{}});\n"
             ),
-            vec!["3:63"],
+            "3:63",
+            "incomplete(uncovered(unsubstituted-part)) part=Noexcept[0] rows=0",
         ),
         (
             "block_fn_contract.cpp",
@@ -2713,8 +2715,10 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> int fn(T t) {{ void bf4(T u) pre(chk(u)); return 0; }}\n\
                  int u = fn(X{{}});\n"
             ),
-            vec!["3:51"],
+            "3:51",
+            missing_contract,
         ),
+        // WP-5261 substitutes the non-generic lambda contract with the call operator.
         (
             "lambda_contract.cpp",
             "-std=c++26",
@@ -2722,7 +2726,8 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> int fn(T t) {{ auto l = [](T u) pre(chk(u)) {{ return 0; }}; return l(t); }}\n\
                  int u = fn(X{{}});\n"
             ),
-            vec!["3:54"],
+            "3:54",
+            "complete part=Contract[0] rows=1",
         ),
         (
             "declared_only_fn_contract.cpp",
@@ -2731,7 +2736,8 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> void ft(T u) pre(chk(u));\n\
                  void use() {{ ft(X{{}}); }}\n"
             ),
-            vec!["3:36"],
+            "3:36",
+            missing_contract,
         ),
         (
             "declared_only_member_contract.cpp",
@@ -2740,10 +2746,11 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> struct A {{ void mc(T u) pre(chk(u)); }};\n\
                  A<X> ax; void use() {{ ax.mc(X{{}}); }}\n"
             ),
-            vec!["3:47"],
+            "3:47",
+            missing_contract,
         ),
     ];
-    for (file, std, src, positions_to_check) in cases {
+    for (file, std, src, pos, expected) in cases {
         std::fs::write(dir.join(file), &src).unwrap();
         for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
             let out = kiln(
@@ -2761,16 +2768,7 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
             let stdout = String::from_utf8_lossy(&out.stdout);
-            for pos in &positions_to_check {
-                let rows = section(&stdout, pos);
-                assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
-                for row in rows {
-                    assert!(
-                        row.starts_with("incomplete(uncovered(unsubstituted-part))"),
-                        "{file} {compat} {pos}: expected uncovered(unsubstituted-part): {row}"
-                    );
-                }
-            }
+            assert_eq!(section(&stdout, pos), [expected], "{file} {compat} {pos}:\n{stdout}");
         }
     }
 }

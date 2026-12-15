@@ -28223,9 +28223,8 @@ fn check_wp4836_tu(name: &str, src: &str, std: kiln_lex::Std, contracts: Option<
 /// WP-4836 (`[expr.prim.lambda.closure]`, `[expr.prim.lambda.general]`,
 /// `[temp.constr.decl]`): `lambda_trailing_ret_range` must end before any
 /// trailing `requires`-clause or contract specifier (`pre`/`post`), not at the
-/// lambda body `{`. Prototype parameters inside an unsubstituted trailing
-/// `requires`-clause (or contract specifier) must not trigger false-positive
-/// `drv_verify_written_refs` faults.
+/// lambda body `{`. Prototype parameters in the trailing `requires`-clause
+/// or contract specifier are outside the return-type verification range.
 #[test]
 fn wp4836_lambda_trailing_requires_no_false_positive() {
     use kiln_lex::Std;
@@ -28301,14 +28300,14 @@ void u() { f<S1>(); f<S2>(); }
 
     // C++26 contract specifiers (`pre`/`post`) between trailing return type and body.
     let contract_src = r"
-struct S1 { struct Y {}; };
-struct S2 { struct Y {}; };
+struct S1 { struct Y {}; struct PreArg {}; struct PostArg {}; };
+struct S2 { struct Y {}; struct PreArg {}; struct PostArg {}; };
 template <class T> void f() {
   auto l_pre = [](int) -> int (*)(typename T::Y)
-      pre (sizeof(void (*)(typename T::Nope)) > 0)
+      pre (sizeof(void (*)(typename T::PreArg)) > 0)
       { return nullptr; };
   auto l_post = [](int) -> int (*)(typename T::Y)
-      post (r : sizeof(void (*)(typename T::Nope)) > 0 && r == nullptr)
+      post (r : sizeof(void (*)(typename T::PostArg)) > 0 && r == nullptr)
       { return nullptr; };
   (void)l_pre;
   (void)l_post;
@@ -28541,8 +28540,8 @@ fn wp4879_lambda_contract_specifier_sabotage_flags_trailing_return() {
     use kiln_lex::Std;
 
     let src = "\
-struct S1 { struct Y {}; };
-struct S2 { struct Y {}; };
+struct S1 { struct Y {}; struct PreArg {}; struct PostArg {}; struct ChainPreArg {}; struct ChainPostArg {}; };
+struct S2 { struct Y {}; struct PreArg {}; struct PostArg {}; struct ChainPreArg {}; struct ChainPostArg {}; };
 template <class T> void f() {
   auto l_pre = [](int) -> int (*)(typename T::Y)
       pre (true)
@@ -28553,16 +28552,16 @@ template <class T> void f() {
       { return nullptr; };
   (void)l_post;
   auto l_pre_dep = [](int) -> int (*)(typename T::Y)
-      pre (sizeof(void (*)(typename T::Nope1)) > 0)
+      pre (sizeof(void (*)(typename T::PreArg)) > 0)
       { return nullptr; };
   (void)l_pre_dep;
   auto l_post_dep = [](int) -> int (*)(typename T::Y)
-      post (r : sizeof(void (*)(typename T::Nope2)) > 0 && r == nullptr)
+      post (r : sizeof(void (*)(typename T::PostArg)) > 0 && r == nullptr)
       { return nullptr; };
   (void)l_post_dep;
   auto l_pre_post = [](int) -> int (*)(typename T::Y)
-      pre (sizeof(void (*)(typename T::Nope3)) > 0)
-      post (r : sizeof(void (*)(typename T::Nope4)) > 0 && r == nullptr)
+      pre (sizeof(void (*)(typename T::ChainPreArg)) > 0)
+      post (r : sizeof(void (*)(typename T::ChainPostArg)) > 0 && r == nullptr)
       { return nullptr; };
   (void)l_pre_post;
   auto gl_pre = []<class U>(U) -> int (*)(typename T::Y)
@@ -28578,7 +28577,7 @@ void u() { f<S1>(); f<S2>(); }
         Std::Cxx26,
         Some(true),
         &[4, 8, 12, 16, 20, 25],
-        &["Nope1", "Nope2", "Nope3", "Nope4"],
+        &["PreArg", "PostArg", "ChainPreArg", "ChainPostArg"],
     );
 }
 
