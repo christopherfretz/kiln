@@ -15559,3 +15559,575 @@ int windows_file();
         });
     }
 }
+
+fn wp5304_stdint_stub_dir(dir: &std::path::Path) -> std::path::PathBuf {
+    let system = dir.join("system");
+    std::fs::create_dir(&system).unwrap();
+    std::fs::write(
+        system.join("stdint-stub.h"),
+        "\
+#define STUB_JOIN(a, b) a ## b
+#define STUB_UINT_C(v, suffix) STUB_JOIN(v##U, suffix)
+#define STUB_U32_SUFFIX L
+#define STUB_UINT32_C(v) STUB_UINT_C(v, STUB_U32_SUFFIX)
+#define STUB_UINT32_MAX STUB_UINT32_C(4294967295)
+",
+    )
+    .unwrap();
+    system
+}
+
+/// WP-5304, spec/ast.md §4.3.1: non-taken single-predicate `#error`-only
+/// conditional arms are terminal and do not mark their tested platform or
+/// defined macros open.
+#[test]
+fn wp5304_terminal_error_arm_certifies_platform_and_defined_guards() {
+    let dir = scratch::scratch("wp5304-terminal-error-ok");
+    let system = wp5304_stdint_stub_dir(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let cases = [
+        // Exact DataTypes.h:32-40 shape: single-arm `#if !defined(...)` with
+        // line-spliced `#error` and implicit taken `#else`.
+        "\
+#include <stdint-stub.h>
+#if !defined(STUB_UINT32_MAX)
+# error \"missing \"\\
+        \"STUB_UINT32_MAX\"
+#endif
+#if !defined(STUB_UINT32_C)
+# error \"missing STUB_UINT32_C\"
+#endif
+namespace legacy {
+unsigned long f() { return STUB_UINT32_MAX; }
+int stay();
+}
+",
+        // Comments, blank lines, `#warning`, `#line`, and null `#` before `#error`.
+        "\
+#include <stdint-stub.h>
+#ifndef STUB_UINT32_MAX
+/* diagnostic preamble */
+
+#warning \"diagnostic note\"
+#line 42
+#
+# error \"still terminal\"
+#endif
+#if !defined STUB_UINT32_C
+# error \"missing STUB_UINT32_C\"
+#endif
+namespace legacy {
+unsigned long f() { return STUB_UINT32_MAX; }
+int stay();
+}
+",
+        // Two-arm form: taken opener with non-taken `#else` that is `#error`-only.
+        "\
+#include <stdint-stub.h>
+#ifdef STUB_UINT32_MAX
+namespace ok_check { int present(); }
+#else
+# error \"missing STUB_UINT32_MAX\"
+#endif
+#if defined(STUB_UINT32_C)
+#else
+# error \"missing STUB_UINT32_C\"
+#endif
+namespace legacy {
+unsigned long f() { return STUB_UINT32_MAX; }
+int stay();
+}
+",
+        // Positive forbidden-macro assertion (`#ifdef FORBIDDEN #error ... #endif`).
+        "\
+#ifdef FORBIDDEN_SWITCH
+# error \"FORBIDDEN_SWITCH must not be defined\"
+#endif
+namespace legacy {
+int FORBIDDEN_SWITCH();
+int stay();
+}
+",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for source in cases {
+            with_front_end(dir.as_ref(), compat, &args, source, PpRecordScope::Full, |u| {
+                let cut = before(source, "int stay();");
+                let placed =
+                    u.at(cut).unwrap_or_else(|e| panic!("{compat} refused:\n{e:?}\n{source}"));
+                assert_eq!(placed.opening, u.ns("legacy"), "{compat}");
+            });
+        }
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: real hosted `<stdint.h>` with the exact
+/// `UINT32_MAX` / `UINT32_C` `#error` guard chains certifies with default options.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5304_terminal_error_arm_certifies_hosted_stdint_uint32_max() {
+    let dir = scratch::scratch("wp5304-terminal-error-stdint");
+    let source = "\
+#include <stdint.h>
+#if !defined(UINT32_MAX)
+# error \"The standard header <cstdint> is not C++11 compliant. Must #define \"\\
+        \"__STDC_LIMIT_MACROS\"
+#endif
+#if !defined(UINT32_C)
+# error \"The standard header <cstdint> is not C++11 compliant. Must #define \"\\
+        \"__STDC_CONSTANT_MACROS\"
+#endif
+namespace legacy {
+bool check(unsigned x) { return x <= UINT32_MAX; }
+int stay();
+}
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+            let cut = before(source, "int stay();");
+            let placed = u.at(cut).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(placed.opening, u.ns("legacy"), "{compat}");
+        });
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: fail-closed refused twins for terminal `#error`
+/// arms (nested `#if`, `#warning`-only, `#pragma`, `#define`/`#undef`,
+/// `#include`, tokens before/after `#error`, compound conditions, `#elif`,
+/// `Dead` outer arms, command-line `-D`, and taken `#error` arms).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5304_terminal_error_arm_refuses_non_terminal_twins() {
+    let dir = scratch::scratch("wp5304-terminal-error-refuse");
+    let system = wp5304_stdint_stub_dir(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let base = "\
+#include <stdint-stub.h>
+#if !defined(STUB_UINT32_MAX)
+# error \"missing STUB_UINT32_MAX\"
+#endif
+#if !defined(STUB_UINT32_C)
+ARM_BODY
+#endif
+namespace legacy {
+unsigned long f() { return STUB_UINT32_MAX; }
+int stay();
+}
+";
+    let combined = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let bad_bodies = [
+        // `#error` inside nested `#ifdef` (not unconditionally reached).
+        "#ifdef NESTED\n# error \"nested\"\n#endif",
+        // `#error` inside nested `#if 1` (nested conditional still disqualifies).
+        "#if 1\n# error \"nested\"\n#endif",
+        // `#warning` only (no `#error`).
+        "#warning \"only a warning\"",
+        // `#pragma push_macro` + `#error`.
+        "#pragma push_macro(\"STUB_UINT32_C\")\n# error \"after pragma\"",
+        // Diagnostic `#pragma` + `#error` (all `#pragma`s disqualified fail-closed).
+        "#pragma GCC diagnostic push\n# error \"after diagnostic pragma\"",
+        // Unknown `#pragma` + `#error`.
+        "#pragma unknown_vendor_pragma\n# error \"after unknown pragma\"",
+        // `#define` before `#error`.
+        "#define EXTRA 1\n# error \"after define\"",
+        // `#define` after `#error`.
+        "# error \"before define\"\n#define EXTRA 1",
+        // `#undef` before `#error`.
+        "#undef EXTRA\n# error \"after undef\"",
+        // `#include` before `#error`.
+        "#include <stdint-stub.h>\n# error \"after include\"",
+        // Running-text tokens before `#error`.
+        "int stray;\n# error \"after tokens\"",
+        // Running-text tokens after `#error`.
+        "# error \"before tokens\"\nint stray;",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for body in bad_bodies {
+            let source = base.replace("ARM_BODY", body);
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                let cut = before(&source, "int stay();");
+                assert!(u.at(cut).is_err(), "{compat} must refuse (off):\n{source}");
+                assert!(
+                    u.at_opts(cut, &combined).is_err(),
+                    "{compat} must refuse (A5+A6, unclosable paste on open STUB_UINT32_C):\n{source}"
+                );
+            });
+        }
+
+        // Compound condition (`&&`), `#elif`, and `Dead` outer arm must stay refused.
+        let structural_refusals = [
+            base.replace(
+                "#if !defined(STUB_UINT32_C)",
+                "#if !defined(STUB_UINT32_C) && !defined(OTHER)",
+            )
+            .replace("ARM_BODY", "# error \"compound\""),
+            "\
+#include <stdint-stub.h>
+#if !defined(STUB_UINT32_MAX)
+# error \"missing\"
+#endif
+#ifdef STUB_UINT32_C
+int ok();
+#elif defined(OTHER)
+int alt();
+#else
+# error \"unreachable\"
+#endif
+namespace legacy {
+unsigned long f() { return STUB_UINT32_MAX; }
+int stay();
+}
+"
+            .to_owned(),
+            "\
+#include <stdint-stub.h>
+#if 0
+# if !defined(STUB_UINT32_C)
+#  error \"dead outer arm\"
+# endif
+#endif
+namespace legacy {
+unsigned long f() { return STUB_UINT32_MAX; }
+int stay();
+}
+"
+            .to_owned(),
+        ];
+        for source in structural_refusals {
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                let cut = before(&source, "int stay();");
+                assert!(u.at(cut).is_err(), "{compat} must refuse:\n{source}");
+                assert!(u.at_opts(cut, &combined).is_err(), "{compat} must refuse:\n{source}");
+            });
+        }
+
+        // Command-line `-D` stays open even with a terminal `#error` guard.
+        let cmdline_src = "\
+#if !defined(CMD_LIMIT)
+# error \"missing CMD_LIMIT\"
+#endif
+namespace legacy {
+int f() { return CMD_LIMIT; }
+int stay();
+}
+";
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-DCMD_LIMIT=7"],
+            cmdline_src,
+            PpRecordScope::Full,
+            |u| {
+                let cut = before(cmdline_src, "int stay();");
+                assert!(u.at(cut).is_err(), "{compat} cmdline macro must stay open");
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::with_a6()).is_err(),
+                    "{compat} A6 alone must not waive cmdline macro"
+                );
+            },
+        );
+
+        // Taken `#error` arm must never be certified as terminal.
+        let taken_src = "\
+#if !defined(MISSING_MACRO)
+# error \"taken error arm\"
+#endif
+namespace legacy {
+int f() { return MISSING_MACRO; }
+int stay();
+}
+";
+        std::fs::write(dir.join("taken.cpp"), taken_src).unwrap();
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.working_directory = Some(dir.to_path_buf());
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        opts.decl_extents = true;
+        let taken_flags = ["-std=c++20", compat, "-fsyntax-only", "taken.cpp"].map(str::to_owned);
+        let report = kiln_driver::front_end::run_front_end("kiln++", &taken_flags, opts, |fe| {
+            let main = fe.main_file.unwrap();
+            let pp = fe.pp.record().unwrap();
+            let cut = u32::try_from(before(taken_src, "int stay();")).unwrap();
+            placement_admissible(fe.ast, fe.sm, pp, main, cut)
+        })
+        .unwrap();
+        assert!(report.errors > 0, "{compat}: taken #error must emit an error");
+        assert!(
+            matches!(report.value, None | Some(Err(_))),
+            "{compat}: taken #error arm must not certify: {:?}",
+            report.value
+        );
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: R4 H3 admits a bare numeric-fallback gap macro
+/// using the exact A6 integer-fallback neutrality proof while preserving A5
+/// external-macro allowlist/discovery dependencies and complete A6 receipts.
+#[test]
+fn wp5304_r4_h3_numeric_fallback_gap_macro_certifies_with_a5_and_a6() {
+    let dir = scratch::scratch("wp5304-r4-h3-numeric-ok");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let datatypes_hdr = "\
+#include <limits-fixture.h>
+#if !defined(LIMIT)
+# define LIMIT 0xffffffffffffffffULL
+#endif
+";
+    std::fs::write(dir.join("datatypes.h"), datatypes_hdr).unwrap();
+    let source = "\
+#include \"datatypes.h\"
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let args = ["-isystem", system.to_str().unwrap()];
+    let cut = before(source, "struct Tracker {};");
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["LIMIT"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &args, source, PpRecordScope::Full, |u| {
+            // Default, A6-only, A5-only (A6 off), and empty allowlist + A6 all refuse.
+            for refused in [
+                PlacementOptions::off(),
+                PlacementOptions::with_a6(),
+                PlacementOptions::with_a5_discover_all(),
+                PlacementOptions::with_a5_allowlist(["LIMIT"]),
+                PlacementOptions::with_a5_allowlist([] as [&str; 0])
+                    .with_a6_observed_configurations(true),
+            ] {
+                assert!(
+                    u.at_opts(cut, &refused).is_err(),
+                    "{compat} must refuse under {refused:?}"
+                );
+            }
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let found = u.at_opts(cut, &discover).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+            assert!(found.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(found.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["LIMIT".to_owned()].into()),
+                "{compat}"
+            );
+            assert_eq!(
+                found.assumed_observed_arms, neutrality.assumed_observed_arms,
+                "{compat}: R4 H3 must report the exact numeric-fallback A6 receipts"
+            );
+            assert_eq!(u.at_opts(cut, &allow), Ok(found), "{compat}: replay must match discovery");
+        });
+
+        // Incomplete `PpRecordScope::Structure` must fail closed.
+        with_front_end(dir.as_ref(), compat, &args, source, PpRecordScope::Structure, |u| {
+            assert!(
+                u.at_opts(cut, &discover).is_err(),
+                "{compat}: Structure-only record must refuse R4 H3 numeric fallback"
+            );
+        });
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: real hosted `<stdint.h>` `UINT64_MAX` fallback
+/// in an R4 H3 gap (matching `EpochTracker.h` + `DataTypes.h:76`) certifies
+/// with exact A5 + A6 receipts and refuses under `-ffreestanding`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5304_r4_h3_hosted_uint64_max_gap_matches_neutrality_receipts() {
+    let dir = scratch::scratch("wp5304-r4-h3-uint64-max");
+    let source = "\
+#include <stdint.h>
+#if !defined(UINT64_MAX)
+# define UINT64_MAX 0xffffffffffffffffULL
+#endif
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  uint64_t epoch = UINT64_MAX;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let cut = before(source, "struct Tracker {};");
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["UINT64_MAX"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+            assert!(u.at(cut).is_err(), "{compat}");
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
+            assert!(u.at_opts(cut, &PlacementOptions::with_a5_allowlist(["UINT64_MAX"])).is_err());
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let found = u.at_opts(cut, &discover).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["UINT64_MAX".to_owned()].into()),
+                "{compat}"
+            );
+            let neutrality_cond_arms: BTreeSet<_> = neutrality
+                .assumed_observed_arms
+                .known()
+                .expect("complete A6 receipts")
+                .iter()
+                .filter(|arm| matches!(arm, WaivedArmTarget::ConditionalArm { .. }))
+                .cloned()
+                .collect();
+            assert_eq!(neutrality_cond_arms.len(), 2, "{compat}");
+            assert_eq!(
+                found.assumed_observed_arms,
+                AssumedObservedArms::Known(neutrality_cond_arms),
+                "{compat}"
+            );
+            assert_eq!(u.at_opts(cut, &allow), Ok(found), "{compat}");
+        });
+
+        // Freestanding `<stdint.h>` uses an unproved paste -> must refuse.
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-ffreestanding"],
+            source,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(cut, &discover).is_err(), "{compat}: freestanding must refuse");
+            },
+        );
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: fail-closed refused twins for R4 H3 numeric
+/// fallback (mismatched value, non-integer/different literal kind, macro alias,
+/// token paste in fallback, conditional/self-guarded live definition, extra arm
+/// contents, `#undef`, and fallback arm live in another inclusion).
+#[test]
+fn wp5304_r4_h3_numeric_fallback_refuses_unproved_twins() {
+    let dir = scratch::scratch("wp5304-r4-h3-numeric-refuse");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let live_def = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
+    std::fs::write(system.join("limits-cond.h"), format!("#ifdef __linux__\n{live_def}#endif\n"))
+        .unwrap();
+    std::fs::write(
+        system.join("limits-self-guard.h"),
+        format!("#ifndef LIMIT\n{live_def}#endif\n"),
+    )
+    .unwrap();
+
+    let template = "\
+#include <HEADER>
+PREAMBLE
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let args = ["-isystem", system.to_str().unwrap(), "-D__linux__"];
+    let twins = [
+        // Mismatched integer value.
+        ("limits-fixture.h", "#if !defined(LIMIT)\n# define LIMIT 1ULL\n#endif"),
+        // Non-integer literal kind (floating point).
+        ("limits-fixture.h", "#if !defined(LIMIT)\n# define LIMIT 1.0\n#endif"),
+        // Non-numeric literal kind (string literal).
+        ("limits-fixture.h", "#if !defined(LIMIT)\n# define LIMIT \"max\"\n#endif"),
+        // Macro alias fallback.
+        (
+            "limits-fixture.h",
+            "#define ALT_LIMIT 0xffffffffffffffffULL\n#if !defined(LIMIT)\n# define LIMIT ALT_LIMIT\n#endif",
+        ),
+        // Token paste inside fallback definition.
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffff ## ULL\n#endif",
+        ),
+        // Extra directive inside fallback guard arm.
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n# define OTHER 1\n#endif",
+        ),
+        // Fallback guard with `#else`.
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#else\n#endif",
+        ),
+        // Live definition inside a non-guard conditional (`#ifdef __linux__`).
+        ("limits-cond.h", "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif"),
+        // Live definition inside a guard controlled by `LIMIT` itself.
+        (
+            "limits-self-guard.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif",
+        ),
+        // Macro state change (`#undef` in unit).
+        (
+            "limits-fixture.h",
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif\n#undef LIMIT\n#define LIMIT 0xffffffffffffffffULL",
+        ),
+    ];
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (hdr, preamble) in twins {
+            let source = template.replace("HEADER", hdr).replace("PREAMBLE", preamble);
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                let cut = before(&source, "struct Tracker {};");
+                assert!(
+                    u.at_opts(cut, &discover).is_err(),
+                    "{compat} R4 H3 must refuse twin:\n{source}"
+                );
+            });
+        }
+
+        // Fallback arm live in an earlier inclusion of the same header (`LiveElsewhere`).
+        std::fs::write(
+            dir.join("reentered_fallback.h"),
+            "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif\n",
+        )
+        .unwrap();
+        let reentered_src = "\
+#include \"reentered_fallback.h\"
+#include \"reentered_fallback.h\"
+namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+        with_front_end(dir.as_ref(), compat, &args, reentered_src, PpRecordScope::Full, |u| {
+            let cut = before(reentered_src, "struct Tracker {};");
+            assert!(
+                u.at_opts(cut, &discover).is_err(),
+                "{compat}: fallback arm live in another inclusion must refuse"
+            );
+        });
+    }
+}

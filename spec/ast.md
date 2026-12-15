@@ -3454,6 +3454,27 @@ The position must satisfy each step in order.
      configuration `C'` expands the wrapper identically to the underlying
      feature-test operator, preserving the same guarantee; if the wrapper
      itself is `#ifndef`-tested (open), the exemption does not apply without A5.
+     **Terminal `#error` alternative arm (WP-5304):** A single-predicate
+     definedness opener (`#ifdef X`, `#ifndef X`, `#if defined(X)`,
+     `#if defined X`, `#if !defined(X)`, or `#if !defined X`, with no extra
+     tokens and no lex errors) in an entered user file whose non-taken
+     alternative arm is *terminal* does not add `X` to **E**. An alternative arm
+     is *terminal* only when it was evaluated `NotTaken` (never `Taken` and
+     never `Dead` inside a skipped outer arm), closes cleanly at `#elif*`,
+     `#else`, or `#endif`, contains at least one top-level `#error` directive,
+     and contains nothing else except comments, whitespace, `#warning`,
+     `#line`/linemarkers, and null `#` directives. Either the opener arm itself
+     is `NotTaken` and terminal (including single-arm `#if !defined(X) / #error
+     ... / #endif` with an implicit taken `#else`), or the opener arm is `Taken`
+     with no `#elif*` arms and a `NotTaken` terminal `#else` arm. Any `#error`
+     inside a nested conditional, `#warning` without `#error`, `#pragma`,
+     `#define`, `#undef`, `#include*`, unknown directive, running-text token,
+     lex error, compound condition, or unterminated chain disqualifies the arm
+     fail-closed (and a command-line `-D`/`-U` or any other non-terminal test
+     of `X` still marks `X` *open*). *Soundness:* Under A1, a compiling
+     configuration `C'` can never take an arm that unconditionally executes
+     `#error`, so the guard cannot switch between distinct compiling
+     configurations or alter enclosing scope tokens.
    - *platform*: has a read definition, all in platform text (TU-scope system
      headers and `<built-in>` before `<command line>`), and is not open; a
      name defined in both platform and user text is a user name.
@@ -3762,7 +3783,19 @@ The position must satisfy each step in order.
      macro, or none); (**H3**) every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
-     platform and open names); and (**H4**) every entered user `#include` in
+     platform and open names), except that a bare (`num_groups == 0`),
+     head-neutral mention strictly inside `G` (`m.lo >= g_lo`, never a
+     mention supplying the previous sibling's final token) whose macro is
+     proved by the A6 integer-fallback neutrality proof above (under a full,
+     complete `PpRecord`, single unconditional/include-guarded file integer
+     definition, identical-value skipped fallback guard(s) or audited
+     resource `<stdint.h>` alternative, no `#undef`/`push_macro`/`pop_macro`,
+     and complete user skipped-include receipts when any unread skipped user
+     `#include` exists) is admitted under A6 when
+     `options.a6_observed_configurations` is enabled and `options.a5` admits
+     any open external-macro dependency of that name, recording both the A5
+     name(s) (when open) and the A6 fallback/skipped-include receipts
+     (WP-5304); and (**H4**) every entered user `#include` in
      `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
      is empty, and every guard- or once-skipped `#include` of file `f` in `G`
      either has every entered instance of `f` ending at a declaration

@@ -244,7 +244,11 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-pub(super) fn prove(
+/// Proves that `name` has a single unconditional/include-guarded file integer
+/// definition and that every skipped `#define` of `name` is an equal-value
+/// fallback guard (or the audited resource `<stdint.h>` freestanding arm),
+/// returning the exact non-live arm receipts (WP-5296, WP-5304).
+pub(super) fn prove_definitions(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -297,16 +301,28 @@ pub(super) fn prove(
         };
         deps.insert_lookup(target);
     }
-    if deps.is_none() {
-        return None;
-    }
+    matches!(&deps, A6Deps::Known(_)).then_some(deps)
+}
+
+pub(super) fn prove(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+) -> Option<A6Deps> {
+    let mut deps = prove_definitions(index, pp, arms, name)?;
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
     deps.merge(
-        &check_skipped_inclusions_for_neutrality(sm, pp, &entered, &PlacementOptions::with_a6())
-            .ok()?,
+        &check_skipped_inclusions_for_neutrality(
+            index.sm,
+            pp,
+            &entered,
+            &PlacementOptions::with_a6(),
+        )
+        .ok()?,
     );
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }
