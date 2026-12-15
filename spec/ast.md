@@ -3596,6 +3596,25 @@ The position must satisfy each step in order.
      namespace, linkage, or export scope; meanwhile the name stays `Unstable`,
      so R4 H3 still refuses it in any enclosing namespace opening's head gap
      where a non-empty expansion could alter the declaration head.
+     *Direct function specifiers (WP-5303):* At a declaration boundary or
+     immediately after a literal access label, a direct object-like macro
+     mention may discharge the `inline` keyword hazard when a conditional
+     chain defining the macro tests `__has_attribute`, `__has_cpp_attribute`,
+     `__has_feature`, or `__has_extension`. Every read replacement, including
+     each skipped alternative, must consist of at most one `inline` or
+     `__forceinline` and at most one argument-free attribute, in either
+     order. Accepted attributes are `__attribute__((id))`, `__declspec(id)`,
+     `[[id]]`, and `[[id::id]]`. The macro must have a live file definition,
+     no conflicting live definition, no external opening, and no undefinition
+     or stack taint. The identifiers in these replacements must be closed to
+     macro expansion. A platform-only `__attribute__` may also erase its
+     single argument when every read definition does exactly that.
+     The next literal token must be a non-macro identifier other than a
+     scope keyword, or `~`. This excludes both `inline namespace` and
+     `namespace a::inline b` ([namespace.def]). The proof is local to the
+     mention. It preserves instability for R4 H3 and leaves forwarding
+     macros, unread includes and the per-name neutrality query subject to
+     their existing checks.
      *Locally-Fixed boundary-ending macros (WP-5275):* A user macro `n` that
      is *locally Fixed* (single unconditional non-open, non-platform,
      non-prefix, non-`#undef`, non-paste, Rule-B-clean definition with no

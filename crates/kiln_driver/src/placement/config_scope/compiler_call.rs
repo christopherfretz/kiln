@@ -1,4 +1,4 @@
-//! Closed compiler-call replacements for A5 discovery and A6 neutrality.
+//! Closed compiler-call replacements and direct function specifiers for placement.
 
 use super::pieces::Pieces;
 use kiln_lex::{Interner, Lexer, Punct, TokKind, Token};
@@ -8,7 +8,10 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
 use super::numeric_fallback::{macro_state_changes, range_tokens};
-use super::{A6Deps, ArmTargetLookup, CanonTok, CondArmMap, NeutralityIndex, condition_stack};
+use super::{
+    A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameEntry, NameTable, NeutralityIndex,
+    NormArmCond, NormTok, ScanEvent, condition_stack,
+};
 
 fn body(
     syms: &Interner,
@@ -482,4 +485,98 @@ pub(super) fn prove(
         prove_boolean_argument(index, pp, arms, &mut deps)?;
     }
     Some(deps)
+}
+
+/// Restrict the exception to direct feature-test chains. Their values need not
+/// be predicted: every replacement, including the other arms, is checked.
+pub(super) fn specifier_test(syms: &Interner, condition: Option<&NormArmCond>) -> bool {
+    let Some(NormArmCond::Expr { tokens, .. }) = condition else { return false };
+    matches!(tokens.as_slice(),
+        [NormTok::Ident(test), NormTok::Punct(Punct::LParen), ..]
+            if matches!(syms.as_str(*test),
+                "__has_attribute" | "__has_cpp_attribute" | "__has_feature" | "__has_extension"))
+}
+
+/// Recognize the *whole* object-like replacement. Prove identifiers closed
+/// separately once the table includes skipped text and later definitions.
+pub(super) fn specifier_body(syms: &Interner, def: &CanonDef) -> bool {
+    use CanonTok::{Ident, Punct as P};
+    use kiln_lex::Punct::{ColonColon, LParen, LSquare, RParen, RSquare};
+
+    if def.func_like {
+        return false;
+    }
+    let inline = |id| matches!(syms.as_str(id), "inline" | "__forceinline");
+    let attribute = |id| !super::is_scope_keyword(syms.as_str(id));
+    let tokens = match def.tokens.as_slice() {
+        [Ident(id), rest @ ..] | [rest @ .., Ident(id)] if inline(*id) => rest,
+        tokens => tokens,
+    };
+    match tokens {
+        [] => true,
+        [Ident(head), P(LParen), P(LParen), Ident(attr), P(RParen), P(RParen)] => {
+            syms.as_str(*head) == "__attribute__" && attribute(*attr)
+        }
+        [Ident(head), P(LParen), Ident(attr), P(RParen)] => {
+            syms.as_str(*head) == "__declspec" && attribute(*attr)
+        }
+        [P(LSquare), P(LSquare), Ident(attr), P(RSquare), P(RSquare)] => attribute(*attr),
+        [P(LSquare), P(LSquare), Ident(ns), P(ColonColon), Ident(attr), P(RSquare), P(RSquare)] => {
+            attribute(*ns) && attribute(*attr)
+        }
+        _ => false,
+    }
+}
+
+/// `inline` can alter a namespace head ([namespace.def]). Only discharge a
+/// direct mention starting a declaration, followed by a literal identifier
+/// other than a scope keyword or by the tilde of a destructor. In particular
+/// this proof must never propagate to a forwarding macro or an R4 gap.
+pub(super) fn specifier_mention(
+    syms: &Interner,
+    table: &NameTable,
+    entry: &NameEntry,
+    events: &[ScanEvent],
+    i: usize,
+    at_boundary: bool,
+) -> bool {
+    if entry.non_specifier_def
+        || !entry.live_user_def
+        || entry.is_open()
+        || entry.platform_def
+        || entry.has_undef
+        || entry.live_unstable_evidence
+        || entry.breaks_b()
+        || table.all_unstable
+        || !entry.a6_macro_arms.iter().any(|(chain, _)| table.specifier_chains.contains(chain))
+    {
+        return false;
+    }
+    let literal = |sym| {
+        !super::is_fixed_builtin_macro(syms.as_str(sym))
+            && table
+                .entries
+                .get(&sym)
+                .is_none_or(|e| !e.is_open() && !e.has_def() && !e.unstable_evidence)
+    };
+    if !at_boundary
+        && !matches!(&events[..i],
+        [.., ScanEvent::Ident { sym, .. }, ScanEvent::Punct { punct: Punct::Colon, .. }]
+            if matches!(syms.as_str(*sym), "private" | "protected" | "public") && literal(*sym))
+    {
+        return false;
+    }
+    match events.get(i + 1) {
+        Some(ScanEvent::Ident { sym, .. })
+            if !super::is_scope_keyword(syms.as_str(*sym)) && literal(*sym) => {}
+        Some(ScanEvent::Punct { punct: Punct::Tilde, .. }) => {}
+        _ => return false,
+    }
+    entry.body_refs.iter().all(|&id| {
+        literal(id)
+            // Some system headers suppress GNU attributes for other compilers.
+            // Only a one-argument eraser can replace this exact balanced group.
+            || (syms.as_str(id) == "__attribute__" && !table.opaque_platform_attribute
+                && table.entries.get(&id).is_some_and(|e| e.is_platform() && !e.unstable_evidence))
+    })
 }
