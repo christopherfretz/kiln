@@ -510,7 +510,7 @@ fn dependent_alias_return_keys_distinguish_candidates_and_selected_overloads() {
 }
 
 #[test]
-fn unencoded_dependent_return_expressions_refuse() {
+fn dependent_return_pack_and_noexcept_have_keys_but_unsupported_folds_refuse() {
     let dir = scratch("identity-unsupported-return-expressions");
     let path = dir.join("test.cpp");
     let source = "
@@ -526,7 +526,11 @@ namespace legacy {
             let scope = lookup(fe.ast, fe.ast.tu, "legacy");
             for name in ["count", "safe", "all"] {
                 let d = lookup(fe.ast, scope, name);
-                assert!(decl_identity_key(fe.ast, fe.sm, d, None).is_none(), "{name}");
+                assert_eq!(
+                    decl_identity_key(fe.ast, fe.sm, d, None).is_some(),
+                    name != "all",
+                    "{name}"
+                );
             }
         });
     }
