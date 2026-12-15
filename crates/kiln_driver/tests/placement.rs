@@ -16034,7 +16034,7 @@ struct Mutex {{}};
 API DECLARE_MUTEX(guard);
 template<class> struct Local {{}};
 #if 0
-(
+void unused();
 #endif
 #define EMPTY_WARNING(n)
 EMPTY_WARNING(4251)
