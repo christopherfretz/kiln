@@ -75,6 +75,83 @@ fn without_discard_marks(dump: &str) -> String {
     out
 }
 
+/// WP-5084 (spec/ast.md §18.14.11, spec/modules.md §11, Part 2a): an older image
+/// can lack a constexpr body's miss after a local evaluation is folded.
+/// Its capsule must replay the body and charge the consumer's key.
+#[test]
+fn wp5084_older_body_evidence_replays_the_capsule() {
+    use kiln_pp::bmi;
+
+    let d = scratch("wp5084-older-body-evidence");
+    let module = "
+export module m;
+export template <class T> struct W { W() noexcept(sizeof(T) == sizeof(VALUE_TYPE)); };
+export template <bool V> struct Bit { static constexpr bool value = V; };
+export inline auto lam = []() -> bool { return noexcept(W<long>()); };
+export constexpr bool nested_arg() { return Bit<decltype(lam){}()>::value; }
+export constexpr bool nested_if() {
+    if constexpr ((+decltype(lam){})()) return true;
+    else return false;
+}
+export constexpr bool clean() { return true; }
+";
+    let consumer = "
+import m;
+template <class T> using Arg = Bit<nested_arg() && sizeof(T)>;
+template <class T> using Cond = Bit<nested_if() && sizeof(T)>;
+template <class T> using Clean = Bit<clean() && sizeof(T)>;
+static_assert(Arg<int>::value == __is_same(VALUE_TYPE, long));
+static_assert(Cond<int>::value == Arg<int>::value && Clean<int>::value);
+";
+    std::fs::write(d.join("m.cppm"), module).unwrap();
+    std::fs::write(d.join("use.cpp"), consumer).unwrap();
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    let old_version = version - 1;
+    let replay =
+        format!("replayed 'm': its declaration image version is {old_version}, expected {version}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for world in ["-DVALUE_TYPE=int", "-DVALUE_TYPE=long"] {
+            let flags =
+                ["-std=c++20", compat, world, "-fkiln-written-ref-keys", "-fkiln-bmi-image", "-v"];
+            let built =
+                kiln(&d, &[flags.as_slice(), &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+            assert_eq!(built.code, 0, "{}", built.stderr);
+            let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+            let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+            image.bytes[..4].copy_from_slice(&old_version.to_le_bytes());
+            std::fs::write(d.join("older.pcm"), bmi::write(&capsule)).unwrap();
+
+            for (image_arg, note) in [
+                ("-fmodule-file=m=m.pcm", "imported 'm' from its declaration image"),
+                ("-fmodule-file=m=older.pcm", replay.as_str()),
+            ] {
+                let used = kiln(
+                    &d,
+                    &[
+                        flags.as_slice(),
+                        &["-fsyntax-only", "-fkiln-dump-written-refs", image_arg, "use.cpp"],
+                    ]
+                    .concat(),
+                );
+                assert_eq!(used.code, 0, "{}", used.stderr);
+                assert!(used.stderr.contains(note), "{}", used.stderr);
+                for (name, verdict) in [
+                    ("Arg", "unaccounted=1 cert=0"),
+                    ("Cond", "unaccounted=1 cert=0"),
+                    ("Clean", "unaccounted=0 cert=1"),
+                ] {
+                    let prefix = format!("keys  key=alias:{name}@");
+                    assert!(
+                        used.stdout.lines().any(|l| l.starts_with(&prefix) && l.ends_with(verdict)),
+                        "{compat} {world} {image_arg}: expected {name} {verdict}\n{}",
+                        used.stdout
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn substitution_keys_use_the_same_header_identity_across_working_directories() {
     let d = scratch("written-ref-key-header-path");
