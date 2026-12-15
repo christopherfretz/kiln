@@ -503,7 +503,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `proof_flags` byte and carries lambda body evidence in `body_miss`.
 /// Provisional versions 341 and 342 can lack misses from required
 /// evaluations inside constexpr bodies and must replay the prefix.
-pub(crate) const FORMAT_VERSION: u32 = 344;
+/// Version 345 (WP-5301) adds the transient condition reach cache on
+/// the preprocessing record. Its contents are skipped by the encoder.
+pub(crate) const FORMAT_VERSION: u32 = 345;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
