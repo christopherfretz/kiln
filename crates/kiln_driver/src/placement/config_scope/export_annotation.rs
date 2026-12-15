@@ -1,5 +1,8 @@
-//! Narrow object-like export annotations. An open annotation still needs A5:
-//! excluding a skipped platform arm cannot exclude a command-line override.
+//! Narrow object-like attribute and export annotations. An open annotation or
+//! open attribute operand still needs A5: excluding a skipped platform arm
+//! cannot exclude a command-line override.
+
+use std::collections::BTreeSet;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
@@ -20,25 +23,107 @@ enum Annotation {
     Empty,
     Visibility,
     Dll,
+    Attribute,
+    Declspec,
+}
+
+fn strip_gnu_underscores(s: &str) -> &str {
+    s.strip_prefix("__").and_then(|rest| rest.strip_suffix("__")).unwrap_or(s)
+}
+
+fn is_safe_gnu_attr_name(s: &str) -> bool {
+    matches!(
+        strip_gnu_underscores(s),
+        "noinline"
+            | "noreturn"
+            | "malloc"
+            | "pure"
+            | "const"
+            | "cold"
+            | "hot"
+            | "used"
+            | "unused"
+            | "minsize"
+            | "nodebug"
+            | "returns_nonnull"
+            | "always_inline"
+            | "flatten"
+            | "deprecated"
+            | "nothrow"
+            | "warn_unused_result"
+            | "optnone"
+    )
+}
+
+fn is_safe_declspec_name(s: &str) -> bool {
+    matches!(
+        s,
+        "noinline"
+            | "noreturn"
+            | "restrict"
+            | "noalias"
+            | "nothrow"
+            | "novtable"
+            | "empty_bases"
+            | "selectany"
+            | "deprecated"
+    )
 }
 
 fn annotation(syms: &Interner, body: &[CanonTok]) -> Option<Annotation> {
     use CanonTok::{Ident, Other, Punct as P};
-    use Punct::{LParen as L, RParen as R};
+    use Punct::{ColonColon as CC, LParen as L, LSquare as LS, RParen as R, RSquare as RS};
     match body {
         [] => Some(Annotation::Empty),
-        [Ident(head), P(L), Ident(arg), P(R)]
-            if syms.as_str(*head) == "__declspec"
-                && matches!(syms.as_str(*arg), "dllimport" | "dllexport") =>
+        [Ident(head), P(L), Ident(arg), P(R)] if syms.as_str(*head) == "__declspec" => {
+            let arg = syms.as_str(*arg);
+            if matches!(arg, "dllimport" | "dllexport") {
+                Some(Annotation::Dll)
+            } else if is_safe_declspec_name(arg) {
+                Some(Annotation::Declspec)
+            } else {
+                None
+            }
+        }
+        [Ident(head), P(L), P(L), Ident(attr), P(R), P(R)]
+            if syms.as_str(*head) == "__attribute__"
+                && is_safe_gnu_attr_name(syms.as_str(*attr)) =>
         {
-            Some(Annotation::Dll)
+            Some(Annotation::Attribute)
         }
         [Ident(head), P(L), P(L), Ident(attr), P(L), Other(value), P(R), P(R), P(R)]
-            if syms.as_str(*head) == "__attribute__"
-                && syms.as_str(*attr) == "visibility"
-                && value == "\"default\"" =>
+            if syms.as_str(*head) == "__attribute__" =>
         {
-            Some(Annotation::Visibility)
+            let attr = syms.as_str(*attr);
+            if attr == "visibility" && value == "\"default\"" {
+                Some(Annotation::Visibility)
+            } else if strip_gnu_underscores(attr) == "visibility"
+                && matches!(value.as_str(), "\"default\"" | "\"hidden\"")
+            {
+                Some(Annotation::Attribute)
+            } else {
+                None
+            }
+        }
+        [P(LS), P(LS), Ident(attr), P(RS), P(RS)]
+            if matches!(
+                syms.as_str(*attr),
+                "noreturn" | "nodiscard" | "maybe_unused" | "deprecated"
+            ) =>
+        {
+            Some(Annotation::Attribute)
+        }
+        [P(LS), P(LS), Ident(ns), P(CC), Ident(attr), P(RS), P(RS)]
+            if syms.as_str(*ns) == "gnu" && is_safe_gnu_attr_name(syms.as_str(*attr)) =>
+        {
+            Some(Annotation::Attribute)
+        }
+        [P(LS), P(LS), Ident(ns), P(CC), Ident(attr), P(L), Other(value), P(R), P(RS), P(RS)]
+            if syms.as_str(*ns) == "gnu"
+                && strip_gnu_underscores(syms.as_str(*attr)) == "visibility"
+                && matches!(value.as_str(), "\"default\"" | "\"hidden\"") =>
+        {
+            Some(Annotation::Attribute)
         }
         _ => None,
     }
@@ -48,10 +133,11 @@ pub(super) fn recognized(syms: &Interner, def: &CanonDef) -> bool {
     !def.func_like && annotation(syms, &def.tokens).is_some()
 }
 
-fn replacement(
+fn replacement_with_parts(
     sm: &SourceManager,
     syms: &Interner,
     tokens: impl Iterator<Item = Token>,
+    parts: &mut BTreeSet<String>,
 ) -> Option<Annotation> {
     let body = tokens
         .map(|t| match t.kind {
@@ -61,7 +147,34 @@ fn replacement(
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    annotation(syms, &body)
+    let kind = annotation(syms, &body)?;
+    for tok in &body {
+        if let CanonTok::Ident(sym) = tok {
+            parts.insert(syms.as_str(*sym).to_owned());
+        }
+    }
+    Some(kind)
+}
+
+fn cond_mentions(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    let syms = Interner::new();
+    let target = TokKind::Identifier(syms.intern(name));
+    pp.conds().iter().any(|row| {
+        if matches!(row.kind(), CondKind::Else | CondKind::Endif) {
+            return false;
+        }
+        let Some(text) = index.sm.span_text(row.condition()) else {
+            return true;
+        };
+        if !may_spell(index, text, name) {
+            return false;
+        }
+        let Some(tokens) = range_tokens(index.sm, &syms, index.opts, row.cond, row.end, true)
+        else {
+            return true;
+        };
+        tokens.iter().any(|t| t.kind == target)
+    })
 }
 
 /// Only a class head or a declaration prefix. In particular, a leading
@@ -499,47 +612,72 @@ pub(super) fn prove(
     name: &str,
 ) -> Option<A6Deps> {
     let definitions = index.defs_by_name.get(name)?;
-    if definitions.iter().any(|d| {
-        d.source != DefSource::File
-            || d.def.is_function_like()
-            || d.def.is_builtin()
-            || replacement(index.sm, index.syms, d.def.body()) != Some(Annotation::Visibility)
-    }) || macro_state_changes(pp, index.syms, name)
-    {
+    if macro_state_changes(pp, index.syms, name) {
         return None;
     }
+    let mut parts = BTreeSet::new();
+    let mut all_live_visibility = true;
+    let mut has_non_empty = false;
+    let mut has_dll = false;
+    for d in definitions {
+        if d.source != DefSource::File || d.def.is_function_like() || d.def.is_builtin() {
+            return None;
+        }
+        let kind = replacement_with_parts(index.sm, index.syms, d.def.body(), &mut parts)?;
+        all_live_visibility &= kind == Annotation::Visibility;
+        has_non_empty |= kind != Annotation::Empty;
+        has_dll |= kind == Annotation::Dll;
+    }
     let mut deps = A6Deps::None;
-    let mut dll = false;
+    let mut has_skipped = false;
     let syms = Interner::new();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         if row.is_function_like() {
             return None;
         }
         let tokens = skipped_define_tokens(index, &syms, row, name)?;
-        dll |= replacement(index.sm, &syms, tokens.into_iter().skip(3))? == Annotation::Dll;
+        let kind = replacement_with_parts(index.sm, &syms, tokens.into_iter().skip(3), &mut parts)?;
+        has_non_empty |= kind != Annotation::Empty;
+        has_dll |= kind == Annotation::Dll;
+        has_skipped = true;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !dll || !positions(ast, index, pp, name) {
+    if !has_non_empty || !has_skipped {
         return None;
     }
     for d in definitions {
         selector_receipts(index, pp, arms, name, d.hash, &mut deps)?;
     }
-    for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
-        if index.defs_by_name.contains_key(part)
+    if has_dll {
+        if !all_live_visibility || !positions(ast, index, pp, name) {
+            return None;
+        }
+        for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
+            parts.insert(part.to_owned());
+        }
+    }
+    for part in &parts {
+        if index.defs_by_name.contains_key(part.as_str())
             || macro_state_changes(pp, index.syms, part)
             || definition_tests_operand(index, pp, part)
+            || (matches!(part.as_str(), "__declspec" | "__attribute__")
+                && cond_mentions(index, pp, part))
         {
             return None;
         }
         // System headers may carry a legacy empty __attribute__(x) shim.
         // Its exact skipped arm must stay excluded, too.
-        for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(part)) {
+        for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(part.as_str())) {
             let tokens = skipped_define_tokens(index, &syms, row, part)?;
             if part != "__attribute__"
                 || !row.is_function_like()
-                || !matches!(&tokens[3..], [open, param, close] if open.kind == TokKind::Punct(Punct::LParen)
-                    && matches!(param.kind, TokKind::Identifier(_)) && close.kind == TokKind::Punct(Punct::RParen))
+                || !matches!(
+                    &tokens[3..],
+                    [open, param, close]
+                        if open.kind == TokKind::Punct(Punct::LParen)
+                            && matches!(param.kind, TokKind::Identifier(_))
+                            && close.kind == TokKind::Punct(Punct::RParen)
+                )
             {
                 return None;
             }
@@ -565,8 +703,7 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
-        if entry.is_open()
-            && entry.has_alias_def
+        if entry.has_alias_def
             && !entry.non_annotation_def
             && !entry.platform_def
             && !entry.has_undef
@@ -576,7 +713,7 @@ pub(super) fn close_aliases(
             && entry
                 .live_first_canon
                 .as_ref()
-                .is_some_and(|def| annotation(syms, &def.tokens) == Some(Annotation::Visibility))
+                .is_some_and(|def| annotation(syms, &def.tokens).is_some())
             && let Some(arms @ A6Deps::Known(_)) = prove(
                 ast,
                 index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp)),
