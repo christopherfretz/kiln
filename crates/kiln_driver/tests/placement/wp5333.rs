@@ -77,8 +77,13 @@ fn wp5333_derived_tests_preserve_other_products_and_unexpanded_operands() {
 
 #[test]
 fn wp5333_forwarding_preserves_unrelated_products() {
+    // Argument prescan can substitute -DVE_Z=VE_W before MKA
+    // receives the operand. Binding VE_Z removes that uncertainty.
+    let call = "#define CALL(x) MKA(x)\n#if CALL(VE_Z)\n#endif\n#define NUMBER(x) 1##x";
+    check("open forwarded", call, "MK(W)", false);
+    check("open numeric", call, "v = NUMBER(2)", true);
     for (label, test) in [
-        ("forwarded", "#define CALL(x) MKA(x)\n#if CALL(VE_Z)"),
+        ("bound forwarded", "#define VE_Z VE_Z\n#define CALL(x) MKA(x)\n#if CALL(VE_Z)"),
         ("variadic", "#define CALL(...) HA##__VA_ARGS__\n#if CALL(VE_Z)"),
         ("va_opt", "#define CALL(...) __VA_OPT__(HA##VE_Z)\n#if CALL(x)"),
         ("bare alias", "#define CALL MKA\n#if CALL(VE_Z)"),
@@ -95,6 +100,9 @@ const CAT: &str = "#define CAT_(a,b) a##b\n#define CAT(a,b) CAT_(a,b)\n";
 #[test]
 fn wp5333_derived_names_reach_running_text_and_further_definitions() {
     let dir = scratch::scratch("wp5333-reach");
+    let bound = format!("{CAT}#define HAVE HAVE\n#define _Z _Z\n#if CAT(HAVE,_Z)\n#endif");
+    check_in(&dir, "bound R13", &bound, "MK(W)", true);
+    check_in(&dir, "bound R13 related", &bound, "MK(Z)", false);
     for (label, setup, expr) in [
         ("R10", "#define HAVE_Y HAVE_Z\n", "MKA(VE_Y)"),
         ("R11", "#if 0\n#define HAVE_Z 1\n#endif\n", "MKA(VE_Z)"),
@@ -111,7 +119,10 @@ fn wp5333_derived_names_reach_running_text_and_further_definitions() {
             ("guarded", format!("#ifndef SKIP_TEST\n{setup}#if {expr}\n#endif\n#endif\n")),
         ] {
             std::fs::write(dir.join("site.h"), &body).unwrap();
-            for (decl, admits) in [("HAVE_Z", false), ("other", true), ("MK(W)", true)] {
+            // CAT prescans both open operands. With -D_Z=_W its
+            // replacement can test HAVE_W even in an inactive arm.
+            let closed = label != "R13";
+            for (decl, admits) in [("HAVE_Z", false), ("other", true), ("MK(W)", closed)] {
                 let source =
                     format!("{DEFS}{prefix}namespace legacy {{ int {decl}; int moved(); }}\n");
                 for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
@@ -370,5 +381,11 @@ fn wp5333_new_numeric_pieces_stay_local_to_their_site() {
     );
     check("old numeric piece", &src, "MAKE(xaa)", false);
     check("new numeric piece", &src, "MAKE(xbb)", false);
-    check("pieces from different sites", &src, "JOIN(xaa0,xbb)", true);
+    // An external definition of INC_ can supply a prefix that is
+    // missing at either site. Bind it to isolate the memo's precision.
+    check("open prefix", &src, "JOIN(xaa0,xbb)", false);
+    let bound = format!("#define INC_ INC_\n{src}");
+    check("bound old piece", &bound, "MAKE(xaa)", false);
+    check("bound new piece", &bound, "MAKE(xbb)", false);
+    check("pieces from different sites", &bound, "JOIN(xaa0,xbb)", true);
 }

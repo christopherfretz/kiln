@@ -89,7 +89,7 @@ impl Site {
 enum Origin {
     User(Loc),
     Platform(Platform),
-    // Prefix and skipped headers contribute replacements but never bind.
+    // Command-line, prefix and skipped definitions contribute tokens but never bind.
     Other,
 }
 
@@ -213,6 +213,17 @@ impl Binding {
 }
 
 impl Definition {
+    // A normal occurrence of a parameter substitutes the expanded argument.
+    // Stringification and direct paste operands use the spelling instead.
+    fn prescans(&self) -> bool {
+        self.func_like
+            && self.body.iter().enumerate().any(|(i, atom)| {
+                matches!(atom, Atom::Ident(id, _) if self.params.contains(id))
+                    && !matches!(&self.body[..i], [.., Atom::Punct(Punct::Hash | Punct::HashHash)])
+                    && !matches!(&self.body[i + 1..], [Atom::Punct(Punct::HashHash), ..])
+            })
+    }
+
     fn binding(
         &self,
         cx: &Context<'_>,
@@ -489,7 +500,8 @@ impl Inputs {
             let mut required = 0;
             let mut reach = Reach::default();
 
-            let written = Summary::read(cx, &site.expression, &[], None);
+            let mut written = Summary::read(cx, &site.expression, &[], None);
+            lists.exclude_raw_argument(site, &at, cx, table, &mut written);
             reach.include(cx, &written);
             let defined = match site.written_defined(cx, self) {
                 WrittenDefined::Absent => false,
@@ -528,11 +540,18 @@ impl Inputs {
                     continue;
                 }
                 let names = candidates.get_or_insert_with(|| self.candidates(table, cx));
-                let Some(pieces) = reach.running(cx, names, defined) else {
+                let Some(mut pieces) = reach.running(cx, names, defined) else {
                     table.note_defined_in_body(site.witness);
                     return Some(false);
                 };
                 if reach.pending.is_empty() {
+                    // A3' permits a different replacement for an open name.
+                    // Do not rely on absence from the known pieces if this
+                    // site can also prescan a macro argument. Numeric paste
+                    // proofs do not depend on identifier absence.
+                    if reach.prescan.open_name && reach.prescan.expands_argument {
+                        pieces.open_prescan();
+                    }
                     table.paste_sites.push(pieces);
                     break;
                 }
@@ -581,6 +600,53 @@ impl<'a> Lists<'a> {
         }
     }
 
+    // Preserve a direct raw operand even when -D gives it a replacement.
+    // Require a complete single invocation, a dominating callee and a
+    // non-disappearing neighbour at every parameter occurrence. A nested
+    // invocation might itself be rescanned by an enclosing macro.
+    fn exclude_raw_argument(
+        &mut self,
+        site: &Site,
+        at: &Position,
+        cx: &Context<'_>,
+        table: &NameTable,
+        written: &mut Summary,
+    ) {
+        let [
+            Atom::Ident(id, _),
+            Atom::Punct(Punct::LParen),
+            Atom::Ident(arg, _),
+            Atom::Punct(Punct::RParen),
+        ] = site.expression.as_slice()
+        else {
+            return;
+        };
+        let Some(defs) = self.inputs.defs.get(id) else { return };
+        if id == arg
+            || !table.entries.get(arg).is_some_and(|e| e.cmdline)
+            || self.inputs.invalid.contains(id)
+            || table.pragma_pushed_or_popped.contains(id)
+            || table.entries.get(id).is_some_and(|e| e.has_undef || e.cmdline)
+            || !defs.iter().all(|d| {
+                let [param] = d.params.as_slice() else { return false };
+                d.func_like
+                    && d.body.iter().enumerate().all(|(i, atom)| {
+                        !matches!(atom, Atom::Ident(x, _) if x == param)
+                            || consumed(cx.syms, &d.body, i, &d.params, None)
+                    })
+            })
+        {
+            return;
+        }
+        let bindings = self
+            .bindings
+            .entry(*id)
+            .or_insert_with(|| self.inputs.bindings(cx, *id, defs, &self.instances, &self.errors));
+        if bindings.iter().any(|b| b.user_depth(cx, at).is_some()) {
+            written.edges.retain(|&(name, _)| name != *arg);
+        }
+    }
+
     // Some(n) means reuse is sound under the first n enclosing arms.
     // Projected, mutable and platform-dependent lists must be revisited.
     fn follow(
@@ -604,16 +670,27 @@ impl<'a> Lists<'a> {
         let user = stable && depth.is_some();
         let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, at));
         if !user && !platform_only {
+            reach.prescan.open_name = true;
             table.mark_tested_opt(sym, site.witness);
         }
         if defs.is_empty() {
             return Some(0);
         }
+        // A bare function-like -D is tested, but there is no following
+        // token that could supply an invocation, even after rescan.
+        if matches!(site.expression.as_slice(), [Atom::Ident(id, _)] if *id == sym)
+            && table.entries.get(&sym).is_some_and(|e| e.cmdline)
+            && defs.iter().all(|d| d.func_like)
+        {
+            return None;
+        }
         if self.project.as_ref().is_some_and(|p| p.include(cx, reach, sym)) {
+            reach.prescan.expands_argument |= defs.iter().any(Definition::prescans);
             return depth.filter(|_| stable);
         }
         for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
             if !platform_only || origin.at(cx, at) {
+                reach.prescan.expands_argument |= def.prescans();
                 let numeric =
                     def.params.first().copied().filter(|_| reach.numeric_first.contains(&sym));
                 let summary = self
@@ -640,8 +717,15 @@ struct Summary {
 }
 
 #[derive(Default)]
+struct Prescan {
+    open_name: bool,
+    expands_argument: bool,
+}
+
+#[derive(Default)]
 struct Reach {
     seen: FxHashSet<Symbol>,
+    prescan: Prescan,
     pieces: PieceSet,
     extra: Pieces,
     walked: Seen,
@@ -885,8 +969,8 @@ impl Reach {
         let reads = cx.pp.reads(cix);
         let symbol = |sym| cx.syms.intern(cx.ast.symbols().as_str(sym));
         // The expansion trace is an independent oracle. Only a pasted
-        // spelling, an external replacement or an exempt operand can
-        // introduce additional reads. Carry these exemptions through
+        // spelling or an exempt operand can introduce additional reads.
+        // Carry these exemptions through
         // the recorded replacements, including argument rescans.
         for read in reads {
             if cx.sm.is_written_in_scratch_space(cx.sm.spelling_loc(read.at)) {
@@ -900,9 +984,7 @@ impl Reach {
                     continue;
                 };
                 let def = cx.pp.def(def);
-                if def.source == kiln_pp::DefSource::CommandLine
-                    || exempt.contains(&symbol(read.name))
-                {
+                if exempt.contains(&symbol(read.name)) {
                     for token in def.def.body() {
                         if let TokKind::Identifier(id) = token.kind {
                             exempt.insert(symbol(id));
