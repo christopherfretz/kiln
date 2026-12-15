@@ -2,12 +2,14 @@
 //! sections "Building" and "Diagnostic records").
 
 use std::fmt::Display;
+use std::num::NonZeroU32;
 
 use kiln_snap::Snap;
-use kiln_source::{Loc, Span};
+use kiln_source::{Loc, SourceManager, Span};
 
 use crate::engine::DiagEngine;
 use crate::ids::DiagId;
+use crate::physical::{Physical, physical_loc};
 use crate::template;
 
 /// The level a diagnostic is rendered with.
@@ -137,6 +139,8 @@ pub struct Diag {
     pub(crate) labels: Vec<Label>,
     pub(crate) fixits: Vec<FixIt>,
     pub(crate) notes: Vec<Diag>,
+    #[snap(skip)]
+    pub(crate) using_decl_id: Option<NonZeroU32>,
     pub(crate) allow_duplicate: bool,
     /// Not a duplicate of the same `(id, span)` reported with context 0
     /// (spec/diag.md §7.4): a check clang re-runs on each instantiation.
@@ -161,6 +165,7 @@ impl Diag {
             labels: Vec::new(),
             fixits: Vec::new(),
             notes: Vec::new(),
+            using_decl_id: None,
             allow_duplicate: false,
             per_instantiation: false,
             context: 0,
@@ -171,6 +176,12 @@ impl Diag {
     /// Appends the next template argument.
     pub fn arg(mut self, a: impl Display) -> Diag {
         self.args.push(a.to_string());
+        self
+    }
+
+    /// Attaches the using-declaration's translation-unit-local AST index.
+    pub fn with_using_decl_id(mut self, id: u32) -> Diag {
+        self.using_decl_id = NonZeroU32::new(id);
         self
     }
 
@@ -378,6 +389,8 @@ pub struct Diagnostic {
     pub message: String,
     /// The primary span; the caret is at `span.lo`. May be invalid.
     pub span: Span,
+    /// Typed physical location of `span.lo`, independent of `#line` directives.
+    pub physical: Physical,
     /// Secondary spans.
     pub labels: Vec<Label>,
     /// Fix-it hints.
@@ -389,6 +402,9 @@ pub struct Diagnostic {
     /// Attached notes, in order (not including macro-expansion notes,
     /// which renderers derive from the spans).
     pub notes: Vec<Diagnostic>,
+    /// AST index of the using-declaration that introduced a candidate's shadow.
+    #[snap(skip)]
+    pub using_decl_id: Option<NonZeroU32>,
 }
 
 impl Diagnostic {
@@ -397,16 +413,18 @@ impl Diagnostic {
         self.id.and_then(DiagId::display_group).map(crate::Group::name)
     }
 
-    pub(crate) fn from_note(n: &Diag) -> Diagnostic {
+    pub(crate) fn from_note(sm: &SourceManager, n: &Diag) -> Diagnostic {
         Diagnostic {
             id: n.id,
             level: if n.error_note { Level::Error } else { Level::Note },
             message: n.message(),
             span: n.span,
+            physical: physical_loc(sm, n.span.lo),
             labels: n.labels.clone(),
             fixits: n.fixits.clone(),
             option: None,
             notes: Vec::new(),
+            using_decl_id: n.using_decl_id,
         }
     }
 }

@@ -476,7 +476,30 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
 /// (`stat`-only) even in producer-searched directories and on the same
 /// search list.
-pub(crate) const FORMAT_VERSION: u32 = 330;
+/// Version 331 (WP-5249) gives written-reference entries an ADL reach
+/// in the keys-enabled pattern metadata.
+/// Version 332 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
+/// (`spec/ast.md` §18.18).
+/// Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
+/// and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
+/// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
+/// Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup`
+/// (schema hash only; not serialized, wire format unchanged).
+/// Version 335 (WP-5165) carries the quiet-window count of written
+/// references (`suspended_instantiations`), module-image entry ranges,
+/// parsed template argument-list spans (`arg_lists`), and the
+/// selection-coverage region parts, and adds `Args::dump_selection_coverage`,
+/// excluded from the identity (`spec/ast.md` §18.19).
+/// Version 336 (WP-5232) adds function-template deduction-input provenance
+/// (`subst_deduction_inputs`, `subst_deduction_input_params`,
+/// `subst_deduction_input_operands`) to `WrittenRefsSection`.
+/// Version 337 (WP-5268) describes the transient using-declaration ID
+/// on `Diag`. The ID is skipped by the snapshot encoder.
+/// Version 338 (WP-5094) adds `TemplState::atom_memo_miss` and
+/// `TemplState::atom_memo_late` for atomic-constraint memo taint and late
+/// waits carried alongside `ConceptState::atom_cache`.
+pub(crate) const FORMAT_VERSION: u32 = 338;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -517,6 +540,8 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_deduction_inputs: d.dump_deduction_inputs,
+        dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -752,6 +777,14 @@ const DESTRUCTOR_WRITTEN_TYPES_POLICY: &str = "1";
 const NTTP_TYPE_KEYS: &str = "written-reference nttp-type keys";
 const NTTP_TYPE_KEYS_POLICY: &str = "1";
 
+/// The producer retained all winning origins in qualified route sets (WP-5214).
+const QUALIFIED_ROUTE_ORIGINS: &str = "written-reference qualified route origins";
+const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
+
+/// The producer accounted for enum representation reads in stored keys (WP-5111).
+const ENUM_FACT_EVIDENCE: &str = "written-reference enum fact evidence";
+const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -795,6 +828,8 @@ fn identity_and_list(
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
+        add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
+        add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1185,6 +1220,16 @@ fn cxx_policy_difference(
                 "destructor written types differ",
             ),
             (NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY, "written-reference nttp-type keys differ"),
+            (
+                QUALIFIED_ROUTE_ORIGINS,
+                QUALIFIED_ROUTE_ORIGINS_POLICY,
+                "written-reference qualified route origins differ",
+            ),
+            (
+                ENUM_FACT_EVIDENCE,
+                ENUM_FACT_EVIDENCE_POLICY,
+                "written-reference enum fact evidence differs",
+            ),
         ] {
             if component(id, name) != Some(policy) {
                 return Some(why);
@@ -1564,6 +1609,8 @@ pub(crate) struct Restore<'r> {
     pub reader: Reader<'r>,
     /// The `-include`s after the PCH.
     pub includes: &'r [String],
+    /// Files in the restored source manager before the consumer loads any.
+    prefix_files: u32,
     /// The PCH (for the notes of the restore).
     pch: &'r str,
     /// Why the restore failed (the job then replays), set by the job.
@@ -1589,13 +1636,22 @@ pub(crate) fn open(
         }
     };
     let sm: SourceManager = reader.get().map_err(|e| e.to_string())?;
+    let prefix_files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
     timer.mark("SourceManager");
     let interner: Arc<Interner> = reader.get().map_err(|e| e.to_string())?;
     timer.mark("Interner");
     Ok((
         sm,
         interner,
-        Restore { reader, includes: &s.includes, pch: &s.pch, failed: None, timer, verify },
+        Restore {
+            reader,
+            includes: &s.includes,
+            prefix_files,
+            pch: &s.pch,
+            failed: None,
+            timer,
+            verify,
+        },
     ))
 }
 
@@ -1723,9 +1779,6 @@ impl crate::pp_cmd::Job<'_> {
             return None;
         }
         restore.timer.mark("Preprocessor");
-        // The files the snapshot's prefix loaded: a written-reference
-        // table restored without entries names them (spec/ast.md §18.10.1).
-        let prefix_files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
         let popts = parse_options();
         let mut sema = kiln_parse::new_sema(
             Arc::clone(interner),
@@ -1768,7 +1821,7 @@ impl crate::pp_cmd::Job<'_> {
             restore.failed = Some(format!("Preprocessor: {e}"));
             return None;
         }
-        sema.ast.written_refs.set_prefix_files(prefix_files);
+        sema.ast.written_refs.set_prefix_files(restore.prefix_files);
         if self.args.fn_names || crate::env::fn_names_verify(&self.args.env) {
             sema.ast.fn_names.set_unrecorded_prefix();
         }
@@ -1877,6 +1930,8 @@ pub(crate) fn single_pass_blocker(
         (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
+        (args.dump_deduction_inputs, "-fkiln-dump-deduction-inputs"),
+        (args.dump_selection_coverage, "-fkiln-dump-selection-coverage"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_odr_uses, "-fkiln-dump-odr-uses"),
@@ -2482,6 +2537,36 @@ mod tests {
     }
 
     const BASE: &[&str] = &["-std=c++20", "-c", "t.cpp"];
+
+    #[test]
+    fn qualified_route_origins_policy_refuses_old_evidence() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != QUALIFIED_ROUTE_ORIGINS);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference qualified route origins differ"),
+        );
+    }
+
+    #[test]
+    fn enum_fact_evidence_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        let (_, value) = current.iter_mut().find(|(name, _)| name == ENUM_FACT_EVIDENCE).unwrap();
+        *value = "1".into();
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
+        );
+        current.retain(|(name, _)| name != ENUM_FACT_EVIDENCE);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
+        );
+    }
 
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
         [BASE, extra].concat()
@@ -3225,23 +3310,109 @@ int g = a + b;
         );
         assert_eq!(prod_rc, 0, "{}", prod_err.text());
 
-        let restored = restore_pch_body_tokens(&pch_s, &use_s, &cases);
+        let restored = with_restored_pch(&pch_s, &use_s, &[], |sm, interner, _, record| {
+            query_body_tokens(sm, interner, record, &cases)
+        });
         assert_eq!(restored, live);
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    fn restore_pch_body_tokens(
+    #[test]
+    fn split_namespace_prefix_refuses_after_native_pch_restore() {
+        use kiln_ast::decl::DeclKind;
+        use kiln_ast::ns_lookup::{NamespaceLookupAt, NsViewError, SplitSegment, SplitSide};
+
+        use super::Capture;
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5219-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (header, pch, source) = (d.join("prefix.h"), d.join("prefix.pch"), d.join("use.cpp"));
+        std::fs::write(&header, "namespace legacy { inline namespace v1 { namespace sys {} } }\n")
+            .unwrap();
+        std::fs::write(&source, "using namespace legacy;\nnamespace legacy { namespace sys {} }\n")
+            .unwrap();
+        let (header, pch, source) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let flags =
+                [compat, "-fkiln-decl-extents", "-fkiln-written-refs", "-fkiln-pch-snapshot"];
+            let prod_err = Capture::default();
+            let prod_rc = crate::run_as(
+                "kiln++",
+                &[
+                    &["-std=c++20", "-fkiln-pp-record"][..],
+                    &flags,
+                    &["-x", "c++-header", header, "-o", pch],
+                ]
+                .concat()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+                crate::Io {
+                    stdout: Box::new(Capture::default()),
+                    stderr: crate::SharedWriter::new(prod_err.clone()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(prod_rc, 0, "{}", prod_err.text());
+            with_restored_pch(pch, source, &flags, |sm, _, ast, _| {
+                let roots: Vec<_> = ast.namespace_defs().filter(|d| d.parent == ast.tu).collect();
+                let [first, late] = roots.as_slice() else { panic!("{roots:?}") };
+                assert!(sm.is_snapshot_prefix_loc(first.namespace_kw));
+                assert!(!sm.is_snapshot_prefix_loc(late.namespace_kw));
+                let directive = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+                    .unwrap();
+                let site = ast.decl_extent(directive).unwrap().name.lo;
+                let moved = SplitSegment {
+                    opening: late.decl,
+                    start: None,
+                    end: None,
+                    side: SplitSide::Moved,
+                };
+                let names = ast.symbols();
+                let result = NamespaceLookupAt::lookup_split_namespace_at(
+                    ast,
+                    sm,
+                    &[moved],
+                    names.intern("acme"),
+                    &[],
+                    (site, directive),
+                    (&[names.intern("legacy")], false),
+                );
+                assert!(matches!(result, Err(NsViewError::Unanswerable(_))), "{result:?}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn with_restored_pch<R>(
         pch_s: &str,
         use_s: &str,
-        cases: &[(&str, u32, u32, &str)],
-    ) -> Vec<(bool, u32, u32, u32, u32)> {
+        flags: &[&str],
+        inspect: impl FnOnce(
+            &SourceManager,
+            &kiln_lex::Interner,
+            &kiln_ast::Ast,
+            &kiln_pp::PpRecord,
+        ) -> R,
+    ) -> R {
         use super::{Capture, open};
         use crate::SharedWriter;
 
         let args = crate::args::Args::parse_as(
             "kiln++",
-            &["-std=c++20", "-fkiln-pp-record", "-fsyntax-only", "-include-pch", pch_s, use_s]
-                .map(String::from),
+            &[
+                &["-std=c++20", "-fkiln-pp-record"][..],
+                flags,
+                &["-fsyntax-only", "-include-pch", pch_s, use_s],
+            ]
+            .concat()
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>(),
         );
         let drv_sm = SourceManager::new();
         let diag_opts = crate::diag_options(&args);
@@ -3282,9 +3453,184 @@ int g = a + b;
                 sjob.parse_options()
             })
             .expect("restore_front");
-        let (_tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        let (tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
         assert_eq!(engine.error_count(), 0, "{}", err_cap.text());
-        query_body_tokens(&sm, &interner, pp.record().expect("recording"), cases)
+        inspect(&sm, &interner, &tu.ast, pp.record().expect("recording"))
+    }
+
+    /// WP-5218: a diagnostic note referencing a declaration restored from a
+    /// real `.pch` snapshot resolves to the PCH header's real `FileId`,
+    /// physical path, and exact 0-based byte offset (even after `#line` inside
+    /// the PCH header), at both `-fclang-compat=19` and `-fclang-compat=22`;
+    /// when a lazy PCH buffer's source text is unavailable, `Physical::NoLocation`
+    /// is returned instead of a bogus offset.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "builds and restores real PCH snapshots at compat 19 and 22"
+    )]
+    fn pch_restored_decl_note_resolves_physical_location() {
+        use kiln_diag::{Level, MemorySink, Physical, diag_records, physical_loc};
+
+        use super::{Capture, open};
+        use crate::SharedWriter;
+
+        for compat in [19u32, 22] {
+            let d = std::env::temp_dir()
+                .join(format!("kiln-wp5218-pch-phys-c{compat}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            let h_path = d.join("pch_hdr.h");
+            let pch_path = d.join("pch_hdr.pch");
+            let use_path = d.join("use.cpp");
+            let h_src = "\
+#line 500 \"virtual_pch.h\"
+void pch_takes_int(int x);
+";
+            let use_src = "\
+void caller() {
+    pch_takes_int(\"bad\");
+}
+";
+            std::fs::write(&h_path, h_src).unwrap();
+            std::fs::write(&use_path, use_src).unwrap();
+
+            let h_s = h_path.to_str().unwrap().to_owned();
+            let pch_s = pch_path.to_str().unwrap().to_owned();
+            let use_s = use_path.to_str().unwrap().to_owned();
+            let compat_flag = format!("-fclang-compat={compat}");
+
+            let prod_err = Capture::default();
+            let prod_rc = crate::run_as(
+                "kiln++",
+                &[
+                    "-std=c++20".into(),
+                    compat_flag.clone(),
+                    "-x".into(),
+                    "c++-header".into(),
+                    h_s.clone(),
+                    "-o".into(),
+                    pch_s.clone(),
+                ],
+                crate::Io {
+                    stdout: Box::new(Capture::default()),
+                    stderr: SharedWriter::new(prod_err.clone()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(prod_rc, 0, "c{compat}: {}", prod_err.text());
+
+            let args = crate::args::Args::parse_as(
+                "kiln++",
+                &[
+                    "-std=c++20".into(),
+                    compat_flag,
+                    "-fsyntax-only".into(),
+                    "-include-pch".into(),
+                    pch_s,
+                    use_s.clone(),
+                ],
+            );
+            let drv_sm = SourceManager::new();
+            let diag_opts = crate::diag_options(&args);
+            let err_cap = Capture::default();
+            let drv =
+                crate::make_engine(&drv_sm, &diag_opts, SharedWriter::new(err_cap.clone()), None);
+            let tc = crate::toolchain_of(&args, &drv);
+            let std = crate::input_std(&args, crate::args::Lang::Cxx).unwrap();
+            let in_refs: Vec<&crate::args::Input> = args.inputs.iter().collect();
+            let args = crate::pch::consumer(
+                &args,
+                &tc,
+                &in_refs,
+                &diag_opts,
+                &SharedWriter::new(err_cap.clone()),
+            )
+            .expect("pch consumer")
+            .expect("pch args");
+            let snap = args.pch.snapshot_use.as_ref().expect("snapshot must match consumer flags");
+
+            let (sm, interner, mut restore) = open(snap).expect("open snapshot");
+            let mem = MemorySink::new();
+            let mut engine = DiagEngine::new(&sm, &diag_opts, mem.clone());
+            engine.snap_restore(&mut restore.reader).expect("restore diag engine");
+            let sjob = crate::syntax_cmd::SyntaxJob(crate::pp_cmd::Job {
+                args: &args,
+                toolchain: &tc,
+                std,
+                path: &use_s,
+                stdin_text: None,
+                diag_opts: &diag_opts,
+                stderr: SharedWriter::new(err_cap.clone()),
+                asm: false,
+            });
+            let inputs = sjob.0.pp_inputs(&sm, &engine).expect("pp inputs");
+            let target = sjob.target(&engine).expect("target");
+            let (sema, pp, _deps, popts) = sjob
+                .0
+                .restore_front(&sm, &engine, &interner, inputs, &mut restore, &target, || {
+                    sjob.parse_options()
+                })
+                .expect("restore_front");
+            let _ = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+
+            let raw = mem.take();
+            let recs = diag_records(&sm, &diag_opts, &raw);
+            let err = recs
+                .iter()
+                .find(|r| r.level == Level::Error)
+                .unwrap_or_else(|| panic!("c{compat}: expected call error: {recs:#?}"));
+            let use_fid = sm
+                .file_ids()
+                .find(|&f| sm.file_name(f).ends_with("use.cpp"))
+                .expect("use.cpp FileId");
+            let hdr_fid = sm
+                .file_ids()
+                .find(|&f| sm.file_name(f).ends_with("pch_hdr.h"))
+                .expect("pch_hdr.h FileId");
+
+            let err_loc = err.physical.loc().expect("known error loc");
+            assert_eq!(err_loc.file, use_fid, "c{compat}");
+            assert_eq!(
+                err_loc.offset,
+                u32::try_from(use_src.find("pch_takes_int(\"bad\")").unwrap()).unwrap(),
+                "c{compat}"
+            );
+
+            let note = err
+                .notes
+                .iter()
+                .find(|n| n.message.contains("candidate function not viable"))
+                .unwrap_or_else(|| panic!("c{compat}: missing candidate note: {:#?}", err.notes));
+            assert_eq!(note.location.as_ref().unwrap().presumed_file, "virtual_pch.h");
+            assert_eq!(note.location.as_ref().unwrap().line, 500);
+            let note_loc = note.physical.loc().expect("known PCH note loc");
+            assert_eq!(note_loc.file, hdr_fid, "c{compat}");
+            assert!(note_loc.path.ends_with("pch_hdr.h"), "c{compat}: {}", note_loc.path);
+            assert_eq!(
+                note_loc.offset,
+                u32::try_from(h_src.find("pch_takes_int(int x)").unwrap()).unwrap(),
+                "c{compat}"
+            );
+
+            // Also confirm unavailable lazy PCH buffer resolves to Physical::NoLocation.
+            let stale_path = d.join("stale_pch.h");
+            let (old, new) = ("int f(int a);\n", "int f(int b);\n");
+            std::fs::write(&stale_path, new).unwrap();
+            let sm_stale = SourceManager::new();
+            let LazyFile::Added(stale_fid) = sm_stale.add_lazy_file(
+                "stale_pch.h",
+                &stale_path,
+                u32::try_from(old.len()).unwrap(),
+                content_hash(old.as_bytes()),
+                None,
+            ) else {
+                panic!("expected Added");
+            };
+            assert_eq!(physical_loc(&sm_stale, sm_stale.loc(stale_fid, 4)), Physical::NoLocation);
+
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 }
 

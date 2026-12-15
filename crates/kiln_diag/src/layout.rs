@@ -47,9 +47,13 @@ pub(crate) struct Entry {
     pub level: Level,
     pub message: String,
     pub option: Option<String>,
+    pub using_decl_id: Option<std::num::NonZeroU32>,
     /// File location of the caret (clang's `getFileLoc`); invalid for
     /// locationless entries.
     pub loc: Loc,
+    /// Original location before `file_loc` mapping (retains macro-expansion
+    /// provenance for typed physical locations).
+    pub raw_loc: Loc,
     pub ranges: Vec<Range>,
     pub fixits: Vec<FixIt>,
 }
@@ -313,7 +317,9 @@ fn push_diagnostic(
             level: d.level,
             message: d.message.clone(),
             option: d.option.clone(),
+            using_decl_id: d.using_decl_id,
             loc: Loc::INVALID,
+            raw_loc: loc,
             ranges: Vec::new(),
             fixits: Vec::new(),
         });
@@ -325,7 +331,9 @@ fn push_diagnostic(
         level: d.level,
         message: d.message.clone(),
         option: d.option.clone(),
+        using_decl_id: d.using_decl_id,
         loc: floc,
+        raw_loc: loc,
         ranges: map_ranges(sm, floc, &raw),
         fixits: d.fixits.clone(),
     });
@@ -428,7 +436,9 @@ fn macro_expansions(
             &[(depth - limit).to_string()],
         ),
         option: None,
+        using_decl_id: None,
         loc: Loc::INVALID,
+        raw_loc: Loc::INVALID,
         ranges: Vec::new(),
         fixits: Vec::new(),
     });
@@ -463,7 +473,9 @@ fn single_expansion(sm: &SourceManager, l: Loc, ranges: &[Range], out: &mut Vec<
         level: Level::Note,
         message,
         option: None,
+        using_decl_id: None,
         loc: spelling,
+        raw_loc: spelling,
         ranges,
         fixits: Vec::new(),
     });

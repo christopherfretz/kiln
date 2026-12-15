@@ -537,6 +537,13 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
     spec/modules.md §11.11 kind 21). The dump is unchanged, and no list
     changes order or targets.
 
+  - `Ast::using_terminal(s)` (WP-5267) returns the terminal declaration
+    and the named shadows in traversal order, starting with
+    `shadow_named(s)`. The step list excludes `s` and the terminal
+    declaration. An ordinary declaration returns itself and an empty
+    list. Traversal stops before a repeated shadow, returning the
+    input shadow's recorded target in that case.
+
   The rules the record keeps:
   - *One mark in either order.* A member declared before or after the
     using-declarator hides the shadow when the two correspond
@@ -608,6 +615,14 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
   using-declarations are not in the image, spec/modules.md §11.11),
   `tests/conformance/namespace.udecl/p14-hidden-after-using-specialization-run.cpp`,
   `p14-repeated-using-through-bases-run.cpp`.
+- **A namespace's own function through a using-shadow** (WP-5267,
+  [namespace.udecl]/10). A function already declared in the destination
+  namespace contributes one entity to the result when a using-declarator
+  names it through another namespace's shadow. Kiln retains that path
+  as provenance and adds no extra overload binding. Other members of the
+  same overload set are considered individually. A distinct target
+  with a corresponding declaration in the destination still conflicts
+  ([namespace.udecl]/11).
 - **Repeated using-declarations and namespace aliases** ([namespace.udecl],
   [namespace.alias]; WP-2025 Q14). Two using-declarations of the same
   name in one scope are two `Using` declarations, never chained: each
@@ -2987,8 +3002,53 @@ architecture enforcing **Invariant I**:
 `kiln_driver::placement_admissible(ast, sm, pp, file, offset)` checks a
 decoded byte offset using the declaration extents (§19) and preprocessing
 record of the finished unit. A structure-only record is sufficient.
-`FrontEnd::placement_admissible(file, offset)` reads the same evidence
-from the run and returns `NoRecord` when the run omitted the record.
+`kiln_driver::placement_admissible_in(ast, sm, pp, file, offset, outer)`
+performs the same check with step 7 floored at the start of R4's gap
+`G(outer)` before `outer`'s declaration (WP-5224); `placement_admissible`
+is equivalent to passing `outer = ast.tu`.
+`FrontEnd::placement_admissible(file, offset)` and
+`FrontEnd::placement_admissible_in(file, offset, outer)` read the same
+evidence from the run and return `NoRecord` when the run omitted the record.
+`placement_admissible_with_evidence`, `placement_admissible_in_with_evidence`,
+`FrontEnd::placement_admissible_with_evidence`, and
+`FrontEnd::placement_admissible_in_with_evidence` return a `PlacementEvidence`
+pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptions
+(`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
+`A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
+`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`,
+`A6-observed-configurations`, `R4-conditional-last-member`) were relied upon (WP-5271,
+WP-5274, WP-5275, WP-5277, WP-5282), `AssumedExternalMacros` recording the complete set of canonical
+external-macro names assumed head-neutral under A5 (WP-5278), and
+`AssumedObservedArms` recording the complete set of non-live conditional arms
+and skipped `#include` sites assumed not taken under A6 (WP-5282).
+`placement_admissible_with_options`, `placement_admissible_in_with_options`,
+`FrontEnd::placement_admissible_with_options`, and
+`FrontEnd::placement_admissible_in_with_options` accept `&PlacementOptions`
+whose `a5: A5ExternalMacroPolicy` field defaults to `A5ExternalMacroPolicy::Off`
+(supporting per-name allowlists via `PlacementOptions::with_a5_allowlist` and
+discovery mode via `PlacementOptions::with_a5_discover_all`, WP-5274, WP-5278)
+and whose `a6_observed_configurations: bool` field defaults to `false`
+(`PlacementOptions::with_a6`, `PlacementOptions::with_a6_observed_configurations`,
+WP-5282). `RequalSession` likewise accepts `PlacementOptions` via
+`with_placement_options`, `with_placements_options`,
+`with_retained_openings_options`, `with_split_segments_options`,
+`with_nested_split_segments_options`, and `with_split_directive_pair_options`
+(defaulting to `PlacementOptions::off()`) and exposes the relied-upon
+assumptions, assumed external-macro sets, and assumed observed arms through
+`RequalSession::placement_assumptions`,
+`RequalSession::split_cut_placement_assumptions`,
+`RequalSession::directive_placement_assumptions`,
+`RequalSession::assumed_external_macros`,
+`RequalSession::split_cut_assumed_external_macros`,
+`RequalSession::directive_assumed_external_macros`,
+`RequalSession::assumed_observed_arms`,
+`RequalSession::split_cut_assumed_observed_arms`, and
+`RequalSession::directive_assumed_observed_arms` (WP-5275, WP-5278, WP-5282).
+`external_macro_neutrality`, `external_macro_neutrality_with_options`,
+`non_neutral_external_macros`, `FrontEnd::external_macro_neutrality`,
+`FrontEnd::external_macro_neutrality_with_options`, and
+`FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
+query over a full preprocessing record (WP-5278, WP-5282).
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -2997,7 +3057,9 @@ pub struct Placement { pub opening: DeclId, pub prev: Option<DeclId>, pub next: 
 pub enum PlacementReason {
     NotInUnit, NotEditable, MultipleInstances, OutsideIncludeGuard, SkippedGroup,
     InsideMacroInvocation, InsideDirective, InsideComment, NotMemberBoundary,
-    InsideLinkageOrExport, OpeningSpansFiles, UnknownText, NoRecord,
+    InsideLinkageOrExport, OpeningSpansFiles, UnknownText,
+    ConditionalArmChangesScope { chain: CondIx, arm: CondIx },
+    OuterNotEnclosing, NoRecord,
 }
 ```
 
@@ -3019,7 +3081,9 @@ The position must satisfy each step in order.
    invocation. Its start and end are available boundary positions.
 4. The position belongs to the innermost namespace opening whose body
    contains it, including the positions just after its opening brace
-   and just before its closing brace. A nested namespace definition
+   and just before its closing brace (at the closing brace's first
+   non-splice byte when preceded by leading Phase-2 line splices,
+   WP-5270). A nested namespace definition
    selects its innermost component. A top-level include recursively
    shares the translation-unit opening. An opening whose braces span
    instances, or text entered from inside a namespace or declaration,
@@ -3031,7 +3095,17 @@ The position must satisfy each step in order.
 5. A position strictly inside the full extent of a lexical member of
    that opening gives `NotMemberBoundary`. Macro-made declarations
    use the invocation range, and the namespace's own header belongs
-   to its parent opening.
+   to its parent opening. Leading Phase-2 line splices (`\<NL>`,
+   `\<CR><NL>`, or `??/<NL>` with trigraphs, with optional horizontal
+   whitespace before the line terminator) directly preceding a
+   non-directive token—a member's first token, macro invocation, or
+   closing brace—belong to the preceding gap rather than the token
+   itself, so both the byte before the leading splice and the first
+   physical byte of the token after the splice are admissible boundary
+   positions, while a line splice inside a token or declaration remains
+   `NotMemberBoundary` and a preprocessing directive keeps its raw
+   `PpRecord` start location (so a spliced directive's `#` stays
+   `InsideDirective`, preserving conditional liveness; WP-5270).
 6. Lex the gap from the preceding member's end to the next member's
    start, or to the opening's boundaries. A position in a comment, at a
    line comment's newline, or at EOF immediately after a line comment
@@ -3055,11 +3129,802 @@ The position must satisfy each step in order.
    is admissible) are admissible boundary positions. The gap may contain
    whitespace, comments, directives, empty declarations, skipped text and
    macro invocations that expand to nothing. Unaccounted live tokens,
-   unknown text or invalid text boundaries give `UnknownText`. A gap that
+   unknown text, or invalid text boundaries (including an offset strictly
+   inside a Phase-2 line splice in the gap, outside any comment or
+   directive; WP-5270) give `UnknownText`. A gap that
    contains a module declaration without a recorded member extent also
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
    `NoRecord`.
+7. **Configuration-invariant enclosing scope (WP-5217).** Certify only if,
+   in every configuration `C'` where `at` is live, the open braces at `at`
+   are the same tokens, each with the same namespace opening and linkage or
+   export wrapping. This check is decided lazily at query time in
+   `kiln_driver` using `kiln_lex::Lexer` with the unit's `LexOptions` and a
+   private `Interner` (never mutating `ast.symbols()`), and cached beside
+   `PlacementIndex`, under four explicit assumptions and one pinned fact:
+   - **A1.** `C'` is well-formed. `defined` is never produced by macro
+     replacement (`[cpp.cond]`); compilers accept that form, so a unit in
+     which a read macro body spells `defined` is refused (every query), not
+     trusted.
+   - **A2' (platform).** System headers entered at translation-unit scope
+     and the compiler's predefined macros are the platform. In every `C'`:
+     (i) each such header is brace-balanced, leaves user macros alone, and
+     enters no non-system file other than those it enters in this run;
+     (ii) a platform name (all its read definitions are platform text, and it
+     is not open) whose groups satisfy rule B is not a macro, or a macro with
+     only *transparent* definitions: they satisfy B, are comma-capable only
+     if a read definition is, do not drop pieces, paste outside rule P, or
+     supply/alter a namespace, linkage, or export head, and consume no text
+     beyond the paren groups directly after the name. Not assumed for a name
+     with a read definition that breaks B. (iii) An identifier with no read
+     definition that is not open is not a macro, or is transparent where this
+     unit uses it; in particular, an identifier with no read definition
+     directly before `(` inside a mention's groups is not a macro in `C'`.
+   - **A3' (external definitions).** `C'` gives an identifier an external
+     definition (`-D`, `-U`) only if this run's command line names it or user
+     read text tests its definedness in a non-guard conditional. `C'` has
+     this run's forced-include, `-imacros` and PCH-prefix files, or fewer.
+     `C'` has this run's source files and include search path; a directive
+     that reaches a platform header in this run reaches a platform header in
+     `C'`.
+   - **A4.** A confirmed include guard's macro (empty replacement list,
+     absent from every definition body and running text) is defined only by
+     its own `#define`, and text this run did not read neither `#undef`s nor
+     `pop_macro`s it. `#pragma once` is keyed by the file's canonical
+     identity.
+   - **A5 (`A5-external-defs-neutral`, caller opt-in by name, OFF by default; WP-5274, WP-5275, WP-5278).**
+     Controlled by `PlacementOptions::a5: A5ExternalMacroPolicy` (`Off`,
+     `Allowlist(BTreeSet<String>)`, or `DiscoverAll`). When enabled and the unit
+     has no unread skipped `#include` (`Opaque` or exceeded lexing budget),
+     external (`-D` / platform) definitions in *other* configurations `C'` that
+     this run did not read are assumed head-neutral for an *open* macro `n`
+     (tested for definedness in a non-guard conditional or named on the command
+     line), provided every *read* definition of `n` (including both in-TU
+     `#define`s and this run's own active `-D` command-line definitions, as
+     well as its transitive body closure) is itself head-neutral, Rule-B-clean,
+     paste-free, and free of `push_macro`/`pop_macro` taint. Only definitions
+     this run did not observe are assumed head-neutral under A5; any read
+     in-TU or active `-D` definition containing unbalanced braces/brackets or a
+     scope/linkage/module keyword still refuses even when the name is
+     allowlisted or under `DiscoverAll`.
+
+     **Per-answer assumed name set and completeness (WP-5278):** Every certified
+     answer records `AssumedExternalMacros` (`None`, `Known(BTreeSet<String>)`,
+     or `Unknown`) alongside `PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`,
+     naming the *complete* set of canonical external-macro names assumed neutral
+     for that answer's exact cuts, entered headers, macro arguments, paired
+     helpers, skipped headers, and directive sites. Completeness is the
+     soundness property: if an A5-waived hazard relies on a macro alias
+     (`#define ALIAS EXT_OPEN` or `#ifndef A / #define A B`), a token paste, or
+     an `#undef`/redefine chain on an open macro whose exact external-name set
+     cannot be closed locally, kiln returns `AssumedExternalMacros::Unknown`
+     under `DiscoverAll` rather than a partial set, and **refuses fail-closed**
+     under `Allowlist(_)`. Under `Allowlist(S)`, A5 waives a hazard only when
+     its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
+     reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
+     reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
+
+     **Per-command external-macro neutrality query (WP-5278, WP-5282):**
+     `external_macro_neutrality(ast, sm, pp, name)` (and
+     `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
+     across a compile command's full preprocessing record (`PpRecord::defs()`,
+     `undefs()`, `skipped_macros()`, `stack_events()`, `incs()`, and
+     `skipped_inclusions()`) with default options (A6 OFF).
+     `external_macro_neutrality_with_options(ast, sm, pp, name, options)` (and
+     `FrontEnd::external_macro_neutrality_with_options(name, options)`) accepts
+     `PlacementOptions` and returns `ExternalMacroNeutralityEvidence { verdict,
+     assumptions, assumed_observed_arms }`:
+     - `ExternalMacroNeutrality::NonNeutral(NonNeutralMacroProvenance)` (always
+       taking precedence over `Unknown`, with empty assumptions and
+       `AssumedObservedArms::None`) with `file`, 1-based `line`, `loc`,
+       and `NonNeutralMacroReason` when any live definition observed in the
+       command has a scope/linkage/module keyword, unbalanced braces/Rule-B
+       violation, unbalanced `()`/`[]`, non-inert `_Pragma`, `defined` in body,
+       mixed object/function-like definitions, or transitively references a
+       macro that evaluates to `NonNeutral` (inheriting that referent's
+       provenance; cycle-safe via an active visiting stack);
+     - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
+       neutrality cannot be proven for this compile command because of token
+       pasting (`##`), an unclosable macro alias (`UnknownNeutralityReason::MacroAlias`:
+       a bare alias to an undefined name, a reference cycle `A -> B -> A` with no
+       non-neutral branch, or a reference to a macro whose own verdict is
+       `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
+       a skipped `#define` (`skipped_macros`, which carries no replacement
+       list), `push_macro`/`pop_macro`, a never-entered `#include`
+       (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
+       `pp.incs()` whose body was not entered and recorded in this command—such
+       as `NotFound`, `DepthLimit`, `Malformed`, or a guard-/once-skipped
+       re-entry of a file never entered in this record—or, when A6 is OFF, any
+       unentered `#include` in `pp.skipped_inclusions()`, including skipped
+       conditional arms and false `#if __has_include(...)` groups), an opaque
+       builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
+       record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+     - `ExternalMacroNeutrality::HeadNeutral` when every observed live
+       definition is head-neutral and every macro referenced in its replacement
+       list closes transitively to `HeadNeutral` (including proven absence when
+       no skipped `#define` or unentered `#include` could supply an unseen
+       definition). When `options.a6_observed_configurations` is `true` and the
+       only remaining never-entered headers are skipped `#include` sites in
+       `pp.skipped_inclusions()` (skipped conditional arms or false
+       `#if __has_include(...)` groups) none of which were live in another
+       inclusion instance of this command, `external_macro_neutrality_with_options`
+       waives them under A6, returns `HeadNeutral`, sets
+       `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`, and lists every waived
+       site as `WaivedArmTarget::SkippedInclude` in `assumed_observed_arms` (or
+       `AssumedObservedArms::Unknown` if any waived site lacks stable
+       provenance). Live unentered inclusions in `pp.incs()` and skipped
+       `#include` sites that were live in another inclusion instance of the same
+       command still return `Unknown(NeverEnteredHeader)` even with A6 ON.
+     `non_neutral_external_macros(ast, sm, pp)` (and
+     `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
+     the command proven `NonNeutral` (including transitive macro-reference
+     closure) with its provenance.
+   - **A6 (`A6-observed-configurations`, caller opt-in, OFF by default; WP-5282).**
+     Controlled by `PlacementOptions::a6_observed_configurations: bool`
+     (`false` by default; when `false`, step-7 behavior and evidence are
+     byte-for-byte unchanged). When `true`, step 7 waives scope-neutrality
+     hazards that arise **solely** from conditional arms **not live in this
+     compile command**, under the caller's closed-world obligation that every
+     listed waived arm is either observed as live in another compile command
+     that certifies the same edit or confirmed dead across the caller's target
+     configurations.
+
+     **Per-answer waived-arm evidence (`AssumedObservedArms`) and completeness:**
+     Every certified answer records `AssumedObservedArms` (`None`,
+     `Known(BTreeSet<WaivedArmTarget>)`, or `Unknown`) alongside
+     `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS` (set if and only if an
+     A6 waiver was relied upon). Each `WaivedArmTarget` is either:
+     - `WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, byte_range, condition_text }`:
+       a non-live conditional arm identified by its source file name, 0-based
+       file-local conditional chain index in physical source order, 0-based arm
+       index (`0` for `#if`/`#ifdef`/`#ifndef`, `1..` for `#elif*`/`#else`, or
+       the number of explicit arms for an untaken implicit `#else` arm keyed at
+       its closing `#endif`), decoded byte range `(start, end)` of the
+       controlling directive, and exact trimmed source slice (or
+       `"implicit #else"`).
+     - `WaivedArmTarget::SkippedInclude { file, chain_id, arm_index, byte_range, include_text }`:
+       a skipped `#include` / `#include_next` / `#import` directive inside a
+       non-live conditional arm whose target header was never entered, listing
+       the `#include` site's file, enclosing non-live `(chain_id, arm_index)`,
+       byte range, and exact directive text.
+
+     If an A6-waived arm or skipped `#include` site cannot be stably identified
+     (for example due to an unnamed / `<stdin>` buffer, non-file location, or
+     incomplete conditional linkage), kiln returns
+     `AssumedObservedArms::Unknown` rather than a partial set.
+
+     **Live-arm, move-invariance, and A5-composition invariants:**
+     - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
+       running text: steps 1–6 (`NotMemberBoundary`, `InsideComment`,
+       `InsideDirective`, `InsideMacroInvocation`, `SkippedGroup`,
+       `OpeningSpansFiles`, `InsideLinkageOrExport`, `OuterNotEnclosing`),
+       live lex errors, live failed/opaque `#include`s, live `NonInertDir` /
+       non-inert `_Pragma`, live macro redefinitions/`#undef`s, live Rule-B
+       violations, `SystemIncludesUserText`, `DefinedInMacro`, BMI images, and
+       unterminated chains still refuse identically with A6 on. When a live arm
+       changes brace depth (e.g. `#ifdef ALT / namespace alt { / #else / ... / #endif`
+       under `-DALT`), all live AST/lexical/R4 checks still verify the live
+       opening while A6 waives and lists every non-live sibling arm (including
+       an untaken implicit `#else` arm) whose differing delta caused the
+       cross-configuration mismatch.
+     - **Multiply-included headers (command-wide live-arm check):** A6 computes
+       the command-wide set of conditional arms (including taken implicit
+       `#else` arms) and `#include` sites that were live in **any** inclusion
+       instance of the current compile command. If a header is included multiple
+       times taking different arms across inclusion instances and waiving a
+       hazard in one instance would require listing an arm (or `#include` site)
+       that was live in another inclusion instance, kiln **fails closed** and
+       refuses (same refusal as A6 OFF) rather than ever listing a live arm as
+       waived.
+     - **Move-invariance preservation:** A6 does NOT disable or weaken any
+       move-invariance check (`exact_path` directive-sequence and macro-binding
+       verification, or `RequalSession` split-cut `macro_state_stable` checks):
+       a move or split crossing `#define`/`#undef` that flips which conditional
+       arm is live in this command still refuses with A6 on.
+     - **A5 + A6 composition:** Knowing which conditional arms are live does not
+       pin the replacement list of an *open* external (`-D` / definedness-tested)
+       macro, so A6 alone NEVER waives `entry.is_open()` hazards (only A5 can).
+       When both A5 (`Allowlist` / `DiscoverAll`) and A6 are enabled, hazards
+       requiring both (including an A5 open macro in a unit that also has an
+       uncertified skipped `#include` in a non-live arm) compose cleanly and
+       report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
+       `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
+   - **Fact F (pinned by test).** A function-like macro is invoked only when
+     `(` is the next raw token of the same file; a directive line or the end
+     of the file ends the search.
+
+   Accepted boundaries of these assumptions: a name defined only by platform
+   text is trusted when no read definition breaks B, also when another
+   configuration's platform text defines it differently; a `-D` of a name
+   this run does not define and user text never tests is outside A3'; `-D` of
+   a guard macro is outside A4; another forced-include file is outside A3';
+   an unread file that `#undef`s a guard and re-includes the header is
+   outside A4; a system header whose skipped arm includes a user file is
+   outside A2' (i).
+
+   **Classes** (whole unit, order-free, built from main file, entered user
+   inclusions, `#define` lines of TU-scope system headers, `<built-in>` /
+   `<command line>`, forced `-include`/`-imacros`, and
+   `PpRecord::prefix_main_files()`, live and skipped text alike):
+   - *open*: named by this run's `-D`/`-U` command line or in **E** (regardless
+     of platform definitions), where **E** consists of the operands of `#ifdef`,
+     `#ifndef`, `#elifdef`, `#elifndef`, and `defined` in non-guard
+     conditionals of user text (live or skipped), every identifier in a
+     non-guard `#if`/`#elif` expression of user text that has no read
+     definition anywhere in the unit, and the controlling macro of any
+     unconfirmed include guard. Tests in platform text are not evidence.
+     **Feature-test operand exemption (`A3'-feature-test-operand`, WP-5274):**
+     identifiers appearing inside the balanced parenthesized operand `(...)` of
+     a preprocessor feature-test operator (`__has_cpp_attribute`,
+     `__has_attribute`, `__has_c_attribute`, `__has_builtin`,
+     `__has_constexpr_builtin`, `__has_feature`, `__has_extension`,
+     `__has_include`, `__has_include_next`, `__has_embed`, `__has_warning`,
+     `__has_declspec_attribute`, `__is_identifier`), or inside a matching-arity
+     call to a single-definition unconditional non-variadic user wrapper macro
+     whose parameters appear solely inside such feature-test operator operands
+     (with no `defined`, `#`, `##`, `#undef`, `push_macro`/`pop_macro`, or
+     arbitrary macro calls outside those operands), are not definedness tests
+     and do not enter **E** (though any separate `#ifdef`/`defined(...)` test
+     or `-D` of the same identifier still marks it *open*). Relying on this
+     exemption records `A3'-feature-test-operand` in
+     `PlacementEvidence::assumptions`. *Soundness:* Although `[cpp.cond]`
+     macro-expands operands of operators such as `__has_cpp_attribute`, A3'
+     grants external definitions only to names on this run's command line or
+     tested for definedness in user text; a feature-test operator queries
+     compiler support for an attribute, builtin, or header name rather than
+     macro definedness, so its operand is not a definedness test under A3' and
+     cannot be externally redefined in `C'` unless separately tested or named
+     by `-D`/`-U`. For a single-definition unconditional wrapper macro, every
+     configuration `C'` expands the wrapper identically to the underlying
+     feature-test operator, preserving the same guarantee; if the wrapper
+     itself is `#ifndef`-tested (open), the exemption does not apply without A5.
+   - *platform*: has a read definition, all in platform text (TU-scope system
+     headers and `<built-in>` before `<command line>`), and is not open; a
+     name defined in both platform and user text is a user name.
+
+   **Rule B**, for a *sequence* (a definition's replacement list, or the
+   paren groups of a mention): each `__VA_OPT__( ... )`'s content must be
+   nested on its own, while its parentheses are not a group for *exposed*,
+   *bare*, and *counted*. A position is *exposed* if no paren group of the
+   sequence encloses it, and *bare* if its innermost non-`__VA_OPT__` bracket
+   is `{`. Variadic parameters include GNU named variadics (`args...`).
+   - **B1 (nested):** `(`, `)`, `{`, `}` form one bracket language on a
+     single stack.
+   - **B2:** no `,` and no variadic parameter at a bare position inside a
+     counted group.
+   - **B3:** no comma-capable identifier inside a counted group, where
+     `cc(n)` holds if a read definition of `n` has a `,` or a variadic
+     parameter at an exposed position, and `cc*` closes over body
+     identifiers.
+   - **Counted groups:** in a definition, every paren group; at a mention,
+     its own paren groups (delimited by parentheses alone, then tested for
+     B1), and inside them any group whose `(` follows a name with a read
+     definition (including platform, skipped-arm, later, and prefix-file
+     definitions), an open name, or `)`, or begins a comma piece of a counted
+     group. Any other group (such as `f({1, 2})` for a plain `f`) shields its
+     content from B2 and B3, not from B1 or `hot*`/`unstable*`/`paste*`
+     checks.
+
+   **Rule P (paste):** `paste*(q)` holds if `q`'s body-identifier closure
+   contains `##` (or `%:%:`). Parameter positions that can reach the LHS
+   operand of a `##` chain (directly or through calls to `paste*` callees)
+   are tracked across definitions. By `[lex.ppnumber]`, pasting any
+   identifier or pp-number onto the right of a non-empty `pp-number` yields
+   a `pp-number` (and any other RHS is ill-formed under A1), so a reference
+   to `q` is *closed* only if:
+   - no `##` chain in `q`'s closure (platform bodies included) has an
+     operand to the right of a non-parameter identifier or non-`pp-number`;
+   - no body in that closure passes a non-parameter identifier or non-`pp-number`
+     to an LHS-of-`##` parameter position of a `paste*` callee (nor any
+     non-parameter identifier to a `paste*` callee in a non-platform body);
+   - every paren group directly after `q` holds only pp-numbers, character
+     and string literals, `+`, `-`, `,` (in a definition body also that
+     body's parameters), and every argument reaching an LHS-of-`##`
+     parameter position is non-empty and ends in a `pp-number` (so
+     `INT64_C(-1)` is closed while `INT64_C()` is unclosed); and
+   - when no group follows, `q` has no function-like read definition.
+
+   **Static paste closure (`[cpp.concat]`):** A mention `m` of a user macro
+   `q` with `##` that is otherwise Fixed (unique non-variadic user definition,
+   neither open nor platform, paren-balanced, Rule-B-clean, no instability
+   evidence, no `push_macro`/`pop_macro` targets, and all body identifiers
+   Fixed, non-hot, non-paste, and non-open) with nested arguments containing no
+   `hot*`, `unstable*`, `open`, or `paste*` identifiers or directives (exact
+   single group when function-like, no group when object-like) is *Identical*
+   (`!Hot(m)` and `!Unstable(m)`) if statically evaluating every `##` chain in
+   `q`'s body with raw body and argument tokens (unexpanded per `[cpp.concat]`,
+   each `##` operand a single non-empty identifier or `pp-number`—empty
+   placemarker operands fail closed) lexes with the unit's lexer to a single
+   valid identifier or `pp-number` token that is neither a scope-relevant
+   keyword (`namespace`, `extern`, `inline`, `using`, `export`, `module`,
+   `import`), a special preprocessing operator/builtin (`_Pragma`,
+   `__VA_OPT__`, `defined`, `__FILE__`, ...), nor present anywhere in the
+   unit's macro table (no read `#define`, `#undef`, platform def, `-D`/`-U`,
+   conditional test, or `push_macro`/`pop_macro`). By A3' such a pasted token
+   cannot expand as a macro or alter enclosing scope in any `C'`.
+
+   - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
+     definition of `n` is head-neutral), or a read definition of `n` breaks B,
+     or `n` is not platform (per name) and a read definition has `##` or an
+     unclosed reference to a `paste*` name, or `n` is a non-platform *locally
+     unstable* user macro whose read definitions fail **head-neutrality**
+     (WP-5274, WP-5275): every read definition of a head-neutral unstable user
+     macro must satisfy Rule B (balanced `{...}` and `(...)` with non-negative
+     prefix depth, admitting ordinary expression/statement forms such as
+     `do { ... } while (0)` and attributes such as `[[nodiscard]]` or
+     `__attribute__((visibility("hidden")))`), have balanced `[...]` not
+     crossing braces/parens, contain no scope/linkage/module keyword
+     (`namespace`, `extern`, `inline`, `using`, `export`, `module`, `import`)
+     directly or transitively, have no `##` or non-allowlisted `_Pragma`
+     (WP-5275 strictly allowlists only `clang diagnostic push|pop`,
+     `clang diagnostic ignored|warning|error "..."`, `GCC diagnostic push|pop`,
+     and `GCC diagnostic ignored|warning|error "..."`, rejecting `push_macro`,
+     `pop_macro`, `once`, and any unrecognized `_Pragma`), not mix object-like
+     and function-like definitions, have no `push_macro`/`pop_macro` taint,
+     and have no unread skipped `#include` in the unit; `hot*` closes over
+     body identifiers. When a non-platform unstable user macro satisfies
+     head-neutrality, it is not `Hot` at a mention (even though `Unstable`),
+     recording `R2-head-neutral-macro` in `PlacementEvidence::assumptions`;
+     for a function-like head-neutral unstable macro, every mention must
+     supply a balanced `(...)` argument list whose arguments contain no
+     unbalanced brackets/braces, no scope/linkage/module keywords (directly or
+     via Fixed macros), and no `Hot` mentions. *Soundness:* Because no read
+     definition (and no unseen definition, given no unread skipped includes
+     and A3' for non-open names, or A5 when opted in) can emit unbalanced
+     braces/parens/brackets, scope/linkage/module keywords, `##`, or
+     macro-stack pragmas—and function-like arguments are checked to the same
+     invariant—every configuration `C'` expands the mention with net brace
+     delta 0 and non-negative prefix depth, without opening or closing any
+     namespace, linkage, or export scope; meanwhile the name stays `Unstable`,
+     so R4 H3 still refuses it in any enclosing namespace opening's head gap
+     where a non-empty expansion could alter the declaration head.
+     *Locally-Fixed boundary-ending macros (WP-5275):* A user macro `n` that
+     is *locally Fixed* (single unconditional non-open, non-platform,
+     non-prefix, non-`#undef`, non-paste, Rule-B-clean definition with no
+     non-allowlisted `_Pragma`) does not become `hot` merely because its body
+     mentions a non-`hot` transparent platform or head-neutral macro (such as
+     `static_assert` defined in `<assert.h>` for C mode); in every `C'`, `n`'s
+     own balanced brace/head structure is identical and its non-`hot` callees
+     cannot unbalance braces or alter enclosing scope. When `n`'s body (and
+     any nested locally-Fixed function-like calls) is guaranteed to terminate
+     at a declaration boundary (`;` or `}`) after all parameters and non-Fixed
+     callees, and the mention's argument group is balanced and free of `Hot`
+     mentions and scope keywords, R4 H3 admits the mention at the preceding
+     member boundary (`m.hi == g_lo`) because every `C'` finishes `n` at `;`
+     or `}` and cannot bleed tokens into the following opening head.
+   - `unstable(n)` holds if `open(n)`, or `n` has a platform definition, a
+     read definition whose `(`/`)` do not balance on their own (ignoring
+     braces), or a non-platform `##`, or two differing definitions, a
+     definition under a non-guard conditional or an inclusion under a
+     non-guard conditional on the includer chain, any `#undef n` (live or
+     skipped), a definition in a forced-include/`-imacros`/PCH-prefix file,
+     or any `push_macro`/`pop_macro` naming `n` (in `#pragma` or a string
+     literal such as `_Pragma(...)`; any unparseable form or bare identifier
+     outside `#pragma` marks every name unstable); `unstable*` closes over
+     body identifiers. A name is *Fixed* if `!unstable*(n)`.
+   - **Mention:** a running-text identifier `n` that has a read definition or
+     is open, together with every paren group directly following it.
+     `Hot(m)` holds if `hot*(n)`, its groups break B, a group (counted or
+     shielded) holds a `hot*` identifier or an unclosed `paste*` reference,
+     `n` is itself an unclosed `paste*` reference, or a group is unclosed or
+     holds a directive. `Unstable(m)` holds if `unstable*(n)`, a group
+     (counted or shielded) holds an `unstable*` identifier, or a group is
+     unclosed or holds a directive.
+
+   Each user instance's re-lexed conditional directives are cross-checked
+   1-to-1 against `PpRecord::conds()`; any mismatch refuses the instance
+   (`UnknownText`). Any live macro expansion (empty or non-empty) in a user
+   instance whose name has no read definition in the name table (excluding
+   fixed compiler dynamic builtins such as `__LINE__`, `__has_include`, or
+   `_Pragma`) also fails closed (`UnknownText`).
+
+   Five rules are enforced across the queried instance (`base..at`),
+   transitively entered non-TU-system inclusions, the includer chain up to
+   the translation-unit root, and PCH / `-include` / `-imacros` prefixes:
+   - **R1 (Arms):** Every arm (live or skipped) of every non-guard
+     conditional chain must be inert: brace-balanced with non-negative
+     prefix depth, no `Hot` mention (except a Fixed object-like user macro
+     with fixed balanced braces inside a live `Taken` arm whose parsed
+     enclosing opening is unchanged), no lexer error, and only inert
+     directives (conditionals, `#define`, `#undef`, `#error`, `#warning`,
+     `#line`/linemarkers, null `#`, known scope-free `#pragma`s, a live
+     balanced hazard-free `#include` with a stable operand, or a certified
+     skipped literal `#include`). A skipped `#include` (literal `"..."` or
+     `<...>` header-name only — `#include_next`, `#import`, `#embed`, and
+     macro-form `#include` remain non-inert) is certified inert without
+     preprocessing the alternative configuration under three rules (WP-5271),
+     using the unit's read-only include-search snapshot (no resolver fails
+     closed):
+     1. **`A1/A3'-unresolvable`:** A literal `#include` (quoted or angle)
+        that definitively resolves to no file on this run's include search
+        path (A3') cannot succeed in any well-formed `C'` (A1). An inactive
+        arm (without lex errors) that unconditionally executes such an
+        unresolvable `#include` — directly or at top level of an
+        unconditionally included skipped user header — is impossible/inert
+        and boundary-neutral (`Transparent`).
+     2. **`A2'-platform`:** A literal angle `#include <...>` (not quoted
+        `"..."`) resolving to a system or toolchain resource-dir header
+        (`Characteristic::is_system()` or toolchain origin) is platform text
+        under A2'(i), assumed balanced with no user macro effects and no
+        non-system entries without reading or lexing the file, and is
+        boundary-neutral (`Transparent`).
+     3. **`R1-transitive-lex`:** Any other literal `#include` resolving to a
+        readable non-platform UTF-8 regular file is verified by cycle-safe,
+        bounded (depth, file count, byte, and token budgets; any bound hit
+        fails closed), per-file memoized transitive lexing. Every `#define`,
+        `#undef`, `push_macro`/`pop_macro`, and non-guard tested identifier
+        in the transitive closure feeds the unit's `NameTable` as a
+        conditional non-guard definition/undef before `finalize` (preserving
+        a live guarded file's own include guard), and the target and all its
+        reachable children must satisfy R1's exact inertness rules (brace
+        balance with non-negative prefix depth across every arm and top
+        level, no `Hot` mention including macros defined inside the skipped
+        closure, no lex error, and only inert directives, applying rules
+        (1)–(3) recursively), with its exact cycle-safe `BoundaryEffect`
+        updating declaration-boundary tracking for H2.
+     Any other skipped inclusion (`#include_next`, `#import`, `#embed`,
+     macro-form `#include`, unreadable/opaque target, or exceeded budget),
+     unknown directive, or unterminated chain is non-inert, placing a hazard
+     at `#endif` (or the opener if unterminated) for every later `at` in
+     that instance (`at` inside the chain's own live arm remains admissible).
+     **Paired identical-condition chains, paired linkage macros with nested
+     helpers, and equal-delta chains (`R1-paired-chains`, `R1-equal-delta-chain`;
+     WP-5274, WP-5275):**
+     - Two conditional chains `C1` and `C2` in the same enclosing conditional
+       context (same file instance and same enclosing non-guard conditional arm
+       stack, including inside live or skipped outer arms and skipped user
+       headers) with the same arm count and token-identical normalized arm
+       conditions (`#ifdef X` ≡ `#if defined(X)` ≡ `#if defined X`, `#ifndef X`
+       ≡ `#if !defined(X)` ≡ `#if !defined X`, `#else` matching `#else`) cancel
+       for every query `at` strictly after `C2`'s `#endif` (while still refusing
+       any `at` between `C1` and `C2`) if: (i) every condition's transitive
+       dependency closure over `body_refs` is free of context-sensitive
+       built-ins (`__LINE__`, `__COUNTER__`, `__INCLUDE_LEVEL__`, `__FILE__`,
+       `__BASE_FILE__`, `__FILE_NAME__`, `__TIME__`, `__DATE__`,
+       `__TIMESTAMP__`) and `push_macro`/`pop_macro` taint; (ii) no `#define`,
+       `#undef`, or opaque `#include` inside `C1` or between `C1` and `C2`
+       (live or skipped) can mutate any dependency of the condition; (iii) for
+       every arm `k`, `C1[k]` and `C2[k]` have no non-brace hazards (balanced
+       parens/brackets, no `Hot` mention, no lex error, no non-inert directive),
+       `C1[k]` opens `d_k >= 0` braces (`min >= 0`, ending at a declaration
+       boundary when `d_k > 0`), `C2[k]` closes exactly `d_k` braces (`delta =
+       -d_k`, `min >= -d_k`, ending at a declaration boundary when `d_k > 0`),
+       and at least one arm has `d_k > 0`; and (iv) the intervening region
+       between `C1` and `C2` is brace-balanced with non-negative prefix depth
+       and free of non-inert hazards. *Soundness:* Because `C1` and `C2` have
+       token-identical normalized conditions with no intervening mutation of
+       any dependency in their transitive closure and no context-sensitive
+       built-ins, every configuration `C'` selects the same arm index `k` in
+       both `C1` and `C2`; thus the `d_k` braces opened by `C1[k]` are balanced
+       by the intervening region and closed identically by `C2[k]` strictly
+       before `at`.
+     - Likewise, two unstable object-like user macros `(C_BEGIN, C_END)` whose
+       read `#define`s across the entire unit lie 1-to-1 in the arms of a single
+       conditional chain with equal brace counts (every `C_BEGIN` definition
+       empty or a sequence of `extern "..." {` / `[inline] namespace ... {` /
+       `{`, allowlisted scope-free diagnostic `_Pragma("...")`, and object-like
+       head-neutral helper macros; every `C_END` definition empty or a sequence
+       of `}`, allowlisted diagnostic `_Pragma("...")`, and object-like
+       head-neutral helper macros; neither `C_BEGIN` nor `C_END` open,
+       platform, prefix-defined, `#undef`'d, `##`-bearing, or
+       `push_macro`/`pop_macro`-tainted, with no unread skipped `#include` in
+       the unit, and every `#define` strictly preceding the use site in TU
+       order) cancel in LIFO nesting order when matched in the same enclosing
+       conditional context across brace-balanced, hazard-free intervening text
+       for every query `at` strictly after `C_END` (still refusing any `at`
+       between `C_BEGIN` and `C_END`). Every nested helper macro must satisfy
+       Rule 1 head-neutrality in every read definition (and have no `#undef`
+       or `push_macro`/`pop_macro` taint); if a helper is open and certified
+       only under A5, the pair cancels only when A5 is enabled and records
+       `A5-external-defs-neutral` alongside `R1-paired-chains` and
+       `R2-head-neutral-macro`. When `C_END` stands at a declaration boundary
+       and any trailing helper after its last `}` (or in a 0-brace arm)
+       produces zero C++ tokens (empty or allowlisted diagnostic `_Pragma`),
+       R4 H3 admits it as a boundary-preserving closer. *Soundness:* Because
+       `C_BEGIN` and `C_END` are defined 1-to-1 in the same conditional chain
+       with equal brace counts before use and never `#undef`'d, every `C'`
+       expands the matching arm of both macros; the allowlisted diagnostic
+       `_Pragma`s and head-neutral helpers contribute net brace delta 0 and
+       cannot open or alter any scope, so every brace opened by `C_BEGIN` is
+       closed by `C_END` strictly before `at`.
+     - **Equal-delta chains (`R1-equal-delta-chain`, WP-5275):** A non-guard
+       conditional chain with an explicit `#else` (at least 2 arms) whose
+       *every* arm has the exact same positive net brace delta `d > 0` with
+       non-negative prefix depth (`min >= 0`), balanced `()`/`[]`, no `Hot`
+       mention, no lex error, no non-inert directive, no `#include`, and NO
+       declaration-context head keyword (`namespace`, `extern`, `export`,
+       `class`, `struct`, `union`, `enum`, `module`, `import`, `template`)
+       directly or transitively via any mentioned macro, contributes `+d`
+       statement/block braces to its enclosing context and certifies for every
+       query `at` strictly after the matching `d` closing `}`s arrive in the
+       same enclosing context (with no tainting hazard between `#endif` and
+       the closing `}`), working both in live chains and nested inside outer
+       conditional arms or skipped user headers. *Soundness:* Because an
+       explicit `#else` covers every configuration `C'` and every arm opens
+       exact positive brace depth `d` with non-negative prefix depth and no
+       namespace/linkage/export/type/template/module head keyword (directly or
+       through macros), every `C'` enters exactly `d` non-scope block braces
+       at `#endif`, and requiring all `d` braces to close before `at` (and
+       before any enclosing conditional arm ends) guarantees the enclosing
+       namespace/linkage/export stack at `at` is invariant across all `C'`.
+     - **Local unconditional `#undef` and skipped-header A5/read separation
+       (WP-5275):** Within a file instance or skipped user header (with no
+       `push_macro`/`pop_macro` taint on `M`), an unconditional `#undef M` or
+       a single-arm `#ifdef M` / `#if defined(M)` / `#if defined M` chain
+       (no `#elif*`/`#else`) whose sole effect is `#undef M` proves `M` is
+       undefined in every `C'` at subsequent occurrences of `M` until any
+       `#define M`, non-unresolvable `#include`, non-inert directive, or lex
+       error. *Soundness:* Under `[cpp.undef]`, whether `M` was defined or
+       undefined entering `#ifdef M`, executing `#undef M` when defined and
+       doing nothing when undefined leaves `M` unconditionally undefined at
+       `#endif`, so `M` cannot expand as a macro at subsequent mentions in any
+       `C'`. Separately, Rule 1 head-neutrality, Rule 3 paired macros, and A5
+       fail closed only when an *unread* skipped `#include` (`Opaque` or
+       exceeded lexing budget) could hide unseen `#define`s—not when a
+       completely lexed skipped user header has a local non-inert hazard
+       (which still places a hazard at its own `#include` site)—and a skipped
+       user header whose only hazards are A5-waivable open head-neutral
+       mentions certifies under opt-in A5 with `A5-external-defs-neutral`.
+     Both paired-chain forms record `R1-paired-chains`, and equal-delta chains
+     record `R1-equal-delta-chain`, in `PlacementEvidence::assumptions`.
+   - **R2 (Shared text):** A live mention `m` before `at` not inside a chain
+     closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
+   - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
+     must be hazard-free; any macro-form `#include` operand must contain
+     only Fixed user identifiers; imported header units and BMI images fail
+     closed (`UnknownText`); and any TU-scope system header entered before
+     or containing `at` that transitively includes a non-system file
+     (`!Inclusion::resolved_system`) refuses with `SystemIncludesUserText`.
+   - **R4 (Heads and paste point):** For every enclosing namespace opening
+     `O` of `at`, for `at` itself, and for each `#include` site on the
+     includer path, over the gap `G` from the previous lexical sibling's end
+     (else parent's `{`, else file start) to `O`'s `{` (or `at`, or `#`):
+     (**H1**) no directive lies between `O`'s first token and its `{`;
+     (**H2**) every conditional chain with a directive in `G` has all its
+     conditional directives before `G`'s end at a declaration boundary
+     (previous running-text token `;`, `{`, `}`, boundary-ending Fixed
+     macro, or none); (**H3**) every mention in `G` not inside a chain
+     closed within `G`, as well as any mention supplying the last token of
+     the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
+     platform and open names), subject to the boundary proofs below; and
+     (**H4**) every entered user `#include` in
+     `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
+     is empty, and every guard- or once-skipped `#include` of file `f` in `G`
+     either has every entered instance of `f` ending at a declaration
+     boundary or is dominated by an earlier non-prefix live entry of `f`
+     (same root, strictly earlier in their lowest common ancestor instance
+     under a prefix of `s`'s non-guard conditional stack, with every step
+     below the LCA a known non-prefix site outside non-guard conditionals)
+     that established a strict A4 include guard (empty replacement, single
+     physical `#define` site, unused in bodies/running text, never
+     `#undef`'d or conditionally defined, whole file wrapped by the guard)
+     or an effective unconditional `#pragma once` (`A4-guard-reentry`,
+     WP-5271).
+
+     **Conditional last member (WP-5277).** In the paste point's H3 gap,
+     admit a direct object-like macro invocation that occupies the entire
+     preceding lexical member and ends at the start of the gap, including a
+     zero-length gap. The position immediately before the invocation must
+     certify in the same opening under the existing placement rules with
+     this exception disabled. The macro's only read definitions must be in
+     one preceding closed conditional in the same instance, outside other
+     conditionals except a shared strict A4 guard. That chain must have an
+     explicit `#else` and exactly one direct definition plus trivia in every
+     arm, including skipped arms. Each replacement must be one declaration
+     `T id;` or `T id();` with a literal final semicolon, closed names and
+     an ordinary non-reserved ASCII identifier. Supported types are `int`,
+     `bool`, `char`, `short`, `long`, `float` and `double`, plus `void`
+     with `()`. Open names (including `-D`), platform or prefix definitions,
+     unread includes, `#undef`/redefinition, macro-stack taint and token
+     paste fail the proof. A5 gives no credit toward the arm or replacement
+     checks. Record `R4-conditional-last-member` and the assumptions of the
+     prefix certification. Other mentions retain their H3 checks, including
+     mentions preceding namespace opening heads. The proof leaves H2's
+     directive-boundary test in force.
+   - **Rule E (single entry):** The *path* of `at` is the chain of file
+     instances from the main file to `at`'s file. A path file `f` has an
+     *entry* `e(f)`: the start of the translation unit for the main file,
+     else the path directive that entered it. Certify only if, in every `C'`
+     and whenever `at` is live, the include stack is this run's path: each
+     path file's instance was made by `e(f)`, processed in the path instance
+     of the file above.
+     The rule is decided over *sites*: every occurrence, per file instance,
+     of `#include`, `#include_next` or `#import` in read user text (live or
+     skipped, in any spelling the lexer accepts), every such directive of a
+     TU-scope system header that entered or guard-/once-skipped a non-system
+     file in this run, every forced include, and the start of the translation
+     unit as a site of the main file.
+     - A site is *known*, with target `g`, if it is live in this run, is
+       `#include`, `#import` or a forced include, entered `g` or skipped it
+       by guard or once, and its operand is a header-name, or a macro form
+       whose identifiers, closing over read definitions, are all Fixed and
+       include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
+       `__INCLUDE_LEVEL__`, ...). A skipped literal `#include` certified
+       under R1 (WP-5271) is likewise not *open*: an `A1/A3'-unresolvable`
+       site enters no file; an `A2'-platform` site enters at most its
+       resolved `SourceManager` file (if any, by A2'(i)); and an
+       `R1-transitive-lex` site is *known* for every `SourceManager` file
+       `g` in its reachable transitive closure (preserving `ConditionalEntry`
+       whenever a skipped `#include` directly or transitively reaches a path
+       file before its shield). Every other site is *open*: uncertified
+       skipped inclusion, `#include_next`, any other operand, or no entered
+       or skipped file. An open site may enter any file in `C'`, and any text
+       this run did not read.
+     - **E0:** every path directive is a known site.
+     - Walk the path from `at`'s file up to the main file with a *horizon*
+       `h`, a point in this run's translation-unit order, at first the end of
+       the unit. For a path file `f`, `K(f)` is every site before `h`, other
+       than `e(f)` and excluding *provably-dead* known sites, that is open or
+       known with target `f`. A known site `s` targeting `f` and entering `b`
+       is *provably dead* if: (1) `s` stands in a certain-entry parent
+       instance `p` outside every conditional except `p`'s sound guard (not in
+       a prefix file), with no open site before `s` in translation-unit order
+       and no prior site targeting any file on `p`'s path before its entry;
+       (2) `b` is wrapped end-to-end by a single top-level `NotTaken`
+       `#ifndef G` or `#if !defined(G)` group (no `#else`/`#elif`, no tokens
+       or directives outside); and (3) `p` has an unconditional `#define G`
+       (outside every conditional except `p`'s sound guard) before `s`, with
+       no intervening `#undef G`, no conditional `#define`/`#undef` of `G` in
+       `p` or any entered user child between that `#define G` and `s`, no
+       entered TU-scope system header or guard-/once-skipped `#include`
+       between them, and no `push_macro`/`pop_macro` affecting `G`. In every `C'` such a site `s`
+       always finds `G` defined, skips `f` completely, and emits no tokens or
+       directives. If `K(f)` is empty, `f` passes and `h` stays. Otherwise `f`
+       passes only if all three hold, and `h` becomes `σ`:
+       **E1 (certain entry):** every path directive from the main file down
+       to `e(f)` lies outside every conditional group of its file other than
+       that file's sound guard group, and is not in a forced-include,
+       `-imacros` or PCH-prefix file or a file entered from one.
+       **E2 (shield):** `f` has a shield point `σ`: the `#define G` of a
+       *sound guard* (the guard is confirmed (A4), `G` is Fixed, and the
+       `#define G` stands directly in the guard group), or a `#pragma once`
+       outside every conditional (except that `#pragma once` in the main file
+       is not a shield unless the main file is compiled as a header, mirroring
+       the preprocessor's `main_is_header` rule).
+       **E3 (order):** every member of `K(f)` comes after `σ` in this run's
+       translation-unit order.
+     - A file that fails refuses with `ConditionalEntry { file: f }`.
+
+     *Argument.* A known site has the same target in every `C'` (A3'). So up
+     to a point before which this run has no open site, `C'` enters only
+     files this run entered before that point, by the same directives;
+     platform headers add none (A2' i) and prefix files are this run's or
+     fewer (A3'). Take the shield points the walk found, from the main file
+     down: `σ1` in `g1`, `σ2` in `g2`, and so on. Before `σ1` this run has no
+     open site and no way into a path file but the path directives (such a
+     site would be in a `K` that is empty or lies after its `σ`). By E1, `C'`
+     processes the path directives down to `g1`, each entering its file for
+     the first time and finding its guard undefined (A4): `C'` reaches `σ1` on
+     this run's stack. From `σ1` on, `g1` is shielded: `G` is Fixed, so read
+     text keeps it; platform text (A2' i) and unread text (A4) keep it;
+     `#pragma once` cannot be undone. The path directive in `g1` is therefore
+     live in that one instance, and a later instance of any file above `g1`
+     stops at `g1`. The same step leads from `σ1` to `σ2`, and so on; below
+     the last shield point the remaining path files have no other way in at
+     all.
+
+   **Split-cut paired-macro exemption (in-place split cut validation only):**
+   Public `placement_admissible` enforces rules R1–R4 and Rule E without
+   exception. In-place split cut validation (`RequalSession::with_split_segments`)
+   runs steps 1–6 of `placement_admissible` and `validate_reopen_chain` before
+   step 7 so macro-specific refusals (`QualifierIsMacro`,
+   `InsideMacroInvocation`) report first, and exempts an enclosing nested
+   namespace opener macro invocation `opener_loc` from step 7's R2 and R4(H3)
+   checks only when `validate_reopen_chain` proved a paired
+   `(opener_name, closer_name)` macro rendering and **all** of the following
+   hold across all read text (live and skipped):
+   1. neither `opener_name` nor `closer_name` is open (`-D`/`-U` or tested in a
+      non-guard conditional), platform-defined, defined in a prefix/PCH file,
+      `#undef`'d anywhere, `##`-bearing, function-like, or targeted by
+      `push_macro`/`pop_macro` (and `!all_unstable`);
+   2. every read `#define` of `opener_name` is either empty (0 braces) or one or
+      more pure `[inline] namespace [ident (:: [inline] ident)*] {` openers
+      (`k >= 1` `{` tokens) with no identifier in its body present in the unit's
+      macro table, and every read `#define` of `closer_name` is either empty (0
+      braces) or pure `}+` (`k >= 1` `}` tokens); and
+   3. the read `#define` sites of `opener_name` and `closer_name` are non-empty,
+      all precede `opener_loc` in translation-unit order, and form an exact
+      1-to-1 bijection by `(instance_base, cond_arm_path)` (at most one
+      `#define` of each per enclosing conditional-arm nesting path within each
+      file instance) with equal brace counts (`opener_braces == closer_braces`)
+      in every arm.
+
+   **Soundness argument.** All user text `C'` reads before `at` is scanned
+   (R1, R3); in `C'`, a user name has a definition from its read set or none
+   (A2' i, A3'), while any name A3' lets `C'` define is open (hence Hot and
+   Unstable), and platform and unknown names satisfy A2' ii and iii.
+   - **L1 (extent):** A mention consumes its name and the paren groups
+     directly after it, nothing else: bodies are paren-balanced (B1), so an
+     expansion reaches past its end only through a trailing function-like
+     name (Fact F).
+   - **L2 (Neutral):** If `m` is not Hot, its expansion is bracket-nested in
+     every `C'`. Invariant: every argument piece any macro receives while `m`
+     expands is nested. Pieces are cut from a paren group at that group's own
+     commas. A group written in a body or at the use is nested and has no
+     comma directly inside braces (B1, B2), so its pieces are nested.
+     Substitution preserves this: what is inserted is a nested piece or a
+     nested body, and brings a comma outside its own parentheses only as a
+     variadic parameter (kept out of braces by B2) or from a comma-capable
+     name (kept out of groups by B3). A shielding group is never cut because
+     the token before its `(` stays in place and is not a macro (A3',
+     A2' iii). A nested body filled with nested pieces—kept, dropped,
+     repeated, or reordered—is nested. Every paste that runs has platform and
+     literal operands only (P), so it forms no brace and no user macro name.
+   - **L3 (Identical):** If `m` is not Unstable, every name in its closure
+     and groups is Fixed and user-defined and no paste runs, producing the
+     same tokens in every `C'`.
+
+   Combined with R1 (inert arms), R2 (every shared mention before `at` is
+   Neutral or Identical), R3 (hazard-free inclusions), A2' i (balanced
+   platform headers), and R4 (fixed heads), the open braces and namespace /
+   linkage / export openings at `at` are invariant across every `C'` where
+   `at` is live. Violations witnessed by a conditional refuse with
+   `ConditionalArmChangesScope { chain, arm }`; unwitnessed hazards (such as
+   `-D` macros, `defined` in a macro body, imported images, or row
+   mismatches) refuse with `UnknownText`. Positions before a hazard, inside a
+   chain's own live arm before its `#endif`, or after neutral chains, cold
+   config macros, stable unconditional scope macros, and platform macros
+   satisfying Rule B remain admissible; a file entered at a certain site and
+   shielded before any other way in remains admissible; so does a file with
+   no other way in.
+
+   For `placement_admissible_in(ast, sm, pp, file, offset, outer)` (WP-5224),
+   steps 1–6 are unchanged, and step 7 certifies a cut **relative to
+   `outer`**: under assumptions A1–A4 (including A2' and A3'), in every
+   configuration `C'` where `at` is live, the open braces strictly inside
+   `outer` (and `outer`'s own opening, linkage, and export wrapping) are the
+   same tokens with the same namespace opening and linkage or export wrapping.
+   When `outer` is `ast.tu`, step 7 behaves identically to
+   `placement_admissible` (checking R1–R4 and Rule E over `base..at`, entered
+   inclusions, the includer chain, and PCH/`-include`/`-imacros` prefixes).
+   Otherwise `outer` must be a recorded namespace opening
+   (`DeclKind::Namespace`, including `inline namespace` and components of a
+   nested `namespace a::b {`) that lexically encloses `opening`, and every
+   component of `outer`'s shared declaration head (outermost head keyword
+   `first_def.inline_kw` or `namespace_kw`, component `inline` keywords and
+   names, and the opening `{`) must be physical file locations in the same
+   live instance (`base`) in order before `at`; any other `outer`
+   (non-namespace, non-enclosing, reopened sibling, macro-expanded head
+   keyword, name, or `{`, or another file/instance) refuses with
+   `OuterNotEnclosing`. When `outer` is a valid namespace opening, R4's gap
+   `G(outer)` preceding `outer`'s outermost shared declaration (`first_decl`)
+   — running from `floor` (the end of `first_decl`'s previous lexical sibling
+   in its parent context, else its parent opening's `{`, else the file start
+   `base`) to `outer`'s `{` — serves as step 7's floor:
+   - **R1–R3** run over `[floor, at)` in `outer`'s file instance (plus any
+     unterminated conditional chain opening before `at`), while omitting the
+     Rule E, includer-chain, and PCH/`-include`/`-imacros`-prefix walks above
+     `outer`'s file. Hazards strictly before `floor` (such as a prologue
+     `#if __has_include(...)` or brace-opening macro/include separated from
+     `outer` by an earlier sibling declaration, a prologue above an enclosing
+     outer namespace, or hazards in an includer or PCH prefix) are ignored by
+     R1–R3, while whole-unit macro definitions from before `floor` (including
+     headers and prefixes) still populate the name table and trigger whenever
+     referenced in `[floor, at)`.
+   - **R4 (`H1`–`H4`)** runs for `at` and for every enclosing namespace opening
+     `O` from `outer` inwards (**including `outer` itself**, using `first_decl`
+     for nested `namespace a::inline b {`), and stops after `outer` (not
+     checking openings strictly enclosing `outer` or `#include` sites on the
+     includer path above `outer`'s file). Over `G(outer) = [floor, outer.{)`,
+     **H1** forbids directives inside `outer`'s head, **H2** requires every
+     conditional directive in `G(outer)` to sit at a declaration boundary
+     (catching braceless `extern "C"` / `extern "C++"` / `export` arms,
+     `struct`-or-`namespace` heads, and uncertified or non-boundary skipped
+     `#include`s directly preceding `outer` without a separating declaration),
+     **H3** requires every mention in `G(outer)` outside a closed chain (and
+     any mention supplying the last token of the previous lexical sibling) to
+     be stable subject to the same boundary proofs (catching unstable prefix
+     macros such as `PFX namespace legacy {`), and **H4** requires every entered user
+     `#include` in `G(outer)` to end at a declaration boundary or be empty,
+     and every guard- or once-skipped `#include` in `G(outer)` to either end
+     at a declaration boundary or be dominated by an earlier non-prefix live
+     entry establishing a strict A4 guard or unconditional `#pragma once`.
+   Because edits within `outer` close and reopen only the openings from `outer`
+   inwards, text strictly before `G(outer)` shifts `outer` and its halves
+   alike, while anything in `G(outer)`, `outer`'s head, or `outer`'s body
+   before `at` can alter `outer`'s own wrapping or the openings inside `outer`
+   and is therefore checked.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members
@@ -3079,6 +3944,241 @@ See `crates/kiln_driver/tests/placement.rs` for boundary, comment,
 directive, macro, guard, inclusion and inactive conditional cases. The
 exact-path certification counterpart to the inactive-paste test awaits
 WP-3994.
+
+##### Namespace introduction rows (WP-5266)
+
+`kiln_driver::namespace_introductions(ast, sm)` enumerates written
+namespace-function, function-template and using-declaration rows in
+translation-unit source order. It requires declaration extents (§19).
+Each row carries the entity's first declaration, the particular written
+redeclaration, its primary target namespace, its typed declaration name
+(including operator-function-ids), and the source file and range of the
+full declaration. A function template's wrapper represents its shared
+pattern extent. Deduction guides, including guide templates, produce
+no rows ([temp.deduct.guide]/1). Using-declarations have kind `Using` and use their own
+declaration identity, with their targets represented by using-shadows.
+Locations retain their inclusion instance. A macro-delivered name,
+qualifier start or declaration boundary yields `MacroSpelled` and no
+editable end. The start maps to the expansion point if it is a macro
+location.
+
+`Member` requires an unambiguous match for the particular redeclaration
+in `NamespaceLookupAt::lookup` with `NsCounterfactual::NONE`. Lookup at
+the exclusive end uses the rooted namespace path ([namespace.qual])
+and ordinary lookup for functions, or the all-kinds lookup used by a
+using-declarator ([namespace.udecl]/1). The proof compares declaration
+IDs, so redeclarations of an entity have independent verdicts. A using
+row matches a shadow introduced by that particular declaration.
+`FriendOnly` and `BlockScope`
+describe the written friend and block-scope declarations, even if
+some other declaration made their entity visible. `NotVisible` records
+a positional answer without an unambiguous match.
+`Unproven` records sites where exact lookup lacks evidence. A written
+explicit function-template specialization with a file-text end has
+`ExplicitSpecialization` ([temp.expl.spec]), with the primary template's
+canonical declaration and its own lookup verdict
+at the specialization's end. This second verdict is `Visible` when
+ordinary lookup finds any redeclaration of that primary, `NotVisible`
+for a lookup answer without an unambiguous match, and `Unproven` when
+exact lookup lacks evidence.
+
+A file-spelled explicit instantiation, whether a definition or an
+`extern template` declaration, gives a `NotVisible` row when exact
+lookup answers, since it introduces no lookup binding ([temp.explicit]).
+
+`first_in_unit` is true exactly on the first `Member` row of an entity
+in its target namespace in this unit. Different namespaces can each
+introduce the same C-linkage entity ([dcl.link]/7). Every other row has
+it clear, including all rows for an entity with no `Member` in that
+namespace. Textual headers and a PCH prefix belong
+to the unit. Rows owned by other module units are outside the enumeration,
+and imported declarations can affect the exact lookup verdict.
+`name_kinds` lists the distinct declaration kinds found at that end
+by all-kinds lookup, including hidden tags and the targets of
+using-shadows. An empty list is a proven miss. A missing list means
+there was no exact lookup answer, including macro-spelled rows.
+
+##### Namespace using-declaration insertion (WP-5215)
+
+`using_decl_admissible(fe, file, offset, path, entity)` and the corresponding
+`FrontEnd` method check `using ::path::name;`, with `name` taken from `entity`.
+An empty `path` writes a global name. The query uses the namespace paste
+check above and its live source instance. Each token of the inserted
+spelling that could be a macro must be known undefined there. An
+identifier poisoned by a pragma before the paste gives
+`PoisonedSpelling`. Exact
+qualified lookup with `[namespace.udecl]/1` must find just the requested
+entity. The direct declarations in the destination, including later
+reopenings, must coexist with the introduction under
+`[namespace.udecl]/10–11`. Unproved same-name conflicts, including
+interactions with inline namespaces or existing using-declarations, refuse.
+
+The query concerns a single finished observer translation unit. It requires
+a clean textual parse with preprocessing record, declaration extents,
+written references and the token table (§2.6 of `spec/parse.md`). For a
+header insertion the caller checks every affected observer TU independently,
+using its include order and live file instance. Imports and restored
+prefixes can omit patterns from the token table and give `IncompleteObserver`.
+The proof holds the other preprocessed tokens and source-coordinate answers
+fixed. The caller checks those effects separately for the actual byte edit.
+
+An introduction changes candidate sets only for the introduced identifier
+in this proof. The delivered token table includes its occurrences across
+headers and macro expansions. A matching occurrence at or after the paste
+can involve qualified lookup, overload resolution, ADL, type arguments or
+redeclaration matching, and gives `UnprovedLookup` at that token unless
+the query can establish it precedes the introduction. In a TU with template
+or dependent declarations, an earlier occurrence can resolve at a later
+point of instantiation. The proof then accepts only the target's own
+unqualified introducing token before the paste. A matching operand of a
+lookup-bearing pragma gives `UnprovedLookup` even when the operand precedes
+the paste, because the parser can replay the pragma later. The proof
+excludes reflection, insertion into `std`, operator and literal names,
+reserved names starting with an underscore, and identifiers with implicit
+lookup or other special handling. These include the names used by
+range-for, structured bindings, list initialization, RTTI, coroutines,
+source-location builtins, comparison categories, and allocation and
+deallocation. These names refuse outside `std` too because a using-directive
+can make the introduced declaration visible to the implicit lookup. The
+certificate returns the paste placement, the found declaration and the
+earlier matching tokens checked, all using observer-local IDs and locations.
+
+##### Synthetic using-declarations in exact namespace lookup (WP-5279)
+
+`NamespaceLookupAt::with_synthetic_usings` overlays statements of the form
+`using ::path::name;` on a positional view. An exact counterfactual can also
+provide them through `NsCounterfactual::synthetic`. Each statement identifies
+a uniquely mapped file offset and its namespace in the edited program. At a
+split boundary between two namespaces, its scope selects the ending or
+starting segment. The path consists of namespaces and has at least one
+component. The terminal name is an identifier, operator-function-id or
+literal-operator-id.
+
+Rooted qualified lookup at the insertion point freezes the set of functions
+and function templates the statement brings in ([namespace.udecl]/1,
+[basic.scope.pdecl]/4). Earlier installed statements participate when visible.
+Among statements at the same point and on the same side of a split, an
+inserted using-directive precedes a synthetic using-declaration, and
+synthetic using-declarations follow their order in the supplied slice.
+`synthetic_brought(index)` returns the frozen declarations. Later overloads
+are excluded and later lookups can return a visible redeclaration of a
+brought entity. An unresolved site, qualifier or function set gives
+`InvalidSynthetic(index)`.
+
+For ordinary lookup and `LookupKind::All`, the declarations join the lookup
+contribution of their namespace, including its enclosing inline namespace
+set when the search visits it. This supplies the same name to unqualified,
+qualified, directive-nominated, operator, ADL, and template-name lookup.
+The direct namespace search for a matching `operator!=` during equality
+rewriting reads the same contribution without searching inline children or
+using-directives. Tag, type, namespace and nested-name-specifier lookups
+receive no contribution.
+
+A lookup at a site sees a statement once its insertion has been passed in
+translation-unit order. A token starting at the insertion offset sees the
+statement, except that a site in the segment ending at an offset cannot see
+a statement in the segment starting there. The enclosing declaration
+determines the site's side for inserted directives and forwarders, including
+views without any forwarders. `lookup_at_end` sees all installed statements.
+Declaration-ordered lookups meeting a contributing statement give
+`Forwarder(index)`. The non-positional `lookup_in_namespace` also
+gives `Forwarder(index)` when an installed statement brings the searched
+name, regardless of its receiving namespace.
+
+For hiding, a forwarded function uses the namespace that received the
+statement. A direct route and a forwarded route to the same entity give
+one entry, and their coexistence in a classification with a tag of the name
+gives `Forwarder(index)`. `PositionedLookup::forwarded` identifies entries
+reached solely through the overlay by their visible declaration and
+forwarder index. Their `NsLookupEntry` has identical `decl` and `found`
+fields. The entry lists from `adl_lookup` and `direct_namespace_lookup`
+report the declarations alone.
+
+The overlay belongs to the exact view. Installing it invalidates the
+view's lookup memos and the exact edit front. Its insertion positions
+participate in the exact edit front. A view with forwarders uses exact
+source order for the unchanged-prefix proof because a forwarder has no
+declaration order in the AST. The overlay adds no declarations, written
+references or AST lookup entries. The caller certifies the placement and
+the C++ validity of the inserted statements.
+
+##### Restoring forwarders in qualifier-edit sessions (WP-5280)
+
+`kiln_driver::forwarder_admissible(&session, &statement)` certifies a
+`SyntheticUsing` for the edited program. Each brought function must already
+belong to the original own set of the receiving namespace at the insertion
+point, including its inline namespaces. In a split, the retained part and
+its destination share the same original namespace. An import of a new
+function into the receiving scope gives `NonRestoring`. A newly created
+receiving namespace without an original counterpart gives `RenameForwarder`.
+This restriction protects implicit and dependent lookup that the unit has
+no written reference for.
+
+Admission reports the first failed check in this order.
+
+1. Require a complete textual C++ observer with delivered tokens, written
+   references and preprocessing evidence. Exclude module input and scopes
+   inside `std`.
+2. Certify a namespace-member boundary using `placement_admissible` and
+   verify that the receiving scope selects the stated side of a split.
+3. Check the rooted spelling and the macro and poison state of its tokens.
+4. Resolve the qualifier through namespaces, excluding aliases and classes.
+5. Look up the terminal name at the insertion. An absent name gives
+   `NamesNothing`, and an ambiguous result refuses admission.
+6. Require that every entry be a function or function template.
+7. Recover any real using-declaration steps with `Ast::using_terminal`.
+   A lookup that relies on another forwarder refuses admission.
+8. Refuse functions that already belong to the edited receiving namespace
+   or its inline namespace set.
+9. Require the restoring own-set proof. A function found in the nominated
+   namespace through a using-directive or unnamed namespace fails this
+   check.
+10. Refuse an overlapping redeclaration, unqualified friend, block-scope
+    declaration, or unqualified explicit specialization or instantiation.
+    For friends, use the recorded entity binding or the selected
+    template-id's primary. This includes written friends in uninstantiated
+    class templates and in out-of-line class definitions. An ordinary
+    friend must belong to the receiving namespace after the edit.
+    An unqualified friend template-id can also conflict in a descendant
+    namespace when it names the brought primary. A direct declaration of
+    that primary visible in a closer namespace hides the forwarder.
+    Report the written friend declaration as the conflict. The first
+    conflict in translation-unit order is reported. A placement
+    that inserts an unrelated same-name function in the destination also
+    refuses admission.
+11. Refuse a redeclaration that adds a function or template default
+    argument after the paste. Supported native compilers disagree on
+    whether a using-declaration carries such a default.
+12. Exclude real same-name using-declarations in the destination's inline
+    set and installed forwarders in that scope with a different brought
+    set. A duplicate with the same brought set is admissible.
+13. Exclude new using-directive routes into the destination from outside
+    the openings of its original namespace.
+
+The preview records the certified boundary, the frozen function
+declarations in translation-unit order, and the real using-declaration
+steps for each function. `RequalSession::with_forwarders` consumes the
+session, checks the statements in slice order against the view with the
+earlier statements installed, and reports the index of the first refusal.
+`forwarders()` returns the installed statements and their previews.
+`RequalSession::new` admits `NsCounterfactual::synthetic` when it first
+builds the edited view. A refusal gives `RequalReason::Forwarder` in the
+session's spelling queries.
+
+The session records an exclusively forwarded candidate by its entity and
+forwarder index. Calls and uses compare it as a direct reference to the
+entity. Declarator-ids, explicit specializations and instantiations, and
+friend declarator-ids omit it from their after-edit found sets. A real
+using-declarator that would name a forwarded candidate gives
+`QualifierUnstable`. A forwarder preserves the function's projected
+owner. A split nominee with a forwarder is nonempty, and independence
+checks account for the forwarder's placement and qualified lookup.
+
+Installation keeps the original view and source-only caches. It clears
+signature, retained-use and macro-landing results derived from the edited
+view. The exact lookup also invalidates its lookup and conflict results.
+These proofs use the edited overlay without allocating declarations or
+modifying lookup entries in the original unit.
 
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 
@@ -3100,7 +4200,21 @@ from the translation unit, with aliases resolved.
 
 For a qualified operator or literal-operator declarator-id, lookup uses
 the recorded typed name and compares the full candidate set. The edit
-retains every token of the operator-function-id. For a conversion
+retains every token of the operator-function-id. A namespace-qualified
+`using`-declarator (`RefRole::UsingDecl`, `[namespace.udecl]/1`) naming an
+operator-function-id (`[over.oper]`, including spaces, alternative tokens,
+digraphs, and global-scope operators) or a
+literal-operator-id (`[over.literal]`), written in file text or received
+from a macro replacement list or argument (KM-3), follows the same rule
+(WP-5230): only the nested-name-specifier is respelled, the terminal tokens
+are retained verbatim, lookup runs under the recorded typed `DeclName` with
+`LookupKind::All`, and admission requires exact equality of the complete
+overload set (`after == before`; a split, lost, or gained overload refuses
+with `QualifierUnstable`, and comments, line splices, macro invocations, or
+token pastes inside the terminal refuse with `TriviaInExtent`,
+`InsideMacroInvocation`, or `Landing(Pasted)`). Class-member operator and
+conversion-function `using`-declarators remain refused (`UnsupportedForm` /
+`NotNamespaceMember`). For a conversion
 redeclaration, the query can replace only the namespace components before
 the class. It proves that the retained class name still denotes the same
 class and keeps its member lookup and conversion-type-id. A conversion
@@ -3135,21 +4249,66 @@ as separately editable when the class comes from the moved primary.
 A kept class redeclaration, class specialization, or explicit instantiation
 still blocks the class move. Member friend declarations require separate
 evidence.
+In a split session a retained static data member or member function of a
+namespace-scope explicit class specialization can respell the namespace
+components of its out-of-line declarator (`[temp.expl.spec]`,
+`[basic.lookup.qual]`, WP-5273). The written template-id and any nested
+class components stay intact. The original qualifier type must identify
+the concrete specialization, projected lookup must find its same primary
+template, and both the member's template arguments and the specialization's
+definition head must keep their bindings. The specialization and its primary
+must stay in their original namespace. The parenthesized rooted form leaves
+plain pointer or reference operators before the new parentheses.
+An unrooted ambiguity still gives `QualifierUnstable`. An alias or
+dependent class qualifier and an owner instantiated from a partial
+specialization cannot supply this proof.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 
 `respell_namespace_declarator_admissible(&session, terminal, replaced,
 target, form)` checks a kept qualified namespace function or variable
-declarator under the supplied view (WP-4694). For a kept non-friend,
-non-specialization, non-`extern "C"` namespace function or function-template
-declarator, both `respell_admissible` and
+declarator under the supplied view (WP-4694). In an in-place split session
+(`with_split_segments` / `with_retained_openings`), for a kept namespace-scope
+function or function-template declarative reference (`RefRole::Redecl`,
+`RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`),
+`respell_admissible`, `respell_admissible_projected`, and (for
+`RefRole::Redecl`) `respell_namespace_declarator_admissible` certify when the
+edited found set retains the declarator's own directly-found canonical function
+or primary function-template entity, drops only distinct sibling
+namespace-scope functions or function templates divided across retained and
+moved sides, and gains no candidates outside the original lookup set
+(`[dcl.meaning.general]/2`, `[namespace.memdef]/2`, `[temp.expl.spec]`,
+`[class.friend]`; WP-5205); same-signature redeclarations split across sides
+(`SplitRedeclaration`), dropped entries of the declarator's own entity, dropped
+non-function entries, and any newly-gained candidate continue to refuse with
+`QualifierUnstable`, and `RequalSession::projected_ref_owner` likewise ignores
+distinct sibling namespace-scope function routes on those declarative function
+rows while keeping split-overload refusal on calls (`RefRole::Expr`) and
+`using`-declarations (`RefRole::UsingDecl`). In a split session, lookup for an
+out-of-line declaration whose semantic namespace is affected by the split
+(including its parameters, default arguments, trailing return, initializers,
+body, and nested local/class/lambda scopes) starts from the declaration's
+projected owner namespace rather than its written namespace
+(`[basic.lookup.unqual]`, `[namespace.memdef]/2`; WP-5205), failing closed when
+the owner is split or cannot be uniquely projected. Moreover, certifying a
+moving out-of-line qualified declarator whose projected owner is a renamed
+namespace (`NsRef::New(_)`) across `respell_admissible`,
+`respell_admissible_projected`, `respell_namespace_declarator_admissible`, or
+`respell_member_declarator_admissible` additionally checks every interior
+unqualified (or unrooted relative-qualified leader) written reference after its
+declarator-id (`WrittenRefCoverage::rows_covering`), refusing when any such
+reference does not certify identically as-written from the projected owner or
+lacks usable evidence so respelling the declarator can never silently rebind an
+interior name (`[basic.lookup.unqual]`, `[over.match]`). In a non-split counterfactual, for
+a kept non-friend, non-specialization, non-`extern "C"` namespace function or
+function-template `RefRole::Redecl` declarator, both `respell_admissible` and
 `respell_namespace_declarator_admissible` certify when the edited found set
 retains every original entry and differs only by directly-added non-`extern "C"`
 functions whose stable parameter-type-list differs (or, for a non-template
 declarator, directly-added function templates), since none of those can match
 the declarator (`[dcl.meaning.general]`, `[over.load]`, `[temp.fct]`;
 WP-4726); non-declarator sites (such as calls) still require the exact found
-set. It uses the same
+set (subject to WP-5199 for unqualified direct call callees). It uses the same
 `MemberDeclaratorForm` and edit record. The requested forms are
 independent. Unrooted lookup begins at the exact original lexical
 site, with the normal shadowing and ambiguity checks. A parenthesized
@@ -3431,7 +4590,13 @@ the definition, and the complete set found by the proposed spelling
 must match the original set (`[namespace.memdef]/2-3`). A redeclaration
 of a carried candidate left in an unselected opening, a missing earlier
 overload or a destination root already present in the unit gives
-`QualifierUnstable`. The query refuses inline lookup contributions
+`QualifierUnstable`. Destination-root freshness checks translation-unit
+scope including its inline namespace set, hidden friend declarations
+(`[namespace.memdef]/3`, including dependent friend class templates
+`[temp.friend]/1`), and block-scope `extern` variable and function
+declarations whose target scope is the translation unit or one of its
+inline namespaces (`[basic.link]/6`, `[dcl.meaning.general]/3.5`,
+`[namespace.def.general]/2`). The query refuses inline lookup contributions
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive. When the outermost namespace being renamed also has
@@ -3588,7 +4753,13 @@ cannot prove gives `TrailingReturnLookup`.
 
 The ordinary namespace query needs editable file text for the selected
 opening names and the written declarator-id. The member query also checks
-the boundaries and return-type text of its additional edits. Directives
+the boundaries and return-type text of its additional edits. For a selected
+macro-delivered root opening, `respell_member_declarator_in_place` applies the
+Rule H header certificate (`[cpp.replace]`, `[cpp.subst]`, `[cpp.rescan]`,
+`[namespace.def]`), certifies macro-argument qualifier respellings through
+placement certificates and verifies macro-body references as written, returning
+the header sites (`renamed_headers`) and argument edits
+(`macro_argument_edits`) alongside the declarator edit. Directives
 and macro expansions in an opening's body, including an unrelated
 reopening, do not invoke the cut-and-paste rules. The queries use the
 unit's declaration identities and types to certify the definition's
@@ -3614,17 +4785,29 @@ unit's language standard (WP-5200):
   `QualifierGlues`.
 - **Adding a leading `::` after a punctuator** refuses with `QualifierGlues`
   after `>`, `>>`, `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
-  `)` unless the parser recorded that file-spelled `)` as the close of a
-  C-style cast's type-id and the name begins its operand ([expr.cast]; other
-  closing parentheses, including those in `decltype` specifiers and named and
-  functional casts, keep `QualifierGlues`), and `]` (including digraph `:>`)
-  unless the preceding file tokens prove a macro-free C++11 attribute-specifier
-  (`[[...]]`, primary brackets only, balanced, not preceded by `...`) or array
-  `delete[]` (other `]`/`:>`, including C++26 pack-index-specifiers
-  `Ts...[0]::` and `Ts...[arr[0]]::`, keep `QualifierGlues`). Without
-  separating whitespace, `:`, `[:`, `%` (when digraphs are enabled, since `%::`
-  lexes as `%:` + `:`), and `<` before C++11 (when digraphs are enabled, since
-  `<::` lexes as `<:` + `:`) also refuse with `QualifierGlues`.
+  `)` unless the parser recorded that file-spelled `)` as closing a non-gluing
+  construct (WP-5204) — specifically: an `if`/`if constexpr`, `switch`,
+  `while`, `for`, or range-based `for` header ([stmt.select], [stmt.iter]), a
+  placement-`new` argument list ([expr.new]), a C-style cast's type-id
+  ([expr.cast]), a `requires`-clause ([temp.pre]), an
+  `alignas(...)`/`_Alignas(...)` specifier ([dcl.align]), or the outer close of
+  a GNU `__attribute__((...))` specifier. At a file-spelled edit site, admission
+  also requires that no macro invocation owns `)` or intervenes between `)` and
+  the name (`macro_position` unchanged); all other closing parentheses —
+  including `decltype(...)`, `decltype(auto)`, GNU
+  `typeof(...)`/`__typeof__(...)`, builtin type-transform traits,
+  macro-produced `)`, file-site macro-intervening `)`, replacement-list `)`,
+  `sizeof(...)`, and named or functional casts — keep `QualifierGlues`. At a
+  delivered macro landing, a file-spelled recorded `)` that is the delivered
+  predecessor is admitted (see the landing rule below). `]` (including
+  digraph `:>`) unless the preceding file tokens prove a macro-free C++11
+  attribute-specifier (`[[...]]`, primary brackets only, balanced, not preceded
+  by `...`) or array `delete[]` (other `]`/`:>`, including C++26
+  pack-index-specifiers `Ts...[0]::` and `Ts...[arr[0]]::`, keep
+  `QualifierGlues`). Without separating whitespace, `:`, `[:`, `%` (when
+  digraphs are enabled, since `%::` lexes as `%:` + `:`), and `<` before C++11
+  (when digraphs are enabled, since `<::` lexes as `<:` + `:`) also refuse with
+  `QualifierGlues`.
 - **Adding a leading `::` after an identifier or keyword** admits only C++
   alternative operator tokens (`and`, `or`, `not`, `bitand`, `bitor`, `xor`,
   `compl`, `and_eq`, `or_eq`, `xor_eq`, `not_eq`; [lex.digraph]/2) and keywords
@@ -3664,7 +4847,8 @@ unit's language standard (WP-5200):
   boundary; missing macro history gives `NoEvidence`. An object-like macro
   spelled as a non-keyword identifier (`#define KW friend`) is refused as a
   non-keyword identifier, and a function-like macro invocation ends in `)` and
-  is refused unless it is a file-spelled C-style cast close.
+  is refused because its `)` belongs to the invocation rather than a
+  file-spelled parsed non-gluing close.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -3731,7 +4915,11 @@ token, or, first in a body, the token before the outermost invocation.
 After `::`, `.`, `->`, `~` (`compl`) or `template`, `QualifierGlues` is always
 given, so an argument declarator-id after a body `::` is refused there.
 When the root changes, the adding table applies, without the lexical
-cases. For example, an identifier before an inserted `::` glues.
+cases: for `)`, the file-site no-intervening-invocation condition does not
+apply because the macro invocation itself delivers the landing, so a
+file-spelled recorded non-gluing `)` that is the delivered predecessor is
+admitted while a replacement-list or non-recorded `)` refuses with
+`QualifierGlues`. For example, an identifier before an inserted `::` glues.
 `QualifierIsMacro` uses the landing's expansion location, where rescan
 ran.
 
@@ -3746,7 +4934,12 @@ declaration written before the name in the same expansion that is named
 like a written or added component or the name itself, a
 using-directive or `using enum` there, or a namespace opened there and
 still open at the name (lexical openings are found by file position,
-at the invocation) gives `Landing(EarlierInExpansion)`. Declarations after the name are invisible
+at the invocation) gives `Landing(EarlierInExpansion)`. In a split session
+with a certified header plan, an enclosing non-inline named namespace opening
+of a renamed root delivered in the same expansion is exempt when it is the
+renamed root itself or when its name does not collide with the row's name or
+any unrooted qualifier leader (`[namespace.def]`, `[basic.lookup.unqual]`).
+Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
 certified; the first refused landing, in landing order, is the answer.
@@ -3801,10 +4994,17 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. A block-scope declarator-id
 or the leading name or result template-id of a deduction guide cannot
-acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
-declaration likewise requires a simple identifier ([dcl.enum]). The query uses
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). The query uses
 the written `->` to identify the result template-id. Names in its template
-arguments still use the ordinary lookup checks. A qualified non-template
+arguments still use the ordinary lookup checks. An opaque enum
+declaration likewise requires a simple identifier ([dcl.enum]).
+A namespace-scope standalone forward redeclaration of a class, union, or
+primary class template cannot gain a qualifier ([dcl.type.elab]/1,
+[class.name]). Keeping its unqualified name uses the declaration's
+written namespace as the target scope. The original and edited view
+must both contain an earlier declaration of the same entity directly
+in that scope. An imported name does not certify a redeclaration in a
+different namespace (WP-5241). A qualified non-template
 redeclaration in the entity's own namespace gives `GccPortability`,
 including an `extern` redeclaration and a definition. An unrooted enum
 definition can name its own namespace when each qualifier component names
@@ -3886,7 +5086,34 @@ unanswerable (for example, due to a block-scope `using`-directive,
 `[namespace.udir]`), a direct call callee falls back to the recorded
 selected-overload keys so any extra post-edit candidate fails closed
 with `QualifierUnstable`, while a non-callee use fails closed with
-`NoEvidence`. For a qualified redeclaration, specialization,
+`NoEvidence`. Symmetrically, for a non-dependent qualified non-member
+function or function-template expression (`RefRole::Expr`,
+`how == RefLookup::Qualified`), qualified function or function-template
+declarator (`RefRole::Redecl`, `RefRole::SpecTarget`, `[dcl.meaning]/1`), or
+qualified friend function or function template (`RefRole::Elaborated` on a
+`Friend` declaration, `[class.friend]/11`) with complete, unambiguous
+`RouteKind::Qualified` routes (§18.16.4), the recorded routes already list
+every candidate `before` found by qualified lookup; when an `Expr` reference is
+directly the callee (postfix-expression) of a non-UDL `CallExpr` (peeling only
+`ParenExpr` and `ImplicitCastExpr(FunctionToPointerDecay)`), or when a
+declarator or friend's routes are all functions or function templates, and at
+least one route is selected (`WrittenRefs::route_selected`), `selected` is the
+set of canonical entity keys of the selected route(s), and any edited lookup
+set satisfying `selected ⊆ after ⊆ before` certifies (`[over.match.best]`,
+`[dcl.meaning]/1`, `[class.friend]/11`, WP-5202; `Redecl` also retains WP-4726
+added-overload admission when `selected ⊆ after`), while non-callee uses
+(`&ns::f`, function/template arguments, initializers), `using`-declarations
+(`[namespace.udecl]/1`), dependent qualified calls (`closed_qualified_call`),
+split redeclarations, gained candidates on calls/friends/specializations,
+`UsingShadow` bypasses, scattered default-argument scopes, ADL-activating
+unqualifications, and mangled signature positions all stay refused. Namespace
+`RefRole::Nns` prefix rows qualifying a non-directive, non-alias,
+non-destructor member answer consistently with their first non-namespace member
+step (`written_member_after_ns`): in split sessions (and for qualified
+selected-route references in counterfactual sessions), prefix rows delegate to
+the member step so both `projected_ref_owner` and `respell_admissible` /
+`respell_admissible_projected` certify or refuse identically to the terminal.
+For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it
@@ -3957,50 +5184,263 @@ when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
 
-**Qualifying a call that used argument-dependent lookup (WP-5135).** An
-unqualified, non-dependent call `f(args)` whose overload resolution ran
-argument-dependent lookup (`how` `Adl` or `Both`, or a non-empty
-associated set, §18.7.4) selected `F` from a candidate set `C`: what
-ordinary lookup found plus what argument-dependent lookup found
-([basic.lookup.argdep]/4). `requal_admissible` (or `respell_admissible`
-with zero replaced components) certifies an inserted qualifier `N::`
-(rooted or not) when the qualified lookup set `Q` at the call contains
+**Qualifying a call that used argument-dependent lookup (WP-5135,
+WP-5201).** An unqualified, non-dependent call `f(args)` or
+`f<TArgs>(args)` whose overload resolution ran argument-dependent lookup
+(`how` `Adl` or `Both`, or a non-empty associated set, §18.7.4) selected
+`F` from a candidate set `C = U ∪ A`: what ordinary unqualified lookup
+found at the call site (`U`, `[basic.lookup.unqual]`) plus what
+argument-dependent lookup found (`A`, `[basic.lookup.argdep]/4`).
+`requal_admissible` (or `respell_admissible` /
+`respell_admissible_projected` with zero replaced components) certifies
+an inserted qualifier `N::` (rooted or not) when the qualified lookup
+set `Q` (`[basic.lookup.qual]`, `[namespace.qual]`) at the call contains
 `F` and only candidates of `C`. The qualified call suppresses
-argument-dependent lookup ([basic.lookup.argdep]/1), so its candidates
-are exactly `Q` with the same arguments, types and value categories.
-`F` is better than every other viable candidate of `C`
-([over.match.best]/2). That relation compares two candidates against
-the arguments; no third candidate enters it, and each template
-candidate's deduction depends only on itself and the arguments
-([temp.deduct.call], [temp.func.order]). So overload resolution over
-`Q` selects `F` again ([over.match]), even when `Q` drops viable
-candidates that lost. An entry of `Q` is proved to be in `C` when it is
-`F` (compared by entity with the selected function's recorded routes,
-§18.16.4, subject to the default-argument rule below), or when it is a function or
-function template that a namespace in the recorded associated set
-declares, or names in a using-declaration, before the call:
-argument-dependent lookup in an associated namespace is the qualified
-lookup in it without its using-directives, so it found that entry. The
-query refuses with:
+argument-dependent lookup (`[basic.lookup.argdep]/1`), so its candidates
+are exactly `Q` with the same arguments, types, value categories and
+explicit template arguments (`[temp.arg.explicit]`). `F` is better than
+every other viable candidate of `C` (`[over.match.best]/2`). That
+relation compares two candidates against the arguments; no third
+candidate enters it, and each template candidate's deduction depends
+only on itself, any explicit template arguments, and the call arguments
+(`[temp.deduct.call]`, `[temp.func.order]`, `[temp.arg.explicit]`). So
+overload resolution over `Q` selects `F` again (`[over.match]`), even
+when `Q` drops viable candidates that lost. An entry of `Q` is proved to
+be in `C` when it is `F` (compared by entity with the selected
+function's recorded routes, §18.16.4, subject to the default-argument
+rule below), or when it is a function or function template that either:
+
+- appears with the same canonical found key `(first declaration,
+  using-shadow or first declaration)` in `U`, reconstructed by replaying
+  ordinary unqualified lookup at the written call site under the
+  unedited view via `NamespaceLookupAt::lookup` (`[basic.lookup.unqual]`,
+  WP-5201) — this covers sibling overloads declared in a non-associated
+  namespace (including inline namespaces reached by `U`) such as
+  `read<T>(p, e)` when `read`'s namespace is not associated with the
+  arguments, while preserving `UsingShadow` identity guards against
+  default arguments added to the target after a `using`-declaration
+  (`[dcl.fct.default]/9`), or
+- a namespace in the recorded associated set declares, or names in a
+  using-declaration, before the call: argument-dependent lookup in an
+  associated namespace is the qualified lookup in it without its
+  using-directives (`[basic.lookup.argdep]/4`), so it found that entry.
+
+When pre-edit ordinary unqualified lookup is unanswerable (for example,
+due to a block-scope `using`-directive, `[namespace.udir]`), `U` is
+treated as empty so any extra candidate not proved via the associated
+set fails closed with `QualifierUnstable`. The query refuses with:
 
 - `HiddenEntity` when `F` is a hidden friend (an `AdlFriend` route):
-  qualified lookup cannot find it ([namespace.memdef]/3,
-  [basic.lookup.argdep]/4.2). A hidden friend that lost does not block
+  qualified lookup cannot find it (`[namespace.memdef]/3`,
+  `[basic.lookup.argdep]/4.2`). A hidden friend that lost does not block
   the edit;
 - `QualifierUnstable` when `Q` lacks `F` (it selects another function,
-  as when `N` is another associated namespace) or holds an entry not
-  proved to be in `C`: a function of a namespace outside the associated
-  set (a using-directive of `N` can reach one, possibly a more
-  specialized template that partial ordering would prefer), or a
+  as when `N` is another associated namespace, or drops an ADL winner)
+  or holds an entry not proved to be in `U ∪ A`: a function of a
+  namespace outside `U` and the associated set (a using-directive of `N`
+  can reach one, possibly a more specialized template that partial
+  ordering would prefer, or a sibling inline namespace not reached by
+  `U`), a `UsingShadow` bypassed to a non-associated namespace, or a
   non-function. Such an entry could beat `F`, so the query does not
   assume it loses;
-- `HiddenEntity`, as before, for a spelling left unqualified, a callee
+- `HiddenEntity`, as before, for a callee
   name received from a macro (a respelling would change every use of
   the macro, and the certificate covers one call site), an
   operator-function-id written as a call, a unit that uses modules, and
-  a site whose lookup runs in more than one scope (an in-place split).
-  An operator expression (`a + b`, [over.match.oper]) has no editable
-  name and keeps its refusal.
+  a site whose lookup runs in more than one scope. An operator
+  expression (`a + b`, `[over.match.oper]`) has no editable
+  name token for qualification (refusing any non-empty or rooted
+  qualification request with `NoNameToken`); its as-written check is
+  defined below (WP-5174).
+
+**As-written lookup for operator expressions and user-defined literal suffixes
+(WP-5174).** A `RefRole::Operator` row (`a + b`, `a != b`, `co_await x`,
+`[over.match.oper]/3-4`) or `RefRole::UdSuffix` row (`42_km`, `"hi"_s`,
+`[lex.ext]`, `[over.literal]`) cannot accept an in-place namespace qualifier.
+Any request that adds or replaces a qualifier (`replaced != 0`, `rooted == true`,
+or `target != NsRef::Real(ast.tu)` in `respell_admissible` / `requal_admissible`,
+or `replaced != 0 || rooted` in `respell_admissible_projected`) refuses with
+`RequalReason::NoNameToken`. An as-written query (`respell_admissible(&session,
+row, 0, NsRef::Real(ast.tu), false)`, `requal_admissible(&session, row,
+NsRef::Real(ast.tu), false)`, or `respell_admissible_projected(&session, row, 0,
+false)`) checks whether post-edit lookup in the session's edited namespace view
+preserves the selected non-member function, returning `Ok(vec![])` when
+certified and a closed `RequalReason` otherwise:
+
+- **`RefRole::UdSuffix` (`[lex.ext]`, `[over.literal]`):** Literal-operator
+  lookup performs unqualified lookup only and never runs argument-dependent
+  lookup (`[lex.ext]/3`, `[over.literal]/1`). The query reconstructs the
+  pre-edit unqualified lookup set `before` via
+  `NamespaceLookupAt::lookup_operator_unqualified` (skipping class scopes, since
+  literal operators are namespace-scope declarations, while still blocking on
+  block-scope `using`-directives or local declarations), verifies the selected
+  literal operator (or primary literal operator template) is uniquely projected
+  without splitting across namespaces, and certifies in every applicable scope
+  when `selected ∈ after` and `after ⊆ before` (`[over.match.best]`,
+  `[lex.ext]/3`, covering cooked, raw, and template literal operators). A paired
+  `using`-directive outside the moved namespace tree preserves lookup; missing
+  directives, directives inside the moved tree that do not reach the use site,
+  split redeclarations, or newly gained competing literal operators refuse with
+  `QualifierUnstable`.
+- **`RefRole::Operator` (`[over.match.oper]/3-4`, `[basic.lookup.argdep]`):**
+  For a non-dependent, file-spelled non-member overloaded operator whose
+  recorded routes are complete and unambiguous and whose `OperSearch` record is
+  available:
+  - For every searched operator name `N_i` in `OperSearch::names()` (including
+    C++20 rewrite targets such as `operator==` for `a != b` and `operator<=>`
+    for relational comparisons, `[over.match.oper]/3.4`), the query forms the
+    pre-edit non-member candidate set `U_before(N_i) ∪ A_before(N_i)` from
+    pre-edit unqualified lookup (`NamespaceLookupAt::lookup_operator_unqualified`,
+    ignoring all member functions per `[over.match.oper]/3.2` while checking
+    block scopes) and the recorded pre-edit ADL found set (`OperSearch::adl`).
+  - Post-edit non-member candidates `U_after(N_i) ∪ A_after(N_i)` are computed
+    from post-edit unqualified lookup and `NamespaceLookupAt::adl_lookup`, which
+    projects every associated namespace of `AdlSet` through its recorded bringer
+    entities (`[basic.lookup.argdep]/3`), searches each projected namespace and
+    its inline namespace set without `using`-directives
+    (`[basic.lookup.argdep]/4`), and includes visible hidden friends of
+    associated classes (`[basic.lookup.argdep]/4.2`) when all friend
+    redeclarations of the hidden friend project to one namespace.
+  - Certification requires the selected non-member function (or primary
+    template) to project to a single namespace, to remain present in
+    `U_after(N_sel) ∪ A_after(N_sel)`, and for every searched name `N_i`,
+    `U_after(N_i) ∪ A_after(N_i) ⊆ U_before(N_i) ∪ A_before(N_i)` so no new
+    non-member candidate enters overload resolution.
+  - For C++20 rewritten/reversed equality comparisons (`OperSearch::ne_scopes`
+    present, `[over.match.oper]/4`), every surviving non-member `operator==`
+    candidate must also retain the same direct `operator!=` sibling set in its
+    innermost namespace (`NamespaceLookupAt::direct_namespace_lookup`), refusing
+    with `QualifierUnstable` if splitting or moving `operator==` relative to
+    `operator!=` could lift or introduce rewrite-target suppression.
+- **Closed refusals:** Dependent operators (`DependentName`), unresolved or
+  inexact rows or active C++20 modules or block-scope `using`-directives
+  (`NoEvidence`), macro-expanded tokens (`InsideMacroInvocation`), member and
+  built-in operators (`NotNamespaceMember`), and allocation/deallocation
+  operators (`new`/`delete`/`::new`/`::delete`, `UnsupportedForm`) all fail
+  closed.
+
+**Keeping a call that used argument-dependent lookup (WP-5162).** Let
+`X` and `X'` be ordinary unqualified lookup at the call in the unit and
+the projection, and let `A` and `A'` be the direct searches of their
+associated namespace sets, without using-directives. The projected
+associated namespaces come from the projected owners of the recorded
+bringers at their outermost enclosing classes, including the inline
+namespace set. Associated classes still contribute their hidden friends.
+The query certifies the unqualified spelling with an empty path when
+every entry in `X'` allows argument-dependent lookup and every entry of
+`X'` and `A'` belongs to `X` or `A`. The selected function must be in
+`X'` or `A'` or be a recorded hidden friend. Overload resolution again
+selects it from this subset of the written candidates. The default
+argument rule below applies to `X'` and `A'`. A changed candidate set
+that fails these conditions refuses with `QualifierUnstable`. A callee
+from a macro, an operator-function-id, a unit that uses modules, an
+incomplete route, an associated namespace recorded without bringers, or
+a lookup in several scopes keeps `HiddenEntity`. A function declared
+only as a friend has no projected namespace owner.
+
+**As-written certification for dependent unqualified calls and operators
+(WP-5250).** While the existing exact-site spelling queries continue to refuse
+dependent sites with `RequalReason::DependentName`,
+`kiln_driver::dependent_site_admissible(session, site, observer)` answers
+whether a dependent unqualified call `f(t)`, dependent template-id call
+`f<T>(t)`, or dependent operator expression `a + b` can remain as written under
+`session` in `observer`'s C++ standard (`TemplateIdObserver`). It returns
+`Ok(DependentLost)` when certified or a closed `DependentSiteRefusal` otherwise:
+
+- **Sites.** Two kinds of `REF_DEPENDENT` written-reference entries (without
+  `REF_MEMBER`, `REF_INEXACT`, or `REF_WOULD_BE_DEPENDENT`) are eligible:
+  1. `RefRole::Expr` with `REF_DEPENDENT_CALL` set, `QualLink::None`, and a
+     recorded definition found set (`found_at_definition`) without
+     `FOUND_DEPENDENT_BASE` or `FOUND_UNRESOLVED_USING` whose declarations are
+     empty or exclusively namespace-scope functions and function templates
+     (directly or through `UsingShadow`);
+  2. `RefRole::Operator` with `QualLink::None`, a recorded `OperSearch` with
+     `SEARCH_PER_INSTANTIATION`, and (when present) a definition found set
+     meeting the same namespace-scope function condition.
+  All other entries refuse `NoEvidence(NotASite)`.
+- **Selection group and evidence gates.** The query certifies the site's whole
+  selection group (`WrittenRefs::selection_group`, WP-5165), walking members in
+  source order so every member of a group yields the identical result and
+  refusal payload. Before running any lookup, it gates on: C++20 modules off
+  (`ModulesActive`), written-reference keys enabled (`Coverage(KeysOff)`),
+  closed group and `SelectionCoverage::Complete` on every member
+  (`Coverage(CoverageGap)`), editable file-spelled source locations on every
+  member (`MacroSite`), `requires`-expression placement (a member inside a
+  `RequiresExprBody` is answered only when its part is `RegionPart::Constraint`
+  or its holder is a `Concept`, else `UnrecordedRequirement`), and
+  `RouteState::Complete` on every non-built-in, non-`SUBST_DEPENDENT`
+  `SpecRef`/`SubstRef` row of the group (`RoutesIncomplete`).
+- **Definition-set clauses.** For every member in source order and every
+  unqualified searched name in search order (the call name, or each
+  `SEARCH_UNQUALIFIED` operator/rewrite name):
+  - Replaying the original view's lookup (`lookup_with_block_directives` for
+    calls, `lookup_operator_unqualified_with_block_directives` for operators)
+    must reproduce the recorded definition found set (`(first decl, found decl)`
+    preserving `UsingShadow`), else `NoEvidence(RecordMismatch)` (or
+    `NoEvidence(Lookup(_))` when lookup is unanswerable).
+  - The edited view's lookup must have empty or namespace-scope
+    function/function-template shape (no non-function, class/block-scope
+    declaration, ambiguity, or new namespace), else `ShapeChanged`.
+  - Any key gained relative to the original definition set refuses:
+    `GainedExisting` when the gained declaration is not moved by the session
+    and belongs to a destination namespace (or its inline namespace set) that
+    already exists in the original unit, otherwise `Gained`.
+  - Lost definition-set keys are permitted (recorded in
+    `DependentLost::definition`).
+- **Template-id parse basis.** After definition-set clauses, any member with a
+  recorded `TemplateIdRecognition` (WP-5243) must pass
+  `template_id_parse_admissible(session, member, observer)`, refusing
+  `TemplateIdBasis(TemplateIdParseRefusal)` otherwise.
+- **ADL reach and end-of-unit replay.** When `FOUND_ADL` is clear (for example,
+  a parenthesized callee `(f)(t)`) or an operator has no `SEARCH_ADL` name, ADL
+  reach is `None` (`AdlScope::AllInstantiations`). With a fixed associated set
+  (WP-5249), ADL is checked once against that fixed set even with no rows
+  (`AdlScope::AllInstantiations`, reporting `row: None` on `AdlGained` /
+  `LostAdl`). When reach is `Dependent` (including when no reach record is
+  present, the weakest sound claim), ADL is checked per recorded row
+  (`AdlScope::RecordedRows`). Both original (`Ā`) and edited (`Ā'`) ADL sets
+  are replayed via `NamespaceLookupAt::adl_lookup_at_end` over the original
+  and bringer-projected associated namespaces (closed over inline namespaces in
+  the edited view, `[basic.lookup.argdep]/3`) and associated classes (for hidden
+  friends). Replayed sets are validated against the row's recorded routes and
+  operator `OperSearch::adl` found sets (`NoEvidence(RecordMismatch)` on any
+  disagreement).
+- **Source-order guard.** Opening-split sessions and in-place namespace-rename
+  counterfactuals preserve source order. In sessions that reorder declarations
+  (cut-and-paste `add`/`remove` or `rehome_ns`), every declaration in `Ā` and
+  `Ā'` must be unmoved and end at or before the edit front, else
+  `NoEvidence(SourceOrder)`.
+- **Row clauses and refusal order.** Rows are walked in table order (`SpecRef`
+  rows before `SubstRef` rows; `SUBST_DEPENDENT` rows are skipped):
+  1. Replay, associated-set projection, and source-order gates (`NoEvidence`).
+  2. For a resolved non-member, non-`SPEC_BUILTIN` row, the selected function
+     must remain in `Def'` for every member (if `Ordinary`-only), in `Ā'` (if
+     ADL-only), or in either (if found both ways), else `SelectedLost`. Class
+     member operators and `SPEC_BUILTIN` selections have no namespace candidate
+     to retain.
+  3. `Ā' ⊆ Ā` as sets of canonical functions; any new function refuses
+     `AdlGained`.
+  4. For every searched `operator==` name, every non-member `operator==`
+     candidate across `Def`, `Def'`, `Ā`, and `Ā'` must keep the same
+     `[over.match.oper]/4` corresponding `operator!=` suppression status in its
+     namespace at end-of-unit (`direct_namespace_lookup_at_end`), else
+     `RewriteTargetChanged`.
+  5. For a failed resolution row (an entity-less non-`SPEC_BUILTIN` row), both
+     `Def' == Def` (at every member) and `Ā' == Ā` are required so losing a
+     candidate cannot turn an ambiguity or deleted best match into a valid call;
+     any narrowing refuses `NoEvidence(FailedResolutionNarrowed)`.
+- **Certification claim and limits.** `Ok(DependentLost)` certifies that every
+  member's definition lookup finds a function-shaped subset of its original set
+  across all instantiations, every recorded selection selects the same
+  function, every recorded failure keeps the same candidate sets, and (under
+  `AllInstantiations`) the argument-dependent guarantee holds for all
+  instantiations rather than only the unit's recorded rows. Non-callee
+  dependent overload sets, implicit member calls, `requires`-expressions
+  outside constraints/concepts, narrowing on failed resolutions, reordering
+  sessions with candidates past the edit front, active modules, unanswerable
+  macro sites, selection-coverage gaps, block-scope declarations of the
+  searched name, and unproved block-scope `using`-directives refuse
+  `NoEvidence`.
 
 **Default arguments of a function declared in several scopes (WP-5135
 round 2).** A found set compared by entity does not tell which
@@ -4055,7 +5495,7 @@ suppresses argument-dependent lookup for that call alone, and other
 calls keep their own lookups and certificates. The recorded routes and
 associated set are the evidence. The query does not rerun overload
 resolution: resolution is internal to sema, and the finished semantic
-state no longer owns the AST that requalification reads. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, and the
+state no longer owns the AST that requalification reads. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, `crates/kiln_driver/tests/ns_requal/wp5201.rs`, and the
 clang-oracle matrix `requal_diff_adl_call_qualification_matrix` in
 `crates/kiln_driver/tests/requal_diff.rs`.
 An edit gives `NoEvidence` when either spelling relies on unrooted lookup
@@ -4171,26 +5611,68 @@ order cannot be established gives `DirectiveSite`.
 Added directives participate in qualified and unqualified lookup with the same
 visibility, transitive closure, inline-namespace and nearest-common-namespace
 rules as written directives. They take effect at their supplied position,
-before an existing token at that position, in input order for coincident sites.
+before an existing token at that position (including any token expanded from a
+macro invoked at that position, WP-5173), in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
-Ordinary lookup applies tag hiding within each declaration's projected
-namespace, including its inline namespace, under [basic.lookup.general]/4.
+For each declaration, ordinary lookup applies tag hiding within the projected
+namespace that declares it, an inline namespace being its own scope
+([basic.lookup.general]/4).
 A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
 spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
-uses tag lookup ([dcl.type.elab]).
+uses tag lookup ([dcl.type.elab]), including qualified and block-scope
+elaborated-type-specifiers (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`)
+preceded by a class-key or `enum` keyword at the same macro position (WP-5192).
+
+Under a split projection, `NamespaceLookupAt::tag_at` classifies an
+elaborated-type-specifier whose target tag has ordinary declarations in a
+projected (`NsRef::New`) namespace as free of tag-existence hazards when at
+least one non-friend declaration is an ordinary tag declaration or definition
+(`enum E { ... };`, `enum E : int;`, `struct S;`, `struct S {};`), rather than
+failing closed on `NsRef::New` (WP-5192). When every non-friend declaration of
+the found tag is a moved declaring elaborated-type-specifier (`void f(struct
+S *);`), `tag_at` refuses with `FindsMovedTag`; direct split lookup also refuses
+to rely on a declaring elaborated-type-specifier in a moved namespace or in the
+presence of added using-directives unless an ordinary declaration of the tag
+precedes the lookup site. Standalone forward tag declarations (`enum E : int;`,
+`struct S;`) refuse adding a nested-name-specifier with `DeclaratorId`
+(`[dcl.enum]/3`, `[dcl.type.elab]/1`), and an unqualified `friend struct S;`
+requires direct ownership in the enclosing namespace so a split with an added
+using-directive cannot silently introduce a distinct friend tag
+(`[basic.lookup.elab]/2`).
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for both retained and moved declarations (WP-5177).
-When `respell_admissible` is called on a namespace `RefRole::Nns` prefix row of
-a qualified name under a split session (`with_retained_openings` /
-`with_split_segments`), it also verifies the first non-namespace member
-component (or terminal) in that qualified name (`[basic.lookup.qual]`,
-`[namespace.memdef]/2`) so a retained namespace prefix cannot certify a spelling
-whose qualified member moved to the renamed side (WP-4653). Unrooted and rooted
+When `respell_admissible` or `requal_admissible` is called on a namespace
+`RefRole::Nns` prefix row of a qualified name, it certifies only if its member
+step (and therefore its terminal) certifies from that site
+(`[basic.lookup.qual]`, `[namespace.memdef]/2`), in both split sessions
+(`with_retained_openings` / `with_split_segments`, where WP-5202 prefix
+delegation forwards directly to the first non-namespace member step
+`written_member_after_ns`) and non-split counterfactual sessions (including
+`rename_ns` merges into an existing namespace, WP-4653, WP-5180, WP-5202).
+`PositionedLookup` retains projected `NsRef::New` namespaces found by the
+terminal lookup (`new_namespaces`), and `LookupKind::Nested` found-set
+comparison carries canonical `NsRef` identities (`NsRef::Real` and `NsRef::New`)
+without collapsing distinct real and projected namespaces before deduplication
+(WP-5180). Resolving a `RefRole::Nns` row to a single matching `NsRef::New`
+namespace (including through a namespace alias or an inline namespace set, via
+`NamespaceLookupAt::split_original_namespace`) is a necessary precondition—not
+alone sufficient—and refuses with `QualifierUnstable` whenever another
+declaration, namespace, inline sibling, `using`-directive candidate, unrelated
+`NsRef::New`, or colliding member in the destination namespace shadows or
+collides with it. On a namespace or namespace-alias `RefRole::Nns` row that does
+not delegate via WP-5202 (such as a non-split non-selected-route prefix or a
+prefix of a `UsingDirective` or `NamespaceAlias`), `respell_admissible` also
+accepts `replaced` equal to one more than its named qualifier component count
+(with a non-empty `target` path) to replace the component's own name with
+`target`'s path, and `respell_admissible_projected` resolves `target` directly
+via `NamespaceLookupAt::projected_namespace_target` (refusing with
+`QualifierUnstable` when the namespace itself is split across `Real` and `New`),
+before verifying the qualified member step. Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
 namespace must enclose the declarator's projected owner (`Real` or `New`), and
 an earlier owning declaration must precede the site in that owner (or its inline
@@ -4273,35 +5755,177 @@ before and after `C`. The nested split stack invariant requires `C`'s initial
 segment side to match `P`'s active side at `C`'s entry and `C`'s final segment
 side to match `P`'s active side at `C`'s exit.
 
+An ordinary, non-inline, attribute-free chain can be reconstructed in file
+text, with one `namespace` header per brace group and the names of its
+namespace declarations. The new root name is used for a moved segment.
+The original header and braces remain in place, including tokens delivered
+by macros. The rendered cut does not copy those expansions.
+Explicit boundaries lie between the opening and closing braces, using the end
+of the outermost invocation for an opening brace and the start for a closing
+brace. An invocation delivering both braces leaves no cut site and refuses
+with `InsideMacroInvocation` (WP-5162).
+
 The no-straddle rule applies to leaf/text-owning declarations and unsegmented
 nested namespace openings (segmented nested openings may straddle their parent's
-tiling). Instantiated declarations that write no source text of their own —
-instantiated members of class template specializations without written extents
-and backing specializations behind a separate written explicit-instantiation
-directive (`is_split_instantiation_backing`, WP-5177) — are skipped by the
-straddle scan and template-specialization ownership checks. Both the straddle
-scan and `OpeningSplit::decl_scope` share `split_decl_file_spans` so every
-recorded extent row of a declaration is ordered and checked consistently against
-the opening's cut boundaries. Any other non-namespace declaration or unsegmented
-nested opening whose `decl_extent.full` straddles a boundary, lacks an extent,
-or cannot be ordered against the opening's boundaries is refused. Every boundary is also refused if
+tiling). A declaration or unsegmented nested opening whose written extent
+straddles a boundary is refused. An unsegmented nested opening whose extent is
+unavailable or cannot be ordered against the boundaries is also refused.
+
+A synthesized instantiation that writes no text follows its written pattern.
+This includes an instantiated member of a class template specialization and the
+backing specialization behind a separate explicit-instantiation directive. The
+backing specialization follows the primary template. The straddle scan and
+specialization ownership checks skip these synthesized declarations. Each
+written explicit-instantiation directive is placed and checked independently.
+Both the straddle scan and declaration placement use `split_decl_file_spans`
+to check every written extent row against the same boundaries (WP-5177).
+Implicit `IndirectField` declarations injected for anonymous-union members
+(`[class.union.anon]/1`, WP-5228) resolve their span from the anonymous-union
+object at the head of their access chain (or the outermost enclosing anonymous
+record when only the record carries an extent).
+
+A text-owning member whose extent is unavailable, cannot be ordered against the
+boundaries, or is owned by another module unit is unplaced (WP-5162). The
+session still builds. `RequalSession::unplaced_members` lists those declarations
+and their openings. An individual query refuses with `NoEvidence` when its
+lookup searches for an unplaced declaration, needs the owner of an entity with
+an unplaced redeclaration or specialization, walks an unplaced using-directive,
+or is written inside an unplaced declaration. Other queries can still be
+certified.
+
+Every boundary is refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
 linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
-`export { ... }` block (including namespaces lexically nested under one, naming
-the enclosing `LinkageSpec` or `Export` declaration in `decl`), lies in a
-different source file from the opening, relies on a macro-expanded close/reopen
-token (`namespace` or any reopened path identifier), or reopens any opening in
-its root-to-run brace chain that is inline (whether written `inline` or
-reopening an earlier `inline` namespace) or carries attributes
-(`NamespaceDef::has_attrs`, on the cut opening or any enclosing opening in the
-reopen chain, including C++17 nested-namespace-definition components sharing a
-brace). Whole-opening renames (`start: None, end: None`
+`export` declaration (`export namespace ...` / `export { ... }`, including
+namespaces lexically nested under one, naming the enclosing `LinkageSpec` or
+`Export` declaration in `decl`), lies in a different source file from the
+opening, or relies on a macro-expanded close/reopen keyword or identifier
+(`namespace`, `inline`, any reopened path identifier, or any identifier inside
+a re-emitted attribute specifier) at the cut boundary.
+
+Cuts inside inline, attributed, and pure opener-macro namespace chains are
+certified under strict soundness rules (WP-5178):
+- **Inline namespace chains (`[namespace.def.general]/1, /3, /5`,
+  `[namespace.unnamed]/1`):** Nested inline openings (`inline namespace v1 {`,
+  C++20 `namespace a::inline b {`, anonymous `inline namespace {`, and
+  non-inline reopenings of an earlier inline namespace when both projected
+  sides start inline) certify at cut boundaries. Every synthesized reopen of an
+  originally-inline namespace emits `inline` so that both sides stay inline
+  without `-Winline-namespace-reopened-noninline` warnings (including when the
+  reopened segment becomes the first opening on its side in the translation
+  unit). Reopening a multi-component nested-namespace-definition with an inline
+  component (`component_index > 0`) preserves its single physical brace group
+  and requires C++20 (`Std::Cxx20`); component 0 cannot be inline
+  (`[namespace.def.general]/1`). Top-level `inline namespace` roots at
+  translation-unit scope remain refused with `UnsupportedForm`. Whenever an
+  inline namespace participates in any split (cut or whole-opening; WP-5235),
+  the split refuses if either projected side's earliest start in
+  translation-unit order is an unedited non-inline opening (preventing either
+  side from silently losing inline-ness under `[namespace.def]/5`).
+- **Allowlisted namespace attributes:** Single-component openings in the reopen
+  chain carrying only non-implicit, non-pragma attributes from the closed
+  allowlist `{visibility, type_visibility, abi_tag, deprecated}` certify and
+  repeat those attributes on every reopened brace group. For file-spelled
+  headers (`!NamespaceDef::not_spelled`), every written attribute specifier in
+  the header is lexed and checked 1-to-1 against Sema-kept attributes on the
+  opening (rejecting unknown/dropped attributes, empty `[[]]`, `__declspec`,
+  `alignas`, C++26 `[[=...]]` annotations, post-name C++11 `[[...]]`, and
+  attributes on multi-component nested-namespace-definitions with
+  `UnsupportedForm`). For any opening carrying `visibility`, the cut refuses
+  with `UnsupportedForm` if any `#pragma ... visibility`, `_Pragma`, or
+  `#include` appears inside the opening before the cut (avoiding Clang's
+  unmatched `#pragma visibility push` error on the closing `}`). For inline
+  namespaces carrying a canonical `abi_tag`, Clang takes the `abi_tag` solely
+  from the namespace's first opening in the translation unit and silently
+  ignores tags on later reopens; accordingly, **every** split (cut or
+  whole-opening) refuses whenever either projected side's earliest start in
+  translation-unit order is an untagged opening (a synthesized tagged reopen at
+  a cut counts only when it is itself that side's earliest start in the
+  translation unit). Conflicting `abi_tag`s across openings also refuse.
+- **Pure opener, closer, and attribute macros (`PpRecordScope::Full` only):**
+  Under `PpRecordScope::Full`, a cut inside a file-spelled opening with
+  attribute-only macros (e.g. `namespace MY_VIS legacy {`), a `Retained` root
+  opener/closer macro pair (e.g. `ABSL_NAMESPACE_BEGIN` / `ABSL_NAMESPACE_END`
+  reopened on `SplitSide::Retained`), or a nested opener/closer macro pair
+  inside a file-spelled root (e.g. `VER_BEGIN` / `VER_END`) certifies when
+  **both** the opener and closer are proved pure (symmetric macro pairing; no
+  builtins/`_Pragma`, directives, `#`/`##`, variadics, or empty expansions;
+  delivering nothing besides the exact namespace header tokens with allowlisted
+  attributes matching Sema 1-to-1 or the exact matching closing `}` tokens) and
+  every macro in the expansion tree has an unchanged `MacroState::Defined`
+  identity at the cut boundary. `SplitReopenChain::render` emits those written
+  macro invocations verbatim (rather than hardcoding their expansion text),
+  preserving `#ifdef`-configurable macro builds. For step 7 configuration-scope
+  verification (§4.3.1), a cut boundary validates `validate_reopen_chain` before
+  step 7 and exempts such a paired `(opener, closer)` macro invocation from
+  step 7's R2/R4(H3) checks only when neither macro is open, platform-defined,
+  prefix/PCH-defined, `#undef`'d, `##`-bearing, function-like, or
+  `push_macro`/`pop_macro`-tainted, every read definition (live and skipped) of
+  the opener is empty or pure `[inline] namespace ... {` (with no macro-defined
+  body tokens) and every read definition of the closer is empty or pure `}+`,
+  and their `#define` sites all precede the opener invocation in
+  translation-unit order and form a 1-to-1 bijection by `(instance_base,
+  cond_arm_path)` with equal brace counts in every arm (public
+  `placement_admissible` does not apply this exemption). When this proof fails,
+  a non-inline, attribute-free chain can use the ordinary file-text form
+  described above (WP-5162). Other root opener macros reopened on
+  `SplitSide::Moved` (where rendering the macro cannot rename the root),
+  asymmetric macro/file opener-closer pairs, macro-opened inline namespaces
+  omitting `inline` or requiring an inherited `abi_tag`, redefined/`#undef`'d
+  macros and impure macros fail closed (`InsideMacroInvocation` /
+  `UnsupportedForm`). A macro-expanded brace requires `PpRecordScope::Full`
+  (`InsideMacroInvocation`).
+- **Certified close/reopen query API (`SplitReopenChain`):** Every validated
+  `RequalSession::with_split_segments` stores one deduplicated
+  `SplitReopenChain { boundary, side, close_braces, groups }` per distinct cut
+  boundary in deterministic translation-unit order, each `SplitReopenGroup`
+  carrying its outer-to-inner `SplitReopenComponent`s (`opening`, projected
+  `namespace: NsRef`, `name`, `inline`, `attrs_before_name`,
+  `attrs_after_name`) and optional written `opener_macro` / `closer_macro`
+  invocations. `RequalSession::split_reopen_chains()` and
+  `RequalSession::split_reopen_chain(boundary)` return the stored validation
+  results directly without recomputing, and `SplitReopenChain::render(symbols)`
+  emits the exact close/reopen C++ text. Both return empty/`None` on non-split
+  sessions and whole-opening splits with no cuts.
+
+Whole-opening renames (`start: None, end: None`
 with no cuts) keep their original header and still accept attributed openings,
 nested inline openings, and openings nested inside braced `extern "C++" { }`
-blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). Every refusal from
-`RequalSession::with_split_segments` returns a `SplitSegmentRefusal` naming the
-offending segment index, opening `DeclId`, boundary `Loc`, and declaration
-`DeclId` where applicable, together with the closed `RequalReason`.
+blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused).
+
+A root opening whose first segment is `Moved` needs a header rename
+(WP-5176). For a macro-delivered name, the edit replaces the one written
+identifier in its replacement list or argument. The file instance must be
+live, unique, and outside precompiled text. The token's exact bytes must spell
+the old root. Replacement lists are subject to the placement certificate's
+parameter and redefinition checks ([cpp.subst], [cpp.replace.general]/2).
+Every recorded fate must be `Delivered`, and every delivered copy must name a
+root opening whose first segment is `Moved`. A retained opening or a delivery
+outside a namespace header refuses with `Landing(LandingDiffers)`. The
+destination name must be free of macros at rescan ([cpp.rescan]). A failed
+certificate identifies the requesting opening and the file location of the
+failed fate when available. For a retained header copy it also identifies
+that opening in `decl`.
+
+When a cut would reuse a root opener macro whose header token is part of a
+rename, a plain chain uses the ordinary explicit reopen spelling. A chain
+that needs to preserve the opener macro refuses with `InsideMacroInvocation`.
+
+`RequalSession::renamed_headers` lists one `RenamedHeader` per renamed root
+opening, with the file location of the identifier to replace. Openings
+sharing one site need one edit. `RequalSession::header_site` checks a
+replacement-list or argument token in any split session, including an
+all-`Retained` plan. It gives the number of certified copies and permits
+zero for a valid replacement-list token that has no fate in the unit.
+Every unit that reads a shared site must certify it. A unit that reads the
+file and has no constructible split session has no certificate. The first
+segment may be empty and `Retained` if the original header is to stay.
+
+A `SplitSegmentRefusal` identifies the opening whose edit failed and the
+segment, boundary and declaration when available, with its `RequalReason`.
+The position is a file location. For a token delivered by a macro it is the
+start of the outermost invocation. Omitting every segment of the named root
+opening lets that opening stay wholly retained on a subsequent query.
 
 In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
 declaration and written `UsingDirective` resolves in the projected `NsRef`
@@ -4317,9 +5941,35 @@ exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit
 using-directive edge to its projected unnamed child starting at that side's
-earliest unnamed opening or segment start, and inline namespaces require each
-side's first opening to be written `inline` and cannot be reopened at a cut
-boundary.
+earliest unnamed opening or segment start, and inline namespaces remain inline
+on every projected side (refusing any split, cut or whole-opening, when a
+projected side's earliest start is an unedited non-inline opening rather than a
+written `inline` opening or a synthesized cut reopen; `[namespace.def]/5`,
+WP-5235). For a lookup site at the expansion location of a macro-delivered
+opening or closing brace (`[namespace.def]`, `[cpp.rescan]`), opening
+containment treats that expansion location as inside the opening so its
+projected scope resolves to the opening's own projected `NsRef` rather than
+falling through to an ambiguous split parent.
+
+An opening can extend a namespace through omitted inline parents
+(`[namespace.def.general]/3`, WP-5219). The lexical opening supplies the
+segment and source ordering. The extended namespace supplies the projected
+semantic parent. At each opening or cut that writes the name, the omitted
+parents must already be inline and visible on that side, and lookup in the
+lexical namespace and its inline set must uniquely identify the namespace
+being extended. Using-directives and namespace aliases cannot establish an
+omitted parent.
+
+`NamespaceLookupAt::lookup_split_namespace_at` answers one namespace nomination
+at one site. It uses the complete projection when available. When a strictly
+later file-spelled opening prevents construction, it can instead use the
+projected prefix through the site. Include points determine the order of
+textual headers, and an in-place segment preserves the order of existing
+tokens. An earlier or unorderable opening, a potentially visible module
+dependency, or a restored precompiled prefix can keep the site unanswerable.
+The prefix uses only earlier insertions and resolves written directives by
+their text. Any `New` identifier belongs to that site's answer. The prefix
+does not provide a view for later queries.
 
 Wrap segments move no member text: the projection closes and reopens braces at
 the boundaries and keeps every declaration at its position. As for an in-place
@@ -4340,50 +5990,75 @@ written text no longer finds that namespace. The client respells its
 nomination, and the projection answers every other query as if it had: a call
 that found its target through the directive keeps that answer.
 
-The contract keeps one invariant. A lookup through such a directive certifies
-only if some respelling of that directive certifies on its row. The session
-checks this when it is built: for each such directive, it asks
-`respell_admissible` for the whole nomination, both rooted and unrooted. A
-directive for which neither certifies dangles, as before WP-5136: its text
-alone decides its nomination, so a lookup through it refuses. For example, the
-directive dangles when the new root is a macro at the directive. Marking a
-directive dangling can remove another directive's only respelling, so the
-check repeats until no directive is newly marked. The check visits only the
-directives whose original nominee the split renames
-(`split_renamed_directive_candidates`: the table's `UsingDirective` rows,
-collected once per unit, filtered by nominee) and resolves no other
-directive's nomination, so a session in which no directive nominates a renamed
-namespace costs about what it did before. A directive also dangles when
-it is written in a macro expansion, or when its nominee keeps a part on the
-`Retained` side (that part is then what its text finds). Namespace aliases keep
-resolving by their text.
+For a written directive whose nominee keeps a `Retained` part (WP-5160,
+[namespace.udir], [basic.lookup.unqual]), the session looks up the written
+nomination after all earlier written and added directives. When it finds
+exactly one part of the original namespace, that part is the nominee.
+Otherwise the session reads the directive as nominating the retained part
+if the rooted path finds that part at the directive. For example, an added
+`using namespace ::acme;` can make a later `using namespace sys;`
+ambiguous when `sys` has openings on both sides of a split. The directive
+can then keep nominating the retained part with `using namespace ::legacy::sys;`.
+The client supplies any additional directive for the moved part through
+`AddedUsingDirective`. Each later name has its own lookup check.
 
-`NamespaceLookupAt::split_directive_nominee` returns the namespace a written
-directive nominates in the projection. `split_directive_renamed` returns the
-renamed nominee only when the directive's text no longer finds it.
-`split_renamed_directive_candidates` lists the written directives, with their
-rows, whose original nominee the split renames: the only ones
-`split_directive_renamed` can answer for.
-`split_directive_respelling` returns the namespace a proposed nomination would
-find in its place. `with_dangling_directives` marks directives as dangling on
-a freshly built projection.
+A namespace alias written in file text whose target the split renames whole
+can designate the renamed namespace by a certified respelling. An alias of
+a namespace the split divides resolves by its text. Macro-written declarations
+and the bounded projection used to recover a directive at an earlier site
+(WP-5219) also resolve by their text.
 
-`respell_admissible` on the `UsingDirective` row of a directive whose nominee
-the split moves checks a proposed spelling:
+A lookup through a directive or alias read by a respelling certifies only
+when some whole-nomination respelling certifies on its row. The session tries
+the nominee's full path, rooted and unrooted. For a wholly moved target it
+also tries visible relative tails, skipping the full path when available.
+An entry whose respelling fails dangles and resolves by its text. Marking
+one entry as dangling can invalidate another's respelling, so the check
+repeats until no new entry dangles. The candidate index lists directives
+whose nominee moves whole or keeps a retained part in the split tree, along
+with aliases whose target moves whole.
+
+`RequalSession::respelled_directives` lists the `UsingDirective` rows
+that the session reads by a respelling, in table order. Certification
+requires the caller to rewrite each listed directive with a spelling
+certified on its row.
+
+`NamespaceLookupAt::split_directive_nominee` returns the projected target
+of a written directive or alias. `split_directive_owner` returns the target's
+immediate parent. `split_directive_renamed` returns the target when the
+session reads the declaration by a respelling. `split_directive_respelling`
+returns the namespace a proposed nomination would find in its place.
+`with_dangling_directives` marks directives and aliases as dangling on a
+freshly built projection.
+
+`respell_admissible` and `respell_admissible_written` check the
+`UsingDirective` or `NamespaceAlias` row when the declaration designates a
+moved part or the session reads it by a respelling:
 
 - A `replaced` value up to the number of named qualifier components replaces
-  those components with `target`'s path and keeps the nominee's name.
-- One more than that number replaces the whole nomination, nominee name
-  included, with `target`'s path; `target` is then the renamed nominee itself.
-  `respell_admissible_projected` picks the nominee for this form.
+  those components with `target`'s path (or the caller's proposed components)
+  and keeps the terminal name.
+- One more than that number replaces the whole nomination, terminal name
+  included, with `target`'s path (or the caller's proposed components);
+  `target` is then the projected nominee itself. `projected_respell_target`
+  and `respell_admissible_projected` pick that nominee for this form.
+
+`projected_respell_target` uses the nominee's parent for qualifier
+replacement when the directive keeps the direct name of a namespace the split
+moves or divides. For `using namespace sys;` read as nominating the retained
+`legacy::sys`, the rooted answer supplies `::legacy::` with a replacement count
+of zero. A qualifier replacement that keeps the name of a namespace alias uses
+the alias's projected owner. For a file-scope `namespace S = legacy::sys;`,
+`using namespace S;` can therefore certify `S` and `::S`. The separate
+`projected_ref_owner` query continues to refuse a divided namespace.
 
 The whole-nomination form is how a nominee whose own name changes is
 respelled. If every opening of the old root `llvm` moves to `acme`,
 `using namespace llvm;` certifies `using namespace acme;` with `replaced` 1.
-The spelling is certified only when it nominates the renamed namespace at the
-directive's position. A spelling that nominates a different namespace refuses
-with `QualifierUnstable`, and so does one that nominates no namespace, or the
-spelling as written when it no longer finds the nominee. For example, after
+The spelling is certified only when it nominates the projected namespace at
+the directive's position. A spelling that finds the other part of a divided
+nominee, another namespace, or no namespace gives `QualifierUnstable`.
+For example, after
 `llvm::detail` moves to `acme::detail`:
 
 - From `llvm`, `acme::detail` refuses when `llvm::acme::detail` exists, and
@@ -4395,10 +6070,9 @@ New components are checked for macro state (`QualifierIsMacro`), and an added
 or removed `::` is checked at its token boundary. A directive that dangles, or
 whose nominee the split does not move, keeps its earlier check.
 
-Other queries see the renamed nominee as well. A qualifier that finds the
-moved namespace through the directive no longer names a namespace that stays,
-so a target that stayed refuses with `QualifierUnstable` instead of
-`NoEvidence`. The in-place declarator queries (`respell_out_of_line_in_place`
+Other queries use the same projected nominations. Each spelling must
+preserve the lookup of its own row. The in-place declarator queries
+(`respell_out_of_line_in_place`
 and the other two) still refuse a retained directive that would dangle. The
 edit they certify does not respell that directive.
 
@@ -4410,6 +6084,180 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 `Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
+
+###### Renaming a namespace below the top level
+
+`RequalSession::with_nested_split_segments(ast, sm, pp, root, edited_openings,
+segments, new_name, added)` generalizes `with_split_segments` by taking the
+renamed namespace as an explicit parameter (`NamespaceLookupAt::
+with_rooted_split_segments`). `root` is any opening of a named namespace `R`
+that is not inline, at any depth, and `E` is the namespace `R` is a member of
+(the translation unit, or any named, inline, or unnamed namespace). A *root
+opening* is a lexical opening of `R`, including the component that names `R`
+in a nested-namespace-definition. The destination root is a namespace named
+`new_name` and a member of `E`; it is declared by each root opening whose
+first segment is `Moved` and by each cut reopening on the `Moved` side, and
+is found from then on wherever a member of `E` is found (qualified lookup in
+`E`, through `E`'s enclosing inline namespace sets, through using-directives
+nominating `E`, and by unqualified lookup reaching `E`). Destinations below
+it mirror the namespaces below `R`. `with_split_segments` and
+`with_retained_openings` are this constructor with `R` the outermost namespace
+of the openings: in the sections above, "top-level opening" reads "root
+opening" and "old root" reads `R`. Note that passing a nested opening to
+`with_retained_openings` or to the three `*_in_place` declarator queries
+selects its enclosing top-level opening and renames the outermost namespace,
+not the nested namespace itself.
+
+Construction refuses when `root` is not a namespace, or `R` is unnamed or
+inline (`UnsupportedForm`, naming `root`); when `new_name` is not an
+identifier of the dialect (`UnsupportedForm`) or is bound by any declaration
+in `E` or in a member of `E`'s inline namespace set at the end of the unit,
+including block-scope `extern` variable and function declarations targeting
+those namespaces (`[namespace.def.general]/2`, `[basic.scope.scope]`)
+(`QualifierUnstable`); and when a root opening's lexical parent is not an
+opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
+in other namespaces (or non-`extern` block-scope local variables) do not
+refuse the session and are decided per row.
+
+The name of a root opening is the one identifier token of its own component.
+Rule H also certifies a macro-delivered name of a nested root (WP-5253).
+Each delivery must name a `Moved` root opening and pass the rescan check
+above ([cpp.rescan]). For that delivery, any macro-delivered `namespace`,
+`inline`, name, or opening brace of an enclosing lexical opening must come
+from the same outermost invocation as the root name. This includes earlier
+components of a nested-namespace-definition. File-written enclosing tokens
+are permitted. An independently expanded enclosing opening refuses with
+`InsideMacroInvocation` and identifies its declaration.
+
+A close/reopen at a boundary closes and reopens the brace groups from the
+group of the root opening down to the innermost opening that contains the
+boundary. A component above the root that shares the root opening's brace
+group is written again with its own name (`} namespace outer::acme {` for
+`namespace outer::legacy {`); it is subject to the reopen-chain checks and
+the projection records no reopening for it.
+
+A plan can express a rule `from` to `to` whose paths (read from global scope)
+have the same length and differ in exactly one component: the namespace of
+that component is `R`. When it is the last component, every opening of `R` is
+one whole `Moved` segment; when it is an earlier component, `R` is divided
+and each opening `O` of the `from` namespace moves as text (as a whole
+`Moved` segment when `O`'s brace group contains an opening of `R`, otherwise
+by cutting the enclosing opening that holds `O`'s brace group as a member into
+`Retained`, `Moved`, `Retained`, merging adjacent moving members into one
+`Moved` segment). `rename_rule_plan(ast, sm, from, to)` resolves `from`
+component by component through direct and inline-set members (not
+using-directives) and returns a `RenameRulePlan { root, new_name,
+edited_openings, segments }`, or a `RenameRuleRefusal`: `Identity`,
+`DepthChanges`, `SeveralComponents`, `NotANamespace(i)`, `AliasComponent(i)`,
+or `Ambiguous(i)`.
+
+###### Spellings proposed by the caller
+
+`respell_admissible_written(session, row, replaced, target, written, rooted)`
+checks replacing the first `replaced` named qualifier components of `row`
+with the caller's proposed components `written`, after `::` when `rooted`.
+It applies every check of `respell_admissible` (including declarator rows
+`Redecl`, `SpecTarget`, and friend `Elaborated`, and macro-landing
+certificates keyed by the proposed components) with `written` in the place of
+`target`'s full path: each component must be an identifier of the dialect
+that is not an active macro at the site, `written` must resolve to `target`
+by nested-name-specifier lookup at the site in the edited program (through
+aliases, inline namespace sets, and using-directives), the name must keep its
+found set and ownership, and mangled positions keep their written qualifier.
+An empty `written` or a non-identifier / keyword / alternative token refuses
+with `UnsupportedForm`. `projected_respell_target(session, row, replaced)`
+returns the target namespace that `respell_admissible_projected` uses for
+`row`. `NamespaceLookupAt::tail_path` returns the named namespaces from a
+target up to the translation unit or to the first unnamed namespace on the
+way, outermost first.
+
+###### Guarded nested namespace imports (WP-5231)
+
+`with_split_directive_pair` builds a complete opening split in which a
+written using-directive keeps its retained nested nominee with a checked
+absolute spelling. It resolves the spelling at the directive's original
+position. The optional guarded import inserts an empty namespace opening
+chain at a file-scope declaration boundary and then nominates that chain's
+innermost namespace by an absolute spelling. The stub uses named, non-inline
+components corresponding to the retained nominee under the destination
+root. The stub opens before directives at the same insertion point. The
+guarded import follows ordinary inserted directives at that point. Lookup
+elsewhere sees the stub and import according to translation-unit order.
+
+The caller can construct either alternative from the same split and
+ordinary inserted directives. Both alternatives keep every opening and
+segment that the split produces independently of the guard, including empty
+nested openings. A caller considering omission checks the actual
+without-guard view at every observing site. An empty namespace can still
+introduce an ambiguous qualifier through an import of its enclosing
+namespace ([namespace.udir], [basic.lookup.qual]).
+
+`split_nominee_emptiness` checks the prospective moved counterpart of a
+retained nested namespace across the complete observing translation unit.
+It reports an empty part, a defining declaration or opening, or an added
+directive. Independently produced openings of the queried namespace can
+be empty. A descendant opening, an owned declaration, or an alias or
+directive nominating the part disqualifies it. Later textual openings are
+included. An unproved placement or nomination refuses, as do bounded
+projections, imported module inputs, and restored PCH prefixes.
+
+`retained_namespace_lookup` replays a namespace qualifier, an alias target
+or an unqualified namespace member at the written site in either complete
+alternative. The role and lexical frame determine its starting scope.
+Each applicable component reports the scope where lookup stops, matched
+namespaces, ambiguity and contributing directive edges. A member lookup
+reports the projected namespaces of its candidates. A qualified namespace
+lookup stops searching directives when it finds declarations in the named
+scope or its inline set, and unqualified lookup uses the normal nomination
+ancestor rule. Directive IDs identify a declaration in this unit, an
+ordinary insertion's ordinal in the supplied plan, or the caller's stable
+identifier for the guarded import. The answer also checks the rooted
+retained qualifier independently at the same token boundary. A missing
+or ambiguous component ends replay of that spelling. Evidence that cannot
+establish the site or binding refuses. Clients use the declarator form
+queries to check the other requirements of a complete declarator edit.
+
+###### Unresolved-opening independence for guarded directive pairs (WP-5254)
+
+`RequalSession::split_directive_pair_independence(unresolved_openings,
+watched_heads)` (backed by `NamespaceLookupAt::split_directive_pair_independence`)
+checks whether a supplied set of unresolved lexical namespace openings in a
+reader translation unit cannot change any of:
+
+1. the old and new directive nominations of a `with_split_directive_pair`
+   session (the rooted retained directive, every ordinary added directive, the
+   optional guarded stub and import, and the prospective moved nominee chain);
+2. the binding of any watched retained written head in `watched_heads` (as
+   replayed by `retained_namespace_lookup`);
+3. moved-nominee emptiness of the retained directive's nominee anywhere in that
+   translation unit, including later openings after the directive pair and
+   watched heads.
+
+The proof follows inline namespaces (`[namespace.def.inline]`, including inline
+reopen consistency and `abi_tag` preservation), unnamed namespaces
+(`[namespace.unnamed]`), namespace aliases (`[namespace.alias]`, both aliases
+declared in an unresolved opening and unresolved openings reopening an alias
+target), transitive using-directives (`[namespace.udir]`), block-scope `extern`
+declarations (`[basic.link]/6`), out-of-line semantic lookup-scope chains and
+enclosing entity redeclarations (`[basic.lookup.unqual]`, `[namespace.memdef]/2`,
+`[class.mfct]/1`), and whole-unit alias/directive nominations of the prospective
+moved nominee. Required namespace starts are checked against resolved openings
+outside `unresolved_openings` so an opening that is the sole provider of a
+nominated, matched, or enclosing semantic namespace before a lookup site is not
+treated as independent.
+
+It returns `SplitOpeningIndependence`:
+
+- `Independent` when every supplied opening has complete evidence and none can
+  affect the directive nominations, watched heads, or moved-nominee emptiness;
+- `Affected(openings)` listing each affecting supplied opening in deterministic
+  input order (deduplicated);
+- `Unknown` (fail closed) whenever the session was not built with
+  `with_split_directive_pair`, the translation unit uses a PCH snapshot prefix
+  or imported modules, any supplied opening or nested opening inside it is
+  macro-written, invalid, unclosed, or enclosed in `extern "C"` or `export`, or
+  required lookup, alias, directive, or emptiness evidence is missing or
+  ambiguous.
 
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 
@@ -4479,6 +6327,37 @@ and C++20 module visibility:
   hierarchy keyed by class `DeclId`, independent of which namespace any base
   class moves to under a split, rename, or counterfactual view.
 
+###### End-of-unit ADL, end-of-unit direct namespace lookup, and block-scope `using`-directive projection in `NamespaceLookupAt` (WP-5250)
+
+- **`NamespaceLookupAt::adl_lookup_at_end(enclosing, namespaces, associated_classes, name)`**
+  runs the same argument-dependent lookup as `NamespaceLookupAt::adl_lookup`
+  (searching `namespaces`, their inline parents and inline children without
+  `using`-directives per `[basic.lookup.argdep]/3-4`, and hidden friends of
+  `associated_classes` per `[basic.lookup.argdep]/4.2`), with declaration
+  visibility limited at the end of the translation unit rather than at a
+  specific pattern site. Two-phase template instantiation (`[temp.point]`,
+  `[temp.dep.candidate]/1`) can select candidates declared after the template
+  definition, which a site-limited lookup would miss.
+- **`NamespaceLookupAt::direct_namespace_lookup_at_end(enclosing, ns, name)`**
+  runs direct namespace-member lookup in `ns` (without `using`-directives or
+  inline children) at the end-of-unit limit, used for `[over.match.oper]/4`
+  `operator!=` rewrite-target stability on dependent comparisons.
+- **Block-scope `using`-directive projection
+  (`NamespaceLookupAt::lookup_with_block_directives` and
+  `NamespaceLookupAt::lookup_operator_unqualified_with_block_directives`).**
+  For a file-spelled lookup site `at` inside a function body, any block-scope
+  `using`-directive declared in an enclosing `CompoundStmt` strictly before `at`
+  is projected by declaration identity (`ast.using_target(d)` projected through
+  `projected_namespace_target`) into the nearest namespace enclosing both the
+  function's projected namespace and the projected nominee (together with its
+  transitive `using`-directive closure, `[namespace.udir]/2`). Directives
+  declared after `at` or inside a sibling `CompoundStmt` that closed at or
+  before `at` are ignored; any directive whose enclosing block cannot be proved
+  to enclose `at`, any macro-expanded directive or site, and any block-scope
+  declaration of the searched name remain unanswerable (`NsViewError::Unanswerable`).
+  `NamespaceLookupAt::lookup` and `NamespaceLookupAt::lookup_operator_unqualified`
+  retain their conservative block-scope refusal for existing callers.
+
 ###### Projected semantic namespace ownership (WP-4735)
 
 `RequalSession::projected_owner(&self, decl)` reads directly from the session's
@@ -4503,19 +6382,30 @@ anonymous flags. Query successive parents to walk the chain to the translation
 unit. The translation unit has no parent or name and both flags are false.
 An unnamed namespace has a parent and the anonymous flag and has no name
 (`[namespace.unnamed]`). The inline flag follows the first opening of the
-resulting namespace (`[namespace.def.general]`), including when the split
-separates an inline original from a plain reopening. Aliases and merged
+resulting namespace (`[namespace.def.general]`); an in-place split refuses if
+separating an inline original from a plain reopening would leave either
+projected side starting at a non-inline opening (`[namespace.def]/5`, WP-5235).
+Aliases and merged
 namespaces report the canonical target's metadata. Rehomes report the new
 parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
 belong to the session that assigned them.
 
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
-candidate route, as well as the declared `Using`/`UsingEnum` on a `UsingDecl`
-row) and delegates to `projected_owner`. `respell_admissible_projected(&session,
-row, replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
+candidate route — or, for a non-dependent qualified direct call callee
+`RefRole::Expr`, qualified function/function-template declarator (`Redecl`,
+`SpecTarget`), or qualified friend function (`Elaborated`) with complete
+unambiguous `RouteKind::Qualified` routes and at least one selected route, only
+the selected route(s) via `WrittenRefs::route_selected`; in opening-split
+sessions or when qualifying a selected-route reference, namespace
+`RefRole::Nns` prefix rows qualifying a non-directive, non-alias,
+non-destructor member delegate to their first non-namespace member step,
+WP-5202 — as well as the declared `Using`/`UsingEnum` on a `UsingDecl` row) and
+delegates to `projected_owner`. `respell_admissible_projected(&session, row,
+replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
 `respell_admissible` with that projected target directly so clients never need
-to construct or guess `NsRef::New` indices.
+to construct or guess `NsRef::New` indices. The split-session exceptions for
+using-directive rows are described above.
 
 Ownership projection fails closed:
 - Non-namespace declarations (class members, local variables, parameters,
@@ -4533,15 +6423,40 @@ Ownership projection fails closed:
   of the same namespace, explicit/partial template specializations or explicit
   instantiations stranded on the opposite side, `extern "C"` redeclarations in
   distinct namespaces, split namespaces, partial `NsCounterfactual` moves, or
-  written references whose overload candidate set spans multiple projected
-  namespaces — refuse with `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
-- `UsingShadow` and `UsingEnum` follow their underlying target entity, and
-  `Using` checks every introduced shadow's target (never returning the
-  using-declaration's own namespace when the underlying entity moved elsewhere,
-  and refusing with `QualifierUnstable` if its shadows diverge).
+  non-callee, `UsingDecl`, or dependent written references whose overload
+  candidate set spans multiple projected namespaces — refuse with
+  `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
+- In `projected_owner`, `UsingShadow` and `UsingEnum` follow their underlying
+  target entity, and `Using` checks every introduced shadow's target (never
+  returning the using-declaration's own namespace when the underlying entity
+  moved elsewhere, and refusing with `QualifierUnstable` if its shadows
+  diverge). In `projected_ref_owner` (and therefore
+  `respell_admissible_projected`, including `RefRole::Nns` prefix rows
+  delegating to their member step), when a `RouteKind::Qualified` or
+  `RouteKind::Ordinary` route (or a `closed_qualified_call` element) finds a
+  namespace-scope `UsingShadow` whose owning `Using` or `UsingEnum` declaration
+  moves with a renamed, re-homed, or split namespace in the session (including
+  inside an inline or nested namespace of a renamed, re-homed, or split
+  namespace), ownership follows that `using`-declaration's projected semantic
+  namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
+  `[namespace.def]/inline`, WP-5242), while still failing closed if the
+  underlying target entity itself is split or unanswerable, if the
+  `using`-declaration's owning namespace does not move, or if the shadow is
+  class-scope (including inherited constructors `ConstructorUsingShadow`) or
+  block-scope.
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
+- Named `Field` members of a namespace-scope or translation-unit-scope
+  anonymous union (including nested anonymous records, unnamed namespaces, and
+  inline namespaces; `[class.union.anon]/1`, WP-5228) delegate to their
+  injected namespace-scope `IndirectField`, returning the projected enclosing
+  namespace (while class-scope and block-scope fields, including class-scope
+  and block-scope anonymous unions, continue to return `NotNamespaceMember`).
+  Found-set comparison in requalification normalizes `IndirectField` entries to
+  their leaf `Field` so projected lookup results agree with recorded
+  written-reference routes while keeping distinct anonymous-union members and
+  regular declarations distinct.
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic
@@ -4642,9 +6557,10 @@ empty split answers:
     `UsingDirective`/`NamespaceAlias` rows, split overload sets of distinct
     functions, or rows refused for another reason (such as `QualifierGlues`) —
     returns an empty `SplitRedeclarations::Opposite(vec![])`.
-  - Out-of-range `WrittenRefId` returns `Err(RequalReason::NoNameToken)`;
-    invalid `DeclId` or missing file-span evidence in a split session fails
-    closed with `Err(RequalReason::NoEvidence)` (`NsViewError::NoSuchDecl` /
+  - Out-of-range `WrittenRefId` returns `Err(RequalReason::NoNameToken)`.
+    An invalid `DeclId`, missing required file spans, or a participating
+    declaration that is unplaced under the segmented opening rules yields
+    `Err(RequalReason::NoEvidence)` (`NsViewError::NoSuchDecl` /
     `NsViewError::Unanswerable`).
 
 Agreement invariant: entity normalization (template patterns, implicit/undeclared
@@ -7737,7 +9653,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). `REF_DEPENDENT_CALL` (8) and `REF_CALL_HELD` (16) record mangled-type holding for dependent calls (§18.12.8, WP-5114). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -8036,8 +9952,9 @@ onto its directive declaration (`take_explicit_inst_named()`, falling
 back to `self.s.context()` when ill-formed and unmatched; WP-5011). A template head's mark is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
-pattern of the template whose parameter list the head is, else
-`parsed`, the last declaration the head's simple-declaration declared).
+pattern of the template or the partial specialization whose parameter
+list the head is, else `parsed`, the last declaration the head's
+simple-declaration declared).
 An enumerator, a `static_assert` and a using-directive (its mark taken
 before its qualifier, WP-3901) claim with `claim_written_names`, names
 only: their closures keep the lexical context (§5.9). A using-directive
@@ -9343,7 +11260,7 @@ Nothing is silently omitted, **except**:
    where kiln intentionally emits neither a `SpecRef`/`SubstRef` row nor
    a `spec_misses()` entry even at covered recording sites — including a
    non-first redeclaration's template-head and trailing `requires`-clause
-   (which a consumer must map by position to the first declaration),
+   (whose twins in the first declaration have the rows, §18.19),
    friends naming a member of a class template in a non-template class,
    dependent qualifier components of a friend function template
    specialization, failed SFINAE substitutions, and discarded
@@ -9375,14 +11292,15 @@ Nothing is silently omitted, **except**:
   gets no specialization rows and no miss: instantiation substitutes the
   first declaration's template-head, whose entries get the rows. A
   fail-closed consumer cannot read "no rows, no miss" on a later
-  redeclaration's template-head as "never substituted" and must map each
-  entry to the first declaration's template-head by parameter position.
+  redeclaration's template-head as "never substituted": the rows are
+  those of each entry's group (`selection_group`, §18.19), which
+  `selection_coverage` answers for.
 - **Redeclaration's trailing `requires`-clause (by design: no `SpecRef`,
   no `spec_misses()`; §18.9.1 "Completeness").** A redeclaration's
   trailing `requires`-clause gets no specialization rows and no miss: it
   is equivalent to the first declaration's (`[temp.over.link]/7`), whose
-  check records the rows. As with the template-head, a consumer must map
-  it to the first declaration by position.
+  check records the rows. As with the template-head, the rows are those
+  of each entry's group (§18.19).
 - **Friend naming a member of a class template in a non-template class
   (no `SpecRef`, no `spec_misses()`; §18.9.1 "Completeness").** A friend
   declaration such as `template<class T> friend typename T::Y C<T>::m();`
@@ -9746,7 +11664,8 @@ classification for the supported patterns.
   that wrote it. A redeclaration's trailing
   requires-clause gets no rows by design: it is equivalent to the
   first declaration's ([temp.over.link]/7), whose check records the
-  rows, and a client maps it by position, as for the template-head. A
+  rows; the twins of its entries (§18.19) are the first declaration's, as
+  for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
   there is no specialization row, or a miss when neither row can be
@@ -9858,7 +11777,8 @@ classification for the supported patterns.
   redeclaration that is not the first declaration (an out-of-line
   member function's, a function template declared and then defined):
   the instantiation substitutes the first declaration's, so the types
-  written in the redeclaration's get no rows and no miss; and a friend
+  written in the redeclaration's get no rows and no miss (their twins
+  have them: §18.19); and a friend
   declaration of a function template written in a class template (or in
   a member class of one): its types are substituted with the class's
   arguments when the class is instantiated, and an instantiation of the
@@ -11825,7 +13745,7 @@ requires-clauses and enclosing-dependent names in generic lambdas
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.
 
-#### 18.12.8 Whether a mangled type holds a dependent call (WP-5114)
+#### 18.12.8 Mangled types and ADL reach of dependent calls (WP-5114, WP-5249)
 
 A refactoring client that respells the operands of a dependent call (to
 move a namespace, for example) needs to know whether the spelling can
@@ -11881,6 +13801,40 @@ unmangled one. So:
   equivalent ([temp.over.link]/5), so this over-reports; it is the
   fail-closed answer for a rare position.
 
+**Argument-dependent lookup reach.** With substitution keys on,
+`WrittenRef::adl_reach()` gives the reach of argument-dependent lookup
+on a dependent callee pattern entry. For an unqualified, unparenthesized
+callee, the definition's ordinary lookup must allow ADL
+([basic.lookup.argdep]). The record uses the argument expressions and
+arity as written at the definition, before conversions or defaults.
+
+- `Some(AdlReach::None)` means no associated namespaces can be searched.
+  The name is outside a call (such as `&f<T>`), the lookup or syntax
+  disallows ADL (a qualified name, a member, or `(f)(x)`), or the call has
+  no written arguments, including a call that uses only defaults.
+- `Some(AdlReach::Fixed)` means the associated namespace set does not
+  change per specialization. For example, `read<T, Alignment>(memory, order)`
+  has fixed reach when both `memory` and `order` have nondependent types.
+  A nondependent class type can be incomplete at the definition and still
+  give fixed reach. The callee's template arguments do not contribute
+  associated namespaces.
+- `Some(AdlReach::Dependent)` is the fail-closed result for a type-dependent
+  written argument or an argument pack expansion, including a pack that
+  can expand to zero arguments. It can over-report when the argument
+  form cannot contribute any associated namespace, such as a
+  braced-init-list with a type-dependent initializer or
+  `pack(sizeof(Args)...)`. Clients must treat it as a conservative
+  classification of reach.
+- `None` means no record is available, including with keys off.
+
+A dependent operator pattern entry that can look up nonmember candidates
+by ADL has dependent reach. An operator whose only candidate route is
+member lookup has no ADL reach. This reach is independent of
+`held_by_mangled_type()`, whose records are for call syntax.
+`FOUND_ADL` in a definition's found set continues to report whether
+the ordinary lookup admitted ADL for the unresolved name, so it can
+coexist with `AdlReach::None` for a zero-argument call.
+
 **The dump.** A held call's entry line prints `held` after `in=` (and
 after `dep-lookup=`, §18.9.1), before `routes=` and `def=`; a call that is
 not held prints nothing, so the dump of a body is unchanged.
@@ -11892,9 +13846,17 @@ with `REF_DEPENDENT_CALL` and that `REF_DEPENDENT_CALL` is on a
 `REF_DEPENDENT` entry without an entity. The parse-time state
 (`mangled_types`, `unmangled_region`) is transient: it is at rest (0,
 `false`) between top-level declarations, where a snapshot is taken. PCH
-`FORMAT_VERSION` 315, `IMAGE_VERSION` 201.
+`FORMAT_VERSION` 315, `IMAGE_VERSION` 201. WP-5249 adds the reach field
+in two further bits of `extra_flags`. A reader validates that it is on
+a dependent pattern entry without an entity and drops it when keys are
+off in the consumer. Resolving a pattern entry also drops its reach.
 
-**Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+**Tests.** `crates/kiln_driver/tests/dependent_adl_reach.rs` checks
+keys-on and keys-off text with Clang compat 19 and 22 and the same
+records carried through a native PCH snapshot and module declaration
+image.
+
+The mangled-type tests are in `crates/kiln_ast/src/written_refs_carry.rs`
 (`dependent_call_record_round_trips_and_validates`: the first record
 stands, round trip, dropped on resolve, invalid combinations rejected),
 `crates/kiln_parse/tests/written_refs.rs`
@@ -11956,8 +13918,20 @@ The semantic name includes the named owner scopes, the declaration kind,
 module attachment and language linkage. A C-linkage name has the same domain
 across namespaces ([dcl.link]). Other function keys include their parameter
 types, variadic and object-parameter form, and any trailing requires-clause.
-Function templates also include their template head and return type
-([temp.over.link]). An unconstrained namespace friend instantiated from a
+Function templates also include their template head and declared return type
+([defns.signature.templ], [temp.over.link]). An explicit trailing return
+type uses the same canonical type encoding as a leading return type. A
+declared placeholder records its keyword (`auto` or `decltype(auto)`) and,
+when constrained, the concept's identity and its canonical arguments. The
+template pattern keeps that form when the body is parsed and when an
+instantiation deduces a concrete result ([dcl.spec.auto.general]). Placeholder
+non-type template parameter types in template heads use the same encoding.
+The encoding of dependent return expressions includes qualified identifiers
+with their qualifier, terminal name and any explicit template arguments.
+An alias return type may reach these expressions through its canonical
+underlying type. Function parameter references record their scope depth,
+position, pack flag and type. Unsupported expressions still make the key
+unavailable. An unconstrained namespace friend instantiated from a
 class template uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
@@ -11975,6 +13949,55 @@ Unsupported identities, including block-scope entities, unnamed types,
 translation-unit-local entities without a cross-parse name, and unsupported
 dependent expressions, return `None`. The client can handle those cases with
 its own correspondence evidence.
+
+**Selective namespace correspondence (WP-5220).**
+`DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
+prepares a partial move on the pre-edit parse. The paths have the same
+meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
+Selecting a namespace moves its entire subtree. Selecting a declaration
+selects its canonical entity, including all redeclarations, nested
+members, and specializations. A friend defined in a moved class follows
+the class's placement through its entity anchor (§4.4, [temp.friend]).
+A partial or other specialization listed as retained keeps its
+pre-edit placement, as do its members and the instances of a retained
+partial specialization ([temp.spec]). Selecting a specialization to move
+also requires its primary or originating partial specialization to move.
+
+The prefix substitution applies at the selected entity's namespace
+ownership edge. Entities independently encoded in types, signatures,
+template arguments and constraints use their own selection. A moved
+function taking a retained class by value still names the retained class
+in its key ([temp.over.link]). A successfully prepared plan that selects
+the source namespace without exceptions gives the same `declaration_key`
+as `decl_identity_key` under the namespace-wide rule when both produce
+a key. Exhausting the placement walk's depth limit gives `Unkeyable`
+when encoding an entity or when preparation needs its placement.
+`entity_key` follows the introductions described below.
+
+`entity_key(d)` follows using-shadows, a using-declaration with one target,
+and namespace aliases to their targets. A typedef or type alias denoting
+a named class or enumeration also keys that target. An alias template
+must denote one such declaration independently of its template parameters
+to have a target key. `declaration_key(d)` preserves a recorded
+introducer as a separate declaration identity. The introducer's
+own placement and the entities encoded within its route each follow
+their selection. `definition_candidates_after_move(plan, id)` uses
+the target key for `decl_key` and the introduction key for `found_key`.
+
+Plan construction checks the pre-edit destination paths and names,
+including candidates found through inline namespaces and using-directives.
+It also checks directly recorded declarations hidden from qualified lookup,
+including hidden friends and declarations invisible under module lookup.
+Overload correspondence uses the selectively encoded signature, including
+the actual parameter types, template head and return type where overload
+identity uses them, and associated constraints ([basic.scope.scope],
+[temp.over.link]). Exception specifications and calling convention do
+not distinguish namespace-level overloads. An existing different
+overload at the destination can keep its distinct identity. An occupied
+identity or ambiguous destination returns a typed error. Missing
+identity evidence is `Unkeyable`. This correspondence compares recorded
+identities across parses. The client still checks the edited program's
+lookup and its other edit obligations.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
@@ -14583,8 +16606,34 @@ Over-reporting is acceptable; under-reporting is a defect.
   of its own). **Order independence** (rule O): the account of a holder is a function of what the holder
   consumed, never of what the unit had already computed. A memoized result carries its answer (a bit, or
   a key with an account); every consumer reads that answer where it takes the result, whether or not
-  this consumption computed it: a reused committed key and an alias or satisfaction cache hit take the
-  same edge as a first substitution (the satisfaction cache keeps a miss bit, which a hit reads); a
+  this consumption computed it: a reused committed key and an alias, satisfaction, or atomic-constraint
+  cache hit take the same edge as a first substitution. **Satisfaction and atom cache memo taint**
+  (WP-5068, WP-5094): both the satisfaction cache (`sat_memo_miss`, `LateNode::Sat`) and the atomic
+  constraint cache (`atom_memo_miss`, `atom_memo_late`) keep one taint bit (and, while clear, one
+  late-wait edge) per cached entry, carried in PCH snapshots. Around each cache compute, a capture frame
+  records stack depths (`scopes`, `extents`, `deduced_default_attempts`), flushes queued base-choice and
+  late reads before and after the compute, and marks the entry tainted whenever a charge reaches a holder
+  open before the compute began or drops with no active unsuppressed holder (including when the outer
+  holder is already missed, blocked, repeated, a function-body extent hidden by constant-evaluation walks,
+  or suppressed by a class `static_assert`, where a probe
+  extent holds the compute so constant-evaluation walks and base-choice reads run in full); charges to an
+  inner holder opened inside the compute belong to that inner entity and do not taint the entry. For an
+  atomic constraint computed under a recording key scope, an uncertified delegation added during the atom
+  also sets the atom's taint bit for non-delegating later readers, while `KeyedAtom` records the atom's
+  direct miss even when the recording scope was already missed. On a cache hit, the taint bit (or late
+  wait) is replayed into the current holder unless the reader already delegates to a committed key that
+  carries the miss (or an extent already conserved that key), and charges any open variable or
+  declaration-part initialization read scope when the hit runs directly inside it (not inside an inner
+  class/member extent or suppressed `static_assert`). A variable template or static data member whose
+  initializer forwards directly to a concept-id does not delegate to a trivial or certified satisfaction
+  key when `sat_memo_miss` is set for that concept-id. **Link rule for unplaced keys** (WP-5094):
+  whenever a committed key cannot be placed (`PLACE_INCOMPLETE`, including `unswept:hook` when a site
+  sheds non-attempt keys such as a constrained constructor's `Satisfaction` key inside `__is_constructible`),
+  if the key is not certified and the current reader does not already reach it through delegations (with
+  D2 still exempting a class's own `BaseClause` key from charging that class's extent), it charges the
+  reader directly; if certified or unsettled it registers a late wait on the reader. Deduction step 1's
+  explicit-argument substitution memo (`explicit_memo`) is disabled whenever substitution keys are on, so
+  its "created no node" check never bypasses completion links (X3) or extent accounting. A
   class being defined is not excused from its members' bits; a member extent reads child keys, sibling
   members and the pattern bit; an on-demand part's bit is read on a memo hit at every holder kind, not
   only where the part is computed. Each holder kind is tested by an order twin: the same reader once as
@@ -14670,12 +16719,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   carries a bit. This rule covers variable initializers only: the other constant-evaluated positions
   of non-template code (an enumerator, an alias, an array bound, a default argument or default member
   initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
-  held by the namespace-scope declaration extent (WP-5062). Not covered (known gaps, `unaccounted=0`
-  while the value flips): a satisfaction answered from the cache charges no reader, on any holder, so
-  the account is order-dependent (a concept-id first checked for another reader; where a declaration
-  extent holds the first check, the reader charges through its bit); a class template's non-type
-  default template argument (`template <class T, int N = X(S{}).v>`); and the body of a non-template
-  constexpr function called by a variable template's initializer outside a construction's run
+  held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
+  answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
+  (known gap, `unaccounted=0` while the value flips): the body of a non-template constexpr function
+  called by a variable template's initializer outside a construction's run
   (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
@@ -15229,6 +17276,27 @@ Over-reporting is acceptable; under-reporting is a defect.
   walks its body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
   lambda in a template-head default argument and a generic lambda's body charge the key that
   evaluates the call, conservatively.
+  **Drop counter and debug row-funnel naming audit (WP-5093).** Parse-local diagnostics with no
+  effect on key accounts or carried snapshots/images:
+  - *Dropped events:* `note_extent_miss` counts every counted event it drops because no recording
+    holder received it, broken down by holder kind (`none`, `blocked`, `repeat`) and by active
+    declaration kind (`ns`, `class`, `class-tmpl`, `fn`, `fn-tmpl`, `var`, `var-tmpl`, `alias`,
+    `enum`, `field`, `param`, `concept`, `other`), printed in `-fkiln-dump-written-ref-census` as
+    `census-extent-drops` and ratcheted by `cargo xtask written-refs census --check`.
+  - *Debug row-funnel naming audit:* in builds with debug assertions (`#[cfg(debug_assertions)]`;
+    zero cost in release builds), whenever a concrete use row passes through a written-ref row
+    funnel (`push_written_ref_row`, `push_written_spec_with_credit`, `push_token_less_resolved`)
+    while a recording holder is open and its target (or the enumeration, template, or decomposition
+    variable it reads; excluding classes, class templates, uninstantiated variable or function
+    template names in patterns, namespaces, labels, parameters, and non-use roles such as `Redecl`,
+    `SpecTarget`, `UsingDecl`, and `Elaborated`) carries a set `extent_miss` bit, the audit
+    verifies before the holder closes that the bit was probed under that holder (via
+    `probe_named_extent`, `probe_member_extent`, `note_member_bits_read`, `note_sibling_named`,
+    `link_template_extent`, `link_completion`, `end_extent`, `end_var_init_reads`,
+    `note_var_template_bit`, `var_init_read_missed`, `charge_key_for_template_extent`, or pattern
+    member checks). An unprobed target increments `census-naming-audit-misses` (ratcheted at `0` in
+    both the census and `--written-ref-keys-sweep`) and emits a `drv_verify_written_refs`
+    diagnostic under `KILN_VERIFY_WRITTEN_REFS=1` without altering any key account.
   **Pattern bits** (WP-5089, the pilot of the mechanism for template patterns). A lambda's body is
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
@@ -15302,11 +17370,30 @@ Over-reporting is acceptable; under-reporting is a defect.
   conjunction whose first is false) still sets the bit.
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
-  charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
-  enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
-  exists. (An explicit or partial specialization declared by a missed argument sets its primary
-  template's head bit, below, WP-5106.) Planned: pattern bits for the
+  charges. A layout read such as `sizeof(U)` consults the extent of the class or enumeration
+  substituted for `U`, including a miss in a written enum-base (WP-5078). The
+  contextual size and alignment query also accounts for an enumeration's layout
+  when a trait reads an enum field's size or a `__builtin_bit_cast` compares
+  operand sizes. This includes failed substitutions and the library spelling
+  `std::has_unique_object_representations_v`. The underlying-type query accounts
+  for the reads made by `__underlying_type(U)`, `__make_signed(U)` and
+  `__make_unsigned(U)`. Numeric value conversions to and from an enumeration
+  account for the representation at the conversion.
+  These reads charge for a missed enum-base or, for a non-fixed underlying type, a missed
+  enumerator initializer. A library alias such as `std::underlying_type_t<U>` or libc++'s
+  `std::make_unsigned_t<U>` can delegate the charge to the key for the transform or read it through
+  a member extent. A query such as `std::is_convertible_v<U, int>` or
+  `std::convertible_to<U, int>` only checks the viability of converting an unscoped enumeration
+  to a fixed arithmetic type. That check and a use of the enumeration's type identity can keep
+  their certificates. An unevaluated use still reads the representation if it checks
+  narrowing, computes a promoted type, or compares competing arithmetic conversion sequences
+  whose rank depends on promotion.
+  A variable's initializer publishes its miss
+  under the first declaration (WP-5058), so a value read bound before the definition sees the bit
+  after the definition, including for an out-of-line static data member. Rule H above accounts
+  for missed explicit and partial specialization heads where the key reads their selection.
+  `extent-namespace-read-coverage.cpp` pins these readers and their clean and order cases (WP-5111).
+  Planned: pattern bits for the
   remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
@@ -15423,7 +17510,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),
-  `__is_base_of` and an inherited conversion function all come from those choices. Two completions
+  `__is_base_of` and an inherited conversion function all come from those choices.
+  In `extent-trait-base-choice.cpp` (WP-5079), `__is_convertible(D6 *, Meta *)` reads the
+  missed `BaseClause` key of `D6`'s base even though that base declares no members. An
+  indirect base's missed choice charges the trait whether it was instantiated before
+  the trait or during it, and whether or not the conversion succeeds. A pure base
+  choice stays certified in the corresponding one-file cases, and
+  `__is_convertible(D6 *, D6 *)` needs no base choice and stays certified.
+  A declaration image carrying a non-template class with a pure dependent base choice can
+  conservatively charge conversion traits for that class and for fresh consumer specializations
+  that use the same base template (known precision gap, WP-5272).
+  Two completions
   are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, which
   rule L charges exactly where the search enters the bases (a nested-name-specifier, both
   completion checks of a member access, and an instantiation mapping a member of the pattern to the
@@ -15653,12 +17750,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   and non-committing failed runs that skipped re-marking ordinary `Twin`
   rows (`failed-run-no-remark`) (WP-4666 / WP-4787). Verifier-only shadow
   re-substitutions (`KILN_VERIFY_WRITTEN_REFS=1`) of cached dependent
-  alias expansions and repeated dependent keys do not commit new keys or
-  increment parse-local census counters or `-fkiln-memory-report`
+  alias expansions and repeated dependent or failed keys do not commit new
+  keys or increment parse-local census counters or `-fkiln-memory-report`
   `written_refs.subst.*` counters (`withheld_defaults`, `not_completed`,
-  `attempt_limit`), so plain `census` and `census --verify` produce
-  byte-identical census output and mode-independent memory-report counts
-  (WP-4815, WP-4829).
+  `attempt_limit`), mark uncovered ordinary `Twin` rows on shadow repeats
+  to match production `Skip`-mode coverage, and still conserve their reused
+  committed key under Rule K when closing outside nested cached-alias
+  replays, so plain `census` and `census --verify` produce byte-identical
+  census output and mode-independent memory-report counts across all suites
+  (WP-4815, WP-4829, WP-5212). Tracked baselines under
+  `tests/written_refs_census/` are generated with
+  `cargo xtask written-refs census --update` (identical with or without
+  `--verify`).
   The dump prints each key's verdict (`cert=1` certified, `cert=0` not) after its account, and every
   delegation it records (`delegation=`), not only a failed key's; the census adds a `certified=` column,
   and the ratchet is on `certified` (WP-5068). The normal written-reference dump names unaccounted
@@ -16656,7 +18759,13 @@ special-member, type-trait, and partial-specialization match attempts:
   parse-local, not carried by a snapshot or image; 0 since WP-5121, where
   every such conserve keeps a wait settled at the end of the unit), which
   the census reports as `late-charges=<n>` when not zero and ratchets (it
-  may only fall).
+  may only fall), and (WP-5093)
+  `census-extent-drops none=<n> blocked=<n> repeat=<n>  by-decl: ns=<n> ... other=<n>`
+  (reported as `extent-drops:` when non-zero and ratcheted per holder and
+  declaration kind) and `census-naming-audit-misses <count>` (parse-local,
+  debug-only row-funnel naming audit, always `0` in release builds, reported
+  as `naming-audit-misses=<n>` when non-zero and strictly ratcheted at `0` in
+  both the census and `--written-ref-keys-sweep`).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links
@@ -16866,6 +18975,72 @@ special-member, type-trait, and partial-specialization match attempts:
   tag `9` (`ParentOmitted`). Since WP-5013 (PCH `FORMAT_VERSION = 327`,
   `IMAGE_VERSION = 207`), `TokenLessRole::SelectedCtor` (tag `36`) is carried
   for on-demand selected-constructor rows.
+- **Deduction-input provenance (WP-5232):** for every function template
+  deduction attempt (failed or successful) linked to a `SelectionPlace`, when
+  `-fkiln-written-ref-keys` is on (zero allocation and zero work when off),
+  `SubstTable` records a `DeductionInput` linking `(place, template, key, spec,
+  complete, params)`:
+  - `place: SelectionPlace`: the live selection place where the attempt ran
+    (so two calls sharing one canonical `SubstKeyId` each retain their own
+    operand expressions).
+  - `template: DeclId`: canonical first declaration of the function template.
+  - `key: Option<SubstKeyId>`: the committed `Deduction` key if the attempt
+    committed or matched one (`None` on success or on a failure that opened no
+    key scope).
+  - `spec: Option<DeclId>`: canonical first declaration of the formed
+    specialization on success (`None` on failure).
+  - Per-parameter provenance (`DeductionParamInput`, one per template parameter
+    in declaration order) with `kind: DeductionParamKind`:
+    - `Deduced` (tag `0`): deduced cleanly from one or more call-operand
+      expressions (`[temp.deduct.call]`, including operator operands and
+      explicit-object arguments under `[dcl.fct]`); its operand `ExprId` slice
+      is always non-empty, deduplicated, and in argument order. A parameter
+      deduced from multiple operands (e.g. `template<class T> void f(T, T);
+      f(a, b);`) lists every contributing operand expression. For an
+      explicit-object member call, the object operand is the member access base
+      expression: the object expression for `s.f()` and `(s).f()`, the pointer
+      operand expression for `p->f()` (or the `operator->` result expression),
+      and the implicit `CXXThisExpr` for an implicit member call inside a
+      member function.
+    - `Explicit` (tag `1`): fixed by an explicit template argument (no operand).
+    - `Default` (tag `2`): obtained from a default template argument.
+    - `Pack` (tag `3`): a template parameter pack (explicit, deduced across
+      operands, or empty-deduced).
+    - `Other` (tag `4`): deduced from a non-operand source
+      (`[temp.deduct.funcaddr]`, `[temp.deduct.decl]`, `[temp.deduct.conv]`,
+      an overload-set argument under `[temp.deduct.call]/6`, a synthetic
+      expression-less argument, a deduced bound value type, or an operand whose
+      expression was not carried by a module declaration image).
+    - `Undeduced` (tag `5`): left undeduced (non-deduced context, or deduction
+      stopped at an earlier failure; failed SFINAE and mid-call deduction
+      failures keep provenance recorded up to the failure point).
+  - `complete: bool`: `true` iff every template parameter's value came strictly
+    from attributed call-operand expression(s) (`Deduced`) or an explicit
+    template argument (`Explicit`), with no non-deduced context, default
+    template argument, parameter pack, function-type or overload-set deduction,
+    synthetic operand, or mid-deduction failure.
+  - *Queries:* exposed on both `Ast` and `WrittenRefs` alongside
+    `subst_attempt_places`:
+    `subst_deduction_inputs_at(place) -> &[DeductionInputId]`,
+    `subst_deduction_inputs_for_key(key) -> &[DeductionInputId]`,
+    `subst_deduction_input_at_key(place, key) -> Option<&DeductionInput>`,
+    `subst_deduction_input(id) -> &DeductionInput`,
+    `subst_deduction_input_params(input) -> &[DeductionParamInput]`,
+    `subst_deduction_param_operands(param) -> &[ExprId]`, and
+    `subst_deduction_inputs()`.
+  - *Rollback, rekeying, verifier, and carriage:* `truncate`,
+    `drop_selection_place`, and `rekey_selection_place` drop, merge, or remap
+    deduction-input records together with selection-place links.
+    `KILN_VERIFY_WRITTEN_REFS=1` verifies place liveness, index consistency,
+    absence of self-links, `ExprId` bounds, non-empty operands on `Deduced`,
+    and `complete` consistency. Carried in PCH snapshots (`FORMAT_VERSION =
+    335`: `subst_deduction_inputs`, `subst_deduction_input_params`,
+    `subst_deduction_input_operands`) and native module declaration images
+    (`IMAGE_VERSION = 214`: `deduction_inputs` in `refs`, failing closed when
+    an operand expression lives in an uncarried body). `-fkiln-dump-deduction-inputs`
+    prints one deterministic line per live `DeductionInput` record (with place,
+    template, optional key/spec, completeness bit, and per-parameter operand
+    `ExprId`s) without altering `-fkiln-dump-written-refs` output.
 
 #### 18.14.13 Spellings (WP-5118)
 
@@ -17611,13 +19786,18 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   nested-name-specifier or as the target of a using-directive or
   namespace-alias definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
-  using-directive, including functional-cast types, type-valued qualifier
-  components, and unscoped enumerators (WP-4536);
+  using-directive or with a recorded using-shadow, when the lookup is
+  resolved outside class scope. This includes functional-cast types,
+  type-valued qualifier components, and unscoped enumerators
+  (WP-4536, WP-5214);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
 - a class member name qualified by a type-valued specifier such as
   `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
+- a class-qualified expression, explicit member access, or specialized
+  lookup with a recorded using-shadow and an available naming class
+  (WP-5214);
 - a replayed enclosing-class binding on a member `Alias` or `DefaultArg`
   key (`SubstRef`), both for class-qualified bindings
   (`naming_class.is_some()`; WP-4657, WP-4659) and for unqualified
@@ -17687,7 +19867,8 @@ namespace or namespace-alias lookup in scope has a route set. Every
 unqualified expression reference to a namespace-scope anonymous-union member
 (including nested anonymous structs/unions inside one) has a route set.
 A resolved unqualified non-function written name reached through a directive
-gets its route set from the verified walk used for the first directive path.
+or with a recorded using-shadow gets its route set from the verified scope walk
+when the lookup is resolved outside class scope.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -17707,8 +19888,8 @@ Other rows have no set. `route_state(id) -> RouteState`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a name qualified by an ordinary class name outside a replayed
-  member `Alias`/`DefaultArg` key, a non-call member access, or a
+  such as an ordinary class qualifier or explicit member access without
+  a recorded using-shadow outside a replayed member `Alias`/`DefaultArg` key, or a
   direct qualified enumeration-member enumerator lookup;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
   of them (empty for a final unqualified member or built-in winner —
@@ -17790,6 +19971,8 @@ and `RouteKind` is:
   under [namespace.qual]/2;
 - `Member { class: DeclId }` for class member lookup
   ([class.member.lookup]): through a type-valued specifier (WP-4537),
+  through a class qualifier or explicit member access with a recorded
+  using-shadow and an available naming class (WP-5214),
   through a replayed enclosing-class qualified member lookup on a member
   `Alias`/`DefaultArg` key (WP-4657, WP-4659), or through an unqualified
   lookup resolved via an enclosing class's dependent `using`-declaration
@@ -18086,7 +20269,8 @@ PCH/BMI round-trip tests in `written_refs.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
 - **C1:** a complete set for qualified namespace lookup, class lookup
-  through a type-valued specifier, unqualified lookup of a namespace or
+  through a type-valued specifier or a using-shadow, unqualified lookup of a
+  namespace or
   alias, or a replayed enclosing-class binding on a member `Alias` or
   `DefaultArg` key—both class-qualified member replays (WP-4657, WP-4659)
   and unqualified lookups through an enclosing specialization's
@@ -18094,9 +20278,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   `using`-declaration sets, variables, enumerators, types, and
   templates)—is non-empty when lookup found a declaration, and empty for a
   miss. A complete non-function route set for an unqualified name reached
-  through a directive includes at least one ordinary route through such a
-  directive. Unqualified uses of namespace-scope anonymous-union members
-  also have non-empty complete sets. For a failed unqualified/ADL call,
+  through a using-directive or a using-declaration includes at least one
+  ordinary route through an introduction. Unqualified uses of namespace-scope
+  anonymous-union members also have non-empty complete sets. For a failed unqualified/ADL call,
   operator, or literal operator lookup (`REF_UNRESOLVED`, WP-4730), a
   complete route set lists every distinct ordinary and ADL route to the
   non-member candidates lookup found (even when none were viable), and is
@@ -18107,11 +20291,11 @@ PCH/BMI round-trip tests in `written_refs.rs`
   member function or operator found by an ordinary/ADL lookup, or a
   built-in candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
 - **C2:** a qualified namespace route set records one verified path to each
-  raw declaration that lookup retained. When lookup coalesces declarations
-  of the same entity from several nominated namespaces, it keeps the
-  declaration contributed by the last such directive in its walk.
-  The path is conservative: it certifies that declaration and makes
-  no claim about discarded paths. A member route set records each raw
+  raw declaration that survives its originating lookup and the final
+  qualified lookup ([namespace.qual]/2). This includes distinct raw
+  declarations of the same entity from different nominated namespaces.
+  The single `found` on a use row still reports the representative of the
+  lookup. A member route set records each raw
   declaration the class lookup retained. An ordinary or ADL route set
   lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
@@ -18328,6 +20512,99 @@ specializations.
   `ordinary-entity-udir.cpp` (WP-4536) covers types in functional casts
   and qualifiers, unscoped enumerators, and a function reached by both
   ordinary lookup and ADL. It also pins multiple paths to one type alias.
+
+#### 18.16.6 Using-declaration evidence for a written use (WP-5214)
+
+`kiln_driver::using_declaration_routes(ast, sm, id, rename)` reads the
+lookup evidence of a `WrittenRefId` in a completed parse.
+`spec_using_declaration_routes` does the same for a `SpecRefId` that
+selects a binding, including an instantiated operator. Neither query
+performs lookup or instantiates a declaration.
+
+- `Selected` gives a single proven origin of the denoted entity, its
+  parse-independent key, the raw declaration recorded by lookup, and how
+  lookup found it. A
+  using-shadow supplies its introducing declaration via `shadow_using`
+  (§4.2). Repeated `shadow_named` links give the whole chain, with the
+  declaration whose shadow lookup found first. Each link has the
+  introducing declaration's ID and its own `decl_identity_key`
+  (§18.12.9). The same optional namespace rule applies to every key.
+- `Several` gives every proven origin chain to the same selected entity,
+  ordered lexicographically by the sequence of introducing declaration
+  keys. A direct origin gives the empty chain and sorts first. Repeated
+  directive paths with the same chain give one entry.
+- `Definition` reports each definition-time candidate's evidence and
+  the kinds of lookup still open at instantiation. This includes
+  ordinary definition-time candidates for dependent operators
+  (§18.13.6). If a namespace lookup stored multiple routes to one
+  candidate, the query reports that candidate once for each raw origin,
+  including distinct using-shadows. The query starts with the routes
+  captured at the definition, so a using-declaration added later cannot
+  supply an origin. A candidate with unavailable evidence has an explicit
+  error of its own. An open lookup can report no definition-time candidates.
+  An empty closed set does not give a binding.
+- `Unknown` means there is no usable binding, the origin is missing
+  or ambiguous, or a declaration cannot be keyed. An empty chain on a
+  known binding means that particular route used no using-declaration.
+  A `using enum` introducer ([enum.udecl]) has no declaration identity
+  key, so a binding through it is `Unknown`.
+
+Every name role uses complete, unambiguous route evidence for the
+winner. Ordinary unqualified lookup and qualified lookup can both find
+the winner directly and through a using-declaration ([basic.lookup.unqual],
+[namespace.udir], [namespace.qual]). The representative `found` is one
+discovery, and the query uses the recorded route set to recover all its
+origins. A class lookup that coalesced different base subobjects without
+retaining their individual origins gives incomplete evidence. Where
+evidence is absent or incomplete the query answers `Unknown`. Builtins
+and injected-class-names establish their own direct
+origins. A raw template candidate can match the specialization it produced.
+Two distinct concrete specializations do not match. Exact macro-spelled
+tokens use their written-reference IDs and the same evidence as file
+tokens. Inexact or unresolved entries answer `Unknown`.
+
+For an ordinary or qualified function route through a namespace
+using-shadow, earlier using-declarations in that same lexical namespace
+opening can contribute independent chains even if their shadows were
+replaced in lookup ([namespace.udecl], §4.2). The member walk includes
+language-linkage specifications and export declarations and stops at
+the recorded introducer. Each earlier declaration must bring the same
+entity and have the same module ownership as the recorded introducer
+and shadow. Recovery applies to the first shadow only. Intermediate
+links follow the individual `shadow_named` edges already recorded.
+Other namespace openings and class or block using-declarations
+contribute only their captured routes. ADL also uses only its captured
+routes ([basic.lookup.argdep]).
+
+On a `WrittenRef` to a member brought in by a class-scope using-declaration,
+a class-qualified expression or explicit member access can establish the
+origin from complete member routes. Type-valued specifiers such as
+`decltype(e)::` can also supply member routes (§18.16.4, WP-4537). A type,
+template name, or nested-name-specifier with an ordinary class qualifier
+such as `D::` has missing origin evidence. An unqualified use resolved in
+the class, including a call, also has missing origin evidence. Both cases
+give `Unknown(MissingOrigin)` for that using-declaration (WP-5227).
+
+When ADL also finds the selected entity, `Selected` and `Several` give
+the ADL routes separately, in the same chain order. For example, a
+recorded ordinary shadow and an independent direct ADL binding yield a
+nonempty ordinary chain and an empty chain on the ADL binding. A
+definition-time call can be open to ADL while a particular specialization
+has no ADL route to the winner, such as a call with only integer arguments.
+Incomplete ADL route evidence is `Unknown` in that field. A known selected
+chain describes the recorded binding, so it does not assert that the source
+would fail lookup without that using-declaration.
+
+The tests in `using_declaration_routes/dependent.rs` cover ordinary and
+qualified dependent calls, overloads introduced by several declarations,
+and operators that also have a direct ADL route. A candidate note from
+call overload resolution includes the introducing declaration's ID when
+lookup found a shadow (spec/diag.md §10.1).
+
+The queries use the lookup and shadow IDs carried in native PCH and
+declaration images. Native snapshots require the qualified route origins
+policy and older declaration images are declined. The route fields keep
+their existing layout.
 
 ### 18.17 Lookup-time marks (WP-3918)
 
@@ -18626,6 +20903,478 @@ operator-function-id calls and template-ids, unqualified and
 qualified; `marks-pch` and `marks-pch-include`: a PCH round trip
 against the same prefix as an `-include`), and `header-macro-span.cpp`
 (the span fix, marks off).
+
+### 18.18 Written template-id recognition (WP-5243)
+
+Whether a `<` following a written name opens a template-argument-list or is a
+less-than operator depends on parse-time name lookup (`[temp.names]/3`) and on
+the C++ language standard. In C++17 and earlier, an unqualified
+`read<T, A>(m)` requires definition-time ordinary lookup to find a template
+declaration; in C++20 and later (P0846, `[temp.names]/3`), an unqualified name
+in an expression whose template-argument-list is immediately followed by `(`
+and whose ordinary lookup finds nothing or only non-template functions is
+assumed to name a function template. Moving a declaration across namespaces
+can therefore break parsing in C++17 while remaining valid in C++20, or break
+parsing in both modes when a non-function declaration becomes visible, when
+the template is an alias/variable/class/concept template, or when the
+template-id is qualified.
+
+Opt-in under `-fkiln-written-ref-keys` (`WrittenRefs::subst_keys_on()`). When
+keys are off, every recording site checks one boolean, zero records are
+stored, `WrittenRefs::template_id_recognitions()` is empty, and
+`Ast::memory()` emits no `written_refs.template_ids` row. Storage:
+`kiln_ast::written_refs` (`written_refs_template_id.rs`); capture:
+`kiln_sema::written_refs` (`written_refs/template_id.rs`); query:
+`kiln_driver::template_id_parse_admissible` (`requal/template_id.rs`).
+
+#### 18.18.1 The record
+
+Each written template-id recorded while `subst_keys_on()` is true (outside
+template instantiation frames) produces one `TemplateIdRecognition`:
+
+| field | meaning |
+|---|---|
+| `entry` | linked `WrittenRefId` when the template-id has a written-reference entry (`None` for splices and unlinked recovery forms) |
+| `name` | written `DeclName` (identifier, operator-function-id, or literal-operator-id; `None` for splices) |
+| `name_span` | written source span of the template name token(s) |
+| `langle`, `rangle` | source locations of `<` and the matching `>` (including split `>>` in C++11+) |
+| `context` | `TemplateIdContext`: `Expr`, `MemberAccess`, `Type`, `NestedName`, `TypeConstraint`, `Declarator`, or `Reflection` |
+| `flags` | `TID_QUALIFIED`, `TID_FOLLOWED_BY_LPAREN`, `TID_IN_TEMPLATE_ARG`, `TID_OPERATOR_NAME` |
+| `enclosing` | enclosing declaration scope (updated by `WrittenRefs::claim_range`) |
+| `basis` | typed `TemplateIdRecognitionBasis` (below) |
+
+#### 18.18.2 Recognition bases (`TemplateIdRecognitionBasis`)
+
+| variant | meaning |
+|---|---|
+| `ExplicitTemplateKeyword { keyword_loc }` | preceded by an explicit `template` disambiguator (`[temp.names]/5`, e.g. `x.template f<>`, `T::template M<>`, `ns::template f<>`, `template [: r :]<>`) |
+| `AssumedTemplate { lookup }` | unqualified expression name assumed to be a function template under `[temp.names]/3` (P0846); `lookup` is `AssumedTemplateLookup::Empty` or `FunctionsOnly` |
+| `LookupFoundTemplate { kind, templates_start, templates_len }` | ordinary or qualified lookup in a namespace, translation-unit, or template-parameter scope found template declaration(s) of `TemplateDeclKind` (`Class`, `TypeAlias`, `Function`, `Variable`, `Concept`, `TemplateTemplateParam`); the full deduplicated set of found first declarations is read via `WrittenRefs::template_id_found_templates` |
+| `ClassMemberTemplate { class, kind, templates_start, templates_len }` | member template found in non-dependent class scope `class` (unqualified inside class/member-function scope, explicit `x.f<>`/`p->f<>` member access, or class-qualified `S::f<>`); found first declarations are read via `WrittenRefs::template_id_found_templates` |
+| `InjectedClassName { class_template }` | injected-class-name of an enclosing class template or base specialization (`[temp.local]/1`) |
+| `QualifiedMemberOfKnownTemplate { owner_template, kind }` | member template classified on an uninstantiated class/alias template specialization (`X<int>::M<U>`, `typedef X<int> T; T::M<U>`) |
+| `DependentMember` | member template of a dependent scope or object recognized without `template` (`this->f<>` on the current instantiation, `p->~X<T>()`, dependent `typename T::X<>`) |
+| `SpliceTemplate` | C++26 reflection splice template-id without an explicit `template` keyword (`[: r :]<>` in type position, `typename [: r :]<>`) |
+| `ErrorRecovery` | ill-formed template-id parsed only for diagnostic recovery |
+
+Each template-id recognition record holds the site, angle extent, recognition
+basis, and full deduplicated `found_templates` set, and carries **no lookup
+routes**. Visibility of a found template is answered by the linked written
+reference's own §18.16 ordinary-lookup row and by
+`template_id_parse_admissible`'s projected lookup (§18.18.4). Capture reuses
+the parser's already-computed name classification (`NameClass` or resolved
+template `DeclId`) and expression overload sets (`UnresolvedLookupExpr` /
+member overload set) rather than running a second provenance lookup, suspends
+lookup-time marks (§18.17) so recording never perturbs mark snapshots, and
+rolls back with tentative parses via `WrittenRefs::truncate`.
+
+#### 18.18.3 Carriage in PCH snapshots and module images
+
+- **PCH snapshots.** `WrittenRefsSection` carries `template_ids` and
+  `template_id_decls` (snapshot `FORMAT_VERSION` 332) when `keys_on` is true;
+  restore validates that both are empty when `keys_on` is false, that every
+  flag bit, `WrittenRefId`, `DeclId`, and pool slice is in range, and that
+  linked `WrittenRefId`s are unique. Restoring with keys off drops all
+  template-id records; restoring a keys-off prefix with keys on leaves them
+  empty and records `Unrecorded::PrefixKeys`, causing queries on prefix sites
+  to fail closed with `TemplateIdParseRefusal::NoEvidence`.
+- **Module images.** `RefsRec` carries `template_ids` (`IMAGE_VERSION` 213)
+  gated on `keys_on`, validating all tags, words, and names on decode and
+  restoring them into the importing unit when its keys flag is on.
+- **Memory.** `Ast::memory()` adds `written_refs.template_ids` only when
+  `subst_keys_on()` is true.
+
+#### 18.18.4 Projected-move query (`template_id_parse_admissible`)
+
+`kiln_driver::template_id_parse_admissible(session, site, observer)` checks
+whether the written template-id identified by `site` (`TemplateIdSite::Ref`
+or `TemplateIdSite::Loc`) still parses with the same template-id recognition
+under the namespace projection in `session: &RequalSession` for an observer
+compiling in `observer: TemplateIdObserver` (`kiln_lex::Std`).
+
+**Parse-only contract.** `Ok(())` certifies **only that the written template-id
+still parses as a template-id** in the observer's language mode (for example,
+in C++20 and later under `[temp.names]/3` / P0846, `read<int>(Tag{})` parses as
+a template-id even when projected ordinary lookup is empty). It does **not** by
+itself certify that ordinary lookup or ADL still binds the call or selects the
+same declaration; binding and resolution must also be certified by
+`respell_admissible` (including its as-written check with `replaced = 0`,
+`rooted = false`, and `target = NsRef::Real(tu)` for ordinary lookup and ADL on
+non-dependent calls and operators), `respell_admissible_projected`, or
+`requal_admissible`.
+
+It returns `Ok(())` only when parse soundness is proved and fails closed with
+`TemplateIdParseRefusal` otherwise:
+
+- **Keys, missing records, and macros.** Keys off or incomplete/unrecorded
+  prefix evidence refuses with `NoEvidence`. When no template-id recognition
+  record exists for `site`, the query fails closed with `NoEvidence` if the
+  written reference's resolved entity (or `found`) is a template declaration
+  kind or if the file source immediately after the written reference's range
+  (skipping whitespace, line splices, and comments) starts with a `<` token
+  (excluding `<<`, `<=`, `<%`, and digraph `<:` except under `[lex.pptoken]/3.2`
+  where `<::` not followed by `:` or `>` lexes as `<` followed by `::`, e.g.
+  `X<::Y>`); ordinary non-template references not followed by `<` refuse with
+  `NotTemplateId`. `ErrorRecovery` refuses with `ErrorRecovery`; macro-expanded
+  sites refuse with `MacroSite`.
+- **Observer language-mode gating (`UnsupportedLanguageMode`).** Any observer
+  below `Std::Cxx11` (`Std::Cxx98`, `Std::Cxx03`, where `>>` splitting and
+  modern template rules differ) refuses with `UnsupportedLanguageMode`.
+  Template-ids requiring language features newer than the observer also refuse
+  with `UnsupportedLanguageMode`: variable templates require `Std::Cxx14` or
+  later, concepts and `TypeConstraint` contexts require `Std::Cxx20` or later,
+  and `Reflection` contexts as well as variable and concept template template
+  parameters (P2841) require `Std::Cxx26` or later.
+- **`ExplicitTemplateKeyword`.** Unqualified member access (`x.template f<>`)
+  and dependent qualifiers (`T::template f<>`) certify in all C++ standards.
+  Non-dependent namespace qualifiers (`ns::template f<>`) require projected
+  qualified lookup in `ns` to still find a template; non-dependent class
+  qualifiers verify the class qualifier still resolves to the same class.
+- **`AssumedTemplate`.** Requires `observer.std >= Std::Cxx20` (refuses
+  C++17 and earlier with `RequiresCxx20AssumedTemplate`), `Expr` context,
+  unqualified name, `TID_FOLLOWED_BY_LPAREN`, and projected ordinary lookup
+  finding nothing or only non-member functions / function templates (any
+  variable, type, enumerator, namespace, or member function refuses with
+  `ShadowedByNonTemplate`; a non-function template refuses with
+  `IncompatibleTemplateKind`; ambiguity refuses with `LookupAmbiguous`).
+- **`LookupFoundTemplate`.** Runs projected lookup in the site's post-edit
+  scope(s) (including split-segment and `NsCounterfactual` moves, template
+  parameter shadow checks, local/block/class shadow checks, and redirected
+  opening guards).
+  - For unqualified function templates (`TemplateDeclKind::Function`):
+    C++17 and earlier require projected ordinary lookup to still find at least
+    one `FunctionTemplate` with no blocking non-function; C++20 and later also
+    certify when projected lookup finds nothing or only non-member functions
+    and `[temp.names]/3` applies (`Expr`, unqualified,
+    `TID_FOLLOWED_BY_LPAREN`). Any newly visible non-function declaration
+    (variable, type, enumerator, namespace) refuses with
+    `ShadowedByNonTemplate` in both C++17 and C++20+.
+  - For alias templates, variable templates, class templates, concepts,
+    non-call function templates (`!TID_FOLLOWED_BY_LPAREN`), and all qualified
+    template-ids: `[temp.names]/3` never applies, so projected lookup must
+    still find a compatible template in both C++17 and C++20+ (otherwise
+    `NoTemplateFound`, `ShadowedByNonTemplate`, `IncompatibleTemplateKind`, or
+    `LookupAmbiguous`).
+  - Template template parameters of every kind (type, variable, and concept)
+    live in their enclosing template parameter scope and certify when
+    unqualified (with C++26 variable and concept template template parameters
+    gated on `Std::Cxx26` or later).
+- **`ClassMemberTemplate` and `InjectedClassName`.** Unqualified class-scope
+  and explicit member-access template-ids certify in all standards; qualified
+  class-scope forms verify the class qualifier still resolves to the same
+  class.
+- **`DependentMember`, `QualifiedMemberOfKnownTemplate`, and `SpliceTemplate`.**
+  Unqualified `MemberAccess` (`this->f<>` on the current instantiation)
+  certifies; all other dependent or splice forms fail closed with
+  `DependentRecognition`.
+
+Tests: `crates/kiln_ast/src/written_refs_carry.rs`
+(`template_ids_round_trip_and_are_validated`) and
+`crates/kiln_driver/tests/template_id_parse.rs` (compat 19 and 22, with
+`clang++-19` and `clang++-22` compile+run and compile-error oracles).
+
+### 18.19 Selection coverage of pattern sites (WP-5165)
+
+With `-fkiln-written-ref-keys`, `WrittenRefs::selection_coverage(ast, ix,
+id)` says whether the rows of a `DEPENDENT` entry account for every
+resolution made at the name it writes. A client builds the index once
+(`selection_coverage_index(ast, sm)`) and asks per site. Nothing is
+recorded for the query beyond the region spans (§18.14.11); without keys
+every site answers `Incomplete(KeysOff)`.
+
+**Parts.** Every non-empty region span of a written declaration is a part
+`(decl, part, index, ordinal)`; `ordinal` counts the declaration's spans of
+the same `part` and `index` in source order (a head with a type-constraint
+and a requires-clause, then a trailing requires-clause: `Constraint`
+ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
+write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
+`Noexcept`, `Args`, `AliasType`, `DeclType`, `EnumBase`, `Contract`. Alias
+expansion still reads only the first declaration's type-id. Unique kinds,
+written by one declaration by rule: `DefaultArg`, `Explicit`,
+`BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`,
+`FunctionDefault`. Besides the spans the
+keys read, keys on records (on the declaration itself, never read by a key:
+`RegionPart::belongs_to` is false for the new parts, so no account changes):
+
+- the signature parts (`ReturnType`, `ParamType`, `Noexcept`, a late-parsed
+  `noexcept` included, `Explicit`) of a
+  function of a class template that is not a template, as a function
+  template's (§18.14.11);
+- `FunctionDefault`, a written function default argument on its parameter,
+  including one parsed after the enclosing class definition. A default
+  template argument stays on its writing template parameter.
+- `DeclType`, the decl-specifier-seq's type entries of a templated
+  variable at namespace or class scope (a static data member, a variable
+  template);
+- `EnumBase`, the enum-base of a templated enumeration;
+- `Contract(i)`, the predicate of the `i`th function contract specifier of
+  a templated function, on the function template it describes;
+- `Body`, the body of a templated function definition, mem-initializers
+  included (the `ConstexprBody` of the same body is the inner part);
+- `Members`, the member-specification of a templated class definition
+  (recorded only when written-ref keys are enabled; non-template class
+  definitions receive no `Members` part);
+- `Args` on an out-of-line member declarator that repeats its class
+  partial's template argument list. This span belongs to the member and
+  does not participate in the partial's key account.
+
+A declaration of a templated function with no such span gets an empty
+`ReturnType` span, which marks its region as recorded. The index paints
+each entry with its innermost span; a span of the same extent on two
+entities (a decl-specifier-seq shared by two declarators) classifies none
+of its entries.
+
+**Twins.** Two parts of a twin kind in two declarations of one entity
+(`Ast::redecls_of`, explicit-instantiation directives left out) pair when
+their `(part, index, ordinal)` agree and both legs hold. A partial's `Args`
+parts also pair with the copies in its out-of-line member declarations.
+
+1. *Equivalence.* `pattern_part_root(ast, ix, part)` gives the written
+   AST root of a twin part. A constraint's span must identify one
+   expression whose extent contains its entries. Expressions use
+   `Ast::exprs_equivalent`, including the operand of `noexcept(expr)`.
+   A template template parameter's head uses the template-head equivalence
+   rules ([temp.over.link]/6). A type root uses canonical identity.
+   `Contract(i)` requires the same kind and an equivalent predicate.
+   `Args` requires the same canonical argument list of the same template.
+   Two roots pair only if their opaque lists (below) correspond in order
+   and each pair holds the same number of entries with equal spelled names
+   and flags. A part with no established root cannot pair.
+2. *Alignment.* The spans have the same length, and per offset the entries
+   agree in role, flags, lookup kind and qualifier shape (a qualifier
+   inside the span at the same offset, one outside it the same entry); a
+   non-dependent pair names the same declaration after `Ast::first`,
+   template parameters of one depth, index and packness, or function
+   parameters at one position; a dependent pair has the same written name
+   spelling (unavailable spelling fails closed) and one `found_set_id`.
+
+**Argument-list spans.** While the table is on, the parser records for
+every template argument list it parses the triple (*head*, *lo*, *hi*):
+*head* is the location of the token before `<`, *lo* and *hi* are the
+table length before `<` is consumed and after the closing `>`. A triple
+with *lo* = *hi* is dropped. Rolling back a tentative parse drops every
+triple with *hi* above the restored length. Triples travel in snapshot and
+module images with the entries they index.
+
+**Clear and opaque lists.** A list is *clear* when at least one entry
+starts at *head* and every entry that starts at *head* is resolved, not
+dependent, and names a class template (or its injected-class-name), a
+variable template, a function template or a concept. Every other list is
+*opaque*: the head is an alias template, a template template parameter, a
+dependent template name (`T::template M<...>`), a builtin template, a
+using-declaration, unresolved, or has no entry.
+
+**Clause A, `discarded-alias-arg`.** A dependent entry whose id lies in
+[*lo*, *hi*) of at least one opaque list answers
+`Incomplete(Uncovered(discarded-alias-arg))`. Nesting follows from
+containment: one opaque list around the entry is enough, at any depth.
+
+**Clause B, `spliced-pattern`.** A dependent entry that lies in the
+type-id of an alias template, in the default argument of a template
+parameter, or in the declared type of a non-type template parameter
+(including declarations nested in those, such as a lambda) answers
+`Incomplete(Uncovered(spliced-pattern))`. These are the patterns kiln
+substitutes with arguments that are still dependent and splices into the
+place of use; if that place is in an opaque list the result is dropped,
+and the site was substituted without a row.
+
+**`requires`-expressions outside constraints, `requires-expr` (WP-5252).**
+`SelectionCoverageIndex` derives at query time which dependent entries lie
+inside a `requires`-expression (its parameter list or any simple, type,
+compound, or nested requirement, including macro expansions, nested
+`requires`-expressions, PCH snapshots, and imported module declaration
+images), requiring zero per-entry bits on `WrittenRef` and no PCH or module
+image format bump: when the unit has no `requires`-expressions no work is
+done; otherwise the index combines the exact lexical `[requires, }]` file
+and macro-expansion ranges of each unique written `RequiresExpr` (which
+distinguishes interned types and template names even when a macro expands
+both an outside site and a `requires`-expression), a strictly syntactic AST
+walk over those written `RequiresExpr` subtrees for `ExprId`/`DeclId`
+pattern nodes, and enclosing `RequiresExprBody` and dependent qualifier
+chains. A failed lookup inside a `requires`-expression runs under SFINAE
+and settles the requirement to `false` without recording a specialization
+row (§18.9.3): it is recorded as an `(unresolved)` keyed row (or an open
+`Satisfaction` key account when a site cannot be attributed or evaluates
+`noexcept`) only when substituted under a `Satisfaction` key for a covering
+`Constraint` part of the site's own entity (a concept definition or a
+declaration's `requires`-clause or type-constraint, including class-template
+member functions and constrained hidden friends under [temp.friend]/9 whose
+`Friend` wrapper befriends the constrained function). Everywhere else —
+function bodies (`if constexpr`, `return`, `constexpr` or non-`constexpr`),
+static data member and variable template initializers (`VarInit` keys
+withhold non-pure `requires`-expressions), generic and non-generic lambda
+bodies (including a lambda written inside a `Constraint`), default member
+initializers, default function arguments, `static_assert`, function
+signatures/`noexcept`/`explicit`/contracts, base-clauses, partial
+specialization arguments, and abbreviated/lambda constraints without a
+`Constraint` span — substitution failure inside a `requires`-expression
+leaves no specialization row, no committed key, and no miss. Such a
+dependent entry (and its owning holder in `holder_coverage`) therefore
+answers `Incomplete(Uncovered(requires-expr))` rather than recording SFINAE
+failure rows into `specs()`, preserving §18.9.3's contract and failing
+closed across all silent requirement positions without any row exemption.
+
+**No exemption.** Rows of the entry's group or of a twin do not clear
+Clause A, Clause B, or `requires-expr`. They are tested after the existing
+`Uncovered` kinds; the first kind that applies is reported.
+
+The twins of an entry are the entries at its offset in the paired parts.
+`selection_group(ast, ix, id)` returns them with the parts, or the gap that
+leaves the group unknown. A group is closed when every other declaration of
+the entity pairs or does not write the part, and open when one has no
+region table (`NoRegion`) or fails a leg (`NotEquivalent`, `Shape`,
+`Found{at}`). A site in a unique part, or whose owner (its `enclosing`,
+lifted from a parameter) has one declaration, is a closed group of one.
+Kiln substitutes one copy of a part per specialization or key and does not
+say which (the first declaration's head and trailing requires-clause, the
+named declaration's class template head, the definition's partial
+specialization, the in-class `noexcept`; spec/sema-templates.md): the rows
+of a name are the rows of its group.
+
+**Complete.** `Complete` means: for every substitution of a part of the
+group that the unit, a carried prefix or an image completed, each
+resolution at the name is a row (`specs_of` or keyed, any outcome) of a
+member of the group. No rows: none resolved it. Otherwise the answer is
+`Incomplete(gap)`, the first that holds, in this order:
+
+| gap | when |
+|---|---|
+| `NotPattern` | the entry is not `DEPENDENT` |
+| `KeysOff` | keys were off |
+| `UnitErrors` | the unit had an error (declarations that failed to match are not chained) |
+| `Unrecorded` | an `unrecorded()` source covers a member: a prefix's or module's file holds it, or a module left keys out |
+| `SuspendedInstantiation` | `suspended_instantiations() != 0` |
+| `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
+| `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
+| `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
+| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+
+The index is reported so that a client applies its own `SpecMissFrame`
+filter.
+
+**Substitution evidence.** `Complete` is never the answer to missing
+evidence. Each member entry of the group is classified by its innermost
+part (with no part: by its site owner) into one evidence class:
+
+1. *Keyed.* The part belongs to a substitution kind (§18.14.11) of its
+   owner. Evidence is the closed key account (clauses A and B).
+2. *Eager.* The part is `Members`, or the entry has no part and its site
+   owner is a class. Evidence: for every complete concrete instantiation S
+   of the owning class pattern in the unit (implicit instantiation,
+   explicit instantiation declaration, explicit instantiation definition,
+   or instantiated class-scope explicit specialization: a class that is not
+   itself a pattern or user-written explicit specialization and whose
+   instantiation chain reaches the pattern), the entry (or a twin in its
+   closed group) has a row whose specialization is S or a member of S. A
+   missing S—or any unclassifiable specialization state—answers
+   `Incomplete(Uncovered(UnsubstitutedPart))`, or `FriendTemplateDecl`
+   inside a friend declaration. No such S is evidence that nothing was
+   selected.
+3. *Lazy, trusted.* The `(owner, part)` pair is in the table below. Kiln
+   substitutes the whole part whenever an instantiation needs it and
+   records a row or a miss; zero rows stand.
+4. *Lazy, untrusted.* Every other pair, and every no-part entry whose site
+   owner is neither a class nor a non-static data member. Evidence as in 2,
+   against the nearest enclosing instantiable pattern E: the class holding
+   a friend declaration; the function (or class/variable) holding a
+   block-scope declaration or a lambda; the function itself when it has no
+   definition in the unit. A row is required for every complete
+   instantiation (class) or instantiated definition (function) of E across
+   all instantiation kinds (implicit, explicit instantiation declaration,
+   explicit instantiation definition); for a declared-only function, for
+   every specialization of it. Any unclassifiable specialization state
+   fails closed as in 2.
+
+Owners: F = function (template) at namespace or class scope, or member
+function, constructor, destructor or conversion function (template) of a
+templated class; H = friend function (template) *defined* in the class;
+L = lambda; K = member function of a local class; V = variable template or
+static data member; D = non-static data member.
+
+| part | trusted owners |
+|---|---|
+| `Body`, `ConstexprBody`, `FunctionDefault`, `DefaultArg` | F, H, L, K |
+| `Noexcept`, `Constraint`, `Explicit` | F, H, L, K |
+| `Contract` | F with a definition in the unit, H, K |
+| `VarInit` | V |
+| no part | D (default member initializer) |
+
+Not trusted, for example: any part of a friend declaration that is not a
+definition; `Noexcept` and `Contract` of a block-scope function
+declaration; `Contract` of a lambda or of a function with no definition in
+the unit; a no-part entry owned by a function. The friend predicates of
+the gap table stay; they add `FriendTemplateDecl` and are checked first.
+
+**Quiet windows.** Four places switch a recording table off for a
+comparison, a probe or a replay (`WrittenRefs::enter_quiet` /
+`leave_quiet`): the comparison of a member template redeclaration's
+constraints, the alias key root replay, the retyping of an instantiated
+body's parameters, and the operator-lookup
+probe of the known-divergence check. A frame that begins to define a
+specialization, member or part of its signature or definition inside a
+quiet window adds one to `suspended_instantiations`. Substituting default,
+explicit or deduced template arguments computes inputs. The frame that
+uses them to instantiate a specialization counts separately. A quiet
+alias expansion leaves no cache entry. Creating a cached function
+specialization signature, completing its deferred explicit-specifier,
+or filling the satisfaction or atomic-constraint cache in a quiet
+window adds one to the count. A later hit could reuse each result
+without written facts. A specialization owned by a closure allocated
+solely for canonical-root replay cannot be used by ordinary substitution:
+that replay creates a distinct closure and call-operator template.
+Snapshots and module images carry the count and the consumer adds it.
+
+**Token-less selections.** `holder_coverage(ast, ix, d)` answers for the
+token-less rows (§18.15) whose holder is a declaration or specialization of
+`d`'s entity (lifting function and template parameters to their declaring
+entity): `Complete` when every part of every declaration of the entity is
+in a closed group and no unit-wide gap (any `unrecorded()` source),
+uncovered kind, applicable miss (including any `spec_misses()` element
+whose `at` is a site owned by or inside the entity's parts), or open
+account exists for the entity.
+
+**Census and dump.** `coverage_census(ast, ix)` counts the answers of the
+dependent entries by class (`complete`, `complete-twins`, each gap's
+class). `-fkiln-dump-selection-coverage` (spec/driver.md) prints one line
+per dependent entry of the table, `coverage  <pos>
+complete|incomplete(<gap>) part=<part>[<index>] twins=<pos,...> rows=<n>`
+(`part`, `twins` and `rows`, the rows of the group, when the group is
+known), then `coverage-census  <class>  <count>` lines.
+
+**Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1`, a dependent entry located
+between the `<` and `>` of a recorded argument list written in the same
+file must have its id in [*lo*, *hi*); with keys on, the end of the unit
+adds four further checks, each fault a `drv_verify_written_refs`:
+
+1. *Partition.* No two spans of one declaration overlap without nesting,
+   and every covered `DEPENDENT` entry whose owner has more than one
+   written declaration lies in an innermost span covering its owner (or a
+   shared decl-specifier-seq span covering its owner, which fails closed as
+   `UnclassifiedPosition`).
+2. *Evidence enumeration.* Every concrete class, function, and variable
+   specialization in `ast.decls` that instantiates a pattern is present in
+   the substitution-evidence index (or its pattern is marked fail-closed).
+3. *Twin sweep.* For each closed group with a recorded resolution, replay
+   its reached part and the unread twins for the same specialization or
+   key arguments in a private semantic state. Local satisfaction replay
+   uses the original argument levels and point of instantiation. Carried
+   keys obtain a point from their recorded selection places. A replay that
+   reproduces the recorded choices checks each twin's result and
+   normalized selection rows. Different selections or a substitution
+   failure on one copy refute the pairing. The verifier copy leaves the
+   compiled unit's declarations, keys, and caches untouched. Replays that
+   cannot recover the original context do not establish a mismatch.
+4. *Quiet windows.* `suspended_instantiations() == 0`.
+
+**Cost and carriage.** Keys off, nothing is recorded; the one new branch
+is the quiet-window test on an instantiation frame push and a cache fill.
+Keys on, the new spans cost 12 bytes each. The index (about 6 bytes per
+entry plus the spans) is the client's. Snapshots and module images carry
+the new parts with the regions and the count; a restore rejects an unknown
+part as before, and a module image withholds a region whose spans are not
+contiguous, which opens the groups of that declaration (`NoRegion`).
+Pairing is computed by the consumer and never carried.
 
 ## 19. The declaration-extent table (WP-2090)
 
@@ -21784,7 +24533,11 @@ odr kinds: any of them makes the entity used.
   specialization is instantiated). A pattern witness alone sets `pattern`
   and the kind `Pattern`. A variable's witness is decided at the end of
   its full-expression, and a constant usable in constant expressions that
-  is only read there leaves none.
+  is only read there leaves none. When a value-dependent template argument
+  in a tracked template body has a known standard lvalue-to-rvalue conversion,
+  reads of local `constexpr` objects are decided at the instantiated
+  full-expression that contains the conversion. Trial conversions for
+  overload candidates leave the pattern witness pending.
 
   A witness is recorded on the entity that the named declaration
   declares, whatever scope the declaration is in. A block-scope `extern`
@@ -21792,13 +24545,15 @@ odr kinds: any of them makes the entity used.
   it redeclares. A block-scope variable that the template defines names
   itself.
 
-  An instantiation that keeps the position (a template argument in a
-  local's type, an array bound, an attribute argument) keeps the
-  declaration of the template definition in it. What the instantiation
-  uses is the entity that its own declaration declares. So each
-  block-scope declaration that an instantiation makes from a declaration
-  of the template definition records a *declared-from edge* between the
-  two entities, when they differ (`OdrUses::note_decl_edge`). The
+  Substituting a dependent naming position forms a witness for the
+  instantiated referent. This includes an argument that depends on the
+  address of a templated entity (spec/sema-templates.md §3.2).
+  When an instantiation reuses the definition's node for a naming
+  position, that node retains the declaration from the template definition.
+  What the instantiation uses is the entity that its own declaration
+  declares. Each block-scope declaration that an instantiation makes from
+  a declaration of the template definition records a *declared-from edge*
+  between the two entities when they differ (`OdrUses::note_decl_edge`). The
   instantiation's entity is its own (the copy of a block-scope variable
   the template defines, one per specialization) or one with linkage (the
   namespace-scope variable of a block-scope `extern` first declared in

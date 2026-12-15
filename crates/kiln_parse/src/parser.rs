@@ -174,6 +174,10 @@ pub struct Parser<'a, 'sm> {
     /// (never by parsing qualifiers or template arguments), attached to the
     /// member's recorded `WrittenRef` in `with_written_name`.
     pub(crate) wname_attempts: kiln_sema::AttemptBuf,
+    /// Template-id recognition record committed while parsing the current
+    /// [`Parser::wname`], linked to its `WrittenRef` in `with_written_name`
+    /// (§18.18).
+    pub(crate) wname_tid: Option<kiln_ast::written_refs::TemplateIdRecognitionId>,
     /// The qualifier link the last nested-name-specifier parsed leaves
     /// for the name after it (its last component's entry).
     pub(crate) nns_link: RefQualifier,
@@ -227,6 +231,9 @@ pub struct Parser<'a, 'sm> {
     /// [`Parser::parse_rhs`] (taken at its entry): its top-level commas
     /// are [`Parser::parse_paren_list_rest`]'s.
     pub(crate) comma_loc: Option<Loc>,
+    /// Nesting depth of active `parse_template_arg_list_in` calls; asserted
+    /// positive in `parse_template_argument` so every parsed list is recorded.
+    pub(crate) template_arg_list_depth: u32,
     /// False while parsing a template argument: a `>` or `>>` ends the
     /// argument instead of being an operator ([temp.names]/4, clang's
     /// `GreaterThanIsOperator`). Brackets restore it: see
@@ -588,6 +595,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname: None,
             wname_role: None,
             wname_attempts: kiln_sema::AttemptBuf::new(),
+            wname_tid: None,
             nns_link: RefQualifier::NONE,
             nns_last_loc: Loc::INVALID,
             member_ref_mark: None,
@@ -603,6 +611,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             cast_paren_list: None,
             paren_callee: None,
             comma_loc: None,
+            template_arg_list_depth: 0,
             greater_is_op: true,
             greater_off_depth: 0,
             pack_hint: false,
@@ -1007,6 +1016,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname: _,
             wname_role: _,
             wname_attempts: _,
+            wname_tid: _,
             nns_link: _,
             nns_last_loc: _,
             member_ref_mark: _,
@@ -1022,6 +1032,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             cast_paren_list: _,
             paren_callee: _,
             comma_loc: _,
+            template_arg_list_depth: _,
             greater_is_op: _,
             greater_off_depth: _,
             pack_hint: _,
@@ -1266,6 +1277,31 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// a declarator's source range ends).
     pub(crate) fn prev_lo(&self) -> Loc {
         if self.prev_lo == Loc::INVALID { self.loc() } else { self.prev_lo }
+    }
+
+    /// Returns the location of the previously consumed token when written-ref
+    /// recording is active and that token is a file-spelled `)` (WP-5204).
+    pub(crate) fn prev_file_rparen(&self) -> Option<Loc> {
+        if !self.s.records_written_refs() {
+            return None;
+        }
+        let prev = self.pos().checked_sub(1)?;
+        let tok = self.tok_at(prev);
+        (tok.kind == TokKind::Punct(Punct::RParen) && tok.span.lo.is_file()).then_some(tok.span.lo)
+    }
+
+    /// Records `loc` as a file-spelled closing `)` of a parsed construct after
+    /// which an added leading `::` cannot glue (WP-5204).
+    pub(crate) fn record_non_gluing_rparen(&mut self, loc: Loc) {
+        self.s.ast.non_gluing_rparens.insert(loc);
+    }
+
+    /// Records the previously consumed token as a non-gluing `)` when
+    /// written-ref recording is active and it is a file-spelled `)` (WP-5204).
+    pub(crate) fn note_non_gluing_rparen(&mut self) {
+        if let Some(loc) = self.prev_file_rparen() {
+            self.record_non_gluing_rparen(loc);
+        }
     }
 
     /// True at the end of input.
@@ -3445,10 +3481,20 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// [`Parser::parse_nested_name_nns`], stopping before the `::` at
     /// token index `limit` (left unconsumed) when there is one.
-    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
     pub(crate) fn parse_nested_name_upto(
         &mut self,
         limit: Option<usize>,
+    ) -> Result<Option<Qualifier>, ()> {
+        self.parse_nested_name_with_partial_args(limit, None)
+    }
+
+    /// Also captures the argument entries of a partial specialization
+    /// named in a qualified member declarator-id (§18.19).
+    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
+    pub(crate) fn parse_nested_name_with_partial_args(
+        &mut self,
+        limit: Option<usize>,
+        mut partial_args: Option<&mut Option<(u32, u32)>>,
     ) -> Result<Option<Qualifier>, ()> {
         let mut start = self.loc();
         let mut qual: Option<(DeclId, NnsId)> = None;
@@ -3610,7 +3656,36 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let name_span = self.bump().span;
             let loc = name_span.lo;
             self.nns_last_loc = loc;
-            let Some((args, _, _)) = self.parse_template_arg_list() else { return Err(()) };
+            let tid_cap = if self.s.records_template_id_recognitions() {
+                let cap_qual = if member.is_some() {
+                    self.s.member_qualifier_class()
+                } else {
+                    qual.map(|q| q.0)
+                };
+                if dep_prefix && kw.is_none() {
+                    self.s.capture_template_id_fixed(
+                        kiln_ast::written_refs::TemplateIdRecognitionBasis::DependentMember,
+                    )
+                } else {
+                    self.s.capture_template_id_from_class(class, cap_qual, kw)
+                }
+            } else {
+                None
+            };
+            let args_lo = partial_args.as_ref().map(|_| self.s.written_ref_len());
+            let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+                return Err(());
+            };
+            let args_span = args_lo.map(|lo| (lo, self.s.written_ref_len()));
+            let tid = self.record_template_id(
+                tid_cap,
+                Some(kiln_ast::names::DeclName::ident(name)),
+                name_span,
+                (langle, rangle),
+                kiln_ast::written_refs::TemplateIdContext::NestedName,
+                qual.is_some(),
+                false,
+            );
             let stop = limit == Some(self.pos);
             if !stop {
                 self.expect(Punct::ColonColon);
@@ -3653,6 +3728,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 }
                 return Err(());
             };
+            if let Some(out) = partial_args.as_deref_mut()
+                && self.s.ast.partial_spec_info(q.0).is_some()
+            {
+                *out = args_span;
+            }
             let prev_link = link;
             if self.s.records_written_refs() {
                 let tmpl = match class {
@@ -3660,6 +3740,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     _ => None,
                 };
                 link = self.s.note_written_nns(name_span, q.1, tmpl, link);
+                if link != prev_link
+                    && let kiln_ast::written_refs::QualLink::Entry(id) = link.link()
+                {
+                    self.s.link_template_id_entry(tid, id);
+                }
             }
             if !attempts.is_empty() {
                 let nns_place = (link != prev_link)

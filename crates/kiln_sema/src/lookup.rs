@@ -108,15 +108,25 @@ pub(crate) struct UdirArrival {
     pub from: UdirFrom,
 }
 
+/// The raw origins of a qualified namespace lookup.
+#[derive(Clone, Debug)]
+pub(crate) struct QualifiedLookupProvenance {
+    /// The name looked up.
+    pub name: DeclName,
+    /// Raw origins retained alongside the selected lookup representatives.
+    pub raws: Vec<DeclId>,
+    /// Every lookup representative has a verified origin in the walk.
+    pub complete: bool,
+    /// The result found distinct entities that are not an overload set.
+    pub ambiguous: bool,
+}
+
 /// The provenance of a scope walk or a qualified namespace search
 /// (spec/ast.md §18.7.1), returned beside its [`Found`] when asked for.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WalkProvenance {
-    /// A qualified namespace lookup's name and its final raw candidates.
-    /// The candidates follow the actual lookup's order and retain shadows.
-    pub qualified: Option<(DeclName, Vec<DeclId>)>,
-    /// The qualified result found distinct entities that are not an overload set.
-    pub qualified_ambiguous: bool,
+    /// A qualified namespace lookup's recorded candidates.
+    pub qualified: Option<QualifiedLookupProvenance>,
     /// Each declaration a nominated namespace contributed in the scope
     /// where the lookup stopped.
     pub udirs: Vec<UdirHit>,
@@ -125,7 +135,7 @@ pub(crate) struct WalkProvenance {
     /// The unqualified walk includes duplicate arrivals for route sets
     /// (WP-3961). Both walks keep first arrivals for the row path (WP-4004).
     pub udir_graph: Vec<UdirArrival>,
-    /// For a block-scope lookup that found a function or function template:
+    /// For a block-scope lookup that found a function, function template or using-shadow:
     /// the raw visible declarations directly in that block scope (before
     /// `filter` strips shadows, spec/ast.md §18.16, WP-3885). Empty for
     /// namespace/TU scopes (read directly via `ast.lookup_local(scope, name)`)
@@ -421,8 +431,9 @@ impl Sema<'_, '_> {
         self.note_lookup_mark();
         let record_qualified =
             prov && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit);
+        let mut origins = Vec::new();
         let holder = self.ast.primary_context(ctx);
-        let filtered = self.ast.walk_ns_qualified(
+        let filtered = self.ast.walk_ns_qualified_origins(
             &self.ast,
             ctx,
             name,
@@ -444,6 +455,7 @@ impl Sema<'_, '_> {
                     p.udirs.push(UdirHit { decl, nominated, via: UdirVia::Namespace(via) });
                 }
             },
+            record_qualified.then_some(&mut origins),
         );
         if p.udirs.is_empty() {
             p.udir_graph.clear();
@@ -453,7 +465,7 @@ impl Sema<'_, '_> {
             self.note_attempt_bound_lookup();
         }
         if record_qualified {
-            self.keep_qualified_candidates(&mut p, name, kind, &found);
+            self.keep_qualified_candidates(&mut p, name, kind, &found, origins);
         }
         (found, p)
     }
@@ -504,9 +516,16 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
         found: &Found,
+        origins: Vec<DeclId>,
     ) {
-        p.qualified = Some((name, found.found.clone()));
-        p.qualified_ambiguous = match kind {
+        let complete = found.found.iter().all(|d| origins.contains(d));
+        let mut raws = found.found.clone();
+        for raw in origins {
+            if !raws.contains(&raw) {
+                raws.push(raw);
+            }
+        }
+        let ambiguous = match kind {
             LookupKind::Namespace | LookupKind::Nested => {
                 self.is_ambiguous_namespace_scope_lookup(found)
             }
@@ -524,6 +543,7 @@ impl Sema<'_, '_> {
                     && self.is_ambiguous_lookup(found)
             }
         };
+        p.qualified = Some(QualifiedLookupProvenance { name, raws, complete, ambiguous });
     }
 
     /// Whether `found` from a `LookupKind::All` qualified lookup is ambiguous
@@ -610,12 +630,22 @@ impl Sema<'_, '_> {
         kind: LookupKind,
         loc: kiln_source::Loc,
     ) -> Found {
-        let found = self.lookup_in_dn(ctx, name, kind);
-        if self.records_namespace_lookup(ctx, loc) {
-            let mut p = WalkProvenance { scope: Some(ctx), ..Default::default() };
-            self.keep_qualified_candidates(&mut p, name, kind, &found);
-            self.written_walk_prov.declarators.insert(loc, p);
+        if !self.records_namespace_lookup(ctx, loc) {
+            return self.lookup_in_dn(ctx, name, kind);
         }
+        self.note_lookup_mark();
+        let mut origins = Vec::new();
+        let filtered = self.ast.filter_lookup_origins(
+            self.ast.lookup_local(ctx, name).iter_ordinary(),
+            kind,
+            &mut |d| self.accept(d, kind),
+            &mut |raw| self.module_visible_redecl_in(ctx, raw),
+            Some(&mut origins),
+        );
+        let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
+        let mut p = WalkProvenance { scope: Some(ctx), ..Default::default() };
+        self.keep_qualified_candidates(&mut p, name, kind, &found, origins);
+        self.written_walk_prov.declarators.insert(loc, p);
         found
     }
 
@@ -1092,6 +1122,7 @@ impl Sema<'_, '_> {
                         p.scope = self.enclosing_scope_decl(i);
                         p.in_block = true;
                         if purpose == WalkPurpose::NamespaceRoutes
+                            || found.found.iter().any(|&raw| self.ast.shadow_using(raw).is_some())
                             || found.decls.iter().any(|&d| {
                                 matches!(
                                     self.kind_of(d),

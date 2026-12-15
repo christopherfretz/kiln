@@ -979,6 +979,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// Installs the `#include` / `#embed` / `__has_include` resolver
     /// (default: [`NoIncludes`]).
     pub fn set_include_resolver(&mut self, r: Box<dyn IncludeResolver + 'd>) {
+        if let Some(rec) = self.record.as_deref_mut() {
+            rec.set_skipped_include_lookup(r.skipped_include_lookup());
+        }
         self.resolver = r;
     }
 
@@ -1059,6 +1062,16 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// The macro table.
     pub fn macros(&self) -> &MacroTable {
         &self.macros
+    }
+
+    /// The operand of the first active poison pragma for this identifier.
+    pub fn poisoned_at(&self, name: Symbol) -> Option<Loc> {
+        self.poisoned.get(&name).map(|span| span.lo)
+    }
+
+    /// Active poison pragmas by identifier and first operand location.
+    pub fn poisoned_identifiers(&self) -> impl Iterator<Item = (Symbol, Loc)> + '_ {
+        self.poisoned.iter().map(|(&name, span)| (name, span.lo))
     }
 
     /// The source manager.

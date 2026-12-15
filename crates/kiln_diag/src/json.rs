@@ -11,6 +11,7 @@ use crate::diag::{Diagnostic, FixIt};
 use crate::engine::DiagSink;
 use crate::layout::{self, Entry, EntryKind};
 use crate::options::DiagOptions;
+use crate::physical::{Physical, physical_loc};
 
 /// Escapes `s` as the contents of a JSON string (RFC 8259): `"` and `\`
 /// are backslash-escaped, `\n` `\r` `\t` `\u{8}` `\u{c}` use their short
@@ -111,6 +112,9 @@ fn entry_json(out: &mut String, sm: &SourceManager, e: &Entry, notes: Option<&[E
     opt_string(out, e.id.and_then(crate::DiagId::display_group).map(crate::Group::name));
     out.push_str(",\"option\":");
     opt_string(out, e.option.as_deref());
+    if let Some(id) = e.using_decl_id {
+        let _ = write!(out, ",\"using_decl_id\":{id}");
+    }
     if let Some(notes) = notes {
         out.push_str(",\"notes\":[");
         for (i, n) in notes.iter().enumerate() {
@@ -205,8 +209,14 @@ pub struct DiagRecord {
     pub group: Option<&'static str>,
     /// The bracketed suffix (`-Wunused-variable`), if any.
     pub option: Option<String>,
+    /// The using-declaration's AST index for an overload candidate found
+    /// through a shadow. It identifies a declaration in this parse only.
+    pub using_decl_id: Option<std::num::NonZeroU32>,
     /// The caret's location; `None` for a locationless diagnostic.
     pub location: Option<RecordLocation>,
+    /// Typed physical location of this diagnostic or note, unaffected by
+    /// `#line` directives (spec/diag.md §10.5).
+    pub physical: Physical,
     /// The notes printed under it, in order (attached notes and the
     /// macro-expansion notes the layout derives); empty for a note.
     pub notes: Vec<DiagRecord>,
@@ -234,15 +244,29 @@ fn record_of(sm: &SourceManager, e: &Entry) -> DiagRecord {
     } else {
         None
     };
+    let physical = physical_loc(sm, e.raw_loc);
     DiagRecord {
         id: e.id,
         level: e.level,
         message: e.message.clone(),
         group: e.id.and_then(crate::DiagId::display_group).map(crate::Group::name),
         option: e.option.clone(),
+        using_decl_id: e.using_decl_id,
         location,
+        physical,
         notes: Vec::new(),
     }
+}
+
+/// Converts a single emitted [`Diagnostic`] into a [`DiagRecord`]
+/// (spec/diag.md §10.4-§10.5).
+#[must_use]
+pub fn diag_record(sm: &SourceManager, opts: &DiagOptions, d: &Diagnostic) -> Option<DiagRecord> {
+    let entries = layout::layout(sm, d, opts.macro_backtrace_limit, opts.clang_compat);
+    let (head, notes) = entries.split_first()?;
+    let mut r = record_of(sm, head);
+    r.notes = notes.iter().map(|n| record_of(sm, n)).collect();
+    Some(r)
 }
 
 /// `records` (as a sink received them) as data (spec/diag.md §10.4): one
@@ -255,16 +279,7 @@ pub fn diag_records(
     opts: &DiagOptions,
     records: &[Diagnostic],
 ) -> Vec<DiagRecord> {
-    records
-        .iter()
-        .filter_map(|d| {
-            let entries = layout::layout(sm, d, opts.macro_backtrace_limit, opts.clang_compat);
-            let (head, notes) = entries.split_first()?;
-            let mut r = record_of(sm, head);
-            r.notes = notes.iter().map(|n| record_of(sm, n)).collect();
-            Some(r)
-        })
-        .collect()
+    records.iter().filter_map(|d| diag_record(sm, opts, d)).collect()
 }
 
 /// Renders `d` as one line of JSON (without the newline).

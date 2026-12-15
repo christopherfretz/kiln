@@ -14,6 +14,7 @@ use crate::diag::{Diag, Diagnostic, Level};
 use crate::groups::Flavor;
 use crate::ids::DiagId;
 use crate::options::DiagOptions;
+use crate::physical::{Physical, physical_loc};
 use crate::policy::{Policy, Severity};
 use crate::pragma::{PragmaSnapshot, Pragmas};
 
@@ -547,26 +548,30 @@ impl<'sm> DiagEngine<'sm> {
                     level: Level::Fatal,
                     message: crate::template::render(DiagId::diag_too_many_errors.template(), &[]),
                     span: Span::INVALID,
+                    physical: Physical::NoLocation,
                     labels: Vec::new(),
                     fixits: Vec::new(),
                     option: Some("-ferror-limit=".to_string()),
                     notes: Vec::new(),
+                    using_decl_id: None,
                 },
                 Vec::new(),
             )
         } else {
             let message = d.message();
-            let notes = d.notes.iter().map(Diagnostic::from_note).collect();
+            let notes = d.notes.iter().map(|n| Diagnostic::from_note(self.sm, n)).collect();
             (
                 Diagnostic {
                     id: Some(id),
                     level,
                     message,
                     span: d.span,
+                    physical: physical_loc(self.sm, d.span.lo),
                     notes,
                     labels: d.labels,
                     fixits: d.fixits,
                     option: option_suffix(id, level, &self.undef_prefixes),
+                    using_decl_id: d.using_decl_id,
                 },
                 d.args,
             )
@@ -642,7 +647,7 @@ impl<'sm> DiagEngine<'sm> {
             .into_iter()
             .map(|mut n| {
                 n.set_compat(self.clang_compat);
-                Diagnostic::from_note(&n)
+                Diagnostic::from_note(self.sm, &n)
             })
             .collect()
     }

@@ -240,6 +240,10 @@ pub struct ParseOptions {
     /// ([`kiln_sema::Sema::set_fault_no_boundary`]; a test hook).
     #[doc(hidden)]
     pub fault_no_boundary: bool,
+    /// Skip the typedef/alias probe in `act_on_nns_component_use` in debug
+    /// builds ([`kiln_sema::Sema::set_fault_skip_nns_probe`]; a test hook).
+    #[doc(hidden)]
+    pub fault_skip_nns_probe: bool,
     /// Record the main unit's constant results for a kind-2 module file
     /// ([`ParsedTu::carried`], spec/modules.md §11.11).
     pub record_carried: bool,
@@ -340,6 +344,7 @@ impl Default for ParseOptions {
             full_deduction: false,
             full_redecl_scan: false,
             fault_no_boundary: false,
+            fault_skip_nns_probe: false,
         }
     }
 }
@@ -577,6 +582,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_verify_written_refs(opts.verify_written_refs);
     s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     s.set_fault_no_boundary(opts.fault_no_boundary);
+    s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     s.set_written_ref_marks(opts.written_ref_marks);
     s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
@@ -804,6 +810,10 @@ fn finish_tu<'a, 'sm>(
     // No instantiation follows: the discarded-only marks are decided
     // (spec/ast.md §18.14.14), before the verifier reads them.
     s.finalize_discard_marks();
+    // Selection coverage answers `UnitErrors` (spec/ast.md §18.19).
+    if s.has_errors() {
+        s.ast.written_refs.note_unit_errors();
+    }
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
     }
@@ -859,9 +869,14 @@ fn finish_tu<'a, 'sm>(
     }
     let tokens = src.token_count();
     // The splits are known only now (spec/parse.md §2.6).
-    let token_table = src
-        .take_token_rows()
-        .map(|rows| TokenTable::build(rows, &ast.split_greaters, src.source_manager()));
+    let token_table = src.take_token_rows().map(|rows| {
+        TokenTable::build(
+            rows,
+            src.take_pragma_identifiers(),
+            &ast.split_greaters,
+            src.source_manager(),
+        )
+    });
     let tu = ParsedTu {
         ast,
         oven,
@@ -1001,6 +1016,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_verify_written_refs(opts.verify_written_refs);
     p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     p.s.set_fault_no_boundary(opts.fault_no_boundary);
+    p.s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     p.s.set_written_ref_marks(opts.written_ref_marks);
     p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).

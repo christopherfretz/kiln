@@ -34,7 +34,7 @@ mod availability;
 mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
-pub use bmi_ast::{NamespaceRename, decl_identity_key};
+pub use bmi_ast::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 mod bmi_image;
 mod builtins;
 mod c_decl;
@@ -200,7 +200,7 @@ pub use ambient::{
     AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot, PosChannel, PosRead,
 };
 pub use bmi_ast::CarriedSection as CarriedConstants;
-pub use bmi_image::{CensusRow, ImageCensus, ModuleImage};
+pub use bmi_image::{CensusRow, IMAGE_VERSION as MODULE_IMAGE_VERSION, ImageCensus, ModuleImage};
 pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
 pub use contracts::{ContractDeclKind, ContractScope};
 pub use decl::{NameClass, TagDefinedIn, TagUse};
@@ -237,7 +237,7 @@ pub use written_keys::{AttemptBuf, PartRead, ShadowFailedRepeat, TagHeadReads};
 pub use written_keys::{
     inst_event_work, reset_inst_event_work, reset_trait_init_work, trait_init_work,
 };
-pub use written_refs::MeasuredName;
+pub use written_refs::{MeasuredName, TemplateIdCapture, TemplateIdRecordSite};
 
 /// A delayed-typo diagnostic held for the end of its full-expression
 /// ([`Sema::begin_delayed_typos`]): its sequence number and the recovery

@@ -27,9 +27,9 @@ mod definition_candidates;
 pub mod deps;
 pub use definition_candidates::{
     DefinitionCandidate, DefinitionCandidates, DefinitionCandidatesError, OpenDefinitionLookup,
-    definition_candidate_row, definition_candidates,
+    definition_candidate_row, definition_candidates, definition_candidates_after_move,
 };
-pub use kiln_sema::{NamespaceRename, decl_identity_key};
+pub use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 pub mod entry;
 pub mod env;
 pub mod exact_path;
@@ -51,7 +51,18 @@ mod pch_snapshot;
 /// start and prints the report before it exits.
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
-pub use placement::{Placement, PlacementReason, placement_admissible};
+pub use placement::{
+    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
+    ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
+    PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
+    UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
+    external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
+    placement_admissible_in, placement_admissible_in_with_evidence,
+    placement_admissible_in_with_options, placement_admissible_with_evidence,
+    placement_admissible_with_options,
+};
+mod using_decl;
+pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;
 pub mod pp_cmd;
 pub use designator::{
@@ -62,15 +73,26 @@ mod requal;
 #[doc(hidden)]
 pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use requal::{
-    AddedUsingDirective, Before, BoundarySide, InPlaceMemberDeclaratorEdit, Landing, LandingReason,
-    LanguageLinkage, LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit,
-    MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, ProjectedNamespace,
-    RequalReason, RequalSession, SplitRedeclaration, SplitRedeclarations, SplitSegmentRefusal,
-    SplitSide, UnchangedDeclarator, placement_certificate, requal_admissible, respell_admissible,
-    respell_admissible_projected, respell_member_declarator_admissible,
-    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
-    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
-    respell_stringized_argument_admissible,
+    AddedUsingDirective, AdlScope, Before, BoundarySide, DependentLost, DependentRow,
+    DependentSiteRefusal, ForwarderPlacement, ForwarderPreview, ForwarderReason, ForwarderRefusal,
+    ForwarderUnproved, InPlaceMemberDeclaratorEdit, InstalledForwarder, Landing, LandingReason,
+    LanguageLinkage, LanguageLinkageRecord, LinkageLang, LostAdl, LostDefinition,
+    MacroArgumentEdit, MemberDeclaratorEdit, MemberDeclaratorForm, NamespaceIntroduction,
+    NamespaceIntroductionKind, NamespaceIntroductionVisibility, NamespaceIntroductionsError,
+    NamespacePrimaryVisibility, NoEvidenceReason, OpeningWrapSegment, PlacementCertificate,
+    ProjectedNamespace, RenameRulePlan, RenameRuleRefusal, RenamedHeader, RequalReason,
+    RequalSession, RetainedNamespaceLookup, SplitDirectiveId, SplitDirectivePair,
+    SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
+    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitReopenChain,
+    SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, SplitSide, TemplateIdObserver,
+    TemplateIdParseRefusal, TemplateIdSite, UnchangedDeclarator, UnplacedMember,
+    dependent_site_admissible, forwarder_admissible, namespace_introductions,
+    placement_certificate, projected_respell_target, rename_rule_plan, requal_admissible,
+    respell_admissible, respell_admissible_projected, respell_admissible_written,
+    respell_member_declarator_admissible, respell_member_declarator_in_place,
+    respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
+    respell_out_of_line_in_place, respell_stringized_argument_admissible,
+    template_id_parse_admissible,
 };
 pub mod rsp;
 pub mod sanitize;
@@ -86,6 +108,11 @@ pub mod time_trace;
 pub mod toolchain;
 mod used_undefined;
 pub use used_undefined::used_but_undefined;
+mod using_declaration_routes;
+pub use using_declaration_routes::{
+    AdlUsingRoutes, UsingDeclarationBinding, UsingDeclarationRoutes, UsingDeclarationStep,
+    UsingRouteUnknown, spec_using_declaration_routes, using_declaration_routes,
+};
 mod using_directive_openings;
 pub use using_directive_openings::{
     NamespaceAliasDependency, NamespaceOpening, UsingDirectiveOpeningError,

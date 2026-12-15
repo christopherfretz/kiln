@@ -1461,6 +1461,14 @@ non-conditional directive in a skipped group is not recorded. When the file ends
 dead ones included, is flagged `UNTERMINATED` and its chain has no
 `#endif`.
 
+**Prefix main files and resolved system flag (WP-5217).** When recording is
+enabled (in both `Full` and `Structure` scope), `PpRecord::prefix_main_files()`
+preserves prior main files replaced by `Preprocessor::enter_next_main_file`
+(preserved when narrowing `Full` to `Structure` and validated on snapshot
+restore), and `Inclusion::resolved_system` records whether the resolved file
+itself came from a system search directory (or relative to a system header),
+before inheriting its includer's system characteristic.
+
 **Guards and `#pragma once`.** `is_guard()` marks the opener whose macro
 is kiln's controlling macro for the file (the multiple-include
 optimization, clang's controlling macro): a top-level `#ifndef X` or
@@ -2998,6 +3006,14 @@ from a snapshot, refusing every span as the compile without it does;
 (`written_range_volatile_events_survive_real_pch_restore`: the same
 through a real `.pch` against `-include`) and
 `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
+
+**Written macro token (`PpRecord::written_macro_token`, WP-5176).**
+Given the full span of one file token, this query identifies a recorded
+replacement-list token or collected macro argument. It uses the original
+definition or argument even when preprocessing delivers no copy. A
+replacement-list operator or parameter and plain file text give `Ok(None)`.
+A gap or an unusable source range gives `NoWritten`. The fates query still
+supplies the evidence for each copy of the token.
 
 **Replacement-list token spans (`PpRecord::body_tokens`, WP-5023).**
 `PpRecord::body_tokens(sm, def, first, last) -> Option<Written>` returns

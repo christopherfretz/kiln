@@ -134,7 +134,17 @@ impl Substituter<'_, '_, '_> {
     /// the function type's begin, where a dynamic one's types are
     /// checked.
     fn subst_exc_spec(&mut self, p: &FuncProto, at: Loc, loc: Loc) -> SubstResult<ExcSpec> {
-        Ok(match self.sema.ast.types.exc_spec(p) {
+        self.sweep_exc_spec(self.sema.ast.types.exc_spec(p), at, loc)
+    }
+
+    /// Substitute an exception specification independently of its prototype.
+    pub(crate) fn sweep_exc_spec(
+        &mut self,
+        exc: ExcSpec,
+        at: Loc,
+        loc: Loc,
+    ) -> SubstResult<ExcSpec> {
+        Ok(match exc {
             ExcSpec::NoexceptExpr { expr, value }
                 if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
                     || self.needs_rebuild(expr) =>

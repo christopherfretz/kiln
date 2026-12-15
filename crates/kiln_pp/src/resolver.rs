@@ -23,10 +23,12 @@ use kiln_source::{FileId, SourceManager};
 
 use crate::include::{
     EmbedData, EmbedRequest, IncludeKind, IncludeRequest, IncludeResolver, ResolvedInclude,
+    ResolvedSkippedHeader, SkippedIncludeLookup, SkippedLookupResult,
 };
 use crate::lookups::{Found, Lookup, LookupForm, LookupLog, Recorder};
 use crate::search::{
-    Characteristic, HeaderFs, SearchList, join_path, parent_dir, suggest_include_name,
+    Characteristic, HeaderFs, SearchList, SkippedFsProbe, SkippedHeaderFs, join_path, parent_dir,
+    suggest_include_name,
 };
 
 /// Something header search found that the `-M` dependency output wants
@@ -775,5 +777,85 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
             .filter(|d| d.path.starts_with('/'))
             .map(|d| (d.path.as_str(), d.characteristic.is_system()));
         Some(suggest_include_name(sm.file_name(file), dirs, main_dir, &cwd.to_string_lossy()))
+    }
+
+    fn skipped_include_lookup(&self) -> Option<Arc<dyn SkippedIncludeLookup>> {
+        let fs = self.fs.skipped_fs()?;
+        Some(Arc::new(HeaderSearchSkippedLookup { fs, list: self.list.clone() }))
+    }
+}
+
+#[derive(Debug)]
+struct HeaderSearchSkippedLookup {
+    fs: Arc<dyn SkippedHeaderFs>,
+    list: SearchList,
+}
+
+impl SkippedIncludeLookup for HeaderSearchSkippedLookup {
+    fn resolve_skipped(
+        &self,
+        sm: &SourceManager,
+        name: &str,
+        angled: bool,
+        includer_search_name: Option<&str>,
+    ) -> SkippedLookupResult {
+        if name.starts_with('/') {
+            return match self.fs.probe_file(sm, name, true) {
+                SkippedFsProbe::Found { key, sm_file, text: Some(text) } => {
+                    SkippedLookupResult::Found(ResolvedSkippedHeader {
+                        key,
+                        sm_file,
+                        search_name: name.to_owned(),
+                        text,
+                    })
+                }
+                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque => {
+                    SkippedLookupResult::Opaque
+                }
+                SkippedFsProbe::Missing => SkippedLookupResult::NotFound,
+            };
+        }
+        if !angled {
+            let dir = includer_search_name.map_or(".", parent_dir);
+            let path = join_path(dir, name);
+            match self.fs.probe_file(sm, &path, true) {
+                SkippedFsProbe::Found { key, sm_file, text: Some(text) } => {
+                    return SkippedLookupResult::Found(ResolvedSkippedHeader {
+                        key,
+                        sm_file,
+                        search_name: path,
+                        text,
+                    });
+                }
+                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque => {
+                    return SkippedLookupResult::Opaque;
+                }
+                SkippedFsProbe::Missing => {}
+            }
+        }
+        let start = if angled { self.list.angled_start() } else { 0 };
+        for dir in &self.list.dirs()[start..] {
+            let is_platform_angle =
+                angled && (dir.characteristic.is_system() || dir.origin.is_toolchain());
+            let path = join_path(&dir.path, name);
+            match self.fs.probe_file(sm, &path, !is_platform_angle) {
+                SkippedFsProbe::Found { sm_file, .. } if is_platform_angle => {
+                    return SkippedLookupResult::PlatformSystem { sm_file };
+                }
+                SkippedFsProbe::Found { key, sm_file, text: Some(text) } => {
+                    return SkippedLookupResult::Found(ResolvedSkippedHeader {
+                        key,
+                        sm_file,
+                        search_name: path,
+                        text,
+                    });
+                }
+                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque => {
+                    return SkippedLookupResult::Opaque;
+                }
+                SkippedFsProbe::Missing => {}
+            }
+        }
+        SkippedLookupResult::NotFound
     }
 }
