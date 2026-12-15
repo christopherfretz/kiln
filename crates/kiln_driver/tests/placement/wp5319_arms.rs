@@ -164,6 +164,48 @@ fn error_unit(
     assert!(result.value.is_some());
 }
 
+/// With no skipped definition, only the observed retry checks the
+/// command's preprocessing status. Its sole receipt is the empty ALT arm.
+#[test]
+fn wp5319_preprocessing_errors_disable_arm_only_retry() {
+    let dir = scratch::scratch("wp5319-arm-only-retry");
+    let defs = format!("{API}#ifdef ALT\n#else\n{LIVE}\n#endif\n");
+    let call = "namespace legacy { DECL(one); int anchor(); int moved(); }\n";
+    let control = format!("{defs}{call}");
+    let mut unexpected = Vec::new();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            with_front_end(&dir, compat, &[], &control, scope, |u| {
+                assert!(!u.pp.has_preprocessing_error());
+                let ev = u.at_opts(before(&control, "int moved();"), &both()).unwrap();
+                let text = "#ifdef ALT";
+                let pos = before(&control, text);
+                let arm = WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(u.main).to_owned(),
+                    chain_id: 1,
+                    arm_index: 0,
+                    byte_range: (
+                        u32::try_from(pos).unwrap(),
+                        u32::try_from(pos + text.len()).unwrap(),
+                    ),
+                    condition_text: text.to_owned(),
+                };
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([arm].into()));
+            });
+            for src in [format!("{control}#error boom\n"), format!("{defs}#if 1 +\n#endif\n{call}")]
+            {
+                error_unit(&dir, compat, scope, &src, false, |u| {
+                    let verdict = u.at_opts(before(&src, "int moved();"), &both());
+                    if !matches!(verdict, Err(R::ConditionalArmChangesScope { .. })) {
+                        unexpected.push(format!("{compat} {scope:?} {src} => {verdict:?}"));
+                    }
+                });
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}
+
 #[test]
 fn wp5319_preprocessing_errors_disable_observed_retry() {
     let dir = scratch::scratch("wp5319-errors");
