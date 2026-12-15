@@ -4938,7 +4938,7 @@ fn eval_skipped_file_local(
                     mention_a5_deps = A5Deps::None;
                     is_unstable = false;
                 } else if entry.a7_closed {
-                    if table.a7.as_ref().is_some_and(|a| a.invalid.contains(&(true, span.lo))) {
+                    if table.a7.as_ref().is_some_and(|a| !a.use_site(true, span.lo)) {
                         is_hot = true;
                         is_hot_a5 = true;
                         is_unstable = true;
@@ -5547,6 +5547,7 @@ impl ConfigScopeIndex {
         }
         table.finalize(sm, pp, &interner, &cond_arm_map, opts);
         if let Some(mut proofs) = table.a7.take() {
+            proofs.locations(ast, sm, pp);
             proofs.scan(&table, &interner, opts, sm, pp, &raw_instances, &skipped_cache);
             table.a7 = Some(proofs);
         }
@@ -5895,8 +5896,7 @@ impl ConfigScopeIndex {
             }
         }
 
-        let mut a7 = table.a7.map(|a| a.index).unwrap_or_default();
-        a7.propagate(&instances);
+        let a7 = table.a7.map(|a| a.finish(&instances)).unwrap_or_default();
         Self {
             a7,
             has_bmi_image,
@@ -11460,7 +11460,7 @@ fn analyze_instance(
                     mention_a6_deps = A6Deps::None;
                     witness = None;
                 } else if entry.a7_closed {
-                    if table.a7.as_ref().is_some_and(|a| a.invalid.contains(&(false, span.lo))) {
+                    if table.a7.as_ref().is_some_and(|a| !a.use_site(false, span.lo)) {
                         is_hot = true;
                         is_hot_a5 = true;
                         is_unstable = true;
@@ -12768,10 +12768,7 @@ fn scan_macro_group(
                     // Rule P on `paste*` references inside a mention's group
                     // (including inside shielded groups).
                     if ae.a7_closed
-                        && table
-                            .a7
-                            .as_ref()
-                            .is_some_and(|a| a.invalid.contains(&(scratch, span.lo)))
+                        && table.a7.as_ref().is_some_and(|a| !a.use_site(scratch, span.lo))
                     {
                         set_hot(HazardCause::UserPaste, true);
                         has_unstable = true;
