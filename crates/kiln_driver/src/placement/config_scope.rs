@@ -2882,6 +2882,9 @@ struct RuleEA5SkippedSite {
 
 /// Lazily built, cached configuration-scope index for a finished unit.
 pub(crate) struct ConfigScopeIndex {
+    /// Keep the exact snapshot of transitive skipped user headers. The
+    /// per-command annotation check must see the same text as placement.
+    skipped_sources: Option<Box<SourceManager>>,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -5123,6 +5126,7 @@ impl ConfigScopeIndex {
     fn build(ast: &Ast, sm: &SourceManager, pp: &PpRecord, index: &PlacementIndex) -> Self {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
+                skipped_sources: None,
                 has_bmi_image: true,
                 defined_in_macro: DefinedInMacro::Absent,
                 cond_arm_map: CondArmMap::default(),
@@ -5842,6 +5846,8 @@ impl ConfigScopeIndex {
         }
 
         Self {
+            skipped_sources: (!skipped_cache.files.is_empty())
+                .then(|| Box::new(skipped_cache.scratch_sm)),
             has_bmi_image,
             defined_in_macro: table.defined_in_macro,
             cond_arm_map,
@@ -14165,6 +14171,7 @@ mod tests {
             },
         );
         let cs = ConfigScopeIndex {
+            skipped_sources: None,
             has_bmi_image: false,
             defined_in_macro: DefinedInMacro::Absent,
             cond_arm_map: CondArmMap::default(),
