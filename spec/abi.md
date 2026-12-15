@@ -2700,11 +2700,13 @@ Compare groups by the opaque key, then compare variant and spelling
 within each group. A `DeclId` is local to one parse. The file offset,
 diagnostic name and position in the vector are not cross-image keys.
 
-The symbol set is either complete or `Err(LinkageUnknown)`. Missing
-identity, unsupported attribute or mangling evidence, unavailable
-layout, and undecided initialization invalidate the entire group. A
-known `NoSymbol` has an empty set. Preserve unknown results when replaying
-a shard. Treating an unknown set as empty can mask a missing provider.
+The symbol set is either complete or `Err(LinkageUnknown)`. Unsupported
+attribute or mangling evidence, unavailable layout and undecided
+initialization invalidate the entire group. A known `NoSymbol` has an
+empty set even if the declaration has no comparison key. An independent
+descriptor obligation still applies. Every nonempty group requires a key.
+Preserve unknown results when replaying a shard.
+Treating an unknown set as empty can mask a missing provider.
 
 Names come from `kiln_abi::mangle` with the command's compatibility
 level, module ownership, language linkage, assembler labels and ABI tags.
@@ -2732,6 +2734,20 @@ initializer requiring startup work can retain an otherwise discardable
 object, and a constant-initialized non-discardable `thread_local`
 definition exports a wrapper without a dynamic initialization function.
 
+### Template specializations (WP-5342)
+
+The record refines the general emission query after end-of-unit
+instantiations. A direct implicit function specialization with no
+definition, odr-use, virtual obligation, retention or module ownership
+may be a deduction candidate or exist only for an unevaluated operand.
+For `OnUse(ImplicitInstantiation)` and `Elsewhere(NoDefinition)` this
+case yields `NoSymbol(DeclarationOnly)`. An invalid candidate yields
+`NoSymbol(FailedSubstitution)` only when each declaration is invalid
+and records a trapped function-signature or explicit-specifier
+substitution failure. An invalid flag alone proves neither outcome.
+Explicit instantiation requests, definitions and variable templates
+keep their usual provider, initialization and retention rules.
+
 ### Symbol dependencies (WP-5336)
 
 For planning, retain `FrontEndOptions::written_refs` before parsing the
@@ -2755,6 +2771,15 @@ The standard short forms also record their implicit namespace and fixed
 template arguments. A guard, thunk, TLS auxiliary or class descriptor
 uses the visits of its own encoding. A fixed assembler label has no
 declaration-derived spelling.
+
+In the bare signature of a fully bound function specialization, a
+literal member identifier after a type qualifier (for example,
+`Traits<T>::type` or `Traits<T>::value`) is part of the primary pattern.
+The walker attributes the specialization, primary and encoded argument
+and qualifier declarations. It still requires each key. A free unresolved
+lookup or an unsupported qualifier remains undetermined. A numbered
+closure contributes its own identity and the declarations in its encoded
+signature.
 
 A dependency groups the physical spelling starts of references to that
 key within the contributing declaration, across its redeclarations and

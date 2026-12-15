@@ -1,6 +1,8 @@
 //! WP-5336. The eager symbol walk is the authority for reverse queries.
 #![forbid(unsafe_code)]
 mod scratch;
+#[path = "linkage_attribution/specializations.rs"]
+mod specializations;
 
 use kiln_ast::names::DeclName;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};

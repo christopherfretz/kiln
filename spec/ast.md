@@ -13965,9 +13965,24 @@ qualifier and explicit template arguments, plus the object and access form
 for a member. The key also preserves pack expansions, the operand and kind
 of a unary type or expression trait, and value initialization. A deduction
 guide identifies its class template and keeps its function signature.
-Unsupported expressions still make the key unavailable. An unconstrained
-namespace friend instantiated from a
-class template uses its instantiated signature, which also identifies its
+Dependent signatures preserve the parameter depth, position and kind of
+a pack in `sizeof...`, the operand of `noexcept`, and the condition and
+both arms of a conditional expression. A substituted non-type parameter
+encodes its replacement. Unsupported expressions still make the key
+unavailable.
+
+A specialization key (WP-5342) contains its kind, its primary template's
+identity and canonical arguments. Type aliases transparently name the
+same type. Each named entity in an argument uses its own semantic
+identity, recursively. A partial specialization retains its template
+head and canonical argument pattern. An instantiated member also identifies
+the owning specialization and the member pattern. Externally numbered
+closures use their semantic owner, call-operator template head and
+signature without a deduced result, and the discriminator among equal
+signatures. An unnumbered closure has no such identity.
+
+An unconstrained namespace friend instantiated from a class template
+uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
 identifies the introducer actually found, including its scope, nominated
