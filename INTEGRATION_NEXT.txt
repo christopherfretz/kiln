@@ -1,0 +1,19 @@
+integration/next (best effort; never a landing input)
+main b8819ce793170f9c99c15cf73014b3ccc90dc309
+pr -1785 r7 #1771 d544aa58c0ac9c03ac3b10e8a845152dd168066d (clean merge)
+pr -1787 #1784 c00236ce3f4f4bd9b6fd559ac177cd423e48b9f4 (placement tests ordered beside -1785's)
+pr -1790 #1785 bcb691d3bec1db7e2656d1b9d6923483dbeaee80 (compiler_call/spec as on the pin)
+pr -1816 r3 #1797 8501e9190c67c283e37e2ea2f12a2b5356bb1e53 (pieces.rs: identifier Pieces and the DefinedPieces bitset side by side)
+pr -1788 r4 #1787 36205dded0c6bf23e0e660d7dadba25634007f4f (NeutralityIndex field union; numeric_fallback split into definition_targets / prove_definitions / lazy prove; resource stdint alternatives table)
+pr -1793 r4 #1786 799313f32ac272722f041a637636deab72c6e5b4 (A5Deps Known(set, arms) + Unknown(cause, name); A5-first try_waive_hazard; record_a5/a5_policy_admits take options)
+pr -1795 r3 #1793 b457b8ee83db49804a6321bf76046a38f3530782 (mod union; cond_reach Context carries the scratch source manager)
+pr -1796 #1789 e4ec0f1578b2b8e139de07f57b5c2f4a895b82dc (mod skipped_definition; deprecated_annotation uses skipped_defines)
+pr -1798 #1790 14bb4d589d3b7eee597238f40f7fced64b1cc75a (carries -1794 e784b643a; -1816 cond_reach and -1794 derived_tests kept side by side; A7_PASTE_PRODUCTS bit 11)
+pr -1797 #1792 eeec6e3b1a269bd8731b686da217bc2569706da8 (reviewed head; scan_macro_group (scratch, inst_base, any_unread) union; local brackets before close_aliases)
+pr -1808 ext/wp-5325 60d44db09924a782a24374c0fa5dd815338d1ae4 (carries -1799 909f63b99; skipped #undef + signed-min fallbacks in definition_targets; resource stdint table gains INT64_MAX/INT64_MIN; guarded_alias_proofs passed last to scan_macro_group)
+pr -1800 ext/wp-5318 f2896ccea37b2065e81c6a191a8290bd002c1f5a (enum_alias after the A7-aware analyze_pp_def_neutrality; duplicate pp field dropped)
+pr -1819 r4 #1800 6ad5de3b474ed8d0ddf6e1f947d064bf0e092261 (clean merge)
+pr -1825 #1805 f79ad5599201715d679af233ba485d240a563d9b (clean merge)
+fix 8dbe4e96e (an unknown standalone A5 waiver defers to an exact admissible A5+A6 pair when A6 is on, in placement and the hazard sink; -1808 x -1793 r4)
+excluded -1802 (semantic conflict: check_index rework vs main's hazard sink), -1807 (semantic conflict: export_annotation Sites/positions rework vs -1795 r3 + -1793 r4), -1789 (parked), -1799 (parked; its commits are still carried inside -1808), -1817, -1813, -1579, -1580, -1581, -1699
+known: placement 239 passed, 11 failed, 2 ignored. wp5304 refuses_unproved_twins (-1788 x -1799 carried by -1808: guarded_fallback_arm has no equal-value check); wp5311 x1, wp5315 x5, wp5333 x4 (-1798 x -1816 r3: -1794 derived_tests and -1816 cond_reach both active; -1802 reconciles them). lib: numeric_fallback_candidates_filter_excludes_hot_a5_and_paste (-1788 test-only interner bug). linkage_attribution 32/32.
