@@ -388,15 +388,9 @@ impl Record<'_> {
         Emission::NoSymbol(NoSymbol::DeclarationOnly)
     }
 
-    fn entity(
-        &mut self,
-        d: DeclId,
-        kind: LinkageKind,
-        linkage: Linkage,
-        key: Option<Box<[u8]>>,
-    ) -> LinkageEntity {
+    fn definition(&self, d: DeclId, kind: LinkageKind) -> Option<DeclId> {
         let ast = self.ast;
-        let def = match kind {
+        match kind {
             LinkageKind::Function => ast.redecls_of(d).find(|&r| {
                 ast.decls.function(r).is_some_and(|f| {
                     // A failed candidate can inherit =delete or =default
@@ -408,7 +402,18 @@ impl Record<'_> {
             }),
             LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
             _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
-        };
+        }
+    }
+
+    fn entity(
+        &mut self,
+        d: DeclId,
+        kind: LinkageKind,
+        linkage: Linkage,
+        key: Option<Box<[u8]>>,
+    ) -> LinkageEntity {
+        let ast = self.ast;
+        let def = self.definition(d, kind);
         let emission = match kind {
             LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
             LinkageKind::Class => match self.emit.class(d) {
