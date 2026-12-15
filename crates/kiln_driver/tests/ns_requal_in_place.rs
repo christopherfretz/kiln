@@ -45,6 +45,16 @@ impl Sources {
         std_args: &[&str],
         check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
     ) {
+        self.check_with_record_scope(compat, std_args, kiln_pp::PpRecordScope::Full, check);
+    }
+
+    fn check_with_record_scope(
+        &self,
+        compat: &str,
+        std_args: &[&str],
+        scope: kiln_pp::PpRecordScope,
+        check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    ) {
         let path = self.0.join("main.cpp");
         let mut args: Vec<String> = std_args.iter().map(|s| (*s).to_owned()).collect();
         args.push("-fsyntax-only".to_owned());
@@ -54,6 +64,8 @@ impl Sources {
         opts.written_refs = true;
         opts.decl_extents = true;
         opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        opts.token_table = true;
         opts.record_lookups = true;
         let report = run_front_end("kiln++", &args, opts, |fe| check(fe)).unwrap();
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
@@ -285,6 +297,8 @@ fn in_place_qualification_checks_the_new_root_at_the_opening_token() {
     }
 }
 
+#[path = "ns_requal_in_place/forwarders.rs"]
+mod forwarders;
 #[path = "ns_requal_in_place/linkage_and_friends.rs"]
 mod linkage_and_friends;
 #[path = "ns_requal_in_place/macro_openings.rs"]
@@ -353,3 +367,7 @@ mod wp5254;
 mod wp5273;
 #[path = "ns_requal_in_place/wp5275.rs"]
 mod wp5275;
+#[path = "ns_requal_in_place/wp5278.rs"]
+mod wp5278;
+#[path = "ns_requal_in_place/wp5282.rs"]
+mod wp5282;
