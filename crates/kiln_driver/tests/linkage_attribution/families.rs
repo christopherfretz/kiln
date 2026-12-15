@@ -35,7 +35,7 @@ const NAMES: &[&str] = &[
 
 /// [temp.over.link], [dcl.type.decltype], [expr.cast] and [expr.unary].
 /// Real calls force specializations. Require keys, ABI names and completed
-/// attribution on both sides, including the direct static_cast reduction.
+/// attribution on both sides, including the direct `static_cast` reduction.
 #[test]
 fn expression_families_follow_a_namespace_move() {
     let post = SOURCE.replace("legacy", "acme");

@@ -161,7 +161,6 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.out.push(u8::from(n.has(ExprFlags::ARRAY_FORM)));
                 self.identity_expr(exprs.delete_operand(expr), depth)?;
             }
-            K::CXXNullPtrLiteralExpr | K::GNUNullExpr => self.ty(n.ty(), depth)?,
             K::FloatingLiteral => {
                 self.ty(n.ty(), depth)?;
                 self.value(exprs.literal_const(expr)?, depth)?;
@@ -203,7 +202,10 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.identity_expr(ExprId::try_new(n.a())?, depth)?;
                 }
             }
-            K::CXXScalarValueInitExpr | K::ImplicitValueInitExpr => self.ty(n.ty(), depth)?,
+            K::CXXNullPtrLiteralExpr
+            | K::GNUNullExpr
+            | K::CXXScalarValueInitExpr
+            | K::ImplicitValueInitExpr => self.ty(n.ty(), depth)?,
             K::CXXUnresolvedConstructExpr => {
                 self.out.push(n.aux() & 1);
                 self.ty(exprs.unresolved_construct_type(expr), depth)?;
