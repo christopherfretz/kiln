@@ -628,10 +628,10 @@ pays nothing for it.
         full path. Unchecked folds pay no `canonical_view` or `REJECTED_MASK`
         penalty and keep the leaf fast path even on compat-19 out-of-range
         enum globals.
-      - *Memoization and global cache hits*: `MemoVal` carries a `fold_flags`
+      - *Memoization and global cache hits*: `MemoVal` carries a `proof_flags`
         byte in its existing tail padding (low 4 bits = `FoldFlags`, bit 7 =
         `MEMO_VERIFIED`; PCH snapshot `FORMAT_VERSION` 206). Unchecked calls
-        insert unverified entries (`fold_flags == 0`) with the exact same
+        insert unverified entries (`proof_flags == 0`) with the exact same
         `Pending` layout and `finish_memo` check as before and hit any entry
         (verified or unverified). Checked calls (`RunState::checking`) ignore
         unverified memo hits, isolate per-call reliance via
@@ -763,7 +763,7 @@ pays nothing for it.
       | Lax read of non-constexpr `const` variable (`const double`, `const` class/array/pointer) or refolded non-constant variable (`fold_rvalue`) | `mem.rs` (`LAX_READ` in `check_ordered`), `value.rs:2079,2205` | **Reported** (`FoldFlags::LAX_READ`) |
       | Fold-mode redirect of by-copy lambda capture or P2686-unrepresentable variable outside a call (`fold_outer`) | `value.rs:1751,1763` (`resolve_global`) | **Reported** (`FoldFlags::LAX_READ`) |
       | Codegen/C-static fold extensions when explicitly enabled (`set_fold_float_ub`, `set_fold_leaks`, `set_fold_c_static`, including FP-environment ops via `fp_in_const_ctx` and the `Op::Speculate` lax non-constant exemption) | `lib.rs` (`fp_in_const_ctx`), `vm.rs` (`Op::Field`, `Op::FAdd..Op::FToI`, `Op::Speculate`, `ptr_add_synth`, `ptr_sub_synth`, `label_diff`), `vm/{wide,fast,builtins}.rs`, `value.rs:383` | **Reported** (`FoldFlags::FOLD_EXTENSION`) when enabled; **already a failure in silent mode** by default |
-      | Reliance carriers: memo hits (`MemoVal::fold_flags`), cached static globals (`Alloc::flags` bits 12..15), thawed pointers / pointer NTTPs (`thaw_ptr_raw` -> `resolve_var*`), compat-19 pre-evaluated `VarDecl`s / `ConstantExpr`s / NTTP arguments (`Ast::eval_rejected` + `bi::NOTE_REJECTED`) | `memo.rs`, `mem.rs`, `value.rs`, `compile.rs`, `kiln_ast/src/ast.rs`, `kiln_sema` | **Propagated** across fresh `Oven`s, unchecked-then-checked folds, and thawed/recorded constants without penalizing unchecked folds |
+      | Reliance carriers: memo hits (`MemoVal::proof_flags`), cached static globals (`Alloc::flags` bits 12..15), thawed pointers / pointer NTTPs (`thaw_ptr_raw` -> `resolve_var*`), compat-19 pre-evaluated `VarDecl`s / `ConstantExpr`s / NTTP arguments (`Ast::eval_rejected` + `bi::NOTE_REJECTED`) | `memo.rs`, `mem.rs`, `value.rs`, `compile.rs`, `kiln_ast/src/ast.rs`, `kiln_sema` | **Propagated** across fresh `Oven`s, unchecked-then-checked folds, and thawed/recorded constants without penalizing unchecked folds |
       | Speculative (`__builtin_constant_p`, `__builtin_object_size`) and contract-predicate (`Op::ContractTrial`) trials | `vm.rs` (`Oven::trial`) | **Excluded by design**: isolated (never merged into outer flags), matching compat-22 `Oven::evaluate` |
       | Signed integer overflow, div/rem by zero, bad shift, UB arithmetic | `vm.rs:1700`+, `arith.rs` | **Already a failure in silent mode** (only `fold_for_overflow` wraps via `vm.rs:2843`, which reports overflows directly) |
       | Dynamic memory leaks (default `fold_leaks == false`), dangling/automatic/thread-local/consteval/past-end-ref pointer results, uninitialized subobjects, lifetime-extended temporary with non-trivial dtor | `value.rs:383,569,780,813,994,1059,1147,1321,1659` | **Already a failure in silent mode** (`self.run.silent` only suppresses note formatting) |
@@ -776,7 +776,7 @@ pays nothing for it.
       | Compat-22 acceptances rejected by compat 19 (vector lanes, elementwise/reduction/x86 builtins, C++23 P2448R2 relaxed literal check, P2280 declared dynamic type, non-overlapping literal compare) | `compile.rs:6256,6271`, `compile/class.rs:63`, `compile/builtins.rs:1637,1678,1795`, `compile/vector.rs:174`, `compile/wide.rs:915,947`, `vm.rs:734,3571` | **Out of scope**: accepted by compat-22 `Oven::evaluate` |
 
     - Tests: `crates/kiln_oven/src/lib.rs`
-      (`fold_flags_and_policy_helpers`,
+      (`proof_flags_and_policy_helpers`,
       `memory_rejected_bits_propagate_on_reads_only`),
       `crates/kiln_driver/tests/try_fold_checked.rs`
       (`enum_range_root_and_call_depths_compat_19_and_22`,
@@ -2727,6 +2727,10 @@ take `_Float32x`/`_Float64x` operands directly. Test:
   recur on every evaluation that checks it), that started a nested
   evaluation (its side effects on sema and its separate report line must
   recur), or that allocated or freed heap memory.
+- A written-reference evaluation that observes indirect calls accepts
+  a memo entry only if a prior observation found no indirect call in
+  its execution. An executed indirect call suppresses memoization of
+  the calls that reached it (`run.no_memo`, WP-5084).
 - A hit charges everything the call cost when it ran: steps, calls,
   cumulative bytes, peak bytes above the live bytes at the call, arena
   above the arena at the call (checked against the memory limit), and

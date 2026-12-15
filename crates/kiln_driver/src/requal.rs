@@ -335,6 +335,46 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
     }
 
+    /// Diagnostic-only multi-hazard query for a TU-wide placement cut using
+    /// this session's configured [`PlacementOptions`] (spec/ast.md §4.3.1,
+    /// WP-5294).
+    #[must_use]
+    pub fn placement_hazards(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> crate::placement::PlacementHazardReport {
+        crate::placement::placement_hazards(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            offset,
+            self.placement_options(),
+        )
+    }
+
+    /// Diagnostic-only multi-hazard query for a scoped placement cut relative
+    /// to `outer` using this session's configured [`PlacementOptions`]
+    /// (spec/ast.md §4.3.1, WP-5294).
+    #[must_use]
+    pub fn placement_hazards_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> crate::placement::PlacementHazardReport {
+        crate::placement::placement_hazards_in(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            offset,
+            outer,
+            self.placement_options(),
+        )
+    }
+
     /// Uses the actual, independently admissible paste offsets for added
     /// declarations. Each location belongs to the destination opening in
     /// this unit. An addition without a supplied offset may have unknown

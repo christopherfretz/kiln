@@ -9,12 +9,10 @@ impl Pieces {
         self.0.insert(spelling.into());
     }
 
-    #[allow(dead_code, reason = "Used by the shared macro closure")]
     pub(super) fn contains(&self, spelling: &str) -> bool {
         self.0.contains(spelling)
     }
 
-    #[allow(dead_code, reason = "Used by the shared macro closure")]
     pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(AsRef::as_ref)
     }
@@ -37,5 +35,41 @@ impl Pieces {
             }
         }
         false
+    }
+}
+
+const TARGET: &[u8; 7] = b"defined";
+
+/// One bit per (start, end) substring of `defined`, so union is independent
+/// of paste chain length.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DefinedPieces(u64);
+
+impl DefinedPieces {
+    pub(super) fn insert(&mut self, spelling: &str) {
+        let n = spelling.len();
+        // A single complete spelling is not a paste of two or more pieces.
+        if n == 0 || n >= TARGET.len() {
+            return;
+        }
+        for (start, part) in TARGET.windows(n).enumerate() {
+            if part == spelling.as_bytes() {
+                self.0 |= 1 << (start * 8 + start + n);
+            }
+        }
+    }
+
+    pub(super) fn extend(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub(super) fn can_form_defined(self) -> bool {
+        let mut reachable = 1_u64;
+        for i in 0..TARGET.len() {
+            if reachable & (1 << i) != 0 {
+                reachable |= (self.0 >> (8 * i)) & 0xff;
+            }
+        }
+        reachable & (1 << TARGET.len()) != 0
     }
 }
