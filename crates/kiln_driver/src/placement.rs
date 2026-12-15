@@ -468,7 +468,7 @@ pub enum UnknownNeutralityReason {
     /// A definition of the macro is an alias for (or invokes) another macro
     /// whose expansion cannot be closed locally.
     MacroAlias,
-    /// A definition of the macro contains token pasting (`##` / `%:%:`).
+    /// A definition of the macro or a referenced macro uses an unproved token paste.
     TokenPaste,
     /// A `#define` of the macro occurred inside a skipped conditional group
     /// (`PpRecord::skipped_macros`), which carries no replacement list.

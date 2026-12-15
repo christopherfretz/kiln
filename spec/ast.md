@@ -3229,11 +3229,13 @@ The position must satisfy each step in order.
        macro that evaluates to `NonNeutral` (inheriting that referent's
        provenance; cycle-safe via an active visiting stack);
      - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
-       neutrality cannot be proven for this compile command because of token
-       pasting (`##`), an unclosable macro alias (`UnknownNeutralityReason::MacroAlias`:
-       a bare alias to an undefined name, a reference cycle `A -> B -> A` with no
-       non-neutral branch, or a reference to a macro whose own verdict is
-       `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
+       neutrality cannot be proven for this compile command because of an
+       unproved token paste (`##` or `%:%:`, reported as `TokenPaste` even through
+       macro aliases), an unclosable macro alias
+       (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
+       a reference cycle `A -> B -> A` with no non-neutral branch, or a reference
+       to a macro whose own verdict is `Unknown` for any reason other than
+       `TokenPaste`),
        a skipped `#define` (`skipped_macros`, which carries no replacement
        list), `push_macro`/`pop_macro`, a never-entered `#include`
        (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
@@ -3244,6 +3246,19 @@ The position must satisfy each step in order.
        conditional arms and false `#if __has_include(...)` groups), an opaque
        builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
        record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+       Each replacement-list call can discharge a paste when its sole raw
+       argument is exactly one preprocessing-number token. Every recorded
+       definition of the helper must have one non-variadic parameter and just
+       that parameter pasted with a supported integer suffix (`u`, `l` or
+       `ll`, with standard case and unsigned combinations). The helper must
+       have no macro-stack event. Every skipped definition of the helper must
+       have an exact physical directive span that relexes completely to the same
+       one-parameter suffix form. A skipped definition of the queried macro
+       itself still causes a refusal. Pasting uses the raw argument ([cpp.concat]).
+       The result remains a preprocessing number ([lex.ppnumber]) and cannot
+       rescan as a macro name ([cpp.rescan]).
+       The helper itself and calls with other argument forms retain their
+       paste obligation.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
