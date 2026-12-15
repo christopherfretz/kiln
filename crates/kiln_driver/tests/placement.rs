@@ -14,6 +14,10 @@ mod wp5312;
 mod wp5332;
 #[path = "placement/wp5333.rs"]
 mod wp5333;
+#[path = "placement/wp5311.rs"]
+mod wp5311;
+#[path = "placement/wp5315.rs"]
+mod wp5315;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -15281,6 +15285,12 @@ namespace legacy { int move(); int stay(); }
     let refused = [
         ("unrecognized_call", src.replace("__assume(false)", "unknown_call(false)")),
         ("open_call", format!("#if defined(__builtin_unreachable)\n#endif\n{src}")),
+        // A pasted test opens the same terminal before A5 processes alias
+        // bodies, even though the macro name is absent from the directive.
+        (
+            "derived_open_call",
+            format!("#define TEST(x) __builtin_##x\n#if TEST(unreachable)\n#endif\n{src}"),
+        ),
         ("skipped_rewrite", format!("#if 0\n#define __assume(x) x\n#endif\n{src}")),
         ("open_forwarder", format!("#if defined(RUN)\n#endif\n{src}")),
     ];

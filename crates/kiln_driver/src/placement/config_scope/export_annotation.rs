@@ -501,8 +501,7 @@ pub(super) fn positions(
         if pp.skipped_inclusions().is_empty() {
             return None;
         }
-        placement
-            .config_scope(|| super::ConfigScopeIndex::build(ast, sm, pp, placement))
+        super::a7::scope(ast, sm, pp, placement, false)
             .skipped_sources
             .as_deref()
     });
