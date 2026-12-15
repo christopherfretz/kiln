@@ -197,20 +197,45 @@ fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind)
 
 struct Sites<'a> {
     syms: &'a Interner,
+    sm: &'a SourceManager,
     operand: TokKind,
     prefixes: FxHashSet<Loc>,
     empty_calls: FxHashSet<Loc>,
+    empty_controls: FxHashMap<TokKind, Loc>,
     conditions: FxHashMap<Loc, &'a Conditional>,
     used: bool,
 }
 
 impl Sites<'_> {
+    /// A skipped arm has no expansion rows. Recognize a class prefix only
+    /// after an earlier empty expansion of that same stable control macro.
+    /// Its invocation must itself start at a declaration boundary.
+    fn skipped_prefix<'t>(&self, before: &'t [TokKind], at: Loc) -> &'t [TokKind] {
+        use TokKind::{Identifier as Id, Punct as P};
+        if let [
+            prev @ ..,
+            control @ Id(_),
+            P(Punct::LParen),
+            TokKind::PpNumber,
+            P(Punct::RParen),
+            Id(key),
+        ] = before
+            && matches!(self.syms.as_str(*key), "class" | "struct")
+            && matches!(prev.last(), None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace)))
+            && let Some(&earlier) = self.empty_controls.get(control)
+            && kiln_ast::decl_order::tu_cmp(self.sm, earlier, at).is_lt()
+        {
+            return &before[before.len() - 1..];
+        }
+        before
+    }
+
     fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
         use TokKind::{Identifier as Id, Punct as P};
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
         let mut context = Context { parens: Some(0), boundary: true };
-        let mut stack = Vec::new();
+        let mut stack: Vec<Branch> = Vec::new();
         let mut code = Vec::new();
         let mut candidates = Vec::new();
         loop {
@@ -222,7 +247,8 @@ impl Sites<'_> {
                     if context.parens != Some(0) {
                         return false;
                     }
-                    candidates.push((code.len(), self.prefixes.contains(&tok.span.lo)));
+                    let skipped = stack.iter().any(|arm| !arm.active).then_some(tok.span.lo);
+                    candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
                     self.used = true;
                 }
                 context.token(tok.kind);
@@ -245,12 +271,13 @@ impl Sites<'_> {
                 }
                 continue;
             }
-            for (i, parsed) in candidates.drain(..) {
+            for (i, parsed, skipped) in candidates.drain(..) {
                 let after = &code[i + 1..];
                 if parsed && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace))) {
                     continue;
                 }
-                if !declaration(self.syms, &code[..i], after) {
+                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+                if !declaration(self.syms, before, after) {
                     return false;
                 }
             }
@@ -299,9 +326,11 @@ fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) 
     let syms = Interner::new();
     let mut sites = Sites {
         syms: &syms,
+        sm,
         operand: TokKind::Identifier(syms.intern(name)),
         prefixes: FxHashSet::default(),
         empty_calls: FxHashSet::default(),
+        empty_controls: FxHashMap::default(),
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
     };
@@ -316,6 +345,18 @@ fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) 
         }
         if def.is_function_like() && def.body().next().is_none() && !e.entry.is_valid() {
             sites.empty_calls.insert(e.end);
+            let control = index.syms.as_str(def.name());
+            if pp.def(e.def).source == DefSource::File
+                && !def.is_variadic()
+                && def.params().len() == 1
+                && index.defs_by_name.get(control).is_some_and(|defs| defs.len() == 1)
+                && !macro_state_changes(pp, index.syms, control)
+            {
+                sites
+                    .empty_controls
+                    .entry(TokKind::Identifier(syms.intern(control)))
+                    .or_insert(e.name);
+            }
         }
     }
     for (decl, ext) in ast.decl_extents.iter() {

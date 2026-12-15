@@ -15766,6 +15766,12 @@ fn wp5309_annotation_positions_in_arguments_and_skipped_expressions() {
         "#define IGNORE(...)\nIGNORE(; API int discarded;)",
         "#if 0\nint z = sizeof(x) class API Q {};\n#endif",
         "#if 0\nint z = sizeof(x) struct API Q {};\n#endif",
+        "#if 0\nsizeof(4275) class API Q {};\n#endif",
+        "#if 0\nUNSEEN(4275) class API Q {};\n#endif",
+        "#define EMPTY(n)\n#if 0\nEMPTY(4275) class API Q {};\n#endif\nEMPTY(4251)",
+        "#define EMPTY(n)\nEMPTY(4251)\n#if 0\nint z = EMPTY(4275) class API Q {};\n#endif",
+        "#define EMPTY(n)\nEMPTY(4251)\n#undef EMPTY\n#if 0\nEMPTY(4275) class API Q {};\n#endif",
+        "#define NONEMPTY(n) ;\nNONEMPTY(4251)\n#if 0\nNONEMPTY(4275) class API Q {};\n#endif",
         "API\n#if 0\nint dead;\n#endif\nint split();",
         "#define IGNORE(...)\nIGNORE(\n#if 0\n)\n#endif\n; API int hidden; )",
         "#define WRAPPED(x) IGNORE(namespace flags { API int x; })",
@@ -15817,6 +15823,10 @@ template<class> struct Local {{}};
 #endif
 #define EMPTY_WARNING(n)
 EMPTY_WARNING(4251)
+#if 0
+EMPTY_WARNING(4275)
+class API Skipped {{}};
+#endif
 class API Token {{
     Token() {{}}
     friend API Token get_token();
