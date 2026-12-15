@@ -13136,17 +13136,40 @@ fn wp5296_native_namespaces(
     args: &[&str],
     alternate: &[&str],
 ) {
-    // Other configurations can change the namespace without activating the fallback.
+    // Both commands compile. The declaration changes namespace in the alternate one.
     let observed = format!("{source}\nint check_namespace() {{ return legacy::stay(); }}\n");
     let changed = format!("{source}\nint check_namespace() {{ return evil::stay(); }}\n");
     compile_with_clang(clang, dir, &observed, args);
     compile_with_clang(clang, dir, &changed, &[args, alternate].concat());
 }
 
-/// [cpp.cond], [cpp.replace]: a guard on the live definition can be bypassed
-/// by an incoming macro, even when the numeric fallback is still unused.
+fn wp5296_assert_fallback(u: &Unit<'_>, source: &str, chain: u32) {
+    wp5296_a5_a6_placement(u, source, "LIMIT");
+    assert_eq!(
+        external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+    );
+    let answer = external_macro_neutrality_with_options(
+        u.ast,
+        u.sm,
+        u.pp,
+        "LIMIT",
+        &PlacementOptions::with_a6(),
+    );
+    assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral);
+    assert_eq!(answer.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    assert_eq!(
+        answer.assumed_observed_arms,
+        AssumedObservedArms::Known(
+            [wp5296_fallback_arm(u, source, chain, "#if !defined(LIMIT)")].into()
+        ),
+    );
+}
+
+/// The query checks one command. A command-line definition that bypasses
+/// the live definition has to pass its own A5 check in the other command.
 #[test]
-fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
+fn wp5296_guarded_live_definition_keeps_fallback_and_external_receipts() {
     let dir = scratch::scratch("wp5296-guarded-live");
     let system = wp5296_system_fixture(dir.as_ref());
     let live = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
@@ -13164,24 +13187,170 @@ fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
         {
             wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &alternate);
             with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
-                wp5296_a5_a6_placement(&u, &source, "LIMIT");
-                let neutrality = external_macro_neutrality_with_options(
-                    u.ast,
-                    u.sm,
-                    u.pp,
-                    "LIMIT",
-                    &PlacementOptions::with_a6(),
-                );
-                assert_eq!(
-                    neutrality.verdict,
-                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                    "{compat} {guard}"
-                );
-                assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
-                assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+                wp5296_assert_fallback(&u, &source, 0);
+            });
+            let other = [args.as_slice(), &alternate].concat();
+            with_front_end(dir.as_ref(), compat, &other, &source, PpRecordScope::Full, |u| {
+                for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast, u.sm, u.pp, "LIMIT", &options,
+                    );
+                    let ExternalMacroNeutrality::NonNeutral(p) = ev.verdict else {
+                        panic!("unexpected incoming LIMIT: {ev:?}");
+                    };
+                    assert_eq!(p.file, "<command line>");
+                    assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                    assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                }
             });
         }
     }
+}
+
+const WP5296_INCLUDE: &str = "#include <limits-fixture.h>";
+const WP5296_LITERAL: &str = "0xffffffffffffffffULL";
+const WP5296_SCOPE: &str = "0;}}namespace evil{unsigned long long w(){return 0";
+
+fn wp5296_optional_provider() -> String {
+    include_str!("fixtures/wp5296-numeric-fallback.cpp")
+        .replace(WP5296_INCLUDE, &format!("#ifdef HAVE_LIMITS\n{WP5296_INCLUDE}\n#endif"))
+}
+
+/// [cpp.include]: toggling the provider changes which directive is
+/// skipped. Only the literal-only command has no exclusion obligation.
+#[test]
+fn wp5296_conditional_provider_preserves_exact_receipts() {
+    let dir = scratch::scratch("wp5296-optional");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let src = wp5296_optional_provider();
+    let literal = include_str!("fixtures/wp5296-numeric-fallback.cpp").replace(WP5296_INCLUDE, "");
+    let enabled = ["-isystem", system.to_str().unwrap(), "-DHAVE_LIMITS"];
+    let disabled = ["-isystem", system.to_str().unwrap(), "-UHAVE_LIMITS"];
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        let check = format!("{src}\nint check_namespace() {{ return legacy::stay(); }}\n");
+        compile_with_clang(clang, dir.as_ref(), &check, &enabled);
+        compile_with_clang(clang, dir.as_ref(), &check, &disabled);
+        with_front_end(dir.as_ref(), compat, &enabled, &src, PpRecordScope::Full, |u| {
+            wp5296_assert_fallback(&u, &src, 1);
+        });
+        with_front_end(dir.as_ref(), compat, &disabled, &src, PpRecordScope::Full, |u| {
+            // The fallback is live, but an unentered header remains.
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+            );
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            let include = WaivedArmTarget::SkippedInclude {
+                file: u.sm.file_name(u.main).to_owned(),
+                chain_id: 0,
+                arm_index: 0,
+                byte_range: wp5296_directive_range(&src, WP5296_INCLUDE),
+                include_text: WP5296_INCLUDE.to_owned(),
+            };
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([include].into()));
+        });
+        with_front_end(dir.as_ref(), compat, &disabled, &literal, PpRecordScope::Full, |u| {
+            // With the provider removed entirely there is no skipped site.
+            for opts in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &opts);
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        });
+    }
+}
+
+fn wp5296_refuse_scope(dir: &std::path::Path, source: &str, args: &[&str], alternate: &[&str]) {
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        wp5296_native_namespaces(clang, dir, source, args, alternate);
+        with_front_end(dir, compat, args, source, PpRecordScope::Full, |u| {
+            let cut = before(source, "int stay();");
+            for opts in [
+                PlacementOptions::off(),
+                PlacementOptions::with_a6(),
+                PlacementOptions::with_a5_allowlist([] as [&str; 0])
+                    .with_a6_observed_configurations(true),
+            ] {
+                assert!(u.at_opts(cut, &opts).is_err(), "{compat} {opts:?}\n{source}");
+                let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &opts);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} {opts:?}\n{source}"
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        });
+    }
+}
+
+/// [lex.phases], [cpp.replace]: an initially literal-looking physical
+/// line can continue into a replacement that changes namespace scope.
+#[test]
+fn wp5296_refuses_scope_fallback_and_line_splices() {
+    let dir = scratch::scratch("wp5296-scope-fallback");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let src = wp5296_optional_provider();
+    for splice in ["", "\\\n", "??/\n"] {
+        let mut args = vec!["-isystem", system.to_str().unwrap(), "-DHAVE_LIMITS"];
+        if splice.starts_with('?') {
+            args.push("-trigraphs");
+        }
+        let body = if splice.is_empty() {
+            WP5296_SCOPE.to_owned()
+        } else {
+            format!("{WP5296_LITERAL}{splice}{}", &WP5296_SCOPE[1..])
+        };
+        wp5296_refuse_scope(
+            dir.as_ref(),
+            &src.replace(WP5296_LITERAL, &body),
+            &args,
+            &["-UHAVE_LIMITS"],
+        );
+    }
+}
+
+/// A second skipped definition or a side effect in the fallback arm
+/// cannot be discharged by a receipt for that arm or a skipped include.
+#[test]
+fn wp5296_refuses_other_definitions_and_include_side_effects() {
+    let dir = scratch::scratch("wp5296-other-definitions");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap(), "-DHAVE_LIMITS"];
+    let src = wp5296_optional_provider();
+    let scope = format!("#define LIMIT {WP5296_SCOPE}");
+    let header = format!("#ifdef ALT\n{scope}\n#endif\n");
+    std::fs::write(dir.join("other.h"), header).unwrap();
+    let other = src.replace("#if !defined(LIMIT)", "#include \"other.h\"\n#if !defined(LIMIT)");
+    wp5296_refuse_scope(dir.as_ref(), &other, &args, &["-UHAVE_LIMITS", "-DALT"]);
+    let after_definition =
+        |extra: &str| src.replace(WP5296_LITERAL, &format!("{WP5296_LITERAL}\n{extra}"));
+    for undef in ["", "#undef LIMIT\n"] {
+        std::fs::write(dir.join("alt.h"), format!("{undef}{scope}\n")).unwrap();
+        wp5296_refuse_scope(
+            dir.as_ref(),
+            &after_definition("#include \"alt.h\""),
+            &args,
+            &["-UHAVE_LIMITS"],
+        );
+    }
+    let alternative = after_definition(&format!("#elif defined(ALT)\n{scope}"));
+    wp5296_refuse_scope(dir.as_ref(), &alternative, &args, &["-DALT"]);
 }
 
 /// [cpp.cond], [cpp.replace]: the shipped hosted dispatch and the user's

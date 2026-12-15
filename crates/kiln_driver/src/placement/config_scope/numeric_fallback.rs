@@ -244,10 +244,10 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-pub(super) fn prove(
+pub(super) fn prove<'a>(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    arms: &CondArmMap,
+    arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
     let sm = index.sm;
@@ -258,30 +258,14 @@ pub(super) fn prove(
     if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
         return None;
     }
-    let (base, _) = sm.entry_bounds(live.hash)?;
-    let syms = Interner::new();
-    let name_kind = TokKind::Identifier(syms.intern(name));
-    for arm in condition_stack(sm, pp, base, live.hash) {
-        let cond = pp.cond(arm);
-        // A conditional provider can be displaced by an external definition,
-        // including a file whose include guard uses the queried name itself.
-        if cond.outcome() != CondOutcome::Taken
-            || !cond.is_guard()
-            || range_tokens(sm, &syms, index.opts, cond.cond, cond.end, true)?
-                .iter()
-                .any(|token| token.kind == name_kind)
-        {
-            return None;
-        }
-    }
     let body: Vec<_> = live.def.body().collect();
     let value = live_integer(index, pp, &body)?;
-    let mut deps = A6Deps::None;
+    let mut targets = Vec::new();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         if !row.is_define() || row.function_like {
             return None;
         }
-        let (chain, arm) = if let Some(arm) = fallback_guard(sm, pp, index.opts, row, name) {
+        let target = if let Some(arm) = fallback_guard(sm, pp, index.opts, row, name) {
             if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                 != std::cmp::Ordering::Less
                 || skipped_integer(sm, index.opts, row, name)? != value
@@ -292,21 +276,33 @@ pub(super) fn prove(
         } else {
             resource_stdint_alternative(sm, pp, row, name, value)?
         };
-        let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
-            return None;
-        };
-        deps.insert_lookup(target);
+        targets.push(target);
     }
-    if deps.is_none() {
+    // A sole resource stdint alternative also supplies a receipt.
+    if targets.is_empty() {
         return None;
     }
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
+    let arms = arms();
+    let mut deps = A6Deps::None;
+    for (chain, arm) in targets {
+        let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
+            return None;
+        };
+        deps.insert_lookup(target);
+    }
     deps.merge(
-        &check_skipped_inclusions_for_neutrality(sm, pp, &entered, &PlacementOptions::with_a6())
-            .ok()?,
+        &check_skipped_inclusions_for_neutrality(
+            || arms,
+            sm,
+            pp,
+            &entered,
+            &PlacementOptions::with_a6(),
+        )
+        .ok()?,
     );
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }

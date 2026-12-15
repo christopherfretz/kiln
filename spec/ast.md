@@ -3276,8 +3276,17 @@ The position must satisfy each step in order.
        A skipped definition of the queried macro still causes a refusal
        unless the following A6 integer fallback proof applies. The full
        record must show one file definition and no `#undef` or macro-stack
-       change for the name. The definition must be outside conditional arms
-       other than a confirmed include guard controlled by a different name.
+       change for the name.
+       The proof reads the skipped definition from source. Its exact
+       directive span must relex completely with the unit's lex options to
+       `#define NAME` and one integer literal, optionally parenthesized.
+       This definition is head-neutral whether its arm is live or skipped.
+       The proof makes no claim about which configurations select the arm.
+       Each verdict of this query covers only the definitions supplied by
+       this command's read text and command line. A definition supplied by
+       another command line is a read `<command line>` definition in that
+       command's own query. At placement the open name remains an A5
+       dependency.
        A `#ifndef NAME`, `#if !defined NAME`, or `#if !defined(NAME)`
        that was not taken in the main file or an entered `#include` or
        `#include_next` instance can supply a receipt when its only contents

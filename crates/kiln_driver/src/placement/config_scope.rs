@@ -13889,7 +13889,8 @@ fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId
 ///   `A6Deps::Unknown` if any waived site lacks stable provenance), or
 ///   `Err(())` if any candidate skipped `#include` site was actually live in
 ///   another inclusion instance of this command (fail closed).
-fn check_skipped_inclusions_for_neutrality(
+fn check_skipped_inclusions_for_neutrality<'a>(
+    arms: impl FnOnce() -> &'a CondArmMap,
     sm: &SourceManager,
     pp: &PpRecord,
     entered_files: &FxHashSet<FileId>,
@@ -13916,7 +13917,7 @@ fn check_skipped_inclusions_for_neutrality(
         return Ok(A6Deps::None);
     }
 
-    let cond_arm_map = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
+    let cond_arm_map = arms();
 
     let mut deps = A6Deps::None;
     for sinc in unentered {
@@ -13992,6 +13993,10 @@ pub(crate) fn external_macro_neutrality_with_options(
     if pp.scope() != PpRecordScope::Full {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
+    // The same command supplies both the fallback and skipped-include
+    // receipts. Index its arms only after the cheap checks succeed.
+    let arms =
+        std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
     let mut index = NeutralityIndex::new(ast, sm, pp);
     let mut fallback = None;
     if let Some(&interned) = index.all_macro_names.get(name) {
@@ -14008,17 +14013,9 @@ pub(crate) fn external_macro_neutrality_with_options(
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
-                let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
                 let proof = match reason {
                     UnknownNeutralityReason::SkippedDefine => {
-                        let Some(deps) = numeric_fallback::prove(&index, pp, &arms, name) else {
-                            return plain(ExternalMacroNeutrality::Unknown(reason));
-                        };
-                        return ExternalMacroNeutralityEvidence {
-                            verdict: ExternalMacroNeutrality::HeadNeutral,
-                            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-                            assumed_observed_arms: deps.to_public(),
-                        };
+                        numeric_fallback::prove(&index, pp, || &*arms, name)
                     }
                     UnknownNeutralityReason::MacroAlias => {
                         compiler_call::prove(ast, &index, pp, &arms, name)
@@ -14042,7 +14039,7 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
-    match check_skipped_inclusions_for_neutrality(sm, pp, &entered_files, options) {
+    match check_skipped_inclusions_for_neutrality(|| &arms, sm, pp, &entered_files, options) {
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
