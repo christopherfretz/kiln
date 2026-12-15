@@ -32,6 +32,11 @@ fn blockers(fe: &FrontEnd<'_, '_>) -> BTreeSet<String> {
             if InstanceScan::try_waive_hazard(h, end, &[], &policy, &mut Step7Evidence::default()) {
                 continue;
             }
+            // A child summary without a witness is reattached at each
+            // including hash. The original is counted in the child scan.
+            if h.witness.is_none() && pp.incs().iter().any(|inc| inc.hash == h.at) {
+                continue;
+            }
             // The five direct CMP_HELPER invocations have no conditional
             // witness. They are individual sites, unlike a shared #if.
             let opener = h.witness.map_or(h.at, |(opener, _)| pp.cond(opener).hash);
@@ -78,6 +83,7 @@ fn pristine_llvm_headers() {
                 );
                 let sites = report.value.unwrap();
                 let context = format!("{unit} {compat} {scope:?} {sites:?}");
+                eprintln!("{context}");
                 assert_eq!(sites.len(), expected, "{context}");
                 assert_eq!(
                     sites.iter().filter(|s| s.starts_with("gmock")).count(),
