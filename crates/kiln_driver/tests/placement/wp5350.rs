@@ -80,7 +80,7 @@ fn wp5350_initializer_ends_only_at_semicolon() {
                 for head in cases {
                     let src = source(head);
                     with_front_end(&dir, compat, &["-UALT"], &src, scope, |u| {
-                        check(&u, &src, accept)
+                        check(&u, &src, accept);
                     });
                 }
             }
