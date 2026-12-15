@@ -2186,9 +2186,9 @@ int s();
         }
     }
 
-    // 5. Witness order: an earlier ordinary hazard before a later unterminated
-    //    conditional reports the earlier hazard identically under
-    //    `placement_admissible` and `placement_admissible_in(..., ast.tu)`.
+    // 5. Unterminated conditional in a unit refuses immediately as
+    //    `PreprocessingError` across `placement_admissible`,
+    //    `placement_admissible_in(..., ast.tu)`, and A6 (WP-5344).
     let early_before_unterm = "\
 #ifdef ALT
 namespace shifted {
@@ -2219,15 +2219,14 @@ int s();
     );
     let rec = pp.record().unwrap();
     let at_s = u32::try_from(before(early_before_unterm, "int s();")).unwrap();
-    let expected = Err(R::ConditionalArmChangesScope {
-        chain: kiln_pp::CondIx::from_index(0),
-        arm: kiln_pp::CondIx::from_index(0),
-    });
-    assert_eq!(placement_admissible(&tu.ast, &sm, rec, f, at_s), expected);
-    assert_eq!(placement_admissible_in(&tu.ast, &sm, rec, f, at_s, tu.ast.tu), expected);
-    assert!(
-        placement_admissible_with_options(&tu.ast, &sm, rec, f, at_s, &PlacementOptions::with_a6())
-            .is_err()
+    assert_eq!(placement_admissible(&tu.ast, &sm, rec, f, at_s), Err(R::PreprocessingError));
+    assert_eq!(
+        placement_admissible_in(&tu.ast, &sm, rec, f, at_s, tu.ast.tu),
+        Err(R::PreprocessingError)
+    );
+    assert_eq!(
+        placement_admissible_with_options(&tu.ast, &sm, rec, f, at_s, &PlacementOptions::with_a6()),
+        Err(R::PreprocessingError)
     );
 }
 
@@ -15757,3 +15756,6 @@ public:
         );
     }
 }
+
+#[path = "placement/wp5344.rs"]
+mod wp5344;

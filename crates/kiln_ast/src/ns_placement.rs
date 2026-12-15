@@ -33,6 +33,9 @@ pub struct PlacementSources {
     pub files: FxHashMap<FileId, PlacementFile>,
     /// Directives of entered inclusions by child instance base.
     pub entries: FxHashMap<Loc, Span>,
+    /// True if the preprocessing record contains any unterminated conditional
+    /// directive (cached once per unit; WP-5344).
+    pub has_unterminated_cond: bool,
 }
 
 /// A declaration's textual extent in one instance.

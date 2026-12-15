@@ -3059,9 +3059,21 @@ pub enum PlacementReason {
     InsideMacroInvocation, InsideDirective, InsideComment, NotMemberBoundary,
     InsideLinkageOrExport, OpeningSpansFiles, UnknownText,
     ConditionalArmChangesScope { chain: CondIx, arm: CondIx },
-    OuterNotEnclosing, NoRecord,
+    OuterNotEnclosing, ConditionalEntry { file: FileId },
+    SystemIncludesUserText, NoRecord, PreprocessingError,
 }
 ```
+
+Before step 1, the preprocessing record must be usable (a missing, truncated,
+or location-space-exhausted record gives `NoRecord`) and free of preprocessing
+errors and unterminated conditionals: if preprocessing emitted any error (or
+fatal) diagnostic—including via `-Werror`—or left any `#if`/`#ifdef`/`#ifndef`/
+`#elif*`/`#else` conditional unterminated in the main file or an entered header
+(or across a carried PCH snapshot prefix), every placement query
+(`placement_admissible*`, `placement_admissible_in*`,
+`placement_admissible_with_options`, and `RequalSession` placement validation)
+refuses immediately with `PlacementReason::PreprocessingError` under every
+`PlacementOptions` configuration (plain, A5, and A6; WP-5344).
 
 The position must satisfy each step in order.
 
@@ -3241,7 +3253,11 @@ The position must satisfy each step in order.
        macro that evaluates to `NonNeutral` (inheriting that referent's
        provenance; cycle-safe via an active visiting stack);
      - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
-       neutrality cannot be proven for this compile command because of an
+       neutrality cannot be proven for this compile command because
+       preprocessing emitted any error diagnostic or left a conditional
+       unterminated in the main file or an entered header
+       (`UnknownNeutralityReason::PreprocessingError`, checked before any
+       certification under both A6 OFF and A6 ON; WP-5344), because of an
        unproved token paste (`##` or `%:%:`, reported as `TokenPaste` even through
        macro aliases), an unclosable macro alias
        (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
