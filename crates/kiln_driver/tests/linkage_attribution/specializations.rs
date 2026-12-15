@@ -1,4 +1,5 @@
-//! WP-5342. Specialization identities and emission use the finished unit.
+//! WP-5342, spec/abi.md "Template specializations" and "Symbol dependencies".
+//! Specialization identities and emission use the finished unit.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -10,6 +11,8 @@ use kiln_driver::{
 
 use super::{compare, first, key, meets, parse, row};
 
+/// [temp.deduct]/8 and [temp.inst]/5. Failed deduction, unevaluated use,
+/// deferred emission and explicit instantiation ([temp.explicit]).
 #[test]
 fn discarded_candidates_and_late_instantiations() {
     parse(
@@ -20,6 +23,7 @@ using Ref = decltype(probe<Item>());
 template<class T> typename T::missing discard(T);
 long discard(...);
 auto x = discard(Item{});
+auto again = discard(Item{});
 template<class T> typename T::missing blocked(T) = delete;
 long blocked(...);
 auto y = blocked(Item{});
@@ -53,6 +57,7 @@ Polymorphic<Item> object;
                     })
                     .unwrap_or_else(|| panic!("no specialization for {name}"));
                 assert!(candidate.key.is_some(), "{candidate:?}");
+                assert_eq!(tu.entities.iter().filter(|e| e.key == candidate.key).count(), 1);
                 assert_eq!(candidate.emission, Emission::NoSymbol(why));
                 assert!(candidate.symbols.as_ref().unwrap().is_empty());
                 assert!(candidate.definition.is_none() && !candidate.defined_here);
@@ -70,6 +75,70 @@ Polymorphic<Item> object;
     );
 }
 
+/// [temp.deduct]/8, [temp.inst] and spec/abi.md "Template specializations".
+/// A second deduction after class completion can succeed without joining
+/// the failed attempt's redeclaration chain. The usable group must win.
+#[test]
+fn failed_then_formed_has_one_specialization_group_per_key() {
+    let source = "template<class T> auto ip(T* p) -> decltype(p->x);
+long ip(...);
+struct Inc;
+long r1 = ip((Inc*)0);
+struct Inc { int x; };
+int r2() { return ip((Inc*)0); }
+";
+    let collect = |src: &str, defined: bool| {
+        let images = Mutex::new(Vec::new());
+        parse(src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let eager = kiln_driver::linkage_names(fe, None);
+            let mut specialization = tu.entities.iter().filter(|e| {
+                e.qualified_name.as_ref() == "ip" && fe.ast.spec_info(e.decl).is_some()
+            });
+            let group = specialization.next().unwrap();
+            assert!(specialization.next().is_none(), "duplicate ip groups: {tu:?}");
+            let identity = group.key.as_deref().unwrap();
+            let other = eager
+                .entities
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(identity))
+                .collect::<Vec<_>>();
+            assert_eq!(other.len(), 1);
+            let [symbol] = group.symbols.as_deref().unwrap() else { panic!("{group:?}") };
+            assert_eq!(&*symbol.name, "_Z2ipI3IncEDtptfp_1xEPT_");
+            assert_eq!(symbol.emission, group.emission);
+            assert_eq!(group.defined_here, defined);
+            if defined {
+                assert!(group.provider.is_some());
+                assert!(matches!(group.emission, Emission::OnUse(_)), "{group:?}");
+            } else {
+                assert!(group.provider.is_none());
+                assert_eq!(group.emission, Emission::Elsewhere(Elsewhere::NoDefinition));
+            }
+            assert_eq!(other[0].decl, group.decl);
+            assert_eq!(other[0].emission, group.emission);
+            assert_eq!(other[0].symbols.as_ref().unwrap()[0].name, symbol.name);
+            let inc = key(&tu, "Inc");
+            compare(&tu, &[identity]);
+            compare(&tu, &[inc]);
+            compare(&tu, &[identity, inc]);
+            images.lock().unwrap().push(identity.to_vec());
+        });
+        images.into_inner().unwrap()
+    };
+    // Preserve the same opaque identity if the failed attempt is absent
+    // or the TU also provides a definition of the specialization.
+    let expected = collect(source, false);
+    let complete = source.replace(
+        "long r1 = ip((Inc*)0);\nstruct Inc { int x; };",
+        "struct Inc { int x; };\nlong r1 = ip((Inc*)0);",
+    );
+    assert_eq!(collect(&complete, false), expected);
+    let provider = source.replace("decltype(p->x);", "decltype(p->x) { return p->x; }");
+    assert_eq!(collect(&provider, true), expected);
+}
+
+/// [temp.spec], [temp.inst], [temp.spec.partial] and [class.ctor].
 #[test]
 fn class_member_constructor_and_variable_template_arguments() {
     let source = r"
@@ -136,6 +205,7 @@ int *get() { return &counter<old::Item>; }
     assert_eq!(collect(source), collect(&edited));
 }
 
+/// [basic.lookup.argdep] and [temp.dep.candidate].
 #[test]
 fn unresolved_free_lookup_in_a_bound_signature_remains_partial() {
     parse(
@@ -176,6 +246,7 @@ int use(Item i) { return pick(i) + fixed(i); }
     );
 }
 
+/// [expr.prim.lambda.closure] and Itanium C++ ABI §5.1.8.
 #[test]
 fn numbered_closures_distinguish_signature_and_ordinal_across_unrelated_edits() {
     let source = r"
@@ -214,6 +285,7 @@ int use() { return test(); }
     assert_eq!(collect(source), collect(&edited));
 }
 
+/// [temp.param], [temp.dep] and [temp.deduct].
 #[test]
 fn dependent_template_head_keeps_the_unique_variable_template() {
     parse(
@@ -247,6 +319,7 @@ int use(Payload p) { return gated(p); }
     );
 }
 
+/// [temp.inst], [expr.prim.lambda.closure] and [stmt.dcl].
 #[test]
 fn nested_symbols_of_an_emitted_specialization_follow_its_argument() {
     parse(
@@ -285,6 +358,7 @@ int use() { return wrap(old::Item{}); }
     );
 }
 
+/// [temp.explicit], [temp.dep.type] and Itanium C++ ABI §5.1.1.
 #[test]
 fn bound_signature_distinguishes_a_tag_trial_from_written_template_arguments() {
     let source = "namespace old { struct R {}; struct Item { using type=R; }; }
