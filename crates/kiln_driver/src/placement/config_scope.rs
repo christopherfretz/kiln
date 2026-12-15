@@ -15460,19 +15460,12 @@ fn analyze_pp_def_neutrality<'a>(
     let params = d.def.params();
     let variadic_param = if d.def.is_variadic() { params.last().copied() } else { None };
 
-    // The A7 admission from the live-definition query applies only to a
-    // token paste. Preserve the shared skipped-body checker unchanged.
-    let (bad, unknown, refs) =
-        analyze_replacement(index, index.syms, name, params, variadic_param, &body);
-    if unknown == Some(UnknownNeutralityReason::TokenPaste) && close_paste() {
-        return (bad, None, refs);
-    }
-    (bad, unknown, refs)
+    analyze_replacement(index, index.syms, name, params, variadic_param, &body, close_paste)
 }
 
 /// Share the structural checks between live bodies and exact relexes. A skipped
 /// body uses a private interner, so its identifiers never escape this check.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_replacement<'a>(
     index: &NeutralityIndex<'_>,
     syms: &'a Interner,
@@ -15480,6 +15473,7 @@ fn analyze_replacement<'a>(
     params: &[Symbol],
     variadic_param: Option<Symbol>,
     body: &[Token],
+    close_paste: impl FnOnce() -> bool,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     let sm = index.sm;
     let opts = index.opts;
@@ -15644,7 +15638,7 @@ fn analyze_replacement<'a>(
         .is_some_and(|target| !all_macro_names.contains(target));
     // Closing the paste does not discharge an independent unresolved
     // alias, even when both occur in one definition.
-    let unknown = if has_paste {
+    let unknown = if has_paste && !close_paste() {
         Some(UnknownNeutralityReason::TokenPaste)
     } else if unresolved_bare_alias {
         Some(UnknownNeutralityReason::MacroAlias)
