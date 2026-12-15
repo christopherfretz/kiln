@@ -5098,15 +5098,39 @@ rows of one written site share it. File-text rows never build one.
 For an edit written in macro argument text,
 `respell_stringized_argument_admissible` returns the namespace path and a
 placement certificate that accepts stringized argument copies alongside
-the delivered name landings (WP-5161, [cpp.stringize]). It requires at
+the delivered name landings (WP-5161, WP-5330, [cpp.stringize]). It requires at
 least one delivered name, and every delivered landing must pass the
 ordinary checks. Each made literal must be delivered unchanged exactly
-once. `Landing::stringized_at` reports that delivered location. The
-caller checks the effects of changing the literal's contents. A
-non-delivery fate refuses by name, and an empty or multiple-delivery
-answer with no other fate gives `Landing(Unrecorded)`. The ordinary
-respell and certificate queries still refuse a stringized copy as
-`Landing(Stringized)`.
+once. `Landing::stringized_at` reports that delivered location and
+`Landing::stringized_kind` reports its AST landing classification
+(`StringizedLandingKind`):
+
+- `Decays`: every AST node containing that delivered string-literal token
+  (including concatenated literals such as `#a "x"` and `"x" #a`) is proved
+  to undergo array-to-pointer decay to a character pointer (for example
+  `const char *` in `operator<<`, `printf`, a non-overloaded `const char *`
+  parameter, or a pointer initializer) with no overload, converting
+  constructor, template argument deduction, type query, or array-length-observing
+  operation observing the literal's array bound.
+- `LengthObserved`: the literal's array type or bound is observed (for example
+  by `sizeof`, `alignof`, `decltype`, `typeof`, `typeid`, `&#expr`, binding to
+  `const char(&)[N]`/`auto&`/`decltype(auto)`, template deduction of `N`, an
+  overload or converting-constructor set with a competing array-reference or
+  deduced-reference candidate, `char[]` array initialization, structured
+  bindings, subscripting/pointer arithmetic, conditional-operator `sizeof`, or
+  a string user-defined literal).
+- `Unknown`: the landing could not be proved either `Decays` or
+  `LengthObserved` (for example inside an uninstantiated dependent template, a
+  `static_assert` message, an `asm` template, or an unrecognized AST context).
+
+Multiple AST nodes for the same delivered token (such as a template pattern
+and its instantiations) combine with the fail-closed lattice
+`LengthObserved > Unknown > Decays`. `respell_stringized_argument_admissible`
+certifies only when every stringized copy's landing is `Decays`, and otherwise
+refuses that landing with `Landing(StringizedLanding(kind))`. A non-delivery
+fate refuses by name, and an empty or multiple-delivery answer with no other
+fate gives `Landing(Unrecorded)`. The ordinary respell and certificate queries
+still refuse a stringized copy as `Landing(Stringized)`.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members

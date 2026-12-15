@@ -30,6 +30,8 @@ use crate::placement::precedes_line_splice;
 mod header;
 pub(super) use header::HeaderPlan;
 pub use header::RenamedHeader;
+mod stringized;
+pub use stringized::StringizedLandingKind;
 
 /// Why one landing of a macro-written edit is refused
 /// ([`RequalReason::Landing`]).
@@ -44,6 +46,11 @@ pub enum LandingReason {
     Unrecorded,
     /// A copy of the bytes was stringized.
     Stringized,
+    /// A stringized copy delivered a literal whose AST landing was not proved
+    /// to decay cleanly to a character pointer (WP-5330): either its array
+    /// length/type is observed ([`StringizedLandingKind::LengthObserved`]) or
+    /// its landing could not be classified ([`StringizedLandingKind::Unknown`]).
+    StringizedLanding(StringizedLandingKind),
     /// A copy of the bytes was joined by `##`, or the edit's own token is
     /// one `##` made.
     Pasted,
@@ -105,8 +112,14 @@ pub struct Landing {
     /// the made token. The stringized argument query gives the delivered
     /// location.
     pub stringized_at: Option<Loc>,
-    /// The landing's verdict. In the stringized argument query, a
-    /// stringized copy is accepted under the caller's literal check.
+    /// Classification of the delivered stringized literal's AST landing in
+    /// [`respell_stringized_argument_admissible`] (`None` for ordinary
+    /// certificates and for stringized copies that were not delivered once;
+    /// WP-5330).
+    pub stringized_kind: Option<StringizedLandingKind>,
+    /// The landing's verdict. In [`respell_stringized_argument_admissible`], a
+    /// stringized copy is certified only when its landing is proved
+    /// [`StringizedLandingKind::Decays`].
     pub verdict: Result<(), RequalReason>,
 }
 
@@ -157,14 +170,19 @@ pub fn placement_certificate(
     certificate(session, &edit, (replaced, target, rooted, true), None)
 }
 
-/// Certifies a macro argument respelling while leaving the effects of its
-/// stringized copies to the caller. Each made literal must be delivered
-/// unchanged exactly once. The returned certificate identifies the
-/// received literal through [`Landing::stringized_at`].
+/// Certifies a macro argument respelling when every stringized copy delivers
+/// its made string literal unchanged exactly once and every AST landing of
+/// that literal is proved [`StringizedLandingKind::Decays`] (WP-5330). The
+/// returned certificate identifies each received literal through
+/// [`Landing::stringized_at`] and its classification through
+/// [`Landing::stringized_kind`].
 ///
 /// # Errors
-/// The edit is outside argument text, has no delivered name, or fails
-/// a site or landing check.
+/// The edit is outside argument text, has no delivered name, has a stringized
+/// copy whose landing is [`StringizedLandingKind::LengthObserved`] or
+/// [`StringizedLandingKind::Unknown`] (reported as
+/// [`LandingReason::StringizedLanding`]), or fails another site or landing
+/// check.
 pub fn respell_stringized_argument_admissible(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
@@ -184,8 +202,14 @@ pub fn respell_stringized_argument_admissible(
             if let Some(Fate::Delivered { at }) = first
                 && fates.len() == 0
             {
+                let kind = stringized::classify(session, at);
                 landing.stringized_at = Some(at);
-                landing.verdict = Ok(());
+                landing.stringized_kind = Some(kind);
+                landing.verdict = if kind == StringizedLandingKind::Decays {
+                    Ok(())
+                } else {
+                    Err(RequalReason::Landing(LandingReason::StringizedLanding(kind)))
+                };
             } else {
                 let reason = first
                     .into_iter()
@@ -224,6 +248,9 @@ pub(super) struct LandingState {
     /// Declarations written in a macro expansion, by the expansion's
     /// location: `(received location, declaration)`.
     in_expansions: std::cell::OnceCell<HashMap<Loc, Vec<(Loc, DeclId)>>>,
+    /// Lazily built AST index for classifying delivered stringized literals
+    /// ([`respell_stringized_argument_admissible`], WP-5330).
+    stringized_index: std::cell::OnceCell<stringized::StringizedIndex>,
 }
 
 type QueryResult = Result<Vec<Symbol>, RequalReason>;
@@ -453,12 +480,19 @@ fn build(
             row: None,
             before: None,
             stringized_at,
+            stringized_kind: None,
             verdict: Err(RequalReason::Landing(reason)),
         };
         landings.push(match fate_end(fate) {
-            Ok(at) => {
-                Landing { at, exp, row: None, before: None, stringized_at: None, verdict: Ok(()) }
-            }
+            Ok(at) => Landing {
+                at,
+                exp,
+                row: None,
+                before: None,
+                stringized_at: None,
+                stringized_kind: None,
+                verdict: Ok(()),
+            },
             Err(reason) => {
                 let stringized_at = match (site.place, fate) {
                     (Place::Arg { .. }, Fate::Stringized { made }) => Some(made),
@@ -923,6 +957,7 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
                 row: None,
                 before: None,
                 stringized_at: None,
+                stringized_kind: None,
                 verdict: Ok(()),
             },
             Err(reason) => Landing {
@@ -931,6 +966,7 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
                 row: None,
                 before: None,
                 stringized_at: None,
+                stringized_kind: None,
                 verdict: Err(RequalReason::Landing(reason)),
             },
         }));
