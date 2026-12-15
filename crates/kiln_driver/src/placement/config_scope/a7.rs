@@ -868,6 +868,25 @@ impl Index {
         Ok(())
     }
 
+    /// H4 relies on the boundary summaries of every entered instance
+    /// of the guard-skipped file, just like the assumption-bit union.
+    pub(super) fn record_file(
+        &self,
+        sm: &SourceManager,
+        file: super::FileId,
+        options: &PlacementOptions,
+        evidence: &mut Step7Evidence,
+    ) -> Result<(), (PlacementReason, HazardCause)> {
+        for (&base, events) in &self.receipts {
+            if sm.offset_of(base).is_some_and(|(f, _)| f == file)
+                && let Some((at, _)) = events.last()
+            {
+                self.record(base, base, at.with_offset(1), options, evidence)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn admit_command(
         &self,
         name: &str,

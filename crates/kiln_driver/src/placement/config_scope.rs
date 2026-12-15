@@ -6206,7 +6206,12 @@ fn operand_is_open(table: &NameTable, interner: &Interner, operand_idents: &[Sym
         if !visited.insert(sym) {
             continue;
         }
-        if table.is_unstable(sym) || is_fixed_builtin_macro(interner.as_str(sym)) {
+        // A7 proves only text and body sites. In particular it cannot
+        // make an otherwise computed include operand Fixed for E0 or R3.
+        if table.is_unstable(sym)
+            || table.entries.get(&sym).is_some_and(|e| e.a7_closed)
+            || is_fixed_builtin_macro(interner.as_str(sym))
+        {
             return true;
         }
         if let Some(entry) = table.entries.get(&sym) {
@@ -6599,6 +6604,7 @@ fn check_rule_e_on_includer_path(
                 }
             }
             evidence.insert_assumptions(a);
+            cs.a7.record(p_base, hash, hash.with_offset(1), options, &mut evidence)?;
         }
         let mut live_k_paths: Vec<Vec<(Loc, Loc)>> = Vec::new();
         let mut a6_k_sites: Vec<(Vec<(Loc, Loc)>, &A6Deps)> = Vec::new();
@@ -6640,6 +6646,13 @@ fn check_rule_e_on_includer_path(
             }
             if a5_policy_admits(options, &site.a5_deps) {
                 evidence.insert_assumptions(site.assumptions);
+                cs.a7.record(
+                    site.parent_base,
+                    site.hash,
+                    site.hash.with_offset(1),
+                    options,
+                    &mut evidence,
+                )?;
                 evidence.record_a5(&site.a5_deps, options);
                 if site.sm_files.contains(&step.file) {
                     if options.a6_observed_configurations && site.a6_deps.is_admissible() {
@@ -7111,6 +7124,9 @@ fn check_gap_r4(
         }
         if inst.is_inside_closed_chain_in(hash, g_lo, g_hi) {
             continue;
+        }
+        if let Some(f) = opt_file {
+            cs.a7.record_file(sm, f, options, &mut evidence)?;
         }
         let boundary_ok =
             opt_file.and_then(|f| cs.file_ends_at_boundary.get(&f).copied()).unwrap_or(false);
