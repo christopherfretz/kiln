@@ -16,6 +16,7 @@ use crate::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unknown};
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
+mod rtti;
 mod variables;
 
 /// One owned, replayable translation-unit record, in declaration-arena order.
@@ -129,6 +130,11 @@ pub struct LinkageEntity {
     pub definition: Option<LinkageLocation>,
     /// Whether that definition is in the current unit.
     pub defined_here: bool,
+    /// Definition supplying the primary symbol, if identifiable. In particular,
+    /// a visible GNU inline body is not evidence of a provider.
+    pub provider: Option<LinkageLocation>,
+    /// Main-file spelling, or the owning imported unit key for that provider.
+    pub provider_unit: Option<Arc<str>>,
     /// Named-module attachment, if any.
     pub module: Option<Arc<str>>,
     /// External or named-module linkage.
@@ -180,6 +186,8 @@ struct Record<'a> {
     anon: AnonIds,
     tables: VTableSession<'a>,
     rtti: bool,
+    descriptors: kiln_source::fx::FxHashSet<DeclId>,
+    main: Option<FileId>,
     files: FxHashMap<FileId, Arc<str>>,
     locals: FxHashMap<DeclId, Vec<DeclId>>,
 }
@@ -201,6 +209,8 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         tables: VTableSession::new(ast, fe.target),
         anon: AnonIds::new().with_clang_compat(opts.clang_compat),
         rtti: opts.rtti,
+        descriptors: kiln_source::fx::FxHashSet::default(),
+        main: fe.main_file,
         files: FxHashMap::default(),
         locals: FxHashMap::default(),
     };
@@ -238,6 +248,11 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
             decls.push((d, kind, linkage));
         }
     }
+    record.descriptors = rtti::demands(
+        ast,
+        opts.rtti,
+        decls.iter().filter_map(|&(d, k, _)| (k == LinkageKind::Class).then_some(d)),
+    );
     let main_file = fe.main_file.map(|f| record.path(f));
     let entities = decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
     TuLinkage { main_file, entities }
@@ -272,22 +287,49 @@ impl Record<'_> {
             _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
         };
         let emission = match kind {
-            LinkageKind::Class => self.emit.class(d),
+            LinkageKind::Class => match self.emit.class(d) {
+                Emission::NoSymbol(NoSymbol::NotDynamic) if self.descriptors.contains(&d) => {
+                    Emission::OnUse(OnUse::Inline)
+                }
+                other => other,
+            },
             LinkageKind::Function => self.emit.function(d),
             _ => self.variable_emission(d, def),
         };
         let mut qualified_name = String::new();
         AstNames::new(ast).write_qualified_spec_name(d, &mut qualified_name);
-        let holds_key_function = (kind == LinkageKind::Class
+        let key_function = (kind == LinkageKind::Class
             && !matches!(emission, Emission::NoSymbol(_)))
         .then(|| self.emit.key_function(d))
-        .flatten()
-        .map(|(_, body)| body.is_some_and(|f| !self.emit.owned_by_imported_unit(f)));
+        .flatten();
+        let holds_key_function = key_function
+            .map(|(_, body)| body.is_some_and(|f| !self.emit.owned_by_imported_unit(f)));
+        let provider_decl = match emission {
+            Emission::OnUse(_)
+            | Emission::Always(_)
+            | Emission::Elsewhere(Elsewhere::ImportedModuleUnit) => {
+                key_function.and_then(|(_, body)| body).or(def)
+            }
+            _ => None,
+        };
+        let provider_unit = provider_decl.and_then(|decl| {
+            let owner = ast.modules.owner(decl).unit;
+            if owner == 0 || !self.emit.owned_by_imported_unit(decl) {
+                self.main.map(|file| self.path(file))
+            } else {
+                ast.modules.units.get(usize::from(owner)).map(|info| Arc::from(info.key.as_str()))
+            }
+        });
         let inline_odr = match kind {
             LinkageKind::Function => self.emit.fn_is_inline(d),
             LinkageKind::Class => matches!(emission, Emission::OnUse(_)),
-            _ => ast.is_inline_variable(d),
+            _ => {
+                ast.is_inline_variable(d)
+                    || self.emit.var_instantiation_linkage(d)
+                        == Some(kiln_abi::emission::VariableInstantiation::Implicit)
+            }
         } || matches!(emission, Emission::OnUse(OnUse::ImplicitInstantiation));
+        let reflections = self.anon.reflection_literals();
         let mut symbols = if key.is_none() {
             Err(LinkageUnknown::Identity)
         } else {
@@ -302,7 +344,12 @@ impl Record<'_> {
             }
         };
         let bad_expr = !self.anon.take_unmangleable().is_empty();
-        if !self.anon.take_unlaid_member_pointers().is_empty() || bad_expr {
+        let order_dependent = self.anon.take_order_dependent_ids();
+        if !self.anon.take_unlaid_member_pointers().is_empty()
+            || bad_expr
+            || order_dependent
+            || self.anon.reflection_literals() != reflections
+        {
             symbols = Err(LinkageUnknown::Mangling);
         }
         LinkageEntity {
@@ -314,6 +361,8 @@ impl Record<'_> {
             location: self.location(d),
             definition: def.and_then(|r| self.location(r)),
             defined_here: def.is_some_and(|r| !self.emit.owned_by_imported_unit(r)),
+            provider: provider_decl.and_then(|r| self.location(r)),
+            provider_unit,
             module: ast.module_attachment(d).map(Arc::from),
             language: ast.language_linkage(d),
             inline_odr,
@@ -408,14 +457,25 @@ impl Record<'_> {
         let ast = self.ast;
         let mut out = Vec::new();
         let mut push = |kind, prefix| {
+            let emission = if !self.rtti && matches!(kind, V::TypeInfo | V::TypeInfoName) {
+                Emission::OnUse(OnUse::Inline)
+            } else {
+                emission
+            };
             out.push(symbol(
                 kind,
                 mangle::mangle_class_special(ast, &mut self.anon, prefix, d),
                 emission,
             ))
         };
-        push(V::VTable, "_ZTV");
-        if self.rtti {
+        let dynamic = ast
+            .definition(d)
+            .and_then(|id| ast.decls.record(id))
+            .is_some_and(|r| r.defn.is_dynamic());
+        if dynamic {
+            push(V::VTable, "_ZTV");
+        }
+        if self.descriptors.contains(&d) {
             push(V::TypeInfo, "_ZTI");
             push(V::TypeInfoName, "_ZTS");
         }

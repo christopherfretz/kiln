@@ -26,6 +26,9 @@ use kiln_ast::templates::SpecKind;
 
 use crate::mangle;
 
+mod variables;
+pub use variables::VariableInstantiation;
+
 /// The command-line inputs of the emission rules. Optimization does not
 /// count: an `available_externally` copy is still `Elsewhere`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

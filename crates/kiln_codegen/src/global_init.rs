@@ -154,62 +154,7 @@ impl Cg<'_> {
 
     /// clang `Expr::HasSideEffects(Ctx, /*IncludePossibleEffects=*/true)`.
     pub(crate) fn may_have_side_effects(&self, e: ExprId) -> bool {
-        let ast = self.ast;
-        let exprs = &ast.exprs;
-        let mut stack = vec![e];
-        while let Some(x) = stack.pop() {
-            match exprs.get(x).kind() {
-                ExprKind::UnaryOperator if exprs.unary_op(x).is_inc_dec() => return true,
-                ExprKind::BinaryOperator | ExprKind::CompoundAssignOperator
-                    if exprs.binary_op(x).is_assignment() =>
-                {
-                    return true;
-                }
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                | ExprKind::CXXNewExpr
-                | ExprKind::CXXDeleteExpr
-                | ExprKind::AtomicExpr
-                | ExprKind::CXXThrowExpr
-                | ExprKind::CoawaitExpr
-                | ExprKind::CoyieldExpr => return true,
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
-                    let ctor = exprs.constructor(x);
-                    if ast.decls.function(ctor).is_none_or(|f| !f.spec.is_trivial()) {
-                        return true;
-                    }
-                    exprs.children_into(x, &ast.lists, &mut stack);
-                }
-                ExprKind::ExprWithCleanups if exprs.cleanups_have_side_effects(x) => return true,
-                ExprKind::CXXTypeidExpr if exprs.typeid_potentially_evaluated(x) => return true,
-                // A volatile read is a side effect ([intro.execution]/7):
-                // `static int d = src;` with `extern volatile int src;`
-                // is emitted (LLVM's anchor idiom pulls in an archive
-                // member through it).
-                ExprKind::ImplicitCastExpr
-                | ExprKind::CStyleCastExpr
-                | ExprKind::CXXFunctionalCastExpr
-                | ExprKind::CXXStaticCastExpr
-                | ExprKind::CXXConstCastExpr
-                | ExprKind::CXXReinterpretCastExpr
-                    if exprs.cast_kind(x) == CastKind::LValueToRValue
-                        && ast
-                            .types
-                            .effective_quals(exprs.get(exprs.operand(x)).ty())
-                            .is_volatile() =>
-                {
-                    return true;
-                }
-                ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::CXXNoexceptExpr
-                | ExprKind::LambdaExpr
-                | ExprKind::RequiresExpr => {}
-                _ => exprs.children_into(x, &ast.lists, &mut stack),
-            }
-        }
-        false
+        self.em().may_have_side_effects(e)
     }
 
     // ---- EmitCXXGlobalVarDeclInitFunc ---------------------------------

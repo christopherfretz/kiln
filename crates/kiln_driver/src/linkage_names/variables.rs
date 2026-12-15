@@ -1,7 +1,8 @@
 //! Storage, guards and Itanium TLS auxiliaries.
+use kiln_abi::emission::VariableInstantiation;
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::TlsKind;
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
-use kiln_ast::templates::SpecKind;
 
 use super::{
     Always, DeclId, Elsewhere, Emission, FxHashMap, LinkageSymbol, LinkageUnknown,
@@ -14,7 +15,10 @@ impl Record<'_> {
         if ast.alias_definition(d).is_some() || ast.weakref_target(d).is_some() {
             return Emission::Unknown(Unknown::Attribute);
         }
-        if ast.governing_explicit_inst_kind(d) == Some(SpecKind::ExplicitInstantiationDeclaration) {
+        if ast.is_immediate_var(d) {
+            return Emission::NoSymbol(super::NoSymbol::Immediate);
+        }
+        if self.emit.elsewhere_reason(d) == Some(Elsewhere::ExplicitInstDeclaration) {
             return Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration);
         }
         let Some(def) = def else {
@@ -23,16 +27,36 @@ impl Record<'_> {
         if self.emit.owned_by_imported_unit(def) {
             return Emission::Elsewhere(Elsewhere::ImportedModuleUnit);
         }
-        if self.emit.is_explicit_inst_definition(d) || ast.is_selectany(d) {
-            return Emission::Always(Always::WeakOdr);
+        let inst = self.emit.var_instantiation_linkage(d);
+        if self.emit.discardable_var(def) {
+            let retained = ast.inherited_attr(def, AttrKind::USED).is_some()
+                || ast.static_init_fact(def).is_some_and(|fact| {
+                    fact.destruction == Some(StaticDestruction::Registered)
+                        || fact.init == StaticInit::Dynamic
+                            && ast
+                                .decls
+                                .var(def)
+                                .and_then(|v| v.init)
+                                .is_some_and(|i| self.emit.may_have_side_effects(i))
+                });
+            return if retained {
+                Emission::Always(Always::Retained)
+            } else if inst.is_some() {
+                Emission::OnUse(OnUse::ImplicitInstantiation)
+            } else {
+                Emission::OnUse(OnUse::Inline)
+            };
         }
-        if self.emit.is_implicit_instantiation(d) {
-            return Emission::OnUse(OnUse::ImplicitInstantiation);
-        }
-        if ast.is_inline_variable(d) {
-            return Emission::OnUse(OnUse::Inline);
-        }
-        Emission::Always(if ast.is_weak_decl(d) { Always::Weak } else { Always::Strong })
+        Emission::Always(if ast.is_weak_decl(d) {
+            Always::Weak
+        } else if inst == Some(VariableInstantiation::Explicit)
+            || ast.is_selectany(d)
+            || self.emit.var_strong_inline(d)
+        {
+            Always::WeakOdr
+        } else {
+            Always::Strong
+        })
     }
 
     fn needs_init(&self, d: DeclId) -> Result<bool, LinkageUnknown> {
@@ -55,14 +79,24 @@ impl Record<'_> {
         let mut out =
             vec![symbol(V::Ordinary, mangle::mangle_decl(ast, &mut self.anon, d), emission)];
         let tls = ast.decls.var(d).is_some_and(|v| v.spec.tls() == TlsKind::Dynamic);
-        let vague = matches!(emission, Emission::OnUse(_) | Emission::Always(Always::WeakOdr));
+        let vague = matches!(
+            emission,
+            Emission::OnUse(_)
+                | Emission::Always(Always::WeakOdr | Always::Weak | Always::Retained)
+        );
         let needs =
             if let Some(def) = def { (vague || tls) && self.needs_init(def)? } else { false };
         if vague && needs {
             out.push(symbol(V::Guard, mangle::mangle_guard(ast, &mut self.anon, d, 0), emission));
         }
+        let dynamic =
+            needs || def.is_none() && !ast.decls.var(d).is_some_and(|v| v.spec.is_constinit());
+        // emit_tls_trailer also exports wrappers for constant-initialized
+        // non-discardable definitions. Only dynamic access calls _ZTH.
         if tls
-            && (needs || def.is_none() && !ast.decls.var(d).is_some_and(|v| v.spec.is_constinit()))
+            && (dynamic
+                || def.is_some_and(|r| !self.emit.discardable_var(r))
+                    && !matches!(emission, Emission::Elsewhere(_)))
         {
             let wrapper = if matches!(emission, Emission::Elsewhere(_)) {
                 Emission::OnUse(OnUse::Inline)
@@ -74,6 +108,8 @@ impl Record<'_> {
                 mangle::mangle_thread_local(ast, &mut self.anon, d, "_ZTW"),
                 wrapper,
             ));
+        }
+        if tls && dynamic {
             out.push(symbol(
                 V::TlsInit,
                 mangle::mangle_thread_local(ast, &mut self.anon, d, "_ZTH"),
