@@ -5,7 +5,7 @@ use super::{
 };
 use kiln_driver::{LinkageKind, linkage_names::Always};
 
-fn module_objects(dir: &Path, compat: u32, clang: bool) {
+fn module_objects(dir: &Path, compat: u32, clang: bool) -> Option<char> {
     let compiler =
         if clang { format!("clang++-{compat}") } else { env!("CARGO_BIN_EXE_kiln").to_owned() };
     let invoke = |args: &[&str]| {
@@ -19,7 +19,7 @@ fn module_objects(dir: &Path, compat: u32, clang: bool) {
     invoke(&["-c", "m.cppm", "-o", "m.o"]);
     invoke(&["-c", "client.cpp", "-fprebuilt-module-path=.", "-o", "client.o"]);
     assert_eq!(nm(&dir.join("m.o"))["_ZGIW1m"], 'T');
-    assert_eq!(nm(&dir.join("client.o"))["_ZGIW1m"], 'U');
+    nm(&dir.join("client.o")).get("_ZGIW1m").copied()
 }
 
 fn check_units(module: &TuLinkage, client: &TuLinkage) {
@@ -71,7 +71,7 @@ fn named_module_owner_is_not_the_importer() {
     )
     .unwrap();
     for compat in [19, 22] {
-        module_objects(&dir, compat, false);
+        assert_eq!(module_objects(&dir, compat, false), Some('U'));
         let module = parse(&interface, compat, None, &[], |fe| linkage_names(fe, None));
         let arg = format!("-fprebuilt-module-path={}", dir.display());
         let client = parse(&client_path, compat, None, &[arg], |fe| linkage_names(fe, None));
@@ -93,7 +93,27 @@ fn named_module_owner_is_not_the_importer() {
             assert_eq!(imported.provider_unit.as_deref(), Some("m"));
         }
         if Command::new(format!("clang++-{compat}")).arg("--version").output().is_ok() {
-            module_objects(&dir, compat, true);
+            assert_eq!(module_objects(&dir, compat, true), Some('U'));
+        }
+    }
+}
+
+#[test]
+fn inactive_module_still_has_a_supplied_initializer_declaration() {
+    let dir = scratch::scratch("abi-empty-init");
+    let client_path = dir.join("client.cpp");
+    std::fs::write(dir.join("m.cppm"), "export module m;\nexport int provide(){return 1;}\n")
+        .unwrap();
+    std::fs::write(&client_path, "import m;\nint user(){return provide();}\n").unwrap();
+    for compat in [19, 22] {
+        assert_eq!(module_objects(&dir, compat, false), None);
+        let arg = format!("-fprebuilt-module-path={}", dir.display());
+        let client = parse(&client_path, compat, None, &[arg], |fe| linkage_names(fe, None));
+        let imported = row(&client, "m");
+        assert_eq!(imported.emission, Emission::Elsewhere(Elsewhere::ImportedModuleUnit));
+        assert_eq!(names(imported), std::collections::BTreeSet::from(["_ZGIW1m"]));
+        if Command::new(format!("clang++-{compat}")).arg("--version").output().is_ok() {
+            assert_eq!(module_objects(&dir, compat, true), None);
         }
     }
 }
