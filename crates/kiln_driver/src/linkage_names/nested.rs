@@ -1,7 +1,8 @@
 //! Objects with no separate external declaration can nevertheless have
 //! externally visible names through their enclosing inline/ODR entity.
 use super::{
-    DeclId, DeclKind, Emission, Linkage, LinkageKind as K, LinkageUnknown, Record, Symbols, mangle,
+    DeclFlags, DeclId, DeclKind, Emission, Linkage, LinkageKind as K, LinkageUnknown, Record,
+    Symbols, mangle,
 };
 
 pub(super) enum Group {
@@ -24,16 +25,22 @@ impl Record<'_> {
         let mut current = d;
         loop {
             let owner = ast.closure_owner(current).or_else(|| ast.semantic_parent(current))?;
-            // [temp.param] A template parameter has no ABI group of its
-            // own. A closure in its default can nevertheless emit externally
-            // visible members, even for an alias or a type-only class.
+            // [temp.param] A template parameter supplies no ABI group.
+            // For a default inside a template template parameter, its
+            // written owner still names the inner parameter, but the
+            // instantiated closure lives in a class or function. Follow
+            // that semantic context, just as for a namespace default.
             if matches!(
                 ast.decls.get(owner).kind(),
-                DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm
-            ) && let Some(ns) = ast.semantic_parent(current)
-                && ast.decls.get(ns).kind() == DeclKind::Namespace
-                && ast.linkage(ns) == Linkage::External
+                DeclKind::TemplateTypeParm
+                    | DeclKind::NonTypeTemplateParm
+                    | DeclKind::TemplateTemplateParm
+            ) && let Some(context) = ast.semantic_parent(current)
+                && ast.linkage(context) == Linkage::External
             {
+                if kind == K::Function && self.unused_implicit_member(d, current) {
+                    return None;
+                }
                 return self
                     .externally_visible(d, kind)
                     .then_some(Group::Standalone(Linkage::External));
@@ -56,6 +63,21 @@ impl Record<'_> {
                 return self.externally_visible(d, kind).then_some(Group::Nested(current));
             }
         }
+    }
+
+    // A closure declares special members and conversion helpers even
+    // when none are needed. On conversion, sema supplies bodies for both
+    // the conversion and its invoker. Keep either a body or a use as
+    // evidence, and never discard an unconditional or uncertain emission.
+    fn unused_implicit_member(&self, d: DeclId, closure: DeclId) -> bool {
+        let ast = self.ast;
+        ast.semantic_parent(d) == Some(closure)
+            && ast.decls.get(d).has(DeclFlags::IMPLICIT)
+            && matches!(self.emit.function(d), Emission::OnUse(_))
+            && ast.redecls_of(d).all(|r| {
+                !ast.decls.get(r).has(DeclFlags::USED)
+                    && ast.decls.function(r).is_some_and(|f| f.body.is_none())
+            })
     }
 
     // Use code generation's visibility rule, not the standard

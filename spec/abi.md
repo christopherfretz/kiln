@@ -2828,13 +2828,21 @@ constraint expression, keeps the group explicitly undetermined.
 
 A closure in a default template argument can have externally visible
 members even when the template is an alias or its class emits no
-symbols. A template parameter has no ABI group. When the closure's
-semantic context is an externally linked namespace, the record gives
-each externally visible member its own group using that namespace's
-linkage. The code generator's visibility test still excludes internal
-members. When the template parameter prevents identity encoding, the
-member contributes an explicit `Identity` unknown to the reverse query,
-independently of any variable or class using the closure.
+symbols. A template parameter has no ABI group. This also applies to
+a parameter of a template template parameter. Use the instantiated
+closure's semantic context, which can be a namespace, a class
+specialization or the function that instantiated an alias. When that
+context has external linkage, each externally visible member gets its
+own external group. The code generator's visibility test excludes
+internal members.
+
+An implicit member emitted only on use contributes no group if it has
+neither a use nor a body. A direct call therefore needs no conversion
+or static invoker. A conversion to a function pointer can require both
+along with the call operator. When the template parameter prevents
+identity encoding, the member contributes an explicit `Identity`
+unknown to the reverse query, independently of any variable or class
+using the closure.
 
 ### Symbol dependencies (WP-5336)
 
