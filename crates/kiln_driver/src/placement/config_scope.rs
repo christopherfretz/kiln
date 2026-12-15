@@ -1327,7 +1327,7 @@ impl NameEntry {
     }
 }
 
-/// Assumption A1: whether any read `#define` body in the unit spells `defined`.
+/// A1 refusal for macro-produced `defined` or an opaque conditional paste.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DefinedInMacro {
     #[default]
@@ -1338,11 +1338,13 @@ enum DefinedInMacro {
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
     reach: cond_reach::Inputs,
+    /// One independent vocabulary per test site that reaches a paste.
+    /// Keep these even for products not interned until running text is checked.
+    paste_sites: Vec<pieces::Pieces>,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
-    /// Assumption A1: if any read `#define` body spells `defined`, every query
-    /// refuses with this witness (or `UnknownText`).
+    /// A1 failures refuse every query with this witness (or `UnknownText`).
     defined_in_macro: DefinedInMacro,
     /// Names that have at least one non-empty or function-like `#define`
     /// (cannot be confirmed include guards).
@@ -1363,11 +1365,15 @@ struct NameTable {
 }
 
 mod cond_reach;
+#[allow(dead_code, reason = "Shared API consumed by the subsequent placement passes")]
+mod macro_closure;
+mod macro_record;
 
 impl NameTable {
     fn new() -> Self {
         Self {
             reach: cond_reach::Inputs::default(),
+            paste_sites: Vec::new(),
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -1379,6 +1385,10 @@ impl NameTable {
             specifier_chains: FxHashSet::default(),
             opaque_platform_attribute: false,
         }
+    }
+
+    fn possibly_derived(&self, spelling: &str) -> bool {
+        self.paste_sites.iter().any(|pieces| pieces.can_form(spelling))
     }
 
     fn mark_all_unstable(&mut self, witness: Option<CondWitness>) {
@@ -5676,11 +5686,12 @@ impl ConfigScopeIndex {
         // A wrapper reached before its definition is itself open. Invalidate
         // its operand exemption and continue until no wrapper is removed.
         let reach = std::mem::take(&mut table.reach);
-        loop {
+        let complete = loop {
             let previous = ft_wrappers.len();
-            reach.resolve(
+            let complete = reach.resolve(
                 &mut table,
-                &cond_reach::Context {
+                &mut cond_reach::Context {
+                    graph: None,
                     sm,
                     index,
                     pp,
@@ -5693,10 +5704,10 @@ impl ConfigScopeIndex {
                 },
             );
             ft_wrappers.retain(|id, _| !table.entries[id].is_open());
-            if previous == ft_wrappers.len() {
-                break;
+            if !complete || previous == ft_wrappers.len() {
+                break complete;
             }
-        }
+        };
         drop(reach);
         let mut ft_assumption_sites: FxHashMap<Loc, Vec<Loc>> = FxHashMap::default();
         for &(base, hash) in &deferred.direct_ft_sites {
@@ -5717,8 +5728,9 @@ impl ConfigScopeIndex {
             }
         }
 
-        // The old written-test rule must remain a subset of this closure.
-        if cfg!(debug_assertions) {
+        // The old written-test rule must remain a subset of a completed
+        // closure. A1 aborts the traversal and refuses the whole unit.
+        if cfg!(debug_assertions) && complete {
             let old_open =
                 |sym: &Symbol| table.entries.get(sym).is_some_and(|e| e.has_def() || e.tested);
             for &(opener, sym, _) in &deferred.guard_if_idents {
@@ -14159,7 +14171,7 @@ fn pasted_result_is_closed(
             // Reject ANY identifier known to the unit's macro table (live or
             // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
             // or targeted by `push_macro`/`pop_macro`).
-            !table.entries.contains_key(&psym)
+            !table.entries.contains_key(&psym) && !table.possibly_derived(p_str)
         }
         _ => false,
     }
