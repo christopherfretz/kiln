@@ -3229,11 +3229,13 @@ The position must satisfy each step in order.
        macro that evaluates to `NonNeutral` (inheriting that referent's
        provenance; cycle-safe via an active visiting stack);
      - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
-       neutrality cannot be proven for this compile command because of token
-       pasting (`##`), an unclosable macro alias (`UnknownNeutralityReason::MacroAlias`:
-       a bare alias to an undefined name, a reference cycle `A -> B -> A` with no
-       non-neutral branch, or a reference to a macro whose own verdict is
-       `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
+       neutrality cannot be proven for this compile command because of an
+       unproved token paste (`##` or `%:%:`, reported as `TokenPaste` even through
+       macro aliases), an unclosable macro alias
+       (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
+       a reference cycle `A -> B -> A` with no non-neutral branch, or a reference
+       to a macro whose own verdict is `Unknown` for any reason other than
+       `TokenPaste`),
        a skipped `#define` (`skipped_macros`, which carries no replacement
        list), `push_macro`/`pop_macro`, a never-entered `#include`
        (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
@@ -3244,6 +3246,19 @@ The position must satisfy each step in order.
        conditional arms and false `#if __has_include(...)` groups), an opaque
        builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
        record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+       Each replacement-list call can discharge a paste when its sole raw
+       argument is exactly one preprocessing-number token. Every recorded
+       definition of the helper must have one non-variadic parameter and just
+       that parameter pasted with a supported integer suffix (`u`, `l` or
+       `ll`, with standard case and unsigned combinations). The helper must
+       have no macro-stack event. Every skipped definition of the helper must
+       have an exact physical directive span that relexes completely to the same
+       one-parameter suffix form. A skipped definition of the queried macro
+       itself still causes a refusal. Pasting uses the raw argument ([cpp.concat]).
+       The result remains a preprocessing number ([lex.ppnumber]) and cannot
+       rescan as a macro name ([cpp.rescan]).
+       The helper itself and calls with other argument forms retain their
+       paste obligation.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
@@ -4140,9 +4155,23 @@ Admission reports the first failed check in this order.
 10. Refuse an overlapping redeclaration, unqualified friend, block-scope
     declaration, or unqualified explicit specialization or instantiation.
     For friends, use the recorded entity binding or the selected
-    template-id's primary. This includes written friends in uninstantiated
-    class templates and in out-of-line class definitions. An ordinary
-    friend must belong to the receiving namespace after the edit.
+    template-id's primary. A directly written pre-paste friend with a
+    detached entity and a named class specialization can also conflict with
+    a corresponding overload in the receiving namespace. Compare the
+    parameters and template heads at the namespace template depth. Keep a
+    possible conflict when the signature depends on an enclosing class
+    parameter, including a non-template friend such as `friend int f(T);`.
+    An independently distinguishable overload is still admissible.
+    An ordinary friend must belong to the receiving namespace after the edit. A directly written unqualified friend that
+    declares a function or function template in a namespace-scope primary
+    class template before the paste does not conflict if the observed
+    translation unit has no named specialization in its family. Keep the
+    conflict as soon as the family has a specialization record, including a
+    named but uninstantiated specialization or a partial specialization. Such a friend is introduced at
+    instantiation ([temp.friend]/1). GCC can instantiate a specialization
+    that Kiln and Clang only name, for example as the type of a static data
+    member of another instantiated class. Continue to check written friends
+    after the paste and friends in out-of-line class definitions.
     An unqualified friend template-id can also conflict in a descendant
     namespace when it names the brought primary. A direct declaration of
     that primary visible in a closer namespace hides the forwarder.
