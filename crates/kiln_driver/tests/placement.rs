@@ -15662,7 +15662,7 @@ fn wp5309_missing_selection_charges_the_implicit_arm() {
                 if !guard.is_empty() {
                     expected.push((2, 0, "#ifndef EXP", "#ifndef EXP"));
                 }
-                wp5309_assert_selection(&u, &source, &expected);
+                wp5309_assert_selection(&u, &source, &["EXP"], &expected);
             });
         }
     }
@@ -15682,6 +15682,7 @@ fn wp5309_export_selector_charges_skipped_wrapper_fallback() {
             wp5309_assert_selection(
                 &u,
                 &source,
+                &["EXP", "visibility"],
                 &[
                     (0, 1, "#else", "#else"),
                     (2, 1, "#elif _WIN32", "#elif _WIN32"),
@@ -15692,7 +15693,12 @@ fn wp5309_export_selector_charges_skipped_wrapper_fallback() {
     }
 }
 
-fn wp5309_assert_selection(u: &Unit<'_>, source: &str, expected: &[(u32, u32, &str, &str)]) {
+fn wp5309_assert_selection(
+    u: &Unit<'_>,
+    source: &str,
+    names: &[&str],
+    expected: &[(u32, u32, &str, &str)],
+) {
     let at = before(source, "int moved()");
     let discovery = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
     let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "EXP", &discovery);
@@ -15721,11 +15727,19 @@ fn wp5309_assert_selection(u: &Unit<'_>, source: &str, expected: &[(u32, u32, &s
     let found = u.at_opts(at, &discovery).unwrap();
     assert_eq!(
         found.assumed_external_macros,
-        AssumedExternalMacros::Known(["EXP".to_owned()].into())
+        AssumedExternalMacros::Known(names.iter().copied().map(str::to_owned).collect())
     );
     assert_eq!(found.assumed_observed_arms, ev.assumed_observed_arms);
-    let replay = PlacementOptions::with_a5_allowlist(["EXP"]).with_a6_observed_configurations(true);
+    let replay = PlacementOptions::with_a5_allowlist(names.iter().copied())
+        .with_a6_observed_configurations(true);
     assert_eq!(u.at_opts(at, &replay), Ok(found));
+    for &missing in names {
+        let omitted = PlacementOptions::with_a5_allowlist(
+            names.iter().copied().filter(|&name| name != missing),
+        )
+        .with_a6_observed_configurations(true);
+        assert!(u.at_opts(at, &omitted).is_err(), "{source} omitted {missing}");
+    }
     assert!(u.at_opts(at, &PlacementOptions::with_a6()).is_err());
 }
 
