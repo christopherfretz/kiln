@@ -40663,6 +40663,121 @@ static_assert(!le2_op::value && !lf2_op::value && le2_def::value && lf2_def::val
     }
 }
 
+/// WP-5143 (spec/ast.md §18.14.11): the base-class walk for unscoped member
+/// enumerations (`note_class_ool_unscoped_enum_reads`) must not truncate
+/// reachable base classes at an arbitrary node cap: 250-, 260-, and 300-deep
+/// sibling base chains (`DFar : MB, Ch<300>` and `DNear : Ch<300>, MB`) all
+/// charge in both value worlds, while a clean 300-deep hierarchy stays
+/// certified.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "inline C++ deep base-chain fixtures across 250, 260, and 300 levels"
+)]
+fn wp5143_out_of_line_member_enum_deep_base_chain() {
+    let base = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof({size})); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; };
+struct OB0 { using type = Other; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+
+template <int N> struct Ch : Ch<N - 1> {};
+template <> struct Ch<0> {};
+
+struct MB { enum F : int; };
+struct OB { enum F : int; };
+using MO = Pick<__is_same(SN<long>::type, Meta), MB, OB>::type;
+enum MO::F : int { f = 1 };
+
+struct DFar : MB, Ch<300> {};
+struct DNear : Ch<300>, MB {};
+struct D250 : MB, Ch<250> {};
+struct D260 : MB, Ch<260> {};
+
+struct CleanMB { enum F : int; };
+enum CleanMB::F : int { f = 1 };
+struct CleanFar : CleanMB, Ch<300> {};
+struct CleanEmpty : Ch<300> {};
+
+template <class T> concept HasF2 = requires { T::f; };
+template <class U> using RFar = IC<bool, HasF2<typename Pick<sizeof(U) == 1, DFar, int>::type>>;
+template <class U> using RNear = IC<bool, HasF2<typename Pick<sizeof(U) == 1, DNear, int>::type>>;
+template <class U> using R250 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, D250, int>::type>>;
+template <class U> using R260 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, D260, int>::type>>;
+template <class U> using RCleanFar = IC<bool, HasF2<typename Pick<sizeof(U) == 1, CleanFar, int>::type>>;
+template <class U> using RCleanEmpty = IC<bool, HasF2<typename Pick<sizeof(U) == 1, CleanEmpty, int>::type>>;
+
+using r_far = RFar<char>;
+using r_near = RNear<char>;
+using r_250 = R250<char>;
+using r_260 = R260<char>;
+using r_clean_far = RCleanFar<char>;
+using r_clean_empty = RCleanEmpty<char>;
+static_assert(r_far::value == {m} && r_near::value == r_far::value);
+static_assert(r_250::value == {m} && r_260::value == {m});
+static_assert(r_clean_far::value && !r_clean_empty::value);
+";
+
+    for compat in [19, 22] {
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let src = base.replace("{size}", size).replace("{m}", m);
+            let (_, dump) = key_accounts("ool_enum_deep_base.cpp", &src, compat);
+            for arg in ["DFar", "DNear", "D250", "D260"] {
+                let arg_pat = format!("<{arg}> ");
+                let line = dump
+                    .lines()
+                    .find(|l| l.starts_with("keys  key=sat:HasF2@") && l.contains(&arg_pat))
+                    .unwrap_or_else(|| {
+                        panic!("missing sat:HasF2<{arg}> sizeof({size}) compat {compat}:\n{dump}")
+                    });
+                assert!(
+                    line.contains(" unaccounted=1 ") && line.ends_with(" cert=0"),
+                    "sat:HasF2<{arg}> expected unaccounted=1 cert=0 sizeof({size}) compat {compat}: {line}\n{dump}"
+                );
+            }
+            for arg in ["CleanFar", "CleanEmpty"] {
+                let arg_pat = format!("<{arg}> ");
+                let line = dump
+                    .lines()
+                    .find(|l| l.starts_with("keys  key=sat:HasF2@") && l.contains(&arg_pat))
+                    .unwrap_or_else(|| {
+                        panic!("missing sat:HasF2<{arg}> sizeof({size}) compat {compat}:\n{dump}")
+                    });
+                assert!(
+                    line.contains(" unaccounted=0 ") && line.ends_with(" cert=1"),
+                    "sat:HasF2<{arg}> expected unaccounted=0 cert=1 sizeof({size}) compat {compat}: {line}\n{dump}"
+                );
+            }
+            let certs = wp5068_certs(&dump);
+            for label in [
+                "alias:RFar<char>",
+                "alias:RNear<char>",
+                "alias:R250<char>",
+                "alias:R260<char>",
+            ] {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(false),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in ["alias:RCleanFar<char>", "alias:RCleanEmpty<char>"] {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "clean twin {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// WP-5143 (spec/ast.md §18.14.11): narrowing plain (`spec = false`) reads
 /// via `ool_missed_defs` keeps clean-qualifier same-name out-of-line members
 /// (declared before or after a missed out-of-line definition in the same TU)

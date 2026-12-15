@@ -10291,13 +10291,12 @@ impl Sema<'_, '_> {
             }
         }
         let mut stack: Vec<DeclId> = vec![self.decl_def_raw(c).unwrap_or(c)];
-        let mut seen: Vec<DeclId> = Vec::new();
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
         while let Some(cls) = stack.pop() {
             let cls_first = self.ast.first(cls);
-            if seen.len() >= 256 || seen.contains(&cls_first) || stop_classes.contains(&cls_first) {
+            if !seen.insert(cls_first) || stop_classes.contains(&cls_first) {
                 continue;
             }
-            seen.push(cls_first);
             let def = self.decl_def_raw(cls).unwrap_or(cls);
             for m in self.ast.decls.members(def) {
                 if self.kind_of(m) == DeclKind::Enum
@@ -10948,8 +10947,9 @@ impl Sema<'_, '_> {
 
     /// Whether class `c` (a first declaration) encloses declaration `d`.
     fn decl_encloses(&self, c: DeclId, d: DeclId) -> bool {
+        let limit = self.ast.decls.len();
         let mut p = self.ast.semantic_parent(d);
-        for _ in 0..32 {
+        for _ in 0..limit {
             let Some(x) = p else { return false };
             if self.ast.first(x) == c {
                 return true;
@@ -10966,14 +10966,12 @@ impl Sema<'_, '_> {
     fn qualifier_covered_by_rule_s(&self, d: DeclId, q: NnsId) -> bool {
         let mut steps = Vec::new();
         let mut cur = Some(q);
-        for _ in 0..32 {
-            let Some(id) = cur else { break };
+        while let Some(id) = cur {
             match self.ast.types.nns_view(id) {
                 Nns::Global => break,
                 Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
                     let mut ns = prefix;
-                    for _ in 0..32 {
-                        let Some(p) = ns else { break };
+                    while let Some(p) = ns {
                         match self.ast.types.nns_view(p) {
                             Nns::Global => break,
                             Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
@@ -10995,11 +10993,8 @@ impl Sema<'_, '_> {
             return false;
         }
         let unwrap_elab = |mut ty: QualType| {
-            for _ in 0..8 {
-                match self.ast.types.view(ty.ty()) {
-                    TypeView::Elaborated { named, .. } => ty = named,
-                    _ => break,
-                }
+            while let TypeView::Elaborated { named, .. } = self.ast.types.view(ty.ty()) {
+                ty = named;
             }
             ty
         };
@@ -11065,8 +11060,9 @@ impl Sema<'_, '_> {
     /// specialization (implicit instantiation or partial specialization) of
     /// a class template.
     fn has_enclosing_non_explicit_spec(&self, c: DeclId) -> bool {
+        let limit = self.ast.decls.len();
         let mut cur = Some(c);
-        for _ in 0..16 {
+        for _ in 0..limit {
             let Some(p) = cur else { return false };
             if !matches!(
                 self.kind_of(p),
@@ -11088,7 +11084,7 @@ impl Sema<'_, '_> {
             }
             cur = self.ast.semantic_parent(p);
         }
-        false
+        true
     }
 
     /// Member name key for `d` (invariant across candidate owner classes).
@@ -11323,7 +11319,8 @@ impl Sema<'_, '_> {
     }
 
     fn completion_ool_owner_missed_opt(&self, mut cur: Option<DeclId>, late: bool) -> bool {
-        for _ in 0..16 {
+        let limit = self.ast.decls.len();
+        for _ in 0..limit {
             let Some(c) = cur else { return false };
             if !matches!(
                 self.kind_of(c),
@@ -11338,7 +11335,7 @@ impl Sema<'_, '_> {
             }
             cur = self.ast.semantic_parent(c);
         }
-        false
+        true
     }
 
     /// Accounts an out-of-line member declaration `d` in namespace-scope
