@@ -203,6 +203,9 @@ fn symbol_sets_match_objects() {
     }
 }
 
+#[path = "linkage_names/member_variables.rs"]
+mod member_variables;
+
 #[path = "linkage_names/tls.rs"]
 mod tls;
 
