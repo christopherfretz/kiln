@@ -70,8 +70,8 @@ pub enum Emission {
 pub enum Always {
     /// A strong (`external`) definition.
     Strong,
-    /// A `weak_odr` definition (an explicit instantiation definition,
-    /// [temp.explicit]/10).
+    /// A `weak_odr` definition, including explicit instantiation definitions
+    /// ([temp.explicit]/10) and exported thread-local wrappers.
     WeakOdr,
     /// A `weak` definition (GNU `weak`, not inline): another object
     /// file's strong definition overrides it at link time.
@@ -87,6 +87,8 @@ pub enum Always {
 /// Why a definition is emitted on use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OnUse {
+    /// A client-side thread-local wrapper, emitted as `weak_odr` on demand.
+    WeakOdr,
     /// An inline function (or a vtable whose key function is inline, or
     /// a class without a key function), `linkonce_odr`.
     Inline,

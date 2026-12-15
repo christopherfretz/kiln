@@ -16,6 +16,7 @@ use crate::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unknown};
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
+mod nested;
 mod rtti;
 mod variables;
 
@@ -198,6 +199,7 @@ struct Record<'a> {
     main: Option<FileId>,
     files: FxHashMap<FileId, Arc<str>>,
     locals: FxHashMap<DeclId, Vec<DeclId>>,
+    nested: FxHashMap<DeclId, Vec<(DeclId, LinkageKind)>>,
 }
 
 fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> TuLinkage {
@@ -221,8 +223,10 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         main: fe.main_file,
         files: FxHashMap::default(),
         locals: FxHashMap::default(),
+        nested: FxHashMap::default(),
     };
     let mut decls = Vec::new();
+    let mut classes = Vec::new();
     for d in ast.decls.ids() {
         let decl = ast.decls.get(d);
         let k = decl.kind();
@@ -255,13 +259,16 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         let linkage = ast.linkage(d);
         if matches!(linkage, Linkage::External | Linkage::Module) {
             decls.push((d, kind, linkage));
+        } else if let Some(owner) = record.nested_owner(d, kind) {
+            record.nested.entry(owner).or_default().push((d, kind));
+        } else {
+            continue;
+        }
+        if kind == LinkageKind::Class {
+            classes.push(d);
         }
     }
-    record.descriptors = rtti::demands(
-        ast,
-        opts.rtti,
-        decls.iter().filter_map(|&(d, k, _)| (k == LinkageKind::Class).then_some(d)),
-    );
+    record.descriptors = rtti::demands(ast, opts.rtti, classes.into_iter());
     decls.retain(|&(d, k, _)| {
         k != LinkageKind::Enum
             || record.descriptors.descriptors.contains_key(&d)
@@ -283,6 +290,22 @@ impl Record<'_> {
         Some(LinkageLocation { file: self.path(file), offset })
     }
 
+    fn emission(&self, d: DeclId, kind: LinkageKind, def: Option<DeclId>) -> Emission {
+        match kind {
+            LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
+            LinkageKind::Class => match self.emit.class(d) {
+                Emission::NoSymbol(NoSymbol::NotDynamic)
+                    if self.descriptors.classes.contains(&d) =>
+                {
+                    Emission::OnUse(OnUse::Inline)
+                }
+                other => other,
+            },
+            LinkageKind::Function => self.emit.function(d),
+            _ => self.variable_emission(d, def),
+        }
+    }
+
     fn entity(
         &mut self,
         d: DeclId,
@@ -300,19 +323,7 @@ impl Record<'_> {
             LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
             _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
         };
-        let emission = match kind {
-            LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
-            LinkageKind::Class => match self.emit.class(d) {
-                Emission::NoSymbol(NoSymbol::NotDynamic)
-                    if self.descriptors.classes.contains(&d) =>
-                {
-                    Emission::OnUse(OnUse::Inline)
-                }
-                other => other,
-            },
-            LinkageKind::Function => self.emit.function(d),
-            _ => self.variable_emission(d, def),
-        };
+        let emission = self.emission(d, kind, def);
         let mut qualified_name = String::new();
         AstNames::new(ast).write_qualified_spec_name(d, &mut qualified_name);
         let key_function = (kind == LinkageKind::Class
@@ -349,18 +360,8 @@ impl Record<'_> {
         let reflections = self.anon.reflection_literals();
         let mut symbols = if key.is_none() {
             Err(LinkageUnknown::Identity)
-        } else if self.descriptors.unsupported.contains(&d) {
-            Err(LinkageUnknown::Descriptor)
         } else {
-            match emission {
-                Emission::Unknown(why) => Err(LinkageUnknown::Emission(why)),
-                Emission::NoSymbol(_) => Ok(Vec::new()),
-                _ => match kind {
-                    LinkageKind::Class | LinkageKind::Enum => self.class_names(d, emission),
-                    LinkageKind::Function => self.function_names(d, emission),
-                    _ => self.variable_names(d, def, emission),
-                },
-            }
+            self.group_names(d, kind, def, emission)
         };
         let bad_expr = !self.anon.take_unmangleable().is_empty();
         let order_dependent = self.anon.take_order_dependent_ids();
