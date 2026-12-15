@@ -37,12 +37,14 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{
-    PlacementAssumptions, PlacementOptions, is_live, placement_admissible_with_base_and_options,
-    precedes_line_splice, source_instances,
+    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementOptions, is_live,
+    placement_admissible_with_base_and_options, precedes_line_splice, source_instances,
 };
 
 mod adl_call;
 mod default_args;
+mod dependent_site;
+mod forwarder;
 mod in_place;
 mod introductions;
 mod landing;
@@ -55,6 +57,14 @@ mod signature;
 mod split;
 mod split_reopen;
 mod template_id;
+pub use dependent_site::{
+    AdlScope, DependentLost, DependentRow, DependentSiteRefusal, LostAdl, LostDefinition,
+    NoEvidenceReason, dependent_site_admissible,
+};
+pub use forwarder::{
+    ForwarderPlacement, ForwarderPreview, ForwarderReason, ForwarderRefusal, ForwarderUnproved,
+    InstalledForwarder, forwarder_admissible,
+};
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, MacroArgumentEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
@@ -88,11 +98,29 @@ pub use template_id::{
 };
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
+type OriginalLookupCell<'a> = OnceCell<Result<Box<NamespaceLookupAt<'a, 'static>>, NsViewError>>;
+type EditedLookupCell<'a, 'c> = OnceCell<Result<Box<NamespaceLookupAt<'a, 'c>>, NsViewError>>;
 
 #[derive(Default)]
 struct BoundaryCache {
     tokens: RefCell<HashMap<Loc, Vec<Token>>>,
     keywords: OnceCell<Option<Box<Keywords>>>,
+}
+
+static DEFAULT_PLACEMENT_OPTIONS: PlacementOptions = PlacementOptions::off();
+static ASSUMED_EXTERNAL_MACROS_NONE: AssumedExternalMacros = AssumedExternalMacros::None;
+static ASSUMED_OBSERVED_ARMS_NONE: AssumedObservedArms = AssumedObservedArms::None;
+
+/// Heap-allocated step-7 placement options, assumed external-macro sets (A5),
+/// and assumed non-live conditional arms (A6) kept behind `Option<Box<...>>`
+/// so `size_of::<RequalSession>()` stays compact (WP-5278, WP-5282).
+#[derive(Clone, Debug, Default)]
+struct RequalPlacementState {
+    options: PlacementOptions,
+    split_cut_or_paste_assumed: AssumedExternalMacros,
+    directive_assumed: AssumedExternalMacros,
+    split_cut_or_paste_observed_arms: AssumedObservedArms,
+    directive_observed_arms: AssumedObservedArms,
 }
 
 /// The finished unit and proposed namespace edits for exact-site spelling
@@ -104,19 +132,21 @@ pub struct RequalSession<'a, 'c> {
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
     checking_ool_body: Cell<bool>,
-    placement_options: PlacementOptions,
     /// When `opening_split` is `true`, step-7 assumptions from split-cut
     /// validation; when `false` (`with_placements_options`), step-7 assumptions
     /// from added-declaration placement validation. Packed with the 1-byte
     /// flags above so `size_of::<RequalSession>()` does not grow.
     split_cut_or_paste_assumptions: PlacementAssumptions,
     directive_assumptions: PlacementAssumptions,
+    placement_state: Option<Box<RequalPlacementState>>,
     header_plan: Option<Box<landing::HeaderPlan>>,
     unplaced_members: Box<[UnplacedMember]>,
-    split_reopen_chains: Vec<SplitReopenChain>,
+    split_reopen_chains: Box<[SplitReopenChain]>,
     placements: Vec<(DeclId, Loc)>,
-    original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
-    edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
+    original: OriginalLookupCell<'a>,
+    edited: EditedLookupCell<'a, 'c>,
+    installed_forwarders: OnceCell<Vec<InstalledForwarder>>,
+    forwarder_failure: OnceCell<ForwarderRefusal>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
     qualified_frames: OnceCell<Positions<Frame>>,
     /// Qualified frames written inside one macro expansion, by the
@@ -131,6 +161,7 @@ pub struct RequalSession<'a, 'c> {
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
+    dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
     #[cfg(test)]
     retained_use_scans: Cell<usize>,
 }
@@ -161,15 +192,17 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             cf,
             opening_split: false,
             checking_ool_body: Cell::new(false),
-            placement_options: PlacementOptions::default(),
             split_cut_or_paste_assumptions: PlacementAssumptions::NONE,
             directive_assumptions: PlacementAssumptions::NONE,
+            placement_state: None,
             header_plan: None,
             unplaced_members: Box::default(),
-            split_reopen_chains: Vec::new(),
+            split_reopen_chains: Box::default(),
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
+            installed_forwarders: OnceCell::new(),
+            forwarder_failure: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
             qualified_frames: OnceCell::new(),
             macro_frames: OnceCell::new(),
@@ -182,23 +215,29 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             direct_call_callee_locs: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
+            dependent_site: OnceCell::new(),
             #[cfg(test)]
             retained_use_scans: Cell::new(0),
         }
     }
 
     /// Configures caller opt-in [`PlacementOptions`] (such as A5 external
-    /// definition neutrality, OFF by default) on this session (WP-5275).
+    /// definition neutrality, OFF by default) on this session (WP-5275, WP-5278).
     #[must_use]
-    pub const fn with_placement_options(mut self, options: PlacementOptions) -> Self {
-        self.placement_options = options;
+    pub fn with_placement_options(mut self, options: PlacementOptions) -> Self {
+        if options == DEFAULT_PLACEMENT_OPTIONS && self.placement_state.is_none() {
+            return self;
+        }
+        self.placement_state
+            .get_or_insert_with(|| Box::new(RequalPlacementState::default()))
+            .options = options;
         self
     }
 
-    /// Returns the [`PlacementOptions`] active on this session (WP-5275).
+    /// Returns the [`PlacementOptions`] active on this session (WP-5275, WP-5278).
     #[must_use]
-    pub const fn placement_options(&self) -> PlacementOptions {
-        self.placement_options
+    pub fn placement_options(&self) -> &PlacementOptions {
+        self.placement_state.as_deref().map_or(&DEFAULT_PLACEMENT_OPTIONS, |s| &s.options)
     }
 
     /// Returns the union of all step-7 [`PlacementAssumptions`] relied upon by
@@ -227,6 +266,75 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         self.directive_assumptions
     }
 
+    /// Returns the complete set of canonical external-macro names assumed
+    /// head-neutral under A5 across all placement, split-cut, and
+    /// added-directive checks performed during session construction (WP-5278).
+    #[must_use]
+    pub fn assumed_external_macros(&self) -> AssumedExternalMacros {
+        let Some(state) = self.placement_state.as_deref() else {
+            return AssumedExternalMacros::None;
+        };
+        state.split_cut_or_paste_assumed.union(&state.directive_assumed)
+    }
+
+    /// Returns the complete set of canonical external-macro names assumed
+    /// head-neutral under A5 by split-cut boundary certification during session
+    /// construction (WP-5278).
+    #[must_use]
+    pub fn split_cut_assumed_external_macros(&self) -> &AssumedExternalMacros {
+        if !self.opening_split {
+            return &ASSUMED_EXTERNAL_MACROS_NONE;
+        }
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_EXTERNAL_MACROS_NONE, |s| &s.split_cut_or_paste_assumed)
+    }
+
+    /// Returns the complete set of canonical external-macro names assumed
+    /// head-neutral under A5 by added using-directive site certification during
+    /// session construction (WP-5278).
+    #[must_use]
+    pub fn directive_assumed_external_macros(&self) -> &AssumedExternalMacros {
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_EXTERNAL_MACROS_NONE, |s| &s.directive_assumed)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 across all placement,
+    /// split-cut, and added-directive checks performed during session
+    /// construction (WP-5282).
+    #[must_use]
+    pub fn assumed_observed_arms(&self) -> AssumedObservedArms {
+        let Some(state) = self.placement_state.as_deref() else {
+            return AssumedObservedArms::None;
+        };
+        state.split_cut_or_paste_observed_arms.union(&state.directive_observed_arms)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 by split-cut boundary
+    /// certification during session construction (WP-5282).
+    #[must_use]
+    pub fn split_cut_assumed_observed_arms(&self) -> &AssumedObservedArms {
+        if !self.opening_split {
+            return &ASSUMED_OBSERVED_ARMS_NONE;
+        }
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.split_cut_or_paste_observed_arms)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 by added using-directive
+    /// site certification during session construction (WP-5282).
+    #[must_use]
+    pub fn directive_assumed_observed_arms(&self) -> &AssumedObservedArms {
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
+    }
+
     /// Uses the actual, independently admissible paste offsets for added
     /// declarations. Each location belongs to the destination opening in
     /// this unit. An addition without a supplied offset may have unknown
@@ -241,13 +349,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         cf: &'c NsCounterfactual<'c>,
         placements: &'c [(DeclId, Loc)],
     ) -> Result<Self, RequalReason> {
-        Self::with_placements_options(ast, sm, pp, cf, placements, PlacementOptions::default())
+        Self::with_placements_options(ast, sm, pp, cf, placements, &DEFAULT_PLACEMENT_OPTIONS)
     }
 
     /// Like [`Self::with_placements`], threading caller opt-in
     /// [`PlacementOptions`] into step-7 placement certification and recording
-    /// the relied-upon [`PlacementAssumptions`] on the returned session
-    /// (WP-5275).
+    /// the relied-upon [`PlacementAssumptions`] and [`AssumedExternalMacros`]
+    /// on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// A placement is invalid, repeated, or belongs to a different namespace.
@@ -257,13 +365,15 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pp: &'a PpRecord,
         cf: &'c NsCounterfactual<'c>,
         placements: &'c [(DeclId, Loc)],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
         use RequalReason as R;
-        let probe = Self::new(ast, sm, pp, cf).with_placement_options(options);
+        let probe = Self::new(ast, sm, pp, cf).with_placement_options(options.clone());
         let mut canonical = Vec::with_capacity(placements.len());
         let mut actuals = Vec::with_capacity(placements.len());
         let mut assumptions = PlacementAssumptions::NONE;
+        let mut assumed_macros = AssumedExternalMacros::None;
+        let mut assumed_arms = AssumedObservedArms::None;
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
             let (ev, live_base) =
@@ -271,6 +381,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     .map_err(|_| R::NoEvidence)?;
             let actual = ev.placement;
             assumptions.insert(ev.assumptions);
+            assumed_macros.merge(&ev.assumed_external_macros);
+            assumed_arms.merge(&ev.assumed_observed_arms);
             let passed_base = Loc::from_raw(at.to_raw() - offset);
             // Accept either the exact entered inclusion instance or the
             // buffer's own `SourceManager::loc(file, offset)` range (for
@@ -285,8 +397,26 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             canonical.push((decl, live_at));
             actuals.push((decl, actual));
         }
-        let session =
-            Self { placements: canonical, split_cut_or_paste_assumptions: assumptions, ..probe };
+        let placement_state = if *options == DEFAULT_PLACEMENT_OPTIONS
+            && assumed_macros.is_none()
+            && assumed_arms.is_none()
+        {
+            None
+        } else {
+            Some(Box::new(RequalPlacementState {
+                options: options.clone(),
+                split_cut_or_paste_assumed: assumed_macros,
+                directive_assumed: AssumedExternalMacros::None,
+                split_cut_or_paste_observed_arms: assumed_arms,
+                directive_observed_arms: AssumedObservedArms::None,
+            }))
+        };
+        let session = Self {
+            placements: canonical,
+            split_cut_or_paste_assumptions: assumptions,
+            placement_state,
+            ..probe
+        };
         let lookup = session.edited_lookup()?;
         for (decl, actual) in actuals {
             let expected = cf.add.iter().find(|&&(_, d)| d == decl).ok_or(R::NoEvidence)?.0;
@@ -330,13 +460,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_retained_openings`], threading [`PlacementOptions`]
     /// into embedded placement checks and recording [`PlacementAssumptions`]
-    /// on the returned session (WP-5275).
+    /// and [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// An opening rename, insertion boundary, or directive binding is uncertain.
@@ -347,7 +477,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         openings: &[DeclId],
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
         let mut seen = HashSet::new();
         let mut edited = Vec::with_capacity(openings.len());
@@ -396,16 +526,19 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             segments,
             new_root,
             added,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_split_segments`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
-    /// check and exposing the relied-upon [`PlacementAssumptions`] via
-    /// [`Self::placement_assumptions`],
-    /// [`Self::split_cut_placement_assumptions`], and
-    /// [`Self::directive_placement_assumptions`] (WP-5275).
+    /// check and exposing the relied-upon [`PlacementAssumptions`] and
+    /// [`AssumedExternalMacros`] via [`Self::placement_assumptions`],
+    /// [`Self::split_cut_placement_assumptions`],
+    /// [`Self::directive_placement_assumptions`],
+    /// [`Self::assumed_external_macros`],
+    /// [`Self::split_cut_assumed_external_macros`], and
+    /// [`Self::directive_assumed_external_macros`] (WP-5275, WP-5278).
     ///
     /// # Errors
     /// As [`Self::with_split_segments`].
@@ -418,7 +551,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         segments: &[OpeningWrapSegment],
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(
             ast,
@@ -465,14 +598,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             segments,
             new_name,
             added,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_nested_split_segments`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
-    /// check and exposing the relied-upon [`PlacementAssumptions`] on the
-    /// returned session (WP-5275).
+    /// check and exposing the relied-upon [`PlacementAssumptions`] and
+    /// [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// As [`Self::with_nested_split_segments`].
@@ -486,7 +619,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         segments: &[OpeningWrapSegment],
         new_name: Symbol,
         added: &[AddedUsingDirective<'_>],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
         let invalid_root = || SplitSegmentRefusal {
             segment: None,
@@ -537,6 +670,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// replacement-list token, or the site and all of its copies cannot
     /// be certified.
     pub fn header_site(&self, site: Loc) -> Result<usize, RequalReason> {
+        self.require_forwarder_admission()?;
         self.header_plan.as_ref().ok_or(RequalReason::UnsupportedForm)?.query(self, site)
     }
 
@@ -570,14 +704,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             new_root,
             added,
             pair,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_split_directive_pair`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
-    /// check and exposing the relied-upon [`PlacementAssumptions`] on the
-    /// returned session (WP-5275).
+    /// check and exposing the relied-upon [`PlacementAssumptions`] and
+    /// [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// As [`Self::with_split_directive_pair`].
@@ -590,7 +724,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
         pair: SplitDirectivePair<'_>,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(
             ast,
@@ -627,6 +761,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         id: WrittenRefId,
     ) -> Result<RetainedNamespaceLookup, RequalReason> {
+        self.require_forwarder_admission()?;
         split::retained_namespace_lookup(self, id)
     }
 
@@ -675,6 +810,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// # Errors
     /// The original location or the namespace view lacks usable evidence.
     pub fn tag_refusal_at(&self, at: Loc) -> Result<Option<RequalReason>, RequalReason> {
+        self.require_forwarder_admission()?;
         let (base, _) = self.sm.entry_bounds(at).ok_or(RequalReason::NoEvidence)?;
         check_source_site(self, Span::new(at, at), base)?;
         tag_hazard(self.edited_lookup()?, at)
@@ -757,6 +893,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
         use RequalReason as R;
+        self.require_forwarder_admission()?;
         let refs = &self.ast.written_refs;
         if row.index() >= refs.len() {
             return Err(R::NoNameToken);
@@ -1002,6 +1139,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         row: WrittenRefId,
     ) -> Result<SplitRedeclarations, RequalReason> {
+        self.require_forwarder_admission()?;
         if !self.opening_split {
             return Ok(SplitRedeclarations::NotApplicable);
         }
@@ -1136,26 +1274,47 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         self.ast.language_linkage_record(decl)
     }
 
+    fn require_forwarder_admission(&self) -> Result<(), RequalReason> {
+        if !self.cf.synthetic.is_empty() {
+            self.edited_lookup()?;
+        }
+        Ok(())
+    }
+
     fn edited_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'c>, RequalReason> {
         self.edited
             .get_or_init(|| {
-                let lookup = NamespaceLookupAt::with_placements(
+                let lookup = NamespaceLookupAt::before_synthetic_usings(
                     self.ast,
                     self.sm,
                     self.cf,
                     &self.placements,
                 )?;
                 self.check_edit_sources()?;
-                Ok(lookup)
+                if self.cf.synthetic.is_empty() {
+                    return Ok(Box::new(lookup));
+                }
+                let (lookup, installed) =
+                    forwarder::install(self, lookup, Vec::new(), self.cf.synthetic).map_err(
+                        |refusal| {
+                            let index = u32::try_from(refusal.index).expect("synthetic index");
+                            let _ = self.forwarder_failure.set(refusal);
+                            NsViewError::InvalidSynthetic(index)
+                        },
+                    )?;
+                let _ = self.installed_forwarders.set(installed);
+                Ok(Box::new(lookup))
             })
-            .as_ref()
+            .as_deref()
             .map_err(|&error| lookup_refusal(error))
     }
 
     fn original_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'static>, RequalReason> {
         self.original
-            .get_or_init(|| NamespaceLookupAt::new(self.ast, self.sm, &NsCounterfactual::NONE))
-            .as_ref()
+            .get_or_init(|| {
+                NamespaceLookupAt::new(self.ast, self.sm, &NsCounterfactual::NONE).map(Box::new)
+            })
+            .as_deref()
             .map_err(|_| RequalReason::NoEvidence)
     }
 
@@ -1389,6 +1548,8 @@ pub enum RequalReason {
     DirectiveSite,
     /// An added using-directive cannot name its intended projected namespace.
     DirectiveNomination,
+    /// A synthetic using-declaration failed admission.
+    Forwarder,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
 }
@@ -1399,6 +1560,7 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
             RequalReason::QualifierUnstable
         }
         NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
+        NsViewError::InvalidSynthetic(_) => RequalReason::Forwarder,
         _ => RequalReason::NoEvidence,
     }
 }
@@ -1463,6 +1625,7 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
         return Err(RequalReason::NoNameToken);
@@ -1499,6 +1662,7 @@ pub fn respell_admissible_written(
     written: &[Symbol],
     rooted: bool,
 ) -> Result<(), RequalReason> {
+    session.require_forwarder_admission()?;
     check_written_components(session, written)?;
     check_spelling(session, row, replaced, target, rooted, true, Some(written)).map(|_| ())
 }
@@ -1514,6 +1678,7 @@ pub fn projected_respell_target(
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
+    session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
         return Err(RequalReason::NoNameToken);
@@ -1677,6 +1842,7 @@ fn check_spelling(
     declarative: bool,
     proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if id.index() >= refs.len() {
         return Err(RequalReason::NoNameToken);
@@ -2558,7 +2724,8 @@ fn check_after_found_set(
     expected: &OriginalFound,
 ) -> Result<(), RequalReason> {
     let candidates = expected.candidates.as_slice();
-    let after_set = positioned_found_set(ast, lookup, kind, after);
+    let after_set = positioned_found_set(ast, lookup, kind, after)
+        .and_then(|keys| forwarded_found_set(keys, row.role, needs_ownership));
     if let Some(after_set) = after_set.as_deref()
         && found_set_matches(lookup, kind, after_set, candidates)
     {
@@ -2619,17 +2786,18 @@ fn check_after_found_set(
     let NsLookupResult::Found(entries) = &after.found else {
         return Err(RequalReason::QualifierUnstable);
     };
-    let ok = entries.iter().all(|e| {
-        found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
-            candidates.contains(&key)
-                || lookup.added_cannot_match_fn_declarator(
-                    e.decl,
-                    e.found,
-                    after.namespace,
-                    declared,
-                )
-        })
-    });
+    let ok =
+        entries.iter().filter(|e| !after.forwarded.iter().any(|f| f.decl == e.decl)).all(|e| {
+            found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
+                candidates.contains(&key)
+                    || lookup.added_cannot_match_fn_declarator(
+                        e.decl,
+                        e.found,
+                        after.namespace,
+                        declared,
+                    )
+            })
+        });
     ok.then_some(()).ok_or(RequalReason::QualifierUnstable)
 }
 
@@ -3664,6 +3832,7 @@ fn original_found_set_with_selection(
             let entity_key = found_key(ast, lookup, kind, entity, entity).ok_or(R::NoEvidence)?;
             let found_entity = match entity_key {
                 FoundKey::Namespace(ns) => original_set.contains(&FoundKey::Namespace(ns)),
+                FoundKey::Forwarded(..) => false,
                 FoundKey::Decl(entity, _) => {
                     let template = ast.spec_info(entity).map(|(_, spec)| spec.template);
                     original_set.iter().any(|key| {
@@ -5148,6 +5317,8 @@ fn lex_boundary_tokens(
 pub(super) enum FoundKey {
     /// A real declaration pair `(canonical_entity, found_decl)`.
     Decl(DeclId, DeclId),
+    /// An entity contributed exclusively by an installed synthetic using-declaration.
+    Forwarded(DeclId, u32),
     /// A canonical namespace (`NsRef::Real` or `NsRef::New`) resolved by
     /// `LookupKind::Nested`, or a projected `NsRef::New` namespace encountered
     /// in any lookup.
@@ -5157,7 +5328,9 @@ pub(super) enum FoundKey {
 impl FoundKey {
     pub(super) fn entity_decl(self) -> Option<DeclId> {
         match self {
-            Self::Decl(decl, _) | Self::Namespace(NsRef::Real(decl)) => Some(decl),
+            Self::Decl(decl, _) | Self::Forwarded(decl, _) | Self::Namespace(NsRef::Real(decl)) => {
+                Some(decl)
+            }
             Self::Namespace(NsRef::New(_)) => None,
         }
     }
@@ -5198,7 +5371,15 @@ fn positioned_found_set(
         NsLookupResult::NotFound => Vec::new(),
         NsLookupResult::Found(entries) => entries
             .iter()
-            .map(|e| found_key(ast, lookup, kind, e.decl, e.found))
+            .map(|e| {
+                if let Some(mark) = positioned.forwarded.iter().find(|mark| mark.decl == e.decl) {
+                    return Some(FoundKey::Forwarded(
+                        canonical_shadow_target(ast, e.decl),
+                        mark.forwarder,
+                    ));
+                }
+                found_key(ast, lookup, kind, e.decl, e.found)
+            })
             .collect::<Option<Vec<_>>>()?,
     };
     for &ns in &positioned.new_namespaces {
@@ -5210,6 +5391,31 @@ fn positioned_found_set(
     result.sort_unstable();
     result.dedup();
     Some(result)
+}
+
+fn forwarded_found_set(
+    mut keys: Vec<FoundKey>,
+    role: RefRole,
+    declarative: bool,
+) -> Option<Vec<FoundKey>> {
+    if !keys.iter().any(|key| matches!(key, FoundKey::Forwarded(..))) {
+        return Some(keys);
+    }
+    if role == RefRole::UsingDecl {
+        return None;
+    }
+    if declarative || matches!(role, RefRole::Redecl | RefRole::SpecTarget) {
+        keys.retain(|key| !matches!(key, FoundKey::Forwarded(..)));
+    } else {
+        for key in &mut keys {
+            if let FoundKey::Forwarded(entity, _) = *key {
+                *key = FoundKey::Decl(entity, entity);
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+    }
+    (!keys.is_empty()).then_some(keys)
 }
 
 fn found_set_matches(

@@ -196,7 +196,7 @@ impl Sema<'_, '_> {
     }
 
     /// [`Self::late_read`] of an edge a memo kept for its readers.
-    pub(super) fn late_read_edge(&self, e: LateEdge) {
+    pub(crate) fn late_read_edge(&self, e: LateEdge) {
         self.late_queue(LateSource::Edge(e));
     }
 
@@ -392,6 +392,20 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.note_subst_late_work(edges.len());
                 Some(LateEdge::Vertex(self.templ.late.add_vertex(&edges)))
             }
+        }
+    }
+
+    /// Combines an optional late-wait edge with an additional edge into one
+    /// edge (for memos that merge journaled waits with delegated-key waits).
+    pub(crate) fn merge_late_edges(
+        &mut self,
+        a: Option<LateEdge>,
+        b: LateEdge,
+    ) -> Option<LateEdge> {
+        match a {
+            None => Some(b),
+            Some(a) if a == b => Some(a),
+            Some(a) => self.late_wrap(&[a, b]),
         }
     }
 

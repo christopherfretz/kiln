@@ -512,11 +512,26 @@ pub struct TemplState {
     /// Carried in PCH snapshots and module images.
     pub(crate) body_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Cached satisfaction checks `(concept or template, canonical
-    /// arguments)` whose computation charged a holder (rule O, spec/ast.md
-    /// §18.14.11): a cache hit with no committed `Satisfaction` key
-    /// charges the reader as the first check did. Carried in PCH
-    /// snapshots (module images do not carry the satisfaction cache).
+    /// arguments)` whose computation charged a holder outside the compute or
+    /// dropped a charge with no holder (rule O, spec/ast.md §18.14.11,
+    /// WP-5068, WP-5094): a cache hit charges the reader unless the reader
+    /// already delegates to a committed `Satisfaction` key carrying the miss.
+    /// Carried in PCH snapshots (module images do not carry the satisfaction
+    /// cache).
     pub(crate) sat_memo_miss: kiln_source::fx::FxHashSet<(DeclId, ArgListId)>,
+    /// Cached atomic constraints `(atom, canonical argument lists)` whose
+    /// computation charged a holder outside the atom, dropped a charge with
+    /// no holder, or relied on an uncertified delegation (rule O,
+    /// spec/ast.md §18.14.11, WP-5094): a cache hit charges the reader unless
+    /// the reader already delegates to a key carrying the miss. Carried in
+    /// PCH snapshots (module images do not carry the atom cache).
+    pub(crate) atom_memo_miss: kiln_source::fx::FxHashSet<concepts::AtomKey>,
+    /// Cached atomic constraints whose computation ended clear while waiting
+    /// on a late charge (spec/ast.md §18.14.11, WP-5121, WP-5094): replayed
+    /// on a cache hit that does not already carry the wait. Carried in PCH
+    /// snapshots.
+    pub(crate) atom_memo_late:
+        kiln_source::fx::FxHashMap<concepts::AtomKey, crate::written_keys::LateEdge>,
     /// The extent bits published clear that still wait on a late charge,
     /// and the keys that relied on one (spec/ast.md §18.14.11, WP-5121):
     /// settled at the end of the unit. Carried in PCH snapshots and module

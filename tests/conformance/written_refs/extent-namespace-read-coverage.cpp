@@ -445,3 +445,17 @@ using qnarrow = QNarrow<E9>;
 using cqranked = QRanked<CE9>;
 using cqpromoted = QPromoted<CE9>;
 using cqnarrow = QNarrow<CleanChar>;
+
+// A size read can be nested in a representation trait or a rejected
+// substitution. A char member leaves padding before the int member.
+template <class U> struct EnumStorage { U a; int b; };
+template <class U> using R5 = IC<bool, __has_unique_object_representations(EnumStorage<U>)>;
+template <class U, class = void> struct EnumBitCastable { static constexpr bool value = false; };
+template <class U> struct EnumBitCastable<U, decltype(void(__builtin_bit_cast(U, 0)))> {
+    static constexpr bool value = true;
+};
+template <class U> using R9 = IC<bool, EnumBitCastable<U>::value>;
+using enum_r5 = R5<E9>;
+using enum_r9 = R9<E9>;
+using enum_c5 = R5<CE9>;
+using enum_c9 = R9<CE9>;

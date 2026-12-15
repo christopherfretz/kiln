@@ -21,3 +21,10 @@ using enum_convertible = Q3<E9>;
 static_assert(transformed::value == (std::is_same_v<SZ, long> ? sizeof(char) : sizeof(int)));
 static_assert(clean::value == sizeof(int));
 static_assert(convertible::value && concept_convertible::value && enum_convertible::value);
+
+// The standard trait reaches the same enum field layout query as the builtin.
+template <class U> struct EnumStorage { U a; int b; };
+template <class U> using R5s = IC<bool, std::has_unique_object_representations_v<EnumStorage<U>>>;
+using enum_r5s = R5s<E9>;
+using enum_c5s = R5s<CE9>;
+static_assert(enum_r5s::value == std::is_same_v<SZ, int> && enum_c5s::value);
