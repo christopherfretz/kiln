@@ -4100,13 +4100,17 @@ Admission reports the first failed check in this order.
 10. Refuse an overlapping redeclaration, unqualified friend, block-scope
     declaration, or unqualified explicit specialization or instantiation.
     For friends, use the recorded entity binding or the selected
-    template-id's primary. An ordinary friend must belong to the receiving
-    namespace after the edit. A directly written unqualified friend that
+    template-id's primary. A directly written pre-paste friend with a
+    detached entity and a named class specialization can also conflict with
+    a corresponding overload in the receiving namespace. Compare the
+    parameters and template heads at the namespace template depth. Keep the
+    conflict if an enclosing class parameter leaves correspondence undecided.
+    An ordinary friend must belong to the receiving namespace after the edit. A directly written unqualified friend that
     declares a function or function template in a namespace-scope primary
     class template before the paste does not conflict if the observed
     translation unit has no named specialization in its family. Keep the
     conflict as soon as the family has a specialization record, including a
-    named but uninstantiated specialization. Such a friend is introduced at
+    named but uninstantiated specialization or a partial specialization. Such a friend is introduced at
     instantiation ([temp.friend]/1). GCC can instantiate a specialization
     that Kiln and Clang only name, for example as the type of a static data
     member of another instantiated class. Continue to check written friends

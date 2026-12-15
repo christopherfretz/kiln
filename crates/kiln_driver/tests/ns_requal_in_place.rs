@@ -8,7 +8,6 @@ use kiln_ast::ns_lookup::{NamespaceLookupAt, NewNs, NsCounterfactual, NsRef, NsV
 use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{RequalReason, RequalSession, respell_out_of_line_in_place};
-use kiln_pp::PpRecordScope;
 
 const MAIN: &str = "
 #include \"lookup.h\"
@@ -46,14 +45,14 @@ impl Sources {
         std_args: &[&str],
         check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
     ) {
-        self.check_with_record_scope(compat, std_args, PpRecordScope::Full, check);
+        self.check_with_record_scope(compat, std_args, kiln_pp::PpRecordScope::Full, check);
     }
 
     fn check_with_record_scope(
         &self,
         compat: &str,
         std_args: &[&str],
-        scope: PpRecordScope,
+        scope: kiln_pp::PpRecordScope,
         check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
     ) {
         let path = self.0.join("main.cpp");

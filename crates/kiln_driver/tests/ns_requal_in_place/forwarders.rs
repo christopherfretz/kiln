@@ -9,6 +9,7 @@ use kiln_ast::ns_lookup::{
     BoundarySide, Forwarded, PositionedLookup, SplitSegment, SplitSide, SplitUsingDirective,
     SyntheticUsing,
 };
+use kiln_pp::PpRecordScope;
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
@@ -1343,14 +1344,16 @@ enum FriendFamilyUse {
     AllInstantiate,
 }
 
-fn check_pattern_friend_native_edit(sources: &Sources, edited: &str, family_use: FriendFamilyUse) {
-    use FriendFamilyUse::{AllInstantiate, GccInstantiates};
+fn check_pattern_friend_native_edit(
+    sources: &Sources,
+    edited: &str,
+    clang_rejects: bool,
+    gcc_rejects: bool,
+) {
     let path = sources.0.join("edited.cpp");
     std::fs::write(&path, edited).unwrap();
-    let clang_error =
-        (family_use == AllInstantiate).then_some("cannot befriend target of using declaration");
-    let gcc_error = matches!(family_use, GccInstantiates | AllInstantiate)
-        .then_some("conflicts with a previous declaration");
+    let clang_error = clang_rejects.then_some("cannot befriend target of using declaration");
+    let gcc_error = gcc_rejects.then_some("conflicts with a previous declaration");
     for (compiler, error) in
         [("clang++-19", clang_error), ("clang++-22", clang_error), ("g++-14", gcc_error)]
     {
@@ -1398,6 +1401,7 @@ fn driver_forwarder_checks_named_pre_paste_pattern_friend_families() {
             (H, "H<int>* h;", NeverNamed),
             ("", "template<class T> struct Other {}; Other<int> other;", NeverNamed),
             ("", "using A = legacy::C<int>; A *p;", OnlyNamed),
+            ("", "template<class T> struct legacy::C<T*> {};", OnlyNamed),
             (H_WITH_POINTER, "H<int> h;", OnlyNamed),
             (H, "H<int> h;", GccInstantiates),
             (H, "constexpr auto size = sizeof(H<int>);", GccInstantiates),
@@ -1451,9 +1455,45 @@ fn driver_forwarder_checks_named_pre_paste_pattern_friend_families() {
             check_pattern_friend_native_edit(
                 &sources,
                 &split_forwarder_edit(&source, name),
-                family_use,
+                family_use == AllInstantiate,
+                matches!(family_use, GccInstantiates | AllInstantiate),
             );
         }
+    }
+}
+
+#[test]
+fn driver_forwarder_preserves_unrelated_detached_pattern_friends() {
+    for (scope, moved, friend, name) in [
+        ("legacy", "int f(int);", "friend int f(char) { return 2; }", "f"),
+        ("other", "int f(int);", "friend int f(int) { return 2; }", "f"),
+        (
+            "legacy",
+            "template<class U> int t(U*) { return 1; }",
+            "template<class U> friend int t(U);",
+            "t",
+        ),
+    ] {
+        let header = format!("namespace {scope} {{ template<class T> struct C {{ {friend} }}; }}");
+        let source = format!(
+            "#include \"lookup.h\"\nnamespace legacy {{ {moved} }}\n\
+             namespace legacy {{ /*paste*/ }}\n{scope}::C<int> c;"
+        );
+        let sources = Sources::new(&header, &source);
+        for compat in ["19", "22"] {
+            for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+                sources.check_with_record_scope(compat, &["-std=c++20"], scope, |fe| {
+                    let preview = driver_split_forwarder(fe, &source, name);
+                    assert!(preview.is_ok(), "{preview:?}\n{header}\n{source}");
+                });
+            }
+        }
+        check_pattern_friend_native_edit(
+            &sources,
+            &split_forwarder_edit(&source, name),
+            false,
+            false,
+        );
     }
 }
 

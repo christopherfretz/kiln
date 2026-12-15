@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::slice;
 
-use kiln_ast::DeclId;
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget, ParamData};
 use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::friend_form::{FriendBindingRule, FriendEntity, FriendFormKind};
@@ -12,6 +12,8 @@ use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{
     NamespaceLookupAt, NsRef, NsViewError, SplitRedeclarations, SyntheticUsing,
 };
+use kiln_ast::types::{DepthShift, EquivScratch};
+use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, RawId, TemplateParamListId};
 use kiln_pp::{IncOutcome, RecordFlags};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
@@ -539,12 +541,27 @@ impl Admission<'_, '_, '_> {
             if node.has(DeclFlags::INVALID) || node.has(DeclFlags::IMPLICIT) {
                 continue;
             }
+            let written_target = self.written_friend_target(friend);
+            let pattern = if binding.rule == FriendBindingRule::InnermostNamespace
+                && written_target.is_some()
+            {
+                self.pre_paste_pattern_friend_template(friend)
+            } else {
+                None
+            };
+            let family_named = pattern.is_some_and(|template| {
+                !ast.templates.specs_of(template).is_empty()
+                    || !ast.templates.partials_of(template).is_empty()
+            });
             // A pattern friend can identify its entity without belonging
             // to the redeclaration chain. A template-id instead identifies
             // its selected specialization (or its known primary in a pattern).
-            let target = match binding.rule {
+            let (target, detached) = match binding.rule {
                 FriendBindingRule::InnermostNamespace => match ast.friend_entity(friend) {
-                    FriendEntity::Redeclares(decl) | FriendEntity::NewFriendOnly(decl) => decl,
+                    FriendEntity::Redeclares(decl) => (decl, false),
+                    FriendEntity::NewFriendOnly(decl) => {
+                        (decl, family_named && binding.deferred_to_instantiation)
+                    }
                     _ => continue,
                 },
                 FriendBindingRule::Ordinary
@@ -554,13 +571,14 @@ impl Admission<'_, '_, '_> {
                         .is_some_and(|row| row.kind == FriendFormKind::Specialization) =>
                 {
                     let Some(decl) = binding.bound else { continue };
-                    ast.spec_info(decl).map_or(decl, |(_, spec)| spec.template)
+                    (ast.spec_info(decl).map_or(decl, |(_, spec)| spec.template), false)
                 }
                 _ => continue,
             };
-            let Some(&(primary, _)) =
-                brought.iter().find(|&&(decl, _)| entity(decl) == entity(target))
-            else {
+            let Some(&(primary, _)) = brought.iter().find(|&&(decl, _)| {
+                entity(decl) == entity(target)
+                    || (detached && detached_pattern_friend_matches(ast, decl, target))
+            }) else {
                 continue;
             };
             let Some(scope) = self.friend_scope(friend)? else { continue };
@@ -571,21 +589,14 @@ impl Admission<'_, '_, '_> {
             {
                 continue;
             }
-            if let FriendTarget::Decl(decl) = ast.decls.friend_target(friend) {
-                let written = ast.template_info(decl).and_then(|info| info.pattern).unwrap_or(decl);
-                if ast.decls.get(written).loc() == node.loc()
-                    && ast.decls.lexical_ctx(written) == ast.decls.lexical_ctx(friend)
-                {
-                    if binding.rule == FriendBindingRule::InnermostNamespace
-                        && self.can_ignore_pre_paste_pattern_friend(friend)
-                    {
-                        conflicting.retain(|&d| d != decl && d != written);
-                        continue;
-                    }
-                    if let Some(existing) = conflicting.iter_mut().find(|d| **d == decl) {
-                        *existing = friend;
-                        continue;
-                    }
+            if let Some((decl, written)) = written_target {
+                if pattern.is_some() && !family_named {
+                    conflicting.retain(|&d| d != decl && d != written);
+                    continue;
+                }
+                if let Some(existing) = conflicting.iter_mut().find(|d| **d == decl) {
+                    *existing = friend;
+                    continue;
                 }
             }
             conflicting.push(friend);
@@ -593,15 +604,24 @@ impl Admission<'_, '_, '_> {
         Ok(())
     }
 
-    fn can_ignore_pre_paste_pattern_friend(&self, friend: DeclId) -> bool {
+    fn written_friend_target(&self, friend: DeclId) -> Option<(DeclId, DeclId)> {
         let ast = self.session.ast;
-        let Some(class) = ast.decls.lexical_ctx(friend) else { return false };
-        let Some(template) = ast.described_template(class) else { return false };
-        let Some(owner) = ast.decls.lexical_ctx(class) else { return false };
+        let FriendTarget::Decl(decl) = ast.decls.friend_target(friend) else { return None };
+        let written = ast.template_info(decl).and_then(|info| info.pattern).unwrap_or(decl);
+        (ast.decls.get(written).loc() == ast.decls.get(friend).loc()
+            && ast.decls.lexical_ctx(written) == ast.decls.lexical_ctx(friend))
+        .then_some((decl, written))
+    }
+
+    fn pre_paste_pattern_friend_template(&self, friend: DeclId) -> Option<DeclId> {
+        let ast = self.session.ast;
+        let class = ast.decls.lexical_ctx(friend)?;
+        let template = ast.described_template(class)?;
+        let owner = ast.decls.lexical_ctx(class)?;
         if ast.decls.get(template).kind() != DeclKind::ClassTemplate
             || ast.decls.get(owner).kind() != DeclKind::Namespace
         {
-            return false;
+            return None;
         }
         let loc = ast.decls.get(friend).loc();
         if !loc.is_valid()
@@ -611,12 +631,12 @@ impl Admission<'_, '_, '_> {
                 .edit_site(loc, friend)
                 .is_ok_and(|site| tu_cmp(self.session.sm, site, self.at) == Ordering::Less)
         {
-            return false;
+            return None;
         }
         // [temp.friend]/1: the pattern introduces its friend at instantiation.
         // GCC may complete a specialization that Kiln only names, for example
         // when it is the type of an instantiated class's static data member.
-        ast.templates.specs_of(ast.first(template)).is_empty()
+        Some(ast.first(template))
     }
 
     fn friend_keeps_closer_primary(
@@ -829,5 +849,160 @@ impl Admission<'_, '_, '_> {
                 })
             })
         })
+    }
+}
+
+/// A pattern definition or friend template may have a separate entity even
+/// when its instantiated declaration would correspond to the brought function.
+/// Compare overload signatures only for a detached friend in a named family.
+fn detached_pattern_friend_matches(ast: &Ast, brought: DeclId, friend: DeclId) -> bool {
+    let Some(a) = friend_function_pattern(ast, brought) else { return false };
+    let Some(b) = friend_function_pattern(ast, friend) else { return false };
+    if ast.decls.get(a.0).name() != ast.decls.get(b.0).name() {
+        return false;
+    }
+    let mut compare = FriendSignatureComparison {
+        ast,
+        shift: DepthShift::NONE,
+        scratch: EquivScratch::default(),
+    };
+    match (a.1, b.1) {
+        (Some(a), Some(b)) => {
+            compare.shift = DepthShift::new(
+                ast.templates.param_list(a).depth,
+                ast.templates.param_list(b).depth,
+            );
+            if !compare.heads_can_match(a, b) {
+                return false;
+            }
+        }
+        (None, None) => {}
+        _ => return false,
+    }
+    let types = &ast.types;
+    let proto = |d| ast.decls.get(d).ty().and_then(|t| types.proto(t));
+    let (Some(ap), Some(bp)) = (proto(a.0), proto(b.0)) else { return false };
+    let (a_params, b_params) = (types.params(ap), types.params(bp));
+    if ap.variadic() != bp.variadic()
+        || !compare.function_parameters_can_match(a_params, b_params)
+        || (a.1.is_some() && !compare.types_can_match(ap.ret(), bp.ret()))
+        || !compare.constraints_can_match(
+            ast.templates.trailing_requires.get(a.0).copied(),
+            ast.templates.trailing_requires.get(b.0).copied(),
+        )
+        || ast.pass_object_size_params(a.0).is_empty()
+            != ast.pass_object_size_params(b.0).is_empty()
+    {
+        return false;
+    }
+    let enable_if = |d| {
+        ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).filter_map(|id| {
+            let attr = ast.attrs.get(id);
+            (attr.kind == AttrKind::ENABLE_IF).then(|| ExprId::from_raw(attr.a)).flatten()
+        })
+    };
+    let mut ac = enable_if(a.0);
+    let mut bc = enable_if(b.0);
+    loop {
+        match (ac.next(), bc.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b)) if compare.constraints_can_match(Some(a), Some(b)) => {}
+            _ => return false,
+        }
+    }
+}
+
+fn friend_function_pattern(
+    ast: &Ast,
+    decl: DeclId,
+) -> Option<(DeclId, Option<TemplateParamListId>)> {
+    let decl = ast.described_template(decl).unwrap_or(decl);
+    match ast.decls.get(decl).kind() {
+        DeclKind::Function => Some((decl, None)),
+        DeclKind::FunctionTemplate => {
+            let template = ast.template_info(decl)?;
+            Some((template.pattern?, Some(template.params)))
+        }
+        _ => None,
+    }
+}
+
+struct FriendSignatureComparison<'a> {
+    ast: &'a Ast,
+    shift: DepthShift,
+    scratch: EquivScratch,
+}
+
+impl FriendSignatureComparison<'_> {
+    fn types_can_match(&mut self, a: QualType, b: QualType) -> bool {
+        // An enclosing class parameter may become concrete when GCC
+        // instantiates the friend. A missing profile cannot rule this out.
+        self.ast.try_types_equivalent_shifted_in(a, b, self.shift, &mut self.scratch) != Some(false)
+    }
+
+    fn constraints_can_match(&mut self, a: Option<ExprId>, b: Option<ExprId>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                self.ast.try_exprs_equivalent_shifted_in(a, b, self.shift, &mut self.scratch)
+                    != Some(false)
+            }
+            _ => false,
+        }
+    }
+
+    fn function_parameters_can_match(&mut self, a: &[QualType], b: &[QualType]) -> bool {
+        let types = &self.ast.types;
+        // A pack expansion that references a removed enclosing parameter
+        // can change the arity when the friend is instantiated.
+        if b.iter().any(|&ty| {
+            types.canonical_kind(ty) == kiln_ast::types::TypeKind::PackExpansion
+                && self
+                    .ast
+                    .try_types_equivalent_shifted_in(ty, ty, self.shift, &mut self.scratch)
+                    .is_none()
+        }) {
+            return true;
+        }
+        a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| self.types_can_match(a, b))
+    }
+
+    fn heads_can_match(&mut self, a: TemplateParamListId, b: TemplateParamListId) -> bool {
+        let ast = self.ast;
+        let (a, b) = (ast.templates.param_list(a), ast.templates.param_list(b));
+        let a_params = ast.lists.iter::<DeclId>(a.params);
+        let b_params = ast.lists.iter::<DeclId>(b.params);
+        a_params.len() == b_params.len()
+            && self.constraints_can_match(a.requires, b.requires)
+            && a_params.zip(b_params).all(|(a, b)| self.template_parameters_can_match(a, b))
+    }
+
+    fn template_parameters_can_match(&mut self, a: DeclId, b: DeclId) -> bool {
+        let ast = self.ast;
+        let (an, bn) = (ast.decls.get(a), ast.decls.get(b));
+        let (Some(ap), Some(bp)) = (ast.template_parm(a), ast.template_parm(b)) else {
+            return false;
+        };
+        if an.kind() != bn.kind()
+            || ap.pack != bp.pack
+            || ap.ttp_kind != bp.ttp_kind
+            || !self.constraints_can_match(ap.constraint, bp.constraint)
+        {
+            return false;
+        }
+        match (an.kind(), ap.params, bp.params) {
+            (DeclKind::NonTypeTemplateParm, _, _) => {
+                let (Some(a), Some(b)) = (an.ty(), bn.ty()) else { return false };
+                let t = &ast.types;
+                let parameter = |q| {
+                    let q = t.canonical(q);
+                    if t.is_reference(q) { q } else { q.without_quals() }
+                };
+                self.types_can_match(parameter(a), parameter(b))
+            }
+            (DeclKind::TemplateTemplateParm, Some(a), Some(b)) => self.heads_can_match(a, b),
+            (DeclKind::TemplateTemplateParm, a, b) => a.is_none() && b.is_none(),
+            _ => true,
+        }
     }
 }
