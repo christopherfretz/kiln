@@ -16172,6 +16172,9 @@ fn is_fixed_builtin_macro(name: &str) -> bool {
 }
 
 #[cfg(test)]
+mod brace_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use kiln_diag::{DiagEngine, DiagOptions, MemorySink};

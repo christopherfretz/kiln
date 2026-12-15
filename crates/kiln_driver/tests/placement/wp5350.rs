@@ -238,3 +238,66 @@ fn wp5350_inherited_edge_cannot_repair_a_dirty_live_entry() {
         }
     });
 }
+
+#[test]
+fn wp5350_skipped_namespace_name_must_be_plain() {
+    let dir = scratch::scratch("wp5350-name");
+    let src = "namespace other {}
+#ifdef ALT
+#define NAME A = ::other; int va
+#else
+#define NAME inner
+#endif
+namespace num {
+#ifdef OTHER
+namespace NAME {}
+#else
+int vz;
+#endif
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+";
+    let cut = cut_offset(src);
+    for level in [19, 22] {
+        let clang = format!("clang++-{level}");
+        if Command::new(&clang).arg("--version").output().is_ok() {
+            let mut paste = src.to_owned();
+            paste.insert_str(cut, "namespace pasted { int x; }\n");
+            compile_with_clang(&clang, &dir, src, &["-DOTHER", "-DALT"]);
+            compile_with_clang(&clang, &dir, &paste, &["-DOTHER", "-UALT"]);
+            let cmd = Command::new(&clang)
+                .args(["-std=c++20", "-fsyntax-only", "-DOTHER", "-DALT"])
+                .arg(dir.join("check.cpp"))
+                .output()
+                .unwrap();
+            assert!(
+                !cmd.status.success()
+                    && String::from_utf8_lossy(&cmd.stderr).contains("expected ';'")
+            );
+        }
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(
+                &dir,
+                &format!("-fclang-compat={level}"),
+                &["-UALT", "-UOTHER"],
+                src,
+                scope,
+                |u| {
+                    let off = PlacementOptions::off();
+                    assert!(matches!(
+                        u.check_opts(u.main, cut, &off),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ));
+                    assert!(matches!(
+                        u.check_in_opts(u.main, cut, u.ns("num"), &off),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ));
+                },
+            );
+        }
+    }
+}
