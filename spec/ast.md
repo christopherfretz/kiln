@@ -3204,6 +3204,8 @@ The position must satisfy each step in order.
      its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
+     When A6 is enabled, both policies prefer a complete, nonempty A6 receipt
+     over an independent A5 waiver for the same hazard (WP-5301).
 
      For placement (WP-5297), an object-like macro whose read replacements
      are exactly `__builtin_unreachable()` or `__assume(false)` can name its
@@ -3282,6 +3284,15 @@ The position must satisfy each step in order.
        Placement can use the same A6 receipts for hazards attributed solely to
        the proved fallback guard or to its macro after the guard. It records
        those receipts even with A5 discovery enabled.
+       With A6 enabled (WP-5301), the direct object-like compiler-call forms
+       `__builtin_unreachable()` and `__assume(false)` can also close a
+       `MacroAlias` verdict. Every live file definition and each exactly
+       relexed skipped definition must have one of these forms. The call
+       identifiers have no recorded definition, undefinition, stack change,
+       or conditional use other than a direct fixed `__has_builtin` operand.
+       The queried macro has no undefinition or stack change. Each skipped
+       definition contributes its exact outer non-live arm receipt. An
+       unidentified arm, or an arm live in another inclusion, refuses.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

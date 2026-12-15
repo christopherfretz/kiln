@@ -44,7 +44,7 @@ fn unparenthesized(mut tokens: &[Token]) -> &[Token] {
     tokens
 }
 
-fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
+pub(super) fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
     pp.undefs().iter().any(|row| syms.as_str(row.name) == name)
         || pp.stack_events().iter().any(|row| syms.as_str(row.name) == name)
         || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
@@ -84,7 +84,7 @@ fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) ->
     }
 }
 
-fn range_tokens(
+pub(super) fn range_tokens(
     sm: &SourceManager,
     syms: &Interner,
     opts: LexOptions,

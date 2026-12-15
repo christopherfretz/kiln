@@ -13585,6 +13585,56 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
 }
 
 #[test]
+fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
+    let dir = scratch::scratch("wp5301-compiler-call");
+    let source = "\
+#if __has_builtin(__builtin_unreachable)
+#define TERMINAL __builtin_unreachable()
+#elif defined(ALT_COMPILER)
+#define TERMINAL __assume(false)
+#endif
+";
+    let variants = [
+        ("other_call", source.replace("__assume(false)", "unresolved(false)")),
+        ("scope_tokens", source.replace("__assume(false)", "namespace moved {")),
+        ("extra_tokens", source.replace("__assume(false)", "__assume(false) + 1")),
+        ("open_head", format!("#if defined(__builtin_unreachable)\n#endif\n{source}")),
+        ("changed_arg", format!("#if 0\n#define false 1\n#endif\n{source}")),
+        ("modified_head", format!("#if 0\n#undef __assume\n#endif\n{source}")),
+    ];
+    let options = PlacementOptions::with_a6();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "TERMINAL"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
+            );
+            let ev =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "TERMINAL", &options);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            let arms = ev.assumed_observed_arms.known().unwrap();
+            assert_eq!(arms.len(), 1);
+            assert!(arms.iter().any(|arm| matches!(arm,
+                WaivedArmTarget::ConditionalArm { condition_text, .. }
+                    if condition_text == "#elif defined(ALT_COMPILER)"
+            )));
+        });
+        for (label, src) in &variants {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "TERMINAL", &options);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                    "{label} {compat}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            });
+        }
+    }
+}
+
+#[test]
 fn wp5297_a5_closes_compiler_call_aliases() {
     let dir = scratch::scratch("wp5297-a5-call-alias");
     let src = "\

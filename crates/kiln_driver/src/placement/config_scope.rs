@@ -6,6 +6,7 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod compiler_call;
 mod numeric_fallback;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2614,11 +2615,9 @@ impl InstanceScan {
             ev.record_a6(deps);
             return true;
         }
-        // In discovery, report a complete observed-arm proof when this
-        // hazard has one. An A5 waiver can hide that proof, especially when
-        // its external macro set is unknown and the caller cannot close it.
+        // Prefer the same complete observed-arm proof in discovery and
+        // allowlist replay when the hazard has both routes.
         if options.a6_observed_configurations
-            && matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll)
             && let Some(deps @ A6Deps::Known(arms)) = h.waived_by_a6.as_deref()
             && !arms.is_empty()
         {
@@ -13174,23 +13173,10 @@ fn classify_a5_call_alias(interner: &Interner, def: &CanonDef, is_alias: bool) -
     if !is_alias {
         return A5CallAlias::Ordinary;
     }
+    if !def.func_like && compiler_call::canon_body(interner, &def.tokens) {
+        return A5CallAlias::Terminal;
+    }
     match def.tokens.as_slice() {
-        [CanonTok::Ident(id), CanonTok::Punct(Punct::LParen), CanonTok::Punct(Punct::RParen)]
-            if !def.func_like && interner.as_str(*id) == "__builtin_unreachable" =>
-        {
-            A5CallAlias::Terminal
-        }
-        [
-            CanonTok::Ident(id),
-            CanonTok::Punct(Punct::LParen),
-            CanonTok::Ident(arg),
-            CanonTok::Punct(Punct::RParen),
-        ] if !def.func_like
-            && interner.as_str(*id) == "__assume"
-            && interner.as_str(*arg) == "false" =>
-        {
-            A5CallAlias::Terminal
-        }
         [CanonTok::Ident(target)] if def.func_like && !def.variadic => {
             A5CallAlias::Forward(*target)
         }
@@ -14002,24 +13988,35 @@ pub(crate) fn external_macro_neutrality_with_options(
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);
-    let mut fallback_deps = A6Deps::None;
+    let mut fallback = None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
-                if reason != UnknownNeutralityReason::SkippedDefine
-                    || !options.a6_observed_configurations
+                if !matches!(
+                    reason,
+                    UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
+                ) || !options.a6_observed_configurations
                     || !macro_neutrality_record_complete(pp)
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
                 let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
-                let Some(proof) = numeric_fallback::prove(&index, pp, &arms, name) else {
+                let proof = match reason {
+                    UnknownNeutralityReason::SkippedDefine => {
+                        numeric_fallback::prove(&index, pp, &arms, name).map(|proof| proof.deps)
+                    }
+                    UnknownNeutralityReason::MacroAlias => {
+                        compiler_call::prove(&index, pp, &arms, name)
+                    }
+                    _ => unreachable!("checked fallback reason"),
+                };
+                let Some(deps) = proof else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
-                fallback_deps = proof.deps;
+                fallback = Some((reason, deps));
             }
             ExternalMacroNeutrality::HeadNeutral => {}
         }
@@ -14037,14 +14034,15 @@ pub(crate) fn external_macro_neutrality_with_options(
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
-        Ok(deps) => {
-            let has_fallback = !fallback_deps.is_none();
-            fallback_deps.merge(&deps);
-            match fallback_deps {
-                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
-                A6Deps::Unknown if has_fallback => {
-                    plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine))
+        Ok(mut deps) => {
+            if let Some((reason, fallback_deps)) = fallback {
+                deps.merge(&fallback_deps);
+                if matches!(deps, A6Deps::Unknown | A6Deps::LiveConflict) {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
+            }
+            match deps {
+                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
                 deps => ExternalMacroNeutralityEvidence {
                     verdict: ExternalMacroNeutrality::HeadNeutral,
                     assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
