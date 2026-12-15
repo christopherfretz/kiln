@@ -3055,6 +3055,13 @@ query over a full preprocessing record (WP-5278, WP-5282).
 multi-hazard report (`PlacementHazardReport`, WP-5294) that collects every
 step-7 hazard on a cut in a single pass without altering verdicts or adding
 overhead to the normal early-exit path.
+`RequalSession::split_segments_hazards`,
+`RequalSession::nested_split_segments_hazards`,
+`RequalSession::split_directive_pair_hazards`, and
+`RequalSession::split_cut_hazards` expose the same **diagnostic-only**
+multi-hazard vocabulary (`SplitPlacementHazardReport`, WP-5302) directly from
+the split/reopen validator after applying its validated opener/closer macro
+exemptions.
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3365,6 +3372,33 @@ The position must satisfy each step in order.
        `Unknown`, `a6_receipt: AssumedObservedArms`, and
        `waived_by: PlacementAssumptions` (`NONE` iff blocking). All diagnostic
        types implement `Display`. No PCH or BMI format changes.
+   - **Split/reopen validator diagnostic mode (diagnostic-only, WP-5302).**
+     `RequalSession`'s in-place split/reopen validator applies validated
+     opener/closer macro exemptions (`split_macro_pair_is_matched`) at cut
+     boundaries that plain `placement_hazards[_in]` does not know about.
+     `RequalSession::split_segments_hazards`,
+     `RequalSession::nested_split_segments_hazards`,
+     `RequalSession::split_directive_pair_hazards`, and
+     `RequalSession::split_cut_hazards` run the split validator's own code path
+     in a single diagnostic pass (with zero overhead on the normal fast path
+     when diagnostics are not requested), returning `SplitPlacementHazardReport
+     { verdict, sites }` (or `Vec<SplitPlacementSiteHazards>` for an already
+     constructed session):
+     - **Diagnostic-only verdict-equality contract:** `report.verdict` is
+       `Ok(SplitPlacementEvidence)` if and only if the corresponding
+       `RequalSession::with_*_options` constructor succeeds (with identical
+       accumulated split-cut and directive assumptions, A5 assumed external
+       macros, and A6 assumed observed arms), and `Err(SplitSegmentRefusal)` if
+       and only if the constructor refuses (with the exact same refusal reason,
+       segment, opening, boundary, and declaration).
+     - **Exact opener/closer exemption separation:** each cut site records
+       matched validated pairs in `exempt_macros: Vec<SplitExemptMacroPair>`
+       and the removed step-7 hazards in `exempted_hazards:
+       Vec<PlacementHazard>`; exempted hazards are NEVER listed in
+       `placement.hazards` (`applied_hazards()` / `blocking_hazards()`), while
+       all remaining un-exempted cut and added/guarded directive hazards are
+       collected in one pass using WP-5294's `PlacementHazard` vocabulary. No
+       PCH or BMI format changes.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.

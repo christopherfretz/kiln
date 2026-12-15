@@ -85,8 +85,9 @@ use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{
     OpeningWrapSegment, RenameRulePlan, RenameRuleRefusal, RetainedNamespaceLookup,
-    SplitReopenChain, SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, UnplacedMember,
-    rename_rule_plan,
+    SplitExemptMacroPair, SplitPlacementEvidence, SplitPlacementHazardReport,
+    SplitPlacementSiteHazards, SplitPlacementSiteKind, SplitReopenChain, SplitReopenComponent,
+    SplitReopenGroup, SplitSegmentRefusal, UnplacedMember, rename_rule_plan,
 };
 pub use template_id::{
     TemplateIdObserver, TemplateIdParseRefusal, TemplateIdSite, template_id_parse_admissible,
@@ -166,6 +167,28 @@ impl fmt::Debug for RequalSession<'_, '_> {
             .field("placements", &self.placements)
             .finish_non_exhaustive()
     }
+}
+
+fn validate_nested_split_root(ast: &Ast, root: DeclId) -> Result<DeclId, SplitSegmentRefusal> {
+    let invalid_root = || SplitSegmentRefusal {
+        segment: None,
+        opening: Some(root),
+        boundary: None,
+        decl: Some(root),
+        reason: RequalReason::UnsupportedForm,
+    };
+    if (root.index() as usize) >= ast.decls.len()
+        || ast.decls.get(root).kind() != DeclKind::Namespace
+    {
+        return Err(invalid_root());
+    }
+    let root_primary = ast.primary_context(root);
+    if ast.decls.get(root_primary).name().as_ident().is_none()
+        || ast.decls.namespace(root_primary).is_some_and(NamespaceData::is_inline)
+    {
+        return Err(invalid_root());
+    }
+    Ok(root_primary)
 }
 
 impl<'a, 'c> RequalSession<'a, 'c> {
@@ -598,6 +621,35 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
     }
 
+    /// Diagnostic-only multi-hazard report for every cut boundary and added
+    /// directive of a split plan, sharing the exact same validator and
+    /// opener/closer exemptions as [`Self::with_split_segments_options`]
+    /// (spec/ast.md §4.3.1, WP-5302).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn split_segments_hazards(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        options: &PlacementOptions,
+    ) -> SplitPlacementHazardReport {
+        split::collect_split_session_hazards(
+            ast,
+            sm,
+            pp,
+            None,
+            (edited_openings, segments),
+            new_root,
+            added,
+            None,
+            options,
+        )
+    }
+
     /// [`Self::with_split_segments`] for renaming a namespace `root` at any
     /// depth. `root` is any opening of a named, non-inline namespace; its
     /// lexical openings are the root openings of the plan, and `new_name` must
@@ -652,24 +704,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
-        let invalid_root = || SplitSegmentRefusal {
-            segment: None,
-            opening: Some(root),
-            boundary: None,
-            decl: Some(root),
-            reason: RequalReason::UnsupportedForm,
-        };
-        if (root.index() as usize) >= ast.decls.len()
-            || ast.decls.get(root).kind() != DeclKind::Namespace
-        {
-            return Err(invalid_root());
-        }
-        let root_primary = ast.primary_context(root);
-        if ast.decls.get(root_primary).name().as_ident().is_none()
-            || ast.decls.namespace(root_primary).is_some_and(NamespaceData::is_inline)
-        {
-            return Err(invalid_root());
-        }
+        let root_primary = validate_nested_split_root(ast, root)?;
         split::build_split_session(
             ast,
             sm,
@@ -682,6 +717,41 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
+    }
+
+    /// Diagnostic-only multi-hazard report mirroring
+    /// [`Self::with_nested_split_segments_options`] using the exact same
+    /// validator and opener/closer exemptions (spec/ast.md §4.3.1, WP-5302).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn nested_split_segments_hazards(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        root: DeclId,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_name: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        options: &PlacementOptions,
+    ) -> SplitPlacementHazardReport {
+        let root_primary = match validate_nested_split_root(ast, root) {
+            Ok(p) => p,
+            Err(refusal) => {
+                return SplitPlacementHazardReport { verdict: Err(refusal), sites: Vec::new() };
+            }
+        };
+        split::collect_split_session_hazards(
+            ast,
+            sm,
+            pp,
+            Some(root_primary),
+            (edited_openings, segments),
+            new_name,
+            added,
+            None,
+            options,
+        )
     }
 
     /// One file edit site per root opening whose first segment moves. Two
@@ -769,6 +839,43 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
+    }
+
+    /// Diagnostic-only multi-hazard report mirroring
+    /// [`Self::with_split_directive_pair_options`] using the exact same
+    /// validator and opener/closer exemptions (spec/ast.md §4.3.1, WP-5302).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn split_directive_pair_hazards(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        pair: SplitDirectivePair<'_>,
+        options: &PlacementOptions,
+    ) -> SplitPlacementHazardReport {
+        split::collect_split_session_hazards(
+            ast,
+            sm,
+            pp,
+            None,
+            openings,
+            new_root,
+            added,
+            Some(pair),
+            options,
+        )
+    }
+
+    /// Diagnostic-only cut-boundary hazard reports for every validated split
+    /// cut stored on this constructed split session, replaying each cut with
+    /// its validated opener/closer exemptions and this session's configured
+    /// [`PlacementOptions`] (spec/ast.md §4.3.1, WP-5302).
+    #[must_use]
+    pub fn split_cut_hazards(&self) -> Vec<SplitPlacementSiteHazards> {
+        split::collect_session_split_cut_hazards(self)
     }
 
     /// Checks whether the prospective moved counterpart of a retained nested

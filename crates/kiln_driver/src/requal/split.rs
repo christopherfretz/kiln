@@ -1,6 +1,7 @@
 //! Ordered in-place wrap segments for namespace-split projection (WP-4710).
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use kiln_ast::decl_order::tu_cmp;
@@ -24,9 +25,11 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
 use crate::placement::{
-    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementOptions,
-    PlacementReason, check_placement_config_scope_exempt, placement_admissible_lexical,
-    placement_admissible_with_options,
+    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementHazard,
+    PlacementHazardReport, PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite,
+    check_placement_config_scope_exempt, collect_placement_config_scope_hazards_exempt,
+    placement_admissible_lexical, placement_admissible_with_options, placement_hazards,
+    site_of_loc, site_of_span,
 };
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
@@ -92,6 +95,268 @@ impl SplitSegmentRefusal {
     ) -> Self {
         Self { segment, opening, boundary, decl, reason }
     }
+}
+
+/// Kind of placement site validated during in-place namespace split
+/// certification (WP-5302).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SplitPlacementSiteKind {
+    /// An explicit close/reopen cut boundary between two segments of `opening`.
+    SplitCut {
+        /// Input segment index associated with this cut boundary, if known.
+        segment: Option<usize>,
+        /// Physical lexical namespace opening being cut.
+        opening: DeclId,
+        /// Side of the segment starting at this boundary.
+        next_side: SplitSide,
+    },
+    /// An explicit [`AddedUsingDirective`] insertion site (0-based index in `added`).
+    AddedDirective {
+        /// Index into the caller's `added` slice.
+        index: usize,
+    },
+    /// The guarded import insertion site of a [`SplitDirectivePair`].
+    GuardDirective,
+}
+
+impl fmt::Display for SplitPlacementSiteKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SplitCut { segment, opening, next_side } => {
+                write!(f, "SplitCut(opening={opening:?}, seg={segment:?}, next={next_side:?})")
+            }
+            Self::AddedDirective { index } => write!(f, "AddedDirective({index})"),
+            Self::GuardDirective => f.write_str("GuardDirective"),
+        }
+    }
+}
+
+/// One validated opener/closer macro pair proved by the split reopen validator
+/// and exempted from step-7 hazards on a cut boundary (WP-5302).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SplitExemptMacroPair {
+    /// Written spelling of the opener macro invocation.
+    pub opener_macro: String,
+    /// Written spelling of the matching closer macro invocation.
+    pub closer_macro: String,
+    /// Source site of the opener macro invocation, if available.
+    pub site: Option<PlacementSite>,
+}
+
+impl fmt::Display for SplitExemptMacroPair {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} / {}", self.opener_macro, self.closer_macro)?;
+        if let Some(site) = &self.site {
+            write!(f, " at {site}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Per-site multi-hazard diagnostic report produced by the split/reopen
+/// validator using the exact same opener/closer exemptions it applies during
+/// certification (spec/ast.md §4.3.1, WP-5302).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitPlacementSiteHazards {
+    /// Which split cut, added directive, or guarded directive site this is.
+    pub kind: SplitPlacementSiteKind,
+    /// File location of the validated boundary or insertion site.
+    pub boundary: Loc,
+    /// Physical file location (file name, byte range, 1-based line), if available.
+    pub site: Option<PlacementSite>,
+    /// Validated opener/closer macro pairs whose step-7 hazards were exempted
+    /// on this cut (empty for directive sites and cuts without matched pairs).
+    pub exempt_macros: Vec<SplitExemptMacroPair>,
+    /// Placement hazard report AFTER applying `exempt_macros` (`None` when a
+    /// non-placement pre-check such as `validate_reopen_chain` refused before
+    /// step 7).
+    pub placement: Option<PlacementHazardReport>,
+    /// Step-7 hazards removed by `exempt_macros` (NOT applied and NOT listed in
+    /// `placement.hazards`).
+    pub exempted_hazards: Vec<PlacementHazard>,
+    /// Exact [`SplitSegmentRefusal`] raised at this site, or `None` if certified.
+    pub refusal: Option<SplitSegmentRefusal>,
+}
+
+impl SplitPlacementSiteHazards {
+    /// Iterates over every applied non-waived (blocking) hazard at this site.
+    pub fn blocking_hazards(&self) -> impl Iterator<Item = &PlacementHazard> {
+        self.placement.iter().flat_map(PlacementHazardReport::blocking_hazards)
+    }
+
+    /// Iterates over every applied waived hazard at this site.
+    pub fn waived_hazards(&self) -> impl Iterator<Item = &PlacementHazard> {
+        self.placement.iter().flat_map(PlacementHazardReport::waived_hazards)
+    }
+}
+
+impl fmt::Display for SplitPlacementSiteHazards {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.kind)?;
+        if let Some(site) = &self.site {
+            write!(f, " at {site}")?;
+        }
+        if let Some(refusal) = &self.refusal {
+            write!(f, " -> REFUSED({:?})", refusal.reason)?;
+        } else {
+            f.write_str(" -> OK")?;
+        }
+        for pair in &self.exempt_macros {
+            write!(f, "\n  exempt_pair: {pair}")?;
+        }
+        for ex in &self.exempted_hazards {
+            write!(f, "\n  exempted: {ex}")?;
+        }
+        if let Some(report) = &self.placement {
+            for h in &report.hazards {
+                write!(f, "\n  hazard: {h}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Accumulated step-7 certification evidence for a certified split plan
+/// (WP-5302).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SplitPlacementEvidence {
+    /// Step-7 assumptions relied upon across split cut boundaries.
+    pub split_cut_assumptions: PlacementAssumptions,
+    /// Step-7 assumptions relied upon across added and guarded directive sites.
+    pub directive_assumptions: PlacementAssumptions,
+    /// Assumed external macros across split cut boundaries (A5).
+    pub split_cut_assumed_external_macros: AssumedExternalMacros,
+    /// Assumed external macros across added and guarded directive sites (A5).
+    pub directive_assumed_external_macros: AssumedExternalMacros,
+    /// Assumed observed non-live arms across split cut boundaries (A6).
+    pub split_cut_assumed_observed_arms: AssumedObservedArms,
+    /// Assumed observed non-live arms across added and guarded directive sites (A6).
+    pub directive_assumed_observed_arms: AssumedObservedArms,
+}
+
+/// Full diagnostic-only multi-hazard report for an in-place namespace split
+/// validation plan (spec/ast.md §4.3.1, WP-5302).
+///
+/// Guarantees exact verdict equality with
+/// [`RequalSession::with_split_segments_options`],
+/// [`RequalSession::with_nested_split_segments_options`], and
+/// [`RequalSession::with_split_directive_pair_options`]: `verdict` is `Err(r)`
+/// if and only if the validator returns `Err(r)` (with the exact same
+/// [`SplitSegmentRefusal`]), and `Ok(evidence)` if and only if the validator
+/// succeeds (with identical accumulated step-7 evidence).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitPlacementHazardReport {
+    /// Exact split validation verdict matching `RequalSession::with_split_*_options`.
+    pub verdict: Result<SplitPlacementEvidence, SplitSegmentRefusal>,
+    /// Per-site placement diagnostics for every split cut boundary, added
+    /// directive, and guarded directive visited in validator order.
+    pub sites: Vec<SplitPlacementSiteHazards>,
+}
+
+impl SplitPlacementHazardReport {
+    /// Iterates over every applied hazard (blocking or waived) across all sites.
+    pub fn applied_hazards(
+        &self,
+    ) -> impl Iterator<Item = (&SplitPlacementSiteHazards, &PlacementHazard)> {
+        self.sites.iter().flat_map(|s| {
+            s.placement.iter().flat_map(move |r| r.hazards.iter().map(move |h| (s, h)))
+        })
+    }
+
+    /// Iterates over every applied non-waived (blocking) hazard across all sites.
+    pub fn blocking_hazards(
+        &self,
+    ) -> impl Iterator<Item = (&SplitPlacementSiteHazards, &PlacementHazard)> {
+        self.sites.iter().flat_map(|s| s.blocking_hazards().map(move |h| (s, h)))
+    }
+
+    /// Iterates over every applied waived hazard across all sites.
+    pub fn waived_hazards(
+        &self,
+    ) -> impl Iterator<Item = (&SplitPlacementSiteHazards, &PlacementHazard)> {
+        self.sites.iter().flat_map(|s| s.waived_hazards().map(move |h| (s, h)))
+    }
+
+    /// Iterates over every hazard removed by validated opener/closer exemptions
+    /// across all sites.
+    pub fn exempted_hazards(
+        &self,
+    ) -> impl Iterator<Item = (&SplitPlacementSiteHazards, &PlacementHazard)> {
+        self.sites.iter().flat_map(|s| s.exempted_hazards.iter().map(move |h| (s, h)))
+    }
+}
+
+impl fmt::Display for SplitPlacementHazardReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.verdict {
+            Ok(_) => write!(
+                f,
+                "split verdict: OK (sites={}, applied_hazards={}, exempted={})",
+                self.sites.len(),
+                self.applied_hazards().count(),
+                self.exempted_hazards().count(),
+            )?,
+            Err(r) => write!(
+                f,
+                "split verdict: REFUSED ({:?}, sites={}, blocking={}, exempted={})",
+                r.reason,
+                self.sites.len(),
+                self.blocking_hazards().count(),
+                self.exempted_hazards().count(),
+            )?,
+        }
+        for site in &self.sites {
+            write!(f, "\n- {site}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Internal collector threaded into the split validator ONLY in diagnostic mode
+/// (`None` on the normal fast path for zero overhead; WP-5302).
+struct SplitDiagCollector<'a> {
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    edited_openings: &'a [DeclId],
+    segments: &'a [OpeningWrapSegment],
+    sites: Vec<SplitPlacementSiteHazards>,
+    first_refusal: Option<SplitSegmentRefusal>,
+}
+
+impl<'a> SplitDiagCollector<'a> {
+    fn new(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        edited_openings: &'a [DeclId],
+        segments: &'a [OpeningWrapSegment],
+    ) -> Self {
+        Self { ast, sm, edited_openings, segments, sites: Vec::new(), first_refusal: None }
+    }
+
+    fn locate(&self, refusal: SplitSegmentRefusal) -> SplitSegmentRefusal {
+        locate_refusal(self.ast, self.sm, self.edited_openings, self.segments, refusal)
+    }
+
+    fn record_refusal(&mut self, refusal: SplitSegmentRefusal) -> SplitSegmentRefusal {
+        let located = self.locate(refusal);
+        self.first_refusal.get_or_insert(located);
+        located
+    }
+}
+
+/// Extracts `(opener_loc, opener_name, closer_name)` tuples from a validated
+/// [`SplitReopenChain`], shared by normal validation and diagnostic reporting.
+fn extract_exempt_pairs(chain: &SplitReopenChain) -> Vec<(Loc, &str, &str, Span)> {
+    chain
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let opener = g.opener_macro.as_deref()?;
+            let closer = g.closer_macro.as_deref()?;
+            let span = g.opener_macro_span?;
+            Some((span.lo, opener, closer, span))
+        })
+        .collect()
 }
 
 pub(super) fn locate_refusal(
@@ -633,6 +898,7 @@ fn validate_cut_boundaries(
     order: &[DeclId],
     by_opening: &OpeningMap,
     roots: (DeclId, Symbol, Symbol),
+    mut diag: Option<&mut SplitDiagCollector<'_>>,
 ) -> Result<(Vec<SplitReopenChain>, Step7SiteEvidence), SplitSegmentRefusal> {
     let mut reopen_chains = Vec::new();
     let mut seen_boundaries = HashSet::new();
@@ -644,8 +910,18 @@ fn validate_cut_boundaries(
         for pair in segs.windows(2) {
             let b = pair[1].start.expect("validated cut boundary");
             let offending = pair[0].input_idx.or(pair[1].input_idx);
-            let (chain, (cut_assumptions, cut_assumed, cut_arms)) =
-                validate_cut_boundary(session, opts, op, (b, pair[1].side), roots, offending)?;
+            let Some((chain, (cut_assumptions, cut_assumed, cut_arms))) = validate_cut_boundary(
+                session,
+                opts,
+                op,
+                (b, pair[1].side),
+                roots,
+                offending,
+                diag.as_deref_mut(),
+            )?
+            else {
+                continue;
+            };
             split_cut_assumptions.insert(cut_assumptions);
             split_cut_assumed.merge(&cut_assumed);
             split_cut_arms.merge(&cut_arms);
@@ -669,6 +945,191 @@ pub(super) fn build_split_session<'a, 'c>(
     pair: Option<SplitDirectivePair<'_>>,
     placement_options: &PlacementOptions,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
+    build_split_session_inner(
+        ast,
+        sm,
+        pp,
+        root,
+        (edited_openings, segments),
+        new_root,
+        added,
+        pair,
+        placement_options,
+        None,
+    )
+    .map(|(session, _)| session)
+}
+
+/// Diagnostic-only single-pass split validator sharing the exact same
+/// validation and opener/closer exemption code path as [`build_split_session`]
+/// (spec/ast.md §4.3.1, WP-5302).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn collect_split_session_hazards(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    root: Option<DeclId>,
+    (edited_openings, segments): (&[DeclId], &[OpeningWrapSegment]),
+    new_root: Symbol,
+    added: &[AddedUsingDirective<'_>],
+    pair: Option<SplitDirectivePair<'_>>,
+    placement_options: &PlacementOptions,
+) -> SplitPlacementHazardReport {
+    let mut collector = SplitDiagCollector::new(ast, sm, edited_openings, segments);
+    let res = build_split_session_inner(
+        ast,
+        sm,
+        pp,
+        root,
+        (edited_openings, segments),
+        new_root,
+        added,
+        pair,
+        placement_options,
+        Some(&mut collector),
+    );
+    let verdict = match res {
+        Ok((_, evidence)) => match collector.first_refusal {
+            Some(refusal) => Err(refusal),
+            None => Ok(evidence),
+        },
+        Err(refusal) => Err(collector.first_refusal.unwrap_or_else(|| collector.locate(refusal))),
+    };
+    SplitPlacementHazardReport { verdict, sites: collector.sites }
+}
+
+/// Diagnostic-only cut-boundary hazard report for an already-constructed split
+/// [`RequalSession`], replaying every stored [`SplitReopenChain`] with its
+/// validated opener/closer exemptions (WP-5302).
+#[allow(clippy::too_many_lines)]
+pub(super) fn collect_session_split_cut_hazards(
+    session: &RequalSession<'_, '_>,
+) -> Vec<SplitPlacementSiteHazards> {
+    let ast = session.ast;
+    let sm = session.sm;
+    let pp = session.pp;
+    let mut out = Vec::with_capacity(session.split_reopen_chains.len());
+    for chain in &session.split_reopen_chains {
+        let b = chain.boundary;
+        let opening =
+            chain.groups.last().and_then(|g| g.components.last()).map_or(ast.tu, |c| c.opening);
+        let kind =
+            SplitPlacementSiteKind::SplitCut { segment: None, opening, next_side: chain.side };
+        let site = site_of_loc(sm, b);
+        let Some((file, offset)) = sm.offset_of(b) else {
+            out.push(SplitPlacementSiteHazards {
+                kind,
+                boundary: b,
+                site,
+                exempt_macros: Vec::new(),
+                placement: None,
+                exempted_hazards: Vec::new(),
+                refusal: Some(SplitSegmentRefusal::new(
+                    None,
+                    Some(opening),
+                    Some(b),
+                    None,
+                    RequalReason::NoEvidence,
+                )),
+            });
+            continue;
+        };
+        let (placement, live_base, live_at, gap_lo) =
+            match placement_admissible_lexical(ast, sm, pp, file, offset) {
+                Ok(v) => v,
+                Err(reason) => {
+                    let report = PlacementHazardReport {
+                        verdict: Err(reason),
+                        hazards: vec![PlacementHazard {
+                            reason,
+                            rule: PlacementHazardRule::GapOrBoundary,
+                            chain_opener: site.clone(),
+                            arms: Vec::new(),
+                            a5_macros: AssumedExternalMacros::None,
+                            a5_unknown_reason: None,
+                            a6_receipt: AssumedObservedArms::None,
+                            waived_by: PlacementAssumptions::NONE,
+                        }],
+                    };
+                    out.push(SplitPlacementSiteHazards {
+                        kind,
+                        boundary: b,
+                        site,
+                        exempt_macros: Vec::new(),
+                        placement: Some(report),
+                        exempted_hazards: Vec::new(),
+                        refusal: Some(SplitSegmentRefusal::new(
+                            None,
+                            Some(opening),
+                            Some(b),
+                            None,
+                            RequalReason::UnsupportedForm,
+                        )),
+                    });
+                    continue;
+                }
+            };
+        let raw_pairs = extract_exempt_pairs(chain);
+        let exempt_pairs: Vec<(Loc, &str, &str)> =
+            raw_pairs.iter().map(|&(loc, o, c, _)| (loc, o, c)).collect();
+        let (report, exempted_hazards, matched_indices) =
+            collect_placement_config_scope_hazards_exempt(
+                ast,
+                sm,
+                pp,
+                placement,
+                gap_lo,
+                live_base,
+                live_at,
+                &exempt_pairs,
+                session.placement_options(),
+            );
+        let exempt_macros = matched_indices
+            .into_iter()
+            .map(|idx| {
+                let (_, opener, closer, span) = raw_pairs[idx];
+                SplitExemptMacroPair {
+                    opener_macro: opener.to_owned(),
+                    closer_macro: closer.to_owned(),
+                    site: site_of_span(sm, span.lo, span.hi),
+                }
+            })
+            .collect();
+        let refusal = report.verdict.as_ref().err().map(|_| {
+            SplitSegmentRefusal::new(
+                None,
+                Some(opening),
+                Some(b),
+                None,
+                RequalReason::UnsupportedForm,
+            )
+        });
+        out.push(SplitPlacementSiteHazards {
+            kind,
+            boundary: b,
+            site,
+            exempt_macros,
+            placement: Some(report),
+            exempted_hazards,
+            refusal,
+        });
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn build_split_session_inner<'a, 'c>(
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    pp: &'a PpRecord,
+    root: Option<DeclId>,
+    (edited_openings, segments): (&[DeclId], &[OpeningWrapSegment]),
+    new_root: Symbol,
+    added: &[AddedUsingDirective<'_>],
+    pair: Option<SplitDirectivePair<'_>>,
+    placement_options: &PlacementOptions,
+    mut diag: Option<&mut SplitDiagCollector<'_>>,
+) -> Result<(RequalSession<'a, 'c>, SplitPlacementEvidence), SplitSegmentRefusal> {
     use RequalReason as R;
 
     let mut session = RequalSession {
@@ -703,6 +1164,7 @@ pub(super) fn build_split_session<'a, 'c>(
             &order,
             &by_opening,
             (old_root_primary, old_root, new_root),
+            diag.as_deref_mut(),
         )?;
 
     let (effective, segmented_openings) =
@@ -710,20 +1172,47 @@ pub(super) fn build_split_session<'a, 'c>(
 
     let mut unplaced_members = Vec::new();
     for op in segmented_openings {
-        validate_no_straddle(ast, sm, op, &effective[&op], &mut unplaced_members)?;
+        if let Err(err) = validate_no_straddle(ast, sm, op, &effective[&op], &mut unplaced_members)
+        {
+            if let Some(collector) = diag.as_deref_mut() {
+                collector.record_refusal(err);
+            } else {
+                return Err(err);
+            }
+        }
     }
 
     let (
         directives,
         mut directive_meta,
         (mut directive_assumptions, mut directive_assumed, mut directive_arms),
-    ) = validate_added_directives(&session, added, &effective)?;
+    ) = validate_added_directives(
+        &session,
+        added,
+        &effective,
+        |index| SplitPlacementSiteKind::AddedDirective { index },
+        diag.as_deref_mut(),
+    )?;
     if let Some(pair) = pair {
-        let (guard_assumptions, guard_assumed, guard_arms) =
-            validate_directive_pair(&session, pair, &effective, &mut directive_meta)?;
+        let (guard_assumptions, guard_assumed, guard_arms) = validate_directive_pair(
+            &session,
+            pair,
+            &effective,
+            &mut directive_meta,
+            diag.as_deref_mut(),
+        )?;
         directive_assumptions.insert(guard_assumptions);
         directive_assumed.merge(&guard_assumed);
         directive_arms.merge(&guard_arms);
+    }
+
+    // In diagnostic mode, if any earlier step already recorded a refusal, skip
+    // constructing the edited lookup view so we return the exact first refusal
+    // alongside every collected site's diagnostics.
+    if let Some(collector) = diag.as_deref()
+        && let Some(first) = collector.first_refusal
+    {
+        return Err(first);
     }
 
     let lowered: Vec<_> = segments
@@ -752,6 +1241,14 @@ pub(super) fn build_split_session<'a, 'c>(
         build_lookup().map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
 
     finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
+    let evidence = SplitPlacementEvidence {
+        split_cut_assumptions,
+        directive_assumptions,
+        split_cut_assumed_external_macros: split_cut_assumed.clone(),
+        directive_assumed_external_macros: directive_assumed.clone(),
+        split_cut_assumed_observed_arms: split_cut_arms.clone(),
+        directive_assumed_observed_arms: directive_arms.clone(),
+    };
     let placement_state = if *placement_options == DEFAULT_PLACEMENT_OPTIONS
         && split_cut_assumed.is_none()
         && directive_assumed.is_none()
@@ -779,9 +1276,10 @@ pub(super) fn build_split_session<'a, 'c>(
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
     session.edited.set(Ok(Box::new(lookup))).expect("new requalification session");
-    resolve_dangling_directives(session, build_lookup, |err| {
+    let session = resolve_dangling_directives(session, build_lookup, |err| {
         map_view_error(ast, sm, err, &effective, &directive_meta)
-    })
+    })?;
+    Ok((session, evidence))
 }
 
 fn resolve_dangling_directives<'a, 'c>(
@@ -825,23 +1323,36 @@ fn validate_directive_pair(
     pair: SplitDirectivePair<'_>,
     effective: &OpeningMap,
     meta: &mut DirectiveMeta,
+    mut diag: Option<&mut SplitDiagCollector<'_>>,
 ) -> Result<Step7SiteEvidence, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
     let retained = pair.retained_directive;
     let refuse = |reason| SplitSegmentRefusal::new(None, None, None, Some(retained), reason);
-    let (id, row) = refs
-        .iter()
-        .find(|&(_, row)| row.role == RefRole::UsingDirective && row.enclosing == Some(retained))
-        .ok_or_else(|| refuse(R::DirectiveNomination))?;
-    let original = written_name(session, id, row).map_err(refuse)?;
-    check_namespace_token(ast, &original, true).map_err(refuse)?;
-    if !original.rooted {
-        check_root_boundary(session, original.start, original.start, true).map_err(refuse)?;
-    }
-    for &part in pair.retained {
-        check_macro(session, part, original.start).map_err(refuse)?;
+    let retained_check = (|| -> Result<(), SplitSegmentRefusal> {
+        let (id, row) = refs
+            .iter()
+            .find(|&(_, row)| {
+                row.role == RefRole::UsingDirective && row.enclosing == Some(retained)
+            })
+            .ok_or_else(|| refuse(R::DirectiveNomination))?;
+        let original = written_name(session, id, row).map_err(refuse)?;
+        check_namespace_token(ast, &original, true).map_err(refuse)?;
+        if !original.rooted {
+            check_root_boundary(session, original.start, original.start, true).map_err(refuse)?;
+        }
+        for &part in pair.retained {
+            check_macro(session, part, original.start).map_err(refuse)?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = retained_check {
+        if let Some(collector) = diag.as_deref_mut() {
+            collector.record_refusal(err);
+        } else {
+            return Err(err);
+        }
     }
     let mut assumptions = PlacementAssumptions::NONE;
     let mut assumed_macros = AssumedExternalMacros::None;
@@ -858,20 +1369,34 @@ fn validate_directive_pair(
                     at_boundary: None,
                 }],
                 effective,
+                |_| SplitPlacementSiteKind::GuardDirective,
+                diag.as_deref_mut(),
             )?;
-        if validated[0].opening != ast.tu {
-            return Err(SplitSegmentRefusal::new(
-                None,
-                Some(validated[0].opening),
-                Some(guard.at),
-                None,
-                R::DirectiveSite,
-            ));
+        if let Some(first) = validated.first() {
+            if first.opening != ast.tu {
+                let err = SplitSegmentRefusal::new(
+                    None,
+                    Some(first.opening),
+                    Some(guard.at),
+                    None,
+                    R::DirectiveSite,
+                );
+                if let Some(collector) = diag {
+                    let located = collector.record_refusal(err);
+                    if let Some(last) = collector.sites.last_mut()
+                        && last.refusal.is_none()
+                    {
+                        last.refusal = Some(located);
+                    }
+                } else {
+                    return Err(err);
+                }
+            }
+            meta.extend(sites);
+            assumptions.insert(guard_assumptions);
+            assumed_macros.merge(&guard_assumed);
+            assumed_arms.merge(&guard_arms);
         }
-        meta.extend(sites);
-        assumptions.insert(guard_assumptions);
-        assumed_macros.merge(&guard_assumed);
-        assumed_arms.merge(&guard_arms);
     }
     Ok((assumptions, assumed_macros, assumed_arms))
 }
@@ -1345,10 +1870,13 @@ fn build_effective_segments(
     Ok((effective, segmented_openings))
 }
 
+#[allow(clippy::too_many_lines)]
 fn validate_added_directives<'d>(
     session: &RequalSession<'_, '_>,
     added: &[AddedUsingDirective<'d>],
     effective: &OpeningMap,
+    site_kind: impl Fn(usize) -> SplitPlacementSiteKind,
+    mut diag: Option<&mut SplitDiagCollector<'_>>,
 ) -> Result<(Vec<SplitUsingDirective<'d>>, DirectiveMeta, Step7SiteEvidence), SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
@@ -1359,68 +1887,156 @@ fn validate_added_directives<'d>(
     let mut assumptions = PlacementAssumptions::NONE;
     let mut assumed_macros = AssumedExternalMacros::None;
     let mut assumed_arms = AssumedObservedArms::None;
-    for directive in added {
+    for (idx, directive) in added.iter().enumerate() {
         let at = directive.at;
+        let kind = site_kind(idx);
         let site_err =
             |seg, op| SplitSegmentRefusal::new(seg, op, Some(at), None, R::DirectiveSite);
-        let (file, offset) = sm.offset_of(at).ok_or_else(|| site_err(None, None))?;
-        let (base, _) = sm.entry_bounds(at).ok_or_else(|| site_err(None, None))?;
-        check_source_site(session, Span::new(at, at), base).map_err(|_| site_err(None, None))?;
-        let ev = placement_admissible_with_options(
-            ast,
-            sm,
-            pp,
-            file,
-            offset,
-            session.placement_options(),
-        )
-        .map_err(|_| site_err(None, None))?;
+        let pre = (|| -> Result<(kiln_source::FileId, u32), SplitSegmentRefusal> {
+            let (file, offset) = sm.offset_of(at).ok_or_else(|| site_err(None, None))?;
+            let (base, _) = sm.entry_bounds(at).ok_or_else(|| site_err(None, None))?;
+            check_source_site(session, Span::new(at, at), base)
+                .map_err(|_| site_err(None, None))?;
+            Ok((file, offset))
+        })();
+        let (file, offset) = match pre {
+            Ok(v) => v,
+            Err(err) => {
+                if let Some(collector) = diag.as_deref_mut() {
+                    let located = collector.record_refusal(err);
+                    collector.sites.push(SplitPlacementSiteHazards {
+                        kind,
+                        boundary: at,
+                        site: site_of_loc(sm, at),
+                        exempt_macros: Vec::new(),
+                        placement: None,
+                        exempted_hazards: Vec::new(),
+                        refusal: Some(located),
+                    });
+                    continue;
+                }
+                return Err(err);
+            }
+        };
+
+        let (ev, placement_report) = if let Some(collector) = diag.as_deref_mut() {
+            let report = placement_hazards(ast, sm, pp, file, offset, session.placement_options());
+            if let Ok(ev) = report.verdict.clone() {
+                (ev, Some(report))
+            } else {
+                let located = collector.record_refusal(site_err(None, None));
+                collector.sites.push(SplitPlacementSiteHazards {
+                    kind,
+                    boundary: at,
+                    site: site_of_loc(sm, at),
+                    exempt_macros: Vec::new(),
+                    placement: Some(report),
+                    exempted_hazards: Vec::new(),
+                    refusal: Some(located),
+                });
+                continue;
+            }
+        } else {
+            let ev = placement_admissible_with_options(
+                ast,
+                sm,
+                pp,
+                file,
+                offset,
+                session.placement_options(),
+            )
+            .map_err(|_| site_err(None, None))?;
+            (ev, None)
+        };
+
         let placement = ev.placement;
         assumptions.insert(ev.assumptions);
         assumed_macros.merge(&ev.assumed_external_macros);
         assumed_arms.merge(&ev.assumed_observed_arms);
-        let seg_idx = if let Some(segs) = effective.get(&placement.opening) {
-            if let Some(pair) = segs.windows(2).find(|pair| pair[1].start == Some(at)) {
-                match directive.at_boundary {
-                    None => {
-                        return Err(site_err(
-                            pair[0].input_idx.or(pair[1].input_idx),
-                            Some(placement.opening),
-                        ));
+
+        let post = (|| -> Result<Option<usize>, SplitSegmentRefusal> {
+            let seg_idx = if let Some(segs) = effective.get(&placement.opening) {
+                if let Some(pair) = segs.windows(2).find(|pair| pair[1].start == Some(at)) {
+                    match directive.at_boundary {
+                        None => {
+                            return Err(site_err(
+                                pair[0].input_idx.or(pair[1].input_idx),
+                                Some(placement.opening),
+                            ));
+                        }
+                        Some(BoundarySide::EndsSegment) => pair[0].input_idx,
+                        Some(BoundarySide::StartsSegment) => pair[1].input_idx,
                     }
-                    Some(BoundarySide::EndsSegment) => pair[0].input_idx,
-                    Some(BoundarySide::StartsSegment) => pair[1].input_idx,
+                } else {
+                    let containing = segment_at_entry(sm, segs, at).input_idx;
+                    if directive.at_boundary.is_some() {
+                        return Err(site_err(containing, Some(placement.opening)));
+                    }
+                    containing
                 }
             } else {
-                let containing = segment_at_entry(sm, segs, at).input_idx;
                 if directive.at_boundary.is_some() {
-                    return Err(site_err(containing, Some(placement.opening)));
+                    return Err(site_err(None, Some(placement.opening)));
                 }
-                containing
+                None
+            };
+            for word in [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
+                .into_iter()
+                .chain(directive.written.iter().copied())
+            {
+                check_macro(session, word, at).map_err(|reason| {
+                    SplitSegmentRefusal::new(
+                        seg_idx,
+                        Some(placement.opening),
+                        Some(at),
+                        None,
+                        reason,
+                    )
+                })?;
             }
-        } else {
-            if directive.at_boundary.is_some() {
-                return Err(site_err(None, Some(placement.opening)));
+            Ok(seg_idx)
+        })();
+
+        match post {
+            Ok(seg_idx) => {
+                if let Some(collector) = diag.as_deref_mut() {
+                    collector.sites.push(SplitPlacementSiteHazards {
+                        kind,
+                        boundary: at,
+                        site: site_of_loc(sm, at),
+                        exempt_macros: Vec::new(),
+                        placement: placement_report,
+                        exempted_hazards: Vec::new(),
+                        refusal: None,
+                    });
+                }
+                directive_meta.entry(at).or_insert((seg_idx, placement.opening));
+                directives.push(SplitUsingDirective {
+                    at,
+                    opening: placement.opening,
+                    written: directive.written,
+                    rooted: directive.rooted,
+                    target: directive.target,
+                    at_boundary: directive.at_boundary,
+                });
             }
-            None
-        };
-        for word in [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
-            .into_iter()
-            .chain(directive.written.iter().copied())
-        {
-            check_macro(session, word, at).map_err(|reason| {
-                SplitSegmentRefusal::new(seg_idx, Some(placement.opening), Some(at), None, reason)
-            })?;
+            Err(err) => {
+                if let Some(collector) = diag.as_deref_mut() {
+                    let located = collector.record_refusal(err);
+                    collector.sites.push(SplitPlacementSiteHazards {
+                        kind,
+                        boundary: at,
+                        site: site_of_loc(sm, at),
+                        exempt_macros: Vec::new(),
+                        placement: placement_report,
+                        exempted_hazards: Vec::new(),
+                        refusal: Some(located),
+                    });
+                    continue;
+                }
+                return Err(err);
+            }
         }
-        directive_meta.entry(at).or_insert((seg_idx, placement.opening));
-        directives.push(SplitUsingDirective {
-            at,
-            opening: placement.opening,
-            written: directive.written,
-            rooted: directive.rooted,
-            target: directive.target,
-            at_boundary: directive.at_boundary,
-        });
     }
     Ok((directives, directive_meta, (assumptions, assumed_macros, assumed_arms)))
 }
@@ -1638,6 +2254,7 @@ fn validate_renamed_root_header(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn validate_cut_boundary(
     session: &RequalSession<'_, '_>,
     opts: kiln_lex::LexOptions,
@@ -1645,16 +2262,40 @@ fn validate_cut_boundary(
     (b, next_side): (Loc, SplitSide),
     (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
-) -> Result<(SplitReopenChain, Step7SiteEvidence), SplitSegmentRefusal> {
+    mut diag: Option<&mut SplitDiagCollector<'_>>,
+) -> Result<Option<(SplitReopenChain, Step7SiteEvidence)>, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
     let pp = session.pp;
     let refuse = |decl, reason| SplitSegmentRefusal::new(seg_idx, Some(op), Some(b), decl, reason);
+    let kind = SplitPlacementSiteKind::SplitCut { segment: seg_idx, opening: op, next_side };
 
-    let (file, offset) = sm.offset_of(b).ok_or_else(|| refuse(None, R::NoEvidence))?;
-    let (base, _) = sm.entry_bounds(b).ok_or_else(|| refuse(None, R::NoEvidence))?;
-    check_source_site(session, Span::new(b, b), base).map_err(|reason| refuse(None, reason))?;
+    let pre = (|| -> Result<(kiln_source::FileId, u32, Loc), SplitSegmentRefusal> {
+        let (file, offset) = sm.offset_of(b).ok_or_else(|| refuse(None, R::NoEvidence))?;
+        let (base, _) = sm.entry_bounds(b).ok_or_else(|| refuse(None, R::NoEvidence))?;
+        check_source_site(session, Span::new(b, b), base).map_err(|reason| refuse(None, reason))?;
+        Ok((file, offset, base))
+    })();
+    let (file, offset, base) = match pre {
+        Ok(v) => v,
+        Err(err) => {
+            if let Some(collector) = diag.as_deref_mut() {
+                let located = collector.record_refusal(err);
+                collector.sites.push(SplitPlacementSiteHazards {
+                    kind,
+                    boundary: b,
+                    site: site_of_loc(sm, b),
+                    exempt_macros: Vec::new(),
+                    placement: None,
+                    exempted_hazards: Vec::new(),
+                    refusal: Some(located),
+                });
+                return Ok(None);
+            }
+            return Err(err);
+        }
+    };
 
     let map_placement_err = |err: PlacementReason| match err {
         PlacementReason::InsideMacroInvocation => refuse(None, R::InsideMacroInvocation),
@@ -1692,34 +2333,143 @@ fn validate_cut_boundary(
     };
 
     let (placement, live_base, live_at, gap_lo) =
-        placement_admissible_lexical(ast, sm, pp, file, offset).map_err(&map_placement_err)?;
+        match placement_admissible_lexical(ast, sm, pp, file, offset) {
+            Ok(v) => v,
+            Err(reason) => {
+                let mapped = map_placement_err(reason);
+                if let Some(collector) = diag.as_deref_mut() {
+                    let located = collector.record_refusal(mapped);
+                    let site = site_of_loc(sm, b);
+                    let report = PlacementHazardReport {
+                        verdict: Err(reason),
+                        hazards: vec![PlacementHazard {
+                            reason,
+                            rule: PlacementHazardRule::GapOrBoundary,
+                            chain_opener: site.clone(),
+                            arms: Vec::new(),
+                            a5_macros: AssumedExternalMacros::None,
+                            a5_unknown_reason: None,
+                            a6_receipt: AssumedObservedArms::None,
+                            waived_by: PlacementAssumptions::NONE,
+                        }],
+                    };
+                    collector.sites.push(SplitPlacementSiteHazards {
+                        kind,
+                        boundary: b,
+                        site,
+                        exempt_macros: Vec::new(),
+                        placement: Some(report),
+                        exempted_hazards: Vec::new(),
+                        refusal: Some(located),
+                    });
+                    return Ok(None);
+                }
+                return Err(mapped);
+            }
+        };
 
     if !is_opening_or_descendant(ast, placement.opening, op) {
-        return Err(refuse(None, R::UnsupportedForm));
+        let err = refuse(None, R::UnsupportedForm);
+        if let Some(collector) = diag.as_deref_mut() {
+            let located = collector.record_refusal(err);
+            collector.sites.push(SplitPlacementSiteHazards {
+                kind,
+                boundary: b,
+                site: site_of_loc(sm, b),
+                exempt_macros: Vec::new(),
+                placement: None,
+                exempted_hazards: Vec::new(),
+                refusal: Some(located),
+            });
+            return Ok(None);
+        }
+        return Err(err);
     }
-    let chain = validate_reopen_chain(
+    let chain = match validate_reopen_chain(
         session,
         opts,
         (op, placement.opening),
         (b, next_side),
         (root, old_root, new_root),
         seg_idx,
-    )?;
+    ) {
+        Ok(chain) => chain,
+        Err(err) => {
+            if let Some(collector) = diag.as_deref_mut() {
+                let located = collector.record_refusal(err);
+                collector.sites.push(SplitPlacementSiteHazards {
+                    kind,
+                    boundary: b,
+                    site: site_of_loc(sm, b),
+                    exempt_macros: Vec::new(),
+                    placement: None,
+                    exempted_hazards: Vec::new(),
+                    refusal: Some(located),
+                });
+                return Ok(None);
+            }
+            return Err(err);
+        }
+    };
     // Enclosing nested namespace openings proved by `validate_reopen_chain` to
     // close and reopen via a pure paired opener/closer macro are re-emitted as
     // written (preserving conditional macro configurations across splits),
     // provided every read definition (live and skipped) of both macros is pure
     // opener/rbrace or empty and untainted by open/prefix/undef/push-pop.
-    let exempt_pairs: Vec<(Loc, &str, &str)> = chain
-        .groups
-        .iter()
-        .filter_map(|g| {
-            let opener = g.opener_macro.as_deref()?;
-            let closer = g.closer_macro.as_deref()?;
-            let loc = g.opener_macro_span?.lo;
-            Some((loc, opener, closer))
-        })
-        .collect();
+    let raw_pairs = extract_exempt_pairs(&chain);
+    let exempt_pairs: Vec<(Loc, &str, &str)> =
+        raw_pairs.iter().map(|&(loc, o, c, _)| (loc, o, c)).collect();
+
+    if let Some(collector) = diag {
+        let (report, exempted_hazards, matched_indices) =
+            collect_placement_config_scope_hazards_exempt(
+                ast,
+                sm,
+                pp,
+                placement,
+                gap_lo,
+                live_base,
+                live_at,
+                &exempt_pairs,
+                session.placement_options(),
+            );
+        let exempt_macros = matched_indices
+            .into_iter()
+            .map(|idx| {
+                let (_, opener, closer, span) = raw_pairs[idx];
+                SplitExemptMacroPair {
+                    opener_macro: opener.to_owned(),
+                    closer_macro: closer.to_owned(),
+                    site: site_of_span(sm, span.lo, span.hi),
+                }
+            })
+            .collect();
+        let (res, refusal) = match &report.verdict {
+            Ok(ev) => (
+                Some((
+                    chain,
+                    (
+                        ev.assumptions,
+                        ev.assumed_external_macros.clone(),
+                        ev.assumed_observed_arms.clone(),
+                    ),
+                )),
+                None,
+            ),
+            Err(err) => (None, Some(collector.record_refusal(map_placement_err(*err)))),
+        };
+        collector.sites.push(SplitPlacementSiteHazards {
+            kind,
+            boundary: b,
+            site: site_of_loc(sm, b),
+            exempt_macros,
+            placement: Some(report),
+            exempted_hazards,
+            refusal,
+        });
+        return Ok(res);
+    }
+
     let cut_ev = check_placement_config_scope_exempt(
         ast,
         sm,
@@ -1732,7 +2482,7 @@ fn validate_cut_boundary(
         session.placement_options(),
     )
     .map_err(map_placement_err)?;
-    Ok((chain, cut_ev))
+    Ok(Some((chain, cut_ev)))
 }
 
 fn validate_child_alignment(

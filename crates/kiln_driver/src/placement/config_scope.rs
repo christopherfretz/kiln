@@ -6154,7 +6154,7 @@ pub(crate) fn check_config_scope_with_exemptions(
 
 /// Builds a [`PlacementSite`] from a file `Loc` (with zero-length or end-bound
 /// byte range).
-fn site_of_loc(sm: &SourceManager, loc: Loc) -> Option<PlacementSite> {
+pub(crate) fn site_of_loc(sm: &SourceManager, loc: Loc) -> Option<PlacementSite> {
     if !loc.is_valid() {
         return None;
     }
@@ -6165,7 +6165,7 @@ fn site_of_loc(sm: &SourceManager, loc: Loc) -> Option<PlacementSite> {
 }
 
 /// Builds a [`PlacementSite`] from a file `Span` `[lo, hi)`.
-fn site_of_span(sm: &SourceManager, lo: Loc, hi: Loc) -> Option<PlacementSite> {
+pub(crate) fn site_of_span(sm: &SourceManager, lo: Loc, hi: Loc) -> Option<PlacementSite> {
     if !lo.is_valid() {
         return None;
     }
@@ -6243,39 +6243,44 @@ fn evaluate_instance_hazard(
     exempt_locs: &[Loc],
     options: &PlacementOptions,
     evidence: &mut Step7Evidence,
+    exempted: Option<&mut Vec<PlacementHazard>>,
 ) -> Option<PlacementHazard> {
-    if exempt_locs.contains(&h.at)
-        || h.cancelled_after.is_some_and(|until| at.is_none_or(|a| until < a))
-    {
+    if h.cancelled_after.is_some_and(|until| at.is_none_or(|a| until < a)) {
+        return None;
+    }
+    let is_exempt = exempt_locs.contains(&h.at);
+    if is_exempt && exempted.is_none() {
         return None;
     }
 
     let mut waived_by = PlacementAssumptions::NONE;
-    if let Some((until, deps)) = &h.cancelled_after_a5
-        && at.is_none_or(|a| *until < a)
-        && a5_policy_admits(&options.a5, deps)
-    {
-        evidence.record_a5(deps);
-        waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
-        waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
-    } else if let Some(deps) = &h.waived_by_a5
-        && a5_policy_admits(&options.a5, deps)
-    {
-        evidence.record_a5(deps);
-        waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
-    } else if options.a6_observed_configurations {
-        if let Some(deps) = &h.waived_by_a6
-            && deps.is_admissible()
+    if !is_exempt {
+        if let Some((until, deps)) = &h.cancelled_after_a5
+            && at.is_none_or(|a| *until < a)
+            && a5_policy_admits(&options.a5, deps)
         {
-            evidence.record_a6(deps);
-            waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
-        } else if let Some(pair) = &h.waived_by_a5_and_a6 {
-            let (a5_deps, a6_deps) = pair.as_ref();
-            if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
-                evidence.record_a5(a5_deps);
-                evidence.record_a6(a6_deps);
-                waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+            evidence.record_a5(deps);
+            waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+            waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+        } else if let Some(deps) = &h.waived_by_a5
+            && a5_policy_admits(&options.a5, deps)
+        {
+            evidence.record_a5(deps);
+            waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+        } else if options.a6_observed_configurations {
+            if let Some(deps) = &h.waived_by_a6
+                && deps.is_admissible()
+            {
+                evidence.record_a6(deps);
                 waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            } else if let Some(pair) = &h.waived_by_a5_and_a6 {
+                let (a5_deps, a6_deps) = pair.as_ref();
+                if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
+                    evidence.record_a5(a5_deps);
+                    evidence.record_a6(a6_deps);
+                    waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+                    waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+                }
             }
         }
     }
@@ -6351,7 +6356,7 @@ fn evaluate_instance_hazard(
         (site_of_directive_line(sm, h.at), Vec::new())
     };
 
-    Some(PlacementHazard {
+    let diag = PlacementHazard {
         reason,
         rule,
         chain_opener,
@@ -6360,7 +6365,14 @@ fn evaluate_instance_hazard(
         a5_unknown_reason,
         a6_receipt,
         waived_by,
-    })
+    };
+    if is_exempt {
+        if let Some(ex) = exempted {
+            ex.push(diag);
+        }
+        return None;
+    }
+    Some(diag)
 }
 
 /// Expands additional distinct uncancelled hazards inside an entered child
@@ -6397,8 +6409,18 @@ fn expand_child_instance_hazards(
         }
         let key = (h.witness, h.cause);
         if emitted_keys.insert(key)
-            && let Some(diag) =
-                evaluate_instance_hazard(sm, pp, cs, h, false, None, &[], options, &mut dummy_ev)
+            && let Some(diag) = evaluate_instance_hazard(
+                sm,
+                pp,
+                cs,
+                h,
+                false,
+                None,
+                &[],
+                options,
+                &mut dummy_ev,
+                None,
+            )
             && (!diag.waived_by.is_empty() || parent_had_blocking)
         {
             hazards.push(diag);
@@ -6433,6 +6455,7 @@ fn collect_instance_hazards(
     options: &PlacementOptions,
     evidence: &mut Step7Evidence,
     hazards: &mut Vec<PlacementHazard>,
+    mut exempted: Option<&mut Vec<PlacementHazard>>,
 ) {
     if cs.system_includes_user.contains(&base) {
         hazards.push(PlacementHazard {
@@ -6516,6 +6539,7 @@ fn collect_instance_hazards(
                 exempt_locs,
                 options,
                 evidence,
+                exempted.as_deref_mut(),
             ) {
                 batch_blocking |= diag.waived_by.is_empty();
                 emitted_keys.insert((h.witness, h.cause));
@@ -6538,6 +6562,7 @@ fn collect_instance_hazards(
                         exempt_locs,
                         options,
                         evidence,
+                        exempted.as_deref_mut(),
                     ) {
                         batch_blocking |= diag.waived_by.is_empty();
                         emitted_keys.insert((h2.witness, h2.cause));
@@ -6569,6 +6594,7 @@ fn collect_instance_hazards(
                 exempt_locs,
                 options,
                 evidence,
+                exempted.as_deref_mut(),
             ) {
                 hazards.push(diag);
             }
@@ -6592,6 +6618,7 @@ fn collect_gap_r4_hazards(
     options: &PlacementOptions,
     evidence: &mut Step7Evidence,
     hazards: &mut Vec<PlacementHazard>,
+    mut exempted: Option<&mut Vec<PlacementHazard>>,
 ) {
     if cs.tu_system_instances.contains(&base) {
         return;
@@ -6662,38 +6689,50 @@ fn collect_gap_r4_hazards(
                 });
                 continue;
             }
-            if !exempt_locs.contains(&m.lo) && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
-                let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
-                    (
-                        site_of_cond(sm, pp, chain),
-                        cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
-                    )
-                } else {
-                    (site_of_span(sm, m.lo, m.hi), Vec::new())
-                };
-                hazards.push(PlacementHazard {
-                    reason: reason_for(m.witness),
-                    rule: PlacementHazardRule::R4H3GapMacro,
-                    chain_opener,
-                    arms,
-                    a5_macros: deps.to_public(),
-                    a5_unknown_reason: deps.unknown_reason(),
-                    a6_receipt: AssumedObservedArms::None,
-                    waived_by: PlacementAssumptions::NONE,
-                });
+            if !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
+                let is_exempt = exempt_locs.contains(&m.lo);
+                if !is_exempt || exempted.is_some() {
+                    let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                        (
+                            site_of_cond(sm, pp, chain),
+                            cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        )
+                    } else {
+                        (site_of_span(sm, m.lo, m.hi), Vec::new())
+                    };
+                    let diag = PlacementHazard {
+                        reason: reason_for(m.witness),
+                        rule: PlacementHazardRule::R4H3GapMacro,
+                        chain_opener,
+                        arms,
+                        a5_macros: deps.to_public(),
+                        a5_unknown_reason: deps.unknown_reason(),
+                        a6_receipt: AssumedObservedArms::None,
+                        waived_by: PlacementAssumptions::NONE,
+                    };
+                    if is_exempt {
+                        if let Some(ex) = exempted.as_deref_mut() {
+                            ex.push(diag);
+                        }
+                    } else {
+                        hazards.push(diag);
+                    }
+                }
             }
             continue;
         }
         if m.guaranteed_boundary {
             continue;
         }
-        if m.unstable
-            && !exempt_locs.contains(&m.lo)
-            && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi)
-        {
+        if m.unstable && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
+            let is_exempt = exempt_locs.contains(&m.lo);
+            if is_exempt && exempted.is_none() {
+                continue;
+            }
             let a6_deps = m.a6_deps.as_deref();
-            let waived =
-                options.a6_observed_configurations && a6_deps.is_some_and(A6Deps::is_admissible);
+            let waived = !is_exempt
+                && options.a6_observed_configurations
+                && a6_deps.is_some_and(A6Deps::is_admissible);
             if waived && let Some(deps) = a6_deps {
                 evidence.record_a6(deps);
             }
@@ -6707,7 +6746,7 @@ fn collect_gap_r4_hazards(
             } else {
                 PlacementHazardRule::R4H3GapMacro
             };
-            hazards.push(PlacementHazard {
+            let diag = PlacementHazard {
                 reason: reason_for(m.witness),
                 rule,
                 chain_opener,
@@ -6720,7 +6759,14 @@ fn collect_gap_r4_hazards(
                 } else {
                     PlacementAssumptions::NONE
                 },
-            });
+            };
+            if is_exempt {
+                if let Some(ex) = exempted.as_deref_mut() {
+                    ex.push(diag);
+                }
+            } else {
+                hazards.push(diag);
+            }
         }
     }
 
@@ -6910,6 +6956,7 @@ fn collect_enclosing_openings_r4_hazards(
     options: &PlacementOptions,
     evidence: &mut Step7Evidence,
     hazards: &mut Vec<PlacementHazard>,
+    mut exempted: Option<&mut Vec<PlacementHazard>>,
 ) {
     let mut cur = opening;
     while cur != ast.tu {
@@ -7043,6 +7090,7 @@ fn collect_enclosing_openings_r4_hazards(
                         options,
                         evidence,
                         hazards,
+                        exempted.as_deref_mut(),
                     );
                 }
                 Err((reason, _)) => {
@@ -7327,7 +7375,7 @@ fn collect_prefix_instance_hazards(
     evidence: &mut Step7Evidence,
     hazards: &mut Vec<PlacementHazard>,
 ) {
-    collect_instance_hazards(sm, pp, cs, base, None, end, &[], options, evidence, hazards);
+    collect_instance_hazards(sm, pp, cs, base, None, end, &[], options, evidence, hazards, None);
     if !cs.tu_system_instances.contains(&base)
         && let Some(inst) = cs.instances.get(&base)
         && !inst.ends_at_boundary
@@ -7362,11 +7410,7 @@ fn collect_prefix_instance_hazards(
 
 /// Diagnostic-only single-pass collector for step 7 (spec/ast.md §4.3.1,
 /// WP-5294).
-///
-/// Mirrors `check_config_scope_with_exemptions` in exact evaluation order while
-/// continuing past every refusal so the caller receives every blocking and
-/// waived hazard on the cut in one pass.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_config_scope_hazards(
     ast: &Ast,
     sm: &SourceManager,
@@ -7380,9 +7424,46 @@ pub(crate) fn collect_config_scope_hazards(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
 ) -> PlacementHazardReport {
+    collect_config_scope_hazards_with_exempted(
+        ast,
+        sm,
+        pp,
+        index,
+        placement,
+        at_gap_lo,
+        base,
+        at,
+        outer_first,
+        exempt_pairs,
+        options,
+        false,
+    )
+    .0
+}
+
+/// Like [`collect_config_scope_hazards`], also recording hazards removed by
+/// validated opener/closer exemptions (separate from applied `report.hazards`)
+/// and returning the indices in `exempt_pairs` that matched
+/// `split_macro_pair_is_matched` (WP-5302).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn collect_config_scope_hazards_with_exempted(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    placement: Placement,
+    at_gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    outer_first: Option<DeclId>,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+    record_exempted: bool,
+) -> (PlacementHazardReport, Vec<PlacementHazard>, Vec<usize>) {
     let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
     let mut evidence = Step7Evidence::default();
     let mut hazards: Vec<PlacementHazard> = Vec::new();
+    let mut exempted_buf: Vec<PlacementHazard> = Vec::new();
 
     if cs.has_bmi_image {
         hazards.push(PlacementHazard {
@@ -7426,17 +7507,18 @@ pub(crate) fn collect_config_scope_hazards(
         });
     }
 
-    let exempt_locs: Vec<Loc> = exempt_pairs
-        .iter()
-        .filter(|&&(loc, opener, closer)| {
-            sm.entry_bounds(loc).is_some_and(|(opener_base, _)| {
-                split_macro_pair_is_matched(sm, index, cs, opener_base, loc, opener, closer)
-            })
-        })
-        .map(|&(loc, _, _)| {
-            ast.placement_lex_options.map_or(loc, |opts| after_leading_splices(sm, loc, opts))
-        })
-        .collect();
+    let mut exempt_locs: Vec<Loc> = Vec::new();
+    let mut matched_exempt_indices: Vec<usize> = Vec::new();
+    for (idx, &(loc, opener, closer)) in exempt_pairs.iter().enumerate() {
+        if sm.entry_bounds(loc).is_some_and(|(opener_base, _)| {
+            split_macro_pair_is_matched(sm, index, cs, opener_base, loc, opener, closer)
+        }) {
+            matched_exempt_indices.push(idx);
+            exempt_locs.push(
+                ast.placement_lex_options.map_or(loc, |opts| after_leading_splices(sm, loc, opts)),
+            );
+        }
+    }
 
     let floor = if let Some(first_decl) = outer_first {
         let Some(first_def) = ast.decl_extents.namespace_def(ast, first_decl) else {
@@ -7454,7 +7536,11 @@ pub(crate) fn collect_config_scope_hazards(
                 .iter()
                 .find(|h| h.waived_by.is_empty())
                 .map_or(PlacementReason::OuterNotEnclosing, |h| h.reason);
-            return PlacementHazardReport { verdict: Err(reason), hazards };
+            return (
+                PlacementHazardReport { verdict: Err(reason), hazards },
+                exempted_buf,
+                matched_exempt_indices,
+            );
         };
         let Some(ext) = ast.decl_extents.get(first_decl) else {
             hazards.push(PlacementHazard {
@@ -7471,7 +7557,11 @@ pub(crate) fn collect_config_scope_hazards(
                 .iter()
                 .find(|h| h.waived_by.is_empty())
                 .map_or(PlacementReason::UnknownText, |h| h.reason);
-            return PlacementHazardReport { verdict: Err(reason), hazards };
+            return (
+                PlacementHazardReport { verdict: Err(reason), hazards },
+                exempted_buf,
+                matched_exempt_indices,
+            );
         };
         let head_lo = opening_edge(sm, ext.full.lo, false);
         match opening_gap_lo(index, first_decl, first_def.parent, base, head_lo) {
@@ -7489,7 +7579,11 @@ pub(crate) fn collect_config_scope_hazards(
                 });
                 let reason =
                     hazards.iter().find(|h| h.waived_by.is_empty()).map_or(r, |h| h.reason);
-                return PlacementHazardReport { verdict: Err(reason), hazards };
+                return (
+                    PlacementHazardReport { verdict: Err(reason), hazards },
+                    exempted_buf,
+                    matched_exempt_indices,
+                );
             }
         }
     } else {
@@ -7508,6 +7602,7 @@ pub(crate) fn collect_config_scope_hazards(
         options,
         &mut evidence,
         &mut hazards,
+        record_exempted.then_some(&mut exempted_buf),
     );
 
     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
@@ -7523,6 +7618,7 @@ pub(crate) fn collect_config_scope_hazards(
         options,
         &mut evidence,
         &mut hazards,
+        record_exempted.then_some(&mut exempted_buf),
     );
 
     // R4 for every enclosing namespace opening `O` of `at`.
@@ -7538,6 +7634,7 @@ pub(crate) fn collect_config_scope_hazards(
         options,
         &mut evidence,
         &mut hazards,
+        record_exempted.then_some(&mut exempted_buf),
     );
 
     if outer_first.is_none() {
@@ -7581,6 +7678,7 @@ pub(crate) fn collect_config_scope_hazards(
                     options,
                     &mut evidence,
                     &mut hazards,
+                    None,
                 );
             }
             let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
@@ -7597,6 +7695,7 @@ pub(crate) fn collect_config_scope_hazards(
                 options,
                 &mut evidence,
                 &mut hazards,
+                None,
             );
             cur_base = parent_base;
         }
@@ -7686,7 +7785,7 @@ pub(crate) fn collect_config_scope_hazards(
             assumed_observed_arms: evidence.assumed_observed_arms,
         })
     };
-    PlacementHazardReport { verdict, hazards }
+    (PlacementHazardReport { verdict, hazards }, exempted_buf, matched_exempt_indices)
 }
 
 /// Detects a recursive re-entry of `file` while an outer instance of `file` on

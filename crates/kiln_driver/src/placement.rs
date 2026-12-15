@@ -1306,6 +1306,67 @@ pub(crate) fn check_placement_config_scope_exempt(
     .map_err(|(reason, _)| reason)
 }
 
+/// Diagnostic-only counterpart to [`check_placement_config_scope_exempt`]:
+/// runs step 7 in a single pass after applying the exact same validated
+/// opener/closer `exempt_pairs`, returning `(report, exempted_hazards, matched_exempt_indices)`
+/// (WP-5302).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_placement_config_scope_hazards_exempt(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    placement: Placement,
+    gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+) -> (PlacementHazardReport, Vec<PlacementHazard>, Vec<usize>) {
+    let Some(index) =
+        ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+    else {
+        return (
+            PlacementHazardReport {
+                verdict: Err(PlacementReason::NoRecord),
+                hazards: vec![PlacementHazard {
+                    reason: PlacementReason::NoRecord,
+                    rule: PlacementHazardRule::GapOrBoundary,
+                    chain_opener: config_scope::site_of_loc(sm, at),
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a6_receipt: AssumedObservedArms::None,
+                    waived_by: PlacementAssumptions::NONE,
+                }],
+            },
+            Vec::new(),
+            Vec::new(),
+        );
+    };
+    config_scope::collect_config_scope_hazards_with_exempted(
+        ast,
+        sm,
+        pp,
+        index,
+        placement,
+        gap_lo,
+        base,
+        at,
+        None,
+        exempt_pairs,
+        options,
+        true,
+    )
+}
+
+pub(crate) fn site_of_loc(sm: &SourceManager, loc: Loc) -> Option<PlacementSite> {
+    config_scope::site_of_loc(sm, loc)
+}
+
+pub(crate) fn site_of_span(sm: &SourceManager, lo: Loc, hi: Loc) -> Option<PlacementSite> {
+    config_scope::site_of_span(sm, lo, hi)
+}
+
 /// Validates `outer` and returns the `DeclId` of its outermost shared
 /// namespace declaration (spec/ast.md §4.3.1, WP-5224):
 /// - `None` when `outer == ast.tu` (identical to [`placement_admissible`]).
