@@ -31,14 +31,14 @@ fn hosted(
     std::fs::create_dir_all(&system).unwrap();
     std::fs::write(wrapper.join("stdint.h"), resource).unwrap();
     std::fs::write(system.join("stdint.h"), format!("#define UINT32_C(v) v ## U\n{live}")).unwrap();
-    let mut args = vec![
+    let mut include_flags = vec![
         "-nostdinc",
         "-isystem",
         wrapper.to_str().unwrap(),
         "-isystem",
         system.to_str().unwrap(),
     ];
-    args.extend(extra);
+    include_flags.extend(extra);
     let src = format!(
         "#include <stdint.h>\n{GUARD}#if !defined(UINT32_C)\n#error missing helper\n#endif\n{body}"
     );
@@ -55,7 +55,7 @@ fn hosted(
         opts.pp_record_resolve_skipped = true;
         let argv = ["-std=c++20", compat, "-fsyntax-only"]
             .into_iter()
-            .chain(args.iter().copied())
+            .chain(include_flags.iter().copied())
             .chain(["unit.cpp"])
             .map(str::to_owned)
             .collect::<Vec<_>>();
