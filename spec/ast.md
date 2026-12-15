@@ -16227,9 +16227,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   initialization read scope see the classes they read, but not a partial selection they do not
   record nor an unproved `noexcept` they evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
   ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
-  complete although the value follows the `noexcept`. This is a known limit (WP-5105), pinned
-  open by `extent-part-gaps.cpp`; the member and namespace-scope declaration extents (WP-5068,
-  WP-5062) hold all of these parts but a templated function's body, so only that one stays open. When the scope misses it marks the part's owner: the
+  complete when that scope alone holds them, although the value follows the `noexcept`
+  (WP-5105). In `extent-part-gaps.cpp` the member and namespace-scope declaration extents
+  (WP-5068, WP-5062) cover the non-body cases. Required evaluations of template arguments
+  (WP-5084) account for the two constexpr function bodies and the constructor initializer.
+  When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a

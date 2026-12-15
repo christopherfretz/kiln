@@ -40491,18 +40491,15 @@ static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
     }
 }
 
-/// Keys of `extent-part-gaps.cpp` that are known gaps (WP-5105): a
-/// templated function's body (its ctor-initializers included) reads a
-/// partial selection it does not record, or an unproved `noexcept`, and the
-/// key stays complete.
-const WP5078_PART_GAPS: [&str; 3] = ["alias:P5<int>", "alias:P25<int>", "alias:P30<int>"];
 /// Former gaps of `extent-part-gaps.cpp` that the member and namespace-scope
-/// declaration extents (WP-5068, WP-5062) hold: they charge.
-const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
+/// declaration extents (WP-5068, WP-5062) or required constexpr body
+/// evaluations (WP-5084) now hold: they charge.
+const WP5078_PART_GAPS_CLOSED: [&str; 14] = [
     "alias:P1<int>",
     "alias:P2<int>",
     "alias:P3<int>",
     "alias:P4<int>",
+    "alias:P5<int>",
     "alias:P6<int>",
     "alias:P7<int>",
     "alias:P8<int>",
@@ -40510,18 +40507,16 @@ const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
     "alias:P10<int>",
     "alias:P11<int>",
     "alias:P12<int>",
+    "alias:P25<int>",
+    "alias:P30<int>",
 ];
 
-/// WP-5078 r5 (spec/ast.md §18.14.11): the known gaps of the part read
-/// scopes are pinned open. Each key of `extent-part-gaps.cpp` in
-/// `WP5078_PART_GAPS` stays complete at compat 19 and 22 while its value
-/// flips with `sizeof(int)` against `sizeof(long)` (16 or 8, and 8 or 4 for
-/// the size of `E4`); the array-bound and class-head `alignas` controls over
-/// the same selection charge, and so do the former gaps the member and
-/// namespace-scope declaration extents hold (`WP5078_PART_GAPS_CLOSED`). A
-/// fix for WP-5105 turns the pinned rows to 1.
+/// The former WP-5078 gaps (spec/ast.md §18.14.11) charge at both compats.
+/// Their values flip with `sizeof(int)` against `sizeof(long)`, including
+/// required template arguments inside two constexpr function bodies and a
+/// constructor's initializer. Array-bound and class-head controls also charge.
 #[test]
-fn wp5078_part_gaps_pinned_open() {
+fn wp5078_part_reads_and_required_body_arguments_charge() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-part-gaps.cpp");
     for compat in [19, 22] {
@@ -40540,14 +40535,6 @@ static_assert(p25::value == {v} * 8 && p30::value == {v} * 8);
 "
             );
             let (accounts, dump) = key_accounts("part_gaps_flip.cpp", &twin, compat);
-            for label in WP5078_PART_GAPS {
-                // Known gap, WP-5105: complete although the value flips.
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(0)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
             for label in WP5078_PART_GAPS_CLOSED.iter().chain(&["alias:P15<int>", "alias:P16<int>"])
             {
                 assert_eq!(
