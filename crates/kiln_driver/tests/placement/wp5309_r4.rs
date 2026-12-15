@@ -6,12 +6,23 @@ use super::{
     external_macro_neutrality_with_options, scratch, with_front_end,
 };
 
+#[derive(Clone, Copy)]
+enum Headers {
+    User,
+    Resolved,
+    System,
+}
+
+fn system(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
+    check_case(label, headers, body, accepts, Headers::System);
+}
+
 fn case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
-    check_case(label, headers, body, accepts, false);
+    check_case(label, headers, body, accepts, Headers::User);
 }
 
 fn resolved(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
-    check_case(label, headers, body, accepts, true);
+    check_case(label, headers, body, accepts, Headers::Resolved);
 }
 
 /// Pin the resolved path explicitly. An unresolved target already inherits the boundary.
@@ -50,17 +61,31 @@ fn with_resolution(
 
 const WAIVED_INCLUDE: &str = "#include \"boundary.h\"";
 
-fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, resolve: bool) {
+fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, mode: Headers) {
     let dir = scratch::scratch("wp5309-text-shape");
     std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let header_dir = if matches!(mode, Headers::System) {
+        let sys = dir.join("sys");
+        std::fs::create_dir(&sys).unwrap();
+        sys
+    } else {
+        dir.to_path_buf()
+    };
     for (name, contents) in headers {
-        std::fs::write(dir.join(name), contents).unwrap();
+        std::fs::write(header_dir.join(name), contents).unwrap();
     }
     let source = format!(
         "#include \"port.h\"\nAPI int valid();\n{body}\nnamespace legacy {{ int moved(); }}\n"
     );
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let inspect = |u: super::Unit<'_>| {
+            if matches!(mode, Headers::System) {
+                assert!(
+                    u.pp.incs()
+                        .iter()
+                        .any(|i| i.file == Some(u.file("end.h")) && i.resolved_system)
+                );
+            }
             for opts in [
                 PlacementOptions::off(),
                 PlacementOptions::with_a6(),
@@ -85,7 +110,7 @@ fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, 
                         }
                     });
                     let mut expected = std::collections::BTreeSet::from(arms);
-                    if resolve {
+                    if matches!(mode, Headers::Resolved) {
                         let start = source.find(WAIVED_INCLUDE).unwrap();
                         expected.insert(WaivedArmTarget::SkippedInclude {
                             file: u.sm.file_name(u.main).to_owned(),
@@ -119,10 +144,12 @@ fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, 
                 }
             }
         };
-        if resolve {
+        if matches!(mode, Headers::Resolved) {
             with_resolution(dir.as_ref(), compat, &source, inspect);
         } else {
-            with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, inspect);
+            let system = ["-isystem", header_dir.to_str().unwrap()];
+            let flags = if matches!(mode, Headers::System) { &system[..] } else { &[] };
+            with_front_end(dir.as_ref(), compat, flags, &source, PpRecordScope::Full, inspect);
         }
     }
 }
@@ -488,6 +515,91 @@ fn wp5309_empty_control_header_exit() {
         "U4 pop preserves dirty",
         &[("pop.h", "#define POP_()\nPOP_()\n")],
         "static\n#include \"pop.h\"\nAPI int hidden();",
+        false,
+    );
+}
+
+/// An object can close a declaration or preserve its input. Every read spelling matters.
+#[test]
+fn wp5309_object_header_exit() {
+    case(
+        "object empty",
+        &[("end.h", "#define END\nEND\n")],
+        "#include \"end.h\"\nAPI int visible();",
+        true,
+    );
+    case(
+        "object close",
+        &[("end.h", "#define START namespace detail {\n#define END }\nSTART END\n")],
+        "#include \"end.h\"\nAPI int visible();",
+        true,
+    );
+    case(
+        "object close inherits dirty",
+        &[(
+            "end.h",
+            "#if HIDE\n#define START static\n#define END\n#else\n#define START namespace detail {\n#define END }\n#endif\nSTART END\n",
+        )],
+        "#include \"end.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "object empty preserves dirty",
+        &[("end.h", "#define END\nEND\n")],
+        "static\n#include \"end.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "object skipped semicolon",
+        &[("end.h", "#if HIDE\nstruct Other {\n#define END };\n#else\n#define END\n#endif\nEND\n")],
+        "#include \"end.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "object skipped static",
+        &[("end.h", "#if HIDE\n#define END static\n#else\n#define END\n#endif\nEND\n")],
+        "#include \"end.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "object undefined",
+        &[("end.h", "#define END\nEND\n#undef END\n")],
+        "#include \"end.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "object redefined",
+        &[("end.h", "#define END\n#undef END\n#define END\nEND\n")],
+        "#include \"end.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "object function-like",
+        &[("end.h", "#define END() }\nnamespace detail { END()\n")],
+        "#include \"end.h\"\nAPI int hidden();",
+        false,
+    );
+}
+
+/// Platform declaration brackets usually have a language-specific empty alternative.
+#[test]
+fn wp5309_platform_object_header_exit() {
+    system(
+        "platform close or empty",
+        &[(
+            "end.h",
+            "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END\n#endif\nBEGIN\nint platform();\nEND\n",
+        )],
+        "#include <end.h>\nAPI int visible();",
+        true,
+    );
+    system(
+        "platform close or static",
+        &[(
+            "end.h",
+            "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END static\n#endif\nBEGIN\nint platform();\nEND\n",
+        )],
+        "#include <end.h>\nAPI int hidden();",
         false,
     );
 }
