@@ -11797,10 +11797,10 @@ impl DeclarationBraces {
             for event in &instance.events {
                 match event {
                     ScanEvent::Cond { hash, .. } | ScanEvent::Include { hash, .. } => {
-                        changes.push(*hash)
+                        changes.push(*hash);
                     }
                     ScanEvent::Ident { span, sym } if table.is_unstable(*sym) => {
-                        changes.push(span.lo)
+                        changes.push(span.lo);
                     }
                     _ => {}
                 }
