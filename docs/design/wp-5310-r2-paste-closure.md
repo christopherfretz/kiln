@@ -729,6 +729,10 @@ so the token must be absent in every `C'`, which is what an A7 name is. Then it 
 itself, the rescan (`[cpp.rescan]`/1) meets `q` with that one token, and L4 and L5 apply. `r`
 must not be variadic, and twin 32 applies to the outer site.
 
+X4 is specified in full in `wp-5316-forwarded-paste-and-skipped-credit.md` §2, which replaces
+this paragraph where they differ: the callee of a link must not be variadic, a variadic outer
+name is admitted at text sites, and `__LINE__` gets its own rule.
+
 **X5, definitions in an unobserved arm.** `GTEST_DECLARE_*` and `GTEST_DEFINE_*` are defined
 in both arms of `#ifdef GTEST_HAS_ABSL`; the live lists hold a balanced
 `namespace testing { … }`. With the paste written out, the mentions still refused
@@ -740,6 +744,12 @@ therefore an A6 one: a `#define` in a non-live arm is no instability evidence wh
 definition is in effect, and A3' gives no external definition to a name that is not open. It is
 exactly as strong as A6 and needs the same database check. Without A6 these mentions stay
 unprovable.
+
+Correction, from `wp-5316-forwarded-paste-and-skipped-credit.md` §3, which specifies X5: A6
+already gives this credit, with the arm in its receipt, when the live lists reference no open
+name. The mentions above refused because the live lists reference `GTEST_API_` and
+`GTEST_FLAG`, which are open. X5 is therefore the composition of that credit with A5 and A7,
+plus a receipt entry for each credited definition.
 
 **X6, define/undef bracket.** `GTEST_IMPL_CMP_HELPER_(NE, !=)` and four siblings
 (`gtest.h:1457`–`1465`) use a macro that is defined once, used, and `#undef`'d, all
@@ -766,5 +776,6 @@ warn_unused_result}` and four A6 arms.
   cuts behind `gtest.h:1457` need X6. X4 and X6 are sound from the unit's text; X5 is sound
   only relative to A6, because the alternative definitions are in headers the command never
   reads.
-- Not examined: gmock headers, and hazards that only some cuts have other than the ones named
-  here.
+- The gmock headers are examined in `wp-5316-forwarded-paste-and-skipped-credit.md` §4. The cut
+  after `gmock/gmock.h` needs two families beyond X1–X6.
+- Not examined: hazards that only some cuts have other than the ones named here and there.
