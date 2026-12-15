@@ -290,6 +290,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             self.out.push(ENT_TU);
             return Some(());
         }
+        if self.identity.is_some()
+            && let Some(lambda) = ast.closure_lambda(d)
+        {
+            return self.identity_closure(d, lambda, depth + 1);
+        }
         if self.identity.is_some() && ast.partial_spec_info(d).is_some() {
             return self.identity_partial(d, depth + 1, moved);
         }

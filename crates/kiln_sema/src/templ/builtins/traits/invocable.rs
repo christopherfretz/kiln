@@ -20,7 +20,6 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::conv::bases::is_derived_from;
 use crate::performer::{Performer, SiteKind};
-use crate::templ::stack::FrameKind;
 
 impl Sema<'_, '_> {
     /// `__is_invocable` / `__is_nothrow_invocable` (`t`) of `args`
@@ -53,7 +52,7 @@ impl Sema<'_, '_> {
         let nothrow = t == TypeTrait::IsNothrowInvocable;
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let r = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();

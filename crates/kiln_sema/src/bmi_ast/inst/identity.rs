@@ -1,6 +1,6 @@
 //! Declaration identities for independently parsed translation units.
 
-use kiln_ast::decl::{DeclKind, ParamData, PayloadClass};
+use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{NnsId, RawId, TemplateNameId, TemplateParamListId};
 use kiln_ast::linkage::{LanguageLinkage, Linkage};
@@ -13,10 +13,12 @@ use kiln_source::{FileId, SourceManager};
 use super::{KeyCx, MAX_DEPTH, put_bytes, put_u32};
 
 mod movement;
+mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
 
 const ENT_IDENTITY: u8 = b'I';
 const ENT_NAMESPACE: u8 = b'N';
+const TY_DEPENDENT_ARRAY: u8 = 21;
 const TY_PARAMETER: u8 = 14;
 const TY_SPECIALIZATION: u8 = 15;
 const TY_PACK_EXPANSION: u8 = 16;
@@ -210,7 +212,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         if linkage != LanguageLinkage::C {
             self.ent_placed(parent, depth + 1, moved)?;
         }
-        self.identity_name(node.name())?;
+        self.written_name(d, depth + 1)?;
 
         if let Some(using) = shadow {
             return self.identity_shadow(d, using, depth + 1, moved);
@@ -394,6 +396,44 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
+    // Numbering is per context and lambda signature. The number alone
+    // conflates overloads, and the spelling location changes across edits.
+    // Recurse through the semantic owner and parameter types so a namespace
+    // move can project each of them independently.
+    pub(super) fn identity_closure(
+        &mut self,
+        d: DeclId,
+        lambda: kiln_ast::ids::LambdaId,
+        depth: u32,
+    ) -> Option<()> {
+        self.room(depth)?;
+        let ast = self.ast;
+        let data = ast.exprs.lambdas.get(lambda);
+        if data.mangling.number == 0 {
+            return None;
+        }
+        let call = data.call_op?;
+        let owner = ast.closure_owner(d)?;
+        let template = ast.described_template(call).and_then(|t| ast.template_info(t));
+        self.out.push(b'L');
+        self.ent(owner, depth + 1)?;
+        put_u32(&mut self.out, data.mangling.number);
+        self.out.push(u8::from(template.is_some()));
+        if let Some(t) = template {
+            self.identity_head(t.params, depth + 1)?;
+            // Itanium §5.1.8 numbers by <lambda-sig>. Only written template
+            // parameters appear in that signature, so the same canonical
+            // head and ordinal can describe both [](auto) and []<class T>(T).
+            // The head above already encodes the length of this sequence.
+            let list = ast.templates.param_list(t.params);
+            for param in ast.lists.iter::<DeclId>(list.params) {
+                self.out.push(u8::from(ast.decls.get(param).has(DeclFlags::IMPLICIT)));
+            }
+        }
+        // A lambda's ABI signature omits the result type deduced from the body.
+        self.identity_function_signature(call, false, depth + 1, false)
+    }
+
     pub(super) fn identity_inst_decl(
         &mut self,
         d: DeclId,
@@ -568,6 +608,15 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.identity_expansion_count(num_expansions);
                 self.ty(pattern, depth)?;
             }
+            TypeView::DependentSizedArray { elem, size } => {
+                self.out.push(TY_DEPENDENT_ARRAY);
+                self.ty(elem, depth)?;
+                let bound = match size {
+                    kiln_ast::types::ExprOperand::Expr(e) => e,
+                    kiln_ast::types::ExprOperand::Profile(p) => ast.types.profile_expr(p)?,
+                };
+                self.identity_expr(bound, depth)?;
+            }
             TypeView::DependentDecltype(p) => {
                 self.out.push(TY_DECLTYPE);
                 self.identity_expr(ast.types.profile_expr(p)?, depth)?;
@@ -651,12 +700,36 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         self.identity_expr(e, depth)
     }
 
+    fn identity_pack(&mut self, pack: DeclId) -> Option<()> {
+        if let Some(p) = self.ast.template_parm(pack) {
+            self.out.push(0);
+            self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
+        } else {
+            let p = self.ast.decls.param(pack)?;
+            self.out.push(1);
+            self.identity_parameter(
+                p.scope_depth(),
+                p.index.into(),
+                p.flags & ParamData::PACK != 0,
+            );
+        }
+        Some(())
+    }
+
     fn identity_expr(&mut self, expr: ExprId, depth: u32) -> Option<()> {
         self.room(depth)?;
         let ast = self.ast;
         let exprs = &ast.exprs;
         let n = exprs.get(expr);
         let kind = n.kind();
+        if matches!(kind, ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr) {
+            return self.identity_expr(ExprId::try_new(n.a())?, depth + 1);
+        }
+        if kind == ExprKind::SubstNonTypeTemplateParmExpr {
+            // Like the canonical type of a substituted type parameter,
+            // the argument's value survives, not its sugar.
+            return self.identity_expr(exprs.subst_replacement(expr), depth + 1);
+        }
         self.out.extend_from_slice(&(kind as u16).to_le_bytes());
         match kind {
             ExprKind::ParenExpr => self.identity_expr(exprs.operand(expr), depth + 1)?,
@@ -721,7 +794,17 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.identity_expr(operand, depth + 1)?;
                 }
             }
-            _ => return None,
+            ExprKind::SizeOfPackExpr => self.identity_pack(DeclId::try_new(n.a())?)?,
+            ExprKind::CXXNoexceptExpr => {
+                self.identity_expr(exprs.noexcept_operand(expr), depth + 1)?;
+            }
+            ExprKind::ConditionalOperator => {
+                self.identity_expr(ExprId::try_new(n.a())?, depth + 1)?;
+                for arm in exprs.cond_arms(expr) {
+                    self.identity_expr(arm, depth + 1)?;
+                }
+            }
+            _ => self.written_expression(expr, depth + 1)?,
         }
         Some(())
     }

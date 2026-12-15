@@ -130,6 +130,33 @@ pub fn dump_to_string(ast: &Ast, opts: &DumpOptions<'_>) -> String {
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
+/// Visit the expression nodes under a semantic declaration, including
+/// instantiated bodies and substituted expressions. Unlike
+/// [`for_each_written_expr`], this starts at a specific declaration and
+/// does not discard implicit declarations. Shared nodes are visited once.
+pub fn for_each_decl_expr(ast: &Ast, root: DeclId, mut visit: impl FnMut(ExprId)) {
+    use kiln_source::fx::FxHashSet;
+    let opts = DumpOptions { all_files: true, implicit: true, ..DumpOptions::default() };
+    let tree = Dumper::new(ast, &opts, io::sink());
+    let mut todo = vec![Node::Decl(root)];
+    let mut decls = FxHashSet::default();
+    let mut exprs = FxHashSet::default();
+    let mut stmts = FxHashSet::default();
+    let mut kids = Vec::new();
+    while let Some(node) = todo.pop() {
+        match node {
+            Node::Decl(d) if !decls.insert(d) => continue,
+            Node::Stmt(s) if !stmts.insert(s) => continue,
+            Node::Expr(e) if !exprs.insert(e) => continue,
+            Node::Expr(e) => visit(e),
+            _ => {}
+        }
+        kids.clear();
+        tree.children(node, &mut kids);
+        todo.extend(kids.iter().rev().map(|&(child, _)| child));
+    }
+}
+
 /// Calls `f(e, parent)` on every expression `e` of the tree [`dump`]
 /// prints for `opts` (its filter ignored), in dump order, with the
 /// expression it is a child of (`None` under a declaration or a
