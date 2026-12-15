@@ -267,7 +267,7 @@ int use() { S s; return s()+s.m()+S::t<int>()+S::t<double>()+s.v()+fr(&s); }
     check_function_defaults(src, 7, 6);
 }
 
-fn check_function_defaults(src: &str, count: usize, named: usize) {
+fn check_function_defaults(src: &str, count: usize, expected_symbols: usize) {
     parse(&format!("{K}{src}"), true, |fe| {
         let tu = attributed_linkage_names(fe, None);
         let mut functions = BTreeSet::new();
@@ -283,7 +283,7 @@ fn check_function_defaults(src: &str, count: usize, named: usize) {
             arguments.insert(arg);
             symbols.extend(names.iter().map(|s| s.name.as_ref()));
         }
-        assert_eq!(symbols.len(), named);
+        assert_eq!(symbols.len(), expected_symbols);
         assert_eq!(functions.len(), count, "default argument specializations");
         assert_eq!(arguments.len(), count, "closure argument keys");
     });
