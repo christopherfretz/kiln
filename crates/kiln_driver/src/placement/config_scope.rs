@@ -6434,6 +6434,9 @@ impl ConfigScopeIndex {
     /// Lazily computes and caches R4 H3 integer-fallback A6 receipts via
     /// `NeutralityIndex` + `numeric_fallback::prove_definitions` on the first
     /// gap hit for an admitted candidate macro (WP-5304).
+    ///
+    /// Keeps the fail-closed live-provider check (`has_unconditional_or_guarded_live_def`)
+    /// on the R4 H3 gap path without altering per-command neutrality (`numeric_fallback::prove`).
     fn numeric_fallback_proof(
         &self,
         ast: &Ast,
@@ -6451,6 +6454,7 @@ impl ConfigScopeIndex {
                 if let Some(&interned) = neutrality_index.all_macro_names.get(cand.as_str())
                     && neutrality_index.eval_local_root(interned)
                         == ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                    && has_unconditional_or_guarded_live_def(&neutrality_index, pp, cand)
                     && let Some(mut deps) = numeric_fallback::prove_definitions(
                         &neutrality_index,
                         pp,
@@ -6468,6 +6472,39 @@ impl ConfigScopeIndex {
         });
         proofs.get(name)
     }
+}
+
+/// Returns true iff `name` has a single live file definition whose enclosing
+/// conditionals within its own instance are all `Taken` include guards that do
+/// not mention `name` itself. Kept on the R4 H3 gap path so a conditionally
+/// provided or self-guarded live definition stays fail-closed in gaps without
+/// restricting per-command `numeric_fallback::prove` (WP-5304).
+fn has_unconditional_or_guarded_live_def(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
+    let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else {
+        return false;
+    };
+    let Some((base, _)) = index.sm.entry_bounds(live.hash) else {
+        return false;
+    };
+    let syms = Interner::new();
+    let name_kind = TokKind::Identifier(syms.intern(name));
+    for arm in condition_stack(index.sm, pp, base, live.hash) {
+        let cond = pp.cond(arm);
+        if cond.outcome() != CondOutcome::Taken
+            || !cond.is_guard()
+            || numeric_fallback::range_tokens(
+                index.sm, &syms, index.opts, cond.cond, cond.end, true,
+            )
+            .is_none_or(|tokens| tokens.iter().any(|token| token.kind == name_kind))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Collects exact `WaivedArmTarget::SkippedInclude` receipts for every unread

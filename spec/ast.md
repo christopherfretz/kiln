@@ -4224,12 +4224,15 @@ The position must satisfy each step in order.
      the whole-unit `NameTable` candidate filter (`!hot_a5`, `!any_func_like`,
      `!unclosable_paste`, no `push_macro`/`pop_macro` or `all_unstable` taint)
      and evaluates locally to `Unknown(SkippedDefine)` in `NeutralityIndex`;
-     (iv) `numeric_fallback::prove_definitions` certifies every skipped
+     (iv) the live definition sits only under `Taken` include guards not
+     mentioning `N` (kept fail-closed on the R4 H3 gap path independently of
+     per-command neutrality's guarded-provider proof), and
+     `numeric_fallback::prove_definitions` certifies every skipped
      `#define` row of that macro in `pp.skipped_macros` (entered files) as an
-     identical-value fallback guard (`#ifndef N` / `#if !defined(N)` after a
-     single unconditional or include-guarded file integer definition with no
-     `#undef`/`push_macro`/`pop_macro`) or a table-audited freestanding `#else`
-     alternative in the shipped resource `<stdint.h>` wrapper, while
+     identical-value fallback guard (`#ifndef N` / `#if !defined(N)` after that
+     single file integer definition with no `#undef`/`push_macro`/`pop_macro`)
+     or a table-audited freestanding `#else` alternative in the shipped
+     resource `<stdint.h>` wrapper, while
      definitions in lexed never-entered user headers are judged only via the
      `NameTable` candidate-filter flags and closed `A5Deps::Known` above; and
      (v) every unread skipped user `#include` site (direct `Opaque`, skipped
