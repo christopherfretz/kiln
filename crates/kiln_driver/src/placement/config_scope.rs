@@ -545,6 +545,8 @@ fn a5_policy_admits(policy: &A5ExternalMacroPolicy, deps: &A5Deps) -> bool {
     }
 }
 
+mod derived_tests;
+
 /// A witnessing conditional `(chain_opener, offending_arm)`.
 type CondWitness = (CondIx, CondIx);
 
@@ -1159,6 +1161,10 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    /// Raw test and replacement tokens kept only up to the paste* fixpoint.
+    derived_tests: derived_tests::Inputs,
+    /// An unreplayable test may have opened any identifier paste (WP-5311).
+    derived_test_taint: bool,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
@@ -1182,6 +1188,8 @@ struct NameTable {
 impl NameTable {
     fn new() -> Self {
         Self {
+            derived_tests: derived_tests::Inputs::default(),
+            derived_test_taint: false,
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -1595,9 +1603,9 @@ impl NameTable {
         pp: &PpRecord,
         interner: &Interner,
         cond_arm_map: &CondArmMap,
+        opts: LexOptions,
     ) {
-        self.close_a5_call_aliases();
-        let syms: Vec<Symbol> = self.entries.keys().copied().collect();
+        let mut syms: Vec<Symbol> = self.entries.keys().copied().collect();
 
         // 1. Seed `paste_star` from `has_paste`, then close `cc*` and `paste*`
         //    over `body_refs`.
@@ -1631,6 +1639,14 @@ impl NameTable {
                 break;
             }
         }
+
+        // A conditional expansion can test identifiers that are not spelled
+        // in the directive. Resolve those before open names feed any other
+        // closure. New names have no read definitions, so paste* is settled.
+        let inputs = std::mem::take(&mut self.derived_tests);
+        inputs.resolve(self, &mut syms, interner, opts);
+        // A terminal call may name a product opened by a conditional test.
+        self.close_a5_call_aliases();
 
         // 1b. Close `paste_lhs_params` / `paste_lhs_all` through calls to
         //     `paste*` callees, and seed `unclosable_paste` from any body
@@ -3223,6 +3239,7 @@ impl SkippedHeaderCache {
                                 let is_own_guard_opener =
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
                                 if !is_own_guard_opener {
+                                    table.derived_tests.test(cond_scan.expression, witness);
                                     for sym in cond_scan.tested {
                                         table.mark_tested_opt(sym, witness);
                                     }
@@ -5472,7 +5489,7 @@ impl ConfigScopeIndex {
 
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
-        table.finalize(sm, pp, &interner, &cond_arm_map);
+        table.finalize(sm, pp, &interner, &cond_arm_map, opts);
 
         let pragma_op_sym = interner.intern("_Pragma");
         let va_opt_sym = interner.intern("__VA_OPT__");
@@ -7229,7 +7246,7 @@ fn lex_builtin_buffer(
                                 &MacroA6Provenance::Unmapped { is_live: true },
                             );
                         } else {
-                            parse_platform_define_into_table(interner, &mut lexer, table);
+                            parse_platform_define_into_table(sm, interner, &mut lexer, table);
                         }
                     }
                     "undef" => {
@@ -7283,7 +7300,7 @@ fn lex_system_header_into_table(
             let dir_tok = lexer.next();
             if let TokKind::Identifier(id) = dir_tok.kind {
                 match interner.as_str(id) {
-                    "define" => parse_platform_define_into_table(interner, &mut lexer, table),
+                    "define" => parse_platform_define_into_table(sm, interner, &mut lexer, table),
                     "error" | "warning" => {
                         consume_to_eod(&mut lexer, dir_tok.kind);
                         let _ = lexer.take_diagnostics();
@@ -7441,6 +7458,7 @@ fn lex_user_instance(
                                     deferred.guard_if_idents.push((opener, sym, (opener, cix)));
                                 }
                             } else {
+                                table.derived_tests.test(cond_scan.expression, Some((opener, cix)));
                                 for sym in cond_scan.tested {
                                     table.mark_tested(sym, (opener, cix));
                                 }
@@ -8320,6 +8338,7 @@ fn build_paired_macro_tables(
 
 /// Output of scanning one conditional directive's condition line.
 struct CondDirectiveScan {
+    expression: Vec<derived_tests::Atom>,
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
     not_defined_guard: Option<Symbol>,
@@ -8349,6 +8368,7 @@ fn scan_cond_directive(
     let mut direct_ft_idents = Vec::new();
     let mut wrapper_calls = Vec::new();
     let mut norm = None;
+    let mut expression = Vec::new();
 
     match ck {
         CondKind::Ifdef | CondKind::Ifndef | CondKind::Elifdef | CondKind::Elifndef => {
@@ -8391,6 +8411,9 @@ fn scan_cond_directive(
                 }
                 raw_toks.push(t);
             }
+
+            expression =
+                raw_toks.iter().map(|&t| derived_tests::Atom::read(sm, interner, t)).collect();
 
             // Build canonical normalized condition (normalizing `defined X` ->
             // `defined ( X )` so `#ifdef X`, `#if defined(X)`, and `#if defined X`
@@ -8604,7 +8627,15 @@ fn scan_cond_directive(
         }
     }
 
-    CondDirectiveScan { tested, bare_if, not_defined_guard, direct_ft_idents, wrapper_calls, norm }
+    CondDirectiveScan {
+        expression,
+        tested,
+        bare_if,
+        not_defined_guard,
+        direct_ft_idents,
+        wrapper_calls,
+        norm,
+    }
 }
 
 fn update_pass1_cond_stack(
@@ -9127,9 +9158,11 @@ fn parse_user_define_into_table(
     let mut tokens: Vec<CanonTok> = Vec::new();
     let mut body: Vec<BodyTok> = Vec::new();
     let mut pragma_targets: Vec<Symbol> = Vec::new();
+    let mut derived = Vec::new();
     let mut cur = pparams.first_body_tok;
 
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+        derived.push(derived_tests::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         match cur.kind {
             TokKind::Identifier(sym) => {
@@ -9183,6 +9216,7 @@ fn parse_user_define_into_table(
         pparams.func_like,
         pragma_targets,
     );
+    table.derived_tests.define(name, &pparams, derived, in_prefix);
     let canon = CanonDef {
         func_like: pparams.func_like,
         variadic: pparams.variadic,
@@ -9205,9 +9239,10 @@ fn parse_user_define_into_table(
     Some(name)
 }
 
-/// Parses a `#define` line in platform text (TU-scope system headers and
-/// `<built-in>` predefines) without allocating canonical token strings.
+/// Parses a `#define` line in platform text, retaining paste operands
+/// for tests written in user files.
 fn parse_platform_define_into_table(
+    sm: &SourceManager,
     interner: &Interner,
     lexer: &mut Lexer<'_>,
     table: &mut NameTable,
@@ -9222,8 +9257,10 @@ fn parse_platform_define_into_table(
     };
 
     let mut body: Vec<BodyTok> = Vec::new();
+    let mut derived = Vec::new();
     let mut cur = pparams.first_body_tok;
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+        derived.push(derived_tests::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         cur = lexer.next();
     }
@@ -9236,6 +9273,7 @@ fn parse_platform_define_into_table(
         pparams.func_like,
         Vec::new(),
     );
+    table.derived_tests.define(name, &pparams, derived, false);
     table.record_platform_define(name, parsed);
 }
 
@@ -12103,6 +12141,25 @@ fn is_pure_rbraces_or_empty(canon: &CanonDef) -> Option<usize> {
     }
 }
 
+fn lex_paste(interner: &Interner, opts: LexOptions, buf: String) -> Option<TokKind> {
+    if buf.is_empty() {
+        return None;
+    }
+    let scratch_sm = SourceManager::new();
+    let Ok(fid) = scratch_sm.add_virtual("<paste>", buf) else {
+        return None;
+    };
+    let len = scratch_sm.file_len(fid).unwrap_or(0);
+    let mut lx =
+        Lexer::new_in_range(&scratch_sm, interner, fid, 0..len, scratch_sm.loc(fid, 0), opts);
+    let t1 = lx.next();
+    let t2 = lx.next();
+    if t2.kind != TokKind::Eof || !lx.diagnostics().is_empty() {
+        return None;
+    }
+    Some(t1.kind)
+}
+
 fn pasted_result_is_closed(
     interner: &Interner,
     opts: LexOptions,
@@ -12112,22 +12169,8 @@ fn pasted_result_is_closed(
     defined_sym: Symbol,
     buf: String,
 ) -> bool {
-    if buf.is_empty() {
-        return false;
-    }
-    let scratch_sm = SourceManager::new();
-    let Ok(fid) = scratch_sm.add_virtual("<paste>", buf) else {
-        return false;
-    };
-    let len = scratch_sm.file_len(fid).unwrap_or(0);
-    let mut lx =
-        Lexer::new_in_range(&scratch_sm, interner, fid, 0..len, scratch_sm.loc(fid, 0), opts);
-    let t1 = lx.next();
-    let t2 = lx.next();
-    if t2.kind != TokKind::Eof || !lx.diagnostics().is_empty() {
-        return false;
-    }
-    match t1.kind {
+    let Some(kind) = lex_paste(interner, opts, buf) else { return false };
+    match kind {
         TokKind::PpNumber => true,
         TokKind::Identifier(psym) => {
             let p_str = interner.as_str(psym);
@@ -12143,7 +12186,7 @@ fn pasted_result_is_closed(
             // Reject ANY identifier known to the unit's macro table (live or
             // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
             // or targeted by `push_macro`/`pop_macro`).
-            !table.entries.contains_key(&psym)
+            !table.derived_test_taint && !table.entries.contains_key(&psym)
         }
         _ => false,
     }
