@@ -8100,6 +8100,7 @@ fn check_instance_in_span_exempt(
             }
         };
         extra.insert_assumptions(inst.assumptions_in(lo, at));
+        cs.a7.record(base, lo, at, options, &mut extra)?;
         return Ok(extra);
     };
 
