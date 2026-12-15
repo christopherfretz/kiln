@@ -21,7 +21,6 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::class::SpecialKind;
-use crate::templ::stack::FrameKind;
 
 /// The recursion bound of the subobject walks.
 const MAX_DEPTH: usize = 256;
@@ -190,7 +189,7 @@ impl Sema<'_, '_> {
         let operand_ty = self.ast.types.qualify(class, Quals::CONST);
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
-        let found = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let found = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
@@ -397,6 +396,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             self.trait_incomplete(DiagId::sema_incomplete_type_required, at, q);
+            self.note_incomplete_layout_trait();
         }
         for q in [a.0, b.0] {
             self.ensure_record_layout(q);
@@ -457,6 +457,7 @@ impl Sema<'_, '_> {
         }
         if !self.trait_complete(b.0, b.1) {
             self.trait_incomplete(DiagId::sema_incomplete_type_required, b.1, b.0);
+            self.note_incomplete_layout_trait();
             return false;
         }
         crate::conv::bases::is_derived_from(self, derived, base)

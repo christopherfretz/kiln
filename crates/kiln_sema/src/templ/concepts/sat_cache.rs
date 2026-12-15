@@ -119,6 +119,7 @@ impl Sema<'_, '_> {
             // (WP-5121).
             self.late_memo_node(crate::written_keys::LateNode::Sat(key.0, key.1), waits);
             if self.inst.concepts.sat_cache.0.insert(key, id).is_none() {
+                self.ast.written_refs.note_instantiation_touch(key.0, hint_decl);
                 // A fill in a quiet window keeps no written facts for a
                 // later hit to copy (spec/ast.md §18.19).
                 self.ast.written_refs.note_quiet_fill();
