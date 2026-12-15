@@ -13106,6 +13106,212 @@ fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
     }
 }
 
+fn wp5296_check_provider(
+    dir: &std::path::Path,
+    args: &[&str],
+    prefix: &str,
+    name: &str,
+    neutral: bool,
+) {
+    let fixture = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let source = fixture.replace("#include <limits-fixture.h>", prefix).replace("LIMIT", name);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir, compat, args, &source, PpRecordScope::Full, |u| {
+            let answer = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                name,
+                &PlacementOptions::with_a6(),
+            );
+            let context = format!("{compat} {args:?} {source}");
+            if neutral {
+                assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{context}");
+                assert!(
+                    answer.assumed_observed_arms.known().is_some_and(|s| !s.is_empty()),
+                    "{context}"
+                );
+            } else {
+                assert_eq!(
+                    answer.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{context}"
+                );
+                assert_eq!(answer.assumptions, PlacementAssumptions::NONE, "{context}");
+                assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::None, "{context}");
+            }
+        });
+    }
+}
+
+/// [cpp.include], [cpp.cond]: a user-controlled include can bypass the provider
+/// without ever selecting the fallback, even several levels up the chain.
+#[test]
+fn wp5296_checks_every_provider_include_site() {
+    let dir = scratch::scratch("wp5296-provider-sites");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap(), "-DX=1", "-D__linux__"];
+    let check = |prefix: &str| wp5296_check_provider(dir.as_ref(), &args, prefix, "LIMIT", false);
+    for guard in ["#ifndef LIMIT", "#ifdef __linux__", "#if X"] {
+        let prefix = format!("{guard}\n#include <limits-fixture.h>\n#endif");
+        check(&prefix);
+        let original = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+        let source = original.replace("#include <limits-fixture.h>", &prefix);
+        for clang in ["clang++-19", "clang++-22"] {
+            wp5296_native_namespaces(
+                clang,
+                dir.as_ref(),
+                &source,
+                &args,
+                &[
+                    "-UX",
+                    "-U__linux__",
+                    "-DLIMIT=0;}}namespace evil{unsigned long long w(){return 0",
+                ],
+            );
+        }
+    }
+    std::fs::write(system.join("inner.h"), "#include <limits-fixture.h>\n").unwrap();
+    std::fs::write(system.join("middle.h"), "#if X\n#include <inner.h>\n#endif\n").unwrap();
+    std::fs::write(system.join("outer.h"), "#include <middle.h>\n").unwrap();
+    check("#include <outer.h>");
+    check("#if !X\n#elif __has_include(<limits-fixture.h>)\n#include <inner.h>\n#endif");
+    check("#if !X\n#else\n#include <inner.h>\n#endif");
+}
+
+/// [cpp.cond], [cpp.replace]: a recognized guard may have the value 1, but its
+/// spelling must be absent from all replacement lists and running text.
+#[test]
+fn wp5296_miopt_guard_must_be_unused() {
+    let dir = scratch::scratch("wp5296-guard-use");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let provider = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
+    for body in [provider.as_str(), "#include <limits-fixture.h>\n"] {
+        std::fs::write(
+            system.join("one.h"),
+            format!("#ifndef G_ONE_H\n#define G_ONE_H 1\n{body}#endif\n"),
+        )
+        .unwrap();
+        for suffix in [
+            "",
+            "#define USEG G_ONE_H",
+            "int check = G_ONE_H;",
+            "#if 0\n#define USEG G_ONE_H\n#endif",
+            "#if 0\nG_ONE_H\n#endif",
+        ] {
+            wp5296_check_provider(
+                dir.as_ref(),
+                &args,
+                &format!("#include <one.h>\n{suffix}"),
+                "LIMIT",
+                suffix.is_empty(),
+            );
+        }
+    }
+}
+
+/// [cpp.predefined], [cpp.cond]: the preceding sibling in a cstdint-style
+/// dispatch depends on a single unconditional alias of the hosted-mode macro.
+#[test]
+fn wp5296_cstdint_provider_requires_a_closed_condition() {
+    let dir = scratch::scratch("wp5296-cstdint");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap(), "-DX=1"];
+    let include = "#include <limits-fixture.h>";
+    let alias = "#define HOSTED __STDC_HOSTED__";
+    for (config, neutral) in [
+        (alias.to_owned(), true),
+        (format!("{alias}\n{alias}"), false),
+        (format!("#if X\n{alias}\n#endif"), false),
+        (format!("{alias}\n#if 0\n#define HOSTED 0\n#endif"), false),
+        (format!("{alias}\n#if 0\n#undef HOSTED\n#endif"), false),
+        ("#define HOSTED __linux__".to_owned(), false),
+    ] {
+        std::fs::write(
+            system.join("config.h"),
+            format!("#ifndef CFG_H\n#define CFG_H 1\n{config}\n#endif\n"),
+        )
+        .unwrap();
+        let text = format!(
+            "#if __cplusplus < 201103L\n#else\n#include <config.h>\n\
+            #if !HOSTED && __has_include(<stdint-gcc.h>)\n\
+            #elif __has_include(<limits-fixture.h>)\n{include}\n#endif\n#endif"
+        );
+        wp5296_check_provider(dir.as_ref(), &args, &text, "LIMIT", neutral);
+    }
+    wp5296_check_provider(
+        dir.as_ref(),
+        &args,
+        &format!("#if __has_builtin(__builtin_expect)\n{include}\n#endif"),
+        "LIMIT",
+        true,
+    );
+}
+
+/// [cpp.cond], [cpp.predefined]: a skipped redefinition can change predicate
+/// selection unless it is the inactive zero fallback for a present builtin.
+#[test]
+fn wp5296_fixed_compiler_tests_reject_skipped_redefinitions() {
+    let dir = scratch::scratch("wp5296-predicate-def");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    for (op, arg) in
+        [("__has_include", "<limits-fixture.h>"), ("__has_builtin", "__builtin_expect")]
+    {
+        for (guard, body, neutral) in [
+            (format!("#ifndef {op}"), "0", true),
+            ("#if 0".to_owned(), "X", false),
+            (format!("#ifndef {op}"), "X", false),
+        ] {
+            let text = format!(
+                "{guard}\n#define {op}(x) {body}\n#endif\n#if {op}({arg})\n#include <limits-fixture.h>\n#endif"
+            );
+            wp5296_check_provider(dir.as_ref(), &args, &text, "LIMIT", neutral);
+        }
+    }
+}
+
+/// [cpp.include]: each platform arm must forward to the same header and have no
+/// other effect. The shipped resource wrapper is a separate exact-byte audit.
+#[test]
+fn wp5296_dispatch_requires_identical_includes() {
+    let dir = scratch::scratch("wp5296-dispatch");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let wrapper = dir.join("wrapper");
+    std::fs::create_dir(&wrapper).unwrap();
+    let args = ["-isystem", wrapper.to_str().unwrap(), "-isystem", system.to_str().unwrap()];
+    for (other, neutral) in [("limits-fixture.h", true), ("other.h", false)] {
+        std::fs::write(wrapper.join("dispatch.h"), format!(
+            "#if defined(__MVS__)\n#include_next <{other}>\n#else\n#include_next <limits-fixture.h>\n#endif\n"
+        )).unwrap();
+        wp5296_check_provider(dir.as_ref(), &args, "#include <dispatch.h>", "LIMIT", neutral);
+    }
+}
+
+/// [cpp.include]: reducing the wrapper identity to the header name is unsafe.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5296_inttypes_dispatch_requires_the_audited_wrapper() {
+    let dir = scratch::scratch("wp5296-inttypes");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let wrapper = include_str!("../../../resource/include/inttypes.h");
+    let args = ["-isystem", system.to_str().unwrap()];
+    for header in ["inttypes.h", "cstdint"] {
+        wp5296_check_provider(
+            dir.as_ref(),
+            &[],
+            &format!("#include <{header}>"),
+            "UINT64_MAX",
+            true,
+        );
+    }
+    let modified = wrapper
+        .replace("#include_next <inttypes.h>", "#define UNRELATED 1\n#include_next <inttypes.h>");
+    std::fs::write(system.join("inttypes.h"), modified).unwrap();
+    wp5296_check_provider(dir.as_ref(), &args, "#include <inttypes.h>", "UINT64_MAX", false);
+}
+
 /// [cpp.cond], [cpp.replace]: the shipped hosted dispatch and the user's
 /// fallback are separate dependencies. The freestanding branch defines
 /// `UINT64_MAX` itself via a paste that this proof does not certify.
