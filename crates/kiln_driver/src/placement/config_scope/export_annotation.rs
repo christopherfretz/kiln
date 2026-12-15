@@ -101,7 +101,9 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
         }
     }
     tail = tail.strip_prefix(&[P(ColonColon)]).unwrap_or(tail);
-    let [Id(ty), remaining @ ..] = tail else { return false };
+    let [Id(ty), remaining @ ..] = tail else {
+        return false;
+    };
     let mut rest = remaining;
     if matches!(
         syms.as_str(*ty),
@@ -117,7 +119,9 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
         while let [P(ColonColon), Id(_), next @ ..] = rest {
             rest = next;
         }
-        let [P(Greater), more @ ..] = rest else { return false };
+        let [P(Greater), more @ ..] = rest else {
+            return false;
+        };
         rest = more;
     }
     if let [P(Star), more @ ..] = rest {
@@ -156,10 +160,12 @@ impl Context {
 
 /// Inspect skipped operands too, but never splice their tokens or
 /// parenthesis depth into the live stream. Each sibling starts with the
-/// opener's context. Only a taken sibling can change the state at #endif.
+/// opener's context. Export uses the taken exit. Deprecation requires
+/// every sibling, including an implicit else, to agree on both depths.
 struct Branch {
     incoming: Context,
     taken: Option<Context>,
+    common_depth: Option<(usize, usize)>,
     active: bool,
     all_boundaries: bool,
     has_else: bool,
@@ -177,23 +183,31 @@ fn switch_arm(
         stack.push(Branch {
             incoming: *context,
             taken: None,
+            common_depth: None,
             active,
             all_boundaries: true,
             has_else: false,
         });
     } else {
-        let Some(branch) = stack.last_mut() else { return false };
+        let Some(branch) = stack.last_mut() else {
+            return false;
+        };
         if strict {
-            // Only an unrelated file may carry an enclosing expression
-            // through an arm. Check its spelling and paste pieces at EOF.
-            if context.parens.is_none()
-                || context.brackets.is_none()
-                || context.parens != branch.incoming.parens
-                || context.brackets != branch.incoming.brackets
+            // In an unrelated file both alternatives may finish the same
+            // call (or start one). No branch can supply another's depth.
+            let (Some(p), Some(b)) = (context.parens, context.brackets) else {
+                return false;
+            };
+            if *branch.common_depth.get_or_insert((p, b)) != (p, b) {
+                return false;
+            }
+            if kind == CondKind::Endif
+                && !branch.has_else
+                && (branch.incoming.parens != Some(p) || branch.incoming.brackets != Some(b))
             {
                 return false;
             }
-            *nested_arm |= !context.at_top();
+            *nested_arm |= !context.at_top() || !branch.incoming.at_top();
         }
         branch.all_boundaries &= context.boundary;
         if branch.active {
@@ -202,7 +216,9 @@ fn switch_arm(
         *context = branch.incoming;
         if kind == CondKind::Endif {
             *context = branch.taken.unwrap_or(*context);
-            if strict {
+            if let Some((p, b)) = branch.common_depth {
+                context.parens = Some(p);
+                context.brackets = Some(b);
                 context.boundary =
                     branch.all_boundaries && (branch.has_else || branch.incoming.boundary);
             }
@@ -303,7 +319,9 @@ impl Sites<'_> {
                 &mut self.nested_arm,
             );
         }
-        let [Id(word), tail @ ..] = directive else { return true };
+        let [Id(word), ..] = directive else {
+            return true;
+        };
         let kind = match self.syms.as_str(*word) {
             "if" | "ifdef" | "ifndef" => CondKind::If,
             "elif" | "elifdef" | "elifndef" => CondKind::Elif,
@@ -312,10 +330,6 @@ impl Sites<'_> {
             // A header could place its first annotation in the caller's
             // outstanding argument list, even through another include.
             "include" | "include_next" | "import" if strict => return context.at_top(),
-            "define" if self.scratch => {
-                let [Id(id), body @ ..] = tail else { return false };
-                return self.macros.as_mut().is_some_and(|m| m.record(*id, body));
-            }
             _ => return true,
         };
         self.scratch && switch_arm(stack, context, kind, false, true, &mut self.nested_arm)
@@ -326,11 +340,14 @@ impl Sites<'_> {
         code: &[TokKind],
         candidates: &[(usize, bool, Option<Loc>)],
         skipped: bool,
+        numbers: &[kiln_source::symbol::Symbol],
     ) -> bool {
         use TokKind::Punct as P;
         if let Some(macros) = &self.macros {
-            let TokKind::Identifier(id) = self.operand else { return false };
-            if skipped && macros.may_form(self.syms, code, self.syms.as_str(id)) {
+            let TokKind::Identifier(id) = self.operand else {
+                return false;
+            };
+            if skipped && macros.may_form(self.syms, code, numbers, self.syms.as_str(id)) {
                 return false;
             }
             return candidates.iter().all(|&(i, _, _)| {
@@ -347,6 +364,36 @@ impl Sites<'_> {
         })
     }
 
+    fn read_directive(&self, lexer: &mut Lexer<'_>, name: &str) -> Option<Vec<TokKind>> {
+        use TokKind::Identifier as Id;
+        let mut numbers = Vec::new();
+        lexer.set_in_directive(true);
+        let mut directive = Vec::new();
+        loop {
+            let token = lexer.next();
+            if token.is_eof() || token.kind == TokKind::Eod {
+                break;
+            }
+            if self.macros.is_some() && token.kind == TokKind::PpNumber {
+                let text = self.sm.span_text(token.span)?;
+                numbers.push(self.syms.intern(text));
+            }
+            directive.push(token.kind);
+        }
+        lexer.set_in_directive(false);
+        if let Some(macros) = &self.macros
+            && let [Id(head), tail @ ..] = directive.as_slice()
+            && matches!(
+                self.syms.as_str(*head),
+                "if" | "elif" | "include" | "include_next" | "import" | "line" | "pragma"
+            )
+            && macros.may_form(self.syms, tail, &numbers, name)
+        {
+            return None;
+        }
+        Some(directive)
+    }
+
     fn scan(&mut self, index: &NeutralityIndex<'_>, file: FileId, base: Loc, name: &str) -> bool {
         use TokKind::{Identifier as Id, Punct as P};
         self.nested_arm = false;
@@ -356,6 +403,7 @@ impl Sites<'_> {
         let mut context = Context { parens: Some(0), brackets: Some(0), boundary: true };
         let mut stack: Vec<Branch> = Vec::new();
         let mut code = Vec::new();
+        let mut numbers = Vec::new();
         let mut candidates = Vec::new();
         loop {
             let tok = lexer.next();
@@ -382,6 +430,12 @@ impl Sites<'_> {
                 } else {
                     tok.kind
                 };
+                if self.macros.is_some() && kind == TokKind::PpNumber {
+                    let Some(text) = self.sm.span_text(tok.span) else {
+                        return false;
+                    };
+                    numbers.push(self.syms.intern(text));
+                }
                 code.push(kind);
                 // A recorded empty warning-control call may precede a class.
                 // A bare ')' (for instance after sizeof) is never a boundary.
@@ -405,10 +459,12 @@ impl Sites<'_> {
                 &code,
                 &candidates,
                 self.scratch || stack.iter().any(|branch| !branch.active),
+                &numbers,
             ) {
                 return false;
             }
             candidates.clear();
+            numbers.clear();
             if tok.is_eof() {
                 if self.nested_arm
                     && (may_spell(index, self.sm.text(file), name)
@@ -430,16 +486,9 @@ impl Sites<'_> {
                         .iter()
                         .any(|d| d.kind.severity() == LexSeverity::Error);
             }
-            lexer.set_in_directive(true);
-            let mut directive = Vec::new();
-            loop {
-                let token = lexer.next();
-                if token.is_eof() || token.kind == TokKind::Eod {
-                    break;
-                }
-                directive.push(token.kind);
-            }
-            lexer.set_in_directive(false);
+            let Some(directive) = self.read_directive(&mut lexer, name) else {
+                return false;
+            };
             if !self.directive(&directive, tok.span.lo, &mut stack, &mut context) {
                 return false;
             }
@@ -451,7 +500,13 @@ impl Sites<'_> {
     }
 }
 
-pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+pub(super) fn positions(
+    ast: &Ast,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+    scratch: Option<&SourceManager>,
+) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
     let deprecated = index
@@ -459,7 +514,12 @@ pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, n
         .get(name)
         .is_some_and(|defs| defs.iter().any(|d| d.def.is_function_like()));
     let macros = if deprecated {
-        let Some(macros) = Macros::read(index, pp, &syms) else { return false };
+        let Some(mut macros) = Macros::read(index, pp, &syms) else {
+            return false;
+        };
+        if scratch.is_some_and(|sm| macros.read_scratch(index, &syms, sm).is_none()) {
+            return false;
+        }
         Some(macros)
     } else {
         None
@@ -527,32 +587,16 @@ pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, n
             return false;
         }
     }
-    sites.used
-}
-
-pub(super) fn scratch_positions(
-    index: &NeutralityIndex<'_>,
-    pp: &PpRecord,
-    name: &str,
-    sm: &SourceManager,
-    file: FileId,
-) -> bool {
-    let syms = Interner::new();
-    let Some(macros) = Macros::read(index, pp, &syms) else { return false };
-    let mut sites = Sites {
-        syms: &syms,
-        sm,
-        operand: TokKind::Identifier(syms.intern(name)),
-        macros: Some(macros),
-        scratch: true,
-        nested_arm: false,
-        prefixes: FxHashSet::default(),
-        empty_calls: FxHashSet::default(),
-        empty_controls: FxHashMap::default(),
-        conditions: FxHashMap::default(),
-        used: false,
-    };
-    sites.scan(index, file, sm.loc(file, 0), name)
+    if !sites.used {
+        return false;
+    }
+    let Some(sm) = scratch else { return true };
+    sites.scratch = true;
+    sites.sm = sm;
+    sites.conditions.clear();
+    sites.empty_calls.clear();
+    sites.prefixes.clear();
+    sm.file_ids().all(|file| sites.scan(index, file, sm.loc(file, 0), name))
 }
 
 pub(super) fn receipt(
@@ -584,7 +628,9 @@ fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end
         if row.name() != Some(name) || !row.is_define() {
             return false;
         }
-        let Some(arm) = row.cond().map(|ix| pp.cond(ix)) else { return false };
+        let Some(arm) = row.cond().map(|ix| pp.cond(ix)) else {
+            return false;
+        };
         if arm.kind() != CondKind::Ifndef || arm.outcome() != CondOutcome::NotTaken {
             return false;
         }
@@ -691,7 +737,7 @@ pub(super) fn prove(
         dll |= replacement(index.sm, &syms, tokens.into_iter().skip(3))? == Annotation::Dll;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !dll || !positions(ast, index, pp, name) {
+    if !dll || !positions(ast, index, pp, name, None) {
         return None;
     }
     for d in definitions {

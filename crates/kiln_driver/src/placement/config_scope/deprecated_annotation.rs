@@ -10,9 +10,7 @@ use kiln_source::{SourceManager, symbol::Symbol};
 use super::compiler_call::skipped_define_tokens;
 use super::export_annotation::{helpers, receipt};
 use super::numeric_fallback::macro_state_changes;
-use super::{
-    A6Deps, CanonDef, CanonTok, CondArmMap, NeutralityIndex, export_annotation, skipped_headers,
-};
+use super::{A6Deps, CanonDef, CanonTok, CondArmMap, NeutralityIndex, skipped_headers};
 
 /// The standard spelling does not look like a call alias. Insist on
 /// checking it too, including a parameter escaping after the attribute.
@@ -106,7 +104,9 @@ fn replacement(
 pub(super) fn directive_ok(syms: &Interner, name: TokKind, directive: &[TokKind]) -> bool {
     use Punct::{Exclaim, LParen, RParen};
     use TokKind::{Identifier as I, Punct as P};
-    let [I(head), tail @ ..] = directive else { return !directive.contains(&name) };
+    let [I(head), tail @ ..] = directive else {
+        return !directive.contains(&name);
+    };
     if !tail.contains(&name) {
         return true;
     }
@@ -147,7 +147,9 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
 }
 
 pub(super) fn site(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
-    let [TokKind::Punct(Punct::LParen), args @ ..] = after else { return false };
+    let [TokKind::Punct(Punct::LParen), args @ ..] = after else {
+        return false;
+    };
     let n = args.iter().take_while(|t| matches!(t, TokKind::StringLit(_))).count();
     n != 0
         && args.get(n) == Some(&TokKind::Punct(Punct::RParen))
@@ -184,8 +186,12 @@ pub(super) fn prove(
             return None;
         }
         let tokens = skipped_define_tokens(index, &syms, row, name)?;
-        let [open, param, close, rest @ ..] = &tokens[3..] else { return None };
-        let TokKind::Identifier(p) = param.kind else { return None };
+        let [open, param, close, rest @ ..] = &tokens[3..] else {
+            return None;
+        };
+        let TokKind::Identifier(p) = param.kind else {
+            return None;
+        };
         if open.kind != TokKind::Punct(Punct::LParen)
             || open.has(TokFlags::LEADING_SPACE)
             || close.kind != TokKind::Punct(Punct::RParen)
@@ -210,9 +216,6 @@ pub(super) fn prove(
             .iter()
             .any(|e| !e.name.is_file() && index.syms.as_str(pp.def(e.def).def.name()) == name)
     {
-        return None;
-    }
-    if !export_annotation::positions(ast, index, pp, name) {
         return None;
     }
     skipped_headers::check(ast, index, pp, name, scratch)?;

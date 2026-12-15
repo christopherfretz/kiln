@@ -96,6 +96,54 @@ impl Macros {
         Some(macros)
     }
 
+    /// Gather before checking any use: include traversal order must
+    /// not hide a paste helper in a different skipped header.
+    pub(super) fn read_scratch(
+        &mut self,
+        index: &NeutralityIndex<'_>,
+        syms: &Interner,
+        sm: &kiln_source::SourceManager,
+    ) -> Option<()> {
+        for file in sm.file_ids() {
+            let mut lex = Lexer::new(sm, syms, file, sm.loc(file, 0), index.opts);
+            lex.set_keep_comments(false);
+            loop {
+                let tok = lex.next();
+                if tok.is_eof() {
+                    break;
+                }
+                if tok.kind != TokKind::Punct(Punct::Hash)
+                    || !tok.flags.contains(kiln_lex::TokFlags::START_OF_LINE)
+                {
+                    continue;
+                }
+                lex.set_in_directive(true);
+                let mut directive = Vec::new();
+                loop {
+                    let token = lex.next();
+                    if token.is_eof() || token.kind == TokKind::Eod {
+                        break;
+                    }
+                    directive.push(if token.kind == TokKind::PpNumber {
+                        TokKind::Identifier(syms.intern(sm.span_text(token.span)?))
+                    } else {
+                        token.kind
+                    });
+                }
+                lex.set_in_directive(false);
+                if let [TokKind::Identifier(head), rest @ ..] = directive.as_slice()
+                    && syms.as_str(*head) == "define"
+                {
+                    let [TokKind::Identifier(id), body @ ..] = rest else {
+                        return None;
+                    };
+                    self.record(*id, body).then_some(())?;
+                }
+            }
+        }
+        Some(())
+    }
+
     /// A file with an arm nested in an expression needs a stronger
     /// exclusion: even operands in different fragments count as pieces.
     pub(super) fn file_pieces(
@@ -111,7 +159,9 @@ impl Macros {
             match token.kind {
                 TokKind::Identifier(id) => pending.push(id),
                 TokKind::PpNumber => {
-                    let Some(text) = sm.span_text(token.span) else { return true };
+                    let Some(text) = sm.span_text(token.span) else {
+                        return true;
+                    };
                     pending.push(syms.intern(text));
                 }
                 _ if token.is_eof() => break,
@@ -123,8 +173,14 @@ impl Macros {
 
     /// Keep operands local to one fragment and follow possible forwarding
     /// definitions. A different paste with unrelated pieces is harmless.
-    pub(super) fn may_form(&self, syms: &Interner, text: &[TokKind], target: &str) -> bool {
-        let mut pending = Vec::new();
+    pub(super) fn may_form(
+        &self,
+        syms: &Interner,
+        text: &[TokKind],
+        numbers: &[Symbol],
+        target: &str,
+    ) -> bool {
+        let mut pending = numbers.to_vec();
         for &token in text {
             if let TokKind::Identifier(id) = token {
                 pending.push(id);

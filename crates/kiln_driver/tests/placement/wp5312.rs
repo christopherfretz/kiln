@@ -450,3 +450,41 @@ fn wp5312_nested_arm_only_in_an_unrelated_file() {
     std::fs::write(dir.join("outer.h"), "(\n#include \"child.h\"\n)\n").unwrap();
     check_extra(&dir, "#if 0\n#include \"outer.h\"\n#endif", false);
 }
+
+#[test]
+fn wp5312_unrelated_exits_agree_even_when_depth_changes() {
+    let dir = scratch::scratch("wp5312-depth-exits");
+    // libstdc++ algorithmfwd.h:839 closes the declaration in each arm.
+    let close = "void shuffle(int,\n#if 1\nint);\n#else\nlong);\n#endif\n";
+    let open = "#if 1\nvoid f(int,\n#else\nvoid f(long,\n#endif\nint);\n";
+    for (body, neutral) in [
+        (close, true),
+        (open, true),
+        ("void shuffle(int,\n#if 1\nint);\n#else\nlong\n#endif\n", false),
+        ("void shuffle(int,\n#if 1\nint);\n#endif\n", false),
+        ("#if 1\nint number;\n#else\n[\n#endif\n", false),
+    ] {
+        std::fs::write(dir.join("expression.h"), body).unwrap();
+        check_extra(&dir, "#include \"expression.h\"", neutral);
+    }
+    check_extra(&dir, close, false);
+    check_extra(&dir, open, false);
+}
+
+#[test]
+fn wp5312_paste_inside_directives_numbers_and_other_headers() {
+    let dir = scratch::scratch("wp5312-paste-follows");
+    check_extra(&dir, &format!("{PASTE}#if 0\n#if CAT(OL,D)(\"x\") 1\n#endif\n#endif"), false);
+    let defs = format!("{DEFS}{USE}").replace("OLD", "OLD_2");
+    let text = format!("{defs}{PASTE}#if 0\nint k = CAT(OLD_,2)(\"m\") 1;\n#endif\n{CUT}");
+    for compat in COMPATS {
+        with_front_end(&dir, compat, &[], &text, PpRecordScope::Full, |u| {
+            let ev =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "OLD_2", &discover());
+            assert!(matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)), "{text}\n{ev:?}");
+        });
+    }
+    std::fs::write(dir.join("join.h"), PASTE).unwrap();
+    std::fs::write(dir.join("use.h"), "int n = CAT(OL,D)(\"x\") 1;\n").unwrap();
+    check_extra(&dir, "#if 0\n#include \"join.h\"\n#include \"use.h\"\n#endif", false);
+}
