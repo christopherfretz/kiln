@@ -57,7 +57,8 @@ fn check_pair(
                     } else if conditional {
                         replay(&u, cut, &[], &[&name]);
                     } else {
-                        let baseline = u.at_opts(cut, &off).unwrap();
+                        let baseline =
+                            u.at_opts(cut, &off).unwrap_or_else(|e| panic!("{e:?} {source}"));
                         assert!(baseline.assumed_paste_products.is_none());
                         assert_eq!(u.at_opts(cut, &discover), Ok(baseline));
                     }
@@ -117,7 +118,7 @@ fn wp5315_c_prime_suffix_pastes_do_not_supply_item_info() {
                 &dir,
                 &format!("{prefix}\n{mk}"),
                 "MK(Info)",
-                ("item_", "Info"),
+                ("ite", "m_Info"),
                 conditional,
             );
         }
