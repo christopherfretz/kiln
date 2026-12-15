@@ -14340,7 +14340,7 @@ const WP5293_FEATURE_WRAPPER: &str = "\
 #endif
 ";
 
-/// LLVM 19.1.7's APFloat and CommandLine cuts enter Compiler.h and the
+/// LLVM 19.1.7's `APFloat` and `CommandLine` cuts enter `Compiler.h` and the
 /// generated ABI header in opposite orders. The open wrapper's visibility
 /// operand reaches a running token through the ABI macro. See spec/ast.md
 /// §4.3.1, Namespace paste positions (A5, A6, and the step 7 scope checks).
@@ -14440,8 +14440,8 @@ __attribute__((weak)) int *VerifyDisableABIBreakingChecks = &DisableABIBreakingC
     }
 }
 
-/// LLVM 19.1.7's Path command reads a literal attribute from SmallVector.h
-/// after the feature test in Compiler.h. See spec/ast.md §4.3.1, Namespace
+/// LLVM 19.1.7's Path command reads a literal attribute from `SmallVector.h`
+/// after the feature test in `Compiler.h`. See spec/ast.md §4.3.1, Namespace
 /// paste positions (A5, A6, and the step 7 scope checks).
 #[test]
 fn wp5293_llvm_path_nodiscard_requires_a5() {
