@@ -6,6 +6,8 @@ pub(super) mod counts;
 mod memo;
 mod platform;
 mod project;
+#[cfg(test)]
+mod wp5364_m16;
 pub(super) use super::macro_closure::Atom;
 use super::macro_closure::{Builder, DefOrigin, Flags, MacroClosure, PieceSet, Seen};
 use super::pieces::Pieces;
