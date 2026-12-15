@@ -134,7 +134,7 @@ pub enum DependencyMatches<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ReverseIndex {
     symbols: FxHashMap<Arc<[u8]>, Vec<Row>>,
-    undetermined: Vec<Undetermined>,
+    pub(super) undetermined: Vec<Undetermined>,
 }
 
 impl ReverseIndex {
@@ -362,7 +362,7 @@ impl Attributor {
         ast: &Ast,
         sm: &SourceManager,
         owner: DeclId,
-        trace: NameTrace,
+        trace: &NameTrace,
         files: &mut Files,
     ) -> Result<Box<[LinkageDependency]>, AttributionUnknown> {
         if trace.unresolved {
@@ -373,7 +373,7 @@ impl Attributor {
         }
         let mut seen = Vec::new();
         let mut out = Vec::<LinkageDependency>::new();
-        for (raw, position) in trace.declarations {
+        for &(raw, position) in &trace.declarations {
             let d = ast.first(raw);
             if seen.contains(&(d, position)) || ast.is_static_local(d) {
                 continue;

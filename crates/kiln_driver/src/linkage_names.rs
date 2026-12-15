@@ -24,6 +24,7 @@ pub use attribution::{
     SiteCause, Undetermined,
 };
 use attribution::{Attributor, ReverseIndex};
+mod bounds;
 mod modules;
 mod nested;
 mod objects;
@@ -194,7 +195,7 @@ pub struct LinkageEntity {
 /// entry points. An unknown set must never compare as an empty set.
 #[must_use]
 pub fn linkage_names(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> TuLinkage {
-    collect(fe, false, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
+    collect(fe, false, rename.is_some(), |d| decl_identity_key(fe.ast, fe.sm, d, rename))
 }
 
 /// Like [`linkage_names`], using the same per-entity move as verification.
@@ -204,7 +205,7 @@ pub fn linkage_names_after_move(
     fe: &FrontEnd<'_, '_>,
     movement: &DeclIdentityMove<'_>,
 ) -> TuLinkage {
-    collect(fe, false, |d| movement.entity_key(d).ok())
+    collect(fe, false, true, |d| movement.entity_key(d).ok())
 }
 
 /// Build linkage names and their inverted dependency index in one mangler
@@ -216,7 +217,7 @@ pub fn attributed_linkage_names(
     fe: &FrontEnd<'_, '_>,
     rename: Option<NamespaceRename<'_>>,
 ) -> TuLinkage {
-    collect(fe, true, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
+    collect(fe, true, rename.is_some(), |d| decl_identity_key(fe.ast, fe.sm, d, rename))
 }
 
 /// Like [`linkage_names_after_move`], also collecting symbol dependencies.
@@ -226,7 +227,7 @@ pub fn attributed_linkage_names_after_move(
     fe: &FrontEnd<'_, '_>,
     movement: &DeclIdentityMove<'_>,
 ) -> TuLinkage {
-    collect(fe, true, |d| movement.entity_key(d).ok())
+    collect(fe, true, true, |d| movement.entity_key(d).ok())
 }
 
 struct PendingSymbol {
@@ -268,11 +269,13 @@ struct Record<'a> {
     nested: FxHashMap<DeclId, Vec<(DeclId, LinkageKind)>>,
     temporaries: FxHashMap<DeclId, Vec<u32>>,
     has_parameter_objects: bool,
+    evidence: bounds::EvidenceMap,
 }
 
 fn collect(
     fe: &FrontEnd<'_, '_>,
     trace: bool,
+    normalized: bool,
     key: impl Fn(DeclId) -> Option<Box<[u8]>>,
 ) -> TuLinkage {
     let ast = fe.ast;
@@ -299,6 +302,7 @@ fn collect(
         nested: FxHashMap::default(),
         temporaries: FxHashMap::default(),
         has_parameter_objects: false,
+        evidence: bounds::EvidenceMap::default(),
     };
     if trace {
         record.anon.enable_name_trace();
@@ -371,7 +375,12 @@ fn collect(
         decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
     coalesce_failed_attempts(&mut entities);
     record.module_units(&mut entities);
-    let reverse = ReverseIndex::new(&entities);
+    let mut reverse = ReverseIndex::new(&entities);
+    for u in &mut reverse.undetermined {
+        let owner = entities[u.entity].decl;
+        let evidence = record.evidence.remove(&(owner, u.symbol)).unwrap_or_default();
+        u.bound(ast, fe.sm, owner, evidence, &key, normalized);
+    }
     TuLinkage { main_file, entities, reverse }
 }
 
@@ -552,16 +561,7 @@ impl Record<'_> {
         let reflections = self.anon.reflection_literals();
         // A proven empty set needs no spelling. A separate descriptor
         // obligation can still invalidate that proof.
-        let mut symbols = if key.is_none() && !matches!(emission, Emission::NoSymbol(_)) {
-            Err(LinkageUnknown::Identity)
-        } else {
-            self.group_names(d, kind, def, emission)
-        };
-        // A primary NoSymbol can still own nested names or template
-        // parameter objects. Only a truly empty group needs no key.
-        if key.is_none() && symbols.as_ref().is_ok_and(|rows| !rows.is_empty()) {
-            symbols = Err(LinkageUnknown::Identity);
-        }
+        let mut symbols = self.group_names(d, kind, def, emission);
         let bad_expr = !self.anon.take_unmangleable().is_empty();
         let order_dependent = self.anon.take_order_dependent_ids();
         if !self.anon.take_unlaid_member_pointers().is_empty()
@@ -570,6 +570,14 @@ impl Record<'_> {
             || self.anon.reflection_literals() != reflections
         {
             symbols = Err(LinkageUnknown::Mangling);
+        } else if key.is_none()
+            && let Ok(rows) = &symbols
+            && !rows.is_empty()
+        {
+            // A complete group can have an unknown comparison key. Retain
+            // its actual names as evidence, never as an identified match.
+            self.evidence.insert((d, None), bounds::Evidence::group(rows));
+            symbols = Err(LinkageUnknown::Identity);
         }
         LinkageEntity {
             decl: d,
@@ -594,10 +602,14 @@ impl Record<'_> {
 
     fn finish_names(&mut self, d: DeclId, rows: Vec<PendingSymbol>) -> Box<[LinkageSymbol]> {
         rows.into_iter()
-            .map(|mut row| {
+            .enumerate()
+            .map(|(i, mut row)| {
                 if let (Some(index), Some(trace)) = (&mut self.attribution, row.trace) {
                     row.symbol.attribution =
-                        index.resolve(self.ast, self.sm, d, trace, &mut self.files);
+                        index.resolve(self.ast, self.sm, d, &trace, &mut self.files);
+                    if row.symbol.attribution.is_err() {
+                        self.evidence.insert((d, Some(i)), bounds::Evidence::symbol(&trace));
+                    }
                 }
                 row.symbol
             })
