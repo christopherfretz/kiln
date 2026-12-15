@@ -702,6 +702,22 @@ fn wp5315_forwarded_integer_suffix_in_a_condition() {
         let source = format!(
             "{defs}#define LIMIT {limit}\n{use_site}{CONDITIONAL}namespace n {{ int MK(Info); int end(); }}"
         );
+        // WP-5311 taints the original always-on proof even for a Fixed
+        // MK. The new numeric proof must go through A7 and charge the
+        // product on discovery, including on a later query of this unit.
+        if numeric {
+            let fixed = source.replace(CONDITIONAL, "#define MK(x) item_##x\n");
+            native(&dir, &fixed, &[]);
+            for compat in COMPATS {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(&dir, compat, &[], &fixed, scope, |u| {
+                        let cut = before(&fixed, "int end");
+                        assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
+                        replay(&u, cut, &[], &["item_Info"]);
+                    });
+                }
+            }
+        }
         native(&dir, &source, &[]);
         for compat in COMPATS {
             for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
