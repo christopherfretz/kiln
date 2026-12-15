@@ -494,9 +494,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 336 (WP-5232) adds function-template deduction-input provenance
 /// (`subst_deduction_inputs`, `subst_deduction_input_params`,
 /// `subst_deduction_input_operands`) to `WrittenRefsSection`.
-/// Version 341 (WP-5084) stores indirect-call proof in the Oven memo's
+/// Version 342 (WP-5084) stores indirect-call proof in the Oven memo's
 /// `proof_flags` byte and carries lambda body evidence in `body_miss`.
-pub(crate) const FORMAT_VERSION: u32 = 341;
+/// Provisional version 341 can lack misses from required evaluations inside
+/// constexpr bodies and must replay the prefix.
+pub(crate) const FORMAT_VERSION: u32 = 342;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

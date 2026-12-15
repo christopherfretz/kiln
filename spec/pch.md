@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 341)
+u32 FORMAT_VERSION                      little-endian (now 342)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -547,10 +547,11 @@ Version 336 (WP-5232) adds function-template deduction-input provenance
 restore for liveness, bounds, completeness invariants, and AST handle ranges
 (spec/ast.md §18.14.12).
 
-Version 341 (WP-5084) records indirect-call proof in the Oven memo entry's
-`proof_flags` byte and carries lambda body evidence in `body_miss`
-(spec/ast.md §18.14.11). A reader and writer must agree on how an executed
-function-pointer call reads that evidence.
+Version 342 (WP-5084) records indirect-call proof in the Oven memo entry's
+`proof_flags` byte. The `body_miss` set carries lambda body evidence and
+misses from required evaluations inside constexpr bodies
+(spec/ast.md §18.14.11). A reader replays provisional version 341 prefixes
+because their snapshots can lack the latter evidence.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
