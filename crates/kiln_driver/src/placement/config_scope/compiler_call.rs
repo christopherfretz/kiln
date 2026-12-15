@@ -1,7 +1,7 @@
 //! Closed compiler-call replacements for A5 discovery and A6 neutrality.
 
 use kiln_lex::{Interner, Punct, TokKind, Token};
-use kiln_pp::{CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
+use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, Read, SkippedMacro};
 use kiln_source::symbol::Symbol;
 
 use super::numeric_fallback::{macro_state_changes, range_tokens};
@@ -201,6 +201,15 @@ pub(super) fn prove(
                     available(index.syms.as_str(id))
                 })
         })
+    {
+        return None;
+    }
+
+    // Expansion can assemble the operator and its operand in different
+    // macros, even pasting the operand. Spelling checks alone cannot prove
+    // that such a condition leaves the call identifiers untested.
+    if (0..pp.conds().len())
+        .any(|i| pp.reads(CondIx::from_index(i)).iter().any(Read::is_expanded_defined))
     {
         return None;
     }

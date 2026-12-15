@@ -3303,6 +3303,10 @@ The position must satisfy each step in order.
        A live or skipped macro definition containing both `defined` and
        a call identifier blocks the proof, since expansion can introduce
        a definedness test even when the condition omits the identifier.
+       The proof also refuses when any evaluated condition obtained its
+       `defined` operator from expansion. The operator and operand may
+       come from separate macros, including a pasted operand. An unused
+       definition of the operator alone does not trigger this rule.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
        The queried macro has no undefinition or stack change. Each skipped
