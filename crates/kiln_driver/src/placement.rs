@@ -2,6 +2,7 @@
 //! (spec/ast.md §4.3.1, WP-4046).
 
 mod config_scope;
+pub use config_scope::{macro_name_status, paste_closure};
 mod paste;
 pub use paste::*;
 
@@ -145,7 +146,9 @@ impl PlacementAssumptions {
         if self.contains(Self::A6_OBSERVED_CONFIGURATIONS) {
             out.push("A6-observed-configurations");
         }
-        if self.contains(Self::A7_PASTE_PRODUCTS) { out.push("A7-paste-products"); }
+        if self.contains(Self::A7_PASTE_PRODUCTS) {
+            out.push("A7-paste-products");
+        }
         out
     }
 }
@@ -372,7 +375,10 @@ impl PlacementOptions {
     /// Replay with the verified plain names.
     #[must_use]
     pub fn with_a7_allowlist<I, S>(mut self, names: I) -> Self
-    where I: IntoIterator<Item = S>, S: Into<String> {
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         self.a7 = A7PasteProductPolicy::Allowlist(names.into_iter().map(Into::into).collect());
         self
     }
@@ -380,7 +386,11 @@ impl PlacementOptions {
     /// Default options with A5, A6 and A7 disabled.
     #[must_use]
     pub const fn off() -> Self {
-        Self { a7: A7PasteProductPolicy::Off, a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: false }
+        Self {
+            a7: A7PasteProductPolicy::Off,
+            a5: A5ExternalMacroPolicy::Off,
+            a6_observed_configurations: false,
+        }
     }
 
     /// Enables A5 ONLY for the named external macros (with A6 off).
@@ -403,13 +413,21 @@ impl PlacementOptions {
     /// externally and replay with [`Self::with_a5_allowlist`].
     #[must_use]
     pub const fn with_a5_discover_all() -> Self {
-        Self { a7: A7PasteProductPolicy::Off, a5: A5ExternalMacroPolicy::DiscoverAll, a6_observed_configurations: false }
+        Self {
+            a7: A7PasteProductPolicy::Off,
+            a5: A5ExternalMacroPolicy::DiscoverAll,
+            a6_observed_configurations: false,
+        }
     }
 
     /// Enables A6 (`A6-observed-configurations`) with A5 off (WP-5282).
     #[must_use]
     pub const fn with_a6() -> Self {
-        Self { a7: A7PasteProductPolicy::Off, a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: true }
+        Self {
+            a7: A7PasteProductPolicy::Off,
+            a5: A5ExternalMacroPolicy::Off,
+            a6_observed_configurations: true,
+        }
     }
 
     /// Sets A6 (`A6-observed-configurations`) on `self` (WP-5282).
@@ -932,7 +950,10 @@ pub(crate) fn check_placement_config_scope_exempt(
     at: Loc,
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
-) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts), PlacementReason> {
+) -> Result<
+    (PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts),
+    PlacementReason,
+> {
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
@@ -949,7 +970,14 @@ pub(crate) fn check_placement_config_scope_exempt(
         exempt_pairs,
         options,
     )
-    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms, ev.assumed_paste_products))
+    .map(|ev| {
+        (
+            ev.assumptions,
+            ev.assumed_external_macros,
+            ev.assumed_observed_arms,
+            ev.assumed_paste_products,
+        )
+    })
     .map_err(|(reason, _)| reason)
 }
 
@@ -1174,6 +1202,34 @@ impl crate::front_end::FrontEnd<'_, '_> {
             };
         };
         external_macro_neutrality_with_options(self.ast, self.sm, pp, name, options)
+    }
+
+    /// Query command-local macro evidence in the requested order.
+    #[must_use]
+    pub fn macro_name_status(
+        &self,
+        names: &[&str],
+        options: &PlacementOptions,
+    ) -> Vec<MacroNameStatusEvidence> {
+        let Some(pp) = self.pp.record() else {
+            return vec![
+                MacroNameStatusEvidence {
+                    verdict: MacroNameStatus::Unknown(UnknownNeutralityReason::IncompleteRecord),
+                    assumptions: PlacementAssumptions::NONE,
+                    assumed_observed_arms: AssumedObservedArms::None
+                };
+                names.len()
+            ];
+        };
+        macro_name_status(self.ast, self.sm, pp, names, options)
+    }
+
+    /// Query all sites of a paste name in the current command.
+    #[must_use]
+    pub fn paste_closure(&self, name: &str) -> PasteClosure {
+        self.pp
+            .record()
+            .map_or_else(PasteClosure::default, |pp| paste_closure(self.ast, self.sm, pp, name))
     }
 
     /// Returns every macro name observed in this compile command that is proven

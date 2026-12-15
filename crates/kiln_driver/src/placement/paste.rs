@@ -30,12 +30,17 @@ pub enum AssumedPasteProducts {
 impl AssumedPasteProducts {
     /// Whether no plain names were required.
     #[must_use]
-    pub const fn is_none(&self) -> bool { matches!(self, Self::None) }
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
 
     /// The complete set when a plain name was required.
     #[must_use]
     pub const fn known(&self) -> Option<&BTreeSet<String>> {
-        match self { Self::None => None, Self::Known(s) => Some(s) }
+        match self {
+            Self::None => None,
+            Self::Known(s) => Some(s),
+        }
     }
 
     /// Accumulate a second cut's requirements.
