@@ -13384,105 +13384,6 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
     }
 }
 
-#[test]
-fn wp5293_a6_closed_defining_write_reaches_the_macro_use() {
-    let dir = scratch::scratch("wp5293-a6-defining-write");
-    let header = "\
-#if defined(HIDDEN_VISIBILITY)
-#endif
-#if !defined(ALT)
-#define HIDDEN_VISIBILITY __attribute__((visibility(\"hidden\")))
-#else
-#define HIDDEN_VISIBILITY
-#endif
-
-HIDDEN_VISIBILITY int verify;
-#undef HIDDEN_VISIBILITY
-";
-    let body = "namespace legacy {\nint stay();\n}\n";
-    let a6 = PlacementOptions::with_a6();
-    let discover_a6 =
-        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
-    let header_path = dir.join("visibility.h");
-    std::fs::write(&header_path, header).unwrap();
-    let included = format!("#include \"visibility.h\"\n{body}");
-    let inline = format!("{header}\n{body}");
-    let clangs: Vec<_> = ["clang++-19", "clang++-22"]
-        .into_iter()
-        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
-        .collect();
-    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
-
-    for (clang, compat) in
-        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
-    {
-        for (flag, arm_index, condition) in
-            [("-UALT", 1, "#else"), ("-DALT", 0, "#if !defined(ALT)")]
-        {
-            for (src, file_suffix) in [(&inline, "unit.cpp"), (&included, "visibility.h")] {
-                let at = before(src, "int stay();");
-                with_front_end(dir.as_ref(), compat, &[flag], src, PpRecordScope::Full, |u| {
-                    assert!(matches!(
-                        u.at_opts(at, &PlacementOptions::off()),
-                        Err(R::ConditionalArmChangesScope { .. })
-                    ));
-                    let ev = u
-                        .at_opts(at, &a6)
-                        .unwrap_or_else(|err| panic!("{compat} {flag} {file_suffix}: {err:?}"));
-                    assert_eq!(u.at_opts(at, &discover_a6).unwrap(), ev);
-                    assert!(
-                        ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
-                    );
-                    assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
-                    let arms = ev.assumed_observed_arms.known().unwrap();
-                    assert_eq!(arms.len(), 1, "{arms:?}");
-                    let lo = u32::try_from(header.find(condition).unwrap()).unwrap();
-                    let hi = lo + u32::try_from(condition.len()).unwrap();
-                    assert!(matches!(
-                        arms.iter().next().unwrap(),
-                        WaivedArmTarget::ConditionalArm {
-                            file, chain_id: 1, arm_index: arm, byte_range, condition_text,
-                        } if file.ends_with(file_suffix) && *arm == arm_index
-                            && *byte_range == (lo, hi) && condition_text == condition
-                    ));
-                });
-                if clangs.contains(&clang) {
-                    let mut edited = src.to_owned();
-                    edited.insert_str(at, "namespace pasted { int new_member(); }\n");
-                    compile_with_clang(clang, dir.as_ref(), src, &[flag]);
-                    compile_with_clang(clang, dir.as_ref(), &edited, &[flag]);
-                }
-            }
-        }
-
-        let controls = [
-            // An independent open replacement identifier still requires its own proof.
-            format!("#if defined(visibility)\n#endif\n{inline}"),
-            // A non-live arm without a defining write can leave an external binding in place.
-            inline.replacen("#else\n#define HIDDEN_VISIBILITY", "#else\n#define OTHER", 1),
-            // The write occurred inside a declaration.
-            inline.replacen("#if !defined(ALT)", "extern\n#if !defined(ALT)", 1),
-            // The chain has a live scope change as well as the defining write.
-            inline.replacen("#else", "namespace active {}\n#else", 1),
-            // The reaching write was replaced even though the live bodies agree.
-            inline.replacen(
-                "HIDDEN_VISIBILITY int verify;",
-                "#undef HIDDEN_VISIBILITY\n#define HIDDEN_VISIBILITY __attribute__((visibility(\"hidden\")))\nHIDDEN_VISIBILITY int verify;",
-                1,
-            ),
-        ];
-        for src in &controls {
-            let at = before(src, "int stay();");
-            with_front_end(dir.as_ref(), compat, &["-UALT"], src, PpRecordScope::Full, |u| {
-                assert!(
-                    matches!(u.at_opts(at, &a6), Err(R::ConditionalArmChangesScope { .. })),
-                    "{src}"
-                );
-            });
-        }
-    }
-}
-
 /// WP-5282: A6 (`A6-observed-configurations`) two-configuration fixture
 /// (`-DALT` / `-UALT`), nested conditional chains, `#elif` chains, and skipped
 /// headers never entered (listing `WaivedArmTarget::SkippedInclude`).
@@ -14384,6 +14285,215 @@ int done = LEAF_OK;
                 );
                 assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
                 assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            },
+        );
+    }
+}
+
+fn wp5293_llvm_macro_policies(name: &str) -> [PlacementOptions; 4] {
+    [
+        PlacementOptions::off(),
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_allowlist([name]).with_a6_observed_configurations(true),
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+    ]
+}
+
+fn assert_wp5293_live_external_operand(
+    u: &Unit<'_>,
+    cut: (FileId, usize),
+    witness: (FileId, usize),
+    name: &str,
+) {
+    let [strict, a6, qualified, discover] = wp5293_llvm_macro_policies(name);
+    for policy in [&strict, &a6] {
+        let check = u.check_opts(cut.0, cut.1, policy);
+        let Err(R::ConditionalArmChangesScope { chain, arm }) = check else {
+            panic!("{}: {policy:?}: {check:?}", u.sm.file_name(cut.0));
+        };
+        assert_eq!(chain, arm);
+        assert_eq!(u.pp.cond(arm).outcome(), kiln_pp::CondOutcome::Taken);
+        assert_eq!(
+            u.sm.offset_of(u.pp.cond(arm).hash),
+            Some((witness.0, u32::try_from(witness.1).unwrap()))
+        );
+    }
+    let qualified = u.check_opts(cut.0, cut.1, &qualified).unwrap();
+    let discovered = u.check_opts(cut.0, cut.1, &discover).unwrap();
+    assert_eq!(qualified, discovered);
+    assert_eq!(
+        qualified.assumed_external_macros,
+        AssumedExternalMacros::Known(BTreeSet::from([name.to_owned()]))
+    );
+    assert!(qualified.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+    assert!(!qualified.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+    assert_eq!(qualified.assumed_observed_arms, AssumedObservedArms::None);
+}
+
+const WP5293_FEATURE_WRAPPER: &str = "\
+#ifndef LLVM_HAS_CPP_ATTRIBUTE
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+# define LLVM_HAS_CPP_ATTRIBUTE(x) __has_cpp_attribute(x)
+#else
+# define LLVM_HAS_CPP_ATTRIBUTE(x) 0
+#endif
+#endif
+";
+
+/// LLVM 19.1.7's `APFloat` and `CommandLine` cuts enter `Compiler.h` and the
+/// generated ABI header in opposite orders. The open wrapper's visibility
+/// operand reaches a running token through the ABI macro. See spec/ast.md
+/// §4.3.1, Namespace paste positions (A5, A6, and the step 7 scope checks).
+#[test]
+fn wp5293_llvm_abi_visibility_requires_a5_in_both_include_orders() {
+    let abi = r#"
+#ifndef LLVM_ABI_BREAKING_CHECKS_H
+#define LLVM_ABI_BREAKING_CHECKS_H
+#define LLVM_ENABLE_ABI_BREAKING_CHECKS 0
+#if !defined(LLVM_DISABLE_ABI_BREAKING_CHECKS_ENFORCING) || !LLVM_DISABLE_ABI_BREAKING_CHECKS_ENFORCING
+#if defined(_MSC_VER)
+#elif defined(_WIN32) || defined(__CYGWIN__)
+#elif defined(__cplusplus)
+#if !(defined(_AIX) && defined(__GNUC__) && !defined(__clang__))
+#define LLVM_HIDDEN_VISIBILITY __attribute__((visibility("hidden")))
+#else
+#define LLVM_HIDDEN_VISIBILITY
+#endif
+namespace llvm {
+#if LLVM_ENABLE_ABI_BREAKING_CHECKS
+extern int EnableABIBreakingChecks;
+LLVM_HIDDEN_VISIBILITY
+__attribute__((weak)) int *VerifyEnableABIBreakingChecks = &EnableABIBreakingChecks;
+#else
+extern int DisableABIBreakingChecks;
+LLVM_HIDDEN_VISIBILITY
+__attribute__((weak)) int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;
+#endif
+}
+#undef LLVM_HIDDEN_VISIBILITY
+#endif
+#endif
+#endif
+"#;
+    let feature = format!(
+        r#"{WP5293_FEATURE_WRAPPER}
+#if LLVM_HAS_CPP_ATTRIBUTE(gnu::visibility)
+#define LLVM_ATTRIBUTE_VISIBILITY_HIDDEN [[gnu::visibility("hidden")]]
+#define LLVM_ATTRIBUTE_VISIBILITY_DEFAULT [[gnu::visibility("default")]]
+#elif __has_attribute(visibility)
+#define LLVM_ATTRIBUTE_VISIBILITY_HIDDEN __attribute__((visibility("hidden")))
+#define LLVM_ATTRIBUTE_VISIBILITY_DEFAULT __attribute__((visibility("default")))
+#else
+#define LLVM_ATTRIBUTE_VISIBILITY_HIDDEN
+#define LLVM_ATTRIBUTE_VISIBILITY_DEFAULT
+#endif
+"#
+    );
+    let abi_first = "#include \"abi-breaking.h\"\n";
+    let compiler_first = "#include \"Compiler.h\"\n";
+    let cases = [
+        ("wp5293-llvm-apfloat", "ADL.h", compiler_first, abi_first),
+        ("wp5293-llvm-commandline", "CommandLine.h", abi_first, compiler_first),
+    ];
+    // Same taken defining arm. The observed replacement reopens a namespace
+    // around the emitted ABI declaration, so even qualified A5 must refuse.
+    let hostile = "-Dvisibility(x)=unused)) int inserted; } namespace redirected { using namespace llvm; __attribute__((unused";
+    for (label, target, first, second) in cases {
+        let dir = scratch::scratch(label);
+        std::fs::write(dir.join("abi-breaking.h"), abi).unwrap();
+        std::fs::write(dir.join("Compiler.h"), &feature).unwrap();
+        let header = format!("{first}{second}namespace legacy {{\nint stay();\n}}\n");
+        std::fs::write(dir.join(target), &header).unwrap();
+        let source = format!("#include \"{target}\"\n");
+        let at = before(&header, "int stay();");
+        let condition_at = before(abi, "#if !(defined(_AIX)");
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17"],
+                &source,
+                PpRecordScope::Full,
+                |u| {
+                    assert_wp5293_live_external_operand(
+                        &u,
+                        (u.file(target), at),
+                        (u.file("abi-breaking.h"), condition_at),
+                        "visibility",
+                    );
+                },
+            );
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", hostile],
+                &source,
+                PpRecordScope::Full,
+                |u| {
+                    u.ns("redirected");
+                    for policy in wp5293_llvm_macro_policies("visibility") {
+                        assert!(u.check_opts(u.file(target), at, &policy).is_err(), "{policy:?}");
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// LLVM 19.1.7's Path command reads a literal attribute from `SmallVector.h`
+/// after the feature test in `Compiler.h`. See spec/ast.md §4.3.1, Namespace
+/// paste positions (A5, A6, and the step 7 scope checks).
+#[test]
+fn wp5293_llvm_path_nodiscard_requires_a5() {
+    let dir = scratch::scratch("wp5293-llvm-path");
+    let feature = format!(
+        "{WP5293_FEATURE_WRAPPER}\
+#if LLVM_HAS_CPP_ATTRIBUTE(nodiscard) >= 201907L
+#define LLVM_CTOR_NODISCARD [[nodiscard]]
+#else
+#define LLVM_CTOR_NODISCARD
+#endif
+"
+    );
+    let small_vector = "\
+#include \"Compiler.h\"
+namespace llvm {
+class SmallVectorBase {
+  unsigned Size;
+public:
+  [[nodiscard]] bool empty() const { return !Size; }
+};
+}
+";
+    std::fs::write(dir.join("Compiler.h"), &feature).unwrap();
+    std::fs::write(dir.join("SmallVector.h"), small_vector).unwrap();
+    let source = "#include \"SmallVector.h\"\nnamespace legacy {\nint stay();\n}\n";
+    let at = before(source, "int stay();");
+    let condition_at = before(&feature, "#if LLVM_HAS_CPP_ATTRIBUTE(nodiscard)");
+    // Select the same feature-test arm while allowing the literal attribute's
+    // running identifier to change the scope of the member declaration.
+    let wrapper = "-DLLVM_HAS_CPP_ATTRIBUTE(x)=201907L";
+    let hostile = "-Dnodiscard=maybe_unused]] int inserted; }; } namespace redirected { class Wrapper { unsigned Size; public: [[maybe_unused";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], source, PpRecordScope::Full, |u| {
+            assert_wp5293_live_external_operand(
+                &u,
+                (u.main, at),
+                (u.file("Compiler.h"), condition_at),
+                "nodiscard",
+            );
+        });
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", wrapper, hostile],
+            source,
+            PpRecordScope::Full,
+            |u| {
+                u.ns("redirected");
+                for policy in wp5293_llvm_macro_policies("nodiscard") {
+                    assert!(u.at_opts(at, &policy).is_err(), "{policy:?}");
+                }
             },
         );
     }
