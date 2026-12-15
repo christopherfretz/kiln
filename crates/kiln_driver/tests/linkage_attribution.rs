@@ -478,3 +478,105 @@ fn a_tag_trial_keeps_only_the_result_site_outside_the_exception_operand() {
         assert_eq!(sites, [src.find("S h(").unwrap()]);
     });
 }
+
+fn named_symbol<'a>(tu: &'a TuLinkage, name: &str) -> &'a LinkageSymbol {
+    tu.entities
+        .iter()
+        .filter_map(|e| e.symbols.as_ref().ok())
+        .flatten()
+        .find(|sym| sym.name.as_ref() == name)
+        .unwrap_or_else(|| panic!("missing {name}"))
+}
+
+#[test]
+fn declarator_arguments_and_class_prefixes_keep_their_written_sites() {
+    // Pin the original sites, including both the argument and the
+    // substituted parameter in the explicit specialization of t.
+    let src = "namespace a { struct S {}; } template<class T> void t(T) {} template<> void t<a::S>(a::S) {} template<class T> void u() {} template<> void u<a::S>() {} template<class T> int vt = 0; template<> int vt<a::S> = 1; template<class T> struct C { void m(); }; template<> void C<a::S>::m() {}";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let s = key(&tu, "a::S");
+        for (name, expected) in [
+            ("_Z1tIN1a1SEEvT_", &[81, 87][..]),
+            ("_Z1uIN1a1SEEvv", &[144][..]),
+            ("_Z2vtIN1a1SEE", &[203][..]),
+            ("_ZN1CIN1a1SEE1mEv", &[274][..]),
+        ] {
+            assert_eq!(offsets(named_symbol(&tu, name), s), expected, "{name}");
+        }
+        compare(&tu, &[s]);
+    });
+}
+
+#[test]
+fn conversion_type_is_written_in_the_name_on_both_declarations() {
+    parse(
+        "namespace a { struct S {}; } struct X { operator a::S(); }; X::operator a::S() { return {}; }",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let s = key(&tu, "a::S");
+            assert_eq!(offsets(named_symbol(&tu, "_ZN1XcvN1a1SEEv"), s), [52, 75]);
+            compare(&tu, &[s]);
+        },
+    );
+}
+
+#[test]
+fn a_template_template_argument_has_its_own_specialization_site() {
+    parse(
+        "namespace a { template<class> struct Box {}; } template<template<class> class TT> void g() {} template<> void g<a::Box>() {}",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let ast = fe.ast;
+            let lookup = |ctx, name| {
+                ast.lookup_local(ctx, DeclName::ident(ast.symbols().get(name).unwrap()))
+                    .single()
+                    .unwrap()
+            };
+            let template = lookup(lookup(ast.tu, "a"), "Box");
+            let k = decl_identity_key(ast, fe.sm, template, None).unwrap();
+            assert_eq!(offsets(named_symbol(&tu, "_Z1gIN1a3BoxEEvv"), &k), [115]);
+            compare(&tu, &[&k]);
+        },
+    );
+}
+
+#[test]
+fn nested_arguments_do_not_promote_results_initializers_or_bodies() {
+    let src = "namespace a { struct S {}; template<class> struct Box {}; }
+template<class T> struct C { a::S m(); };
+template<> a::S C<a::Box<a::S>>::m() { return a::S{}; }
+template<class T> int size = 0;
+template<> int size<a::Box<a::S>> = sizeof(a::S);";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let s = key(&tu, "a::S");
+        let mut sites = Vec::new();
+        for sym in tu.entities.iter().filter_map(|e| e.symbols.as_ref().ok()).flatten() {
+            if sym.name.contains("1mEv") || sym.name.contains("4sizeI") {
+                sites.extend(offsets(sym, s));
+            }
+        }
+        sites.sort_unstable();
+        assert_eq!(
+            sites.iter().map(|&n| n as usize).collect::<Vec<_>>(),
+            src.match_indices("S>>").map(|(n, _)| n).collect::<Vec<_>>()
+        );
+        assert_eq!(sites.len(), 2);
+    });
+}
+
+#[test]
+fn nested_conversion_arguments_keep_the_enclosing_name_role() {
+    let src = "namespace a { struct S {}; template<class> struct Box {}; }
+struct X { operator a::Box<a::S>(); };
+X::operator a::Box<a::S>() { return a::Box<a::S>{}; }";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let s = key(&tu, "a::S");
+        assert_eq!(offsets(named_symbol(&tu, "_ZN1XcvN1a3BoxINS0_1SEEEEv"), s), [90, 121]);
+        compare(&tu, &[s]);
+    });
+}

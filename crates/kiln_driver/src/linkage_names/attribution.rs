@@ -6,7 +6,7 @@ use kiln_abi::mangle::{NamePosition, NameTrace};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::written_refs::{QualLink, RefRole};
-use kiln_source::{Loc, fx::FxHashSet};
+use kiln_source::Loc;
 
 use super::{
     Ast, DeclId, FileId, FrontEnd, FxHashMap, LinkageEntity, LinkageLocation, LinkageUnknown,
@@ -149,23 +149,39 @@ pub(super) struct Attributor {
     keys: FxHashMap<DeclId, Option<Arc<[u8]>>>,
 }
 
+// Follow the parser's declarator-id and nested-name-specifier links.
+// The argument-list spans include every nested reference, even when
+// the argument is a template name or contains a second template-id.
+fn declarator_positions(ast: &Ast) -> FxHashMap<usize, NamePosition> {
+    let refs = &ast.written_refs;
+    let mut parts = FxHashMap::default();
+    let mut heads = FxHashMap::default();
+    for (id, r) in refs.iter() {
+        if matches!(r.role, RefRole::Redecl | RefRole::SpecTarget) {
+            parts.insert(id.index(), NamePosition::Name);
+            heads.insert(r.range.lo, NamePosition::TemplateArgument);
+            let mut link = r.qualifier.link();
+            while let QualLink::Entry(q) = link {
+                let qualifier = refs.get(q);
+                parts.insert(q.index(), NamePosition::Name);
+                heads.insert(qualifier.range.lo, NamePosition::Name);
+                link = qualifier.qualifier.link();
+            }
+        }
+    }
+    for &(head, lo, hi) in refs.arg_lists() {
+        if let Some(&part) = heads.get(&head) {
+            parts.extend((lo..hi).map(|entry| (entry as usize, part)));
+        }
+    }
+    parts
+}
+
 impl Attributor {
     pub(super) fn new(fe: &FrontEnd<'_, '_>) -> Self {
         let ast = fe.ast;
         let mut refs = FxHashMap::<_, Vec<_>>::default();
-        // Qualifiers of the declarator-id are prefix spellings, even
-        // where the same type also occurs in the result or a parameter.
-        let mut declarators = FxHashSet::default();
-        for (id, r) in ast.written_refs.iter() {
-            if matches!(r.role, RefRole::Redecl | RefRole::SpecTarget) {
-                declarators.insert(id);
-                let mut link = r.qualifier.link();
-                while let QualLink::Entry(q) = link {
-                    declarators.insert(q);
-                    link = ast.written_refs.get(q).qualifier.link();
-                }
-            }
-        }
+        let declarators = declarator_positions(ast);
         for (id, r) in ast.written_refs.iter() {
             let Some(target) = r.entity else { continue };
             let Some(mut owner) = ast.written_refs.declared(id).or(r.enclosing) else { continue };
@@ -199,9 +215,14 @@ impl Attributor {
             {
                 continue;
             }
-            let position = if declarators.contains(&id) {
+            let position = if let Some(&part) = declarators.get(&id.index()) {
+                part
+            } else if !parameter && ast.decls.get(owner).kind() == DeclKind::CXXConversion {
+                // A conversion-type-id is part of the operator name.
                 NamePosition::Name
-            } else if directive {
+            } else if directive || (parameter && ast.spec_info(owner).is_some()) {
+                // An explicit specialization also spells its template
+                // arguments in the substituted parameter types.
                 NamePosition::TemplateArgument
             } else if parameter {
                 NamePosition::Parameter

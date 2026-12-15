@@ -1664,7 +1664,9 @@ impl Parser<'_, '_> {
         let record_clauses = self.s.ast.clause_extents.is_on();
         let tmpl_name_loc = if record_clauses { self.prev_lo() } else { Loc::INVALID };
         let arg_head = self.prev_lo();
-        let arg_lo = self.s.written_ref_len();
+        // The argument-list span describes syntax even when substitution
+        // keys are off. note_arg_list itself checks whether refs are on.
+        let arg_lo = self.s.ast.written_refs.len() as u32;
         let end = self.skip_template_args(self.pos());
         let l = self.bump().span.lo;
         let mut args = Vec::new();
@@ -1725,7 +1727,7 @@ impl Parser<'_, '_> {
                 self.s.ast.clause_extents.record_template_args(tmpl_name_loc, l, r, clause_items);
             }
             self.s.set_template_arg_locs(locs, r);
-            let arg_hi = self.s.written_ref_len();
+            let arg_hi = self.s.ast.written_refs.len() as u32;
             self.s.ast.written_refs.note_arg_list(arg_head, arg_lo, arg_hi, l, r);
             return Some((args, l, r));
         }

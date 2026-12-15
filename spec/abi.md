@@ -2849,12 +2849,18 @@ the originating pattern where available. The walk distinguishes name
 prefixes, template arguments, parameters, encoded results and tag trials.
 Only spellings in a matching position contribute. For example, the
 return type of a static member does not supply a class prefix site.
-A parameter excludes its default argument. An explicit instantiation
-supplies written and deduced template argument sites in its own
+The parser's argument-list spans attach references in a declarator-id
+to the specialization's template arguments. An argument of its class
+qualifier belongs to the prefix. A conversion-type-id belongs to the
+operator name. A written parameter of an explicit specialization can
+also spell a substituted argument. A parameter excludes its default
+argument. An explicit instantiation supplies written and deduced
+template argument sites in its own
 signature even when it inherits an earlier definition. When a
 specialization encodes a dependent result such as `T::type`, its
 concrete return type can enter only through the tag trial. Its site is
-the written return type of the directive. A repeated spelling can have several sites even when the ABI compresses later
+the written return type of the directive. A repeated spelling can have
+several sites even when the ABI compresses later
 mentions into substitutions. An implicit prefix or type can have only a
 declaration location, or no source site for a synthesized name. The
 written-reference table supplies locations. The mangler supplies the
