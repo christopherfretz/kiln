@@ -172,12 +172,22 @@ fn wp5333_only_the_live_int64_c_contributes_pieces() {
     check("formal", "#define MAKE(VE_Z) HA##VE_Z\n#if MAKE(VE_W)\n#endif", "MK(Z)", true);
 }
 
-const HIDDEN_CALLS: [(&str, &str, &str); 5] = [
+const HIDDEN_CALLS: [(&str, &str, &str); 7] = [
     ("B1", "#define X HAVE_Z\n", "CAT(F,WD)(defined(X))"),
     ("B2", "#define OPEN FWD(\n#define X HAVE_Z\n", "OPEN defined(X))"),
     ("B3", "#define MKZ(x) HA##x\n", "CAT(F,WD)(defined(MKZ(VE_Z)))"),
     ("B4", "#define OPEN FWD(\n#define MKZ(x) HA##x\n", "OPEN defined(MKZ(VE_Z)))"),
     ("B5", "#define ID(x) x\n#define X HAVE_Z\n", "ID(FWD)(defined(X))"),
+    (
+        "empty with rescan",
+        "#define F(x) x\n#define EMPTY\n#define X HAVE_Z\n#define RESCAN(a) a\n",
+        "RESCAN(F EMPTY (defined X))",
+    ),
+    (
+        "parameter callee",
+        "#define F(x) x\n#define APPLY(f,x) f(x)\n#define X HAVE_Z\n",
+        "APPLY(F, defined X)",
+    ),
 ];
 
 fn check_hidden_calls(cases: &[(&str, &str, &str)]) {
@@ -208,7 +218,17 @@ fn wp5333_hidden_call_prescans_pasted_operand_without_panicking() {
 #[test]
 fn wp5333_returned_callee_prescans_defined_operand() {
     // ID supplies the callee without a paste or an unmatched parenthesis.
-    check_hidden_calls(&HIDDEN_CALLS[4..]);
+    check_hidden_calls(&HIDDEN_CALLS[4..5]);
+}
+
+#[test]
+fn wp5333_separated_and_parameter_callees_prescan_defined() {
+    // On its first scan Clang passes F before EMPTY disappears. Keep the
+    // conservative spelling inactive and exercise a live rescan separately.
+    let body = "#define F(x) x\n#define EMPTY\n#define X HAVE_Z\n#if 1\n\
+                #elif F EMPTY (defined X)\n#endif";
+    check("empty in skipped test", body, "other", false);
+    check_hidden_calls(&HIDDEN_CALLS[5..]);
 }
 
 fn check_open_name(body: &str, name: &str) {
@@ -298,4 +318,25 @@ fn wp5333_native_hidden_call_changes_namespace() {
         }
     }
     assert!(checked, "expected clang++-19 or clang++-22 on PATH");
+}
+
+#[test]
+fn wp5333_boost_style_table_reuses_paste_closure() {
+    use std::fmt::Write as _;
+
+    let dir = scratch::scratch("wp5333-boost");
+    let mut table = format!("{CAT}#define INC(x) CAT(INC_, x)\n#define DEC(x) CAT(DEC_, x)\n");
+    for k in 0..256 {
+        writeln!(table, "#define INC_{k} {}\n#define DEC_{} {k}", k + 1, k + 1).unwrap();
+    }
+    // Retain both review workloads in the ordinary suite. Their cost is
+    // measured separately so the test has no host-dependent timing limit.
+    for sites in [100, 200] {
+        let mut source = table.clone();
+        for k in 0..sites {
+            writeln!(source, "#if INC({k}) > DEC({})\n#endif", k + 1).unwrap();
+        }
+        source.push_str("namespace legacy { int a; int moved(); }\n");
+        check_source(&dir, &format!("{sites} table sites"), &source, true);
+    }
 }
