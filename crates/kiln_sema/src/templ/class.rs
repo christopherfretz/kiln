@@ -3678,6 +3678,12 @@ impl Substituter<'_, '_, '_> {
             // `setInvalidDecl`, also in `InstantiateMemInitializers`), as
             // for a function template specialization (funcs.rs).
             sub.sema.invalidate(f);
+        } else {
+            sub.sema.ast.written_refs.note_instantiation_discards(
+                pdef,
+                &discarded,
+                sub.sema.diags.sm(),
+            );
         }
         sub.sema.act_on_finish_function_def(f, b, rbrace);
     }

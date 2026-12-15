@@ -8,17 +8,17 @@
 // pattern at a point that is not itself a namespace-scope declaration
 // head, and the body of a call operator specialized after the declaration
 // containing its lambda-expression has ended. Those, and the other open
-// paths below, are `g` rows. The ones still open (`gB9`, `gB13`) are
-// `unaccounted=0` on the reader while the value flips with `W`'s
-// `noexcept`; the other `g` rows were open here and now charge through a
+// paths below, are `g` rows. Every `g` row here now charges through a
 // class template's member extents (WP-5068), the body closure (WP-4641), a
 // variable's initialization bit (WP-5058), an enum-base's extent (WP-5078),
-// a template's head bit (WP-5106) or a concept's bit (WP-5125), and keep
-// their names; generic lambdas' rows are `k` rows (WP-5089, at the end).
-// `o` rows began as conservative charges (`oO1`, `oO2`, `oO4` are now complete
-// under WP-5099); `c` rows are clean and complete.
+// a template's head bit (WP-5106), a concept's bit (WP-5125), or a
+// template pattern's requires-clause and default-argument bits (WP-5095),
+// and keeps its name; generic lambdas' rows are `k` rows (WP-5089, at the
+// end). `o` rows began as conservative charges (`oO1`, `oO2`, `oO4` are
+// now complete under WP-5099); `c` rows are clean and complete.
+// (All former open `g` rows in this file are now closed and charged.)
 //@ std: c++20
-//@ args: -fkiln-written-ref-keys
+//@ args: -fclang-compat=22 -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-read-coverage.refs
 
 template <class T, T V> struct IC { static constexpr T value = V; };
@@ -72,15 +72,15 @@ using GTC = Box<TrBC<long>::type>;
 struct UC1 { GTC::type f() const; };
 using cA1 = Ret<UC1>;
 
-// Open paths outside the rule's two clauses (follow-ups): an enumeration
-// passed as a template argument (`E9`'s enum-base reads the unproved
-// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`). An explicit
-// specialization declared by a missed argument sets its primary template's
-// head bit, and a partial specialization's own bit is read by every
-// instantiation of its primary (WP-5106), so `XA12`, `XA12V` and `XA13`
-// charge whichever specialization the argument selects. A variable named before
-// its definition charges through the bit its initialization's read scope
-// sets (WP-5058).
+// These formerly open paths now charge in both noexcept worlds (WP-5111).
+// The layout read in `XA10<E9>` sees the miss from E9's enum-base (WP-5078).
+// The readers in `XA11` and `XA11S` bind the first declaration and see the
+// miss that the initializer later publishes there (WP-5058). The missed
+// explicit specialization heads charge through the primary template's bit.
+// Choosing a class pattern reads the partial specialization's bit, even
+// when it does not match (rule H, WP-5106). The clean and order controls
+// below keep their certificates. The `gA` names identify the original
+// gap rows.
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
 template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
 using gA10 = XA10<E9>;
@@ -105,16 +105,16 @@ template <class T> struct P13<T, TrB<long>::type> { using type = Meta; };
 template <class U> using XA13 = typename P13<U>::type;
 using gA13 = XA13<int>;
 
-// Not held: non-dependent reads while parsing a template pattern (a
+// Template pattern non-dependent reads (a class template's members, a
 // function template's default argument or requires-clause, a template-head
-// default argument). In `gB9` and `gB13` the satisfaction key under the
-// reader is charged; the reader itself is complete. A concept definition's
-// reads charge through its bit (`gB12`, `gB16h`, WP-5125). A class template's
-// members (`gB1`-`gB3`, `gB5`-`gB7`) are held by their member extents
-// (WP-5068) and charge; so do a `constexpr` function template's default
-// argument (`gB8`) and a lambda in a template-head default argument (`gB11`),
-// through the body closure of the evaluation that calls them (WP-4641). A
-// template-head default argument naming a variable whose initializer missed
+// default argument, a concept definition). Requires-clause non-dependent
+// operands (`gB9`, `gB13`) charge the declaring template and its reader
+// directly (WP-5095). A concept definition's reads charge through its bit
+// (`gB12`, `gB16h`, WP-5125). A class template's members (`gB1`-`gB3`,
+// `gB5`-`gB7`) are held by their member extents (WP-5068) and charge; so do
+// a `constexpr` function template's default argument (`gB8`) and a lambda
+// in a template-head default argument (`gB11`), through the body closure
+// (WP-4641). A template-head default argument naming a missed variable
 // (`gB4`) charges through the variable's bit (WP-5058).
 template <class T> struct K1 { static constexpr bool k = vb; };
 template <class T> using XB1 = IC<bool, K1<T>::k>;
@@ -331,3 +331,131 @@ using kB16j = XB16J<int>;
 template <class L = decltype([]() -> bool { return __is_same(GT::type, Meta); })> struct D16K { using type = L; };
 template <class T> using XB16K = IC<bool, D16K<>::type{}() && sizeof(T)>;
 using kB16k = XB16K<int>;
+
+// Clean type facts and redeclared values stay complete. Merely substituting a
+// missed enum or class as an identity does not read its layout.
+enum CE9 : Pick<__is_same(long, int), char, int>::type {};
+using cA10 = XA10<CE9>;
+template <class U> using XA10Identity = IC<bool, __is_same(U, U)>;
+using cA10Identity = XA10Identity<E9>;
+using cA10ClassIdentity = XA10Identity<D6>;
+extern const bool ceb;
+template <class T> using XA11Clean = IC<bool, ceb && sizeof(T)>;
+constexpr bool ceb = __is_same(long, int);
+using cA11 = XA11Clean<int>;
+struct CSE { static const bool eb; };
+template <class T> using XA11SClean = IC<bool, CSE::eb && sizeof(T)>;
+const bool CSE::eb = __is_same(long, int);
+using cA11s = XA11SClean<int>;
+template <class T> struct CX30 { using type = Other; };
+template <> struct CX30<TrBC<long>::type> { using type = Meta; };
+template <class U> using XA12Clean = typename CX30<U>::type;
+using cA12 = XA12Clean<Meta>;
+template <class T> constexpr int cv12 = 2;
+template <> constexpr int cv12<TrBC<long>::type> = 1;
+template <class U> using XA12VClean = IC<int, cv12<U>>;
+using cA12v = XA12VClean<Meta>;
+template <class T, class = Meta> struct CP13 { using type = Other; };
+template <class T> struct CP13<T, TrBC<long>::type> { using type = Meta; };
+template <class U> using XA13Clean = typename CP13<U>::type;
+using cA13 = XA13Clean<int>;
+
+// These instantiations precede missed specialization declarations. Their
+// distinct argument keeps both orderings well-formed.
+struct Unrelated {};
+template <class T> struct EarlyClass { using type = Other; };
+template <class U> using XA12Early = typename EarlyClass<U>::type;
+using cA12Early = XA12Early<Unrelated>;
+template <> struct EarlyClass<TrB<long>::type> { using type = Meta; };
+template <class T> constexpr int early_value = 2;
+template <class U> using XA12VEarly = IC<int, early_value<U>>;
+using cA12vEarly = XA12VEarly<Unrelated>;
+template <> constexpr int early_value<TrB<long>::type> = 1;
+template <class T, class U> struct EarlyPartial { using type = Other; };
+template <class U> using XA13Early = typename EarlyPartial<U, Unrelated>::type;
+using cA13Early = XA13Early<int>;
+template <class T> struct EarlyPartial<T, TrB<long>::type> { using type = Meta; };
+
+// A transform or numeric conversion reads the enum's representation
+// (WP-5111). The alias chain follows the same trait member and alias
+// template path as std::underlying_type_t without including a system header.
+enum class E10 : Pick<noexcept(W<long>()), short, long long>::type {};
+enum class CE10 : long long {};
+template <class U, bool = __is_enum(U)> struct Underlying {};
+template <class U> struct Underlying<U, true> { using type = __underlying_type(U); };
+template <class U> using UnderlyingT = typename Underlying<U>::type;
+template <class U> using A2 = IC<bool, __is_same(__underlying_type(U), char)>;
+template <class U> using A12 = UnderlyingT<U>;
+template <class U> using A16 = IC<bool, __is_same(__underlying_type(U), short)>;
+template <class U> using A17 = IC<unsigned long, sizeof(__underlying_type(U))>;
+template <class U> using A8 = IC<int, (int)(U)300>;
+template <class U> using A8To = IC<U, static_cast<U>(300)>;
+template <class U> using A8From = IC<int, static_cast<int>(U{})>;
+using a2 = A2<E9>;
+using a12 = A12<E9>;
+using a16 = A16<E10>;
+using a17 = A17<E9>;
+using a8 = A8<E9>;
+using a8To = A8To<E9>;
+using a8From = A8From<E10>;
+using c2 = A2<CE9>;
+using c12 = A12<CE9>;
+using c16 = A16<CE10>;
+using c17 = A17<CE9>;
+using c8 = A8<CE9>;
+using c8To = A8To<CE9>;
+using c8From = A8From<CE10>;
+
+// Signedness transforms read the enum representation. A convertibility
+// probe to a fixed arithmetic destination asks only whether the operation
+// exists. The concept follows the two checks in std::convertible_to.
+template <class U> U &&qDeclval() noexcept;
+template <class U> using P1 = IC<bool, __is_same(__make_signed(U), signed char)>;
+template <class U> using P1u = IC<unsigned long, sizeof(__make_unsigned(U))>;
+template <class U> using Q4 = IC<bool, __is_convertible(U, char)>;
+template <class U> concept QConvertible = __is_convertible(U, int) &&
+    requires { static_cast<int>(qDeclval<U>()); };
+template <class U> using Q2 = IC<bool, QConvertible<U>>;
+void qFixed(int);
+template <class U> using QFixed = IC<bool, __is_same(decltype(qFixed(qDeclval<U>())), void)>;
+using p1 = P1<E9>;
+using p1u = P1u<E9>;
+using cp1 = P1<CE9>;
+using cp1u = P1u<CE9>;
+using q4 = Q4<E9>;
+using qconvertible = Q2<E9>;
+using qfixed = QFixed<E9>;
+
+// An unevaluated use can still need the representation to choose an
+// overload or to check whether a list element narrows.
+int qRanked(char);
+long qRanked(int);
+template <class U> using QRanked = IC<bool, __is_same(decltype(qRanked(qDeclval<U>())), int)>;
+template <class U> using QPromoted = IC<bool, __is_same(decltype(+qDeclval<U>()), int)>;
+struct CharBox { CharBox(char); };
+template <class U, class = void> struct FitsChar { static constexpr bool value = false; };
+template <class U> struct FitsChar<U, decltype(void(CharBox{qDeclval<U>()}))> {
+    static constexpr bool value = true;
+};
+template <class U> using QNarrow = IC<bool, FitsChar<U>::value>;
+enum CleanChar : char {};
+using qranked = QRanked<E9>;
+using qpromoted = QPromoted<E9>;
+using qnarrow = QNarrow<E9>;
+using cqranked = QRanked<CE9>;
+using cqpromoted = QPromoted<CE9>;
+using cqnarrow = QNarrow<CleanChar>;
+
+// A size read can be nested in a representation trait or a rejected
+// substitution. A char member leaves padding before the int member.
+template <class U> struct EnumStorage { U a; int b; };
+template <class U> using R5 = IC<bool, __has_unique_object_representations(EnumStorage<U>)>;
+template <class U, class = void> struct EnumBitCastable { static constexpr bool value = false; };
+template <class U> struct EnumBitCastable<U, decltype(void(__builtin_bit_cast(U, 0)))> {
+    static constexpr bool value = true;
+};
+template <class U> using R9 = IC<bool, EnumBitCastable<U>::value>;
+using enum_r5 = R5<E9>;
+using enum_r9 = R9<E9>;
+using enum_c5 = R5<CE9>;
+using enum_c9 = R9<CE9>;

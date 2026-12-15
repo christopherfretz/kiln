@@ -1133,6 +1133,131 @@ fn discarded_alias_arguments_without_rows_refuse() {
 }
 
 #[test]
+fn folded_template_operands_refuse_while_replayed_operands_are_complete() {
+    // [temp.inst], [temp.dep.constexpr], [expr.sizeof].
+    let dir = scratch("selection-coverage-folded-operands");
+    let source = "namespace std { class type_info { long storage[2]; }; }\n\
+                  template<bool> struct Sel {};\n\
+                  template<class> constexpr bool T1 = false;\n\
+                  template<unsigned long> int answer();\n\
+                  struct X { using folded = int; using selected = int; };\n\
+                  struct H {\n\
+                      template<unsigned long> static int stat();\n\
+                      template<unsigned long> int member();\n\
+                      template<class T> void g() {\n\
+                          (void)stat<sizeof(sizeof(typename T::folded))>();\n\
+                          (void)member<sizeof(sizeof(typename T::folded))>();\n\
+                      }\n\
+                  };\n\
+                  template<class T, class... Pack> void f() {\n\
+                      static_assert(!T1<Sel<sizeof(sizeof(typename T::folded)) == 0>>);\n\
+                      static_assert(!T1<int[sizeof(sizeof(typename T::folded))]>);\n\
+                      static_assert(!T1<Sel<__alignof__(sizeof(typename T::folded)) == 0>>);\n\
+                      static_assert(!T1<Sel<noexcept(sizeof(sizeof(typename T::folded)))>>);\n\
+                      static_assert(!T1<Sel<sizeof(typeid(sizeof(typename T::folded))) == 0>>);\n\
+                      static_assert(!T1<Sel<sizeof(true ? 1u : sizeof(typename T::folded)) == 0>>);\n\
+                      (void)answer<sizeof(sizeof(typename T::folded))>();\n\
+                      int (H::*p)() = &H::member<sizeof(sizeof(typename T::folded))>; (void)p;\n\
+                      static_assert(sizeof(sizeof(typename T::selected)) > 0);\n\
+                      int arr[sizeof(sizeof(typename T::selected))]; (void)arr;\n\
+                      static_assert(!T1<Sel<sizeof(typename T::selected) == 0>>);\n\
+                      static_assert(!T1<decltype(sizeof(typename T::selected))>);\n\
+                      (void)typeid(sizeof(typename T::selected));\n\
+                      (void)(sizeof...(Pack) + sizeof(sizeof(typename T::selected)));\n\
+                  }\n\
+                  template<class T> void g() noexcept(sizeof(sizeof(typename T::selected)) > 0) {}\n\
+                  void run() { f<X>(); g<X>(); H{}.g<X>(); }\n";
+    std::fs::write(dir.join("folded.cpp"), source).unwrap();
+    let sites = |name: &str| -> Vec<String> {
+        positions(source, name)
+            .into_iter()
+            .map(|pos| {
+                let (line, col) = pos.split_once(':').unwrap();
+                format!("{line}:{}", col.parse::<usize>().unwrap() + 2)
+            })
+            .collect()
+    };
+    let folded = sites("::folded");
+    let replayed = sites("::selected");
+    assert_eq!(folded.len(), 10);
+    assert_eq!(replayed.len(), 7);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "folded.cpp"]);
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for site in &folded {
+            let lines = section(&dump, site);
+            assert!(
+                matches!(lines.as_slice(), [line] if line.starts_with("incomplete(uncovered(folded-operand))")),
+                "{compat} {site}: {lines:?}\n{dump}"
+            );
+        }
+        for site in &replayed {
+            let lines = section(&dump, site);
+            assert!(
+                matches!(lines.as_slice(), [line] if line.starts_with("complete ") && !line.ends_with(" rows=0")),
+                "{compat} {site}: {lines:?}\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn folded_operand_coverage_survives_pch_restore() {
+    // [cpp.include], [temp.inst].
+    let dir = scratch("selection-coverage-folded-pch");
+    let hdr = "template<class> constexpr bool T1 = false;\n\
+               struct X { using a = int; };\n\
+               template<class T> void f() {\n\
+                   (void)T1<int[sizeof(sizeof(typename T::a))]>;\n\
+               }\n";
+    std::fs::write(dir.join("folded.hpp"), hdr).unwrap();
+    std::fs::write(dir.join("use.cpp"), "void run() { f<X>(); }\n").unwrap();
+    let pos = &positions(hdr, "T::a")[0];
+    let (line, col) = pos.split_once(':').unwrap();
+    let site = format!("folded.hpp:{line}:{}", col.parse::<usize>().unwrap() + 3);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let made = kiln(
+            &dir,
+            &[
+                compat,
+                "-fkiln-written-ref-keys",
+                "-x",
+                "c++-header",
+                "folded.hpp",
+                "-o",
+                "folded.pch",
+            ],
+        );
+        assert!(made.status.success(), "{compat}\n{}", String::from_utf8_lossy(&made.stderr));
+        let used = kiln(
+            &dir,
+            &[
+                compat,
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-selection-coverage",
+                "-include-pch",
+                "folded.pch",
+                "use.cpp",
+            ],
+        );
+        let diag = String::from_utf8_lossy(&used.stderr);
+        assert!(
+            used.status.success() && diag.contains("snapshot matches; restoring it"),
+            "{compat}\n{diag}"
+        );
+        let dump = String::from_utf8(used.stdout).unwrap();
+        let lines = section(&dump, &site);
+        assert!(
+            matches!(lines.as_slice(), [line] if line.starts_with("incomplete(uncovered(folded-operand))")),
+            "{compat} {site}: {lines:?}\n{dump}"
+        );
+    }
+}
+
+#[test]
 fn partially_discarding_alias_declaration_nodes_refuse() {
     let dir = scratch("selection-coverage-partial-discard-alias");
     let source = "template<class A, class B> using First = A;\n\
@@ -2567,10 +2692,11 @@ fn substitution_evidence_refuses_unsubstituted_friend_parts() {
 }
 
 #[test]
-fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
+fn substitution_evidence_checks_non_friend_parts() {
     let dir = scratch("selection-coverage-evidence-non-friends");
     let prelude = "struct X { using type = int; constexpr X() {} };\n\
                    constexpr int chk(X) { return 1; }\n";
+    let missing_contract = "incomplete(uncovered(unsubstituted-part)) part=Contract[0] rows=0";
     let cases = [
         (
             "block_fn_noexcept.cpp",
@@ -2579,7 +2705,8 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> int fn(T t) {{ void bf3(T) noexcept(noexcept(chk(T{{}}))); return 0; }}\n\
                  int u = fn(X{{}});\n"
             ),
-            vec!["3:63"],
+            "3:63",
+            "incomplete(uncovered(unsubstituted-part)) part=Noexcept[0] rows=0",
         ),
         (
             "block_fn_contract.cpp",
@@ -2588,8 +2715,10 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> int fn(T t) {{ void bf4(T u) pre(chk(u)); return 0; }}\n\
                  int u = fn(X{{}});\n"
             ),
-            vec!["3:51"],
+            "3:51",
+            missing_contract,
         ),
+        // WP-5261 substitutes the non-generic lambda contract with the call operator.
         (
             "lambda_contract.cpp",
             "-std=c++26",
@@ -2597,7 +2726,8 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> int fn(T t) {{ auto l = [](T u) pre(chk(u)) {{ return 0; }}; return l(t); }}\n\
                  int u = fn(X{{}});\n"
             ),
-            vec!["3:54"],
+            "3:54",
+            "complete part=Contract[0] rows=1",
         ),
         (
             "declared_only_fn_contract.cpp",
@@ -2606,7 +2736,8 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> void ft(T u) pre(chk(u));\n\
                  void use() {{ ft(X{{}}); }}\n"
             ),
-            vec!["3:36"],
+            "3:36",
+            missing_contract,
         ),
         (
             "declared_only_member_contract.cpp",
@@ -2615,10 +2746,11 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
                 "{prelude}template<class T> struct A {{ void mc(T u) pre(chk(u)); }};\n\
                  A<X> ax; void use() {{ ax.mc(X{{}}); }}\n"
             ),
-            vec!["3:47"],
+            "3:47",
+            missing_contract,
         ),
     ];
-    for (file, std, src, positions_to_check) in cases {
+    for (file, std, src, pos, expected) in cases {
         std::fs::write(dir.join(file), &src).unwrap();
         for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
             let out = kiln(
@@ -2636,16 +2768,7 @@ fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
             let stdout = String::from_utf8_lossy(&out.stdout);
-            for pos in &positions_to_check {
-                let rows = section(&stdout, pos);
-                assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
-                for row in rows {
-                    assert!(
-                        row.starts_with("incomplete(uncovered(unsubstituted-part))"),
-                        "{file} {compat} {pos}: expected uncovered(unsubstituted-part): {row}"
-                    );
-                }
-            }
+            assert_eq!(section(&stdout, pos), [expected], "{file} {compat} {pos}:\n{stdout}");
         }
     }
 }
