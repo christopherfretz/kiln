@@ -16086,6 +16086,22 @@ mod tests {
     use kiln_lex::Std;
     use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
 
+    /// WP-5354. Include summaries preserve every unresolved name even
+    /// when an unrelated known child supplies the summary's first site.
+    #[test]
+    fn wp5354_summary_keeps_distinct_unknown_names() {
+        let mut summary = A5Deps::single("nodiscard");
+        let reason = ExternalMacroUnknown::UndefRedefChain;
+        for name in ["INT64_MIN", "INT64_MAX", "INT64_MIN"] {
+            summary.merge(&A5Deps::Unknown(reason, vec![name.to_owned()]));
+        }
+        assert_eq!(summary.unknown_macro(), Some("INT64_MIN"));
+        assert_eq!(
+            summary,
+            A5Deps::Unknown(reason, vec!["INT64_MIN".to_owned(), "INT64_MAX".to_owned()])
+        );
+    }
+
     /// WP-5295, spec/ast.md §4.3.1. Report the route used for each hazard.
     #[test]
     fn combined_macro_discovery_omits_only_redundant_arms() {
@@ -16241,6 +16257,7 @@ mod tests {
             },
         );
         let cs = ConfigScopeIndex {
+            macro_sites: provenance::Index::default(),
             has_bmi_image: false,
             any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
