@@ -21487,8 +21487,22 @@ for the pattern and its applicable enclosing patterns and template family.
 An observed substitution with no concrete witness gives `Unknown`.
 Explicit instantiation declarations remain absence barriers, including
 those that affect members, unless an independent local instance is
-proved. Keys-off, incomplete, carried-prefix, module and artifact runs
-cannot prove absence. The instantiation record is transient.
+proved. Runs with keys disabled, incomplete runs, module runs and
+artifact runs cannot prove absence. This restriction covers prefix and
+header-unit producers, runs that record an image, and both producers
+and consumers of carried constants. A PCH continuation follows the
+narrower rule below. The instantiation record is transient.
+
+A PCH continuation with keys enabled starts a fresh observer before
+parsing the suffix (WP-5285). The last declaration ID in the prefix
+bounds the carried declarations. The query checks the canonical first
+declarations of the operator's owner and its enclosing patterns and
+template family. A prefix declaration anywhere on that chain gives
+`Unknown(Artifact)`, even when the definition or a use appears in the
+suffix. A wholly suffix-owned pattern can use the ordinary verdicts
+after the continuation seals. The same boundary limits the verifier's
+touch check. An import or an incomplete record still prevents sealing.
+
 Unattributed template work prevents a seal. Local conversion and overload
 trials, including C++20 implicit move and builtin trait probes, can leave
 the seal intact. Template work they trigger is still attributed. A reflect
