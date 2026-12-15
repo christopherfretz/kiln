@@ -295,11 +295,14 @@ impl Context<'_> {
                 if pieces.len() > 32 {
                     return Err(PasteUnclosed::IrregularDefinition);
                 }
+                let mut text = String::new();
                 for start in 0..pieces.len() - 1 {
+                    text.clear();
+                    text.push_str(pieces[start]);
                     for end in start + 2..=pieces.len() {
-                        let text = pieces[start..end].concat();
+                        text.push_str(pieces[end - 1]);
                         let final_token = start == 0 && end == pieces.len();
-                        let class = match lex_paste(self.syms, self.opts, text.clone()) {
+                        let class = match lex_paste(self.syms, self.opts, &text) {
                             Some(TokKind::Identifier(s)) if final_token => {
                                 self.classify(names, s)?
                             }
@@ -308,7 +311,7 @@ impl Context<'_> {
                             _ => return Err(PasteUnclosed::ProductNotOneToken),
                         };
                         if final_token {
-                            products.push(PasteProduct { spelling: text, class });
+                            products.push(PasteProduct { spelling: text.clone(), class });
                         }
                     }
                 }
@@ -988,6 +991,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ascii_product_classifier_matches_the_unit_lexer() {
+        let syms = Interner::new();
+        for std in [kiln_lex::Std::Cxx11, kiln_lex::Std::Cxx20] {
+            let opts = LexOptions::new(std);
+            for spelling in [
+                "GTEST_FATAL",
+                "inline",
+                "_X",
+                "and",
+                "x001",
+                "0u",
+                "1.a.5",
+                ".4f",
+                "3e",
+                "1e-3",
+                "a.5",
+                "3'000",
+            ] {
+                assert_eq!(
+                    lex_paste(&syms, opts, spelling),
+                    super::super::lex_paste_fallback(&syms, opts, spelling.to_owned()),
+                    "{spelling}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn closure_checks_intermediate_tokens_in_both_orders() {
         let syms = Interner::new();
         let mk = syms.intern("MK");
@@ -1026,7 +1057,7 @@ mod tests {
             Atom::Punct(Punct::RParen),
         ];
         // 1.a.5 is a preprocessing number but a.5 is two tokens.
-        assert!(matches!(lex_paste(&syms, opts, "1.a.5".into()), Some(TokKind::PpNumber)));
+        assert!(matches!(lex_paste(&syms, opts, "1.a.5"), Some(TokKind::PpNumber)));
         assert_eq!(
             ctx.site(&FxHashMap::default(), mk, &site, &[]),
             Err(PasteUnclosed::ProductNotOneToken)

@@ -12050,7 +12050,7 @@ fn eval_static_paste_mention(
                 pragma_op_sym,
                 va_opt_sym,
                 defined_sym,
-                buf,
+                &buf,
             ) {
                 return false;
             }
@@ -12238,7 +12238,27 @@ fn is_pure_rbraces_or_empty(canon: &CanonDef) -> Option<usize> {
     }
 }
 
-fn lex_paste(interner: &Interner, opts: LexOptions, buf: String) -> Option<TokKind> {
+/// These two ASCII subsets have identical tokenization in every supported
+/// lexical mode. Leave digit separators, signs, Unicode and extensions to
+/// the unit's lexer. This is the common path for both strings of identifiers
+/// and pp-numbers with a literal suffix.
+fn lex_paste(interner: &Interner, opts: LexOptions, buf: &str) -> Option<TokKind> {
+    let first = *buf.as_bytes().first()?;
+    if (first == b'_' || first.is_ascii_alphabetic())
+        && buf.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+    {
+        return Some(TokKind::Identifier(interner.intern(buf)));
+    }
+    if (first.is_ascii_digit()
+        || (first == b'.' && buf.as_bytes().get(1).is_some_and(u8::is_ascii_digit)))
+        && buf.bytes().all(|b| matches!(b, b'_' | b'.') || b.is_ascii_alphanumeric())
+    {
+        return Some(TokKind::PpNumber);
+    }
+    lex_paste_fallback(interner, opts, buf.to_owned())
+}
+
+fn lex_paste_fallback(interner: &Interner, opts: LexOptions, buf: String) -> Option<TokKind> {
     if buf.is_empty() {
         return None;
     }
@@ -12264,7 +12284,7 @@ fn pasted_result_is_closed(
     pragma_op_sym: Symbol,
     va_opt_sym: Symbol,
     defined_sym: Symbol,
-    buf: String,
+    buf: &str,
 ) -> bool {
     let Some(kind) = lex_paste(interner, opts, buf) else { return false };
     match kind {

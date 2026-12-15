@@ -231,7 +231,7 @@ impl Definition {
             }
             for start in 0..pieces.len() - 1 {
                 for end in start + 2..=pieces.len() {
-                    match lex_paste(interner, opts, pieces[start..end].concat())? {
+                    match lex_paste(interner, opts, &pieces[start..end].concat())? {
                         TokKind::Identifier(s) => {
                             if start == 0 && end == pieces.len() {
                                 products.push(s);
