@@ -163,14 +163,15 @@ fn check_overloads(source: &str, standard: &str, forms: &[&str]) {
     });
 }
 
-/// [temp.over.link], [lex.string]. Before C++20 these literals have the
-/// same element type and bytes. Only their recorded encoding differs.
+/// [temp.over.link], [lex.string]. Before C++20 ordinary and UTF-8 literals
+/// share their element type and bytes. A wide literal also changes type.
 #[test]
-fn ordinary_and_utf8_literals_keep_their_encoding() {
-    let forms = [r#"x + sizeof("ab")"#, r#"x + sizeof(u8"ab")"#];
+fn ordinary_utf8_and_wide_literals_keep_their_encoding() {
+    let forms = [r#"x + sizeof("ab")"#, r#"x + sizeof(u8"ab")"#, r#"x + sizeof(L"ab")"#];
     let source = r#"
         template<class T> auto check(T x) -> decltype(x + sizeof("ab"));
         template<class T> auto check(T x) -> decltype(x + sizeof(u8"ab"));
+        template<class T> auto check(T x) -> decltype(x + sizeof(L"ab"));
     "#;
     check_overloads(source, "c++17", &forms);
 }
