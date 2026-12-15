@@ -2604,31 +2604,18 @@ impl InstanceScan {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
             return true;
         }
-        // Discovery and allowlist replay use the same per-hazard ordering.
-        // Prefer a closed, admitted A5 proof over a redundant arm receipt.
-        let cancellation = h
-            .cancelled_after_a5
-            .as_ref()
-            .filter(|(until, _)| *until < at)
-            .map(|(_, deps)| deps.as_ref());
-        let a5_route = cancellation
-            .into_iter()
-            .chain(h.waived_by_a5.as_deref())
-            .filter(|deps| a5_policy_admits(&options.a5, deps))
-            .min_by_key(|deps| {
-                options.a6_observed_configurations && matches!(deps, A5Deps::Unknown)
-            });
-        // Unknown names are never admitted under an allowlist. Both a
-        // missing A5 proof and an unknown one can use complete A6 evidence.
-        if options.a6_observed_configurations
-            && matches!(a5_route, None | Some(A5Deps::Unknown))
-            && let Some(arms @ A6Deps::Known(known)) = h.waived_by_a6.as_deref()
-            && !known.is_empty()
+        // An admitted A5 route already covers this hazard, even if discovery
+        // cannot enumerate its names. Only consult A6 for outstanding hazards.
+        if let Some((until, deps)) = &h.cancelled_after_a5
+            && *until < at
+            && a5_policy_admits(&options.a5, deps)
         {
-            ev.record_a6(arms);
+            ev.record_a5(deps);
             return true;
         }
-        if let Some(deps) = a5_route {
+        if let Some(deps) = &h.waived_by_a5
+            && a5_policy_admits(&options.a5, deps)
+        {
             ev.record_a5(deps);
             return true;
         }
@@ -10839,13 +10826,19 @@ fn analyze_instance(
                     f.known_undef.clear();
                 }
 
+                // Physical `#` location after any leading Phase-2 line splices
+                // (WP-5283): `inc_by_hash` and `open_operand_hashes` key on raw
+                // `hash`, while hazard/child positions use `tok_hash` so a cut
+                // at `#` of a spliced `#include` sits before that inclusion.
+                let tok_hash = after_leading_splices(sm, hash, opts);
+
                 // R3: macro-form operand must be all fixed (no unstable/platform/open/builtin ident).
                 if !is_header_name && open_operand_hashes.contains(&hash) {
                     let w = operand_idents
                         .iter()
                         .find_map(|&s| table.is_unstable(s).then(|| table.unstable_witness(s)))
                         .flatten();
-                    hazards.push(Hazard::new(hash, w, HazardCause::Other));
+                    hazards.push(Hazard::new(tok_hash, w, HazardCause::Other));
                     mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                     mark_innermost_live_hard(&mut cond_stack);
                     for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
@@ -10868,7 +10861,7 @@ fn analyze_instance(
 
                 let Some(&inc_idx) = inc_by_hash.get(&hash) else {
                     has_opaque_macro_effect = true;
-                    hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                    hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                     mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                     mark_innermost_live_hard(&mut cond_stack);
                     for f in &mut cond_stack {
@@ -10889,7 +10882,7 @@ fn analyze_instance(
                 match pp.incs()[inc_idx].outcome {
                     IncOutcome::Entered { base: child_base } => {
                         if tu_system_instances.contains(&child_base) {
-                            entered_sys_children.push(hash);
+                            entered_sys_children.push(tok_hash);
                             for f in &mut cond_stack {
                                 for p in &mut f.pending_pairs {
                                     p.note_sys_include(table, cxx_sym);
@@ -10900,7 +10893,7 @@ fn analyze_instance(
                             }
                             if system_includes_user.contains(&child_base) {
                                 hazards.push(Hazard::new(
-                                    hash,
+                                    tok_hash,
                                     None,
                                     HazardCause::SystemIncludesUserText,
                                 ));
@@ -10916,9 +10909,9 @@ fn analyze_instance(
                             live_at_boundary = true;
                             live_boundary_a6_deps = A6Deps::None;
                         } else if let Some(child) = done_children.get(&child_base) {
-                            entered_children.push(EnteredChild { hash, child_base });
+                            entered_children.push(EnteredChild { hash: tok_hash, child_base });
                             if !child.all_assumptions.is_empty() {
-                                assumptions.push((hash, child.all_assumptions));
+                                assumptions.push((tok_hash, child.all_assumptions));
                                 all_assumptions.insert(child.all_assumptions);
                             }
                             all_macro_ops.extend(child.all_macro_ops.iter().copied());
@@ -10946,7 +10939,7 @@ fn analyze_instance(
                                 }
                             }
                             if child.row_mismatch {
-                                hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                                hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                                 mark_innermost_non_guard_non_inert(
                                     &mut cond_stack,
                                     HazardCause::Other,
@@ -10960,7 +10953,7 @@ fn analyze_instance(
                                 let mut any_hard_for_a6 = false;
                                 let mut first_cause = None;
                                 for (_, mut ch_h) in child_summaries {
-                                    ch_h.at = hash;
+                                    ch_h.at = tok_hash;
                                     first_cause.get_or_insert(ch_h.cause);
                                     if ch_h.waived_by_a5.is_none() {
                                         any_non_a5 = true;
@@ -11060,7 +11053,7 @@ fn analyze_instance(
                             }
                         } else {
                             has_opaque_macro_effect = true;
-                            hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                            hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                             mark_innermost_non_guard_non_inert(
                                 &mut cond_stack,
                                 HazardCause::Other,
@@ -11082,7 +11075,7 @@ fn analyze_instance(
                         }
                     }
                     IncOutcome::SkippedOnce | IncOutcome::SkippedGuard { .. } => {
-                        skipped_guard_children.push((hash, pp.incs()[inc_idx].file));
+                        skipped_guard_children.push((tok_hash, pp.incs()[inc_idx].file));
                         for f in &mut cond_stack {
                             for p in &mut f.pending_pairs {
                                 p.note_guard_skipped_include(table);
@@ -11099,7 +11092,7 @@ fn analyze_instance(
                     | IncOutcome::Malformed
                     | IncOutcome::Embedded => {
                         has_opaque_macro_effect = true;
-                        hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                        hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                         mark_innermost_non_guard_non_inert(
                             &mut cond_stack,
                             HazardCause::Other,
@@ -14207,7 +14200,7 @@ mod tests {
 
     /// WP-5295, spec/ast.md §4.3.1. Report the route used for each hazard.
     #[test]
-    fn combined_macro_discovery_keeps_known_routes() {
+    fn combined_macro_discovery_omits_only_redundant_arms() {
         let at = Loc::from_raw(40);
         let options =
             PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
@@ -14220,35 +14213,25 @@ mod tests {
         };
         let unnecessary_arms = A6Deps::Known([arm(0, (11, 16))].into());
         let needed_arms = A6Deps::Known([arm(1, (31, 36))].into());
-        let known = A5Deps::single("visibility");
-        let named_hazard =
-            Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, known.clone())
-                .with_a6(Some(unnecessary_arms));
-        let unknown_hazard =
-            Hazard::a5_waivable(Loc::from_raw(36), None, HazardCause::OpenByTest, A5Deps::Unknown)
-                .with_a6(Some(needed_arms.clone()));
-        let replay = PlacementOptions::with_a5_allowlist(["visibility"])
-            .with_a6_observed_configurations(true);
-        for policy in [&options, &replay] {
-            let mut evidence = Step7Evidence::default();
-            for hazard in [&named_hazard, &unknown_hazard] {
-                assert!(InstanceScan::try_waive_hazard(hazard, at, &[], policy, &mut evidence));
-            }
-            assert_eq!(evidence.assumed_external_macros, known.to_public());
-            assert_eq!(evidence.assumed_observed_arms, needed_arms.to_public());
-            assert!(evidence.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
-            assert!(
-                evidence.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
-            );
-        }
-
-        for deps in [A6Deps::Unknown, A6Deps::LiveConflict] {
-            // Set the live conflict directly to exercise route selection.
-            let hazard = Hazard { waived_by_a6: Some(Box::new(deps)), ..unknown_hazard.clone() };
-            let mut evidence = Step7Evidence::default();
-            assert!(InstanceScan::try_waive_hazard(&hazard, at, &[], &options, &mut evidence));
-            assert_eq!(evidence.assumed_external_macros, AssumedExternalMacros::Unknown);
-            assert_eq!(evidence.assumed_observed_arms, AssumedObservedArms::None);
+        let only_a6 = Hazard::a6_waivable(
+            Loc::from_raw(36),
+            None,
+            HazardCause::OpenByTest,
+            needed_arms.clone(),
+        );
+        for deps in [A5Deps::single("visibility"), A5Deps::Unknown] {
+            let either =
+                Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, deps.clone())
+                    .with_a6(Some(unnecessary_arms.clone()));
+            let mut ev = Step7Evidence::default();
+            assert!(InstanceScan::try_waive_hazard(&either, at, &[], &options, &mut ev));
+            assert_eq!(ev.assumed_external_macros, deps.to_public());
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert!(InstanceScan::try_waive_hazard(&only_a6, at, &[], &options, &mut ev));
+            assert_eq!(ev.assumed_external_macros, deps.to_public());
+            assert_eq!(ev.assumed_observed_arms, needed_arms.to_public());
+            assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
         }
     }
 

@@ -28223,9 +28223,8 @@ fn check_wp4836_tu(name: &str, src: &str, std: kiln_lex::Std, contracts: Option<
 /// WP-4836 (`[expr.prim.lambda.closure]`, `[expr.prim.lambda.general]`,
 /// `[temp.constr.decl]`): `lambda_trailing_ret_range` must end before any
 /// trailing `requires`-clause or contract specifier (`pre`/`post`), not at the
-/// lambda body `{`. Prototype parameters inside an unsubstituted trailing
-/// `requires`-clause (or contract specifier) must not trigger false-positive
-/// `drv_verify_written_refs` faults.
+/// lambda body `{`. Prototype parameters in the trailing `requires`-clause
+/// or contract specifier are outside the return-type verification range.
 #[test]
 fn wp4836_lambda_trailing_requires_no_false_positive() {
     use kiln_lex::Std;
@@ -28301,14 +28300,14 @@ void u() { f<S1>(); f<S2>(); }
 
     // C++26 contract specifiers (`pre`/`post`) between trailing return type and body.
     let contract_src = r"
-struct S1 { struct Y {}; };
-struct S2 { struct Y {}; };
+struct S1 { struct Y {}; struct PreArg {}; struct PostArg {}; };
+struct S2 { struct Y {}; struct PreArg {}; struct PostArg {}; };
 template <class T> void f() {
   auto l_pre = [](int) -> int (*)(typename T::Y)
-      pre (sizeof(void (*)(typename T::Nope)) > 0)
+      pre (sizeof(void (*)(typename T::PreArg)) > 0)
       { return nullptr; };
   auto l_post = [](int) -> int (*)(typename T::Y)
-      post (r : sizeof(void (*)(typename T::Nope)) > 0 && r == nullptr)
+      post (r : sizeof(void (*)(typename T::PostArg)) > 0 && r == nullptr)
       { return nullptr; };
   (void)l_pre;
   (void)l_post;
@@ -28541,8 +28540,8 @@ fn wp4879_lambda_contract_specifier_sabotage_flags_trailing_return() {
     use kiln_lex::Std;
 
     let src = "\
-struct S1 { struct Y {}; };
-struct S2 { struct Y {}; };
+struct S1 { struct Y {}; struct PreArg {}; struct PostArg {}; struct ChainPreArg {}; struct ChainPostArg {}; };
+struct S2 { struct Y {}; struct PreArg {}; struct PostArg {}; struct ChainPreArg {}; struct ChainPostArg {}; };
 template <class T> void f() {
   auto l_pre = [](int) -> int (*)(typename T::Y)
       pre (true)
@@ -28553,16 +28552,16 @@ template <class T> void f() {
       { return nullptr; };
   (void)l_post;
   auto l_pre_dep = [](int) -> int (*)(typename T::Y)
-      pre (sizeof(void (*)(typename T::Nope1)) > 0)
+      pre (sizeof(void (*)(typename T::PreArg)) > 0)
       { return nullptr; };
   (void)l_pre_dep;
   auto l_post_dep = [](int) -> int (*)(typename T::Y)
-      post (r : sizeof(void (*)(typename T::Nope2)) > 0 && r == nullptr)
+      post (r : sizeof(void (*)(typename T::PostArg)) > 0 && r == nullptr)
       { return nullptr; };
   (void)l_post_dep;
   auto l_pre_post = [](int) -> int (*)(typename T::Y)
-      pre (sizeof(void (*)(typename T::Nope3)) > 0)
-      post (r : sizeof(void (*)(typename T::Nope4)) > 0 && r == nullptr)
+      pre (sizeof(void (*)(typename T::ChainPreArg)) > 0)
+      post (r : sizeof(void (*)(typename T::ChainPostArg)) > 0 && r == nullptr)
       { return nullptr; };
   (void)l_pre_post;
   auto gl_pre = []<class U>(U) -> int (*)(typename T::Y)
@@ -28578,7 +28577,7 @@ void u() { f<S1>(); f<S2>(); }
         Std::Cxx26,
         Some(true),
         &[4, 8, 12, 16, 20, 25],
-        &["Nope1", "Nope2", "Nope3", "Nope4"],
+        &["PreArg", "PostArg", "ChainPreArg", "ChainPostArg"],
     );
 }
 
@@ -38878,11 +38877,12 @@ fn wp5068_holder_totality_value_flip_twins() {
                     && l.contains("<long> delegation=alias:NIn@")),
                 "NOut<long> delegation sizeof({size}) compat {compat}:\n{dump}"
             );
-            // Open, conservative: aggregate initialization over a clean
-            // choice still charges (the aggregate rule does not tell the
-            // element's choice apart).
+            // WP-5099: aggregate initialization inside a keyless/trivial
+            // concept (`KAgg`) over clean choices (`Agc`, `AgMc`) now certifies
+            // complete, while the missed twins (`Agw`, `AgM`) stay uncertified
+            // via `WP5068_HOLDER_FLIP`.
             for label in ["alias:KAg<Agc<long>>", "alias:KAg<AgMc<long>>"] {
-                assert_eq!(cert(label), Some(false), "{label} sizeof({size}) compat {compat}");
+                assert_eq!(cert(label), Some(true), "{label} sizeof({size}) compat {compat}");
             }
         }
     }
@@ -39523,7 +39523,13 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
     let src = include_str!(
         "../../../tests/conformance/written_refs/extent-class-template-base-readers.cpp"
     );
-    let complete = ["KTrC<Trc<long>>", "KTrCp<Trc<long>>", "KEm<Emc<long>>", "KSl<Slc<long>>"];
+    let complete = [
+        "KAg<Agc<long>>",
+        "KTrC<Trc<long>>",
+        "KTrCp<Trc<long>>",
+        "KEm<Emc<long>>",
+        "KSl<Slc<long>>",
+    ];
     let complete = [&complete[..], &["KEm<DEmC>"]].concat();
     let labels: Vec<&str> = src
         .lines()
@@ -40491,18 +40497,15 @@ static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
     }
 }
 
-/// Keys of `extent-part-gaps.cpp` that are known gaps (WP-5105): a
-/// templated function's body (its ctor-initializers included) reads a
-/// partial selection it does not record, or an unproved `noexcept`, and the
-/// key stays complete.
-const WP5078_PART_GAPS: [&str; 3] = ["alias:P5<int>", "alias:P25<int>", "alias:P30<int>"];
 /// Former gaps of `extent-part-gaps.cpp` that the member and namespace-scope
-/// declaration extents (WP-5068, WP-5062) hold: they charge.
-const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
+/// declaration extents (WP-5068, WP-5062) or required constexpr body
+/// evaluations (WP-5084) now hold: they charge.
+const WP5078_PART_GAPS_CLOSED: [&str; 14] = [
     "alias:P1<int>",
     "alias:P2<int>",
     "alias:P3<int>",
     "alias:P4<int>",
+    "alias:P5<int>",
     "alias:P6<int>",
     "alias:P7<int>",
     "alias:P8<int>",
@@ -40510,18 +40513,16 @@ const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
     "alias:P10<int>",
     "alias:P11<int>",
     "alias:P12<int>",
+    "alias:P25<int>",
+    "alias:P30<int>",
 ];
 
-/// WP-5078 r5 (spec/ast.md §18.14.11): the known gaps of the part read
-/// scopes are pinned open. Each key of `extent-part-gaps.cpp` in
-/// `WP5078_PART_GAPS` stays complete at compat 19 and 22 while its value
-/// flips with `sizeof(int)` against `sizeof(long)` (16 or 8, and 8 or 4 for
-/// the size of `E4`); the array-bound and class-head `alignas` controls over
-/// the same selection charge, and so do the former gaps the member and
-/// namespace-scope declaration extents hold (`WP5078_PART_GAPS_CLOSED`). A
-/// fix for WP-5105 turns the pinned rows to 1.
+/// The former WP-5078 gaps (spec/ast.md §18.14.11) charge at both compats.
+/// Their values flip with `sizeof(int)` against `sizeof(long)`, including
+/// required template arguments inside two constexpr function bodies and a
+/// constructor's initializer. Array-bound and class-head controls also charge.
 #[test]
-fn wp5078_part_gaps_pinned_open() {
+fn wp5078_part_reads_and_required_body_arguments_charge() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-part-gaps.cpp");
     for compat in [19, 22] {
@@ -40540,14 +40541,6 @@ static_assert(p25::value == {v} * 8 && p30::value == {v} * 8);
 "
             );
             let (accounts, dump) = key_accounts("part_gaps_flip.cpp", &twin, compat);
-            for label in WP5078_PART_GAPS {
-                // Known gap, WP-5105: complete although the value flips.
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(0)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
             for label in WP5078_PART_GAPS_CLOSED.iter().chain(&["alias:P15<int>", "alias:P16<int>"])
             {
                 assert_eq!(
@@ -40730,14 +40723,13 @@ using u6 = Ctor<T6, Src2>;
 /// closure, through a using-declaration, in a base-specifier or an
 /// elaborated-type-specifier); and the conservative charges `Ret<UD>` and
 /// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
-/// its type or address) and `Inv<..>` (the invocability of a closure whose
-/// body missed), charged while their values do not flip. Last, a constexpr
+/// its type or address), charged while their values do not flip. Last, a constexpr
 /// function's body read by a constant evaluation (`CF<int>`) and a generic
 /// lambda's body whose call operator is specialized after its declaration
 /// ended (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
 /// inline function), charged through the body closure (WP-4641) in every
 /// order (WP-5089).
-const WP5062_NS_CHARGED: [&str; 53] = [
+const WP5062_NS_CHARGED: [&str; 52] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -40774,7 +40766,6 @@ const WP5062_NS_CHARGED: [&str; 53] = [
     "alias:CLF<int>",
     "alias:CLG<int>",
     "alias:CLQ<int>",
-    "alias:Inv<(lambda)>",
     "alias:P5<int>",
     "alias:PS<int>",
     "alias:PV<int>",
@@ -40798,11 +40789,12 @@ const WP5062_NS_CHARGED: [&str; 53] = [
 /// reads, the bindings' clean twins, and a variable holding a closure whose
 /// body under a written return type missed (`Ret<UL>`, `Ret<ULV>`,
 /// `Ret<UK>`, the closure type), calls of a body that did not miss
-/// (`CLZC<int>`, `CLPC<int>`), an alias over a clean type named as a
-/// qualifier (`Ret<UN4>`).
-const WP5062_NS_COMPLETE: [&str; 20] = [
+/// (`CLZC<int>`, `CLPC<int>`), a closure's invocability via its written
+/// signature (`Inv<..>`), and a clean type named as a qualifier (`Ret<UN4>`).
+const WP5062_NS_COMPLETE: [&str; 21] = [
     "alias:CLZC<int>",
     "alias:CLPC<int>",
+    "alias:Inv<(lambda)>",
     "alias:Ret<ULV>",
     "alias:Ret<UK>",
     "alias:Ret<USC>",
@@ -40822,12 +40814,11 @@ const WP5062_NS_COMPLETE: [&str; 20] = [
     "alias:Ret<UI>",
     "alias:Ret<UN4>",
 ];
-/// The lambdas' keys, by enclosing variable or function: written and
-/// deduced return types charge, their clean twins do not, and a body under a
-/// written return type that missed charges the call (conservatively: the
-/// call's type does not read it); a lambda in a function body is the same.
+/// Call type keys by enclosing variable or function. A missed part read by
+/// the written or deduced return type charges, including in a function body.
+/// A miss confined to a body under a written return type leaves the key clear.
 const WP5062_NS_LAMBDAS: [(&str, &str); 6] =
-    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "1"), ("blk()", "1"), ("blkc()", "0")];
+    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "0"), ("blk()", "1"), ("blkc()", "0")];
 
 /// The account of the `Call` key over the closure of the lambda in
 /// namespace-scope variable or function `var`, read from the dump (the
@@ -40905,7 +40896,7 @@ static_assert(k19::value == {yes} && k20::value == {yes} && k24::value == {yes})
 static_assert(k25::value == {yes} && k26::value == {yes} && __is_same(k27, Meta) == {yes});
 static_assert(__is_same(c1, Meta) && __is_same(c3, Meta) && __is_same(c6, Meta));
 static_assert(__is_same(c7, Meta) && __is_same(c8, Meta) && __is_same(c9, Meta));
-static_assert(__is_same(c12, Meta) && __is_same(o13, Meta) && __is_same(c14, Meta));
+static_assert(__is_same(c12, Meta) && __is_same(c13, Meta) && __is_same(c14, Meta));
 static_assert(__is_same(c15, Meta &) && c16::value && __is_same(c21, Meta));
 static_assert(__is_same(c22, int) && __is_same(c23, int) && __is_same(c27, Meta));
 static_assert(__is_same(k28, Meta) == {yes} && __is_same(k29, Meta &) == {yes});
@@ -40915,7 +40906,7 @@ static_assert(__is_same(o2, const bool *) && __is_same(c32, decltype(lamw)));
 static_assert(k33::value == {yes} && __is_same(k34, IC<bool, {yes}>));
 static_assert(k35::value == {yes} && k36::value == {yes} && k37::value == {yes});
 static_assert(k38::value == {yes} && k39::value == {yes} && k40::value == {yes});
-static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(o44, bool));
+static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(c44, bool));
 static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
 static_assert(k45::value == {yes} && k46::value == {yes} && k47::value == {yes});
 static_assert(k48::value == {yes} && k49::value == {yes} && k50::value == {yes});
@@ -40953,12 +40944,287 @@ static_assert(k64::value == {yes});
     }
 }
 
+/// A body read at an executed indirect call must charge even when no
+/// expression on the call path names the closure type. A local lambda
+/// also needs a body bit when its definition has no enclosing holder.
+/// See spec/ast.md §18.14.11.
+#[test]
+fn wp5084_lambda_body_reads() {
+    let src = r"
+template<bool Value> struct Bit { static constexpr bool value = Value; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(ValueType)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+
+inline auto ns = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+inline auto generic = [](auto x) -> bool {
+    using A = typename Reads<decltype(x)>::type;
+    return __is_same(A, int);
+};
+using Pointer = bool (*)();
+constexpr Pointer ptr = +decltype(ns){};
+constexpr bool (*generic_ptr)(long) = decltype(generic){};
+constexpr bool call(Pointer p) { return p(); }
+struct Ctor { bool value; constexpr Ctor(Pointer p) : value(p()) {} };
+constexpr bool relay(int n) { return ptr() && n; }
+void warm_without_a_key() { static_assert(relay(1) == noexcept(Test<long>())); }
+
+template<class T> using Immediate = Bit<(+decltype(ns){})() && sizeof(T)>;
+template<class T> using Stored = Bit<ptr() && sizeof(T)>;
+template<class T> using Generic = Bit<generic_ptr(static_cast<long>(sizeof(T)))>;
+template<class T> using Passed = Bit<call(ptr) && sizeof(T)>;
+template<class T> using Constructed = Bit<Ctor(ptr).value && sizeof(T)>;
+template<class T> using MemoPath = Bit<relay(sizeof(T) > 0)>;
+template<class T> using Address = Bit<((+decltype(ns){}) != nullptr) && sizeof(T)>;
+template<class T> using Skipped = Bit<(sizeof(T) == 0) && ptr()>;
+using A = Immediate<int>;
+using B = Stored<int>;
+using G = Generic<int>;
+using C = Passed<int>;
+using E = Constructed<int>;
+using M = MemoPath<int>;
+using N = Address<int>;
+using S = Skipped<int>;
+static_assert(A::value == noexcept(Test<long>()) && B::value == A::value && G::value == A::value);
+static_assert(C::value == A::value && E::value == A::value && M::value == A::value);
+static_assert(N::value && !S::value);
+
+template<class F> using LocalType = decltype(F{}());
+template<class F> using LocalValue = Bit<F{}()>;
+template<class F> using LocalGenericType = decltype(F{}(0));
+template<class F> using LocalGenericValue = Bit<F{}(0)>;
+void ordinary_block() {
+    auto lambda = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+    auto generic = [](auto) -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+    using Type = LocalType<decltype(lambda)>;
+    using GenericType = LocalGenericType<decltype(generic)>;
+    static_assert(decltype(generic){}(0) == noexcept(Test<long>()));
+    using Value = LocalValue<decltype(lambda)>;
+    using GenericValue = LocalGenericValue<decltype(generic)>;
+    static_assert(__is_same(Type, bool) && __is_same(GenericType, bool));
+    static_assert(Value::value == noexcept(Test<long>()) && GenericValue::value == Value::value);
+}
+";
+    for compat in [19, 22] {
+        for ty in ["int", "long"] {
+            let twin = src.replace("ValueType", ty);
+            let (accounts, dump) = key_accounts("lambda_body_reads.cpp", &twin, compat);
+            for key in [
+                "Immediate<int>",
+                "Stored<int>",
+                "Generic<int>",
+                "Passed<int>",
+                "Constructed<int>",
+                "MemoPath<int>",
+                "LocalValue<(lambda)>",
+                "LocalGenericValue<(lambda)>",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in [
+                "Address<int>",
+                "Skipped<int>",
+                "LocalType<(lambda)>",
+                "LocalGenericType<(lambda)>",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}")),
+                    Some(&Some(0)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// A required trait read in an instantiated constexpr body replays the
+/// failed candidates without a performer (spec/ast.md §18.14.12). The
+/// original trait and constructor places survive, but cannot account for
+/// the extra attempt. Reduced from the libstdc++ regex fixtures.
+#[test]
+fn wp5084_required_trait_replay_preserves_the_original_places() {
+    use kiln_ast::written_refs::{
+        DeductionExtra, DeductionStep, PlaceIncomplete, SelectionPlace, SubstKind, SubstOutcome,
+        TokenLessRole,
+    };
+
+    let declarations = r"
+template<class> struct No {};
+struct S {
+  S(const S&);
+  template<class U, class = typename No<U>::type> S(const U&);
+  S& operator=(const S&);
+  template<class U> typename No<U>::type operator=(const U&);
+};
+template<class T, class U> inline constexpr bool build = __is_constructible(T, U);
+template<class T, class U> inline constexpr bool assign = __is_assignable(T, U);
+";
+    let body = r"
+template<class T> constexpr bool test() {
+  if constexpr (build<T, T&>) {
+    if constexpr (assign<const T&, T>) return false;
+    return true;
+  }
+  return false;
+}
+static_assert(test<S>());
+";
+    let direct = "static_assert(build<S, S&> && !assign<const S&, S>);";
+    for (read, replay) in [(direct, false), (body, true)] {
+        for copy in [false, true] {
+            let use_ctor = if copy { "S copy(S& x) { return S(x); }" } else { "" };
+            let src = format!("{declarations}{read}\n{use_ctor}");
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: true,
+                std: kiln_lex::Std::Cxx26,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, _| {
+                let refs = &ast.written_refs;
+                let certified = refs.subst_certified(ast);
+                let mut seen = [false; 2];
+                for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                    let step = DeductionExtra::decode(key.extra).unwrap().step;
+                    let ctor = step == DeductionStep::Default;
+                    assert!(ctor || step == DeductionStep::Signature);
+                    seen[usize::from(ctor)] = true;
+                    assert_eq!(key.outcome, SubstOutcome::Failed);
+                    assert!(certified[id.index()]);
+                    let places = refs.subst_attempt_places(id);
+                    assert_eq!(places.len(), 1 + usize::from(ctor && copy));
+                    assert!(places.iter().any(|p| matches!(p, SelectionPlace::SpecEntry { .. })));
+                    if ctor && copy {
+                        assert!(places.iter().any(|p| matches!(p, SelectionPlace::TokenLess(t)
+                            if refs.token_less(*t).role == TokenLessRole::SelectedCtor)));
+                    }
+                    let expected = if replay {
+                        Some(PlaceIncomplete::UnsweptSpecReplay)
+                    } else if ctor && copy {
+                        None
+                    } else {
+                        Some(PlaceIncomplete::UnrecordedSelection)
+                    };
+                    assert_eq!(refs.subst_place_incomplete(id), expected, "{src}");
+                    assert_eq!(refs.subst_discard_marks(id).is_empty(), replay, "{src}");
+                }
+                assert_eq!(seen, [true, true]);
+            });
+        }
+    }
+}
+
+/// Required constant evaluations inside a constexpr body account for values
+/// already folded into the body, even when the caller cannot see the call.
+/// See spec/ast.md §18.14.11.
+#[test]
+fn wp5084_nested_constexpr_body_evaluations() {
+    let src = r"
+template<bool Value> struct Bit { static constexpr bool value = Value; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(ValueType)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+
+inline auto lam = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+inline auto clean = []() -> bool { return true; };
+using Ptr = bool (*)();
+constexpr bool call(Ptr p) { return p(); }
+constexpr bool dirtyfn() { using A = Reads<long>::type; return __is_same(A, int); }
+
+constexpr bool direct_arg() { return Bit<decltype(lam){}()>::value; }
+constexpr bool indirect_arg() { return Bit<call(+decltype(lam){})>::value; }
+constexpr bool plain_if() { if constexpr ((+decltype(lam){})()) return true; else return false; }
+template<class T> constexpr bool template_arg() { return Bit<decltype(lam){}()>::value; }
+template<class T> constexpr bool template_if() {
+    if constexpr ((+decltype(lam){})()) return true; else return false;
+}
+template<class T> constexpr bool template_local() { constexpr bool v = call(+decltype(lam){}); return v; }
+template<class T> struct Class {
+    static constexpr bool member() { if constexpr ((+decltype(lam){})()) return true; else return false; }
+};
+template<class F> constexpr bool dependent_arg() { return Bit<F{}()>::value; }
+template<class F> struct DependentClass {
+    static constexpr bool member() { if constexpr ((+F{})()) return true; else return false; }
+};
+constexpr bool plain_arg_control() { return Bit<dirtyfn()>::value; }
+constexpr bool clean_arg() { return Bit<call(+decltype(clean){})>::value; }
+constexpr bool skipped_arg() { return Bit<false && call(+decltype(lam){})>::value; }
+
+template<class T> using KDirect = Bit<direct_arg() && sizeof(T)>;
+template<class T> using KIndirect = Bit<indirect_arg() && sizeof(T)>;
+template<class T> using KIf = Bit<plain_if() && sizeof(T)>;
+template<class T> using KTemplateArg = Bit<template_arg<T>()>;
+template<class T> using KTemplateIf = Bit<template_if<T>()>;
+template<class T> using KLocal = Bit<template_local<T>()>;
+template<class T> using KMember = Bit<Class<T>::member()>;
+template<class F> using KDependentArg = Bit<dependent_arg<F>()>;
+template<class F> using KDependentMember = Bit<DependentClass<F>::member()>;
+template<class T> using Q1 = Bit<plain_arg_control() && sizeof(T)>;
+template<class T> using KClean = Bit<clean_arg() && sizeof(T)>;
+template<class T> using KSkipped = Bit<skipped_arg() && sizeof(T)>;
+constexpr bool expected = noexcept(Test<long>());
+static_assert(KDirect<int>::value == expected && KIndirect<int>::value == expected);
+static_assert(KIf<int>::value == expected && KTemplateArg<int>::value == expected);
+static_assert(KTemplateIf<int>::value == expected && KLocal<int>::value == expected);
+static_assert(KMember<int>::value == expected && Q1<int>::value == expected);
+static_assert(KDependentArg<decltype(lam)>::value == expected);
+static_assert(KDependentMember<decltype(lam)>::value == expected);
+static_assert(KClean<int>::value);
+static_assert(!KSkipped<int>::value);
+";
+    for compat in [19, 22] {
+        for ty in ["int", "long"] {
+            let twin = src.replace("ValueType", ty);
+            let (accounts, dump) = key_accounts("nested_body_evaluations.cpp", &twin, compat);
+            for key in [
+                "KDirect",
+                "KIndirect",
+                "KIf",
+                "KTemplateArg",
+                "KTemplateIf",
+                "KLocal",
+                "KMember",
+                "Q1",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<int>")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in ["KDependentArg", "KDependentMember"] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<(lambda)>")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in ["KClean", "KSkipped"] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<int>")),
+                    Some(&Some(0)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// The keys of `extent-namespace-read-coverage.cpp` charged under both
 /// values: a typedef or alias named in a nested-name-specifier, a call
 /// through a `constexpr` variable holding a closure (conservative, a clean
-/// one included), an unevaluated operand over a class (by default-deny:
-/// conservative over a clean class, and over a class whose member missed
-/// or whose fact came from a read no bit holds), the satisfaction keys
+/// one included), an unevaluated operand over a class whose member missed
+/// or whose fact came from a read no bit holds, the satisfaction keys
 /// under the readers of a requires-clause or concept that reads outside
 /// every extent, and, through the body closure (WP-4641), the readers of a
 /// class member's declaration, of a `constexpr` function's or generic
@@ -40971,12 +41237,13 @@ static_assert(k64::value == {yes});
 /// under the variable's first declaration (WP-5058). This charges readers
 /// that bound that declaration before the definition (`XA11`, `XA11S`) or
 /// that read it from a template-head default (`XB4`). A missed explicit
-/// specialization head sets the primary
-/// template's bit, read by `XA12` and `XA12V`. A missed class partial
-/// specialization head sets its own bit, read when `XA13` chooses a pattern
-/// (WP-5106). A missed class template default argument sets its template's
-/// bit, read by `XB4B` and `XB10`.
-const WP5062_COVERAGE_CHARGED: [&str; 67] = [
+/// specialization head sets the primary template's bit, read by `XA12` and
+/// `XA12V`. A missed class partial specialization head sets its own bit, read
+/// when `XA13` chooses a pattern (WP-5106). A missed class template default
+/// argument sets its template's bit, read by `XB4B` and `XB10`. A template's
+/// requires-clause holds its non-dependent reads (WP-5095), charging `XB9`
+/// and `XB13`.
+const WP5062_COVERAGE_CHARGED: [&str; 66] = [
     "alias:XB4B<int>",
     "alias:XB10<int>",
     "alias:XA12<Meta>",
@@ -41000,9 +41267,6 @@ const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XQ1<int>",
     "alias:XQ2<int>",
     "alias:XQ3<int>",
-    "alias:XO1<int>",
-    "alias:XO2<int>",
-    "alias:Ret<UO4>",
     "alias:XR1<int>",
     "alias:XR2<int>",
     "alias:XR3<int>",
@@ -41026,8 +41290,10 @@ const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XS4<int>",
     "alias:Ret<UA7>",
     "alias:XB8<int>",
+    "alias:XB9<int>",
     "alias:XB11<int>",
     "alias:XB12<int>",
+    "alias:XB13<int>",
     "alias:XB16A<int>",
     "alias:XB16B<int>",
     "alias:XB16C<int>",
@@ -41045,14 +41311,16 @@ const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XS11<int>",
     "alias:XS12<int>",
 ];
-/// The clean twins, type-identity and earlier-instantiation controls,
-/// accounted trait `XO3` (WP-5058), and open readers `XB9` and `XB13`
-/// stay complete in both worlds.
-const WP5062_COVERAGE_COMPLETE: [&str; 15] = [
+/// The clean twins, type-identity and earlier-instantiation controls, and
+/// proved `noexcept`, `requires`-expression, and class-property trait rows
+/// under namespace-scope declaration extents (`XO1`, `XO2`, `XO3`, `Ret<UO4>`;
+/// WP-5058, WP-5099) stay complete in both worlds.
+const WP5062_COVERAGE_COMPLETE: [&str; 16] = [
     "alias:Ret<UC1>",
+    "alias:XO1<int>",
+    "alias:XO2<int>",
     "alias:XO3<int>",
-    "alias:XB9<int>",
-    "alias:XB13<int>",
+    "alias:Ret<UO4>",
     "alias:XA10<CE9>",
     "alias:XA10Identity<D6>",
     "alias:XA10Identity<E9>",
@@ -43657,10 +43925,8 @@ fn wp5102_deduction_base_choice_reads_flip_twins() {
 /// `noexcept(W<long>())`; with `W`'s noexcept over `sizeof(int)` every
 /// deduction over it fails and its key charges, over `sizeof(long)` they
 /// succeed and commit no key, while the keyed callers charge in both twins.
-/// Controls (`fc`, `fx`, `fd`) stay complete in both. `fbp` and `fbdp`
-/// charge in both: the partial specialization of `vbp` they delegate to has
-/// a `noexcept` operator in its initializer, which its namespace-scope
-/// declaration extent charges (conservative, WP-5062).
+/// Controls (`fc`, `fx`, `fd`, `fs`, `b3`) and the proved-`noexcept` partial
+/// specialization readers (`vbp`, `fbp`, `fbdp`; WP-5099) stay complete in both.
 #[test]
 fn wp5102_deduction_value_reads_flip_twins() {
     const FAILED: [&str; 8] = [
@@ -43673,15 +43939,16 @@ fn wp5102_deduction_value_reads_flip_twins() {
         "deduce:fb<long>",
         "deduce:fbd<long>",
     ];
-    const CONTROLS: [&str; 5] = [
+    const CONTROLS: [&str; 8] = [
         "deduce:fc<int>",
         "deduce:fx<int>",
         "deduce:fd<NoDef>",
         "deduce:fs<NoDef>",
         "deduce:b3<long>",
+        "deduce:fbp<long>",
+        "deduce:fbdp<long>",
+        "partial:vbp<long, void>",
     ];
-    const CONSERVATIVE: [&str; 3] =
-        ["deduce:fbp<long>", "deduce:fbdp<long>", "partial:vbp<long, void>"];
     let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
     for compat in [19, 22] {
         for size in ["int", "long"] {
@@ -43701,9 +43968,6 @@ fn wp5102_deduction_value_reads_flip_twins() {
             }
             for label in CONTROLS {
                 assert_eq!(accounts.get(label), Some(&Some(0)), "{label} {ctx}");
-            }
-            for label in CONSERVATIVE {
-                assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
             }
             // A read in the signature delegates to the read value's complete
             // key, as one in a default template argument does.
@@ -46758,5 +47022,1379 @@ void run(S &s, S *p, SP sp) {
             assert_wp5232_explicit_object_f_calls(ast, compat);
             assert_wp5232_explicit_object_g_and_sf(ast, compat);
         });
+    }
+}
+
+/// Shared C++20 prelude for the WP-5095 pattern-bit read-coverage tests:
+/// `W<long>()`'s `noexcept` flips between `sizeof(int)` (`false`) and
+/// `sizeof(long)` (`true`), while the `*Clean` / `TrBC` / `D6C` / `GTC`
+/// controls stay fully recorded.
+fn wp5095_prelude(size: &str, warm_primer: bool) -> String {
+    let primer = if warm_primer {
+        "\
+static_assert(noexcept(W<long>()) || !noexcept(W<long>()));
+static_assert(Cm<D6> || !Cm<D6>);
+static_assert(BaseSel<long>::pick > 0);
+"
+    } else {
+        ""
+    };
+    format!(
+        "\
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+template <bool B, class A, class Alt> struct Pick {{ using type = A; }};
+template <class A, class Alt> struct Pick<false, A, Alt> {{ using type = Alt; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct TrB {{ using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; }};
+template <class T> struct TrBC {{ using type = typename Pick<__is_same(T, long), Meta, Other>::type; }};
+template <class T> struct Box {{ T t; using type = T; }};
+struct BaseMeta {{ static constexpr int pick = 1; }};
+struct BaseOther {{ static constexpr int pick = 2; }};
+template <class T> struct BaseSel : Pick<noexcept(W<T>()), BaseMeta, BaseOther>::type {{}};
+template <class T> struct BaseSelClean : Pick<__is_same(T, long), BaseMeta, BaseOther>::type {{}};
+struct D6 : TrB<long>::type {{}};
+struct D6C : TrBC<long>::type {{}};
+struct S {{ constexpr operator D6 *() const {{ return nullptr; }} }};
+struct SC {{ constexpr operator D6C *() const {{ return nullptr; }} }};
+struct X {{ int v; constexpr X(Meta *) : v(1) {{}} constexpr X(Other *) : v(2) {{}} }};
+template <class U> concept Cm = requires(U *p) {{ X(p).v; }} && X((U *)nullptr).v == 1;
+template <class U> concept CleanConcept = __is_base_of(Meta, U);
+using GT = Box<TrB<long>::type>;
+using GTC = Box<TrBC<long>::type>;
+constexpr bool vb = noexcept(W<long>());
+constexpr bool vbc = __is_same(long, long);
+{primer}"
+    )
+}
+
+/// WP-5095 (spec/ast.md §18.14.11): class-template member pattern bits cover
+/// non-dependent static members (variable, `noexcept`, concept-id), member
+/// enumerators, default member initializers (including base-choice reads),
+/// non-dependent base clauses, member typedefs, member function return types,
+/// member `noexcept`-specifiers, member trailing/template requires-clauses,
+/// member function default arguments (including base-choice reads, without
+/// over-charging explicit-argument calls or unrelated members), and hidden
+/// friends in both class templates and non-template classes without bases.
+fn wp5095_check_matrix(
+    file: &str,
+    append_body: impl Fn(&mut String, &str, &str),
+    charged: &[&str],
+    complete: &[&str],
+) {
+    for compat in [19, 22] {
+        for warm in [false, true] {
+            for (size, yes, one_or_two) in [("int", "false", "2"), ("long", "true", "1")] {
+                let mut src = wp5095_prelude(size, warm);
+                append_body(&mut src, yes, one_or_two);
+                let (accounts, dump) = key_accounts(file, &src, compat);
+                for &label in charged {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(1)),
+                        "{label} warm={warm} sizeof({size}) compat={compat}:\n{dump}"
+                    );
+                }
+                for &label in complete {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(0)),
+                        "{label} warm={warm} sizeof({size}) compat={compat}:\n{dump}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Tested in both value worlds, cold and warm orders, at compat 19 and 22,
+/// with clean twins staying complete.
+#[test]
+fn wp5095_class_template_members_pattern_bits() {
+    let charged = [
+        "alias:StaticVarKey<int>",
+        "alias:StaticConceptKey<int>",
+        "alias:MemberEnumKey<int>",
+        "alias:DefaultMemInitKey<int>",
+        "alias:DefaultMemInitBaseKey<int>",
+        "alias:NonDepBaseKey<int>",
+        "alias:MemberTypedefKey<int>",
+        "alias:MemberFnRetKey<int>",
+        "alias:MemberNoexceptKey<int>",
+        "alias:MemberReqKey<int>",
+        "alias:MemberFnTmplReqKey<int>",
+        "alias:MemberDefaultArgBaseUse<int>",
+        "alias:HiddenFriendTmplKey<int>",
+        "alias:HiddenFriendNonTmplDefaultKey<int>",
+        "alias:HiddenFriendNonTmplReqKey<int>",
+    ];
+    let complete = [
+        "alias:StaticVarCleanKey<int>",
+        "alias:StaticConceptCleanKey<int>",
+        "alias:MemberEnumCleanKey<int>",
+        "alias:DefaultMemInitCleanKey<int>",
+        "alias:NonDepBaseCleanKey<int>",
+        "alias:MemberTypedefCleanKey<int>",
+        "alias:MemberFnRetCleanKey<int>",
+        "alias:MemberNoexceptCleanKey<int>",
+        "alias:MemberReqCleanKey<int>",
+        "alias:MemberDefaultArgBaseExplicit<int>",
+        "alias:MemberDefaultArgBaseUnrelated<int>",
+        "alias:HiddenFriendNonTmplCleanKey<int>",
+    ];
+    wp5095_check_matrix("wp5095_members.cpp", wp5095_members_body, &charged, &complete);
+}
+
+fn wp5095_members_body(src: &mut String, yes: &str, one_or_two: &str) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        src,
+        "\
+template <class T> struct StaticVarHost {{ static constexpr bool k = vb; }};
+template <class T> struct StaticVarCleanHost {{ static constexpr bool k = vbc; }};
+template <class T> using StaticVarKey = IC<bool, StaticVarHost<T>::k>;
+template <class T> using StaticVarCleanKey = IC<bool, StaticVarCleanHost<T>::k>;
+using u_sv = StaticVarKey<int>;
+using u_svc = StaticVarCleanKey<int>;
+
+template <class T> struct StaticConceptHost {{ static constexpr int k = Cm<D6> ? 1 : 2; }};
+template <class T> struct StaticConceptCleanHost {{ static constexpr int k = CleanConcept<D6C> ? 1 : 2; }};
+template <class T> using StaticConceptKey = IC<int, StaticConceptHost<T>::k>;
+template <class T> using StaticConceptCleanKey = IC<int, StaticConceptCleanHost<T>::k>;
+using u_sc = StaticConceptKey<int>;
+using u_scc = StaticConceptCleanKey<int>;
+
+template <class T> struct MemberEnumHost {{ enum {{ k = vb }}; }};
+template <class T> struct MemberEnumCleanHost {{ enum {{ k = vbc }}; }};
+template <class T> using MemberEnumKey = IC<int, MemberEnumHost<T>::k>;
+template <class T> using MemberEnumCleanKey = IC<int, MemberEnumCleanHost<T>::k>;
+using u_me = MemberEnumKey<int>;
+using u_mec = MemberEnumCleanKey<int>;
+
+template <class T> struct DefaultMemInitHost {{ bool m = vb; }};
+template <class T> struct DefaultMemInitBaseHost {{ int m = BaseSel<long>::pick; }};
+template <class T> struct DefaultMemInitCleanHost {{ bool m = vbc; }};
+template <class T> using DefaultMemInitKey = IC<bool, DefaultMemInitHost<T>{{}}.m>;
+template <class T> using DefaultMemInitBaseKey = IC<int, DefaultMemInitBaseHost<T>{{}}.m>;
+template <class T> using DefaultMemInitCleanKey = IC<bool, DefaultMemInitCleanHost<T>{{}}.m>;
+using u_dmi = DefaultMemInitKey<int>;
+using u_dmib = DefaultMemInitBaseKey<int>;
+using u_dmic = DefaultMemInitCleanKey<int>;
+
+template <class T> struct NonDepBaseHost : Pick<vb, Meta, Other>::type {{}};
+template <class T> struct NonDepBaseCleanHost : Pick<vbc, Meta, Other>::type {{}};
+template <class T> using NonDepBaseKey = IC<bool, __is_base_of(Meta, NonDepBaseHost<T>)>;
+template <class T> using NonDepBaseCleanKey = IC<bool, __is_base_of(Meta, NonDepBaseCleanHost<T>)>;
+using u_ndb = NonDepBaseKey<int>;
+using u_ndbc = NonDepBaseCleanKey<int>;
+
+template <class T> struct MemberTypedefHost {{ using type = typename Pick<vb, Meta, Other>::type; }};
+template <class T> struct MemberTypedefCleanHost {{ using type = typename Pick<vbc, Meta, Other>::type; }};
+template <class T> using MemberTypedefKey = typename MemberTypedefHost<T>::type;
+template <class T> using MemberTypedefCleanKey = typename MemberTypedefCleanHost<T>::type;
+using u_mt = MemberTypedefKey<int>;
+using u_mtc = MemberTypedefCleanKey<int>;
+
+template <class T> struct MemberFnRetHost {{ static TrB<long>::type f(); }};
+template <class T> struct MemberFnRetCleanHost {{ static TrBC<long>::type f(); }};
+template <class T> using MemberFnRetKey = decltype(MemberFnRetHost<T>::f());
+template <class T> using MemberFnRetCleanKey = decltype(MemberFnRetCleanHost<T>::f());
+using u_mfr = MemberFnRetKey<int>;
+using u_mfrc = MemberFnRetCleanKey<int>;
+
+template <class T> struct MemberNoexceptHost {{ MemberNoexceptHost() noexcept(noexcept(W<long>())); }};
+template <class T> struct MemberNoexceptCleanHost {{ MemberNoexceptCleanHost() noexcept(true); }};
+template <class T> using MemberNoexceptKey = IC<bool, __is_nothrow_constructible(MemberNoexceptHost<T>)>;
+template <class T> using MemberNoexceptCleanKey = IC<bool, __is_nothrow_constructible(MemberNoexceptCleanHost<T>)>;
+using u_mne = MemberNoexceptKey<int>;
+using u_mnec = MemberNoexceptCleanKey<int>;
+
+template <class T> struct MemberReqHost {{
+  static Meta f() requires(noexcept(W<long>()));
+  static Other f();
+  template <class U> static Meta g(U) requires(noexcept(W<long>()));
+  static Other g(...);
+}};
+template <class T> struct MemberReqCleanHost {{
+  static Meta f() requires(sizeof(T) > 0);
+  static Other f();
+}};
+template <class T> using MemberReqKey = decltype(MemberReqHost<T>::f());
+template <class T> using MemberFnTmplReqKey = decltype(MemberReqHost<T>::g(T{{}}));
+template <class T> using MemberReqCleanKey = decltype(MemberReqCleanHost<T>::f());
+using u_mr = MemberReqKey<int>;
+using u_mftr = MemberFnTmplReqKey<int>;
+using u_mrc = MemberReqCleanKey<int>;
+"
+    );
+    wp5095_members_body_tail(src, yes, one_or_two);
+}
+
+fn wp5095_members_body_tail(src: &mut String, yes: &str, one_or_two: &str) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        src,
+        "\
+template <class T> struct MemberDefaultArgBaseHost {{
+  static int f(int x = BaseSel<long>::pick);
+  static int ok();
+}};
+template <class T> using MemberDefaultArgBaseUse = decltype(MemberDefaultArgBaseHost<T>::f());
+template <class T> using MemberDefaultArgBaseExplicit = decltype(MemberDefaultArgBaseHost<T>::f(0));
+template <class T> using MemberDefaultArgBaseUnrelated = decltype(MemberDefaultArgBaseHost<T>::ok());
+using u_mdau = MemberDefaultArgBaseUse<int>;
+using u_mdae = MemberDefaultArgBaseExplicit<int>;
+using u_mdao = MemberDefaultArgBaseUnrelated<int>;
+
+template <class X> struct HiddenFriendTmplHost {{
+  template <class T, class U = GT::type> friend U hf_tmpl_def(HiddenFriendTmplHost *, T) {{ return {{}}; }}
+}};
+template <class T> using HiddenFriendTmplKey = decltype(hf_tmpl_def((HiddenFriendTmplHost<T> *)nullptr, T{{}}));
+using u_hft = HiddenFriendTmplKey<int>;
+
+struct HiddenFriendNonTmplHost {{
+  template <class T, class U = GT::type> friend U hf_nontmpl_def(HiddenFriendNonTmplHost *, T) {{ return {{}}; }}
+  template <class T> friend Meta hf_nontmpl_req(HiddenFriendNonTmplHost *, T) requires(noexcept(W<long>())) {{ return {{}}; }}
+}};
+Other hf_nontmpl_req(...);
+struct HiddenFriendNonTmplCleanHost {{
+  template <class T, class U = GTC::type> friend U hf_nontmpl_clean(HiddenFriendNonTmplCleanHost *, T) {{ return {{}}; }}
+}};
+template <class T> using HiddenFriendNonTmplDefaultKey = decltype(hf_nontmpl_def((HiddenFriendNonTmplHost *)nullptr, T{{}}));
+template <class T> using HiddenFriendNonTmplReqKey = decltype(hf_nontmpl_req((HiddenFriendNonTmplHost *)nullptr, T{{}}));
+template <class T> using HiddenFriendNonTmplCleanKey = decltype(hf_nontmpl_clean((HiddenFriendNonTmplCleanHost *)nullptr, T{{}}));
+using u_hfntd = HiddenFriendNonTmplDefaultKey<int>;
+using u_hfntr = HiddenFriendNonTmplReqKey<int>;
+using u_hfntc = HiddenFriendNonTmplCleanKey<int>;
+
+static_assert(u_sv::value == {yes} && u_svc::value);
+static_assert(u_sc::value == {one_or_two} && u_scc::value == 1);
+static_assert((u_me::value == 1) == {yes} && u_mec::value == 1);
+static_assert(u_dmi::value == {yes} && u_dmib::value == {one_or_two} && u_dmic::value);
+static_assert(u_ndb::value == {yes} && u_ndbc::value);
+static_assert(__is_same(u_mt, Meta) == {yes} && __is_same(u_mtc, Meta));
+static_assert(__is_same(u_mfr, Meta) == {yes} && __is_same(u_mfrc, Meta));
+static_assert(u_mne::value == {yes} && u_mnec::value);
+static_assert(__is_same(u_mr, Meta) == {yes} && __is_same(u_mftr, Meta) == {yes} && __is_same(u_mrc, Meta));
+static_assert(__is_same(u_mdau, int) && __is_same(u_mdae, int) && __is_same(u_mdao, int));
+static_assert(__is_same(u_hft, Meta) == {yes});
+static_assert(__is_same(u_hfntd, Meta) == {yes} && __is_same(u_hfntr, Meta) == {yes} && __is_same(u_hfntc, Meta));
+"
+    );
+}
+
+/// WP-5095 (spec/ast.md §18.14.11): function-template non-dependent default
+/// arguments (constexpr and non-constexpr, parameter-scoped so explicit
+/// arguments stay complete) and function-template non-dependent
+/// requires-clauses (head and trailing, plain `noexcept` and lambda), in both
+/// value worlds and cold/warm orders, at compat 19 and 22, with clean twins
+/// staying complete.
+#[test]
+fn wp5095_function_template_defaults_and_requires_clauses() {
+    let charged = [
+        "alias:FnDefConstexprKey<int>",
+        "alias:FnDefNonConstexprBaseKey<int>",
+        "alias:FnHeadReqNoexceptKey<int>",
+        "alias:FnHeadReqVarKey<int>",
+        "alias:FnTrailingReqLambdaKey<int>",
+        "alias:FnTrailingReqNoexceptKey<int>",
+    ];
+    let complete = [
+        "alias:FnDefConstexprCleanKey<int>",
+        "alias:FnDefNonConstexprExplicitKey<int>",
+        "alias:FnHeadReqDepCleanKey<int>",
+        "alias:FnHeadReqNonDepCleanKey<int>",
+        "alias:FnTrailingReqCleanKey<int>",
+    ];
+    wp5095_check_matrix("wp5095_fn_tmpl.cpp", wp5095_fn_tmpl_body, &charged, &complete);
+}
+
+fn wp5095_fn_tmpl_body(src: &mut String, yes: &str, _one_or_two: &str) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        src,
+        "\
+template <class T> constexpr bool fn_def_ce(T, bool b = noexcept(W<long>())) {{ return b; }}
+template <class T> constexpr bool fn_def_ce_clean(T, bool b = true) {{ return b; }}
+template <class T> int fn_def_base(T, int x = BaseSel<long>::pick);
+template <class T> using FnDefConstexprKey = IC<bool, fn_def_ce(T{{}})>;
+template <class T> using FnDefConstexprCleanKey = IC<bool, fn_def_ce_clean(T{{}})>;
+template <class T> using FnDefNonConstexprBaseKey = decltype(fn_def_base(T{{}}));
+template <class T> using FnDefNonConstexprExplicitKey = decltype(fn_def_base(T{{}}, 0));
+using u_fdc = FnDefConstexprKey<int>;
+using u_fdcc = FnDefConstexprCleanKey<int>;
+using u_fdb = FnDefNonConstexprBaseKey<int>;
+using u_fdbe = FnDefNonConstexprExplicitKey<int>;
+
+template <class T> requires(noexcept(W<long>())) Meta fn_hreq_ne(T);
+Other fn_hreq_ne(...);
+template <class T> requires(vb) Meta fn_hreq_vb(T);
+Other fn_hreq_vb(...);
+template <class T> Meta fn_treq_lam(T) requires([]() -> bool {{ return noexcept(W<long>()); }}());
+Other fn_treq_lam(...);
+template <class T> Meta fn_treq_ne(T) requires(noexcept(W<long>()));
+Other fn_treq_ne(...);
+template <class T> requires(sizeof(T) > 0) Meta fn_hreq_dep_clean(T);
+Other fn_hreq_dep_clean(...);
+template <class T> requires(sizeof(int) > 0) Meta fn_hreq_nondep_clean(T);
+Other fn_hreq_nondep_clean(...);
+template <class T> Meta fn_treq_clean(T) requires(__is_same(T, int));
+Other fn_treq_clean(...);
+
+template <class T> using FnHeadReqNoexceptKey = decltype(fn_hreq_ne(T{{}}));
+template <class T> using FnHeadReqVarKey = decltype(fn_hreq_vb(T{{}}));
+template <class T> using FnTrailingReqLambdaKey = decltype(fn_treq_lam(T{{}}));
+template <class T> using FnTrailingReqNoexceptKey = decltype(fn_treq_ne(T{{}}));
+template <class T> using FnHeadReqDepCleanKey = decltype(fn_hreq_dep_clean(T{{}}));
+template <class T> using FnHeadReqNonDepCleanKey = decltype(fn_hreq_nondep_clean(T{{}}));
+template <class T> using FnTrailingReqCleanKey = decltype(fn_treq_clean(T{{}}));
+using u_hrne = FnHeadReqNoexceptKey<int>;
+using u_hrvb = FnHeadReqVarKey<int>;
+using u_trlam = FnTrailingReqLambdaKey<int>;
+using u_trne = FnTrailingReqNoexceptKey<int>;
+using u_hrdc = FnHeadReqDepCleanKey<int>;
+using u_hrndc = FnHeadReqNonDepCleanKey<int>;
+using u_trc = FnTrailingReqCleanKey<int>;
+
+static_assert(u_fdc::value == {yes} && u_fdcc::value);
+static_assert(__is_same(u_fdb, int) && __is_same(u_fdbe, int));
+static_assert(__is_same(u_hrne, Meta) == {yes} && __is_same(u_hrvb, Meta) == {yes});
+static_assert(__is_same(u_trlam, Meta) == {yes} && __is_same(u_trne, Meta) == {yes});
+static_assert(__is_same(u_hrdc, Meta) && __is_same(u_hrndc, Meta) && __is_same(u_trc, Meta));
+"
+    );
+}
+
+/// WP-5095 (spec/ast.md §18.14.11): template-head default arguments (non-type
+/// variable/conversion/`noexcept`, type naming a missed nested-name-specifier
+/// alias, and lambdas with written/deduced return types, non-generic and
+/// generic) across class, alias, function, and variable templates, plus
+/// concept definitions, in both value worlds and cold/warm orders at compat
+/// 19 and 22, with clean twins staying complete.
+#[test]
+fn wp5095_template_head_defaults_and_concept_definitions() {
+    let charged = [
+        "alias:ClassHeadNttpVarKey<int>",
+        "alias:ClassHeadNttpConvKey<int>",
+        "alias:ClassHeadTypeAliasKey<int>",
+        "alias:ClassHeadLamNoexceptKey<int>",
+        "alias:ClassHeadLamAliasKey<int>",
+        "alias:AliasHeadNttpConvKey<int>",
+        "alias:AliasHeadTypeAliasKey<int>",
+        "alias:AliasHeadLamNoexceptKey<int>",
+        "alias:AliasHeadLamAliasKey<int>",
+        "alias:FnHeadTypeAliasKey<int>",
+        "alias:FnHeadNttpConvKey<int>",
+        "alias:FnHeadLamNoexceptKey<int>",
+        "alias:FnHeadLamAliasKey<int>",
+        "alias:VarHeadTypeAliasKey<int>",
+        "alias:VarHeadNttpConvKey<int>",
+        "alias:VarHeadLamNoexceptKey<int>",
+        "alias:VarHeadLamAliasKey<int>",
+        "alias:ConceptLamKey<int>",
+    ];
+    let complete = [
+        "alias:ClassHeadNttpCleanKey<int>",
+        "alias:ClassHeadTypeCleanKey<int>",
+        "alias:ClassHeadLamCleanKey<int>",
+        "alias:AliasHeadTypeCleanKey<int>",
+        "alias:AliasHeadLamCleanKey<int>",
+        "alias:FnHeadTypeCleanKey<int>",
+        "alias:VarHeadTypeCleanKey<int>",
+        "alias:ConceptLamCleanKey<int>",
+    ];
+    wp5095_check_matrix("wp5095_heads.cpp", wp5095_heads_body, &charged, &complete);
+}
+
+fn wp5095_heads_body(src: &mut String, yes: &str, one_or_two: &str) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        src,
+        "\
+// Class template head defaults
+template <class T, bool B = vb> struct ClassHeadNttpVar {{ using type = IC<bool, B>; }};
+template <class T, int N = X(S{{}}).v> struct ClassHeadNttpConv {{ static constexpr int k = N; }};
+template <class T, int N = X(SC{{}}).v> struct ClassHeadNttpClean {{ static constexpr int k = N; }};
+template <class T, class U = GT::type> struct ClassHeadTypeAlias {{ using type = U; }};
+template <class T, class U = GTC::type> struct ClassHeadTypeClean {{ using type = U; }};
+template <class L = decltype([]() -> bool {{ return noexcept(W<long>()); }})> struct ClassHeadLamNoexcept {{ using type = L; }};
+template <class L = decltype([](auto...) -> bool {{ return __is_same(GT::type, Meta); }})> struct ClassHeadLamAlias {{ using type = L; }};
+template <class L = decltype([]() -> bool {{ return true; }})> struct ClassHeadLamClean {{ using type = L; }};
+template <class T> using ClassHeadNttpVarKey = typename ClassHeadNttpVar<T>::type;
+template <class T> using ClassHeadNttpConvKey = IC<int, ClassHeadNttpConv<T>::k>;
+template <class T> using ClassHeadNttpCleanKey = IC<int, ClassHeadNttpClean<T>::k>;
+template <class T> using ClassHeadTypeAliasKey = typename ClassHeadTypeAlias<T>::type;
+template <class T> using ClassHeadTypeCleanKey = typename ClassHeadTypeClean<T>::type;
+template <class T> using ClassHeadLamNoexceptKey = IC<bool, ClassHeadLamNoexcept<>::type{{}}() && sizeof(T)>;
+template <class T> using ClassHeadLamAliasKey = IC<bool, ClassHeadLamAlias<>::type{{}}() && sizeof(T)>;
+template <class T> using ClassHeadLamCleanKey = IC<bool, ClassHeadLamClean<>::type{{}}() && sizeof(T)>;
+using u_chnv = ClassHeadNttpVarKey<int>;
+using u_chnc = ClassHeadNttpConvKey<int>;
+using u_chncl = ClassHeadNttpCleanKey<int>;
+using u_chta = ClassHeadTypeAliasKey<int>;
+using u_chtc = ClassHeadTypeCleanKey<int>;
+using u_chln = ClassHeadLamNoexceptKey<int>;
+using u_chla = ClassHeadLamAliasKey<int>;
+using u_chlc = ClassHeadLamCleanKey<int>;
+
+// Alias template head defaults
+template <class T, int N = X(S{{}}).v> using AliasHeadNttpConv = IC<int, N>;
+template <class T, class U = GT::type> using AliasHeadTypeAlias = U;
+template <class T, class U = GTC::type> using AliasHeadTypeClean = U;
+template <class T, class L = decltype([]() -> bool {{ return noexcept(W<long>()); }})> using AliasHeadLamNoexcept = L;
+template <class T, class L = decltype([](auto...) {{ return __is_same(GT::type, Meta); }})> using AliasHeadLamAlias = L;
+template <class T, class L = decltype([]() -> bool {{ return true; }})> using AliasHeadLamClean = L;
+template <class T> using AliasHeadNttpConvKey = AliasHeadNttpConv<T>;
+template <class T> using AliasHeadTypeAliasKey = AliasHeadTypeAlias<T>;
+template <class T> using AliasHeadTypeCleanKey = AliasHeadTypeClean<T>;
+template <class T> using AliasHeadLamNoexceptKey = IC<bool, AliasHeadLamNoexcept<T>{{}}() && sizeof(T)>;
+template <class T> using AliasHeadLamAliasKey = IC<bool, AliasHeadLamAlias<T>{{}}() && sizeof(T)>;
+template <class T> using AliasHeadLamCleanKey = IC<bool, AliasHeadLamClean<T>{{}}() && sizeof(T)>;
+using u_ahnc = AliasHeadNttpConvKey<int>;
+using u_ahta = AliasHeadTypeAliasKey<int>;
+using u_ahtc = AliasHeadTypeCleanKey<int>;
+using u_ahln = AliasHeadLamNoexceptKey<int>;
+using u_ahla = AliasHeadLamAliasKey<int>;
+using u_ahlc = AliasHeadLamCleanKey<int>;
+
+// Function template head defaults
+template <class T, class U = GT::type> U fn_head_type_alias(T);
+template <class T, class U = GTC::type> U fn_head_type_clean(T);
+template <class T, int N = X(S{{}}).v> constexpr int fn_head_nttp_conv(T) {{ return N; }}
+template <class T, class L = decltype([]() -> bool {{ return noexcept(W<long>()); }})> constexpr bool fn_head_lam_ne(T) {{ return L{{}}(); }}
+template <class T, class L = decltype([](auto...) -> bool {{ return __is_same(GT::type, Meta); }})> constexpr bool fn_head_lam_al(T) {{ return L{{}}(); }}
+template <class T> using FnHeadTypeAliasKey = decltype(fn_head_type_alias(T{{}}));
+template <class T> using FnHeadTypeCleanKey = decltype(fn_head_type_clean(T{{}}));
+template <class T> using FnHeadNttpConvKey = IC<int, fn_head_nttp_conv(T{{}})>;
+template <class T> using FnHeadLamNoexceptKey = IC<bool, fn_head_lam_ne(T{{}})>;
+template <class T> using FnHeadLamAliasKey = IC<bool, fn_head_lam_al(T{{}})>;
+using u_fhta = FnHeadTypeAliasKey<int>;
+using u_fhtc = FnHeadTypeCleanKey<int>;
+using u_fhnc = FnHeadNttpConvKey<int>;
+using u_fhln = FnHeadLamNoexceptKey<int>;
+using u_fhla = FnHeadLamAliasKey<int>;
+
+// Variable template head defaults
+template <class T, class U = GT::type> constexpr bool var_head_type_alias = __is_same(U, Meta);
+template <class T, class U = GTC::type> constexpr bool var_head_type_clean = __is_same(GTC::type, Meta);
+template <class T, int N = X(S{{}}).v> constexpr int var_head_nttp_conv = N;
+template <class T, class L = decltype([]() -> bool {{ return noexcept(W<long>()); }})> constexpr bool var_head_lam_ne = L{{}}();
+template <class T, class L = decltype([](auto...) -> bool {{ return __is_same(GT::type, Meta); }})> constexpr bool var_head_lam_al = L{{}}();
+template <class T> using VarHeadTypeAliasKey = IC<bool, var_head_type_alias<T>>;
+template <class T> using VarHeadTypeCleanKey = IC<bool, var_head_type_clean<T>>;
+template <class T> using VarHeadNttpConvKey = IC<int, var_head_nttp_conv<T>>;
+template <class T> using VarHeadLamNoexceptKey = IC<bool, var_head_lam_ne<T>>;
+template <class T> using VarHeadLamAliasKey = IC<bool, var_head_lam_al<T>>;
+using u_vhta = VarHeadTypeAliasKey<int>;
+using u_vhtc = VarHeadTypeCleanKey<int>;
+using u_vhnc = VarHeadNttpConvKey<int>;
+using u_vhln = VarHeadLamNoexceptKey<int>;
+using u_vhla = VarHeadLamAliasKey<int>;
+
+// Concept definitions
+template <class T> concept ConceptLam = []() -> bool {{ return noexcept(W<long>()); }}() && sizeof(T) > 0;
+template <class T> concept ConceptLamClean = []() -> bool {{ return true; }}() && sizeof(T) > 0;
+template <class T> using ConceptLamKey = IC<bool, ConceptLam<T>>;
+template <class T> using ConceptLamCleanKey = IC<bool, ConceptLamClean<T>>;
+using u_cl = ConceptLamKey<int>;
+using u_clc = ConceptLamCleanKey<int>;
+
+static_assert(u_chnv::value == {yes} && u_chnc::value == {one_or_two} && u_chncl::value == 1);
+static_assert(__is_same(u_chta, Meta) == {yes} && __is_same(u_chtc, Meta));
+static_assert(u_chln::value == {yes} && u_chla::value == {yes} && u_chlc::value);
+static_assert(u_ahnc::value == {one_or_two} && __is_same(u_ahta, Meta) == {yes} && __is_same(u_ahtc, Meta));
+static_assert(u_ahln::value == {yes} && u_ahla::value == {yes} && u_ahlc::value);
+static_assert(__is_same(u_fhta, Meta) == {yes} && __is_same(u_fhtc, Meta) && u_fhnc::value == {one_or_two});
+static_assert(u_fhln::value == {yes} && u_fhla::value == {yes});
+static_assert(u_vhta::value == {yes} && u_vhtc::value && u_vhnc::value == {one_or_two});
+static_assert(u_vhln::value == {yes} && u_vhla::value == {yes});
+static_assert(u_cl::value == {yes} && u_clc::value);
+"
+    );
+}
+
+fn wp5095_pch_key_accounts(
+    prefix_src: &str,
+    consumer_src: &str,
+    compat: u32,
+) -> (std::collections::BTreeMap<String, Option<u16>>, String) {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    use kiln_lex::Std;
+    use kiln_parse::{continue_preprocessed, new_sema, parse_prefix};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_snap::{Reader, Writer};
+
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let hdr = sm.add_virtual("wp5095_prefix.h", prefix_src.to_owned()).expect("loc");
+    let mut pp_opts = PpOptions::new(Std::Cxx20);
+    pp_opts.main_is_header = true;
+    pp_opts.parser_pragmas = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(hdr);
+    let opts = ParseOptions {
+        std: Std::Cxx20,
+        clang_compat: compat,
+        written_refs: true,
+        written_ref_keys: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let pref = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(pref.ready, Ok(()), "compat {compat}: prefix not at rest");
+    assert_eq!(engine.error_count(), 0, "compat {compat}: {:?}", sink.diagnostics());
+    let mut w = Writer::canonical();
+    w.put(&sm);
+    w.put(&interner);
+    pref.sema.snap_put(&mut w).expect("snap_put");
+    let bytes = w.into_bytes();
+
+    let mut r = Reader::new(&bytes);
+    let sm2: SourceManager = r.get().expect("sm");
+    let interner2: Arc<Interner> = r.get().expect("interner");
+    let sink2 = MemorySink::new();
+    let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), sink2.clone());
+    let mut sema2 = new_sema(
+        Arc::clone(&interner2),
+        &engine2,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    sema2.snap_restore(&mut r).expect("snap_restore");
+    r.finish().expect("end of stream");
+
+    let main_file = sm2.add_virtual("wp5095_consumer.cpp", consumer_src.to_owned()).expect("loc");
+    let mut main_pp_opts = PpOptions::new(Std::Cxx20);
+    main_pp_opts.parser_pragmas = true;
+    let mut main_pp = Preprocessor::new(&sm2, &engine2, &interner2, main_pp_opts);
+    main_pp.enter_main_file(main_file);
+    let target = Target::for_arch(Arch::X86_64);
+    let (tu, _) = continue_preprocessed(sema2, main_pp, &target, &opts);
+    assert_eq!(engine2.error_count(), 0, "compat {compat}: {:?}", sink2.diagnostics());
+
+    let ast = &tu.ast;
+    let dump = ast.written_refs.dump(ast, &sm2, None);
+    let mut accounts = std::collections::BTreeMap::new();
+    for (_, key) in ast.written_refs.subst_keys() {
+        let tmpl = ast
+            .decls
+            .get(key.template)
+            .name()
+            .as_ident()
+            .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
+        let args: Vec<String> = ast
+            .types
+            .args(key.args)
+            .iter()
+            .map(|a| match a.view() {
+                ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+                v => format!("{v:?}"),
+            })
+            .collect();
+        let _ = accounts.insert(
+            format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", ")),
+            key.unaccounted(),
+        );
+    }
+    (accounts, dump)
+}
+
+/// WP-5095 (spec/ast.md §18.14.11): pattern bits set while parsing a header
+/// (function-template requires-clauses, member default arguments reading a
+/// missed base choice, hidden friends without bases, member templates) are
+/// carried through a PCH snapshot in `extent_miss` / `exc_spec_miss` /
+/// `body_miss` with no format change, and clean twins stay complete.
+#[test]
+fn wp5095_pattern_bits_survive_pch_snapshot() {
+    let prefix_src = format!(
+        "{}\
+template <class T> requires(noexcept(W<long>())) Meta pch_hreq(T);
+Other pch_hreq(...);
+template <class T> Meta pch_treq(T) requires([]() -> bool {{ return noexcept(W<long>()); }}());
+Other pch_treq(...);
+template <class T> requires(sizeof(T) > 0) Meta pch_req_clean(T);
+Other pch_req_clean(...);
+template <class T> struct PchMemDef {{
+  static int f(int x = BaseSel<long>::pick);
+  static int ok();
+}};
+struct PchHiddenFriend {{
+  template <class T, class U = GT::type> friend U pch_hf(PchHiddenFriend *, T) {{ return {{}}; }}
+}};
+struct PchHiddenFriendClean {{
+  template <class T, class U = GTC::type> friend U pch_hfc(PchHiddenFriendClean *, T) {{ return {{}}; }}
+}};
+",
+        wp5095_prelude("int", true)
+    );
+    let consumer_src = "\
+template <class T> using PchHeadReqKey = decltype(pch_hreq(T{}));
+template <class T> using PchTrailReqKey = decltype(pch_treq(T{}));
+template <class T> using PchReqCleanKey = decltype(pch_req_clean(T{}));
+template <class T> using PchMemDefUse = decltype(PchMemDef<T>::f());
+template <class T> using PchMemDefExplicit = decltype(PchMemDef<T>::f(0));
+template <class T> using PchMemDefOk = decltype(PchMemDef<T>::ok());
+template <class T> using PchHiddenFriendKey = decltype(pch_hf((PchHiddenFriend *)nullptr, T{}));
+template <class T> using PchHiddenFriendCleanKey = decltype(pch_hfc((PchHiddenFriendClean *)nullptr, T{}));
+using u1 = PchHeadReqKey<int>;
+using u2 = PchTrailReqKey<int>;
+using u3 = PchReqCleanKey<int>;
+using u4 = PchMemDefUse<int>;
+using u5 = PchMemDefExplicit<int>;
+using u6 = PchMemDefOk<int>;
+using u7 = PchHiddenFriendKey<int>;
+using u8 = PchHiddenFriendCleanKey<int>;
+static_assert(__is_same(u1, Other) && __is_same(u2, Other) && __is_same(u3, Meta));
+static_assert(__is_same(u4, int) && __is_same(u5, int) && __is_same(u6, int));
+static_assert(__is_same(u7, Other) && __is_same(u8, Meta));
+";
+    for compat in [19u32, 22u32] {
+        let (accounts, dump) = wp5095_pch_key_accounts(&prefix_src, consumer_src, compat);
+        for label in [
+            "alias:PchHeadReqKey<int>",
+            "alias:PchTrailReqKey<int>",
+            "alias:PchMemDefUse<int>",
+            "alias:PchHiddenFriendKey<int>",
+        ] {
+            assert_eq!(accounts.get(label), Some(&Some(1)), "PCH {label} compat={compat}:\n{dump}");
+        }
+        for label in [
+            "alias:PchReqCleanKey<int>",
+            "alias:PchMemDefExplicit<int>",
+            "alias:PchMemDefOk<int>",
+            "alias:PchHiddenFriendCleanKey<int>",
+        ] {
+            assert_eq!(accounts.get(label), Some(&Some(0)), "PCH {label} compat={compat}:\n{dump}");
+        }
+    }
+}
+
+/// WP-5095 (spec/ast.md §18.14.11): pins the documented fail-closed
+/// over-charges alongside their complete unevaluated (`decltype`) controls at
+/// compat 19 and 22 (`verify_written_refs: true`), across cold, warm, and
+/// pre-instantiated orders and both value worlds:
+/// - constant-evaluated explicit-argument calls and `noexcept(...)` calls to a
+///   templated function with a missed default argument;
+/// - explicit-argument calls and unrelated members of a non-template class
+///   whose member default argument missed;
+/// - explicit template arguments replacing a missed template-head default
+///   argument (class and variable templates);
+/// - a clean sibling member or clean hidden friend (template or non-template)
+///   of a class template whose other member missed (including when the
+///   specialization is already pre-instantiated), contrasted with a clean
+///   hidden friend of a non-template class beside a missed static member
+///   (which stays complete).
+#[test]
+fn wp5095_known_fail_closed_over_charges() {
+    let charged = [
+        "alias:ConstexprExplicitFnDefaultKey<int>",
+        "alias:ConstexprExplicitMemberDefaultKey<int>",
+        "alias:NoexceptExplicitFnDefaultKey<int>",
+        "alias:NonTemplateClassExplicitDefaultKey<int>",
+        "alias:NonTemplateClassUnrelatedMemberKey<int>",
+        "alias:ClassHeadExplicitArgKey<int>",
+        "alias:VarHeadExplicitArgKey<int>",
+        "alias:SiblingMemberCleanKey<int>",
+        "alias:ClassTmplHiddenFriendTmplKey<int>",
+        "alias:ClassTmplHiddenFriendPlainKey<int>",
+    ];
+    let complete = [
+        "alias:DecltypeExplicitFnDefaultKey<int>",
+        "alias:DecltypeExplicitMemberDefaultKey<int>",
+        "alias:NonTmplHiddenFriendCleanKey<int>",
+    ];
+    for compat in [19u32, 22u32] {
+        for (warm, pre_inst) in [(false, false), (true, false), (true, true)] {
+            for size in ["int", "long"] {
+                let mut src = wp5095_prelude(size, warm);
+                wp5095_over_charges_body(&mut src, pre_inst);
+                let (accounts, dump) = key_accounts("wp5095_over_charges.cpp", &src, compat);
+                for label in charged {
+                    assert!(
+                        accounts.get(label).copied().flatten().is_some_and(|n| n >= 1),
+                        "{label} warm={warm} pre={pre_inst} sizeof({size}) compat={compat}:\n{dump}"
+                    );
+                }
+                for label in complete {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(0)),
+                        "{label} warm={warm} pre={pre_inst} sizeof({size}) compat={compat}:\n{dump}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn wp5095_over_charges_body(src: &mut String, pre_inst: bool) {
+    use std::fmt::Write as _;
+
+    let pre = if pre_inst {
+        "using pre_sib = SiblingMemHost<int>; static_assert(pre_sib::z == 3);\n"
+    } else {
+        ""
+    };
+    let _ = write!(
+        src,
+        "\
+extern W<long> wl_obj;
+template <class T> constexpr bool fn_ce_def_exp(T, bool b = vb) {{ return b; }}
+template <class T> void fn_ne_def_exp(T, const W<long> & = W<long>{{}}) noexcept;
+template <class T> struct MemCeDefExpHost {{
+  static constexpr int f(int x = BaseSel<long>::pick) {{ return x; }}
+}};
+struct NonTmplDefHost {{
+  static int f(int x = BaseSel<long>::pick);
+  static int ok();
+}};
+template <class T, int N = X(S{{}}).v> struct ClassHeadExpHost {{ static constexpr int k = N; }};
+template <class T, bool B = vb> constexpr bool var_head_exp = B;
+template <class T> struct SiblingMemHost {{
+  static Meta f(TrB<long>::type *);
+  static Other f(...);
+  static constexpr int z = 3;
+}};
+template <class X> struct ClassTmplFriendTmplHost {{
+  static constexpr bool m = vb;
+  template <class T> friend int hf_tmpl_clean(ClassTmplFriendTmplHost *, T) {{ return 3; }}
+}};
+template <class X> struct ClassTmplFriendPlainHost {{
+  static constexpr bool m = vb;
+  friend int hf_plain_clean(ClassTmplFriendPlainHost *, int) {{ return 3; }}
+}};
+struct NonTmplFriendCleanHost {{
+  static constexpr bool m = vb;
+  template <class T> friend int hf_nontmpl_clean(NonTmplFriendCleanHost *, T) {{ return 3; }}
+}};
+{pre}\
+template <class T> using ConstexprExplicitFnDefaultKey = IC<bool, fn_ce_def_exp(T{{}}, true)>;
+template <class T> using DecltypeExplicitFnDefaultKey = decltype(fn_ce_def_exp(T{{}}, true));
+template <class T> using ConstexprExplicitMemberDefaultKey = IC<int, MemCeDefExpHost<T>::f(7)>;
+template <class T> using DecltypeExplicitMemberDefaultKey = decltype(MemCeDefExpHost<T>::f(7));
+template <class T> using NoexceptExplicitFnDefaultKey = IC<bool, noexcept(fn_ne_def_exp(T{{}}, wl_obj))>;
+template <class T> using NonTemplateClassExplicitDefaultKey = decltype(NonTmplDefHost::f(sizeof(T)));
+template <class T> using NonTemplateClassUnrelatedMemberKey = decltype(NonTmplDefHost::ok(), T{{}});
+template <class T> using ClassHeadExplicitArgKey = IC<int, ClassHeadExpHost<T, 7>::k>;
+template <class T> using VarHeadExplicitArgKey = IC<bool, var_head_exp<T, true>>;
+template <class T> using SiblingMemberCleanKey = IC<int, SiblingMemHost<T>::z>;
+template <class T> using ClassTmplHiddenFriendTmplKey = decltype(hf_tmpl_clean((ClassTmplFriendTmplHost<T> *)nullptr, T{{}}));
+template <class T> using ClassTmplHiddenFriendPlainKey = decltype(hf_plain_clean((ClassTmplFriendPlainHost<T> *)nullptr, 0));
+template <class T> using NonTmplHiddenFriendCleanKey = decltype(hf_nontmpl_clean((NonTmplFriendCleanHost *)nullptr, T{{}}));
+using u_ce_fn = ConstexprExplicitFnDefaultKey<int>;
+using u_dt_fn = DecltypeExplicitFnDefaultKey<int>;
+using u_ce_mem = ConstexprExplicitMemberDefaultKey<int>;
+using u_dt_mem = DecltypeExplicitMemberDefaultKey<int>;
+using u_ne_fn = NoexceptExplicitFnDefaultKey<int>;
+using u_nt_exp = NonTemplateClassExplicitDefaultKey<int>;
+using u_nt_ok = NonTemplateClassUnrelatedMemberKey<int>;
+using u_ch_exp = ClassHeadExplicitArgKey<int>;
+using u_vh_exp = VarHeadExplicitArgKey<int>;
+using u_sib = SiblingMemberCleanKey<int>;
+using u_ct_hft = ClassTmplHiddenFriendTmplKey<int>;
+using u_ct_hfp = ClassTmplHiddenFriendPlainKey<int>;
+using u_nt_hfc = NonTmplHiddenFriendCleanKey<int>;
+static_assert(u_ce_fn::value && __is_same(u_dt_fn, bool));
+static_assert(u_ce_mem::value == 7 && __is_same(u_dt_mem, int));
+static_assert(u_ne_fn::value && __is_same(u_nt_exp, int) && __is_same(u_nt_ok, int));
+static_assert(u_ch_exp::value == 7 && u_vh_exp::value && u_sib::value == 3);
+static_assert(__is_same(u_ct_hft, int) && __is_same(u_ct_hfp, int) && __is_same(u_nt_hfc, int));
+"
+    );
+}
+
+/// WP-5099 (`spec/ast.md` §18.14.11): precision of default-deny events under
+/// namespace-scope declaration extents. Clean `noexcept(...)`,
+/// `requires`-expressions (simple, compound `noexcept`, nested, and alias
+/// forms), `__is_pointer_interconvertible_base_of`, and
+/// `__is_layout_compatible` (over clean classes and enumerations) stay
+/// complete (`unaccounted=0`), while every corresponding value-flip twin that
+/// touches a missed exception specification, missed subobject, missed base
+/// choice, missed hidden friend, missed class extent, or missed enumeration
+/// underlying type stays charged (`unaccounted=1`) in both worlds at compat 19
+/// and 22 under `verify_written_refs: true`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers clean and value-flipping namespace-declaration precision cases at compat 19 and 22"
+)]
+fn wp5099_ns_decl_default_deny_precision_and_value_flip_twins() {
+    let base = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(SZ)); int x; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> using Ret = decltype(((T *)0)->f());
+constexpr bool vb = noexcept(W<long>());
+constexpr bool fb() { return noexcept(W<long>()); }
+
+// Clean classes, functions, and enumerations.
+struct PlainB {};
+struct PlainD : PlainB { int x; };
+void fn_ok() noexcept;
+struct HFC { friend void hf_ok(HFC) noexcept; };
+enum CleanE1 : int {};
+enum CleanE2 : int {};
+template <class T> struct EBox { T e; };
+
+// Missed / value-flipping twins.
+struct PQ1 { PQ1() noexcept(vb); int x; };
+struct PQ2 { PQ1 m; int x; };
+struct PF { PF() noexcept(fb()); int x; };
+struct PF2 { PF m; int x; };
+void fn_bad() noexcept(vb);
+struct HF { friend void hf_bad(HF) noexcept(fb()); };
+struct CleanBase { CleanBase() noexcept(true); };
+struct ThrowBase { ThrowBase() noexcept(false); };
+template <class T> struct ChosenBase : Pick<noexcept(W<T>()), CleanBase, ThrowBase>::type { int x; };
+struct PQ3 { Pick<noexcept(W<long>()), int, char>::type x; };
+struct D6 : TrB<long>::type {};
+struct PL { char a[fb() ? 1 : 2]; };
+struct PL1 { char a[1]; };
+enum MissedE : Pick<noexcept(W<long>()), char, int>::type {};
+enum FixedCharE : char {};
+
+// 1. Clean namespace-scope declarations (must read complete: unaccounted=0).
+constexpr bool c_noex_cls = noexcept(PlainD());
+constexpr bool c_noex_fn = noexcept(fn_ok());
+constexpr bool c_noex_hf = noexcept(hf_ok(HFC{}));
+using c_noex_alias = IC<bool, noexcept(PlainD())>;
+struct UCNoexAlias { c_noex_alias f() const; };
+constexpr bool c_req_simple = requires { sizeof(PlainD); };
+constexpr bool c_req_cmpd = requires { { PlainD() } noexcept; };
+constexpr bool c_req_nested = requires { requires sizeof(PlainD) >= sizeof(int); };
+using c_req_alias = IC<bool, requires { sizeof(PlainD); }>;
+struct UCReqAlias { c_req_alias f() const; };
+constexpr bool c_pib = __is_pointer_interconvertible_base_of(PlainB, PlainD);
+using c_lc_cls = IC<bool, __is_layout_compatible(PlainD, PlainD)>;
+struct UCLcCls { c_lc_cls f() const; };
+constexpr bool c_lc_enum = __is_layout_compatible(CleanE1, CleanE2);
+using c_lc_ebox = IC<bool, __is_layout_compatible(EBox<CleanE1>, EBox<CleanE2>)>;
+struct UCLcEBox { c_lc_ebox f() const; };
+
+template <class T> using RNoexClsC = IC<bool, c_noex_cls && sizeof(T)>;
+template <class T> using RNoexFnC = IC<bool, c_noex_fn && sizeof(T)>;
+template <class T> using RNoexHfC = IC<bool, c_noex_hf && sizeof(T)>;
+template <class T> using RReqSimpleC = IC<bool, c_req_simple && sizeof(T)>;
+template <class T> using RReqCmpdC = IC<bool, c_req_cmpd && sizeof(T)>;
+template <class T> using RReqNestedC = IC<bool, c_req_nested && sizeof(T)>;
+template <class T> using RPibC = IC<bool, c_pib && sizeof(T)>;
+template <class T> using RLcEnumC = IC<bool, c_lc_enum && sizeof(T)>;
+
+using kc1 = RNoexClsC<int>;
+using kc2 = RNoexFnC<int>;
+using kc3 = RNoexHfC<int>;
+using kc4 = Ret<UCNoexAlias>;
+using kc5 = RReqSimpleC<int>;
+using kc6 = RReqCmpdC<int>;
+using kc7 = RReqNestedC<int>;
+using kc8 = Ret<UCReqAlias>;
+using kc9 = RPibC<int>;
+using kc10 = Ret<UCLcCls>;
+using kc11 = RLcEnumC<int>;
+using kc12 = Ret<UCLcEBox>;
+
+// 2. Must-charge value-flip twins (must read charged: unaccounted=1).
+constexpr bool b_noex_pq1 = noexcept(PQ1());
+constexpr bool b_noex_pq2 = noexcept(PQ2());
+constexpr bool b_noex_pf = noexcept(PF());
+constexpr bool b_noex_pf2 = noexcept(PF2());
+constexpr bool b_noex_w = noexcept(W<long>());
+constexpr bool b_noex_fn = noexcept(fn_bad());
+constexpr bool b_noex_hf = noexcept(hf_bad(HF{}));
+constexpr bool b_noex_base = noexcept(ChosenBase<long>());
+constexpr bool b_req_flip = requires { requires sizeof(PQ3) == sizeof(int); };
+constexpr bool b_req_pq3 = requires { sizeof(PQ3); };
+constexpr bool b_req_cmpd_pq1 = requires { { PQ1() } noexcept; };
+constexpr bool b_req_cmpd_w = requires { { W<long>() } noexcept; };
+constexpr bool b_req_nested = requires { requires noexcept(W<long>()); };
+constexpr bool b_pib = __is_pointer_interconvertible_base_of(Meta, D6);
+using b_lc_cls = IC<bool, __is_layout_compatible(PL, PL1)>;
+struct UBLcCls { b_lc_cls f() const; };
+constexpr bool b_lc_enum = __is_layout_compatible(MissedE, FixedCharE);
+using b_lc_ebox = IC<bool, __is_layout_compatible(EBox<MissedE>, EBox<FixedCharE>)>;
+struct UBLcEBox { b_lc_ebox f() const; };
+
+template <class T> using RNoexPq1 = IC<bool, b_noex_pq1 && sizeof(T)>;
+template <class T> using RNoexPq2 = IC<bool, b_noex_pq2 && sizeof(T)>;
+template <class T> using RNoexPf = IC<bool, b_noex_pf && sizeof(T)>;
+template <class T> using RNoexPf2 = IC<bool, b_noex_pf2 && sizeof(T)>;
+template <class T> using RNoexW = IC<bool, b_noex_w && sizeof(T)>;
+template <class T> using RNoexFnB = IC<bool, b_noex_fn && sizeof(T)>;
+template <class T> using RNoexHfB = IC<bool, b_noex_hf && sizeof(T)>;
+template <class T> using RNoexBaseB = IC<bool, b_noex_base && sizeof(T)>;
+template <class T> using RReqFlip = IC<bool, b_req_flip && sizeof(T)>;
+template <class T> using RReqPq3 = IC<bool, b_req_pq3 && sizeof(T)>;
+template <class T> using RReqCmpdPq1 = IC<bool, b_req_cmpd_pq1 && sizeof(T)>;
+template <class T> using RReqCmpdW = IC<bool, b_req_cmpd_w && sizeof(T)>;
+template <class T> using RReqNestedB = IC<bool, b_req_nested && sizeof(T)>;
+template <class T> using RPibB = IC<bool, b_pib && sizeof(T)>;
+template <class T> using RLcEnumB = IC<bool, b_lc_enum && sizeof(T)>;
+
+using kb1 = RNoexPq1<int>;
+using kb2 = RNoexPq2<int>;
+using kb3 = RNoexPf<int>;
+using kb4 = RNoexPf2<int>;
+using kb5 = RNoexW<int>;
+using kb6 = RNoexFnB<int>;
+using kb7 = RNoexHfB<int>;
+using kb8 = RNoexBaseB<int>;
+using kb9 = RReqFlip<int>;
+using kb10 = RReqPq3<int>;
+using kb11 = RReqCmpdPq1<int>;
+using kb12 = RReqCmpdW<int>;
+using kb13 = RReqNestedB<int>;
+using kb14 = RPibB<int>;
+using kb15 = Ret<UBLcCls>;
+using kb16 = RLcEnumB<int>;
+using kb17 = Ret<UBLcEBox>;
+
+static_assert(kc1::value && kc2::value && kc3::value && kc4::value);
+static_assert(kc5::value && kc6::value && kc7::value && kc8::value);
+static_assert(kc9::value && kc10::value && kc11::value && kc12::value);
+static_assert(kb1::value == EXPECT && kb2::value == EXPECT && kb3::value == EXPECT);
+static_assert(kb4::value == EXPECT && kb5::value == EXPECT && kb6::value == EXPECT);
+static_assert(kb7::value == EXPECT && kb8::value == EXPECT && kb9::value == EXPECT);
+static_assert(kb11::value == EXPECT && kb12::value == EXPECT && kb13::value == EXPECT);
+static_assert(kb14::value == EXPECT && kb15::value == EXPECT && kb16::value == EXPECT);
+static_assert(kb17::value == EXPECT);
+";
+
+    let complete = [
+        "alias:RNoexClsC<int>",
+        "alias:RNoexFnC<int>",
+        "alias:RNoexHfC<int>",
+        "alias:Ret<UCNoexAlias>",
+        "alias:RReqSimpleC<int>",
+        "alias:RReqCmpdC<int>",
+        "alias:RReqNestedC<int>",
+        "alias:Ret<UCReqAlias>",
+        "alias:RPibC<int>",
+        "alias:Ret<UCLcCls>",
+        "alias:RLcEnumC<int>",
+        "alias:Ret<UCLcEBox>",
+    ];
+    let charged = [
+        "alias:RNoexPq1<int>",
+        "alias:RNoexPq2<int>",
+        "alias:RNoexPf<int>",
+        "alias:RNoexPf2<int>",
+        "alias:RNoexW<int>",
+        "alias:RNoexFnB<int>",
+        "alias:RNoexHfB<int>",
+        "alias:RNoexBaseB<int>",
+        "alias:RReqFlip<int>",
+        "alias:RReqPq3<int>",
+        "alias:RReqCmpdPq1<int>",
+        "alias:RReqCmpdW<int>",
+        "alias:RReqNestedB<int>",
+        "alias:RPibB<int>",
+        "alias:Ret<UBLcCls>",
+        "alias:RLcEnumB<int>",
+        "alias:Ret<UBLcEBox>",
+    ];
+
+    for compat in [19u32, 22u32] {
+        for (sz, expect) in [("int", "false"), ("long", "true")] {
+            let src = base.replace("SZ", sz).replace("EXPECT", expect);
+            let (accounts, dump) = key_accounts("wp5099_ns_decl.cpp", &src, compat);
+            for label in complete {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sz={sz} compat={compat}:\n{dump}"
+                );
+            }
+            for label in charged {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sz={sz} compat={compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5099 (`spec/ast.md` §18.14.11): precision of default-deny events under
+/// satisfaction holders (both keyed `Satisfaction` scopes and keyless/trivial
+/// satisfaction checks, plus concept definitions with non-dependent operands),
+/// in both cold and warm (cache-hit) orders and both value-flip worlds, at
+/// compat 19 and 22 under `verify_written_refs: true`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers cold and warm satisfaction precision cases and value-flip twins at compat 19 and 22"
+)]
+fn wp5099_satisfaction_default_deny_precision_cold_and_warm() {
+    let common = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(SZ)); int x; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+constexpr bool vb = noexcept(W<long>());
+constexpr bool fb() { return noexcept(W<long>()); }
+
+struct PlainB {};
+struct PlainD : PlainB { int x; };
+template <class T> struct CleanBox { T v; int x; };
+template <class T> struct WrapW { W<T> m; int x; };
+struct PQ1 { PQ1() noexcept(vb); int x; };
+struct PF { PF() noexcept(fb()); int x; };
+struct CleanBase { CleanBase() noexcept(true); };
+struct ThrowBase { ThrowBase() noexcept(false); };
+template <class T> struct ChosenBase : Pick<noexcept(W<T>()), CleanBase, ThrowBase>::type { int x; };
+
+struct CleanTag { int x; void f() noexcept; };
+struct BadTag { int x; void f() noexcept(vb); };
+struct HFC { int x; friend void hf_sat(HFC) noexcept; };
+struct HFB { int x; friend void hf_sat(HFB) noexcept(fb()); };
+
+struct HasM { int m; int x; };
+struct NoM { int x; };
+struct DFlip : Pick<noexcept(W<long>()), HasM, NoM>::type {};
+struct PQ3 { Pick<noexcept(W<long>()), int, char>::type x; };
+struct D6 : TrB<long>::type { int x; };
+struct PL { char a[fb() ? 1 : 2]; int x; };
+struct PL1 { char a[1]; int x; };
+enum CleanE1 : int {};
+enum CleanE2 : int {};
+enum MissedE : Pick<noexcept(W<long>()), char, int>::type {};
+enum FixedCharE : char {};
+template <class T> struct EBox { T e; int x; };
+
+// 1. Keyless (trivial) concepts and keyed `Satisfaction` concepts using
+//    `noexcept(...)`, compound `{ ... } noexcept;`, `requires { ... }`, and
+//    `__is_layout_compatible` / `__is_pointer_interconvertible_base_of`.
+template <class T> concept TrivNoex = noexcept(T());
+template <class T> concept KeyedNoex = requires(T t) { t.x; } && noexcept(T());
+template <class T> concept TrivCmpdNoex = requires { { T() } noexcept; };
+template <class T> concept KeyedCmpdNoex = requires(T t) { { t.f() } noexcept; };
+template <class T> concept KeyedHfNoex = requires(T t) { { hf_sat(t) } noexcept; };
+template <class T> concept TrivReqSize = requires { sizeof(T); };
+template <class T> concept KeyedReqM = requires(T t) { t.m; };
+template <class T, class U> concept TrivLc = __is_layout_compatible(T, U);
+template <class T, class U> concept KeyedLc = requires(T t) { t.x; } && __is_layout_compatible(T, U);
+template <class B, class D> concept TrivPib = __is_pointer_interconvertible_base_of(B, D);
+template <class B, class D> concept KeyedPib = requires(D d) { d.x; } && __is_pointer_interconvertible_base_of(B, D);
+
+// 2. Concept definitions holding non-dependent `noexcept` / `requires` operands.
+template <class T> concept DefNoexClean = requires(T t) { t.x; } && noexcept(PlainD());
+template <class T> concept DefNoexMissed = requires(T t) { t.x; } && noexcept(W<long>());
+template <class T> concept DefReqClean = requires(T t) { t.x; } && requires { sizeof(PlainD); };
+template <class T> concept DefReqMissed = requires(T t) { t.x; } && requires { sizeof(PQ3); };
+";
+
+    let primers = r"
+static_assert(TrivNoex<PlainD> && TrivNoex<CleanBox<int>>);
+static_assert(TrivNoex<W<long>> == EXPECT && TrivNoex<PQ1> == EXPECT);
+static_assert(TrivNoex<PF> == EXPECT && TrivNoex<WrapW<long>> == EXPECT && TrivNoex<ChosenBase<long>> == EXPECT);
+static_assert(KeyedNoex<PlainD> && KeyedNoex<CleanBox<int>>);
+static_assert(KeyedNoex<W<long>> == EXPECT && KeyedNoex<PQ1> == EXPECT);
+static_assert(TrivCmpdNoex<PlainD> && TrivCmpdNoex<W<long>> == EXPECT && TrivCmpdNoex<PQ1> == EXPECT);
+static_assert(KeyedCmpdNoex<CleanTag> && KeyedCmpdNoex<BadTag> == EXPECT);
+static_assert(KeyedHfNoex<HFC> && KeyedHfNoex<HFB> == EXPECT);
+static_assert(TrivReqSize<PlainD> && TrivReqSize<PQ3>);
+static_assert(KeyedReqM<HasM> && KeyedReqM<DFlip> == EXPECT);
+static_assert(TrivLc<PlainD, PlainD> && TrivLc<CleanE1, CleanE2>);
+static_assert(TrivLc<PL, PL1> == EXPECT && TrivLc<MissedE, FixedCharE> == EXPECT);
+static_assert(TrivLc<EBox<CleanE1>, EBox<CleanE2>> && TrivLc<EBox<MissedE>, EBox<FixedCharE>> == EXPECT);
+static_assert(KeyedLc<PlainD, PlainD> && KeyedLc<PL, PL1> == EXPECT);
+static_assert(TrivPib<PlainB, PlainD> && TrivPib<Meta, D6> == EXPECT);
+static_assert(KeyedPib<PlainB, PlainD> && KeyedPib<Meta, D6> == EXPECT);
+static_assert(DefNoexClean<PlainD> && DefNoexMissed<PlainD> == EXPECT);
+static_assert(DefReqClean<PlainD> && DefReqMissed<PlainD>);
+";
+
+    let uses = r"
+template <class T> using ATrivNoex = IC<bool, TrivNoex<T>>;
+template <class T> using AKeyedNoex = IC<bool, KeyedNoex<T>>;
+template <class T> using ATrivCmpdNoex = IC<bool, TrivCmpdNoex<T>>;
+template <class T> using AKeyedCmpdNoex = IC<bool, KeyedCmpdNoex<T>>;
+template <class T> using AKeyedHfNoex = IC<bool, KeyedHfNoex<T>>;
+template <class T> using ATrivReqSize = IC<bool, TrivReqSize<T>>;
+template <class T> using AKeyedReqM = IC<bool, KeyedReqM<T>>;
+template <class T, class U> using ATrivLc = IC<bool, TrivLc<T, U>>;
+template <class T, class U> using AKeyedLc = IC<bool, KeyedLc<T, U>>;
+template <class B, class D> using ATrivPib = IC<bool, TrivPib<B, D>>;
+template <class B, class D> using AKeyedPib = IC<bool, KeyedPib<B, D>>;
+template <class T> using ADefNoexClean = IC<bool, DefNoexClean<T>>;
+template <class T> using ADefNoexMissed = IC<bool, DefNoexMissed<T>>;
+template <class T> using ADefReqClean = IC<bool, DefReqClean<T>>;
+template <class T> using ADefReqMissed = IC<bool, DefReqMissed<T>>;
+
+using sc1 = ATrivNoex<PlainD>;
+using sc2 = ATrivNoex<CleanBox<int>>;
+using sc3 = AKeyedNoex<PlainD>;
+using sc4 = AKeyedNoex<CleanBox<int>>;
+using sc5 = ATrivCmpdNoex<PlainD>;
+using sc6 = AKeyedCmpdNoex<CleanTag>;
+using sc7 = AKeyedHfNoex<HFC>;
+using sc8 = ATrivReqSize<PlainD>;
+using sc9 = AKeyedReqM<HasM>;
+using sc10 = ATrivLc<PlainD, PlainD>;
+using sc11 = ATrivLc<CleanE1, CleanE2>;
+using sc12 = ATrivLc<EBox<CleanE1>, EBox<CleanE2>>;
+using sc13 = AKeyedLc<PlainD, PlainD>;
+using sc14 = ATrivPib<PlainB, PlainD>;
+using sc15 = AKeyedPib<PlainB, PlainD>;
+using sc16 = ADefNoexClean<PlainD>;
+using sc17 = ADefReqClean<PlainD>;
+
+using sb1 = ATrivNoex<W<long>>;
+using sb2 = ATrivNoex<PQ1>;
+using sb3 = ATrivNoex<PF>;
+using sb4 = ATrivNoex<WrapW<long>>;
+using sb5 = ATrivNoex<ChosenBase<long>>;
+using sb6 = AKeyedNoex<W<long>>;
+using sb7 = AKeyedNoex<PQ1>;
+using sb8 = ATrivCmpdNoex<W<long>>;
+using sb9 = ATrivCmpdNoex<PQ1>;
+using sb10 = AKeyedCmpdNoex<BadTag>;
+using sb11 = AKeyedHfNoex<HFB>;
+using sb12 = ATrivReqSize<PQ3>;
+using sb13 = AKeyedReqM<DFlip>;
+using sb14 = ATrivLc<PL, PL1>;
+using sb15 = ATrivLc<MissedE, FixedCharE>;
+using sb16 = ATrivLc<EBox<MissedE>, EBox<FixedCharE>>;
+using sb17 = AKeyedLc<PL, PL1>;
+using sb18 = ATrivPib<Meta, D6>;
+using sb19 = AKeyedPib<Meta, D6>;
+using sb20 = ADefNoexMissed<PlainD>;
+using sb21 = ADefReqMissed<PlainD>;
+
+static_assert(sc1::value && sc2::value && sc3::value && sc4::value && sc5::value);
+static_assert(sc6::value && sc7::value && sc8::value && sc9::value && sc10::value);
+static_assert(sc11::value && sc12::value && sc13::value && sc14::value && sc15::value);
+static_assert(sc16::value && sc17::value);
+static_assert(sb1::value == EXPECT && sb2::value == EXPECT && sb3::value == EXPECT);
+static_assert(sb4::value == EXPECT && sb5::value == EXPECT && sb6::value == EXPECT);
+static_assert(sb7::value == EXPECT && sb8::value == EXPECT && sb9::value == EXPECT);
+static_assert(sb10::value == EXPECT && sb11::value == EXPECT && sb13::value == EXPECT);
+static_assert(sb14::value == EXPECT && sb15::value == EXPECT && sb16::value == EXPECT);
+static_assert(sb17::value == EXPECT && sb18::value == EXPECT && sb19::value == EXPECT);
+static_assert(sb20::value == EXPECT);
+";
+
+    let complete = [
+        "alias:ATrivNoex<PlainD>",
+        "alias:ATrivNoex<CleanBox<int>>",
+        "alias:AKeyedNoex<PlainD>",
+        "sat:KeyedNoex<PlainD>",
+        "alias:AKeyedNoex<CleanBox<int>>",
+        "sat:KeyedNoex<CleanBox<int>>",
+        "alias:ATrivCmpdNoex<PlainD>",
+        "alias:AKeyedCmpdNoex<CleanTag>",
+        "sat:KeyedCmpdNoex<CleanTag>",
+        "alias:AKeyedHfNoex<HFC>",
+        "sat:KeyedHfNoex<HFC>",
+        "alias:ATrivReqSize<PlainD>",
+        "alias:AKeyedReqM<HasM>",
+        "sat:KeyedReqM<HasM>",
+        "alias:ATrivLc<PlainD, PlainD>",
+        "alias:ATrivLc<CleanE1, CleanE2>",
+        "alias:ATrivLc<EBox<CleanE1>, EBox<CleanE2>>",
+        "alias:AKeyedLc<PlainD, PlainD>",
+        "sat:KeyedLc<PlainD, PlainD>",
+        "alias:ATrivPib<PlainB, PlainD>",
+        "alias:AKeyedPib<PlainB, PlainD>",
+        "sat:KeyedPib<PlainB, PlainD>",
+        "alias:ADefNoexClean<PlainD>",
+        "sat:DefNoexClean<PlainD>",
+        "alias:ADefReqClean<PlainD>",
+        "sat:DefReqClean<PlainD>",
+    ];
+    let charged_aliases = [
+        "alias:ATrivNoex<W<long>>",
+        "alias:ATrivNoex<PQ1>",
+        "alias:ATrivNoex<PF>",
+        "alias:ATrivNoex<WrapW<long>>",
+        "alias:ATrivNoex<ChosenBase<long>>",
+        "alias:ATrivCmpdNoex<W<long>>",
+        "alias:ATrivCmpdNoex<PQ1>",
+        "alias:ATrivReqSize<PQ3>",
+        "alias:ATrivLc<PL, PL1>",
+        "alias:ATrivLc<MissedE, FixedCharE>",
+        "alias:ATrivLc<EBox<MissedE>, EBox<FixedCharE>>",
+        "alias:ATrivPib<Meta, D6>",
+    ];
+    let charged_sats = [
+        "sat:KeyedNoex<W<long>>",
+        "sat:KeyedNoex<PQ1>",
+        "sat:KeyedCmpdNoex<BadTag>",
+        "sat:KeyedHfNoex<HFB>",
+        "sat:KeyedReqM<DFlip>",
+        "sat:KeyedLc<PL, PL1>",
+        "sat:KeyedPib<Meta, D6>",
+        "sat:DefNoexMissed<PlainD>",
+        "sat:DefReqMissed<PlainD>",
+    ];
+
+    for compat in [19u32, 22u32] {
+        for (sz, expect) in [("int", "false"), ("long", "true")] {
+            for warm in [false, true] {
+                let mut src = String::from(common);
+                if warm {
+                    src.push_str(primers);
+                }
+                src.push_str(uses);
+                let src = src.replace("SZ", sz).replace("EXPECT", expect);
+                let (accounts, dump) = key_accounts("wp5099_sat.cpp", &src, compat);
+                for label in complete {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(0)),
+                        "{label} sz={sz} warm={warm} compat={compat}:\n{dump}"
+                    );
+                }
+                for label in charged_aliases {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(1)),
+                        "{label} sz={sz} warm={warm} compat={compat}:\n{dump}"
+                    );
+                }
+                for label in charged_sats {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(1)),
+                        "{label} sz={sz} warm={warm} compat={compat}:\n{dump}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn constexpr_body_dag(depth: u32, keys: u32) -> String {
+    use std::fmt::Write as _;
+    let mut src = String::from("template<int V> struct Value {};\n");
+    for n in 0..depth {
+        let _ = writeln!(src, "constexpr int g{n}(int x) {{");
+        if n >= 2 {
+            let _ = writeln!(src, "  if (x < 0) return g{}(x) + g{}(x);", n - 1, n - 2);
+        }
+        let _ = writeln!(src, "  return x{};\n}}", " + (x & 0)".repeat(11));
+    }
+    let _ = writeln!(src, "template<int N> using Probe = Value<g{}(N)>;", depth - 1);
+    for n in 0..keys {
+        let _ = writeln!(src, "using R{n} = Probe<{n}>;");
+    }
+    src
+}
+
+/// A shared DAG's bodies are scanned once per generation. Their costs still
+/// count against each evaluation's budget, with the common children counted
+/// once. Parsing the same bodies with no evaluating key scans no closure.
+#[test]
+fn constexpr_bodies_memoizes_ast_work_and_preserves_budget() {
+    for compat in [19, 22] {
+        let measure = |depth, keys, expected| {
+            kiln_sema::reset_body_closure_work();
+            let (accounts, dump) =
+                key_accounts("constexpr_body_dag.cpp", &constexpr_body_dag(depth, keys), compat);
+            let probes: Vec<_> =
+                accounts.iter().filter(|(label, _)| label.starts_with("alias:Probe<")).collect();
+            assert_eq!(probes.len(), keys as usize, "depth {depth} compat {compat}:\n{dump}");
+            for (label, account) in probes {
+                assert_eq!(*account, Some(expected), "{label} depth {depth} compat {compat}");
+            }
+            kiln_sema::body_closure_work()
+        };
+        assert_eq!(measure(44, 0, 0), 0);
+        let once = measure(44, 1, 0);
+        assert!((3500..=4096).contains(&once), "compat {compat}: {once} actual visits");
+        assert_eq!(measure(44, 1000, 0), once, "compat {compat}");
+        let required = constexpr_body_dag(44, 0)
+            + "constexpr int within_body() {\n\
+                 if constexpr (g43(1) == 1) return 1; else return 0;\n\
+               }\n\
+               static_assert(within_body() == 1);\n\
+               using R0 = Probe<0>;\n";
+        kiln_sema::reset_body_closure_work();
+        let (accounts, dump) = key_accounts("constexpr_body_dag_required.cpp", &required, compat);
+        assert!(
+            accounts.iter().any(|(label, &account)| {
+                label.starts_with("alias:Probe<") && account == Some(0)
+            }),
+            "compat {compat}:\n{dump}"
+        );
+        assert_eq!(kiln_sema::body_closure_work(), once, "compat {compat}");
+
+        // Each charged alias also charges its namespace declaration extent.
+        // Those extent misses cannot invalidate the shared body walk.
+        assert_eq!(measure(50, 1000, 1), 4096, "compat {compat}");
+
+        let more_budget = constexpr_body_dag(50, 1)
+            + "template<int N> using Short = Value<g43(N)>;\nusing S = Short<0>;\n";
+        let (accounts, dump) = key_accounts("constexpr_body_dag_shorter.cpp", &more_budget, compat);
+        assert!(
+            accounts.iter().any(|(label, &account)| {
+                label.starts_with("alias:Short<") && account == Some(0)
+            }),
+            "compat {compat}:\n{dump}"
+        );
+
+        let mixed = constexpr_body_dag(44, 1)
+            + &format!(
+                "constexpr int extra(int x) {{ return x{}; }}\n\
+                 template<int N> using Extra = Value<extra(N)>;\nusing E = Extra<0>;\n\
+                 template<int N> using Both = Value<g43(N) + extra(N)>;\nusing B = Both<0>;\n",
+                " + (x & 0)".repeat(60)
+            );
+        let (accounts, dump) = key_accounts("constexpr_body_dag_mixed.cpp", &mixed, compat);
+        for (name, expected) in [("alias:Probe<", 0), ("alias:Extra<", 0), ("alias:Both<", 1)] {
+            assert!(
+                accounts
+                    .iter()
+                    .any(|(label, &account)| label.starts_with(name) && account == Some(expected)),
+                "{name} compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
+/// A replayed caller still observes a forward-declared callee's eventual
+/// body miss. The runtime path in both evaluations returns its parameter.
+#[test]
+fn constexpr_bodies_memo_observes_later_definition_miss() {
+    let src = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct Read { static constexpr bool value = noexcept(W<T>()); };
+template <int N> struct Value {};
+constexpr int later();
+constexpr int entry(int x) { return x < 0 ? later() : x; }
+template <int N> using Before = Value<entry(N)>;
+using First = Before<1>;
+constexpr int later() { return Read<long>::value ? 2 : 3; }
+template <int N> using After = Value<entry(N)>;
+using Second = After<1>;
+static_assert(__is_same(First, Second));
+";
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("constexpr_body_memo_later.cpp", src, compat);
+        let account = |name| {
+            accounts.iter().find_map(|(label, &account)| label.starts_with(name).then_some(account))
+        };
+        assert_eq!(account("alias:Before<"), Some(Some(0)), "compat {compat}:\n{dump}");
+        assert_eq!(account("alias:After<"), Some(Some(1)), "compat {compat}:\n{dump}");
     }
 }

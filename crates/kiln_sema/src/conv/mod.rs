@@ -611,16 +611,16 @@ pub fn source_bit_field(s: &Sema<'_, '_>, e: ExprId) -> Option<kiln_ast::DeclId>
 pub fn integral_promotion(s: &mut Sema<'_, '_>, e: ExprId) -> ExprId {
     let bw = bit_field_width(s, e);
     let e = decay(s, e);
-    promote_int(s, e, bw)
+    promote_int(s, e, bw, true)
 }
 
-fn promote_int(s: &mut Sema<'_, '_>, e: ExprId, bw: Option<u32>) -> ExprId {
+fn promote_int(s: &mut Sema<'_, '_>, e: ExprId, bw: Option<u32>, reads_enum: bool) -> ExprId {
     let t = ty(s, e);
     if !is_integral_or_unscoped_enum(s, t) {
         return e;
     }
     match promoted_type(s, t, bw) {
-        Some(p) => cast_to(s, CastKind::IntegralCast, e, p, None),
+        Some(p) => cast_to_impl(s, CastKind::IntegralCast, e, p, None, reads_enum),
         None => e,
     }
 }
@@ -630,6 +630,14 @@ fn promote_int(s: &mut Sema<'_, '_>, e: ExprId, bw: Option<u32>) -> ExprId {
 /// (`FloatingCast`; [basic.extended.fp] storage-only type), then the
 /// integral promotions.
 pub fn usual_unary_conversions(s: &mut Sema<'_, '_>, e: ExprId) -> ExprId {
+    usual_unary_conversions_reading_enum(s, e, true)
+}
+
+fn usual_unary_conversions_reading_enum(
+    s: &mut Sema<'_, '_>,
+    e: ExprId,
+    reads_enum: bool,
+) -> ExprId {
     let bw = bit_field_width(s, e);
     let e = decay(s, e);
     let t = ty(s, e);
@@ -639,7 +647,7 @@ pub fn usual_unary_conversions(s: &mut Sema<'_, '_>, e: ExprId) -> ExprId {
     if s.ast.types.builtin(t) == Some(kiln_ast::types::BuiltinType::Half) {
         return cast_to(s, CastKind::FloatingCast, e, QualType::FLOAT, None);
     }
-    promote_int(s, e, bw)
+    promote_int(s, e, bw, reads_enum)
 }
 
 /// clang's floating rank (`getFloatingRank`): `__bf16` < `_Float16` <

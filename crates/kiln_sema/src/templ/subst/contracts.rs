@@ -40,8 +40,9 @@ impl Substituter<'_, '_, '_> {
     /// definition `pdef` (or of the earlier declaration of the pattern
     /// that carries them) for the specialization `f`, whose parameters
     /// are in scope. A failed assertion is dropped and makes `f` invalid.
-    pub(crate) fn function_contracts(&mut self, f: DeclId, pdef: DeclId) {
-        let Some((src, stmts)) = self.sema.pattern_contracts(pdef) else { return };
+    /// Returns whether any assertion failed to substitute.
+    pub(crate) fn function_contracts(&mut self, f: DeclId, pdef: DeclId) -> bool {
+        let Some((src, stmts)) = self.sema.pattern_contracts(pdef) else { return false };
         if src != pdef {
             let params = |s: &Self, d: DeclId| -> Vec<DeclId> {
                 s.sema
@@ -55,13 +56,16 @@ impl Substituter<'_, '_, '_> {
             self.map_params(&sp, &fp);
         }
         let mut out = Vec::with_capacity(stmts.len());
+        let mut failed = false;
         for s in stmts {
             match self.contract_stmt(s, Some(f)) {
                 Ok(x) => out.push(x),
-                Err(_) => self.stmt_failed = true,
+                Err(_) => failed = true,
             }
         }
         self.sema.install_instantiated_contracts(f, &out);
+        self.stmt_failed |= failed;
+        failed
     }
 }
 

@@ -733,6 +733,7 @@ impl Sema<'_, '_> {
     /// result is ill-formed NDR, [temp.constr.atomic]/3). An evaluation
     /// that emitted an error, or whose arguments are dependent, is not
     /// cached, so its diagnostics are not lost on a later hit.
+    #[allow(clippy::too_many_lines, reason = "one cache probe, evaluation and commit sequence")]
     fn sat_atom(
         &mut self,
         entity: DeclId,
@@ -849,7 +850,17 @@ impl Sema<'_, '_> {
             && self.errors_so_far() == errors
             && (ok || !mine.is_empty())
         {
-            self.record_sat_atom_memo(k, ok, &mine, facts, mark, root, direct_charged, waits);
+            self.record_sat_atom_memo(
+                entity,
+                k,
+                ok,
+                &mine,
+                facts,
+                mark,
+                root,
+                direct_charged,
+                waits,
+            );
         }
         recs.extend(mine);
         ok
@@ -857,10 +868,12 @@ impl Sema<'_, '_> {
 
     /// Persists the written-reference memo taint / late-wait bit, keyed-atom
     /// replay entry, and `atom_cache` entry for a freshly evaluated atomic
-    /// constraint `k` (WP-5094).
+    /// constraint `k` of `entity` (WP-5094), and touches `entity`'s
+    /// instantiation verdict on a new fill (WP-5265).
     #[allow(clippy::too_many_arguments, reason = "internal cache-commit helper for sat_atom")]
     fn record_sat_atom_memo(
         &mut self,
+        entity: DeclId,
         k: AtomKey,
         ok: bool,
         mine: &[SatRecord],
@@ -904,6 +917,7 @@ impl Sema<'_, '_> {
             }
         }
         if self.inst.concepts.atom_cache.insert(k, (ok, mine.to_vec())).is_none() {
+            self.ast.written_refs.note_instantiation_touch(entity, entity);
             // A fill in a quiet window keeps no written facts for a
             // later hit to copy (spec/ast.md §18.19).
             self.ast.written_refs.note_quiet_fill();
