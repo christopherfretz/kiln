@@ -1003,6 +1003,27 @@ fn same_but_cv(s: &Sema<'_, '_>, a: QualType, b: QualType) -> bool {
     a.without_quals() == b.without_quals()
 }
 
+/// Records a read when competing sequences can distinguish an enum's
+/// arithmetic promotion from another conversion. A lone conversion to
+/// an already chosen arithmetic target does not use this ordering.
+pub(crate) fn note_enum_rank_reads(
+    s: &mut Sema<'_, '_>,
+    a: &StandardConversion,
+    b: &StandardConversion,
+) {
+    let (at, bt) = (a.to_types[1], b.to_types[1]);
+    let types = &s.ast.types;
+    if is_unscoped_enum(s, a.from)
+        && types.same_unqualified(a.from, b.from)
+        && !types.same_unqualified(at, bt)
+        && (types.is_integral(at) || types.is_integral(bt))
+        && types.is_arithmetic(at)
+        && types.is_arithmetic(bt)
+    {
+        s.note_enum_fact_read(a.from);
+    }
+}
+
 /// Compares two standard conversion sequences ([over.ics.rank]/3.2,
 /// /4), in clang's `CompareStandardConversionSequences` order.
 pub fn compare_standard_conversions(
