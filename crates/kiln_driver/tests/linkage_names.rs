@@ -126,6 +126,7 @@ fn symbol_sets_match_objects() {
         let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
         assert!(tu.entities.iter().all(|e| !e.qualified_name.contains("nope")));
         assert_eq!(row(&tu, "exported").language, LanguageLinkage::C);
+        check_tls(&tu, &actual, clang.as_ref());
         assert_eq!(row(&tu, "Base").holds_key_function, Some(true));
         assert_eq!(row(&tu, "D").holds_key_function, Some(true));
         assert_eq!(row(&tu, "header").emission, Emission::Elsewhere(Elsewhere::GnuInline));
@@ -198,56 +199,12 @@ fn symbol_sets_match_objects() {
         ] {
             assert!(variants.contains(&v), "{v:?}");
         }
-        for (name, state) in [
-            ("_Z6squareIiET_S0_", Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration)),
-            ("_Z6squareIlET_S0_", Emission::Always(Always::WeakOdr)),
-            ("_Z6squareIdET_S0_", Emission::OnUse(OnUse::ImplicitInstantiation)),
-        ] {
-            assert!(
-                tu.entities.iter().any(|e| e.emission == state && names(e).contains(name)),
-                "{name}"
-            );
-        }
+        check_instantiations(&tu);
     }
 }
 
-#[test]
-fn named_module_owner_is_not_the_importer() {
-    let dir = scratch::scratch("abi-owner");
-    let interface = dir.join("m.cppm");
-    let client_path = dir.join("client.cpp");
-    std::fs::write(
-        &interface,
-        "export module m;\nexport int provide(){return 42;}\nexport int state=1;\n",
-    )
-    .unwrap();
-    std::fs::write(&client_path, "import m;\nint user(){return provide()+state;}\n").unwrap();
-    for compat in [19, 22] {
-        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
-            .current_dir(&dir)
-            .args(["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"])
-            .arg(format!("-fclang-compat={compat}")));
-        let module = parse(&interface, compat, None, &[], |fe| linkage_names(fe, None));
-        let arg = format!("-fprebuilt-module-path={}", dir.display());
-        let client = parse(&client_path, compat, None, &[arg], |fe| linkage_names(fe, None));
-        for (item, spelling) in [("provide", "_ZW1m7providev"), ("state", "_ZW1m5state")] {
-            let original = row(&module, item);
-            let imported = row(&client, item);
-            assert!(original.defined_here);
-            assert_eq!(original.module.as_deref(), Some("m"));
-            assert_eq!(names(original), BTreeSet::from([spelling]));
-            assert_eq!(names(imported), names(original));
-            assert_eq!(imported.key, original.key);
-            assert_eq!(
-                imported.emission,
-                Emission::Elsewhere(Elsewhere::ImportedModuleUnit),
-                "{imported:?}"
-            );
-            assert!(!imported.defined_here);
-            assert_eq!(imported.provider_unit.as_deref(), Some("m"));
-        }
-    }
-}
+#[path = "linkage_names/modules.rs"]
+mod modules;
 
 #[test]
 fn incomplete_evidence_cannot_leak_a_partial_symbol_set() {
@@ -331,5 +288,198 @@ fn descriptor_demand_uses_the_selected_type_and_refuses_cross_entity_shapes() {
         .unwrap();
         let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
         assert_eq!(row(&tu, "T").symbols, Err(kiln_driver::LinkageUnknown::Descriptor));
+    }
+}
+
+fn nested_object(path: &Path, obj: &Path, compat: u32, clang: bool) -> BTreeMap<String, char> {
+    let mut cmd = if clang {
+        Command::new(format!("clang++-{compat}"))
+    } else {
+        let mut kiln = Command::new(env!("CARGO_BIN_EXE_kiln"));
+        kiln.arg(format!("-fclang-compat={compat}"));
+        kiln
+    };
+    run(cmd.args(["-std=c++20", "-c"]).arg(path).arg("-o").arg(obj));
+    nm(obj)
+}
+
+#[test]
+fn nested_symbols_follow_their_external_owner() {
+    let dir = scratch::scratch("abi-nested");
+    let path = dir.join("nested.cpp");
+    std::fs::write(&path, include_str!("linkage_names/nested.cpp")).unwrap();
+    let obj = dir.join("nested.o");
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        let actual = nested_object(&path, &obj, compat, false);
+        let clang = Command::new(format!("clang++-{compat}"))
+            .arg("--version")
+            .output()
+            .ok()
+            .map(|_| nested_object(&path, &obj, compat, true));
+        let mut reported = BTreeMap::new();
+        for e in &tu.entities {
+            for s in e.symbols.as_deref().unwrap_or_else(|err| panic!("{e:?}: {err:?}")) {
+                assert!(reported.insert(s.name.as_ref(), (e, s)).is_none(), "{s:?}");
+                if !actual.contains_key(s.name.as_ref())
+                    && !matches!(s.emission, Emission::Elsewhere(_))
+                {
+                    // Implicit structors, conversions and lambda invokers
+                    // are conditional entry points, unused by this fixture.
+                    assert!(matches!(s.emission, Emission::OnUse(_)), "{s:?}");
+                }
+            }
+        }
+        for (name, kind) in &actual {
+            if !matches!(kind, 'U' | 'w' | 'v') && !name.starts_with("DW.ref.") {
+                assert!(reported.contains_key(name.as_str()), "{name}");
+            }
+        }
+        for (owner, names) in [
+            (
+                "_Z4rootv",
+                &[
+                    "_ZZ4rootvENKUlvE_clEv",
+                    "_ZZZ4rootvENKUlvE_clEvE1s",
+                    "_ZGVZZ4rootvENKUlvE_clEvE1s",
+                ][..],
+            ),
+            (
+                "_Z5localv",
+                &[
+                    "_ZZ5localvEN1L4readEv",
+                    "_ZZ5localvEN1LC2Ev",
+                    "_ZZ5localvEN1LD0Ev",
+                    "_ZZ5localvEN1LD2Ev",
+                    "_ZTVZ5localvE1L",
+                    "_ZTIZ5localvE1L",
+                    "_ZTSZ5localvE1L",
+                ],
+            ),
+            ("lam", &["_ZNK3lamMUlvE_clEv", "_ZZNK3lamMUlvE_clEvE1s"]),
+            (
+                "_Z4instIiEiT_",
+                &[
+                    "_ZZ4instIiEiT_ENKUlvE_clEv",
+                    "_ZZZ4instIiEiT_ENKUlvE_clEvE1s",
+                    "_ZGVZZ4instIiEiT_ENKUlvE_clEvE1s",
+                ],
+            ),
+            ("_Z6nestedv", &["_ZZ6nestedvEN1L1N1hEv"]),
+            (
+                "_Z5outerv",
+                &[
+                    "_ZZ5outervEN1V1mEv",
+                    "_ZZZ5outervEN1V1mEvENKUlvE_clEv",
+                    "_ZZZZ5outervEN1V1mEvENKUlvE_clEvE1a",
+                    "_ZGVZZZ5outervEN1V1mEvENKUlvE_clEvE1a",
+                ],
+            ),
+        ] {
+            for &name in names {
+                let (e, s) = reported[name];
+                assert_eq!(e.decl, reported[owner].0.decl, "{name}");
+                assert!(matches!(s.emission, Emission::OnUse(_)), "{s:?}");
+                assert!(matches!(actual[name], 'V' | 'W'));
+                if let Some(c) = &clang {
+                    assert_eq!(actual[name], c[name], "{name}");
+                }
+            }
+        }
+        assert_eq!(names(row(&tu, "hidden")), BTreeSet::from(["_Z6hiddenv"]));
+        assert!(!reported.keys().any(|name| name.contains("private_root")));
+    }
+}
+
+fn check_tls(
+    tu: &TuLinkage,
+    actual: &BTreeMap<String, char>,
+    clang: Option<&BTreeMap<String, char>>,
+) {
+    for (var, wrapper, expected) in [
+        ("tls", "_ZTW3tls", Emission::Always(Always::WeakOdr)),
+        ("fixed_tls", "_ZTW9fixed_tls", Emission::Always(Always::WeakOdr)),
+        ("foreign_tls", "_ZTW11foreign_tls", Emission::OnUse(OnUse::WeakOdr)),
+    ] {
+        let symbols = row(tu, var).symbols.as_deref().unwrap();
+        let symbol = symbols.iter().find(|s| s.variant == V::TlsWrapper).unwrap();
+        assert_eq!(symbol.name.as_ref(), wrapper);
+        assert_eq!(symbol.emission, expected);
+        assert_eq!(actual[wrapper], 'W');
+        if let Some(external) = clang {
+            assert_eq!(external[wrapper], 'W');
+        }
+    }
+    let init = row(tu, "tls")
+        .symbols
+        .as_deref()
+        .unwrap()
+        .iter()
+        .find(|s| s.variant == V::TlsInit)
+        .unwrap();
+    assert_eq!(init.emission, Emission::Always(Always::Strong));
+    assert_eq!(actual["_ZTH3tls"], 'T');
+    assert!(!names(row(tu, "fixed_tls")).contains("_ZTH9fixed_tls"));
+}
+
+#[test]
+fn shared_objects_belong_to_each_using_group() {
+    let dir = scratch::scratch("abi-objects");
+    let path = dir.join("objects.cpp");
+    std::fs::write(&path, include_str!("linkage_names/objects.cpp")).unwrap();
+    let obj = dir.join("objects.o");
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        let actual = nested_object(&path, &obj, compat, false);
+        let clang = Command::new(format!("clang++-{compat}"))
+            .arg("--version")
+            .output()
+            .ok()
+            .map(|_| nested_object(&path, &obj, compat, true));
+        let mut objects = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for e in &tu.entities {
+            for s in e.symbols.as_deref().unwrap_or_else(|why| panic!("{e:?}: {why:?}")) {
+                let name = s.name.as_ref();
+                match s.variant {
+                    V::TemplateParameterObject => assert!(name.starts_with("_ZTA")),
+                    V::ReferenceTemporary => assert!(name.starts_with("_ZGR")),
+                    _ => continue,
+                }
+                assert!(
+                    objects.entry(name).or_default().insert(e.qualified_name.as_ref()),
+                    "{e:?}"
+                );
+                assert_eq!(actual[name], 'V');
+                if let Some(c) = &clang {
+                    assert_eq!(actual[name], c[name]);
+                }
+            }
+        }
+        assert_eq!(
+            objects.keys().copied().collect::<BTreeSet<_>>(),
+            actual
+                .keys()
+                .filter(|n| n.starts_with("_ZTA") || n.starts_with("_ZGR"))
+                .map(String::as_str)
+                .collect()
+        );
+        assert_eq!(objects["_ZGR1r_"], BTreeSet::from(["r"]));
+        assert_eq!(objects["_ZGR2rtIiE_"].len(), 1);
+        assert_eq!(objects["_ZTAXtl1PLi1EEE"].len(), 3, "{objects:?}");
+        assert_eq!(objects["_ZTAXtl1PLi2EEE"].len(), 2, "{objects:?}");
+        assert!(!names(row(&tu, "private_temp")).iter().any(|s| s.starts_with("_ZGR")));
+    }
+}
+
+fn check_instantiations(tu: &TuLinkage) {
+    for (name, state) in [
+        ("_Z6squareIiET_S0_", Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration)),
+        ("_Z6squareIlET_S0_", Emission::Always(Always::WeakOdr)),
+        ("_Z6squareIdET_S0_", Emission::OnUse(OnUse::ImplicitInstantiation)),
+    ] {
+        assert!(
+            tu.entities.iter().any(|e| e.emission == state && names(e).contains(name)),
+            "{name}"
+        );
     }
 }

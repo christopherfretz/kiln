@@ -102,15 +102,15 @@ impl Record<'_> {
             needs || def.is_none() && !ast.decls.var(d).is_some_and(|v| v.spec.is_constinit());
         // emit_tls_trailer also exports wrappers for constant-initialized
         // non-discardable definitions. Only dynamic access calls _ZTH.
-        if tls
-            && (dynamic
-                || def.is_some_and(|r| !self.emit.discardable_var(r))
-                    && !matches!(emission, Emission::Elsewhere(_)))
-        {
-            let wrapper = if matches!(emission, Emission::Elsewhere(_)) {
-                Emission::OnUse(OnUse::Inline)
+        let exported = def.is_some_and(|r| !self.emit.discardable_var(r))
+            && !matches!(emission, Emission::Elsewhere(_));
+        if tls && (dynamic || exported) {
+            // Cg::tls_wrapper gives the wrapper its own weak_odr linkage,
+            // including when its storage has a strong provider elsewhere.
+            let wrapper = if exported {
+                Emission::Always(Always::WeakOdr)
             } else {
-                emission
+                Emission::OnUse(OnUse::WeakOdr)
             };
             out.push(symbol(
                 V::TlsWrapper,
@@ -127,6 +127,7 @@ impl Record<'_> {
                 &mut self.anon,
             ));
         }
+        self.temporary_names(d, None, emission, &mut out);
         Ok(out)
     }
 
@@ -137,12 +138,18 @@ impl Record<'_> {
         out: &mut Vec<PendingSymbol>,
     ) -> Result<(), LinkageUnknown> {
         let Some(locals) = self.locals.remove(&f) else { return Ok(()) };
-        if !self.emit.fn_is_inline(f)
-            && !self.emit.is_implicit_instantiation(f)
-            && !self.emit.is_explicit_inst_definition(f)
+        if self.emit.fn_internal(f)
+            || (!self.emit.fn_is_inline(f) && !self.emit.is_explicit_inst_definition(f))
         {
             return Ok(());
         }
+        // Cg::static_local uses linkonce_odr for the local storage
+        // and its guard even when the enclosing definition is retained.
+        let emission = if matches!(emission, Emission::Elsewhere(_)) {
+            emission
+        } else {
+            Emission::OnUse(OnUse::Inline)
+        };
         let ast = self.ast;
         let mut counts = FxHashMap::<String, u32>::default();
         for d in locals {
@@ -157,6 +164,7 @@ impl Record<'_> {
                     &mut self.anon,
                 ));
             }
+            self.temporary_names(d, Some(*index), emission, out);
             *index += 1;
         }
         Ok(())
