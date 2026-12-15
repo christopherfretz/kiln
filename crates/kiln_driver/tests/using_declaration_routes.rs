@@ -402,8 +402,8 @@ fn refuses_a_member_representative_without_all_base_origins() {
 struct Base { static constexpr int f(int) { return 1; } struct N {}; };
 struct ViaUsing : Base { using Base::f; using Base::N; };
 struct Direct : Base {};
-struct Join : ViaUsing, Direct {};
-struct Reverse : Direct, ViaUsing {};
+struct Join : ViaUsing, Direct { int call() { return f(1); } };
+struct Reverse : Direct, ViaUsing { int call() { return f(2); } };
 static_assert(Join::f(0) == 1);
 static_assert(Reverse::f(0) == 1);
 Join::N object;
@@ -414,6 +414,8 @@ int main() { return Join{}.f(0) + Reverse{}.f(0) != 2; }
     for compat in [19, 22] {
         parse(&path, compat, |fe| {
             for (phrase, name, role) in [
+                ("return f(1)", "f", RefRole::Expr),
+                ("return f(2)", "f", RefRole::Expr),
                 ("Join::f(0)", "f", RefRole::Expr),
                 ("Reverse::f(0)", "f", RefRole::Expr),
                 ("Join::N object", "N", RefRole::Type),

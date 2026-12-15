@@ -2,8 +2,8 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::written_refs::{
-    FoundSet, REF_INEXACT, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RouteKind,
-    RouteSetId, SpecRefId, WrittenRefId,
+    FoundSet, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS,
+    ROUTES_COMPLETE, RefLookup, RefRole, RouteKind, RouteSetId, SpecRefId, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_source::{SourceManager, fx::FxHashSet};
@@ -124,6 +124,25 @@ pub fn using_declaration_routes(
                 dependent_base: set.dependent_base(),
                 unresolved_using: set.unresolved_using(),
             },
+        };
+    }
+    // C1 represents a final direct implicit method by a complete empty
+    // set. This entry-row convention does not apply to a specialization,
+    // an unresolved lookup or a shadow missing its member origins.
+    if row.how == RefLookup::Unqualified
+        && row.role == RefRole::Expr
+        && row.flags & (REF_DEPENDENT | REF_MEMBER) == 0
+        && refs.routes_complete(id)
+        && refs.routes(id).is_empty()
+        && let Some(entity) = row.entity
+        && ast.decls.get(entity).kind() == DeclKind::CXXMethod
+        && row.found.is_none_or(|raw| !query.is_shadow(raw))
+    {
+        return match query.binding(entity, row.found.unwrap_or(entity), row.how) {
+            Ok(binding) => {
+                UsingDeclarationRoutes::Selected { binding, adl: AdlUsingRoutes::NotUsed }
+            }
+            Err(reason) => UsingDeclarationRoutes::Unknown(reason),
         };
     }
     query.selected(row.entity, row.found, row.how, routes)

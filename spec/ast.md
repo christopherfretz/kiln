@@ -19869,7 +19869,8 @@ and the `Ast::token_less_route_state` forwarder) answers
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
   of them (empty for a final unqualified member or built-in winner —
   where no dependent base or unresolved `using`-declaration could affect
-  member lookup — except when replayed through an enclosing class's
+  member lookup — except for an entry lookup with a class using-shadow
+  (WP-5227) or when replayed through an enclosing class's
   `UsingShadow` onto a member `Alias`/`DefaultArg` key per WP-4767, for
   a qualified lookup that found no declaration, or for a failed
   unqualified/ADL/operator/literal-operator lookup that found no
@@ -19888,7 +19889,8 @@ class member function (implicit-`this`, static, or explicit-object, call
 or non-call) across entries, specializations, and substitution keys,
 derived purely from the row itself so PCH snapshots, BMI declaration
 images, and error TUs are checked uniformly (WP-4789, WP-4795; `Complete`
-with empty `routes` when member lookup is final at the definition, and
+with empty `routes` when member lookup is final at the definition and
+no entry-row class using-shadow was found, and
 `Incomplete` when a dependent base or unresolved `using`-declaration could
 affect member lookup) — and every recorded failure row (`REF_UNRESOLVED`)
 of an unqualified/ADL call, operator, literal operator, or
@@ -20262,7 +20264,8 @@ PCH/BMI round-trip tests in `written_refs.rs`
   empty when neither ordinary lookup nor any associated namespace or class
   found a non-member candidate (or for a member-only operator). Other
   complete sets are non-empty iff a non-member function was selected;
-  outside the qualified, specifier, and replayed member-key forms above, a
+  outside the qualified, specifier, and replayed member-key forms above
+  and entry-row implicit methods with class using-shadows (WP-5227), a
   member function or operator found by an ordinary/ADL lookup, or a
   built-in candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
 - **C2:** a qualified namespace route set records one verified path to each

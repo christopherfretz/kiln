@@ -73,6 +73,8 @@ struct OrdinaryUdirPath {
 enum MemberRouteRead {
     Replay,
     Evidence,
+    /// An unqualified entry-row method keeps the C1 empty set if direct.
+    ImplicitMethod,
 }
 
 /// Where a name is recorded: the range the parser read it at
@@ -4175,6 +4177,7 @@ impl Sema<'_, '_> {
         if row.flags & (REF_INEXACT | REF_UNRESOLVED | REF_DEPENDENT) == 0
             && self.is_class_member_fn(entity)
             && self.kind_of(entity) != DeclKind::CXXConstructor
+            && self.implicit_member_lookup_final(entity, row.found)
         {
             let _quiet = kiln_ast::ast::audit_quiet();
             let kind = crate::lookup::LookupKind::Ordinary;
@@ -4187,7 +4190,7 @@ impl Sema<'_, '_> {
                     Some(entity),
                     row.found,
                     Some(name),
-                    MemberRouteRead::Evidence,
+                    MemberRouteRead::ImplicitMethod,
                 )
             {
                 return routes;
@@ -5480,8 +5483,17 @@ impl Sema<'_, '_> {
             && origins.as_ref().is_some_and(|origins| {
                 raw.is_none_or(|raw| self.ast.shadow_using(raw).is_none() || origins.contains(&raw))
             });
+        // Final implicit methods retain their complete empty set (C1),
+        // except when lookup must distinguish a class using-declaration.
+        // Check all paths before eliding anything: a representative that
+        // looks direct does not prove the absence of another origin.
+        let direct_method = matches!(read, MemberRouteRead::ImplicitMethod)
+            && found.ambiguity.is_none()
+            && origins.as_ref().is_some_and(|origins| {
+                origins.iter().all(|&raw| self.ast.shadow_using(raw).is_none())
+            });
         let mut routes = Vec::new();
-        if complete {
+        if complete && !direct_method {
             let mut seen = FxHashSet::default();
             routes.extend(origins.into_iter().flatten().filter_map(|raw| {
                 let found = self.unwrap_indirect_field(raw);
