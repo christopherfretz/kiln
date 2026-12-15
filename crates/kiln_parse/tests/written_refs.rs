@@ -46808,6 +46808,8 @@ fn constexpr_bodies_memoizes_ast_work_and_preserves_budget() {
         let once = measure(44, 1, 0);
         assert!((3500..=4096).contains(&once), "compat {compat}: {once} actual visits");
         assert_eq!(measure(44, 1000, 0), once, "compat {compat}");
+        // Each charged alias also charges its namespace declaration extent.
+        // Those extent misses cannot invalidate the shared body walk.
         assert_eq!(measure(50, 1000, 1), 4096, "compat {compat}");
 
         let more_budget = constexpr_body_dag(50, 1)

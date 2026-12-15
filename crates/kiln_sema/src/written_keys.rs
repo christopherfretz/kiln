@@ -1813,10 +1813,13 @@ pub(crate) struct KeyScopes {
     /// is open, so never carried. Transient.
     trait_init_memo: FxHashMap<TraitInitKey, TraitInitMemo>,
     trait_init_memo_gen: u32,
-    /// Completed constexpr body walks for the current miss generation.
+    /// Constexpr body walks for the current body-miss generation.
     /// Survives holder exits, but never crosses a snapshot or module image.
     body_closure_memo: FxHashMap<DeclId, BodyClosureMemo>,
     body_closure_memo_gen: u32,
+    /// A memoized namespace-function walk reads only body bits. Ordinary
+    /// extent misses, including those charged by a walk, leave it valid.
+    body_miss_gen: u32,
     /// Counts the reads whose answer depends on the reader's context (an
     /// open extent, a class being defined or completed, the holder's own
     /// arguments; WP-5059 r3): an evaluation that made one is memoized for
@@ -1824,9 +1827,8 @@ pub(crate) struct KeyScopes {
     trait_init_ctx: u32,
     /// Bumped whenever `TemplState::extent_miss`, `exc_spec_miss`, or
     /// `body_miss` changes, or an open extent records its first miss: the
-    /// generation [`TraitInitMemo`] and [`BodyClosureMemo`] entries are
-    /// valid for. Every mutation of the miss
-    /// sets goes through [`Sema::insert_extent_miss`],
+    /// generation [`TraitInitMemo`] entries are valid for. Every mutation of
+    /// the miss sets goes through [`Sema::insert_extent_miss`],
     /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`],
     /// [`Sema::insert_body_miss`] or
     /// [`Sema::miss_sets_replaced`] (module image restore included); an
@@ -7304,14 +7306,15 @@ impl Sema<'_, '_> {
     pub(crate) fn insert_body_miss(&mut self, target: DeclId) {
         if self.templ.body_miss.insert(target) {
             self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+            self.key_scopes.body_miss_gen = self.key_scopes.body_miss_gen.wrapping_add(1);
         }
     }
 
-    /// Advances the miss-set generation (WP-5059 r2) after `TemplState` was
-    /// replaced as a whole (a PCH snapshot restore, which also requires the
-    /// transient memo to be empty).
+    /// Advances both memo generations after `TemplState` was replaced
+    /// as a whole by a PCH snapshot restore.
     pub(crate) fn miss_sets_replaced(&mut self) {
         self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        self.key_scopes.body_miss_gen = self.key_scopes.body_miss_gen.wrapping_add(1);
     }
 
     /// Removes `target` from `TemplState::extent_miss` (a retired function
@@ -11488,11 +11491,11 @@ impl Sema<'_, '_> {
         seed_exprs: Vec<ExprId>,
         holder: ExtentHolder,
     ) -> Option<ExtentChargeEvent> {
-        if self.key_scopes.body_closure_memo_gen != self.key_scopes.miss_gen {
+        let generation = self.key_scopes.body_miss_gen;
+        if self.key_scopes.body_closure_memo_gen != generation {
             self.key_scopes.body_closure_memo.clear();
-            self.key_scopes.body_closure_memo_gen = self.key_scopes.miss_gen;
+            self.key_scopes.body_closure_memo_gen = generation;
         }
-        let generation = self.key_scopes.miss_gen;
         let mut whole_root = seeds.first().map(|&f| self.ast.first(f)).filter(|&first| {
             !self.late_body_pending()
                 && seed_exprs.is_empty()
@@ -11708,7 +11711,7 @@ impl Sema<'_, '_> {
                 }
             }
             if let Some((first, body, start)) = memo.take()
-                && self.key_scopes.miss_gen == generation
+                && self.key_scopes.body_miss_gen == generation
             {
                 let completed = BodyClosureMemo {
                     body,
@@ -11724,7 +11727,7 @@ impl Sema<'_, '_> {
             memo_callees.clear();
             let Some(f) = work.pop() else {
                 if let Some(root) = whole_root
-                    && self.key_scopes.miss_gen == generation
+                    && self.key_scopes.body_miss_gen == generation
                     && let Some(cached) = self.key_scopes.body_closure_memo.get_mut(&root)
                 {
                     cached.whole_closure_proved = true;
@@ -11747,7 +11750,7 @@ impl Sema<'_, '_> {
             // A pending body bit must replay each read in its original
             // holder, including reads before a walk exhausts its budget.
             if !self.late_body_pending()
-                && self.key_scopes.miss_gen == generation
+                && self.key_scopes.body_miss_gen == generation
                 && let Some(body) = body
                 && self.body_memo_function(f)
             {
@@ -11817,7 +11820,7 @@ impl Sema<'_, '_> {
             }
         }
         if let Some((first, body, start)) = memo
-            && self.key_scopes.miss_gen == generation
+            && self.key_scopes.body_miss_gen == generation
         {
             let exhausted = BodyClosureMemo {
                 body,
