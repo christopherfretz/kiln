@@ -151,7 +151,7 @@ impl Check<'_, '_> {
         Some(())
     }
 
-    /// MiOpt permits a nonempty guard replacement. Separately exclude guards
+    /// `MiOpt` permits a nonempty guard replacement. Separately exclude guards
     /// used as tokens by macros or in running text, including inactive text.
     fn unused_guards(&self, entered: &FxHashSet<FileId>) -> Option<()> {
         if self.guards.is_empty() {
@@ -167,9 +167,9 @@ impl Check<'_, '_> {
         let sm = self.index.sm;
         for &file in entered {
             let text = sm.text(file);
-            if !text.contains('\\')
-                && !(self.index.opts.trigraphs && text.contains("??"))
-                && !self.guards.iter().any(|g| text.contains(g))
+            if !(text.contains('\\')
+                || self.index.opts.trigraphs && text.contains("??")
+                || self.guards.iter().any(|g| text.contains(g)))
             {
                 continue;
             }
