@@ -8,47 +8,54 @@ use super::{
 pub(super) enum Group {
     Nested(DeclId),
     Standalone(Linkage),
+    /// Codegen can expose this closure member, but no provider owns it.
+    /// A declaration key alone cannot certify its missing owner.
+    Unattributed(Linkage),
 }
 
 impl Record<'_> {
+    // Both the main walk and a prospective enclosing provider must
+    // survive the same filter. A dependent pattern supplies no group.
+    pub(super) fn group_candidate(&self, d: DeclId) -> bool {
+        !self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+            && !self.emit.is_templated(d)
+            && self.ast.decls.builtin_id(d).is_none()
+    }
+
     pub(super) fn symbol_group(&self, d: DeclId, kind: K) -> Option<Group> {
         let ast = self.ast;
         let linkage = ast.linkage(d);
         if matches!(linkage, Linkage::External | Linkage::Module) {
             return Some(Group::Standalone(linkage));
         }
-        // Follow the semantic owner, including lambdas in initializers
-        // (whose declaration context can be the translation unit).
         if !matches!(kind, K::Class | K::Enum | K::Function) {
             return None;
         }
         let mut current = d;
+        let mut closure = false;
         loop {
-            let owner = ast.closure_owner(current).or_else(|| ast.semantic_parent(current))?;
-            // [temp.param] A template parameter supplies no ABI group.
-            // For a default inside a template template parameter, its
-            // written owner still names the inner parameter, but the
-            // instantiated closure lives in a class or function. Follow
-            // that semantic context, just as for a namespace default.
+            // A closure's written owner can differ from its declaration
+            // context. Remember crossing it even if the chain ends at a
+            // namespace or an owner that cannot supply a record.
+            let written = ast.closure_owner(current);
+            closure |= written.is_some();
+            let Some(owner) = written.or_else(|| ast.semantic_parent(current)) else { break };
             if matches!(
                 ast.decls.get(owner).kind(),
-                DeclKind::TemplateTypeParm
-                    | DeclKind::NonTypeTemplateParm
-                    | DeclKind::TemplateTemplateParm
+                DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm
             ) && let Some(context) = ast.semantic_parent(current)
-                && ast.linkage(context) == Linkage::External
+                && let context_linkage @ (Linkage::External | Linkage::Module) =
+                    ast.linkage(context)
             {
-                if kind == K::Function && self.unused_implicit_member(d, current) {
-                    return None;
-                }
-                return self
-                    .externally_visible(d, kind)
-                    .then_some(Group::Standalone(Linkage::External));
+                // [temp.param] The parameter itself has no ABI group.
+                // Use the instantiated closure's class, function or
+                // namespace context, including in a named module.
+                return self.closure_group(d, kind, Group::Standalone(context_linkage));
             }
             current = ast.first(owner);
             let k = ast.decls.get(current).kind();
             if current == ast.tu || k == DeclKind::Namespace {
-                return None;
+                break;
             }
             if (k.is_function()
                 || matches!(
@@ -58,20 +65,41 @@ impl Record<'_> {
                         | DeclKind::CXXRecord
                         | DeclKind::ClassTemplateSpecialization
                 ))
-                && matches!(ast.linkage(current), Linkage::External | Linkage::Module)
+                && let owner_linkage @ (Linkage::External | Linkage::Module) = ast.linkage(current)
             {
+                if closure
+                    && (!self.group_candidate(current)
+                        || k == DeclKind::CXXDeductionGuide
+                        || (ast.is_function_local(current) && ast.is_static_local(current)))
+                {
+                    return self.closure_group(d, kind, Group::Unattributed(owner_linkage));
+                }
                 return self.externally_visible(d, kind).then_some(Group::Nested(current));
             }
         }
+        // No owner was available. An externally emitted closure member
+        // still has to make reverse queries partial, even for a context
+        // we did not classify above.
+        if closure {
+            return self.closure_group(d, kind, Group::Unattributed(Linkage::External));
+        }
+        None
+    }
+
+    fn closure_group(&self, d: DeclId, kind: K, group: Group) -> Option<Group> {
+        if kind == K::Function && self.unused_implicit_member(d) {
+            return None;
+        }
+        self.externally_visible(d, kind).then_some(group)
     }
 
     // A closure declares special members and conversion helpers even
     // when none are needed. On conversion, sema supplies bodies for both
     // the conversion and its invoker. Keep either a body or a use as
     // evidence, and never discard an unconditional or uncertain emission.
-    fn unused_implicit_member(&self, d: DeclId, closure: DeclId) -> bool {
+    fn unused_implicit_member(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        ast.semantic_parent(d) == Some(closure)
+        ast.semantic_parent(d).is_some_and(|parent| ast.closure_lambda(parent).is_some())
             && ast.decls.get(d).has(DeclFlags::IMPLICIT)
             && matches!(self.emit.function(d), Emission::OnUse(_))
             && ast.redecls_of(d).all(|r| {
