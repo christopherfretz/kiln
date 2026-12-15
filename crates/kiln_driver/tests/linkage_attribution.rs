@@ -280,14 +280,14 @@ extern "C" int alternate() __attribute__((alias("original")));
 
 #[test]
 fn standard_substitution_keeps_the_implicit_namespace_and_template_arguments() {
-    let src = r#"
+    let src = r"
 namespace std {
 template<class> struct allocator {};
 template<class> struct char_traits {};
 template<class, class, class> struct basic_string {};
 }
 void compressed(std::basic_string<char,std::char_traits<char>,std::allocator<char>>);
-"#;
+";
     parse(src, true, |fe| {
         let tu = attributed_linkage_names(fe, None);
         let s = first(&tu, "compressed");
@@ -314,12 +314,12 @@ void compressed(std::basic_string<char,std::char_traits<char>,std::allocator<cha
 
 #[test]
 fn unresolved_dependent_name_is_not_an_empty_dependency_set() {
-    let src = r#"
+    let src = r"
 struct P { using type=int; };
 template<class T> typename T::type get(T);
 extern template int get<P>(P);
 void known(P);
-"#;
+";
     parse(src, true, |fe| {
         let tu = attributed_linkage_names(fe, None);
         let k = key(&tu, "P");
