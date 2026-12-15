@@ -1,0 +1,383 @@
+12:58-12:59  type  'T' -> T@12:16 in=Guard::Guard<T>@12:34
+13:68-13:72  type  'True' -> True@13:22 in=Pick::type@13:61
+14:54-14:58  type  'True' -> True@14:16 in=Pick@14:42
+14:60-14:65  type  'False' -> False@14:28 in=Pick@14:42
+14:42-14:46  spec-target  'Pick' -> Pick@13:48 in=Pick@14:42
+14:82-14:87  type  'False' -> False@14:28 in=Pick::type@14:75
+15:66-15:71  expr  'Value' -> Value@15:14 in=Result::value@15:58
+17:32-17:37  template  'Guard' -> Guard@12:26 in=Selected@17:7
+17:18-17:22  nns  'Pick' -> Pick@13:48 in=Selected@17:7
+17:62-17:66  type  'type' -> Pick<false, short, long>::type@14:75 q=17:18 in=Selected@17:7
+18:9-18:17  type  'Selected' -> Selected@17:7 in=Typedef@18:18
+19:9-19:17  type  'Selected' -> Selected@17:7 in=Array@19:18
+20:25-20:33  type  'Selected' -> Selected@17:7 in=Member::Type@20:34
+21:47-21:55  type  'Selected' -> Selected@17:7 in=Pattern::Type@21:40
+22:31-22:39  type  'Selected' -> Selected@17:7 in=Alias@22:23
+23:35-23:43  type  'Selected' -> Selected@17:7 in=Imported::Type@23:28
+24:7-24:15  nns  'Imported' -> Imported@23:11 in=Type@24:17 routes=ord(::->Imported@23:11)
+24:17-24:21  using-decl  'Type' -> Imported::Type@23:28 q=24:7 in=Type@24:17 routes=qual(Imported@23:11->Imported::Type@23:28)
+26:13-26:21  type  'Selected' -> Selected@17:7 in=Kind@26:6
+27:31-27:35  type  'Kind' -> Kind@26:6 in=Copy@27:6
+27:48-27:53  expr  'first' -> first@26:24 in=copied@27:39
+28:30-28:35  type  'Array' -> Array@19:18 in=Layout::values@28:36
+29:37-29:42  expr  'first' -> first@26:24 in=promoted@29:16
+29:36-29:37  operator  '+' -> (builtin) in=promoted@29:16 how=builtin adl-ns=:: adl-enum=Kind@26:6 adl-bring=::<-Kind@26:6 routes=none search=operator+:unqualified+adl()
+30:43-30:51  type  'Selected' -> Selected@17:7 in=Local@30:52
+30:73-30:78  type  'Local' -> Local@30:52 in=block_type_size@30:15
+32:16-32:24  type  'Selected' -> Selected@17:7 in=Aligned@32:26
+33:43-33:51  type  'Selected' -> Selected@17:7 in=n@33:32
+33:63-33:64  expr  'n' -> n@33:32 in=default_size@33:15
+34:33-34:41  type  'Selected' -> Selected@17:7 in=Init::size@34:19
+35:35-35:43  type  'Selected' -> Selected@17:7 in=saved_size@35:15
+36:29-36:37  type  'Selected' -> Selected@17:7 in=width@36:14
+39:50-39:57  type  'Typedef' -> Typedef@18:18 in=Size@39:25
+39:73-39:74  type  'T' -> T@39:16 in=Size@39:25
+39:32-39:38  template  'Result' -> Result@15:28 in=Size@39:25
+40:52-40:58  type  'Layout' -> Layout@28:8 in=Align@40:25
+40:74-40:75  type  'T' -> T@40:16 in=Align@40:25
+40:33-40:39  template  'Result' -> Result@15:28 in=Align@40:25
+41:56-41:62  nns  'Member' -> Member@20:8 in=MemberSize@41:25
+41:64-41:68  type  'Type' -> Member::Type@20:34 q=41:56 in=MemberSize@41:25
+41:84-41:85  type  'T' -> T@41:16 in=MemberSize@41:25
+41:38-41:44  template  'Result' -> Result@15:28 in=MemberSize@41:25
+42:66-42:73  nns  'Pattern' -> Pattern@21:24 in=PatternSize@42:25
+42:80-42:84  type  'Type' -> Pattern<int>::Type@21:40 q=42:66 in=PatternSize@42:25
+42:100-42:101  type  'T' -> T@42:16 in=PatternSize@42:25
+42:39-42:45  template  'Result' -> Result@15:28 in=PatternSize@42:25
+43:55-43:60  template  'Alias' -> Alias@22:23 in=AliasSize@43:25
+43:81-43:82  type  'T' -> T@43:16 in=AliasSize@43:25
+43:37-43:43  template  'Result' -> Result@15:28 in=AliasSize@43:25
+44:58-44:62  type  'Type' -> Imported::Type@23:28 found=Type@24:17 in=ImportedSize@44:25 routes=ord(::->Type@24:17)
+44:78-44:79  type  'T' -> T@44:16 in=ImportedSize@44:25
+44:40-44:46  template  'Result' -> Result@15:28 in=ImportedSize@44:25
+45:56-45:61  expr  'first' -> first@26:24 in=Promotion@45:25
+45:55-45:56  operator  '+' -> (builtin) in=Promotion@45:25 how=builtin adl-ns=:: adl-enum=Kind@26:6 adl-bring=::<-Kind@26:6 routes=none search=operator+:unqualified+adl()
+45:77-45:78  type  'T' -> T@45:16 in=Promotion@45:25
+45:37-45:43  template  'Result' -> Result@15:28 in=Promotion@45:25
+46:56-46:60  type  'Copy' -> Copy@27:6 in=Underlying@46:25
+46:76-46:77  type  'T' -> T@46:16 in=Underlying@46:25
+46:38-46:44  template  'Result' -> Result@15:28 in=Underlying@46:25
+47:53-47:61  expr  'promoted' -> promoted@29:16 in=Deduced@47:25 adl-ns= routes=ord(::->promoted@29:16)
+47:79-47:80  type  'T' -> T@47:16 in=Deduced@47:25
+47:35-47:41  template  'Result' -> Result@15:28 in=Deduced@47:25
+48:40-48:55  expr  'block_type_size' -> block_type_size@30:15 in=Block@48:25 adl-ns= routes=ord(::->block_type_size@30:15)
+48:71-48:72  type  'T' -> T@48:16 in=Block@48:25
+48:33-48:39  template  'Result' -> Result@15:28 in=Block@48:25
+49:56-49:63  type  'Aligned' -> Aligned@32:26 in=Attribute@49:25
+49:79-49:80  type  'T' -> T@49:16 in=Attribute@49:25
+49:37-49:43  template  'Result' -> Result@15:28 in=Attribute@49:25
+50:45-50:57  expr  'default_size' -> default_size@33:15 in=DefaultArg@50:25 adl-ns= routes=ord(::->default_size@33:15)
+50:73-50:74  type  'T' -> T@50:16 in=DefaultArg@50:25
+50:38-50:44  template  'Result' -> Result@15:28 in=DefaultArg@50:25
+51:40-51:44  type  'Init' -> Init@34:8 in=Nsdmi@51:25
+51:47-51:51  member  'size' -> Init::size@34:19 in=Nsdmi@51:25
+51:65-51:66  type  'T' -> T@51:16 in=Nsdmi@51:25
+51:33-51:39  template  'Result' -> Result@15:28 in=Nsdmi@51:25
+52:43-52:53  expr  'saved_size' -> saved_size@35:15 in=Variable@52:25
+52:67-52:68  type  'T' -> T@52:16 in=Variable@52:25
+52:36-52:42  template  'Result' -> Result@15:28 in=Variable@52:25
+53:45-53:50  expr  'width' -> width@36:14 in=Enumerator@53:25
+53:64-53:65  type  'T' -> T@53:16 in=Enumerator@53:25
+53:51-53:52  operator  '+' -> (builtin) in=Enumerator@53:25 how=builtin adl-ns=:: adl-enum=Width@36:6 adl-bring=::<-Width@36:6 routes=none search=operator+:unqualified+adl()
+53:38-53:44  template  'Result' -> Result@15:28 in=Enumerator@53:25
+54:51-54:52  type  'T' -> T@54:16 in=Clean@54:25
+54:33-54:39  template  'Result' -> Result@15:28 in=Clean@54:25
+56:20-56:24  template  'Size' -> Size@39:25 in=check_size@56:7
+57:21-57:26  template  'Align' -> Align@40:25 in=check_align@57:7
+58:22-58:32  template  'MemberSize' -> MemberSize@41:25 in=check_member@58:7
+59:23-59:34  template  'PatternSize' -> PatternSize@42:25 in=check_pattern@59:7
+60:21-60:30  template  'AliasSize' -> AliasSize@43:25 in=check_alias@60:7
+61:24-61:36  template  'ImportedSize' -> ImportedSize@44:25 in=check_imported@61:7
+62:25-62:34  template  'Promotion' -> Promotion@45:25 in=check_promotion@62:7
+63:26-63:36  template  'Underlying' -> Underlying@46:25 in=check_underlying@63:7
+64:23-64:30  template  'Deduced' -> Deduced@47:25 in=check_deduced@64:7
+65:21-65:26  template  'Block' -> Block@48:25 in=check_block@65:7
+66:21-66:26  template  'Clean' -> Clean@54:25 in=check_clean@66:7
+69:55-69:56  type  'T' -> T@69:16 in=LaterSize@69:25
+69:37-69:43  template  'Result' -> Result@15:28 in=LaterSize@69:25
+70:8-70:13  redecl  'Later' -> Later@68:8 in=Later@70:8
+70:16-70:21  type  'Array' -> Array@19:18 in=Later::values@70:22
+71:31-71:36  type  'Later' -> Later@68:8 in=check_later@71:7
+71:21-71:30  template  'LaterSize' -> LaterSize@69:25 in=check_later@71:7
+74:19-74:28  type  'Temporary' -> Temporary@73:8 in=make_temporary@74:29
+74:44-74:45  type  'T' -> T@74:16 in=(anonymous)@74:45
+75:28-75:42  expr  'make_temporary' -> make_temporary<int>@74:29 found=make_temporary@74:29 in=discard_temporary@75:6 adl-ns= routes=ord(::->make_temporary@74:29)
+79:15-79:25  nns  'check_size' -> check_size@56:7 in=static_assert@79:1
+79:27-79:32  expr  'value' -> Result<8>::value@15:58 q=79:15 in=static_assert@79:1
+79:36-79:49  expr  'selected_size' -> selected_size@77:15 in=static_assert@79:1
+80:15-80:26  nns  'check_align' -> check_align@57:7 in=static_assert@80:1
+80:28-80:33  expr  'value' -> Result<8>::value@15:58 q=80:15 in=static_assert@80:1
+80:37-80:50  expr  'selected_size' -> selected_size@77:15 in=static_assert@80:1
+81:15-81:27  nns  'check_member' -> check_member@58:7 in=static_assert@81:1
+81:29-81:34  expr  'value' -> Result<8>::value@15:58 q=81:15 in=static_assert@81:1
+81:38-81:51  expr  'selected_size' -> selected_size@77:15 in=static_assert@81:1
+82:15-82:28  nns  'check_pattern' -> check_pattern@59:7 in=static_assert@82:1
+82:30-82:35  expr  'value' -> Result<8>::value@15:58 q=82:15 in=static_assert@82:1
+82:39-82:52  expr  'selected_size' -> selected_size@77:15 in=static_assert@82:1
+83:15-83:26  nns  'check_alias' -> check_alias@60:7 in=static_assert@83:1
+83:28-83:33  expr  'value' -> Result<8>::value@15:58 q=83:15 in=static_assert@83:1
+83:37-83:50  expr  'selected_size' -> selected_size@77:15 in=static_assert@83:1
+84:15-84:29  nns  'check_imported' -> check_imported@61:7 in=static_assert@84:1
+84:31-84:36  expr  'value' -> Result<8>::value@15:58 q=84:15 in=static_assert@84:1
+84:40-84:53  expr  'selected_size' -> selected_size@77:15 in=static_assert@84:1
+85:15-85:30  nns  'check_promotion' -> check_promotion@62:7 in=static_assert@85:1
+85:32-85:37  expr  'value' -> Result<8>::value@15:58 q=85:15 in=static_assert@85:1
+85:41-85:54  expr  'promoted_size' -> promoted_size@78:15 in=static_assert@85:1
+86:15-86:31  nns  'check_underlying' -> check_underlying@63:7 in=static_assert@86:1
+86:33-86:38  expr  'value' -> Result<8>::value@15:58 q=86:15 in=static_assert@86:1
+86:42-86:55  expr  'selected_size' -> selected_size@77:15 in=static_assert@86:1
+87:15-87:28  nns  'check_deduced' -> check_deduced@64:7 in=static_assert@87:1
+87:30-87:35  expr  'value' -> Result<8>::value@15:58 q=87:15 in=static_assert@87:1
+87:39-87:52  expr  'promoted_size' -> promoted_size@78:15 in=static_assert@87:1
+88:15-88:26  nns  'check_block' -> check_block@65:7 in=static_assert@88:1
+88:28-88:33  expr  'value' -> Result<8>::value@15:58 q=88:15 in=static_assert@88:1
+88:37-88:50  expr  'selected_size' -> selected_size@77:15 in=static_assert@88:1
+89:15-89:26  nns  'check_later' -> check_later@71:7 in=static_assert@89:1
+89:28-89:33  expr  'value' -> Result<16>::value@15:58 q=89:15 in=static_assert@89:1
+89:41-89:54  expr  'selected_size' -> selected_size@77:15 in=static_assert@89:1
+90:15-90:24  nns  'Attribute' -> Attribute@49:25 in=static_assert@90:1
+90:31-90:36  expr  'value' -> Result<8>::value@15:58 q=90:15 in=static_assert@90:1
+90:40-90:53  expr  'selected_size' -> selected_size@77:15 in=static_assert@90:1
+91:15-91:25  nns  'DefaultArg' -> DefaultArg@50:25 in=static_assert@91:1
+91:32-91:37  expr  'value' -> Result<8>::value@15:58 q=91:15 in=static_assert@91:1
+91:41-91:54  expr  'selected_size' -> selected_size@77:15 in=static_assert@91:1
+92:15-92:20  nns  'Nsdmi' -> Nsdmi@51:25 in=static_assert@92:1
+92:27-92:32  expr  'value' -> Result<8>::value@15:58 q=92:15 in=static_assert@92:1
+92:36-92:49  expr  'selected_size' -> selected_size@77:15 in=static_assert@92:1
+93:15-93:23  nns  'Variable' -> Variable@52:25 in=static_assert@93:1
+93:30-93:35  expr  'value' -> Result<8>::value@15:58 q=93:15 in=static_assert@93:1
+93:39-93:52  expr  'selected_size' -> selected_size@77:15 in=static_assert@93:1
+94:15-94:25  nns  'Enumerator' -> Enumerator@53:25 in=static_assert@94:1
+94:32-94:37  expr  'value' -> Result<8>::value@15:58 q=94:15 in=static_assert@94:1
+94:41-94:54  expr  'selected_size' -> selected_size@77:15 in=static_assert@94:1
+95:15-95:26  nns  'check_clean' -> check_clean@66:7 in=static_assert@95:1
+95:28-95:33  expr  'value' -> Result<4>::value@15:58 q=95:15 in=static_assert@95:1
+97:39-97:40  type  'T' -> T@97:16 in=x@97:41
+97:44-97:45  type  'T' -> T@97:16 in=y@97:46
+97:58-97:59  expr  'x' -> x@97:41 in=same@97:34
+97:63-97:64  expr  'y' -> y@97:46 in=same@97:34
+97:60-97:62  operator  '==' -> (dependent) in=same@97:34 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+97:60-97:62  operator  '==' -> (builtin) spec=same<int>@97:34 how=builtin routes=none
+98:39-98:40  type  'T' -> T@98:16 in=x@98:41
+100:11-100:15  expr  'same' -> (dependent) in=count@98:33 def=1+adl
+100:11-100:15  expr  'same' def=same@97:34
+100:11-100:15  expr  'same' -> same<int>@97:34 found=same@97:34 spec=count<int>@98:33 adl-ns= routes=ord(::->same@97:34)
+100:16-100:17  expr  'x' -> x@98:41 in=count@98:33
+100:19-100:20  type  'T' -> T@98:16 in=count@98:33
+100:10-100:11  operator  '!' -> (dependent) in=count@98:33 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+100:10-100:11  operator  '!' -> (builtin) spec=count<int>@98:33 how=builtin routes=none
+101:7-101:8  expr  'x' -> x@98:41 in=count@98:33
+101:5-101:7  operator  '--' -> (dependent) in=count@98:33 search=operator--:unqualified+per-instantiation(member,adl) def=0+adl
+101:5-101:7  operator  '--' -> (builtin) spec=count<int>@98:33 how=builtin routes=none
+102:7-102:8  expr  'i' -> i@99:7 in=count@98:33
+104:10-104:11  expr  'i' -> i@99:7 in=count@98:33
+106:34-106:39  expr  'count' -> count<int>@98:33 found=count@98:33 in=wrapped@106:15 adl-ns= routes=ord(::->count@98:33)
+107:42-107:49  expr  'wrapped' -> wrapped@106:15 in=Wrapped@107:25 adl-ns= routes=ord(::->wrapped@106:15)
+107:65-107:66  type  'T' -> T@107:16 in=Wrapped@107:25
+107:35-107:41  template  'Result' -> Result@15:28 in=Wrapped@107:25
+108:15-108:22  nns  'Wrapped' -> Wrapped@107:25 in=static_assert@108:1
+108:29-108:34  expr  'value' -> Result<3>::value@15:58 q=108:15 in=static_assert@108:1
+111:24-111:30  redecl  'Extent' -> Extent@110:28 in=Extent@111:24
+112:39-112:40  expr  'N' -> N@111:14 in=Extent::size@112:17
+114:43-114:49  template  'Extent' -> Extent@111:24 in=ColdBody@114:25
+114:55-114:59  member  'size' -> Extent<3>::size@112:17 in=ColdBody@114:25
+114:75-114:76  type  'T' -> T@114:16 in=ColdBody@114:25
+114:36-114:42  template  'Result' -> Result@15:28 in=ColdBody@114:25
+115:15-115:23  nns  'ColdBody' -> ColdBody@114:25 in=static_assert@115:1
+115:30-115:35  expr  'value' -> Result<3>::value@15:58 q=115:15 in=static_assert@115:1
+116:15-116:21  template  'Extent' -> Extent@111:24 in=static_assert@116:1
+116:27-116:31  member  'size' -> Extent<4>::size@112:17 in=static_assert@116:1
+117:43-117:49  template  'Extent' -> Extent@111:24 in=WarmBody@117:25
+117:55-117:59  member  'size' -> Extent<4>::size@112:17 in=WarmBody@117:25
+117:75-117:76  type  'T' -> T@117:16 in=WarmBody@117:25
+117:36-117:42  template  'Result' -> Result@15:28 in=WarmBody@117:25
+118:15-118:23  nns  'WarmBody' -> WarmBody@117:25 in=static_assert@118:1
+118:30-118:35  expr  'value' -> Result<4>::value@15:58 q=118:15 in=static_assert@118:1
+keys  key=alias:Alias@22:23<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Alias@22:23<int> place=written:template@43:55
+keys  key=alias:Alias@22:23<int> root[0]=Selected
+keys  key=alias:Alias@22:23<int> unaccounted-misses=1
+keys  key=alias:AliasSize@43:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:AliasSize@43:25<int> place=written:template@60:21
+keys  key=alias:AliasSize@43:25<int> made=tokenless:43:68  builtin-conversion -> (builtin) in=AliasSize@43:25 spec=AliasSize@43:25 how=builtin
+keys  key=alias:AliasSize@43:25<int> root[0]=Result<int(sizeof(Alias<int>)) + 0 * sizeof(int)>
+keys  key=alias:AliasSize@43:25<int> unaccounted-misses=1
+keys  key=alias:Align@40:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Align@40:25<int> place=written:template@57:21
+keys  key=alias:Align@40:25<int> made=tokenless:40:61  builtin-conversion -> (builtin) in=Align@40:25 spec=Align@40:25 how=builtin
+keys  key=alias:Align@40:25<int> root[0]=Result<int(alignof(Layout)) + 0 * sizeof(int)>
+keys  key=alias:Align@40:25<int> unaccounted-misses=1
+keys  key=alias:Attribute@49:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Attribute@49:25<int> place=written:nns@90:15
+keys  key=alias:Attribute@49:25<int> made=tokenless:49:66  builtin-conversion -> (builtin) in=Attribute@49:25 spec=Attribute@49:25 how=builtin
+keys  key=alias:Attribute@49:25<int> root[0]=Result<int(alignof(Aligned)) + 0 * sizeof(int)>
+keys  key=alias:Attribute@49:25<int> unaccounted-misses=1
+keys  key=alias:Block@48:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Block@48:25<int> place=written:template@65:21
+keys  key=alias:Block@48:25<int> made=tokenless:48:58  builtin-conversion -> (builtin) in=Block@48:25 spec=Block@48:25 how=builtin
+keys  key=alias:Block@48:25<int> root[0]=Result<block_type_size() + 0 * sizeof(int)>
+keys  key=alias:Block@48:25<int> unaccounted-misses=1
+keys  key=alias:Clean@54:25<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:Clean@54:25<int> place=written:template@66:21
+keys  key=alias:Clean@54:25<int> root[0]=Result<int(sizeof(int))>
+keys  key=alias:ColdBody@114:25<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:ColdBody@114:25<int> delegation=constexpr-body:Extent::size@112:17<3>
+keys  key=alias:ColdBody@114:25<int> place=written:nns@115:15
+keys  key=alias:ColdBody@114:25<int> made=tokenless:114:62  builtin-conversion -> (builtin) in=ColdBody@114:25 spec=ColdBody@114:25 how=builtin
+keys  key=alias:ColdBody@114:25<int> root[0]=Result<Extent<3>{}.size() + 0 * sizeof(int)>
+keys  key=alias:Deduced@47:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Deduced@47:25<int> place=written:template@64:23
+keys  key=alias:Deduced@47:25<int> made=tokenless:47:66  builtin-conversion -> (builtin) in=Deduced@47:25 spec=Deduced@47:25 how=builtin
+keys  key=alias:Deduced@47:25<int> root[0]=Result<int(sizeof (promoted())) + 0 * sizeof(int)>
+keys  key=alias:Deduced@47:25<int> unaccounted-misses=1
+keys  key=alias:DefaultArg@50:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:DefaultArg@50:25<int> place=written:nns@91:15
+keys  key=alias:DefaultArg@50:25<int> made=tokenless:50:60  builtin-conversion -> (builtin) in=DefaultArg@50:25 spec=DefaultArg@50:25 how=builtin
+keys  key=alias:DefaultArg@50:25<int> root[0]=Result<default_size() + 0 * sizeof(int)>
+keys  key=alias:DefaultArg@50:25<int> unaccounted-misses=1
+keys  key=alias:Enumerator@53:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Enumerator@53:25<int> place=written:nns@94:15
+keys  key=alias:Enumerator@53:25<int> made=tokenless:53:51  builtin-conversion -> (builtin) in=Enumerator@53:25 spec=Enumerator@53:25 how=builtin
+keys  key=alias:Enumerator@53:25<int> root[0]=Result<width + 0 * sizeof(int)>
+keys  key=alias:Enumerator@53:25<int> unaccounted-misses=1
+keys  key=alias:ImportedSize@44:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:ImportedSize@44:25<int> place=written:template@61:24
+keys  key=alias:ImportedSize@44:25<int> made=tokenless:44:65  builtin-conversion -> (builtin) in=ImportedSize@44:25 spec=ImportedSize@44:25 how=builtin
+keys  key=alias:ImportedSize@44:25<int> root[0]=Result<int(sizeof(Type)) + 0 * sizeof(int)>
+keys  key=alias:ImportedSize@44:25<int> unaccounted-misses=1
+keys  key=alias:LaterSize@69:25<Later> rows=0 unaccounted=1 cert=0
+keys  key=alias:LaterSize@69:25<Later> place=written:template@71:21
+keys  key=alias:LaterSize@69:25<Later> root[0]=Result<int(sizeof(Later))>
+keys  key=alias:LaterSize@69:25<Later> unaccounted-misses=1
+keys  key=alias:MemberSize@41:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:MemberSize@41:25<int> place=written:template@58:22
+keys  key=alias:MemberSize@41:25<int> made=tokenless:41:71  builtin-conversion -> (builtin) in=MemberSize@41:25 spec=MemberSize@41:25 how=builtin
+keys  key=alias:MemberSize@41:25<int> root[0]=Result<int(sizeof(Member::Type)) + 0 * sizeof(int)>
+keys  key=alias:MemberSize@41:25<int> unaccounted-misses=1
+keys  key=alias:Nsdmi@51:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Nsdmi@51:25<int> place=written:nns@92:15
+keys  key=alias:Nsdmi@51:25<int> made=tokenless:51:52  builtin-conversion -> (builtin) in=Nsdmi@51:25 spec=Nsdmi@51:25 how=builtin
+keys  key=alias:Nsdmi@51:25<int> root[0]=Result<Init{...}.size + 0 * sizeof(int)>
+keys  key=alias:Nsdmi@51:25<int> unaccounted-misses=1
+keys  key=alias:PatternSize@42:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:PatternSize@42:25<int> place=written:template@59:23
+keys  key=alias:PatternSize@42:25<int> made=tokenless:42:87  builtin-conversion -> (builtin) in=PatternSize@42:25 spec=PatternSize@42:25 how=builtin
+keys  key=alias:PatternSize@42:25<int> root[0]=Result<int(sizeof(typename Pattern<int>::Type)) + 0 * sizeof(int)>
+keys  key=alias:PatternSize@42:25<int> unaccounted-misses=1
+keys  key=alias:Promotion@45:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Promotion@45:25<int> place=written:template@62:25
+keys  key=alias:Promotion@45:25<int> made=tokenless:45:64  builtin-conversion -> (builtin) in=Promotion@45:25 spec=Promotion@45:25 how=builtin
+keys  key=alias:Promotion@45:25<int> root[0]=Result<int(sizeof (+first)) + 0 * sizeof(int)>
+keys  key=alias:Promotion@45:25<int> unaccounted-misses=1
+keys  key=alias:Size@39:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Size@39:25<int> place=written:template@56:20
+keys  key=alias:Size@39:25<int> made=tokenless:39:60  builtin-conversion -> (builtin) in=Size@39:25 spec=Size@39:25 how=builtin
+keys  key=alias:Size@39:25<int> root[0]=Result<int(sizeof(Typedef)) + 0 * sizeof(int)>
+keys  key=alias:Size@39:25<int> unaccounted-misses=1
+keys  key=alias:Underlying@46:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Underlying@46:25<int> place=written:template@63:26
+keys  key=alias:Underlying@46:25<int> made=tokenless:46:63  builtin-conversion -> (builtin) in=Underlying@46:25 spec=Underlying@46:25 how=builtin
+keys  key=alias:Underlying@46:25<int> root[0]=Result<int(sizeof(Copy)) + 0 * sizeof(int)>
+keys  key=alias:Underlying@46:25<int> unaccounted-misses=1
+keys  key=alias:Variable@52:25<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:Variable@52:25<int> place=written:nns@93:15
+keys  key=alias:Variable@52:25<int> made=tokenless:52:54  builtin-conversion -> (builtin) in=Variable@52:25 spec=Variable@52:25 how=builtin
+keys  key=alias:Variable@52:25<int> root[0]=Result<saved_size + 0 * sizeof(int)>
+keys  key=alias:Variable@52:25<int> unaccounted-misses=1
+keys  key=alias:WarmBody@117:25<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:WarmBody@117:25<int> delegation=constexpr-body:Extent::size@112:17<4>
+keys  key=alias:WarmBody@117:25<int> place=written:nns@118:15
+keys  key=alias:WarmBody@117:25<int> made=tokenless:117:62  builtin-conversion -> (builtin) in=WarmBody@117:25 spec=WarmBody@117:25 how=builtin
+keys  key=alias:WarmBody@117:25<int> root[0]=Result<Extent<4>{}.size() + 0 * sizeof(int)>
+keys  key=alias:Wrapped@107:25<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:Wrapped@107:25<int> place=written:nns@108:15
+keys  key=alias:Wrapped@107:25<int> made=tokenless:107:52  builtin-conversion -> (builtin) in=Wrapped@107:25 spec=Wrapped@107:25 how=builtin
+keys  key=alias:Wrapped@107:25<int> root[0]=Result<wrapped() + 0 * sizeof(int)>
+keys  key=constexpr-body:Extent::size@112:17<3> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:Extent::size@112:17<3> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:Extent::size@112:17<4> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:Extent::size@112:17<4> place=unplaced reason=unswept:spec-replay
+keys  key=partial:Pick@14:42<false, short, long> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@14:42<false, short, long> place=written:nns@17:18
+keys  key=partial:Pick@14:42<false, short, long> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pick@14:42<false, short, long> root[0]=false
+keys  key=partial:Pick@14:42<false, short, long> root[1]=short
+keys  key=partial:Pick@14:42<false, short, long> root[2]=long
+token-less  26:32  builtin-conversion -> (builtin) in=first@26:24 how=builtin
+token-less  27:48  builtin-conversion -> (builtin) in=copied@27:39 how=builtin
+token-less  29:37  builtin-conversion -> (builtin) in=promoted@29:16 how=builtin
+token-less  30:66  builtin-conversion -> (builtin) in=block_type_size@30:15 how=builtin
+token-less  33:36  builtin-conversion -> (builtin) in=n@33:32 how=builtin
+token-less  34:26  builtin-conversion -> (builtin) in=Init::size@34:19 how=builtin
+token-less  35:28  builtin-conversion -> (builtin) in=saved_size@35:15 how=builtin
+token-less  36:22  builtin-conversion -> (builtin) in=(tu) how=builtin
+token-less  39:39  builtin-conversion -> (builtin) in=Size@39:25 how=builtin
+token-less  39:43  builtin-conversion -> (builtin) in=Size@39:25 how=builtin
+token-less  39:60  builtin-conversion -> (builtin) in=Size@39:25 spec=Size@39:25 how=builtin
+token-less  39:62  builtin-conversion -> (builtin) in=Size@39:25 how=builtin
+token-less  40:40  builtin-conversion -> (builtin) in=Align@40:25 how=builtin
+token-less  40:44  builtin-conversion -> (builtin) in=Align@40:25 how=builtin
+token-less  40:61  builtin-conversion -> (builtin) in=Align@40:25 spec=Align@40:25 how=builtin
+token-less  40:63  builtin-conversion -> (builtin) in=Align@40:25 how=builtin
+token-less  41:45  builtin-conversion -> (builtin) in=MemberSize@41:25 how=builtin
+token-less  41:49  builtin-conversion -> (builtin) in=MemberSize@41:25 how=builtin
+token-less  41:71  builtin-conversion -> (builtin) in=MemberSize@41:25 spec=MemberSize@41:25 how=builtin
+token-less  41:73  builtin-conversion -> (builtin) in=MemberSize@41:25 how=builtin
+token-less  42:46  builtin-conversion -> (builtin) in=PatternSize@42:25 how=builtin
+token-less  42:50  builtin-conversion -> (builtin) in=PatternSize@42:25 how=builtin
+token-less  42:87  builtin-conversion -> (builtin) in=PatternSize@42:25 spec=PatternSize@42:25 how=builtin
+token-less  42:89  builtin-conversion -> (builtin) in=PatternSize@42:25 how=builtin
+token-less  43:44  builtin-conversion -> (builtin) in=AliasSize@43:25 how=builtin
+token-less  43:48  builtin-conversion -> (builtin) in=AliasSize@43:25 how=builtin
+token-less  43:68  builtin-conversion -> (builtin) in=AliasSize@43:25 spec=AliasSize@43:25 how=builtin
+token-less  43:70  builtin-conversion -> (builtin) in=AliasSize@43:25 how=builtin
+token-less  44:47  builtin-conversion -> (builtin) in=ImportedSize@44:25 how=builtin
+token-less  44:51  builtin-conversion -> (builtin) in=ImportedSize@44:25 how=builtin
+token-less  44:65  builtin-conversion -> (builtin) in=ImportedSize@44:25 spec=ImportedSize@44:25 how=builtin
+token-less  44:67  builtin-conversion -> (builtin) in=ImportedSize@44:25 how=builtin
+token-less  45:44  builtin-conversion -> (builtin) in=Promotion@45:25 how=builtin
+token-less  45:48  builtin-conversion -> (builtin) in=Promotion@45:25 how=builtin
+token-less  45:56  builtin-conversion -> (builtin) in=Promotion@45:25 how=builtin
+token-less  45:64  builtin-conversion -> (builtin) in=Promotion@45:25 spec=Promotion@45:25 how=builtin
+token-less  45:66  builtin-conversion -> (builtin) in=Promotion@45:25 how=builtin
+token-less  46:45  builtin-conversion -> (builtin) in=Underlying@46:25 how=builtin
+token-less  46:49  builtin-conversion -> (builtin) in=Underlying@46:25 how=builtin
+token-less  46:63  builtin-conversion -> (builtin) in=Underlying@46:25 spec=Underlying@46:25 how=builtin
+token-less  46:65  builtin-conversion -> (builtin) in=Underlying@46:25 how=builtin
+token-less  47:42  builtin-conversion -> (builtin) in=Deduced@47:25 how=builtin
+token-less  47:46  builtin-conversion -> (builtin) in=Deduced@47:25 how=builtin
+token-less  47:66  builtin-conversion -> (builtin) in=Deduced@47:25 spec=Deduced@47:25 how=builtin
+token-less  47:68  builtin-conversion -> (builtin) in=Deduced@47:25 how=builtin
+token-less  48:55  builtin-conversion -> (builtin) in=Block@48:25 how=builtin
+token-less  48:58  builtin-conversion -> (builtin) in=Block@48:25 spec=Block@48:25 how=builtin
+token-less  48:60  builtin-conversion -> (builtin) in=Block@48:25 how=builtin
+token-less  49:44  builtin-conversion -> (builtin) in=Attribute@49:25 how=builtin
+token-less  49:48  builtin-conversion -> (builtin) in=Attribute@49:25 how=builtin
+token-less  49:66  builtin-conversion -> (builtin) in=Attribute@49:25 spec=Attribute@49:25 how=builtin
+token-less  49:68  builtin-conversion -> (builtin) in=Attribute@49:25 how=builtin
+token-less  50:57  builtin-conversion -> (builtin) in=DefaultArg@50:25 how=builtin
+token-less  50:60  builtin-conversion -> (builtin) in=DefaultArg@50:25 spec=DefaultArg@50:25 how=builtin
+token-less  50:62  builtin-conversion -> (builtin) in=DefaultArg@50:25 how=builtin
+token-less  51:47  builtin-conversion -> (builtin) in=Nsdmi@51:25 how=builtin
+token-less  51:52  builtin-conversion -> (builtin) in=Nsdmi@51:25 spec=Nsdmi@51:25 how=builtin
+token-less  51:54  builtin-conversion -> (builtin) in=Nsdmi@51:25 how=builtin
+token-less  52:43  builtin-conversion -> (builtin) in=Variable@52:25 how=builtin
+token-less  52:54  builtin-conversion -> (builtin) in=Variable@52:25 spec=Variable@52:25 how=builtin
+token-less  52:56  builtin-conversion -> (builtin) in=Variable@52:25 how=builtin
+token-less  53:45  builtin-conversion -> (builtin) in=Enumerator@53:25 how=builtin
+token-less  53:51  builtin-conversion -> (builtin) in=Enumerator@53:25 spec=Enumerator@53:25 how=builtin
+token-less  53:53  builtin-conversion -> (builtin) in=Enumerator@53:25 how=builtin
+token-less  54:44  builtin-conversion -> (builtin) in=Clean@54:25 how=builtin
+token-less  69:48  builtin-conversion -> (builtin) in=LaterSize@69:25 how=builtin
+token-less  77:62  builtin-conversion -> (builtin) in=selected_size@77:15 how=builtin
+token-less  78:62  builtin-conversion -> (builtin) in=promoted_size@78:15 how=builtin
+token-less  95:28  builtin-conversion -> (builtin) in=static_assert@95:1 how=builtin
+token-less  107:49  builtin-conversion -> (builtin) in=Wrapped@107:25 how=builtin
+token-less  107:52  builtin-conversion -> (builtin) in=Wrapped@107:25 spec=Wrapped@107:25 how=builtin
+token-less  107:54  builtin-conversion -> (builtin) in=Wrapped@107:25 how=builtin
+token-less  114:59  builtin-conversion -> (builtin) in=ColdBody@114:25 how=builtin
+token-less  114:62  builtin-conversion -> (builtin) in=ColdBody@114:25 spec=ColdBody@114:25 how=builtin
+token-less  114:64  builtin-conversion -> (builtin) in=ColdBody@114:25 how=builtin
+token-less  117:59  builtin-conversion -> (builtin) in=WarmBody@117:25 how=builtin
+token-less  117:62  builtin-conversion -> (builtin) in=WarmBody@117:25 spec=WarmBody@117:25 how=builtin
+token-less  117:64  builtin-conversion -> (builtin) in=WarmBody@117:25 how=builtin
