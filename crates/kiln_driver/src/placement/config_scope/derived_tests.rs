@@ -4,32 +4,10 @@
 
 use super::{
     CondWitness, FxHashMap, FxHashSet, Interner, LexOptions, NameEntry, NameTable, ParsedParams,
-    Punct, SourceManager, Symbol, TokKind, Token, lex_paste,
+    Punct, Symbol, TokKind, lex_paste,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Atom {
-    Ident(Symbol, bool),
-    Number(Symbol),
-    Punct(Punct),
-    Other,
-}
-
-impl Atom {
-    pub(super) fn read(sm: &SourceManager, interner: &Interner, t: Token) -> Self {
-        match t.kind {
-            TokKind::Identifier(id) => {
-                Self::Ident(id, sm.span_text(t.span).is_some_and(|s| !s.contains('\\')))
-            }
-            TokKind::PpNumber => sm
-                .span_text(t.span)
-                .filter(|s| !s.contains('\\'))
-                .map_or(Self::Other, |s| Self::Number(interner.intern(s))),
-            TokKind::Punct(p) => Self::Punct(p),
-            _ => Self::Other,
-        }
-    }
-}
+pub(super) use super::macro_closure::Atom;
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Definition {

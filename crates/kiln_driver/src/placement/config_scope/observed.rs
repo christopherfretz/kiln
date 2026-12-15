@@ -114,8 +114,8 @@ impl NameTable {
             e.tested_witness = original.tested_witness;
             e.cmdline = original.cmdline;
             e.unstable_evidence |= self.pragma_pushed_or_popped.contains(&name);
-            if let A5Deps::Known(_, Some(arms)) = &original.a5_deps {
-                e.annotation_arms = Some(arms.clone());
+            if let A5Deps::Known(_, Some(_)) = &original.a5_deps {
+                e.annotation_deps = Some(Box::new(original.a5_deps.clone()));
                 e.has_alias_def = false;
             }
         }
