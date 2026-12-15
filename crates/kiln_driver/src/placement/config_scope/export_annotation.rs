@@ -185,7 +185,47 @@ fn switch_arm(stack: &mut Vec<Branch>, context: &mut Context, row: &Conditional)
     true
 }
 
-fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind) -> bool {
+// A single parameter may supply the suffix of an extern variable name.
+// Do not let the general declaration recognizer accept a paste in another
+// component or in an additional declarator. The expansion record and AST
+// independently check the complete product at each invocation.
+fn pasted_declarator(syms: &Interner, directive: &[TokKind], i: usize) -> bool {
+    use Punct::{HashHash, LBrace, LParen, RBrace, RParen, Semi};
+    use TokKind::{Identifier as Id, Punct as P};
+    let [Id(_), Id(_), P(LParen), Id(param), P(RParen), Id(ns), Id(_), P(LBrace)] = &directive[..i]
+    else {
+        return false;
+    };
+    let [Id(storage), tail @ ..] = &directive[i + 1..] else { return false };
+    let Some(pos) = tail.iter().position(|&k| k == P(HashHash)) else { return false };
+    let [Id(suffix), P(Semi), P(RBrace), ..] = &tail[pos + 1..] else { return false };
+    if syms.as_str(*ns) != "namespace"
+        || syms.as_str(*storage) != "extern"
+        || param != suffix
+        || directive.iter().filter(|&&t| t == P(HashHash)).count() != 1
+    {
+        return false;
+    }
+    let [ty @ .., Id(prefix)] = &tail[..pos] else { return false };
+    let ty = ty.strip_prefix(&[P(Punct::ColonColon)]).unwrap_or(ty);
+    *prefix != *param
+        && !ty.is_empty()
+        && ty.len() % 2 == 1
+        && ty.iter().enumerate().all(|(j, &t)| {
+            if j % 2 == 0 {
+                matches!(t, Id(id) if id != *param && !super::is_scope_keyword(syms.as_str(id)))
+            } else {
+                t == P(Punct::ColonColon)
+            }
+        })
+}
+
+fn directive_positions(
+    syms: &Interner,
+    directive: &[TokKind],
+    operand: TokKind,
+    pasted: bool,
+) -> bool {
     use TokKind::{Identifier as Id, Punct as P};
     let mut context = Context { parens: Some(0), boundary: true };
     for (i, &kind) in directive.iter().enumerate() {
@@ -197,7 +237,11 @@ fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind)
                     if syms.as_str(*d) == "define"
                         && context.parens == Some(0)
                         && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
-                        && declaration(syms, &directive[..i], &directive[i + 1..]) => {}
+                        && (if directive.contains(&P(Punct::HashHash)) {
+                            pasted && pasted_declarator(syms, directive, i)
+                        } else {
+                            declaration(syms, &directive[..i], &directive[i + 1..])
+                        }) => {}
                 _ => return false,
             }
         }
@@ -355,6 +399,9 @@ impl Sites<'_> {
                 {
                     return false;
                 }
+                if self.uses.pasted.contains(&tok.kind) && !stack.iter().all(|arm| arm.active) {
+                    return false;
+                }
                 if tok.kind == self.operand {
                     if context.parens != Some(0) {
                         return false;
@@ -400,18 +447,19 @@ impl Sites<'_> {
             }
             lexer.set_in_directive(true);
             let mut directive = Vec::new();
+            let mut checked_body = false;
             loop {
                 let token = lexer.next();
                 if token.is_eof() || token.kind == TokKind::Eod {
                     break;
                 }
                 if token.kind == self.operand {
-                    self.uses.bodies.remove(&token.span.lo);
+                    checked_body = self.uses.bodies.remove(&token.span.lo);
                 }
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
-            if !directive_positions(self.syms, &directive, self.operand) {
+            if !directive_positions(self.syms, &directive, self.operand, checked_body) {
                 return false;
             }
             if let Some(row) = self.conditions.get(&tok.span.lo) {
@@ -477,6 +525,15 @@ pub(super) fn positions(
     }
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
+        if kind == DeclKind::Var
+            && !sites.uses.products.is_empty()
+            && let Some(id) = ast.decls.get(decl).name().as_ident()
+            && let call = sm.expansion_loc(ext.name.lo)
+            && sites.uses.products.get(&call).is_some_and(|n| n == ast.symbols().as_str(id))
+        {
+            sites.uses.products.remove(&call);
+            sites.used = true;
+        }
         if kind.is_function() || kind == DeclKind::Var {
             let start = sm.expansion_loc(ext.full.lo);
             if sites.uses.direct.contains(&start) {
@@ -503,7 +560,7 @@ pub(super) fn positions(
             }
         }
     }
-    sites.used && sites.uses.complete()
+    sites.used && sites.uses.products.is_empty() && sites.uses.complete()
 }
 
 pub(super) fn receipt(

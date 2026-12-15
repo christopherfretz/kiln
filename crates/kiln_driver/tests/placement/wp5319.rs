@@ -449,3 +449,51 @@ namespace legacy { int moved(); }
         });
     }
 }
+/// The (file, chain, arm) link between a directive and its exclusion
+/// survives a fresh preprocessing record. Another command can select the
+/// opposite arm without changing any of the header bytes.
+#[test]
+fn wp5319_header_receipts_follow_the_selected_arm() {
+    let dir = scratch::scratch("wp5319-header-replay");
+    let alt = "#define DECL(n) namespace alternate { API extern bool n; }";
+    let header = format!("#ifdef ALT\n{alt}\n#else\n{LIVE}\n#endif\n");
+    std::fs::write(dir.join("selector.h"), &header).unwrap();
+    let src = format!("{API}#include \"selector.h\"\n{CALL}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let receipt = |flags: &[&str], index, condition: &str, line: &str| {
+            let mut found = None;
+            with_front_end(&dir, compat, flags, &src, PpRecordScope::Full, |u| {
+                let ev = u.at_opts(before(&src, "int moved();"), &both()).unwrap();
+                let path = u.sm.file_name(u.file("selector.h")).to_owned();
+                let range = |text: &str| {
+                    let start = before(&header, text);
+                    (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap())
+                };
+                let expected = [
+                    WaivedArmTarget::ConditionalArm {
+                        file: path.clone(),
+                        chain_id: 0,
+                        arm_index: index,
+                        byte_range: range(condition),
+                        condition_text: condition.to_owned(),
+                    },
+                    WaivedArmTarget::SkippedDefinition {
+                        arm_file: path.clone(),
+                        chain_id: 0,
+                        arm_index: index,
+                        file: path,
+                        byte_range: range(line),
+                        macro_name: "DECL".to_owned(),
+                        kind: SkippedDefinitionKind::Define,
+                    },
+                ];
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(expected.into()));
+                found = Some(ev.assumed_observed_arms);
+            });
+            found.unwrap()
+        };
+        let first = receipt(&["-UALT"], 0, "#ifdef ALT", alt);
+        assert_eq!(first, receipt(&["-UALT", "-DUNRELATED=1"], 0, "#ifdef ALT", alt));
+        assert_ne!(first, receipt(&["-DALT"], 1, "#else", LIVE));
+    }
+}

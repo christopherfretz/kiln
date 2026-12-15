@@ -3511,7 +3511,11 @@ The position must satisfy each step in order.
      whole unit.
 
      Credit records the directives reduced for the observed closure and
-     argument groups of the blocked mention or its controlling test. Each
+     argument groups of the blocked mention or its controlling tests.
+     In a selected `#elif` or `#else`, these include every earlier test
+     of that chain up to and including the selected arm. Later alternatives
+     did not decide the selection. An unterminated chain cannot supply
+     credit, even when the last directive follows the cut. Each
      credited directive lists the outermost non-live arm that contains it,
      plus the include site for a skipped header. A live definition treated
      as unconditional requires all non-live siblings of every enclosing
@@ -3525,6 +3529,18 @@ The position must satisfy each step in order.
      before asking for definition credit. An open live export annotation
      still requires the declaration position and operand proof of WP-5309.
      Excluding another definition cannot establish either property.
+
+     A one-parameter wrapper may put an export annotation immediately
+     before `extern` in a namespace definition and paste an identifier
+     prefix with the parameter to declare one variable. The type must
+     be a possibly qualified identifier and the paste must be the entire
+     declarator-id, followed by a semicolon and the namespace close.
+     The shared position proof checks the wrapper's boundary and argument
+     context, matches each expansion to its spelling, and requires the
+     resulting identifier to be the parsed variable name at that call.
+     A skipped call cannot supply this evidence. A paste in the type,
+     qualifier or a second declarator does not qualify. Placement still
+     checks the products at use under A7.
 
      **Live-arm, move-invariance, and A5-composition invariants:**
      - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
