@@ -7720,9 +7720,7 @@ impl Sema<'_, '_> {
         if missed && let Some(owner) = owner {
             match part {
                 PartRead::ExceptionSpec => self.note_exc_spec_read_miss(owner),
-                PartRead::Body => {
-                    let _ = self.templ.body_miss.insert(self.ast.first(owner));
-                }
+                PartRead::Body => self.insert_body_miss(self.ast.first(owner)),
                 PartRead::DefaultArg
                 | PartRead::MemberInit
                 | PartRead::Enumerator
@@ -20372,7 +20370,7 @@ impl Sema<'_, '_> {
                 if self.take_lambda_body_charge(watch)
                     && let Some(c) = call_op
                 {
-                    let _ = self.templ.body_miss.insert(self.ast.first(c));
+                    self.insert_body_miss(self.ast.first(c));
                 }
             }
         }
@@ -20412,7 +20410,7 @@ impl Sema<'_, '_> {
             self.key_scopes.ns_decls[i].lambda_bodies.push(lambda);
         }
         if let Some(c) = call_op {
-            let _ = self.templ.body_miss.insert(self.ast.first(c));
+            self.insert_body_miss(self.ast.first(c));
         }
     }
 

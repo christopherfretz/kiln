@@ -46982,6 +46982,17 @@ fn constexpr_bodies_memoizes_ast_work_and_preserves_budget() {
         let once = measure(44, 1, 0);
         assert!((3500..=4096).contains(&once), "compat {compat}: {once} actual visits");
         assert_eq!(measure(44, 1000, 0), once, "compat {compat}");
+        let required = constexpr_body_dag(44, 0)
+            + "constexpr int within_body() {\n\
+                 if constexpr (g43(1) == 1) return 1; else return 0;\n\
+               }\n\
+               static_assert(within_body() == 1);\n\
+               using R0 = Probe<0>;\n";
+        kiln_sema::reset_body_closure_work();
+        let (accounts, dump) = key_accounts("constexpr_body_dag_required.cpp", &required, compat);
+        assert_eq!(accounts.get("alias:Probe<0>"), Some(&Some(0)), "compat {compat}:\n{dump}");
+        assert_eq!(kiln_sema::body_closure_work(), once, "compat {compat}");
+
         // Each charged alias also charges its namespace declaration extent.
         // Those extent misses cannot invalidate the shared body walk.
         assert_eq!(measure(50, 1000, 1), 4096, "compat {compat}");
