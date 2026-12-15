@@ -27,7 +27,7 @@ pub enum DeclIdentityMoveError {
     InvalidSelection(DeclId),
     /// Only specializations can override inherited placement.
     InvalidRetainedSpecialization(DeclId),
-    /// This declaration was selected to move and to stay.
+    /// Conflicting placements, including a split block-extern redeclaration chain.
     ConflictingSelection(DeclId),
     /// A selected specialization's primary or originating partial specialization stays.
     SpecializationWithoutTemplate(DeclId),
@@ -123,6 +123,7 @@ impl<'a> DeclIdentityMove<'a> {
                 }
             }
         }
+        plan.place_block_externs()?;
         plan.validate_destinations()?;
         Ok(plan)
     }
@@ -138,7 +139,67 @@ impl<'a> DeclIdentityMove<'a> {
         owners.extend(ast.spec_info(d).map(|(_, s)| s.template));
         owners.extend(identity_parent(ast, d));
         owners.push(canonical_selection(ast, d));
+        owners.extend(Self::block_extern_hosts(ast, d)?);
         Some(owners)
+    }
+
+    /// Selectable owners containing block declarations of this entity.
+    /// Returns `None` for missing context or an exhausted owner walk.
+    /// The enclosing function, lambda or method does not enter the ABI
+    /// spelling. Its placement does determine the target namespace
+    /// ([basic.link]/6). Walk past local contexts to the movable unit.
+    pub fn block_extern_hosts(ast: &Ast, d: DeclId) -> Option<Vec<DeclId>> {
+        let mut hosts = Vec::new();
+        'declarations: for r in ast.redecls_of(d).filter(|&r| ast.is_block_scope_extern(r)) {
+            let mut current = ast.semantic_parent(r)?;
+            for _ in 0..MAX_DEPTH {
+                let owner = canonical_selection(ast, current);
+                let parent = placement_parent(ast, owner)?;
+                if matches!(
+                    ast.decls.get(parent).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                    hosts.push(owner);
+                    continue 'declarations;
+                }
+                if ast.spec_info(owner).is_some() || ast.partial_spec_info(owner).is_some() {
+                    hosts.push(owner);
+                }
+                current = parent;
+            }
+            return None;
+        }
+        Some(hosts)
+    }
+
+    // A single projected key cannot describe a chain split by the edit.
+    // Decide each written block declaration from its host before adding
+    // inherited selections to the destination collision check.
+    fn place_block_externs(&mut self) -> Result<(), DeclIdentityMoveError> {
+        if self.moved.is_empty() || self.rename.from == self.rename.to {
+            return Ok(());
+        }
+        let ast = self.ast;
+        let mut placements = FxHashMap::default();
+        for d in ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)) {
+            let id = canonical_selection(ast, d);
+            let moving = ast
+                .semantic_parent(d)
+                .and_then(|host| self.is_moved(host))
+                .ok_or(DeclIdentityMoveError::Unkeyable(d))?;
+            if let Some(previous) = placements.insert(id, moving) {
+                if previous != moving {
+                    return Err(DeclIdentityMoveError::ConflictingSelection(id));
+                }
+            } else if (self.moved.contains(&id)
+                || ast.redecls_of(id).any(|r| !ast.is_block_scope_extern(r)))
+                && self.is_moved(id) != Some(moving)
+            {
+                return Err(DeclIdentityMoveError::ConflictingSelection(id));
+            }
+        }
+        self.moved.extend(placements.into_iter().filter_map(|(d, moving)| moving.then_some(d)));
+        Ok(())
     }
 
     /// The pre-edit parse to which selection IDs and query IDs belong.

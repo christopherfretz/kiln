@@ -188,3 +188,80 @@ fn bounds_cover_both_images_owners_and_primaries() {
         },
     );
 }
+
+/// [basic.link]/6, [dcl.meaning.general]. The lexical host determines
+/// the namespace of the block declaration, including inside a lambda or
+/// member. Compare each projected key with an independent overlay parse.
+#[test]
+fn block_declarations_move_with_the_host() {
+    for (unit, host, call) in [
+        ("inline void run() { void finish(); finish(); }", "legacy::run", "run()"),
+        (
+            "struct Host { static void run() { void finish(); finish(); } };",
+            "legacy::Host",
+            "Host::run()",
+        ),
+        ("inline void run() { [] { void finish(); finish(); }(); }", "legacy::run", "run()"),
+    ] {
+        let source = format!("namespace legacy {{ {unit} }} void call() {{ legacy::{call}; }}");
+        let keys = Mutex::new(Vec::new());
+        parse(&source, true, |fe| {
+            let original = attributed_linkage_names(fe, None);
+            let mover = row(&original, host);
+            let host_key = mover.key.as_deref().unwrap();
+            let plan = DeclIdentityMove::new(fe.ast, fe.sm, MOVE, &[mover.decl], &[]).unwrap();
+            let projected = attributed_linkage_names_after_move(fe, &plan);
+            for tu in [&original, &projected] {
+                let index =
+                    tu.entities.iter().position(|e| e.qualified_name.ends_with("finish")).unwrap();
+                let symbol = &tu.entities[index].symbols.as_ref().unwrap()[0];
+                assert_eq!(symbol.name.as_ref(), "_ZN6legacy6finishEv");
+                assert!(meets(symbol, host_key), "{unit}");
+                assert!(
+                    matches!(tu.symbols_depending_on(&[host_key]), DependencyMatches::Complete(v) if v.contains(&(index, 0))),
+                    "{unit}"
+                );
+            }
+            assert_ne!(key(&original, "finish"), key(&projected, "finish"));
+            keys.lock().unwrap().push(key(&projected, "finish").to_vec());
+        });
+        parse(&source.replace("legacy", "acme"), true, |fe| {
+            let tu = linkage_names(fe, None);
+            assert_eq!(first(&tu, "finish").name.as_ref(), "_ZN4acme6finishEv");
+            assert!(keys.lock().unwrap().iter().all(|k| k == key(&tu, "finish")));
+        });
+    }
+}
+
+/// [basic.link]/6. Splitting a redeclaration chain creates two entities.
+/// The pre-edit group cannot supply one projected key for both.
+#[test]
+fn block_redeclaration_split_is_refused() {
+    use kiln_driver::DeclIdentityMoveError;
+    let source =
+        "namespace legacy { void finish(); inline void run() { void finish(); finish(); } }
+                  void call() { legacy::run(); }";
+    parse(source, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let host = row(&tu, "legacy::run");
+        let finish = row(&tu, "legacy::finish");
+        for id in [host.decl, finish.decl] {
+            assert!(matches!(
+                DeclIdentityMove::new(fe.ast, fe.sm, MOVE, &[id], &[]),
+                Err(DeclIdentityMoveError::ConflictingSelection(_))
+            ));
+        }
+        let plan =
+            DeclIdentityMove::new(fe.ast, fe.sm, MOVE, &[host.decl, finish.decl], &[]).unwrap();
+        assert_ne!(plan.entity_key(finish.decl).unwrap().as_ref(), key(&tu, "legacy::finish"));
+        assert!(meets(first(&tu, "legacy::finish"), key(&tu, "legacy::run")));
+    });
+    let post = "namespace acme { void finish(); }
+                namespace legacy { inline void run() { void finish(); finish(); } }
+                void call() { legacy::run(); }";
+    parse(post, true, |fe| {
+        let tu = linkage_names(fe, None);
+        assert_eq!(first(&tu, "finish").name.as_ref(), "_ZN6legacy6finishEv");
+        assert_ne!(key(&tu, "finish"), key(&tu, "acme::finish"));
+    });
+}

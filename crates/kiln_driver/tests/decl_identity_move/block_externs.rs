@@ -43,14 +43,16 @@ namespace { void caller() { void hidden(); extern int internal; } }
             let wide = DeclIdentityMove::new(ast, fe.sm, RENAME, &[legacy], &[]).unwrap();
             ["early", "late", "count", "from_lambda"].map(|name| {
                 let ns = lookup(ast, legacy, name);
-                let selected = DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[]).unwrap();
+                assert!(matches!(
+                    DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[]),
+                    Err(DeclIdentityMoveError::ConflictingSelection(_))
+                ));
                 let key = decl_identity_key(ast, fe.sm, ns, Some(RENAME)).unwrap();
                 assert_ne!(plain(fe, ns), key);
                 let decls = named(ast, name);
                 assert_eq!(decls.len(), if matches!(name, "late" | "count") { 3 } else { 2 });
                 for d in decls {
                     assert_eq!(plain(fe, d), plain(fe, ns));
-                    assert_eq!(selected.entity_key(d).unwrap(), key);
                     assert_eq!(wide.declaration_key(d).unwrap(), key);
                 }
                 key
@@ -85,9 +87,7 @@ fn block_only_overloads_occupy_identities_without_lookup_bindings() {
                 let ast = fe.ast;
                 let [source, dest] = named(ast, "use")[..] else { panic!() };
                 let host = lookup(ast, lookup(ast, ast.tu, "legacy"), "host");
-                let moving_host = DeclIdentityMove::new(ast, fe.sm, RENAME, &[host], &[]).unwrap();
-                assert_eq!(moving_host.entity_key(source).unwrap(), plain(fe, source));
-                let result = DeclIdentityMove::new(ast, fe.sm, RENAME, &[source], &[]);
+                let result = DeclIdentityMove::new(ast, fe.sm, RENAME, &[host], &[]);
                 if clash {
                     assert_eq!(
                         result.unwrap_err(),
@@ -97,7 +97,13 @@ fn block_only_overloads_occupy_identities_without_lookup_bindings() {
                         }
                     );
                 } else {
-                    assert_ne!(result.unwrap().entity_key(source).unwrap(), plain(fe, dest));
+                    let projected = result.unwrap().entity_key(source).unwrap();
+                    assert_ne!(projected, plain(fe, source));
+                    assert_ne!(projected, plain(fe, dest));
+                    assert_eq!(
+                        projected,
+                        decl_identity_key(ast, fe.sm, source, Some(RENAME)).unwrap()
+                    );
                 }
                 for name in ["legacy", "acme"] {
                     let ns = lookup(ast, ast.tu, name);
@@ -145,6 +151,40 @@ namespace client {
                 before,
                 (plain(fe, named(fe.ast, "send")[0]), plain(fe, named(fe.ast, "hook")[0]))
             );
+        });
+    }
+}
+
+/// [basic.link]/6. Even without a visible namespace declaration the two
+/// block declarations target one entity. A single-host move splits it.
+#[test]
+fn block_only_redeclarations_require_consistent_hosts() {
+    let dir = scratch("block-extern-hosts");
+    let path = dir.join("test.cpp");
+    let src = "namespace legacy {
+        void left() { void finish(); extern int count; }
+        void right() { void finish(); extern int count; }
+    }";
+    for compat in [19, 22] {
+        parse(&path, src, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let both = [lookup(ast, ns, "left"), lookup(ast, ns, "right")];
+            for host in both {
+                assert!(matches!(
+                    DeclIdentityMove::new(ast, fe.sm, RENAME, &[host], &[]),
+                    Err(DeclIdentityMoveError::ConflictingSelection(_))
+                ));
+            }
+            let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &both, &[]).unwrap();
+            for name in ["finish", "count"] {
+                for d in named(ast, name) {
+                    assert_eq!(
+                        plan.entity_key(d).unwrap(),
+                        decl_identity_key(ast, fe.sm, d, Some(RENAME)).unwrap()
+                    );
+                }
+            }
         });
     }
 }

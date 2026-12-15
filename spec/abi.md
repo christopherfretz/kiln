@@ -2821,6 +2821,14 @@ Under [basic.link]/6, a block-scope function declaration or extern
 variable can designate a namespace entity. Its canonical declaration
 chain supplies the same verification identity and ABI name regardless
 of declaration order. A hidden declaration still has block visibility.
+The containing function does not enter the key. Its placement determines
+the namespace of the block declaration. The reverse index therefore
+includes the movable host of each such declaration in the chain, even
+when a namespace declaration came first. A member follows its class and
+a local lambda follows its enclosing unit. This implicit dependency has
+no written signature occurrence (`Incomplete(NotWritten)`). A selection
+that would split the chain is rejected before projection (§18.12.9 of
+spec/ast.md).
 The identity of a retained function includes its parameter types, so
 a selective move of a parameter type can change the projected key and
 the spelling observed in the edited translation unit.

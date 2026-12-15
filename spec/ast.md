@@ -14270,9 +14270,15 @@ Plan construction checks the pre-edit destination paths and names,
 including candidates found through inline namespaces and using-directives.
 It also checks directly recorded declarations hidden from qualified lookup,
 including hidden friends, block-scope extern declarations targeting
-that namespace and declarations invisible under module lookup. The
-namespace entity named by a block declaration has its own placement,
-independent of the function containing the declaration.
+that namespace and declarations invisible under module lookup. Under
+[basic.link]/6 and [dcl.meaning.general], the block declaration targets
+the innermost namespace enclosing its host. Moving the host moves that
+declaration, including through a member function or a lambda. The plan
+checks its destination even though the declaration introduces no binding
+in namespace lookup. A plan that would separate two block declarations
+of one entity, or a block declaration from a namespace redeclaration,
+fails with `ConflictingSelection` because one projected key cannot
+describe both resulting entities.
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
