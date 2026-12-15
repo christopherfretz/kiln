@@ -221,9 +221,7 @@ fn wp5319_live_hazards_and_unreduced_facts_still_refuse() {
         ("S5 differing", source(&format!("{API}#define DECL(n) int n;\n"), BAD, LIVE)),
         (
             "S5 later",
-            format!(
-                "namespace legacy {{ int DECL; int moved(); }}\n#ifdef ALT\n#define DECL namespace other {{\n#else\n#define DECL harmless\n#endif\n"
-            ),
+                "namespace legacy { int DECL; int moved(); }\n#ifdef ALT\n#define DECL namespace other {\n#else\n#define DECL harmless\n#endif\n".to_owned(),
         ),
         ("S8 push", source(API, &format!("#pragma push_macro(\"DECL\")\n{BAD}"), LIVE)),
         ("S8 pop", source(API, &format!("#pragma pop_macro(\"DECL\")\n{BAD}"), LIVE)),
@@ -380,7 +378,7 @@ fn wp5319_googletest_declarations_charge_only_the_used_directives() {
     // Inline only the forwarded argument to isolate X5 from X4. Keep
     // the two gating conditions and the exact names at the real sites.
     let dir = scratch::scratch("wp5319-gtest");
-    let src = r#"#if !defined(GTEST_FLAG)
+    let src = r"#if !defined(GTEST_FLAG)
 #define GTEST_FLAG(name) FLAGS_gtest_##name
 #endif
 #ifndef GTEST_API_
@@ -405,7 +403,7 @@ GTEST_DECLARE_string_(flagfile);
 #endif
 int anchor();
 namespace legacy { int moved(); }
-"#;
+";
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(&dir, compat, &[], src, PpRecordScope::Full, |u| {
             let cut = before(src, "int moved();");
