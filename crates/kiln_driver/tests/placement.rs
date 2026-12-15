@@ -9632,6 +9632,62 @@ END
                 );
             });
         }
+        let expected = match label {
+            "bad_ft_wrapper_uses_param_outside" => 206,
+            "explicit_defined_still_taints_operand" => 245,
+            "cond_redefined_ft_wrapper" => 255,
+            _ => continue,
+        };
+        assert_eq!(before(src, "int stay();"), expected, "{label}");
+        assert_wp5295_known_visibility(dir.as_ref(), src, expected);
+    }
+}
+
+fn assert_wp5295_known_visibility(dir: &std::path::Path, src: &str, cut: usize) {
+    let allow = PlacementOptions::with_a5_allowlist(["visibility"]);
+    let allow_a6 = allow.clone().with_a6_observed_configurations(true);
+    let discover = PlacementOptions::with_a5_discover_all();
+    let discover_a6 = discover.clone().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for flag in ["-UALT", "-DALT"] {
+            with_front_end(
+                dir,
+                compat,
+                &["-std=c++17", flag],
+                src,
+                PpRecordScope::Structure,
+                |u| {
+                    let allowed = u.at_opts(cut, &allow).unwrap();
+                    assert_eq!(allowed.placement.opening, u.ns("legacy"));
+                    assert_eq!(
+                        allowed.assumed_external_macros,
+                        AssumedExternalMacros::Known(["visibility".to_owned()].into())
+                    );
+                    assert!(
+                        allowed
+                            .assumptions
+                            .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    );
+                    assert_eq!(allowed.assumed_observed_arms, AssumedObservedArms::None);
+                    for options in [&allow_a6, &discover, &discover_a6] {
+                        assert_eq!(
+                            u.at_opts(cut, options),
+                            Ok(allowed.clone()),
+                            "{compat} {flag} {cut}"
+                        );
+                    }
+                    let a6 = u.at_opts(cut, &PlacementOptions::with_a6());
+                    if flag == "-UALT" {
+                        assert!(
+                            a6.unwrap().assumed_observed_arms.known().is_some(),
+                            "{compat} {cut}"
+                        );
+                    } else {
+                        assert!(a6.is_err(), "{compat} {cut}");
+                    }
+                },
+            );
+        }
     }
 }
 
