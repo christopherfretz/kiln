@@ -914,8 +914,6 @@ struct NameEntry {
     /// First canonical user `#define` observed in live text (for A6 live-only
     /// stability tracking, WP-5282).
     live_first_canon: Option<CanonDef>,
-    /// Two live definitions had different replacement lists or parameters.
-    live_differing_defs: bool,
     /// True iff this macro has LIVE-text instability that A6 cannot waive
     /// (differing live `#define`s, live `#undef`, live prefix `#define`, etc.).
     live_unstable_evidence: bool,
@@ -1154,27 +1152,6 @@ struct NameTable {
 }
 
 impl NameTable {
-    /// Can an observed defining write discharge this name's own openness?
-    /// Replacement names need an independent strict proof.
-    fn a6_local_write_eligible(&self, sym: Symbol) -> bool {
-        self.entries.get(&sym).is_some_and(|entry| {
-            entry.is_open()
-                && entry.live_user_def
-                && !entry.cmdline
-                && !entry.defined_in_prefix
-                && !entry.platform_def
-                && !entry.any_func_like
-                && !entry.live_differing_defs
-                && !entry.hot_a5
-                && !entry.paste_star
-                && entry.body_refs.iter().all(|r| {
-                    self.entries.get(r).is_none_or(|referenced| {
-                        !referenced.hot && !referenced.unstable && !referenced.paste_star
-                    })
-                })
-        })
-    }
-
     fn new() -> Self {
         Self {
             entries: FxHashMap::default(),
@@ -1390,7 +1367,6 @@ impl NameTable {
         if is_live_op {
             if e.live_user_def {
                 if e.live_first_canon.as_ref().is_some_and(|first| *first != canon) {
-                    e.live_differing_defs = true;
                     e.live_unstable_evidence = true;
                 }
             } else {
@@ -9616,7 +9592,6 @@ impl PendingPair {
 #[allow(clippy::struct_excessive_bools)]
 struct CondFrame {
     chain: CondIx,
-    opener_event: usize,
     cur_arm: CondIx,
     chain_lo: Loc,
     is_guard: bool,
@@ -9671,43 +9646,6 @@ struct CondFrame {
     pending_pairs: Vec<PendingPair>,
     pending_equal_deltas: Vec<PendingEqualDelta>,
     known_undef: FxHashSet<Symbol>,
-}
-
-/// Names directly defined by every arm of a flat chain of defining writes.
-/// The caller checks for an explicit `#else`, declaration boundaries, and
-/// identifiable evidence for all non-live arms.
-fn local_a6_defining_writes(
-    pp: &PpRecord,
-    table: &NameTable,
-    chain: CondIx,
-    events: &[ScanEvent],
-) -> Option<FxHashSet<Symbol>> {
-    let mut arm_writes = FxHashSet::default();
-    let mut common_writes: Option<FxHashSet<Symbol>> = None;
-    for event in events {
-        match *event {
-            ScanEvent::MacroOp { sym, is_define: true, .. } => {
-                if table.a6_local_write_eligible(sym) {
-                    arm_writes.insert(sym);
-                }
-            }
-            ScanEvent::Cond { cond_ix, .. } if pp.cond(cond_ix).opener() == Some(chain) => {
-                if let Some(common) = &mut common_writes {
-                    common.retain(|sym| arm_writes.contains(sym));
-                    arm_writes.clear();
-                    if common.is_empty() {
-                        return None;
-                    }
-                } else {
-                    common_writes = Some(std::mem::take(&mut arm_writes));
-                }
-            }
-            _ => return None,
-        }
-    }
-    let mut writes = common_writes?;
-    writes.retain(|sym| arm_writes.contains(sym));
-    (!writes.is_empty()).then_some(writes)
 }
 
 /// Returns the `pending_pairs` stack of the innermost enclosing non-guard
@@ -9881,14 +9819,12 @@ fn analyze_instance(
     let mut has_opaque_top_hot = false;
 
     let events = &raw.events;
-    let mut local_a6_writes: Option<(FxHashSet<Symbol>, A6Deps)> = None;
     let mut cond_norm_idx = 0usize;
     let mut i = 0usize;
     while i < events.len() {
         let all_live = cond_stack.iter().all(|f| f.arm_is_live);
         match &events[i] {
             &ScanEvent::Cond { hash, cond_ix } => {
-                local_a6_writes = None;
                 let norm = raw.cond_norms.get(cond_norm_idx).cloned().flatten();
                 cond_norm_idx += 1;
                 let crow = pp.cond(cond_ix);
@@ -9927,7 +9863,6 @@ fn analyze_instance(
                         let arm_is_live = crow.outcome() == CondOutcome::Taken;
                         cond_stack.push(CondFrame {
                             chain: cond_ix,
-                            opener_event: i,
                             cur_arm: cond_ix,
                             chain_lo: hash,
                             is_guard,
@@ -10081,26 +10016,6 @@ fn analyze_instance(
                                 opener_hash: frame.chain_lo,
                                 endif_hash: hash,
                             });
-                            if outer_live
-                                && !frame.is_guard
-                                && frame.has_else
-                                && frame.entry_boundary
-                                && frame.entry_live_boundary
-                                && frame.all_arms_boundary
-                                && arm_boundary
-                                && !frame.chain_defined_syms.is_empty()
-                                && cond_stack.iter().all(|f| f.is_guard)
-                                && let Some(writes) = local_a6_defining_writes(
-                                    pp,
-                                    table,
-                                    frame.chain,
-                                    &events[frame.opener_event + 1..i],
-                                )
-                                && let deps @ A6Deps::Known(_) =
-                                    cond_arm_map.non_live_arms_of_chain(sm, pp, frame.chain)
-                            {
-                                local_a6_writes = Some((writes, deps));
-                            }
                             // Propagate `#define` invalidations and unconditional
                             // `#ifdef M / #undef M / #endif` to enclosing scope.
                             let parent_undef = cond_stack
@@ -10428,7 +10343,6 @@ fn analyze_instance(
                 i += 1;
             }
             ScanEvent::Include { hash, kind, is_header_name, operand_idents } => {
-                local_a6_writes = None;
                 let hash = *hash;
                 let kind = *kind;
                 let is_header_name = *is_header_name;
@@ -10902,9 +10816,6 @@ fn analyze_instance(
                 i += 1;
             }
             &ScanEvent::MacroOp { hash, sym, is_define } => {
-                if let Some((writes, _)) = &mut local_a6_writes {
-                    writes.remove(&sym);
-                }
                 dirs.push(DirLoc { hash, witness: None });
                 all_macro_ops.insert(sym);
                 if is_define {
@@ -10943,7 +10854,6 @@ fn analyze_instance(
                 i += 1;
             }
             &ScanEvent::NonInertDir { hash } => {
-                local_a6_writes = None;
                 dirs.push(DirLoc { hash, witness: None });
                 top_known_undef.clear();
                 for f in &mut cond_stack {
@@ -10967,7 +10877,6 @@ fn analyze_instance(
                 i += 1;
             }
             &ScanEvent::LexError { at } => {
-                local_a6_writes = None;
                 top_known_undef.clear();
                 for f in &mut cond_stack {
                     f.known_undef.clear();
@@ -11181,7 +11090,6 @@ fn analyze_instance(
                 {
                     dirs.push(DirLoc { hash: span.lo, witness: None });
                     if !*pragma_inert {
-                        local_a6_writes = None;
                         mark_innermost_non_guard_non_inert(
                             &mut cond_stack,
                             HazardCause::Other,
@@ -11243,11 +11151,6 @@ fn analyze_instance(
                     i += 1;
                     continue;
                 };
-                // Stop tracking writes at the first possible macro expansion.
-                // A different expansion could introduce an opaque pragma.
-                let local_a6_waiver = local_a6_writes
-                    .take()
-                    .and_then(|(writes, deps)| writes.contains(&sym).then_some(deps));
 
                 if (entry.has_scope_keyword || entry.has_type_head_keyword)
                     && let Some(frame) = cond_stack.last_mut()
@@ -11727,16 +11630,12 @@ fn analyze_instance(
                     let a5_via_a6_ok = !is_hot_a5
                         && any_uncertified_skipped_include
                         && !all_non_live_skipped_includes.is_none();
-                    // A reaching write supplies only R2 evidence. The ordinary
-                    // R1 and R4 checks still apply.
-                    let local_a6_waiver = local_a6_waiver.filter(|_| a5_ok && num_groups == 0);
-                    let a6_waiver = (!is_unstable_a6 && mention_a6_deps.is_admissible())
-                        .then(|| mention_a6_deps.clone())
-                        .or(local_a6_waiver);
+                    let a6_ok = !is_unstable_a6 && mention_a6_deps.is_admissible();
                     let h = if a5_ok {
-                        Hazard::a5_waivable(span.lo, w, cause, mention_a5_deps).with_a6(a6_waiver)
-                    } else if let Some(deps) = a6_waiver {
-                        Hazard::a6_waivable(span.lo, w, cause, deps)
+                        Hazard::a5_waivable(span.lo, w, cause, mention_a5_deps)
+                            .with_a6(a6_ok.then_some(mention_a6_deps.clone()))
+                    } else if a6_ok {
+                        Hazard::a6_waivable(span.lo, w, cause, mention_a6_deps.clone())
                     } else if a5_via_a6_ok {
                         Hazard::a5_and_a6_waivable(
                             span.lo,
