@@ -4,15 +4,15 @@
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
 use kiln_lex::{Interner, LexSeverity, Lexer, Punct, TokFlags, TokKind, Token};
-use kiln_pp::{CondOutcome, DefSource, PpRecord, PpRecordScope};
-use kiln_source::SourceManager;
-use kiln_source::fx::FxHashSet;
+use kiln_pp::{CondKind, CondOutcome, Conditional, DefSource, IncOutcome, PpRecord, PpRecordScope};
+use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{Loc, SourceManager};
 
 use super::compiler_call::{definition_tests_operand, may_spell, skipped_define_tokens};
 use super::numeric_fallback::macro_state_changes;
 use super::{
     A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameTable, NeutralityIndex,
-    collect_entered_files, condition_stack, macro_neutrality_record_complete,
+    condition_stack, macro_neutrality_record_complete,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,7 +76,7 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     if let [prev @ .., Id(key)] = before
         && matches!(syms.as_str(*key), "class" | "struct")
     {
-        return (boundary(prev) || matches!(prev.last(), Some(P(Greater | Punct::RParen))))
+        return (boundary(prev) || matches!(prev.last(), Some(P(Greater))))
             && matches!(after, [Id(_), P(LBrace | Semi | Colon | Less), ..]);
     }
     // A friend function can have a class return type. Its declaration
@@ -125,59 +125,141 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     matches!(rest, [Id(_), P(LParen | Semi | LSquare | Equal), ..])
 }
 
-/// An annotation expansion that begins a parsed declaration is already
-/// in a decl-specifier position. Use the source spelling for other tokens:
-/// skipped declarations and macro operands may have no expansion at all.
-fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
-    use TokKind::{Identifier as Id, Punct as P};
-    let sm = index.sm;
-    let syms = Interner::new();
-    let operand = Id(syms.intern(name));
-    let mut expanded: FxHashSet<_> = pp
-        .exps()
-        .iter()
-        .filter(|e| index.syms.as_str(pp.def(e.def).def.name()) == name && e.name.is_file())
-        .map(|e| e.name)
-        .collect();
-    let mut prefixes = FxHashSet::default();
-    for (decl, ext) in ast.decl_extents.iter() {
-        let kind = ast.decls.get(decl).kind();
-        if !kind.is_function() && kind != DeclKind::Var {
-            continue;
+/// A directive ends the current declaration fragment. Only the fact that
+/// we are at a boundary and the enclosing parentheses survive it.
+#[derive(Clone, Copy)]
+struct Context {
+    parens: Option<usize>,
+    boundary: bool,
+}
+
+impl Context {
+    fn token(&mut self, kind: TokKind) {
+        use TokKind::Punct as P;
+        match kind {
+            P(Punct::LParen) => self.parens = self.parens.map(|n| n + 1),
+            P(Punct::RParen) => self.parens = self.parens.and_then(|n| n.checked_sub(1)),
+            _ => {}
         }
-        let start = sm.expansion_loc(ext.full.lo);
-        if expanded.remove(&start)
-            && let Some(site) = sm.offset_of(start)
-        {
-            prefixes.insert(site);
+        self.boundary = matches!(kind, P(Punct::Semi | Punct::LBrace | Punct::RBrace));
+    }
+}
+
+/// Inspect skipped operands too, but never splice their tokens or
+/// parenthesis depth into the live stream. Each sibling starts with the
+/// opener's context. Only a taken sibling can change the state at #endif.
+struct Branch {
+    incoming: Context,
+    taken: Option<Context>,
+    active: bool,
+}
+
+fn switch_arm(stack: &mut Vec<Branch>, context: &mut Context, row: &Conditional) -> bool {
+    let active = row.outcome() == CondOutcome::Taken;
+    if row.kind().is_opener() {
+        stack.push(Branch { incoming: *context, taken: None, active });
+    } else {
+        let Some(branch) = stack.last_mut() else { return false };
+        if branch.active {
+            branch.taken = Some(*context);
+        }
+        *context = branch.incoming;
+        if row.kind() == CondKind::Endif {
+            *context = branch.taken.unwrap_or(*context);
+            stack.pop();
+        } else {
+            branch.active = active;
         }
     }
-    let mut used = false;
-    for file in collect_entered_files(pp) {
-        if !may_spell(index, sm.text(file), name) {
-            continue;
+    true
+}
+
+fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let mut context = Context { parens: Some(0), boundary: true };
+    for (i, &kind) in directive.iter().enumerate() {
+        if kind == operand {
+            match directive {
+                [Id(d), _] if i == 1 && syms.as_str(*d) == "ifndef" => {}
+                [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
+                [Id(d), ..]
+                    if syms.as_str(*d) == "define"
+                        && context.parens == Some(0)
+                        && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
+                        && declaration(syms, &directive[..i], &directive[i + 1..]) => {}
+                _ => return false,
+            }
         }
-        let mut lexer = Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts);
+        context.token(kind);
+    }
+    true
+}
+
+struct Sites<'a> {
+    syms: &'a Interner,
+    operand: TokKind,
+    prefixes: FxHashSet<Loc>,
+    empty_calls: FxHashSet<Loc>,
+    conditions: FxHashMap<Loc, &'a Conditional>,
+    used: bool,
+}
+
+impl Sites<'_> {
+    fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
+        use TokKind::{Identifier as Id, Punct as P};
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
+        let mut context = Context { parens: Some(0), boundary: true };
+        let mut stack = Vec::new();
         let mut code = Vec::new();
         let mut candidates = Vec::new();
         loop {
             let tok = lexer.next();
-            if tok.is_eof() {
-                break;
-            }
-            if tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE) {
-                if tok.kind == operand {
-                    let Some(site) = sm.offset_of(tok.span.lo) else { return false };
-                    if prefixes.contains(&site) {
-                        used = true;
-                    } else {
-                        candidates.push(code.len());
+            if !tok.is_eof()
+                && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
+            {
+                if tok.kind == self.operand {
+                    if context.parens != Some(0) {
+                        return false;
                     }
+                    candidates.push((code.len(), self.prefixes.contains(&tok.span.lo)));
+                    self.used = true;
                 }
+                context.token(tok.kind);
                 code.push(tok.kind);
+                // A recorded empty warning-control call may precede a class.
+                // A bare ')' (for instance after sizeof) is never a boundary.
+                if tok.kind == P(Punct::RParen)
+                    && self.empty_calls.contains(&tok.span.lo)
+                    && matches!(
+                        code.as_slice(),
+                        [.., id @ Id(_), P(Punct::LParen), TokKind::PpNumber, P(Punct::RParen)]
+                            if *id != self.operand
+                    )
+                {
+                    code.truncate(code.len() - 4);
+                    context.boundary = matches!(
+                        code.last(),
+                        None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace))
+                    );
+                }
                 continue;
+            }
+            for (i, parsed) in candidates.drain(..) {
+                let after = &code[i + 1..];
+                if parsed && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace))) {
+                    continue;
+                }
+                if !declaration(self.syms, &code[..i], after) {
+                    return false;
+                }
+            }
+            if tok.is_eof() {
+                return stack.is_empty()
+                    && !lexer
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.kind.severity() == LexSeverity::Error);
             }
             lexer.set_in_directive(true);
             let mut directive = Vec::new();
@@ -189,32 +271,75 @@ fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) 
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
-            for (i, &kind) in directive.iter().enumerate() {
-                if kind != operand {
-                    continue;
-                }
-                match directive.as_slice() {
-                    [Id(d), _] if i == 1 && syms.as_str(*d) == "ifndef" => {}
-                    [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
-                    [Id(d), ..]
-                        if syms.as_str(*d) == "define"
-                            && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
-                            && declaration(&syms, &directive[..i], &directive[i + 1..]) => {}
-                    _ => return false,
-                }
-            }
-        }
-        if lexer.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error) {
-            return false;
-        }
-        for i in candidates {
-            if !declaration(&syms, &code[..i], &code[i + 1..]) {
+            if !directive_positions(self.syms, &directive, self.operand) {
                 return false;
             }
-            used = true;
+            if let Some(row) = self.conditions.get(&tok.span.lo) {
+                if !switch_arm(&mut stack, &mut context, row) {
+                    return false;
+                }
+            } else if let [Id(word), ..] = directive.as_slice()
+                && matches!(
+                    self.syms.as_str(*word),
+                    "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
+                )
+            {
+                return false;
+            }
+            code.clear();
+            if !context.boundary {
+                code.push(TokKind::Eod);
+            }
         }
     }
-    used
+}
+
+fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    let sm = index.sm;
+    let syms = Interner::new();
+    let mut sites = Sites {
+        syms: &syms,
+        operand: TokKind::Identifier(syms.intern(name)),
+        prefixes: FxHashSet::default(),
+        empty_calls: FxHashSet::default(),
+        conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
+        used: false,
+    };
+    let mut expanded = FxHashSet::default();
+    for e in pp.exps() {
+        if !e.name.is_file() {
+            continue;
+        }
+        let def = &pp.def(e.def).def;
+        if index.syms.as_str(def.name()) == name {
+            expanded.insert(e.name);
+        }
+        if def.is_function_like() && def.body().next().is_none() && !e.entry.is_valid() {
+            sites.empty_calls.insert(e.end);
+        }
+    }
+    for (decl, ext) in ast.decl_extents.iter() {
+        let kind = ast.decls.get(decl).kind();
+        if kind.is_function() || kind == DeclKind::Var {
+            let start = sm.expansion_loc(ext.full.lo);
+            if expanded.contains(&start) {
+                sites.prefixes.insert(start);
+            }
+        }
+    }
+    let roots = pp.main_file().into_iter().chain(pp.prefix_main_files().iter().copied());
+    let includes = pp.incs().iter().filter_map(|inc| match inc.outcome {
+        IncOutcome::Entered { base } => Some((inc.file?, base)),
+        _ => None,
+    });
+    for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
+        if may_spell(index, sm.text(file), name)
+            && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts))
+        {
+            return false;
+        }
+    }
+    sites.used
 }
 
 fn receipt(

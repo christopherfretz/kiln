@@ -15766,6 +15766,9 @@ fn wp5309_annotation_positions_in_arguments_and_skipped_expressions() {
         "#define IGNORE(...)\nIGNORE(; API int discarded;)",
         "#if 0\nint z = sizeof(x) class API Q {};\n#endif",
         "#if 0\nint z = sizeof(x) struct API Q {};\n#endif",
+        "API\n#if 0\nint dead;\n#endif\nint split();",
+        "#define IGNORE(...)\nIGNORE(\n#if 0\n)\n#endif\n; API int hidden; )",
+        "#define WRAPPED(x) IGNORE(namespace flags { API int x; })",
     ] {
         let source = format!(
             "#include \"port.h\"\nAPI int valid();\n{body}\nnamespace legacy {{ int moved(); }}\n"
@@ -15809,6 +15812,11 @@ struct Mutex {{}};
 #define DECLARE_MUTEX(name) extern ::detail::Mutex name
 API DECLARE_MUTEX(guard);
 template<class> struct Local {{}};
+#if 0
+(
+#endif
+#define EMPTY_WARNING(n)
+EMPTY_WARNING(4251)
 class API Token {{
     Token() {{}}
     friend API Token get_token();

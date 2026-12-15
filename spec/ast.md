@@ -3334,8 +3334,14 @@ The position must satisfy each step in order.
        Uses must occupy declaration prefixes or class-head attribute
        positions. Inspect entered files including skipped text, checking
        unexpanded operands and replacement-list occurrences as well as
-       parsed declarations. Calls, stringification, paste, ordinary
-       aliases and expression uses cannot establish this proof.
+       parsed declarations. Check each inclusion separately. A directive
+       ends the declaration fragment. Check each arm from its incoming
+       context and carry only the taken arm through `#endif`. An operand
+       inside parentheses cannot qualify, even if expansion produces a
+       declaration. A closing parenthesis before a class head is not a
+       declaration boundary. A recorded empty macro call with one numeric
+       argument may be omitted there. Calls, stringification, paste,
+       ordinary aliases and expression uses cannot establish this proof.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
