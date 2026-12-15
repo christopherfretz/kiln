@@ -170,7 +170,7 @@ fn linkage_typedef_and_tag_share_placement_but_keep_distinct_keys() {
 }
 
 /// The bytes here are the identity protocol as of 78a121d04. In particular,
-/// absence of written template arguments on a DeclRefExpr adds no byte.
+/// absence of written template arguments on a `DeclRefExpr` adds no byte.
 #[test]
 fn existing_identity_bytes_are_unchanged() {
     use std::fmt::Write as _;
