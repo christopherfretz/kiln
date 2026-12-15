@@ -41037,6 +41037,85 @@ void ordinary_block() {
     }
 }
 
+/// A required trait read in an instantiated constexpr body replays the
+/// failed candidates without a performer (spec/ast.md §18.14.12). The
+/// original trait and constructor places survive, but cannot account for
+/// the extra attempt. Reduced from the libstdc++ regex fixtures.
+#[test]
+fn wp5084_required_trait_replay_preserves_the_original_places() {
+    use kiln_ast::written_refs::{
+        DeductionExtra, DeductionStep, PlaceIncomplete, SelectionPlace, SubstKind, SubstOutcome,
+        TokenLessRole,
+    };
+
+    let declarations = r"
+template<class> struct No {};
+struct S {
+  S(const S&);
+  template<class U, class = typename No<U>::type> S(const U&);
+  S& operator=(const S&);
+  template<class U> typename No<U>::type operator=(const U&);
+};
+template<class T, class U> inline constexpr bool build = __is_constructible(T, U);
+template<class T, class U> inline constexpr bool assign = __is_assignable(T, U);
+";
+    let body = r"
+template<class T> constexpr bool test() {
+  if constexpr (build<T, T&>) {
+    if constexpr (assign<const T&, T>) return false;
+    return true;
+  }
+  return false;
+}
+static_assert(test<S>());
+";
+    let direct = "static_assert(build<S, S&> && !assign<const S&, S>);";
+    for (read, replay) in [(direct, false), (body, true)] {
+        for copy in [false, true] {
+            let use_ctor = if copy { "S copy(S& x) { return S(x); }" } else { "" };
+            let src = format!("{declarations}{read}\n{use_ctor}");
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: true,
+                std: kiln_lex::Std::Cxx26,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, _| {
+                let refs = &ast.written_refs;
+                let certified = refs.subst_certified(ast);
+                let mut seen = [false; 2];
+                for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                    let step = DeductionExtra::decode(key.extra).unwrap().step;
+                    let ctor = step == DeductionStep::Default;
+                    assert!(ctor || step == DeductionStep::Signature);
+                    seen[usize::from(ctor)] = true;
+                    assert_eq!(key.outcome, SubstOutcome::Failed);
+                    assert!(certified[id.index()]);
+                    let places = refs.subst_attempt_places(id);
+                    assert_eq!(places.len(), 1 + usize::from(ctor && copy));
+                    assert!(places.iter().any(|p| matches!(p, SelectionPlace::SpecEntry { .. })));
+                    if ctor && copy {
+                        assert!(places.iter().any(|p| matches!(p, SelectionPlace::TokenLess(t)
+                            if refs.token_less(*t).role == TokenLessRole::SelectedCtor)));
+                    }
+                    let expected = if replay {
+                        Some(PlaceIncomplete::UnsweptSpecReplay)
+                    } else if ctor && copy {
+                        None
+                    } else {
+                        Some(PlaceIncomplete::UnrecordedSelection)
+                    };
+                    assert_eq!(refs.subst_place_incomplete(id), expected, "{src}");
+                    assert_eq!(refs.subst_discard_marks(id).is_empty(), replay, "{src}");
+                }
+                assert_eq!(seen, [true, true]);
+            });
+        }
+    }
+}
+
 /// Required constant evaluations inside a constexpr body account for values
 /// already folded into the body, even when the caller cannot see the call.
 /// See spec/ast.md §18.14.11.
