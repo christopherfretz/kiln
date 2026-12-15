@@ -20773,8 +20773,11 @@ for the pattern and its applicable enclosing patterns and template family.
 An observed substitution with no concrete witness gives `Unknown`.
 Explicit instantiation declarations remain absence barriers, including
 those that affect members, unless an independent local instance is
-proved. Keys-off, incomplete and module runs cannot prove absence.
-The instantiation record is transient.
+proved. Runs with keys disabled, incomplete runs, module runs and
+artifact runs cannot prove absence. This restriction covers prefix and
+header-unit producers, runs that record an image, and both producers
+and consumers of carried constants. A PCH continuation follows the
+narrower rule below. The instantiation record is transient.
 
 A PCH continuation with keys enabled starts a fresh observer before
 parsing the suffix (WP-5285). The last declaration ID in the prefix

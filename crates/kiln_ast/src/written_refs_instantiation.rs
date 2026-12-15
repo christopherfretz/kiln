@@ -44,7 +44,9 @@ pub enum InstantiationUnknown {
     RecordingOff,
     /// Semantic work did not finish successfully.
     OpenUnit,
-    /// The pattern depends on a carried prefix or the unit used a module observer.
+    /// The pattern depends on a carried prefix, or the run used modules,
+    /// produced a prefix or header unit, recorded an image, or produced
+    /// or consumed carried constants.
     Artifact,
     /// A parsed extern template declaration can suppress work for this pattern.
     ExternDeclaration,
