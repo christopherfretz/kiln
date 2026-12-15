@@ -19,7 +19,10 @@ pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unkno
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
 mod attribution;
-pub use attribution::{AttributionUnknown, DependencyMatches, LinkageDependency, Undetermined};
+pub use attribution::{
+    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, SiteCause,
+    Undetermined,
+};
 use attribution::{Attributor, ReverseIndex};
 mod modules;
 mod nested;

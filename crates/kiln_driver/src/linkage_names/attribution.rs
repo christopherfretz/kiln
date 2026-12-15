@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use kiln_abi::mangle::{NamePosition, NameTrace};
 use kiln_ast::decl::DeclKind;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::written_refs::{QualLink, RefRole};
 use kiln_source::Loc;
@@ -26,6 +27,30 @@ pub struct LinkageDependency {
     /// Physical spelling starts in the contributing declaration. An
     /// implicit component can name a declaration without a written use.
     pub occurrences: Arc<[LinkageLocation]>,
+    /// Completeness of these diagnostics, independent of the key and lookup.
+    pub sites: DependencySites,
+}
+
+/// Whether every contributing mangler visit has a matching spelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DependencySites {
+    /// Every visit has physical spelling evidence.
+    Exact,
+    /// At least one visit lacks an exact match. Any retained sites are genuine.
+    Incomplete(SiteCause),
+}
+
+/// Why a mangler dependency could not be paired with a written use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteCause {
+    /// Expansion locations do not separate the signature from other operands.
+    MacroExpansion,
+    /// The conversion-type-id supplies a deduced template argument.
+    ConversionTemplate,
+    /// A concrete result spelling could not be paired with its specialization.
+    SpecializationResult,
+    /// No matching written occurrence, for example an implicit prefix.
+    NotWritten,
 }
 
 /// Why a query cannot rule out additional matches.
@@ -211,7 +236,8 @@ impl Attributor {
             }
             if !parameter
                 && ast.decls.get(owner).kind().is_function()
-                && in_exception_operand(ast, fe.sm, owner, loc)
+                && (in_exception_operand(ast, fe.sm, owner, loc)
+                    || in_explicit_operand(ast, fe.sm, owner, loc))
             {
                 continue;
             }
@@ -232,7 +258,16 @@ impl Attributor {
                     RefRole::Type | RefRole::Nns | RefRole::Template | RefRole::Elaborated
                 )
             {
-                NamePosition::Result
+                // A substituted result can spell T just as a parameter
+                // does, even when T was deduced ([temp.expl.spec]).
+                if ast
+                    .spec_info(owner)
+                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+                {
+                    NamePosition::TemplateArgument
+                } else {
+                    NamePosition::Result
+                }
             } else if ast.decls.get(owner).kind() == DeclKind::Var {
                 if let Some(init) = ast.decls.var(owner).and_then(|v| v.init)
                     && same_file_at_or_after(fe.sm, loc, ast.begin_loc(init))
@@ -266,7 +301,6 @@ impl Attributor {
         }
         let mut seen = Vec::new();
         let mut out = Vec::<LinkageDependency>::new();
-        let mut origins = Vec::new();
         for (raw, position) in trace.declarations {
             let d = ast.first(raw);
             if seen.contains(&(d, position)) || ast.is_static_local(d) {
@@ -289,33 +323,32 @@ impl Attributor {
                 }
                 if !conditional && old.tag_conditional {
                     old.occurrences = Arc::default();
+                    old.sites = DependencySites::Exact;
                     old.tag_conditional = false;
                 }
                 old
             } else {
-                origins.push(d);
                 out.push(LinkageDependency {
                     key,
                     tag_conditional: conditional,
                     occurrences: Arc::default(),
+                    sites: DependencySites::Exact,
                 });
                 out.last_mut().unwrap()
             };
             let mut locations = dep.occurrences.to_vec();
+            let mut matched = false;
             self.sites(ast, owner, d, position, |loc| {
-                if let Some(site) = location(sm, files, loc)
-                    && !locations.contains(&site)
-                {
-                    locations.push(site);
+                if let Some(site) = location(sm, files, loc) {
+                    matched = true;
+                    if !locations.contains(&site) {
+                        locations.push(site);
+                    }
                 }
             });
             dep.occurrences = locations.into();
-        }
-        for (dep, d) in out.iter_mut().zip(origins) {
-            if dep.occurrences.is_empty()
-                && let Some(site) = location(sm, files, ast.decls.get(d).loc())
-            {
-                dep.occurrences = Arc::from([site]);
+            if !matched && dep.sites == DependencySites::Exact {
+                dep.sites = DependencySites::Incomplete(missing_site(ast, sm, owner, position));
             }
         }
         Ok(out.into_boxed_slice())
@@ -351,6 +384,31 @@ impl Attributor {
             }
         }
     }
+}
+
+fn missing_site(ast: &Ast, sm: &SourceManager, owner: DeclId, position: NamePosition) -> SiteCause {
+    let decl = ast.decls.get(owner);
+    if sm.is_macro_loc(decl.loc()) {
+        return SiteCause::MacroExpansion;
+    }
+    if ast.spec_info(owner).is_some() {
+        if decl.kind() == DeclKind::CXXConversion {
+            return SiteCause::ConversionTemplate;
+        }
+        if matches!(position, NamePosition::Result | NamePosition::ResultTags) {
+            return SiteCause::SpecializationResult;
+        }
+    }
+    SiteCause::NotWritten
+}
+
+// An explicit-specifier controls conversion eligibility, not the encoded
+// conversion-type-id ([dcl.fct.spec], [class.conv.fct]).
+fn in_explicit_operand(ast: &Ast, sm: &SourceManager, owner: DeclId, loc: Loc) -> bool {
+    ast.decls.cold.explicit_expr.get(owner).is_some_and(|&expr| {
+        same_file_at_or_after(sm, loc, ast.begin_loc(expr))
+            && same_file_at_or_after(sm, ast.end_loc(expr), loc)
+    })
 }
 
 // The outer exception specification is not part of a function name.
