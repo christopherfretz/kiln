@@ -565,6 +565,7 @@ fn a5_policy_admits(options: &PlacementOptions, deps: &A5Deps) -> bool {
     }
 }
 
+mod derived_numeric;
 mod derived_tests;
 
 /// A witnessing conditional `(chain_opener, offending_arm)`.
@@ -12303,7 +12304,9 @@ fn pasted_result_is_closed(
             // Reject ANY identifier known to the unit's macro table (live or
             // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
             // or targeted by `push_macro`/`pop_macro`).
-            !table.derived_test_taint && !table.entries.contains_key(&psym)
+            !table.derived_test_taint
+                && !table.a7.as_ref().is_some_and(|p| p.numeric_test)
+                && !table.entries.contains_key(&psym)
         }
         _ => false,
     }
@@ -13348,32 +13351,34 @@ fn is_literal_suffix_paste(param: Symbol, body: [TokKind; 3], syms: &Interner) -
     else {
         return false;
     };
-    left == param
-        && suffix != param
-        && matches!(
-            syms.as_str(suffix),
-            "u" | "U"
-                | "l"
-                | "L"
-                | "ll"
-                | "LL"
-                | "ul"
-                | "uL"
-                | "Ul"
-                | "UL"
-                | "lu"
-                | "lU"
-                | "Lu"
-                | "LU"
-                | "ull"
-                | "uLL"
-                | "Ull"
-                | "ULL"
-                | "llu"
-                | "llU"
-                | "LLu"
-                | "LLU"
-        )
+    left == param && suffix != param && is_integer_suffix(syms.as_str(suffix))
+}
+
+fn is_integer_suffix(suffix: &str) -> bool {
+    matches!(
+        suffix,
+        "u" | "U"
+            | "l"
+            | "L"
+            | "ll"
+            | "LL"
+            | "ul"
+            | "uL"
+            | "Ul"
+            | "UL"
+            | "lu"
+            | "lU"
+            | "Lu"
+            | "LU"
+            | "ull"
+            | "uLL"
+            | "Ull"
+            | "ULL"
+            | "llu"
+            | "llU"
+            | "LLu"
+            | "LLU"
+    )
 }
 
 /// Reads only an exact physical definition of the suffix helper from a

@@ -103,6 +103,16 @@ impl Inputs {
                     {
                         continue;
                     }
+                    // Keep this check per occurrence. A second use with an
+                    // identifier must still taint the unit.
+                    if table.a7.is_some()
+                        && super::derived_numeric::numeric_call(self, table, interner, sym, after)
+                    {
+                        if let Some(proofs) = table.a7.as_mut() {
+                            proofs.numeric_test = true;
+                        }
+                        continue;
+                    }
                     let Some(defs) = self.definitions.get(&sym) else {
                         table.derived_test_taint = true;
                         continue;

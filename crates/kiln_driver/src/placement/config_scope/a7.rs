@@ -70,6 +70,9 @@ struct Body {
 pub(super) struct Proofs {
     pub(super) index: Index,
     pub(super) unread: bool,
+    /// A forwarded numeric test would taint the older static rule. Keep
+    /// that rule unchanged, including when the caller has opted into A7.
+    pub(super) numeric_test: bool,
     invalid: FxHashSet<(bool, Loc)>,
     // Actual pass-two uses, excluding static Rule P and locally undefined
     // names. The scratch source manager has its own location space.
