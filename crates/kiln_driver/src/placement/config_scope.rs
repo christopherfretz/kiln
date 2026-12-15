@@ -6463,7 +6463,16 @@ pub(crate) fn collect_config_scope_hazards(
         true,
         Some(&mut sink),
     )
-    .unwrap_or_default();
+    .unwrap_or_else(|(reason, _)| {
+        // A refusal that has no hazard row of its own (such as an A7 paste
+        // product that the policy does not admit) still decides the verdict.
+        sink.push_blocking(simple_hazard(
+            reason,
+            PlacementHazardRule::R3LiveDirectiveOrText,
+            site_of_loc(sm, at),
+        ));
+        Step7Evidence::default()
+    });
     dedup_hazards_in_place(&mut sink.hazards);
     let verdict = if let Some(reason) = sink.first_refusal {
         Err(reason)
