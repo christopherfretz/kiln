@@ -6139,8 +6139,8 @@ impl ConfigScopeIndex {
         }
 
         // Build A5+A6 closure proofs for macros whose only A5-Unknown alias
-        // definitions lie inside audited non-taken `#if !defined(NAME)` /
-        // `#ifndef NAME` fallback guards (WP-5317).
+        // definitions or `#undef`s lie inside audited non-taken conditional
+        // guards (WP-5317, WP-5325).
         let mut guarded_alias_proofs: FxHashMap<Symbol, (A5Deps, A6Deps)> = FxHashMap::default();
         if !table.all_unstable
             && pp.scope() == PpRecordScope::Full
@@ -6149,7 +6149,7 @@ impl ConfigScopeIndex {
             let mut neutrality_index = None;
             let mut seen: FxHashSet<&str> = FxHashSet::default();
             for row in pp.skipped_macros() {
-                if !row.is_define() {
+                if !row.is_define() && !row.is_undef() {
                     continue;
                 }
                 let Some(name) = row.name() else { continue };
@@ -6161,8 +6161,7 @@ impl ConfigScopeIndex {
                 if !entry.hot
                     || entry.hot_a5
                     || !matches!(entry.a5_deps, A5Deps::Unknown(_))
-                    || !entry.has_alias_def
-                    || entry.has_undef
+                    || (!entry.has_alias_def && !entry.has_undef)
                     || entry.any_func_like
                     || entry.unclosable_paste
                     || table.pragma_pushed_or_popped.contains(&sym)
@@ -6172,9 +6171,11 @@ impl ConfigScopeIndex {
                 let nidx =
                     neutrality_index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
                 let Some(&macro_name) = nidx.all_macro_names.get(name) else { continue };
-                if nidx.eval_local_root(macro_name)
-                    != ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
-                {
+                if !matches!(
+                    nidx.eval_local_root(macro_name),
+                    ExternalMacroNeutrality::HeadNeutral
+                        | ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                ) {
                     continue;
                 }
                 let Some(mut guard_a6) =

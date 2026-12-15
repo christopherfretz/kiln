@@ -3306,57 +3306,69 @@ The position must satisfy each step in order.
        no annotation or placement waiver and leaves any independent
        unread-header and transitive paste obligations intact.
        Separate fallback guards retain the following A6 guarded-fallback
-       proof (WP-5296, WP-5301, WP-5317). The full record must show one
-       object-like file definition and no `#undef` or macro-stack change for
-       the name. The proof reads each skipped definition from source.
+       proof (WP-5296, WP-5301, WP-5317, WP-5325). The full record must show
+       one object-like file definition and no live `#undef` or macro-stack
+       (`push_macro` / `pop_macro`) change for the name. The proof reads each
+       skipped definition from source.
        Each verdict of this query covers only the definitions supplied by
        this command's read text and command line. A definition supplied by
        another command line is a read `<command line>` definition in that
        command's own query. At placement the open name remains an A5
-       dependency. The live definition must precede every fallback guard and
-       must expand to an integer literal or a
-       literal-suffix helper call as above (with optional balanced
-       parentheses). A single-arm `#ifndef NAME`, `#if !defined NAME`, or
-       `#if !defined(NAME)` (closed directly by `#endif`, with no `#else` or
-       `#elif`) whose outermost non-taken conditional is that guard in the
-       main file or an entered `#include` or `#include_next` instance can
-       supply a receipt when its full audited body contains only balanced
-       nested conditional directives (`#if*`/`#elif*`/`#else`/`#endif`), null
-       `#` directives, and object-like `#define NAME <replacement>`
-       definitions whose optionally parenthesized replacement is either an
-       integer literal or a single plain non-keyword identifier (excluding
-       `defined`, `_Pragma`, `__VA_ARGS__`, `__VA_OPT__`, and C++ scope or
-       type-head keywords). Any running-text token, `#define` of another
-       name, `#undef`, `#include`, `#pragma`, unknown directive, function-like
-       definition, non-integer/non-identifier replacement (such as a floating
-       literal or token paste), outer `#if 0` wrapper, or guard on a different
-       name fails closed. The shipped resource `<stdint.h>` retains its
-       separate inactive freestanding arm check for `UINT64_MAX` (requiring
-       equal integer value `u64::MAX` and matching wrapper contents),
-       reporting that arm as a separate dependency including when it is the
-       only skipped alternative. Every skipped definition must be accounted
-       for and its outer arm must be identifiable and non-live throughout the
-       command (a multiply-included header where the guard arm is live in
-       another inclusion fails closed). The receipts describe observed
-       configurations and must be discharged for the fleet. For
+       dependency. The live definition must precede every fallback guard
+       and every skipped `#undef` arm and must expand to an integer literal,
+       a literal-suffix helper call as above, or a signed-minimum idiom `(-X - 1)` where `X` is
+       such an integer literal or helper call (with optional balanced
+       parentheses). Every skipped `#undef NAME` must lie inside a non-taken
+       (`NotTaken`) conditional arm in the main file or an entered `#include`
+       or `#include_next` instance whose outermost non-taken arm is
+       identifiable and non-live throughout the command, contributing that arm
+       as an A6 receipt (a live `#undef`, a live redefinition, a live `#define`
+       after the skipped `#undef`, or a multiply-included header where the
+       `#undef` arm is live in another inclusion fails closed). A single-arm
+       `#ifndef NAME`, `#if !defined NAME`, or `#if !defined(NAME)` (closed
+       directly by `#endif`, with no `#else` or `#elif`) whose outermost
+       non-taken conditional is that guard in the main file or an entered
+       `#include` or `#include_next` instance can supply a receipt when its
+       full audited body contains only balanced nested conditional directives
+       (`#if*`/`#elif*`/`#else`/`#endif`), null `#` directives, and
+       object-like `#define NAME <replacement>` definitions whose optionally
+       parenthesized replacement is an integer literal, a single plain
+       non-keyword identifier (excluding `defined`, `_Pragma`, `__VA_ARGS__`,
+       `__VA_OPT__`, and C++ scope or type-head keywords), or a signed-minimum
+       idiom `(-atom - 1)` / `((-atom)-1)` over such an atom. Any running-text
+       token, `#define` of another name, `#undef`, `#include`, `#pragma`,
+       unknown directive, function-like definition, non-integer/non-identifier
+       replacement (such as a floating literal or token paste), outer `#if 0`
+       wrapper, or guard on a different name fails closed. The shipped
+       resource `<stdint.h>` retains its separate inactive freestanding arm
+       check for `INT64_MAX`, `INT64_MIN`, and `UINT64_MAX` (requiring
+       matching live constant values and audited wrapper contents), reporting
+       that arm as a separate dependency including when it is the only skipped
+       alternative. Every skipped definition and skipped `#undef` must be
+       accounted for and its outer arm must be identifiable and non-live
+       throughout the command (a multiply-included header where any waived arm
+       is live in another inclusion fails closed). The receipts describe
+       observed configurations and must be discharged for the fleet. For
        `external_macro_neutrality_with_options`, the proof also requires that
        every never-entered inclusion has an identifiable skipped-include
-       receipt, and returns those receipts alongside the fallback guard
-       receipts. A live unentered inclusion or an indeterminate receipt leaves
-       the proof unknown.
+       receipt, and returns those receipts alongside the fallback guard and
+       skipped-`#undef` receipts. A live unentered inclusion or an
+       indeterminate receipt leaves the proof unknown.
        Equal literal values do not establish equal C++ expression types.
        Placement still treats an externally open macro as an A5 dependency.
-       When a skipped alias definition nested inside such an audited
-       `#if !defined(NAME)` / `#ifndef NAME` guard would otherwise leave A5
-       `Unknown` (with no live alias, `#undef`, function-like definition,
-       unclosable paste, or `push_macro`/`pop_macro` event), placement
-       certifies live mentions (direct R2 mentions, R1 live conditional arms,
-       macro arguments, and summarized child inclusions) under combined A5+A6
-       by pairing `A5 = Known({NAME})` with the exact outer guard arm receipt
-       (plus any uncertified skipped-include receipts). Both discovery and
-       allowlist replay select this complete A5+A6 route over `A5 = Unknown`
-       when A6 is enabled and `NAME` is admitted, and both refuse when A6 is
-       disabled or A5 does not admit `NAME`.
+       When a skipped alias definition nested inside an audited
+       `#if !defined(NAME)` / `#ifndef NAME` guard or a skipped `#undef`
+       nested inside a non-taken arm would otherwise leave A5 `Unknown` (with
+       no live alias, live `#undef`, function-like definition, unclosable
+       paste, or `push_macro`/`pop_macro` event), placement certifies live
+       mentions (direct R2 mentions, R1 live conditional arms, macro
+       arguments, and summarized child inclusions) under combined A5+A6 by
+       pairing `A5 = Known({NAME})` with the exact outer guard and
+       skipped-`#undef` arm receipts (plus any uncertified skipped-include
+       receipts). Both discovery and allowlist replay select this complete
+       A5+A6 route over `A5 = Unknown` when A6 is enabled and `NAME` is
+       admitted, and both refuse when A6 is disabled or A5 does not admit
+       `NAME`.
        With A6 enabled (WP-5301), the direct object-like compiler-call forms
        `__builtin_unreachable()` and `__assume(false)` can also close a
        `MacroAlias` verdict. Every live file definition and each exactly
