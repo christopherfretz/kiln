@@ -3892,8 +3892,13 @@ The position must satisfy each step in order.
      For a function, use the opening brace of its parsed compound
      statement, including in a function-try-block. The head check covers
      the ctor-initializer up to that brace. Neither the colon nor a
-     member initializer’s braces supply a function edge. The final
-     closing edge follows the last handler if there are handlers.
+     member initializer’s braces supply a function edge. For a
+     function-try-block ([except.pre]), the closing edge follows the
+     last handler. Extend the single-instance check and the exclusions
+     for conditionals, includes and Unstable identifiers through the
+     opening brace of that handler’s compound statement. Otherwise a
+     different configuration could replace the handler head with a
+     declarator and turn its body into a braced initializer.
      For every kind of declaration supplying an edge, no raw identifier
      from its start up to the opening brace may be Unstable. A5
      head-neutrality would still allow a parameter list to disappear,

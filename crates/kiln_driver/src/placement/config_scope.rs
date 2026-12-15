@@ -11758,17 +11758,28 @@ impl DeclarationBraces {
     /// The declaration extent can start its body at a ctor-initializer
     /// colon or a function-try-block's `try`. Only the actual compound
     /// statement supplies the opening edge ([dcl.fct.def.general]).
-    fn function_open(ast: &Ast, d: DeclId) -> Option<Loc> {
+    /// Return that edge and the opening brace through which the head
+    /// must stay stable. A function-try-block ends in its final handler,
+    /// whose head can change independently of the try block ([except.pre]).
+    fn function_open(ast: &Ast, d: DeclId) -> Option<(Loc, Loc)> {
         use kiln_ast::stmt::StmtKind;
         let mut stmt = ast.decls.function(d)?.body?;
         if ast.stmts.get(stmt).kind() == StmtKind::CoroutineBodyStmt {
             stmt = ast.stmts.coroutine_body(stmt).body;
         }
+        let compound = |id| {
+            let node = ast.stmts.get(id);
+            (node.kind() == StmtKind::CompoundStmt).then(|| node.loc())
+        };
         if ast.stmts.get(stmt).kind() == StmtKind::CXXTryStmt {
-            stmt = ast.stmts.try_block(stmt);
+            let last = ast.lists.iter(ast.stmts.try_handlers(stmt)).last()?;
+            let open = compound(ast.stmts.try_block(stmt))?;
+            let handler = compound(ast.stmts.catch_block(last))?;
+            Some((open, handler))
+        } else {
+            let open = compound(stmt)?;
+            Some((open, open))
         }
-        let node = ast.stmts.get(stmt);
-        (node.kind() == StmtKind::CompoundStmt).then(|| node.loc())
     }
 
     fn collect(
@@ -11824,24 +11835,26 @@ impl DeclarationBraces {
                 continue;
             }
             let start = sm.expansion_loc(extent.full.lo);
-            let edge = if kind.is_function() {
-                let Some(open) = Self::function_open(ast, d) else { continue };
-                open
+            let (edge, through) = if kind.is_function() {
+                let Some(edges) = Self::function_open(ast, d) else { continue };
+                edges
             } else {
-                body.lo
+                (body.lo, body.lo)
             };
             let open = sm.expansion_loc(edge);
+            let through = sm.expansion_loc(through);
             let next = changes.partition_point(|&at| at < start);
             // Even a namespace name or linkage string can expand to the
             // end of a head followed by an initializer in a sibling arm.
             if sm.same_entry_distance(start, open).is_none()
-                || changes.get(next).is_some_and(|&at| at < open)
+                || (through != open && sm.same_entry_distance(open, through).is_none())
+                || changes.get(next).is_some_and(|&at| at < through)
             {
                 continue;
             }
             if kind.is_function() {
                 let close = sm.expansion_loc(body.hi);
-                if sm.same_entry_distance(open, close).is_none()
+                if sm.same_entry_distance(through, close).is_none()
                     || pp.cond_at(sm, open) != pp.cond_at(sm, close)
                 {
                     continue;
