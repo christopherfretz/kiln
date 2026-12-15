@@ -669,15 +669,17 @@ impl Test<'_> {
             c.arg(format!("-fclang-compat={n}"));
         }
         c.args(self.args_for(program, spec));
-        // Match the consumer's extent option. The producer still records
-        // written references only when the test asks for them.
+        // Match the consumer's extent option. The sweep sets both producer
+        // modes itself. In normal mode some fixtures need an unrecorded PCH.
         if self.is_kiln(program) && self.cfg.written_ref_keys_sweep {
             self.verify_written_refs(&mut c, spec);
-        } else if self.is_kiln(program)
-            && spec.written_refs.is_some()
-            && self.cfg.pch_diff.is_none()
-        {
-            c.arg("-fkiln-decl-extents");
+        } else if self.is_kiln(program) {
+            if spec.pch_no_ref_verifier {
+                c.env_remove("KILN_VERIFY_WRITTEN_REFS");
+            }
+            if spec.written_refs.is_some() && self.cfg.pch_diff.is_none() {
+                c.arg("-fkiln-decl-extents");
+            }
         }
         // A consumer that records odr-use records refuses a prefix built
         // without them (spec/ast.md §29.6.11).
