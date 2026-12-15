@@ -295,3 +295,16 @@ fn wp5332_binding_uses_includer_arms_and_instance_order() {
         check(&dir, label, &source, &flags, admits);
     }
 }
+
+#[test]
+fn wp5332_cached_skipped_child_binds_at_each_outer_include() {
+    let dir = scratch::scratch("wp5332-cached-child");
+    std::fs::write(dir.join("child.h"), "#if HAVE_Z\n#endif\n").unwrap();
+    std::fs::write(dir.join("wrapper.h"), "#include \"child.h\"\n").unwrap();
+    let first = "#ifdef A\n#define HAVE_Z 1\n#ifdef B\n#include \"wrapper.h\"\n#endif\n#endif\n";
+    let second = "#ifdef C\n#include \"wrapper.h\"\n#endif\n";
+    // The first skipped site is inside the definition's arm. Replaying
+    // the same cached child outside it must expose the unbound value test.
+    check(&dir, "first", &format!("{first}{INITIALIZER}"), &["-DA"], true);
+    check(&dir, "both", &format!("{first}{second}{INITIALIZER}"), &["-DA"], false);
+}
