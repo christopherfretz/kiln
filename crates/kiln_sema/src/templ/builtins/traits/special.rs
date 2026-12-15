@@ -396,6 +396,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             self.trait_incomplete(DiagId::sema_incomplete_type_required, at, q);
+            self.note_incomplete_layout_trait();
         }
         for q in [a.0, b.0] {
             self.ensure_record_layout(q);
@@ -456,6 +457,7 @@ impl Sema<'_, '_> {
         }
         if !self.trait_complete(b.0, b.1) {
             self.trait_incomplete(DiagId::sema_incomplete_type_required, b.1, b.0);
+            self.note_incomplete_layout_trait();
             return false;
         }
         crate::conv::bases::is_derived_from(self, derived, base)

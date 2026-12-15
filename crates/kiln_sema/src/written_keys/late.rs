@@ -247,7 +247,7 @@ impl Sema<'_, '_> {
     /// Whether some body bit is pending: scanned once, then kept by
     /// [`Self::note_late_node`] at every new pending bit, so a unit with
     /// pending bits of other kinds only reads the body bits it has.
-    fn late_body_pending(&self) -> bool {
+    pub(super) fn late_body_pending(&self) -> bool {
         let nodes = &self.templ.late.nodes;
         if nodes.is_empty() {
             return false;

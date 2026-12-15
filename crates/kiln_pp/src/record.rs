@@ -70,7 +70,7 @@ pub use carry::RecordCarry;
 pub use fates::{DeliveredBefore, Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
-pub(crate) use stage3::SavedScopes;
+pub(crate) use stage3::{DirectiveRead, SavedScopes};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
 use stage3::{SCOPE_NONE, ScopedProv};
 pub use written::{NoWritten, Place, Written};
@@ -1398,6 +1398,9 @@ pub struct PpRecord {
     /// as new arguments append; not carried by a snapshot.
     #[snap(skip)]
     arg_pos: OnceLock<ArgPosIndex>,
+    /// Query-only driver evidence for finished conditional and definition tables.
+    #[snap(skip)]
+    condition_reach: OnceLock<Box<dyn std::any::Any + Send + Sync>>,
     /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
     /// include verification (WP-5271); not carried by a snapshot.
     #[snap(skip)]
@@ -1577,8 +1580,19 @@ record_methods! {
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
             arg_pos: OnceLock::new(),
+            condition_reach: OnceLock::new(),
             skipped_lookup: None,
         }
+    }
+
+    /// Shares the driver's private condition-reach summary across queries.
+    /// The caller checks its concrete type, source manager and lex mode.
+    #[doc(hidden)]
+    pub fn cached_condition_reach(
+        &self,
+        build: impl FnOnce() -> Box<dyn std::any::Any + Send + Sync>,
+    ) -> &(dyn std::any::Any + Send + Sync) {
+        self.condition_reach.get_or_init(build).as_ref()
     }
 
     /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
@@ -1657,6 +1671,7 @@ record_methods! {
         };
         let (k, o) = cond_bits(kind, outcome);
         self.s3.cond_index_reset();
+        self.condition_reach.take();
         self.conds.push(Conditional { hash, cond, end, opener: opener | k, next: IX_MASK | o });
         c
     }
@@ -1965,6 +1980,7 @@ record_methods! {
             self.pending_params.clear();
             self.params.extend(std::iter::repeat_n(Loc::INVALID, n));
         }
+        self.condition_reach.take();
         self.defs.push(Definition {
             def: Arc::clone(def),
             source,
@@ -2424,6 +2440,7 @@ record_methods! {
             self.set_flag(RecordFlags::TRUNCATED);
             return;
         }
+        self.condition_reach.take();
         self.skipped_macros.push(SkippedMacro {
             hash,
             end,
@@ -3838,6 +3855,45 @@ mod tests {
             seen.push((t.span.lo, t.span));
         }
         f(&sm, &interner, pp.record().unwrap(), &seen)
+    }
+
+    /// Each input to condition reach invalidates the memo independently.
+    #[test]
+    fn condition_reach_rebuilds_after_record_mutation() {
+        use super::{DefSource, NONE, PpRecord, PpRecordScope, SkippedMacroKind};
+
+        fn check(record: &PpRecord) {
+            let counts = (record.conds().len(), record.defs().len(), record.skipped_macros().len());
+            let cached = record.cached_condition_reach(|| Box::new(counts));
+            assert_eq!(cached.downcast_ref::<(usize, usize, usize)>(), Some(&counts));
+            record.cached_condition_reach(|| panic!("unchanged record rebuilt its summary"));
+        }
+
+        let src = "#define A 1\n#if 0\n#define B 2\n#endif\n";
+        run_full_record(src.into(), |_, syms, full, _| {
+            let mut r = PpRecord::new(syms.intern("__VA_OPT__"), PpRecordScope::Full);
+            check(&r);
+            let a = full.defs().iter().find(|d| d.source == DefSource::File).unwrap();
+            r.push_def(&a.def, a.source, a.provenance, a.hash, a.end);
+            check(&r);
+            let c = &full.conds()[0];
+            let arm = r.push_cond_row(c.kind(), c.outcome(), c.hash, c.cond, c.end, NONE);
+            check(&r);
+            let b = &full.skipped_macros()[0];
+            r.push_skipped_macro(
+                SkippedMacroKind::Define,
+                b.hash,
+                b.end,
+                b.name_span,
+                Some("B".into()),
+                false,
+                arm,
+                NONE,
+                Provenance::EMPTY,
+                false,
+            );
+            check(&r);
+        });
     }
 
     /// WP-5034: `origin`, `dump`, `dump_fates`, `fates`, `carried`, and

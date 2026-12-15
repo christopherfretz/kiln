@@ -90,6 +90,18 @@ impl AnonIds {
         Self::default()
     }
 
+    /// End one independent linkage-name query. Return whether the query
+    /// needed synthetic first-mangle-order identities, which cannot be
+    /// predicted outside emission order. Retain declaration-order caches.
+    /// Never reset the shared table during object generation.
+    pub fn take_order_dependent_ids(&mut self) -> bool {
+        let used = !self.ids.is_empty() || !self.const_objects.is_empty();
+        self.ids.clear();
+        self.per_fn.clear();
+        self.const_objects.clear();
+        used
+    }
+
     /// An empty table whose reflections mangle in form `mode`
     /// (spec/reflection.md §8.3).
     pub fn with_reflection_mangling(mode: ReflectionMangling) -> Self {
