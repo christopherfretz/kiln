@@ -192,17 +192,37 @@ This closes a gap in today's closure. In
 ```cpp
 #define MKA(x) HA##x
 #define MK(x) HAVE_##x
-#if MKA(VE_Z)
+#if 1
+#elif MKA(VE_Z)
 #endif
 namespace legacy { int MK(Z); int moved(); }
 ```
 
-the conditional tests `HAVE_Z`, yet only the written identifiers `MKA` and `VE_Z` are seen, so
+the `#elif` tests `HAVE_Z`, yet only the written identifiers `MKA` and `VE_Z` are seen, so
 `HAVE_Z` is not open and the cut before `int moved();` certifies today with no assumption. The
-same unit with `#if HAVE_Z` written out refuses. With `-DHAVE_Z='x; } namespace shifted { int y'`
-the unit is well formed and the cut is in another namespace. `#ifdef` and `defined` take their
-operand unexpanded, and A1 already refuses `defined` in a macro body, so `#if`/`#elif`
-expressions are the only place a derived name can be tested.
+same unit with `#elif HAVE_Z` written out refuses. With `-DHAVE_Z='x; } namespace shifted { int y'`
+the unit is well formed (an `#elif` after a taken group is not evaluated) and the cut is in
+another namespace. The second form evaluates the derived test in the base configuration and
+skips it in the other:
+
+```cpp
+#define MKA(x) HA##x
+#define MK(x) HAVE_##x
+#ifndef SKIP_TEST
+#if MKA(VE_Z)
+#endif
+#endif
+namespace legacy { int MK(Z); int moved(); }
+```
+
+It certifies today as well, and `-DSKIP_TEST -DHAVE_Z='x; } namespace shifted { int y'` moves
+the cut. Both fixtures certify at `-fclang-compat=19` and `22`, both attack commands are
+accepted by clang 19 and 22, and both written-out controls refuse. Two nearby forms are not
+witnesses: the same payload under a live, evaluated `#if MKA(VE_Z)` makes the `#if` expression
+itself ill-formed, and a function-like payload (`int MK(Z)();` with `-DHAVE_Z()=…`) is well
+formed but that unit already refuses. `#ifdef` and `defined` take their operand unexpanded, and
+A1 already refuses `defined` in a macro body, so `#if`/`#elif` expressions are the only place a
+derived name can be tested.
 
 ### 4.4 What each requirement becomes
 
@@ -437,15 +457,19 @@ With `A5 ⊇ {GTEST_LOG_, GTEST_CHECK_}` and `A7 ⊇ {GTEST_FATAL}`:
 What this does not clear, so that the numbers are read correctly:
 
 - The per-command neutrality query for `GTEST_CHECK_` stays `Unknown(MacroAlias)` for a reason
-  unrelated to the paste: `GTEST_AMBIGUOUS_ELSE_BLOCKER_` has a `#define` in a skipped
-  `#ifdef __INTEL_COMPILER` arm, and a skipped `#define` carries no replacement list in the
-  record (`Unknown(SkippedDefine)`). A caller that admits an A5 name only on a `HeadNeutral`
-  verdict needs that addressed separately (§14, question 6).
+  unrelated to the paste. `GTEST_AMBIGUOUS_ELSE_BLOCKER_` is `switch (0) case 0: default:` in
+  the live arm and empty in the skipped `#ifdef __INTEL_COMPILER` arm, and the query answers
+  `Unknown(SkippedDefine)` for any name with a skipped `#define`. It stands in statement
+  position and is not an annotation, so the annotation proof of WP-5309 does not apply to it.
+  It needs its own proof (Appendix, extension X3). Placement itself is not held by it: step 7
+  reads both definitions and both are head-neutral.
 - `GTEST_FLAG(name)` (`FLAGS_gtest_##name`) is reached from `GTEST_DECLARE_bool_(name)` and its
   siblings with a forwarded parameter, inside conditionally defined bodies that spell
-  `namespace` and `extern`. Clause (c) refuses the forwarding, and the scope keywords refuse
-  independently. Cuts behind the `GTEST_DECLARE_*` uses at the top of `gtest.h` keep that
-  hazard.
+  `namespace` and `extern`. Clause (c) refuses the forwarding, and the conditional definition
+  of a scope-bearing body refuses independently. Cuts behind the `GTEST_DECLARE_*` uses keep
+  that hazard (Appendix, extensions X4 and X5).
+
+The Appendix classifies the hazard sites that cuts behind these headers have in common.
 
 ## 10. Refused twins
 
@@ -508,8 +532,9 @@ configuration; each check runs at `-fclang-compat=19` and `-fclang-compat=22`, w
    byte for byte; dropping each member refuses; a superset certifies with the same receipt; the
    set covers products from skipped arms and headers. With A7 `Off`, every existing test in the
    file is unchanged, and the positives refuse exactly as on the parent commit.
-4. **Derived tests.** The §4.3 fixture refuses in every mode; its control without the `#if`
-   keeps certifying; a pp-number paste in a condition (`#if INT64_C(1) > 0`) taints nothing.
+4. **Derived tests.** Both §4.3 fixtures refuse in every mode, each next to its attack command;
+   their controls without the derived test keep certifying; a pp-number paste in a condition
+   (`#if INT64_C(1) > 0`) taints nothing.
 5. **Queries.** `macro_name_status` for absent, defined (live, skipped), undefined, tested,
    command-line, platform and built-in names, and `Unknown` on a `Structure` record;
    `paste_closure` site lists; `external_macro_neutrality_with_options` with A7 on and off.
@@ -572,9 +597,10 @@ uses, which is small next to the name table. Nothing is added to PCH or BMI imag
 6. **Admit any non-hot macro as the product.** Reduces to the body of the product being
    written at the paste, with rescan reaching past the pasting body when the product is
    function-like. The leaf class is the part of this that needs no new argument.
-7. **Follow forwarded parameters now.** Sound when the outer argument is one plain token (it
-   is fully expanded to itself before substitution), and the template form supports it
-   (`Param` operands survive a body site). Left out to keep the first rule small; question 2.
+7. **Follow forwarded parameters now.** Sound when the outer argument is one token that is not
+   a macro in any `C'` (it is fully expanded to itself before substitution), which makes the
+   argument a receipt name as well; the template form supports it (`Param` operands survive a
+   body site). Left out to keep the first rule small; question 2 and Appendix, extension X4.
 
 ## 14. Open questions
 
@@ -582,17 +608,163 @@ uses, which is small next to the name table. Nothing is added to PCH or BMI imag
    it move under A7 at a version boundary (some cuts that certify in strict mode today would
    then need the opt-in), or stay as the documented exception?
 2. **Forwarded parameters** (alternative 7): needed before the `GTEST_FLAG(name)` family can
-   close, together with a rule for balanced `namespace … { … }` bodies in unstable macros.
+   close, together with credit for the definitions in the unobserved arm (Appendix, X4 and X5).
 3. **A6 composition:** treating a product whose only entries are in non-live arms as plain with
    those arms listed, and evaluating only the live paste definitions of `q`.
 4. **Argument relaxation:** admit a macro name as the argument when the parameter occurs only
    as `#`/`##` operands in every read definition.
 5. **Derived tests in `Off` mode** change today's answer for the §4.3 fixture from certify to
    refuse. This is intended; confirm it may land as a correction rather than behind A7.
-6. **Skipped `#define` in the neutrality query** (§9): reading the replacement list of a
-   skipped definition from source, as step 7 does, would remove `Unknown(SkippedDefine)` for
-   macros like `GTEST_AMBIGUOUS_ELSE_BLOCKER_`.
+6. **Skipped `#define` in the neutrality query** (§9; Appendix, X3): examine the replacement
+   list of a skipped definition from source, as step 7 does, instead of answering
+   `Unknown(SkippedDefine)`. Should this be the general rule, with the typed fallbacks kept
+   only for lists that are not head-neutral as written?
 7. **Reserved products** (class clause (iii)) refuse `__builtin_##name` and similar. Is a
    narrower list worth its upkeep?
 8. **Differential check in production:** run §11.7 as a fail-closed guard on `Full` records, or
    keep it to the test suite?
+
+## Appendix: gtest opener classification
+
+Scope: the fifteen hazard sites that every refused cut behind LLVM 19.1.7's bundled googletest
+shares, as the diagnostic mode (WP-5294) reports them when A5 admits only names whose set is
+known. All are in `gtest-port.h`, `gtest-internal.h`, `gtest-filepath.h` and
+`gtest-printers.h`. A hazard is reported at the conditional that carries it: the chain whose
+arm holds the hot mention, or the defining chain that makes the mentioned macro unstable.
+
+Method: the source was read at each site. The real headers were then run through the
+diagnostic mode at `-fclang-compat=19` and `22` (same answers), unmodified and as copies in
+which the effect of each rule was written out by hand: the paste product spelled out in
+`GTEST_LOG_` (A7), and `__declspec(x)` spelled `__attribute__((x))` (the annotation proof of
+WP-5309). A unit that includes `gtest/gtest-printers.h` and cuts after it reproduces all
+fifteen sites. "Cleared" below means the hazard became waived with a `Known` receipt in that
+run; rules that do not exist yet are simulated, not implemented.
+
+### A.1 `R2UnstableMacro` sites
+
+| site | what is there | hazard | cleared by |
+| --- | --- | --- | --- |
+| `gtest-port.h:1051` | `#if !defined(GTEST_LOG_)`, defining `GTEST_LOG_(severity)` with `GTEST_##severity` | open name whose read list has `##`: Hot for a cause A5 cannot waive | A7 + A5 `{GTEST_LOG_}`. Paste-regular; every site in the headers is a body site with a literal argument (`FATAL`, `WARNING`); products are enumerators with no entry |
+| `gtest-port.h:1063` | `#if !defined(GTEST_CHECK_)`, defining `GTEST_CHECK_(condition)` with the body site `GTEST_LOG_(FATAL)` | open name, Hot through `GTEST_LOG_` | A7 `{GTEST_FATAL}` + A5 `{GTEST_CHECK_, GTEST_LOG_}` (body-closed) |
+| `gtest-internal.h:508`, `:529` | `#ifndef GTEST_REMOVE_LEGACY_TEST_CASEAPI_` inside two member functions; the live arm holds one `GTEST_CHECK_(…) << …;` | arm of a compared chain mentions a Hot macro | as `:1063`; no A6 receipt needed |
+| `gtest-port.h:1274` | `#if GTEST_HAS_PTHREAD && !defined(GTEST_OS_WINDOWS_MINGW)`; the live arm mentions `GTEST_CHECK_POSIX_SUCCESS_` twice (unconditional, never tested, body site `GTEST_LOG_(FATAL)`) | as above | A7 `{GTEST_FATAL}` + A5 `{GTEST_LOG_}` |
+| `gtest-port.h:1356` | `#if GTEST_HAS_MUTEX_AND_THREAD_LOCAL_` with a skipped Windows arm and the live pthread arm: seven `GTEST_CHECK_POSIX_SUCCESS_`, one `GTEST_CHECK_`, and `class GTEST_API_ …` heads in both arms | as above, and the chain also carries `GTEST_API_` | A7 + A5 for the paste; then it is an A.2 site (class-head form) |
+
+All six clear under A7 as designed, together with A5. None needs an extension of the paste
+rule. With the product written out, each turned from `R2UnstableMacro` into an A5-waivable
+hazard; the set at `:1356` is `Known` only once `GTEST_API_` is closed too.
+
+### A.2 `A5ExternalMacro` / `Unknown(MacroAlias)` sites
+
+| site | what is there | hazard | cleared by |
+| --- | --- | --- | --- |
+| `gtest-port.h:830` | inside `#ifndef GTEST_API_`, in the skipped `#ifdef _MSC_VER` arm: `#if GTEST_LINKED_AS_SHARED_LIBRARY` / `#elif GTEST_CREATE_SHARED_LIBRARY` defining `GTEST_API_` as `__declspec(dllimport)` / `__declspec(dllexport)`. Live: `__attribute__((visibility("default")))`. A second skipped arm (`:841`) defines it empty | the skipped lists are "identifier, one group" with a callee kiln cannot close, so the A5 set of the open name `GTEST_API_` is `Unknown`, and so is the set of every mention | WP-5309. Its receipt has to cover both skipped arms that define the name (`:829` and the empty fallback at `:841`) |
+| `gtest-printers.h:522`, `:651`, `:700`; `gtest-port.h:1159` | live arms with `GTEST_API_ void f(…);` as the leading decl-specifier of namespace-scope declarations | mention of `GTEST_API_` | WP-5309 |
+| `gtest-filepath.h:53`; `gtest-port.h:935`, `:1227` | arms with `class GTEST_API_ Name {` (at `:935` in the live and in the skipped arm) | mention of `GTEST_API_` between class-key and class name | WP-5309 if its position test admits the class-head form; otherwise X1 |
+| `gtest-port.h:2334` | inside `#if !defined(GTEST_INTERNAL_DEPRECATED)`: `#if defined(_MSC_VER)` defining `GTEST_INTERNAL_DEPRECATED(message)` as `__declspec(deprecated(message))`, `__attribute__((deprecated(message)))` (live) or empty. Five mentions lead `constexpr bool f()` definitions in `gtest-internal.h` | as `:830`, for a function-like annotation whose parameter stands inside the group | WP-5309 if its body grammar admits that; otherwise X2 |
+
+A7 has no part in these, and the existing waivers do not clear them: A5 `DiscoverAll` certifies
+but reports `Unknown`, which a caller cannot close, and all of them stay blocking under A6
+alone. With `GTEST_API_`'s skipped lists rewritten, the receipt stayed `Unknown` until
+`GTEST_INTERNAL_DEPRECATED` was rewritten too. Sixteen of the 67 `GTEST_API_` mentions in
+running text of these four headers are class or struct heads.
+
+### A.3 What the union gives for these fifteen
+
+With all three effects written in, the cut after `gtest/gtest-printers.h` certifies with A5
+`Known{GTEST_API_, GTEST_CHECK_, GTEST_INTERNAL_DEPRECATED, GTEST_LOG_, visibility}` and no A6
+receipt (`visibility` is the feature-test operand of `GTEST_HAVE_ATTRIBUTE_`). The A7 receipt
+would be `{GTEST_FATAL}`. So placement clears for all fifteen sites, given WP-5309 with X1 and
+X2 in its scope.
+
+A caller that admits an A5 name only on a `HeadNeutral` per-command verdict still needs that
+verdict for each of the five names. Three do not get it from the rules above:
+
+- `GTEST_CHECK_`: its list names `GTEST_AMBIGUOUS_ELSE_BLOCKER_`, whose skipped definition makes
+  the query answer `Unknown(SkippedDefine)`; the existing A6 fallback proves integer fallbacks
+  only. Needs X3.
+- `GTEST_API_` and `GTEST_INTERNAL_DEPRECATED`: the query answers `Unknown(MacroAlias)` for any
+  name with a skipped definition, even when every list is an `__attribute__` form. WP-5309 has
+  to deliver the verdict as well as the placement set.
+
+### A.4 Extensions and their soundness
+
+**X1, class-head position.** Admit an annotation macro between a class-key and the class name.
+Sound: each admitted list is empty or one balanced group after `__declspec` or `__attribute__`,
+with no brace and no scope keyword, so the `{` that follows opens the class body in every `C'`;
+`[class.pre]` admits an attribute-specifier-seq there. Step 7 is position-sensitive only in
+namespace head gaps (R4), and a class head is not one.
+
+**X2, function-like annotation.** Admit `N(p…)` whose every read list is empty or one
+annotation group with the parameters inside it. Sound: arguments are collected
+paren-balanced (`[cpp.replace]`), so substitution keeps them inside the group or, for the empty
+list, drops them; the existing argument checks of a head-neutral mention (no brace, no scope
+keyword in the written arguments) cover both outcomes.
+
+**X3, skipped definitions in the neutrality query.** For a skipped `#define` in read text, lex
+its replacement list from the source and apply the test a live definition gets, instead of
+answering `Unknown(SkippedDefine)`. For `GTEST_AMBIGUOUS_ELSE_BLOCKER_` the lists are
+`switch (0) case 0: default:` and the empty list: no brace, no scope keyword, balanced
+parentheses, no `#`/`##`, no macro reference. Sound: a group is processed or skipped as a whole
+(`[cpp.cond]`), so in any `C'` where the skipped group is live the directive that runs is the
+one written (`[cpp.replace]`); and head-neutrality is a property of the tokens (L1, L2), not of
+where the mention stands, so a statement position needs no position rule. No receipt is
+needed, because the alternative is examined rather than assumed away. The unit must have no
+unread skipped `#include`, as today. Step 7 already works this way for placement. An A6
+receipt for the `__INTEL_COMPILER` arm would also do, but it is weaker and costs the caller a
+database check.
+
+Beyond the fifteen sites, cuts behind all of `gtest.h` keep two more families. With the
+fifteen cleared, the cut after `gtest/gtest.h` still had seven blocking hazards from them.
+
+**X4, forwarded paste arguments** (`GTEST_DECLARE_bool_(name)` → `GTEST_FLAG(name)` →
+`FLAGS_gtest_##name`; 23 text sites). Relax clause (c): a body site of `q` in `r` whose paste
+argument is a parameter `p` of `r` gives `r` a chain template in `p`. A site of `r` is closed
+when the piece bound to `p` is one token under (a) and (b), or is again a parameter one level
+up. The product is computed at the text site and classified as before. The receipt lists the
+product **and the forwarded argument token**. Sound: `p` is not a `#`/`##` operand in `r`, so
+the argument is completely macro-replaced before substitution (`[cpp.subst]`/1). Unlike a
+direct paste argument, a macro definition of that token in some `C'` would change the operand,
+so the token must be absent in every `C'`, which is what an A7 name is. Then it is replaced by
+itself, the rescan (`[cpp.rescan]`/1) meets `q` with that one token, and L4 and L5 apply. `r`
+must not be variadic, and twin 32 applies to the outer site.
+
+**X5, definitions in an unobserved arm.** `GTEST_DECLARE_*` and `GTEST_DEFINE_*` are defined
+in both arms of `#ifdef GTEST_HAS_ABSL`; the live lists hold a balanced
+`namespace testing { … }`. With the paste written out, the mentions still refused
+(`R1InactiveBranch`, no A6 receipt on offer); with the skipped arm's definitions removed they
+certified under A5. The skipped lists call `ABSL_DECLARE_FLAG`, which only a never-entered
+header defines, so nothing in the unit can prove what they expand to. The sound rule is
+therefore an A6 one: a `#define` in a non-live arm is no instability evidence when
+`assumed_observed_arms` lists that arm. In every observed configuration only the live
+definition is in effect, and A3' gives no external definition to a name that is not open. It is
+exactly as strong as A6 and needs the same database check. Without A6 these mentions stay
+unprovable.
+
+**X6, define/undef bracket.** `GTEST_IMPL_CMP_HELPER_(NE, !=)` and four siblings
+(`gtest.h:1457`–`1465`) use a macro that is defined once, used, and `#undef`'d, all
+unconditionally in one file; the `#undef` alone makes it Unstable, and its braces make it Hot.
+Rule: one live `#define` and one live `#undef` of `n` at the same conditional nesting in one
+file, no other entry for `n` anywhere, makes the mentions between them Fixed. Sound: a differing
+earlier definition is an ill-formed redefinition (`[cpp.replace]`/2–3, A1), A3' excludes an
+external one, and after the `#undef` the name is no macro in any `C'`. The existing static
+paste closure then covers `CmpHelper##op_name` with no receipt. With the `#undef` removed these
+five hazards disappeared.
+
+With X4 to X6 written in as well, the cut after `gtest/gtest.h` certified under A5 and A6 with
+`Known{GTEST_API_, GTEST_CHECK_, GTEST_FLAG, GTEST_INTERNAL_DEPRECATED, GTEST_LOG_, visibility,
+warn_unused_result}` and four A6 arms.
+
+### A.5 Bottom line
+
+- The fifteen shared sites are covered by A7 as designed plus WP-5309, if WP-5309 includes the
+  class-head position (X1), the function-like form (X2) and both skipped arms of `GTEST_API_`.
+  All of it is sound without new assumptions beyond A5 and A7.
+- The A5 name `GTEST_CHECK_` additionally needs X3 on the query side. X3 is sound and needs no
+  receipt.
+- Cuts behind the `GTEST_DECLARE_*` uses (`gtest-death-test.h`, `gtest.h`) need X4 and X5, and
+  cuts behind `gtest.h:1457` need X6. X4 and X6 are sound from the unit's text; X5 is sound
+  only relative to A6, because the alternative definitions are in headers the command never
+  reads.
+- Not examined: gmock headers, and hazards that only some cuts have other than the ones named
+  here.
