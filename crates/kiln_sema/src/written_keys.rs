@@ -350,15 +350,15 @@ const OPERAND_WALK_CAP: u32 = 16;
 /// the bodies it reaches, each body once. Past it the evaluation charges.
 const BODY_CLOSURE_BUDGET: usize = 4096;
 
-/// The state of one variable initialization's walk through the
-/// constructor runs it reaches (WP-5115, `Sema::var_init_expr_charges`).
+/// The state of one variable initialization's walk through the constexpr
+/// function runs it reaches (WP-5115, WP-5323, `Sema::var_init_expr_charges`).
 #[derive(Default)]
 struct VarInitRun {
     /// The first declarations of the functions whose run was queued.
     seen: FxHashSet<DeclId>,
     /// The local destructors [`Sema::body_stmt_parts`] already queued.
     dtors: FxHashSet<DeclId>,
-    /// The statements and expressions walked in constructor runs, bounded
+    /// The statements and expressions walked in function runs, bounded
     /// by [`BODY_CLOSURE_BUDGET`]: past it the variable charges.
     nodes: usize,
     /// Scratch for an expression's children.
@@ -410,6 +410,11 @@ pub(crate) struct TraitReads {
 #[derive(Debug)]
 pub struct VarInitReads {
     mark: usize,
+    /// Whether uses of the variable can read its initializer value or
+    /// deduced type (checked before `act_on_init` resolves placeholders or
+    /// array bounds, matching [`Sema::initializer_read_by_uses`], plus
+    /// dependent types whose specializations may be `const`).
+    init_read: bool,
 }
 
 /// An open tag-head read ([`Sema::begin_tag_head_reads`]): the head's
@@ -8354,7 +8359,7 @@ impl Sema<'_, '_> {
             scopes_len: self.key_scopes.scopes.len(),
             extents_len: self.key_scopes.extents.len(),
         });
-        Some(VarInitReads { mark })
+        Some(VarInitReads { mark, init_read: true })
     }
 
     /// Opens the read scope of the initialization of variable `v`, as
@@ -8371,7 +8376,11 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        self.begin_var_init_reads()
+        let init_read = self.initializer_read_by_uses(v)
+            || self.ast.decls.get(v).ty().is_none_or(|t| self.is_dependent_type(t));
+        let mut r = self.begin_var_init_reads()?;
+        r.init_read = init_read;
+        Some(r)
     }
 
     /// Closes a variable initialization read scope (WP-5058): when the
@@ -8382,11 +8391,13 @@ impl Sema<'_, '_> {
     /// every read of the value consults the bit. The reads stay noted
     /// for an enclosing scope.
     pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
+        let init_read = r.as_ref().is_some_and(|r| r.init_read);
+        let mut late = Vec::new();
         let missed = self.finish_read_scope(r, |s| {
             let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.no_extent_bits())
-                && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
+            (dependent || init_read)
+                && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent, &mut late))
         });
         if missed {
             let _ = self.insert_var_init_miss(self.ast.first(var));
@@ -8401,6 +8412,8 @@ impl Sema<'_, '_> {
                 let s = &mut self.key_scopes.scopes[id.0 as usize];
                 s.misses = s.misses.saturating_add(1);
             }
+        } else if !late.is_empty() {
+            self.late_publish(LateNode::Extent(self.ast.first(var)), &late);
         }
     }
 
@@ -8743,47 +8756,56 @@ impl Sema<'_, '_> {
     /// note). The namespace-scope declaration extent (WP-5062) holds both
     /// in a variable of non-dependent type.
     ///
-    /// Whatever the variable's type, the walk also follows each construction
-    /// (and each temporary's destructor) into the run of its constexpr
-    /// constructor (WP-5115), as the key path's body closure
-    /// ([`Self::body_closure`]) does: the ctor-initializers, written ones
-    /// and the implicit base and member constructions alike, the body, the
-    /// default arguments of the constructors these run, the default member
-    /// initializers they use, and the constexpr functions they call or name
-    /// (a lambda's call operator, a function template specialization, a
-    /// non-template constexpr function, a static member function, a virtual
-    /// member of a constructed class), each once
-    /// ([`Self::push_var_init_run`]). In a run, and in a default member
-    /// initializer the initializer uses directly (an aggregate's), a
-    /// `noexcept` operator that is not value-dependent charges, as for a
-    /// variable of dependent type; so does a function the key path would
-    /// charge: one whose body extent missed, or whose definition is
-    /// dependent with no complete `ConstexprBody` key over its body. A
-    /// class template's default member initializer, default argument or
-    /// ctor-initializer is resolved once at its definition, where neither
-    /// the part's read scope nor its declaration extent sees an exception
-    /// specification computed earlier, so `template <class T> constexpr
-    /// int w = Dk<int>().v;` over `int v = noexcept(W<long>()) ? 1 : 2;`
-    /// would otherwise prove a value that follows `W<long>`'s exception
-    /// specification. The run is bounded by [`BODY_CLOSURE_BUDGET`] nodes,
-    /// past which the variable charges. It fails closed, as the rule above
-    /// does: a `noexcept` over a clean exception specification charges
+    /// Whatever the variable's type, the walk also follows every constexpr
+    /// function call or reference (including constructions and temporaries'
+    /// destructors, WP-5115, WP-5323), as the key path's body closure
+    /// ([`Self::body_closure`]) does: ctor-initializers (written and
+    /// implicit), bodies, default arguments, default member initializers,
+    /// virtual members of constructed polymorphic classes, and transitive
+    /// constexpr callees, each once ([`Self::push_var_init_run`]). In a
+    /// walked run, and in a default member initializer the initializer uses
+    /// directly (an aggregate's), a `noexcept` operator that is not
+    /// value-dependent charges, as for a variable of dependent type; so does
+    /// a function the key path would charge: one whose body extent missed, or
+    /// whose definition is dependent with no complete `ConstexprBody` key
+    /// over its body, and a variable read whose initializer is unproved or
+    /// uncertified ([`Self::var_init_run_var_charges`]). A class template's
+    /// default member initializer, default argument or ctor-initializer is
+    /// resolved once at its definition, and a non-template constexpr
+    /// function's body is parsed once under its body extent, so
+    /// `template <class T> constexpr int w = Dk<int>().v;` and
+    /// `template <class T> constexpr T vg = fx();` both charge when their
+    /// callees' runs miss. The run is bounded by [`BODY_CLOSURE_BUDGET`]
+    /// nodes, past which the variable charges. It fails closed, as the rule
+    /// above does: a `noexcept` over a clean exception specification charges
     /// too, and so does a polymorphic class template specialization's
     /// object.
     #[allow(clippy::too_many_lines, reason = "closed initializer walk over ExprKind")]
-    fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
+    fn var_init_expr_charges(
+        &self,
+        var: DeclId,
+        init: ExprId,
+        dependent: bool,
+        late: &mut Vec<LateEdge>,
+    ) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.extent_bit(ast.first(d));
-        // Each entry carries whether it is part of the run of a
-        // construction's constructor (WP-5115): its ctor-initializers,
-        // written or implicit, its body, the default member initializers
+        let note_late = |late: &mut Vec<LateEdge>, n: LateNode| {
+            if let Some(e) = self.late_node_edge(n) {
+                late::push_edge(late, e);
+            }
+        };
+        // Each entry carries whether it is part of a walked constexpr
+        // function run or default member initializer (WP-5115, WP-5323): a
+        // constructor's ctor-initializers (written or implicit), a called or
+        // named constexpr function's body, the default member initializers
         // and default arguments they use, and the bodies of the functions
         // they call.
         let mut pending = vec![(init, false)];
         let mut run = VarInitRun::default();
-        while let Some((e, ctor_run)) = pending.pop() {
-            if ctor_run {
+        while let Some((e, in_run)) = pending.pop() {
+            if in_run {
                 run.nodes += 1;
                 if run.nodes > BODY_CLOSURE_BUDGET {
                     return true;
@@ -8797,25 +8819,33 @@ impl Sema<'_, '_> {
                         if dependent && self.var_init_body_charges(d) {
                             return true;
                         }
-                        if ctor_run && !self.push_var_init_run(d, &mut run, &mut pending) {
+                        if !self.push_var_init_run(d, &mut run, &mut pending, late) {
                             return true;
                         }
                     } else if k == DeclKind::EnumConstant {
-                        if ast.decls.get(d).ctx().is_some_and(missed) {
-                            return true;
+                        if let Some(en) = ast.decls.get(d).ctx() {
+                            if missed(en) || self.enumerator_read_missed(d) {
+                                return true;
+                            }
+                            note_late(late, LateNode::Extent(ast.first(en)));
                         }
                     } else if d != var
                         && ast.decls.var(d).is_some()
                         && !ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c).is_function())
-                        && self.var_init_read_missed(d)
                     {
-                        return true;
+                        if self.var_init_read_missed(d) {
+                            return true;
+                        }
+                        note_late(late, LateNode::Extent(ast.first(d)));
+                        if in_run && self.var_init_run_var_charges(e, d) {
+                            return true;
+                        }
                     }
                 }
-                // In a constructor's run whatever the variable's type, as for
-                // a variable of dependent type.
+                // In a walked run whatever the variable's type, as for a
+                // variable of dependent type.
                 ExprKind::CXXNoexceptExpr
-                    if (dependent || ctor_run) && !self.expr_is_value_dependent(e) =>
+                    if (dependent || in_run) && !self.expr_is_value_dependent(e) =>
                 {
                     return true;
                 }
@@ -8827,7 +8857,7 @@ impl Sema<'_, '_> {
                         if dependent && self.var_init_body_charges(f) {
                             return true;
                         }
-                        if ctor_run && !self.push_var_init_run(f, &mut run, &mut pending) {
+                        if !self.push_var_init_run(f, &mut run, &mut pending, late) {
                             return true;
                         }
                     }
@@ -8850,7 +8880,9 @@ impl Sema<'_, '_> {
                     }
                     let mut runs = vec![ctor];
                     self.push_virtual_members(ty, &mut runs);
-                    if runs.into_iter().any(|f| !self.push_var_init_run(f, &mut run, &mut pending))
+                    if runs
+                        .into_iter()
+                        .any(|f| !self.push_var_init_run(f, &mut run, &mut pending, late))
                     {
                         return true;
                     }
@@ -8860,15 +8892,54 @@ impl Sema<'_, '_> {
                     if dependent && self.var_init_body_charges(dtor) {
                         return true;
                     }
-                    if !self.push_var_init_run(dtor, &mut run, &mut pending) {
+                    if self.is_polymorphic_template_spec_type(ex.get(e).ty())
+                        || !self.push_var_init_run(dtor, &mut run, &mut pending, late)
+                    {
                         return true;
                     }
                 }
+                ExprKind::CXXNewExpr => {
+                    let nx = ex.new_extra(e);
+                    for f in [nx.operator_new, nx.operator_delete].into_iter().flatten() {
+                        if dependent && self.var_init_body_charges(f) {
+                            return true;
+                        }
+                        if !self.push_var_init_run(f, &mut run, &mut pending, late) {
+                            return true;
+                        }
+                    }
+                }
+                ExprKind::CXXDeleteExpr => {
+                    let dtor = ast
+                        .types
+                        .pointee(ex.get(ex.delete_operand(e)).ty())
+                        .and_then(|d| self.class_destructor(d));
+                    for f in [ex.operator_delete(e), dtor].into_iter().flatten() {
+                        if dependent && self.var_init_body_charges(f) {
+                            return true;
+                        }
+                        if !self.push_var_init_run(f, &mut run, &mut pending, late) {
+                            return true;
+                        }
+                    }
+                }
                 ExprKind::CXXDefaultArgExpr => {
-                    pending.extend(ast.default_arg_expr(e).map(|d| (d, ctor_run)));
+                    let param = ex.default_arg_param(e);
+                    if self.param_default_read_missed(param)
+                        || (in_run && !self.default_arg_is_proved(param))
+                    {
+                        return true;
+                    }
+                    pending.extend(ast.default_arg_expr(e).map(|d| (d, in_run)));
                     continue;
                 }
                 ExprKind::CXXDefaultInitExpr => {
+                    let field = ex.default_init_field(e);
+                    if self.part_read_missed(field)
+                        || (in_run && self.has_dependent_default_member_init(e))
+                    {
+                        return true;
+                    }
                     pending.extend(ast.default_init_expr(e).map(|d| (d, true)));
                     continue;
                 }
@@ -8881,24 +8952,75 @@ impl Sema<'_, '_> {
                 _ => {}
             }
             ex.children_into(e, &ast.lists, &mut run.children);
-            pending.extend(run.children.drain(..).map(|c| (c, ctor_run)));
+            pending.extend(run.children.drain(..).map(|c| (c, in_run)));
         }
         false
     }
 
+    /// Whether variable `d` read by expression `e` inside a walked constexpr
+    /// body run has an unproved or uncertified initializer (such as a variable
+    /// template whose miss lives on its `VarInit` key rather than in
+    /// `extent_miss`, WP-5323).
+    fn var_init_run_var_charges(&self, e: ExprId, d: DeclId) -> bool {
+        if self.class_selection_missed(self.ast.semantic_parent(d), true) {
+            return true;
+        }
+        match self.var_template_init_account(e, None) {
+            VarInitAccount::Complete => false,
+            VarInitAccount::Delegate(deleg) => {
+                // While parsing a template pattern, a referenced variable
+                // specialization's initializer has not been evaluated yet;
+                // each concrete specialization checks it after `act_on_init`.
+                if self.in_template() && self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                {
+                    return false;
+                }
+                !self.delegation_complete(deleg, 0)
+            }
+            VarInitAccount::Charge => {
+                if self.in_template() {
+                    return false;
+                }
+                // A variable template specialization whose initializer was
+                // discarded as pure (`is_pure_var_init`, e.g. `sizeof(short)`)
+                // has no `VarInit` key and no partial selection; its concrete
+                // arguments were formed under the enclosing body's extent.
+                if let Some((_, info)) = self.ast.spec_info(d)
+                    && self.kind_of(d) == DeclKind::Var
+                    && info.kind != SpecKind::ExplicitSpecialization
+                    && info.from_args.is_none()
+                    && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
+                    && !self.dependent_object_init_unproved(d, 0)
+                {
+                    let pattern = self.var_pattern_def(d).unwrap_or(info.from);
+                    if let Some((source, concrete)) =
+                        self.written_var_initializer(pattern).zip(self.written_var_initializer(d))
+                        && self.is_pure_var_init(source, Some(concrete))
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+        }
+    }
+
     /// Queues the run of constexpr function `f` that a variable's
-    /// initialization reaches through a construction (WP-5115,
+    /// initialization reaches (WP-5115, WP-5323,
     /// [`Self::var_init_expr_charges`]), once per walk: its
     /// ctor-initializers (written and implicit) and the expressions of its
-    /// body, each part of a constructor's run, and the destructors of its
-    /// local variables in turn. A function that is not constexpr runs in no
-    /// constant evaluation. `false` when the body has a statement form the
+    /// body, each part of a walked run, and the destructors of its local
+    /// variables (and subobjects, for a destructor) in turn. A function that
+    /// is not constexpr runs in no constant evaluation. `false` when the body
+    /// extent missed, a dependent definition has no complete `ConstexprBody`
+    /// key, the node budget is exceeded, or the body has a statement form the
     /// walk does not list ([`Self::body_stmt_parts`]): the variable charges.
     fn push_var_init_run(
         &self,
         f: DeclId,
         run: &mut VarInitRun,
         pending: &mut Vec<(ExprId, bool)>,
+        late: &mut Vec<LateEdge>,
     ) -> bool {
         let ast = &self.ast;
         let constexpr = |g: DeclId| {
@@ -8915,10 +9037,33 @@ impl Sema<'_, '_> {
             // What the key path's body closure charges a function it names
             // for: a body extent that missed, and a definition that is
             // dependent with no complete `ConstexprBody` key over its body.
-            if self.body_missed(g)
-                || (self.has_dependent_constexpr_definition(g) && self.var_init_body_charges(g))
-            {
+            if self.body_missed(g) {
                 return false;
+            }
+            if let Some(e) = self.late_node_edge(LateNode::Body(ast.first(g))) {
+                late::push_edge(late, e);
+            }
+            let pat = ast.function_pattern(g);
+            if ast.first(pat) != ast.first(g)
+                && let Some(e) = self.late_node_edge(LateNode::Body(ast.first(pat)))
+            {
+                late::push_edge(late, e);
+            }
+            if self.has_dependent_constexpr_definition(g) && self.is_instantiated_constexpr(g) {
+                if self.in_template() && !self.has_instantiated_body(g) {
+                    // At a template pattern, a concrete specialization
+                    // callee's body has not been evaluated yet; each
+                    // specialization of this variable checks it after
+                    // `act_on_init`.
+                    continue;
+                }
+                if self.var_init_body_charges(g) {
+                    return false;
+                }
+                // A complete `ConstexprBody` key already accounts for `g`'s
+                // body; do not re-walk it (which would over-charge a clean
+                // R2-proved `noexcept` or a large proved template body).
+                continue;
             }
             // A body not instantiated yet is its pattern's, as the key
             // path's body closure takes it.
@@ -8928,6 +9073,23 @@ impl Sema<'_, '_> {
                     let p = ast.function_pattern(g);
                     ast.definition(p).unwrap_or(p)
                 });
+            // An implicitly destroyed subobject's destructor runs too,
+            // matching `body_closure`.
+            if self.kind_of(def) == DeclKind::CXXDestructor
+                && let Some(class) = ast.decls.get(def).ctx()
+                && let Some(cdef) = ast.definition(class)
+            {
+                for b in ast.decls.bases(cdef, &ast.lists) {
+                    work.extend(self.class_destructor(b.ty));
+                }
+                for m in ast.members(cdef) {
+                    if self.kind_of(m) == DeclKind::Field
+                        && let Some(t) = ast.decls.get(m).ty()
+                    {
+                        work.extend(self.class_destructor(t));
+                    }
+                }
+            }
             pending.extend(ast.ctor_inits(def).map(|i| (i.init, true)));
             let mut stmts: Vec<kiln_ast::StmtId> =
                 ast.decls.function(def).and_then(|x| x.body).into_iter().collect();
@@ -8948,7 +9110,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether a variable initializer's call of, or reference to, function
-    /// `f` charges a variable of dependent type (WP-5058 r5, r6): `f` is
+    /// `f` charges a variable of dependent type (WP-5058): `f` is
     /// constexpr and instantiated from a pattern (a function template
     /// specialization, a member of a class template specialization), even
     /// when its body needs no dependent lookup, and no complete
@@ -8957,9 +9119,8 @@ impl Sema<'_, '_> {
     fn var_init_body_charges(&self, f: DeclId) -> bool {
         self.is_instantiated_constexpr(f)
             && self.collect_constexpr_body_delegation(f).is_none_or(|d| {
-                let refs = &self.ast.written_refs;
-                refs.subst_delegation_key(d)
-                    .is_none_or(|k| refs.subst_key(k).unaccounted() != Some(0))
+                self.ast.written_refs.subst_delegation_key(d).is_none()
+                    || !self.delegation_complete(d, 0)
             })
     }
 
@@ -17388,6 +17549,9 @@ impl Sema<'_, '_> {
                 | ExprKind::OffsetOfExpr => descend = false,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
+                    if self.kind_of(d).is_function() && self.body_missed(d) {
+                        return false;
+                    }
                     if self.ast.decls.var(d).is_some()
                         && self.dependent_object_init_unproved(d, depth + 1)
                     {
@@ -17398,24 +17562,26 @@ impl Sema<'_, '_> {
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::UserDefinedLiteral => {
-                    if self
-                        .callee_decl(e)
-                        .is_none_or(|f| self.has_dependent_constexpr_definition(f))
-                    {
+                    if self.callee_decl(e).is_none_or(|f| {
+                        self.body_missed(f) || self.has_dependent_constexpr_definition(f)
+                    }) {
                         return false;
                     }
                 }
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
                 | ExprKind::CXXInheritedCtorInitExpr => {
-                    if self.has_dependent_constexpr_definition(ex.constructor(e))
+                    let ctor = ex.constructor(e);
+                    if self.body_missed(ctor)
+                        || self.has_dependent_constexpr_definition(ctor)
                         || self.is_polymorphic_template_spec_type(ex.get(e).ty())
                     {
                         return false;
                     }
                 }
                 ExprKind::CXXBindTemporaryExpr => {
-                    if self.has_dependent_constexpr_definition(ex.bound_destructor(e)) {
+                    let dtor = ex.bound_destructor(e);
+                    if self.body_missed(dtor) || self.has_dependent_constexpr_definition(dtor) {
                         return false;
                     }
                 }

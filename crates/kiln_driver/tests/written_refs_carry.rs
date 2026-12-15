@@ -20221,3 +20221,109 @@ export void noninline_check() {
         assert_eq!(bmi_rep.value, Some(true), "{compat}: BMI closure did not execute");
     }
 }
+
+/// WP-5323 (spec/ast.md §18.14.11): variable templates with non-dependent
+/// initializers calling a non-template `constexpr` function whose body missed
+/// (both repro forms, transitive chains, and forward-declared callees) carry
+/// their accounts identically across one file, `-include`, PCH, and C++20
+/// module (image and replay) via existing `extent_miss` and `body_miss`, while
+/// clean twins stay certified (`unaccounted=0`).
+#[test]
+fn wp5323_var_template_constexpr_callee_carries_through_pch_and_bmi() {
+    let dir = scratch("wp5323-var-callee-carry");
+    let shared = "\
+template<class T> struct Guard { Guard() noexcept(sizeof(T) == sizeof(int)); };
+template<bool, class A, class B> struct Pick { using type = A; };
+template<class A, class B> struct Pick<false, A, B> { using type = B; };
+template<int V> struct Result { static constexpr int value = V; };
+using Selected = Pick<noexcept(Guard<long>()), short, long>::type;
+constexpr int fx1() { typedef Selected L; return sizeof(L); }
+constexpr int fx2() { return sizeof(Pick<noexcept(Guard<long>()), short, long>::type); }
+constexpr int gx() { return fx1(); }
+constexpr int fx_fwd();
+template<class T> constexpr T vg1 = fx1();
+template<class T> constexpr int vi2 = fx2();
+template<class T> constexpr T vg_chain = gx();
+template<class T> constexpr T vg_fwd = fx_fwd();
+constexpr int fx_fwd() { typedef Selected L; return sizeof(L); }
+using CleanSel = Pick<true, short, long>::type;
+constexpr int fx1_c() { typedef CleanSel L; return sizeof(L); }
+constexpr int fx2_c() { return sizeof(Pick<true, short, long>::type); }
+constexpr int gx_c() { return fx1_c(); }
+template<class T> constexpr T cg1 = fx1_c();
+template<class T> constexpr int ci2 = fx2_c();
+template<class T> constexpr T cg_chain = gx_c();
+";
+    let consumer = "\
+template<class T> using K1 = Result<int(vg1<int>) + 0 * sizeof(T)>;
+template<class T> using K2 = Result<vi2<int> + 0 * sizeof(T)>;
+template<class T> using KChain = Result<int(vg_chain<int>) + 0 * sizeof(T)>;
+template<class T> using KFwd = Result<int(vg_fwd<int>) + 0 * sizeof(T)>;
+template<class T> using C1 = Result<int(cg1<int>) + 0 * sizeof(T)>;
+template<class T> using C2 = Result<ci2<int> + 0 * sizeof(T)>;
+template<class T> using CChain = Result<int(cg_chain<int>) + 0 * sizeof(T)>;
+using u1 = K1<int>;
+using u2 = K2<int>;
+using uc = KChain<int>;
+using uf = KFwd<int>;
+using c1 = C1<int>;
+using c2 = C2<int>;
+using cc = CChain<int>;
+static_assert(u1::value == 8 && u2::value == 8 && uc::value == 8 && uf::value == 8);
+static_assert(c1::value == 2 && c2::value == 2 && cc::value == 2);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    for (k, suffix) in [
+        ("K1<int>", "unaccounted=1"),
+        ("K2<int>", "unaccounted=1"),
+        ("KChain<int>", "unaccounted=1"),
+        ("KFwd<int>", "unaccounted=1"),
+        ("C1<int>", "unaccounted=0"),
+        ("C2<int>", "unaccounted=0"),
+        ("CChain<int>", "unaccounted=0"),
+    ] {
+        assert!(
+            one.get(k).is_some_and(|a| a.ends_with(suffix)),
+            "{k}: expected {suffix}, got {:?} ({one:?})",
+            one.get(k)
+        );
+    }
+    let include = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}

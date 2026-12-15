@@ -39975,13 +39975,13 @@ fn wp5068_head_gaps_charge() {
 }
 
 /// The keys of `extent-var-init-reads.cpp` (WP-5058): those a variable
-/// initialization's read set charges, the clean controls, the former gaps
-/// the declaration extents and the part read scopes close (a function
-/// template's body, default argument and default member initializer, a
-/// member enumerator, a non-template function's body: WP-5062, WP-5068,
-/// WP-5078), with clean twins for the first four, and the known gaps (a
-/// non-template function's body called through a variable template's
-/// initializer, complete while the value flips).
+/// initialization's read set charges, the clean controls, and the former gaps
+/// closed by declaration extents, part read scopes, and initializer
+/// function-run walks (a function template's body, default argument and
+/// default member initializer, a member enumerator, and a non-template
+/// function's body read directly or called by a variable template's
+/// initializer: WP-5062, WP-5068, WP-5078, WP-5115, WP-5323), with clean
+/// twins.
 const WP5058_VAR_CHARGED: [&str; 16] = [
     "alias:A1<int>",
     "alias:A2<Hold>",
@@ -40017,21 +40017,29 @@ const WP5058_VAR_COMPLETE: [&str; 14] = [
     "alias:CA20<int>",
 ];
 /// The former gaps: closed by the template definition parts' read scopes
-/// (WP-5078) and, for a non-template constructor's body (`G16`), by the
-/// walk of a construction's constructor run (WP-5115).
-const WP5058_VAR_GAPS_CLOSED: [&str; 6] = [
+/// (WP-5078) and, for a non-template constexpr function's body (`G15`) or
+/// constructor's body (`G16`), by the initializer's function-run walk
+/// (WP-5115, WP-5323).
+const WP5058_VAR_GAPS_CLOSED: [&str; 7] = [
     "alias:G11<int>",
     "alias:G12<int>",
     "alias:G13<int>",
     "alias:G14<int>",
+    "alias:G15<int>",
     "alias:G16<int>",
     "alias:G17<int>",
 ];
-const WP5058_VAR_GAPS: [&str; 1] = ["alias:G15<int>"];
-/// The clean twins of the former gaps a template definition part's read
-/// scope (WP-5078) or a constructor run's walk (WP-5115) closes.
-const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
-    ["alias:CG11<int>", "alias:CG12<int>", "alias:CG13<int>", "alias:CG14<int>", "alias:CG16<int>"];
+/// The clean twins of the former gaps closed by a template definition part's
+/// read scope (WP-5078) or an initializer's function-run walk (WP-5115,
+/// WP-5323).
+const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 6] = [
+    "alias:CG11<int>",
+    "alias:CG12<int>",
+    "alias:CG13<int>",
+    "alias:CG14<int>",
+    "alias:CG15<int>",
+    "alias:CG16<int>",
+];
 
 /// WP-5058 (spec/ast.md §18.14.11): a variable's initialization records the
 /// classes it reads where it is written and where it is instantiated, so a
@@ -40043,9 +40051,8 @@ const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
 /// in a namespace-scope variable), a namespace-scope variable and a static
 /// data member of a non-template class; a trait or `sizeof` over a class
 /// whose base a charged `BaseClause` key picked charges too. The clean
-/// twins and a structural trait (`__is_class`) stay complete; the known
-/// gaps read
-/// `unaccounted=0`. At both compat levels, under the verifier.
+/// twins and a structural trait (`__is_class`) stay complete. At both compat
+/// levels, under the verifier.
 #[test]
 fn wp5058_var_init_read_sets_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
@@ -40054,9 +40061,7 @@ fn wp5058_var_init_read_sets_charge() {
         for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
-        for label in
-            WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN).chain(&WP5058_VAR_GAPS)
-        {
+        for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
     }
@@ -40065,8 +40070,7 @@ fn wp5058_var_init_read_sets_charge() {
 /// WP-5058 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
 /// over `sizeof(long)`, every charged shape flips its value (clang 19's and
 /// 22's, checked by the static assertions) and charges both ways; the clean
-/// twins keep theirs and stay complete; the closed gaps flip and charge;
-/// the known gaps flip and stay complete.
+/// twins keep theirs and stay complete; the closed gaps flip and charge.
 #[test]
 fn wp5058_var_init_read_sets_value_flip_twins() {
     use std::fmt::Write as _;
@@ -40090,7 +40094,7 @@ static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *)
 static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
 static_assert(cg11::value == 1 && cg12::value == 1 && cg13::value == 1 && cg14::value == 1);
 static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
-static_assert(cg16::value == 1);
+static_assert(cg15::value == 1 && cg16::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_flip.cpp", &twin, compat);
@@ -40101,11 +40105,7 @@ static_assert(cg16::value == 1);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5058_VAR_COMPLETE
-                .iter()
-                .chain(&WP5078_PART_FORMER_GAPS_CLEAN)
-                .chain(&WP5058_VAR_GAPS)
-            {
+            for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(0)),
@@ -47548,4 +47548,324 @@ static_assert(u_ch_exp::value == 7 && u_vh_exp::value && u_sib::value == 3);
 static_assert(__is_same(u_ct_hft, int) && __is_same(u_ct_hfp, int) && __is_same(u_nt_hfc, int));
 "
     );
+}
+
+/// WP-5323 (spec/ast.md §18.14.11): a variable with a non-dependent
+/// initializer calling a non-template `constexpr` function whose body read an
+/// unproved fact must charge its readers across both worlds (`int` vs `long`)
+/// and both compat levels (19 & 22, under the verifier), while every clean
+/// twin stays certified (`unaccounted=0`). Covers:
+/// - Both repro forms: `typedef Selected L; return sizeof(L);` (missed alias
+///   in `extent_miss`) and `sizeof(Pick<noexcept(Guard<long>()), short, long>::type)`
+///   tested in an isolated TU where `extent_miss` is empty (`body_miss` only)
+/// - Variable templates of dependent type (`T`), non-dependent type (`int`),
+///   and `auto`
+/// - Transitive non-template `constexpr` call chains, forward-declared
+///   callees defined after the variable template, static member functions,
+///   `operator()` calls, function-pointer calls, virtual calls inside a
+///   non-template `constexpr` function, missed default arguments, and a
+///   non-template `constexpr` function reading an uncertified variable
+///   template (neither `extent_miss` nor `body_miss` set)
+/// - Non-template class static data members, class-template static data
+///   members (in-class cold and pre-instantiated, and out-of-line), and
+///   `inline constexpr` / `constinit const` / plain `constexpr` / `const int`
+///   namespace-scope variables
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "WP-5323 repro forms, variable and callee shapes, and clean twins"
+)]
+fn wp5323_var_init_non_template_constexpr_callee_charges() {
+    let charged_main = [
+        "K_VT_Dep",
+        "K_VT_Int",
+        "K_VT_Auto",
+        "K_VT_Chain",
+        "K_VT_Fwd",
+        "K_VT_StaticMemFn",
+        "K_VT_OpCall",
+        "K_VT_FnPtr",
+        "K_VT_DefArg",
+        "K_VT_Virt",
+        "K_VT_ReadBadVt",
+        "K_NonTmplStatic",
+        "K_TmplStaticCold",
+        "K_TmplStaticPre",
+        "K_TmplStaticDep",
+        "K_TmplStaticOol",
+        "K_InlineConstexpr",
+        "K_ConstinitConst",
+        "K_PlainConstexpr",
+        "K_ConstInt",
+    ];
+    let complete_main = [
+        "C_VT_Dep",
+        "C_VT_Int",
+        "C_VT_Auto",
+        "C_VT_Chain",
+        "C_VT_Fwd",
+        "C_VT_StaticMemFn",
+        "C_VT_OpCall",
+        "C_VT_FnPtr",
+        "C_VT_DefArg",
+        "C_VT_Virt",
+        "C_VT_ReadCleanVt",
+        "C_NonTmplStatic",
+        "C_TmplStaticCold",
+        "C_TmplStaticPre",
+        "C_TmplStaticDep",
+        "C_TmplStaticOol",
+        "C_InlineConstexpr",
+        "C_ConstinitConst",
+        "C_PlainConstexpr",
+        "C_ConstInt",
+    ];
+    for compat in [19, 22] {
+        for (narrow, v) in [("int", 8), ("long", 2)] {
+            // Part A: Repro form 1 + all variable & callee shapes + clean twins.
+            let src_a = format!(
+                "\
+template<class T> struct Guard {{ Guard() noexcept(sizeof(T) == sizeof({narrow})); }};
+template<bool, class A, class B> struct Pick {{ using type = A; }};
+template<class A, class B> struct Pick<false, A, B> {{ using type = B; }};
+template<int V> struct Result {{ static constexpr int value = V; }};
+
+using Selected = Pick<noexcept(Guard<long>()), short, long>::type;
+constexpr int fx() {{ typedef Selected L; return sizeof(L); }}
+constexpr int gx() {{ return fx(); }}
+constexpr int fx_fwd();
+struct MFn {{ static constexpr int f() {{ typedef Selected L; return sizeof(L); }} }};
+struct Op {{ constexpr int operator()() const {{ typedef Selected L; return sizeof(L); }} }};
+constexpr Op op{{}};
+constexpr int (*fp)() = &fx;
+constexpr int fd(int x = sizeof(Selected)) {{ return x; }}
+struct VB {{ constexpr virtual int f() const {{ return 1; }} }};
+struct VD : VB {{ constexpr int f() const override {{ typedef Selected L; return sizeof(L); }} }};
+constexpr int vcall(const VB &b) {{ return b.f(); }}
+constexpr int fx_virt() {{ VD d; return vcall(d); }}
+template<class T> constexpr int bad_vt = noexcept(Guard<T>()) ? 2 : 8;
+constexpr int fx_vt() {{ return bad_vt<long>; }}
+
+template<class T> constexpr T vg_dep = fx();
+template<class T> constexpr int vg_int = fx();
+template<class T> constexpr auto vg_auto = fx();
+template<class T> constexpr T vg_chain = gx();
+template<class T> constexpr T vg_fwd = fx_fwd();
+constexpr int fx_fwd() {{ typedef Selected L; return sizeof(L); }}
+template<class T> constexpr T vg_smf = MFn::f();
+template<class T> constexpr T vg_op = op();
+template<class T> constexpr T vg_fp = fp();
+template<class T> constexpr T vg_da = fd();
+template<class T> constexpr T vg_virt = fx_virt();
+template<class T> constexpr T vg_bad_vt = fx_vt();
+
+struct NonTmplS {{ static constexpr int m = fx(); }};
+template<class T> struct TmplSCold {{ static constexpr int m = fx(); }};
+template<class T> struct TmplSPre {{ static constexpr int m = fx(); }};
+constexpr int pre_tmpls = TmplSPre<int>::m;
+template<class T> struct TmplSDep {{ static constexpr T m = fx(); }};
+template<class T> struct TmplSOol {{ static const int m; }};
+template<class T> const int TmplSOol<T>::m = fx();
+inline constexpr int ns_inline = fx();
+constinit const int ns_constinit = fx();
+constexpr int ns_plain = fx();
+const int ns_const = fx();
+
+// Clean twins.
+using CleanSel = Pick<true, short, long>::type;
+constexpr int fx_c() {{ typedef CleanSel L; return sizeof(L); }}
+constexpr int gx_c() {{ return fx_c(); }}
+constexpr int fx_fwd_c();
+struct MFnC {{ static constexpr int f() {{ typedef CleanSel L; return sizeof(L); }} }};
+struct OpC {{ constexpr int operator()() const {{ typedef CleanSel L; return sizeof(L); }} }};
+constexpr OpC op_c{{}};
+constexpr int (*fp_c)() = &fx_c;
+constexpr int fd_c(int x = sizeof(CleanSel)) {{ return x; }}
+struct VDC : VB {{ constexpr int f() const override {{ typedef CleanSel L; return sizeof(L); }} }};
+constexpr int fx_virt_c() {{ VDC d; return vcall(d); }}
+template<class T> constexpr int clean_vt = sizeof(T);
+constexpr int fx_vt_c() {{ return clean_vt<short>; }}
+
+template<class T> constexpr T cg_dep = fx_c();
+template<class T> constexpr int cg_int = fx_c();
+template<class T> constexpr auto cg_auto = fx_c();
+template<class T> constexpr T cg_chain = gx_c();
+template<class T> constexpr T cg_fwd = fx_fwd_c();
+constexpr int fx_fwd_c() {{ typedef CleanSel L; return sizeof(L); }}
+template<class T> constexpr T cg_smf = MFnC::f();
+template<class T> constexpr T cg_op = op_c();
+template<class T> constexpr T cg_fp = fp_c();
+template<class T> constexpr T cg_da = fd_c();
+template<class T> constexpr T cg_virt = fx_virt_c();
+template<class T> constexpr T cg_clean_vt = fx_vt_c();
+
+struct NonTmplSC {{ static constexpr int m = fx_c(); }};
+template<class T> struct TmplSColdC {{ static constexpr int m = fx_c(); }};
+template<class T> struct TmplSPreC {{ static constexpr int m = fx_c(); }};
+constexpr int pre_tmplsc = TmplSPreC<int>::m;
+template<class T> struct TmplSDepC {{ static constexpr T m = fx_c(); }};
+template<class T> struct TmplSOolC {{ static const int m; }};
+template<class T> const int TmplSOolC<T>::m = fx_c();
+inline constexpr int ns_inline_c = fx_c();
+constinit const int ns_constinit_c = fx_c();
+constexpr int ns_plain_c = fx_c();
+const int ns_const_c = fx_c();
+
+template<class T> using K_VT_Dep = Result<int(vg_dep<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_Int = Result<vg_int<T> + 0 * sizeof(T)>;
+template<class T> using K_VT_Auto = Result<vg_auto<T> + 0 * sizeof(T)>;
+template<class T> using K_VT_Chain = Result<int(vg_chain<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_Fwd = Result<int(vg_fwd<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_StaticMemFn = Result<int(vg_smf<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_OpCall = Result<int(vg_op<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_FnPtr = Result<int(vg_fp<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_DefArg = Result<int(vg_da<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_Virt = Result<int(vg_virt<T>) + 0 * sizeof(T)>;
+template<class T> using K_VT_ReadBadVt = Result<int(vg_bad_vt<T>) + 0 * sizeof(T)>;
+template<class T> using K_NonTmplStatic = Result<NonTmplS::m + 0 * sizeof(T)>;
+template<class T> using K_TmplStaticCold = Result<TmplSCold<T>::m + 0 * sizeof(T)>;
+template<class T> using K_TmplStaticPre = Result<TmplSPre<int>::m + 0 * sizeof(T)>;
+template<class T> using K_TmplStaticDep = Result<int(TmplSDep<T>::m) + 0 * sizeof(T)>;
+template<class T> using K_TmplStaticOol = Result<TmplSOol<T>::m + 0 * sizeof(T)>;
+template<class T> using K_InlineConstexpr = Result<ns_inline + 0 * sizeof(T)>;
+template<class T> using K_ConstinitConst = Result<ns_constinit + 0 * sizeof(T)>;
+template<class T> using K_PlainConstexpr = Result<ns_plain + 0 * sizeof(T)>;
+template<class T> using K_ConstInt = Result<ns_const + 0 * sizeof(T)>;
+
+template<class T> using C_VT_Dep = Result<int(cg_dep<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_Int = Result<cg_int<T> + 0 * sizeof(T)>;
+template<class T> using C_VT_Auto = Result<cg_auto<T> + 0 * sizeof(T)>;
+template<class T> using C_VT_Chain = Result<int(cg_chain<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_Fwd = Result<int(cg_fwd<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_StaticMemFn = Result<int(cg_smf<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_OpCall = Result<int(cg_op<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_FnPtr = Result<int(cg_fp<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_DefArg = Result<int(cg_da<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_Virt = Result<int(cg_virt<T>) + 0 * sizeof(T)>;
+template<class T> using C_VT_ReadCleanVt = Result<int(cg_clean_vt<T>) + 0 * sizeof(T)>;
+template<class T> using C_NonTmplStatic = Result<NonTmplSC::m + 0 * sizeof(T)>;
+template<class T> using C_TmplStaticCold = Result<TmplSColdC<T>::m + 0 * sizeof(T)>;
+template<class T> using C_TmplStaticPre = Result<TmplSPreC<int>::m + 0 * sizeof(T)>;
+template<class T> using C_TmplStaticDep = Result<int(TmplSDepC<T>::m) + 0 * sizeof(T)>;
+template<class T> using C_TmplStaticOol = Result<TmplSOolC<T>::m + 0 * sizeof(T)>;
+template<class T> using C_InlineConstexpr = Result<ns_inline_c + 0 * sizeof(T)>;
+template<class T> using C_ConstinitConst = Result<ns_constinit_c + 0 * sizeof(T)>;
+template<class T> using C_PlainConstexpr = Result<ns_plain_c + 0 * sizeof(T)>;
+template<class T> using C_ConstInt = Result<ns_const_c + 0 * sizeof(T)>;
+
+static_assert(K_VT_Dep<int>::value == {v} && K_VT_Int<int>::value == {v});
+static_assert(K_VT_Auto<int>::value == {v} && K_VT_Chain<int>::value == {v});
+static_assert(K_VT_Fwd<int>::value == {v} && K_VT_StaticMemFn<int>::value == {v});
+static_assert(K_VT_OpCall<int>::value == {v} && K_VT_FnPtr<int>::value == {v});
+static_assert(K_VT_DefArg<int>::value == {v} && K_VT_Virt<int>::value == {v});
+static_assert(K_VT_ReadBadVt<int>::value == {v} && K_NonTmplStatic<int>::value == {v});
+static_assert(K_TmplStaticCold<int>::value == {v} && K_TmplStaticPre<int>::value == {v});
+static_assert(K_TmplStaticDep<int>::value == {v} && K_TmplStaticOol<int>::value == {v});
+static_assert(K_InlineConstexpr<int>::value == {v} && K_ConstinitConst<int>::value == {v});
+static_assert(K_PlainConstexpr<int>::value == {v} && K_ConstInt<int>::value == {v});
+
+static_assert(C_VT_Dep<int>::value == 2 && C_VT_Int<int>::value == 2);
+static_assert(C_VT_Auto<int>::value == 2 && C_VT_Chain<int>::value == 2);
+static_assert(C_VT_Fwd<int>::value == 2 && C_VT_StaticMemFn<int>::value == 2);
+static_assert(C_VT_OpCall<int>::value == 2 && C_VT_FnPtr<int>::value == 2);
+static_assert(C_VT_DefArg<int>::value == 2 && C_VT_Virt<int>::value == 2);
+static_assert(C_VT_ReadCleanVt<int>::value == 2 && C_NonTmplStatic<int>::value == 2);
+static_assert(C_TmplStaticCold<int>::value == 2 && C_TmplStaticPre<int>::value == 2);
+static_assert(C_TmplStaticDep<int>::value == 2 && C_TmplStaticOol<int>::value == 2);
+static_assert(C_InlineConstexpr<int>::value == 2 && C_ConstinitConst<int>::value == 2);
+static_assert(C_PlainConstexpr<int>::value == 2 && C_ConstInt<int>::value == 2);
+"
+            );
+            let (accounts, dump) = key_accounts("wp5323_form1.cpp", &src_a, compat);
+            for name in charged_main {
+                let label = format!("alias:{name}<int>");
+                assert_eq!(
+                    accounts.get(&label),
+                    Some(&Some(1)),
+                    "form1 {label} narrow={narrow} compat={compat}:\n{dump}"
+                );
+            }
+            for name in complete_main {
+                let label = format!("alias:{name}<int>");
+                assert_eq!(
+                    accounts.get(&label),
+                    Some(&Some(0)),
+                    "form1 {label} narrow={narrow} compat={compat}:\n{dump}"
+                );
+            }
+
+            // Part B: Repro form 2 in an isolated TU with NO missed
+            // namespace-scope declarations (`extent_miss` is empty before the
+            // variable templates are parsed, only `body_miss` is populated).
+            let src_b = format!(
+                "\
+template<class T> struct Guard {{ Guard() noexcept(sizeof(T) == sizeof({narrow})); }};
+template<bool, class A, class B> struct Pick {{ using type = A; }};
+template<class A, class B> struct Pick<false, A, B> {{ using type = B; }};
+template<int V> struct Result {{ static constexpr int value = V; }};
+constexpr int fx2() {{ return sizeof(Pick<noexcept(Guard<long>()), short, long>::type); }}
+constexpr int fx2_clean() {{ return sizeof(Pick<true, short, long>::type); }}
+template<class T> constexpr T vg_dep = fx2();
+template<class T> constexpr int vg_int = fx2();
+template<class T> constexpr T cg_dep = fx2_clean();
+template<class T> constexpr int cg_int = fx2_clean();
+template<class T> using K_Dep = Result<int(vg_dep<int>) + 0 * sizeof(T)>;
+template<class T> using K_Int = Result<vg_int<int> + 0 * sizeof(T)>;
+template<class T> using C_Dep = Result<int(cg_dep<int>) + 0 * sizeof(T)>;
+template<class T> using C_Int = Result<cg_int<int> + 0 * sizeof(T)>;
+static_assert(K_Dep<int>::value == {v} && K_Int<int>::value == {v});
+static_assert(C_Dep<int>::value == 2 && C_Int<int>::value == 2);
+"
+            );
+            let (accounts_b, dump_b) = key_accounts("wp5323_form2.cpp", &src_b, compat);
+            for (name, want) in [("K_Dep", 1), ("K_Int", 1), ("C_Dep", 0), ("C_Int", 0)] {
+                let label = format!("alias:{name}<int>");
+                assert_eq!(
+                    accounts_b.get(&label),
+                    Some(&Some(want)),
+                    "form2 {label} narrow={narrow} compat={compat}:\n{dump_b}"
+                );
+            }
+
+            // Part C: Non-template `constexpr` function reading an uncertified
+            // variable template in an isolated TU where BOTH `extent_miss` and
+            // `body_miss` are empty before the variable templates are
+            // instantiated.
+            let src_c = format!(
+                "\
+template<class T> struct Guard {{ Guard() noexcept(sizeof(T) == sizeof({narrow})); }};
+template<int V> struct Result {{ static constexpr int value = V; }};
+template<class T> constexpr int bad_vt = noexcept(Guard<T>()) ? 2 : 8;
+template<class T> constexpr int clean_vt = 2;
+template<class T> constexpr int clean_pure_vt = sizeof(T);
+constexpr int fx_bad() {{ return bad_vt<long>; }}
+constexpr int fx_ok() {{ return clean_vt<short>; }}
+constexpr int fx_pure_ok() {{ return clean_pure_vt<short>; }}
+template<class T> constexpr T vg_dep = fx_bad();
+template<class T> constexpr int vg_int = fx_bad();
+template<class T> constexpr T cg_dep = fx_ok();
+template<class T> constexpr int cg_int = fx_ok();
+template<class T> constexpr T cg_pure = fx_pure_ok();
+template<class T> using K_VtDep = Result<int(vg_dep<int>) + 0 * sizeof(T)>;
+template<class T> using K_VtInt = Result<vg_int<int> + 0 * sizeof(T)>;
+template<class T> using C_VtDep = Result<int(cg_dep<int>) + 0 * sizeof(T)>;
+template<class T> using C_VtInt = Result<cg_int<int> + 0 * sizeof(T)>;
+template<class T> using C_VtPure = Result<int(cg_pure<int>) + 0 * sizeof(T)>;
+static_assert(K_VtDep<int>::value == {v} && K_VtInt<int>::value == {v});
+static_assert(C_VtDep<int>::value == 2 && C_VtInt<int>::value == 2 && C_VtPure<int>::value == 2);
+"
+            );
+            let (accounts_c, dump_c) = key_accounts("wp5323_vt.cpp", &src_c, compat);
+            for (name, want) in
+                [("K_VtDep", 1), ("K_VtInt", 1), ("C_VtDep", 0), ("C_VtInt", 0), ("C_VtPure", 0)]
+            {
+                let label = format!("alias:{name}<int>");
+                assert_eq!(
+                    accounts_c.get(&label),
+                    Some(&Some(want)),
+                    "vt {label} narrow={narrow} compat={compat}:\n{dump_c}"
+                );
+            }
+        }
+    }
 }

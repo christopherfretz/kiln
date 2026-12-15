@@ -16697,30 +16697,40 @@ Over-reporting is acceptable; under-reporting is a defect.
   function or constructor of a class template specialization), whether or not its body needs a
   dependent lookup, unless a complete `ConstexprBody` key accounts for its body; with no such key it
   charges. It fails closed: it proves neither an exception specification nor a body, so the same
-  shapes over clean parts charge too. Whatever the variable's type, the walk also follows each
-  construction (and each temporary's destructor) into the run of its constexpr constructor
-  (WP-5115), as the key path's body closure does: its ctor-initializers, written mem-initializers and
-  the implicit base and member constructions alike, its body, the default arguments of the
-  constructors these run, the default member initializers they use, and the constexpr functions they
-  call or name (a lambda's call operator, a function template specialization, a non-template
-  constexpr function, a static member function, a virtual member of a constructed class), each walked
-  once per initialization. In such a run, and in a default member initializer the initializer uses
+  shapes over clean parts charge too. Whatever the variable's type (provided uses can read its
+  initializer or its type is dependent), the walk also follows every constexpr function call or
+  reference — constructions and temporaries' destructors (WP-5115) and non-constructor calls,
+  member/operator calls, UDLs, and function references alike (WP-5323) — into the function's run,
+  as the key path's body closure does: its ctor-initializers (written mem-initializers and implicit
+  base and member constructions alike), its body, the default arguments and default member
+  initializers it uses, the virtual members of a constructed polymorphic class, and the constexpr
+  functions it calls or names transitively (a lambda's call operator, a function template
+  specialization, a non-template constexpr function, a static member function), each walked once
+  per initialization. In such a run, and in a default member initializer the initializer uses
   directly (an aggregate's), a `noexcept` operator that is not value-dependent charges, as for a
   variable of dependent type, and so does a function the body closure would charge: one whose body
-  extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its body.
-  A class template's default member initializer, default argument or ctor-initializer is resolved
-  once at its definition, where neither the part's read scope nor its declaration extent sees an
-  exception specification computed earlier, so `template <class T> constexpr int w = Dk<int>().v;`
-  over `int v = noexcept(W<long>()) ? 1 : 2;` in `Dk`'s definition charges its readers, as the same
-  initializer of type `T` and a key reading `Dk<int>().v` do; so do `A2<int>().v` for `struct A2 :
-  A1<int> { constexpr A2() {} }` over `constexpr A1(int x = noexcept(W<long>()) ? 1 : 2)`, a default
-  member initializer `int v = g() ? 1 : 2;` over `constexpr bool g() { return noexcept(W<long>()); }`
-  (or over a lambda, a function template specialization or a static member function with that body),
-  and a written mem-initializer `v(noexcept(W<long>()) ? 1 : 2)`. The run is bounded by the body
-  closure's node budget (past it, or at a body statement form the closure does not list, the variable
-  charges). It fails closed: a `noexcept` over a clean exception specification charges, and so does a
-  polymorphic class template specialization's object; a twin that reads nothing stays complete as its
-  key does (a lambda is charged by both).
+  extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its
+  body (a specialization whose `ConstexprBody` key is already complete is accepted without
+  re-walking its body; at a template pattern, an uninstantiated dependent callee is deferred to
+  each specialization's initialization); a variable read inside the run whose initializer is
+  unproved or whose `VarInit` key is uncertified charges too, as do a missed default argument or
+  default member initializer bit. A class template's default member initializer, default argument
+  or ctor-initializer is resolved once at its definition, and a non-template constexpr function's
+  body is parsed once under its body extent, so `template <class T> constexpr int w = Dk<int>().v;`
+  over `int v = noexcept(W<long>()) ? 1 : 2;` in `Dk`'s definition and
+  `template <class T> constexpr T vg = fx();` (or `template <class T> constexpr int vi = fx();`)
+  over a non-template `constexpr` function `fx()` whose body missed (or calls one that missed) both
+  charge their readers, as a key reading `Dk<int>().v` or `fx()` directly does; so do `A2<int>().v`
+  for `struct A2 : A1<int> { constexpr A2() {} }` over
+  `constexpr A1(int x = noexcept(W<long>()) ? 1 : 2)`, a default member initializer
+  `int v = g() ? 1 : 2;` over `constexpr bool g() { return noexcept(W<long>()); }` (or over a
+  lambda, a function template specialization or a static member function with that body), and a
+  written mem-initializer `v(noexcept(W<long>()) ? 1 : 2)`. The run is bounded by the body
+  closure's node budget (past it, or at a body statement form the closure does not list, the
+  variable charges); pending late-charge waits on read body or extent bits are published on the
+  variable's `LateNode::Extent` bit. It fails closed: a `noexcept` over a clean exception
+  specification charges, and so does a polymorphic class template specialization's object; a twin
+  that reads nothing missed stays complete as its key does (a lambda is charged by both).
   So a chain of variables of any kind (`constexpr int n = m;`, a static data member, a reference, an
   aggregate, a variable template or a class template's static data member instantiated here or
   earlier) charges each reader. The walk also charges for a read of an enumerator whose enumeration
@@ -16728,10 +16738,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   of non-template code (an enumerator, an alias, an array bound, a default argument or default member
   initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
   held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
-  answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
-  (known gap, `unaccounted=0` while the value flips): the body of a non-template constexpr function
-  called by a variable template's initializer outside a construction's run
-  (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
+  answered from its cache replays its taint bit to every reader (WP-5094, rule O above). The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
   initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
