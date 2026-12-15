@@ -3344,12 +3344,48 @@ The position must satisfy each step in order.
        and at least one skipped definition.
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
-       nested definitions it excludes. Changes to the macro or any identifier
-       appearing in its live or skipped replacements, replacements
-       manufacturing a definedness test, conditional-directive mentions of
-       `__declspec` or `__attribute__`, and missing or conflicting arm evidence
-       block this proof. The only accepted helper definition is a skipped empty
-       one-argument `__attribute__` shim with its own exact exclusion receipt.
+       nested definitions it excludes. Cover all other choices of each
+       live defining chain, including its implicit final arm. An immediately
+       following `#ifndef` of the same name and fallback definition may
+       supply that last receipt when only the enclosing guard closes in
+       between. A later fallback after an intervening use cannot do so.
+       Charge skipped and non-live definitions of helpers called by the
+       selector as well (such as a wrapped `__has_attribute` macro's `0`
+       fallback arm). Changes to the macro or any identifier appearing in
+       its live or skipped replacements, replacements manufacturing a
+       definedness test, conditional-directive mentions of `__declspec` or
+       `__attribute__`, and missing or conflicting arm evidence block this
+       proof. The only accepted helper definition is a skipped empty
+       one-argument `__attribute__` shim with its own exact exclusion
+       receipt.
+       For export annotations, uses must occupy declaration prefixes or
+       class-head attribute positions. Inspect entered files including
+       skipped text, checking unexpanded operands and replacement-list
+       occurrences as well as parsed declarations. Check each inclusion
+       separately. A directive ends the declaration fragment. Check each
+       arm from its incoming context and carry only the taken arm through
+       `#endif`. An operand inside parentheses cannot qualify, even if
+       expansion produces a declaration. A closing parenthesis before a
+       class head is not a declaration boundary. A recorded empty macro
+       call with one numeric argument may be omitted there. In a skipped
+       arm the same prefix requires a prior empty expansion of that
+       one-parameter file macro, a single live definition, no changes to
+       its macro state and a declaration boundary before the invocation.
+       Calls, stringification, paste, ordinary aliases and expression uses
+       cannot establish this proof.
+       For general non-DLL attribute annotations (WP-5324), apply the same
+       per-inclusion, branch-isolated position scan across entered files
+       (including skipped text and recursively through object-like
+       attribute wrapper macros without `#`/`##`). Live uses must expand in
+       file context outside every function-like macro invocation's argument
+       range. Uses must occupy declaration-prefix (including after
+       storage/cv/inline/virtual/friend specifiers, `template<...>`,
+       access specifiers, `[[...]]`, or another recognized attribute
+       macro), class/struct/union-head, post-declarator (function or
+       variable/member), or non-macro function parameter-list attribute
+       positions. Macro arguments, paste/stringify operands, expressions,
+       initializers, non-definition directives (other than definedness
+       tests), and bare declarator-name slots (such as `int ATTR;`) refuse.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

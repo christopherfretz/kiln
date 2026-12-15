@@ -7,15 +7,15 @@ use std::collections::BTreeSet;
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
 use kiln_lex::{Interner, LexSeverity, Lexer, Punct, TokFlags, TokKind, Token};
-use kiln_pp::{CondKind, CondOutcome, DefSource, PpRecord, PpRecordScope};
-use kiln_source::SourceManager;
-use kiln_source::fx::FxHashSet;
+use kiln_pp::{CondKind, CondOutcome, Conditional, DefSource, IncOutcome, PpRecord, PpRecordScope};
+use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{Loc, SourceManager};
 
 use super::compiler_call::{definition_tests_operand, may_spell, skipped_define_tokens};
 use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{
     A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameTable, NeutralityIndex,
-    collect_entered_files, condition_stack, macro_neutrality_record_complete,
+    condition_stack, macro_neutrality_record_complete,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,7 +189,7 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     if let [prev @ .., Id(key)] = before
         && matches!(syms.as_str(*key), "class" | "struct")
     {
-        return (boundary(prev) || matches!(prev.last(), Some(P(Greater | Punct::RParen))))
+        return (boundary(prev) || matches!(prev.last(), Some(P(Greater))))
             && matches!(after, [Id(_), P(LBrace | Semi | Colon | Less), ..]);
     }
     // A friend function can have a class return type. Its declaration
@@ -238,59 +238,876 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     matches!(rest, [Id(_), P(LParen | Semi | LSquare | Equal), ..])
 }
 
-/// An annotation expansion that begins a parsed declaration is already
-/// in a decl-specifier position. Use the source spelling for other tokens:
-/// skipped declarations and macro operands may have no expansion at all.
-fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+fn is_decl_spec_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "static"
+            | "extern"
+            | "inline"
+            | "virtual"
+            | "friend"
+            | "constexpr"
+            | "consteval"
+            | "constinit"
+            | "mutable"
+            | "thread_local"
+            | "explicit"
+            | "const"
+            | "volatile"
+            | "register"
+    )
+}
+
+fn is_builtin_type_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "void"
+            | "bool"
+            | "char"
+            | "wchar_t"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "auto"
+    )
+}
+
+fn is_non_decl_head_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "return"
+            | "namespace"
+            | "using"
+            | "goto"
+            | "throw"
+            | "new"
+            | "delete"
+            | "if"
+            | "else"
+            | "for"
+            | "while"
+            | "do"
+            | "switch"
+            | "case"
+            | "default"
+            | "break"
+            | "continue"
+            | "try"
+            | "catch"
+            | "sizeof"
+            | "alignof"
+            | "decltype"
+            | "static_assert"
+            | "co_return"
+            | "co_yield"
+            | "co_await"
+    )
+}
+
+fn is_known_attr_macro(index: &NeutralityIndex<'_>, name: &str) -> bool {
+    let Some(defs) = index.defs_by_name.get(name) else { return false };
+    !defs.is_empty()
+        && defs.iter().all(|d| {
+            let mut parts = BTreeSet::new();
+            d.source == DefSource::File
+                && !d.def.is_function_like()
+                && !d.def.is_builtin()
+                && replacement_with_parts(index.sm, index.syms, d.def.body(), &mut parts).is_some()
+        })
+}
+
+fn is_general_boundary(syms: &Interner, prev: &[TokKind]) -> bool {
+    use Punct::{Colon, Greater, LBrace, Less, RBrace, Semi};
     use TokKind::{Identifier as Id, Punct as P};
-    let sm = index.sm;
-    let syms = Interner::new();
-    let operand = Id(syms.intern(name));
-    let mut expanded: FxHashSet<_> = pp
-        .exps()
-        .iter()
-        .filter(|e| index.syms.as_str(pp.def(e.def).def.name()) == name && e.name.is_file())
-        .map(|e| e.name)
-        .collect();
-    let mut prefixes = FxHashSet::default();
-    for (decl, ext) in ast.decl_extents.iter() {
-        let kind = ast.decls.get(decl).kind();
-        if !kind.is_function() && kind != DeclKind::Var {
-            continue;
-        }
-        let start = sm.expansion_loc(ext.full.lo);
-        if expanded.remove(&start)
-            && let Some(site) = sm.offset_of(start)
+    match prev {
+        [] | [.., P(Semi | LBrace | RBrace)] => true,
+        [rest @ .., Id(access), P(Colon)]
+            if matches!(syms.as_str(*access), "public" | "private" | "protected") =>
         {
-            prefixes.insert(site);
+            matches!(rest.last(), None | Some(P(Semi | LBrace | RBrace)))
+        }
+        [.., P(Greater)] => {
+            // Accept a `template <...>` header ending at `>`.
+            let mut depth = 0usize;
+            for i in (0..prev.len()).rev() {
+                match prev[i] {
+                    P(Greater) => depth += 1,
+                    P(Less) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return i > 0
+                                && matches!(prev[i - 1], Id(t) if syms.as_str(t) == "template")
+                                && is_general_boundary(syms, &prev[..i - 1]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn strip_trailing_cxx_attr(prev: &[TokKind]) -> Option<&[TokKind]> {
+    use Punct::{LSquare, RSquare};
+    use TokKind::Punct as P;
+    let [.., P(RSquare), P(RSquare)] = prev else { return None };
+    let mut depth = 0usize;
+    for i in (0..prev.len()).rev() {
+        match prev[i] {
+            P(RSquare) => depth += 1,
+            P(LSquare) => {
+                depth -= 1;
+                if depth == 0 {
+                    return (prev.get(i + 1) == Some(&P(LSquare))).then(|| &prev[..i]);
+                }
+            }
+            _ => {}
         }
     }
-    let mut used = false;
-    for file in collect_entered_files(pp) {
-        if !may_spell(index, sm.text(file), name) {
+    None
+}
+
+fn strip_leading_cxx_attr(after: &[TokKind]) -> Option<&[TokKind]> {
+    use Punct::{LSquare, RSquare};
+    use TokKind::Punct as P;
+    let [P(LSquare), P(LSquare), ..] = after else { return None };
+    let mut depth = 0usize;
+    for (i, &tok) in after.iter().enumerate() {
+        match tok {
+            P(LSquare) => depth += 1,
+            P(RSquare) => {
+                depth -= 1;
+                if depth == 0 {
+                    return (i > 0 && after[i - 1] == P(RSquare)).then(|| &after[i + 1..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn strip_trailing_gnu_attr<'t>(syms: &Interner, prev: &'t [TokKind]) -> Option<&'t [TokKind]> {
+    use Punct::{LParen, RParen};
+    use TokKind::{Identifier as Id, Punct as P};
+    let [.., P(RParen)] = prev else { return None };
+    let mut depth = 0usize;
+    for i in (0..prev.len()).rev() {
+        match prev[i] {
+            P(RParen) => depth += 1,
+            P(LParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    return (i > 0
+                        && matches!(
+                            prev[i - 1],
+                            Id(h) if matches!(syms.as_str(h), "__attribute__" | "__declspec")
+                        ))
+                    .then(|| &prev[..i - 1]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn strip_leading_gnu_attr<'t>(syms: &Interner, after: &'t [TokKind]) -> Option<&'t [TokKind]> {
+    use Punct::{LParen, RParen};
+    use TokKind::{Identifier as Id, Punct as P};
+    let [Id(h), P(LParen), ..] = after else { return None };
+    if !matches!(syms.as_str(*h), "__attribute__" | "__declspec") {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (i, &tok) in after[1..].iter().enumerate() {
+        match tok {
+            P(LParen) => depth += 1,
+            P(RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&after[i + 2..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn strip_preceding_specs<'t>(
+    syms: &Interner,
+    index: &NeutralityIndex<'_>,
+    mut prev: &'t [TokKind],
+) -> &'t [TokKind] {
+    loop {
+        if let Some(rest) = strip_trailing_cxx_attr(prev) {
+            prev = rest;
             continue;
         }
-        let mut lexer = Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts);
+        if let Some(rest) = strip_trailing_gnu_attr(syms, prev) {
+            prev = rest;
+            continue;
+        }
+        if let [rest @ .., TokKind::Identifier(id)] = prev {
+            let s = syms.as_str(*id);
+            if is_decl_spec_keyword(s) || is_known_attr_macro(index, s) {
+                prev = rest;
+                continue;
+            }
+        }
+        return prev;
+    }
+}
+
+fn skip_angle_group(tokens: &[TokKind]) -> Option<&[TokKind]> {
+    use Punct::{Greater, Less};
+    use TokKind::Punct as P;
+    let [P(Less), ..] = tokens else { return None };
+    let mut depth = 0usize;
+    for (i, &tok) in tokens.iter().enumerate() {
+        match tok {
+            P(Less) => depth += 1,
+            P(Greater) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&tokens[i + 1..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_macro_name(index: &NeutralityIndex<'_>, name: &str) -> bool {
+    index.defs_by_name.contains_key(name)
+        || index.skipped_define_names.contains(name)
+        || index.push_pop_names.contains(name)
+}
+
+fn looks_like_fn_declarator_head(
+    syms: &Interner,
+    index: &NeutralityIndex<'_>,
+    outer: &[TokKind],
+) -> bool {
+    use Punct::{Amp, AmpAmp, ColonColon, Greater, RSquare, Star, Tilde};
+    use TokKind::{Identifier as Id, Punct as P};
+    // Must end with a non-macro function/method name (never a keyword like `if`/`sizeof`).
+    let (fn_name, before_name) = match outer {
+        [rest @ .., Id(name)] => (*name, rest),
+        _ => return false,
+    };
+    let fn_str = syms.as_str(fn_name);
+    if is_macro_name(index, fn_str) || is_non_decl_head_keyword(fn_str) {
+        return false;
+    }
+    // Strip optional qualified name prefix (`S::foo` or `S::~S`).
+    let mut head = before_name;
+    if let [rest @ .., P(Tilde)] = head {
+        head = rest;
+    }
+    while let [rest @ .., Id(_), P(ColonColon)] = head {
+        head = rest;
+    }
+    if let [rest @ .., P(ColonColon)] = head {
+        head = rest;
+    }
+    // Require a return-type token (not a statement boundary or expression operator).
+    match head.last() {
+        Some(Id(ty)) => !is_non_decl_head_keyword(syms.as_str(*ty)),
+        Some(P(Star | Amp | AmpAmp | Greater | RSquare)) => true,
+        _ => false,
+    }
+}
+
+/// Checks whether a general non-DLL attribute macro sits in a valid declaration
+/// prefix, class-head, post-declarator, or parameter-list attribute position.
+/// Rejects macro arguments, paste/stringify operands, expressions, initializers,
+/// and declarator-name slots (such as `int M;`).
+#[allow(clippy::too_many_lines)]
+fn general_position(
+    syms: &Interner,
+    index: &NeutralityIndex<'_>,
+    before: &[TokKind],
+    after: &[TokKind],
+    parens: Option<usize>,
+) -> bool {
+    use Punct::{
+        Amp, AmpAmp, Colon, Comma, Equal, LBrace, LParen, LSquare, Less, RBrace, RParen, Semi,
+    };
+    use TokKind::{Identifier as Id, Punct as P};
+
+    // 1. Inside parentheses: accept ONLY function parameter-list attributes
+    //    (at depth 1) where the enclosing `(` belongs to a non-macro function
+    //    declarator with a return type.
+    if parens != Some(0) {
+        if parens != Some(1) {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut lparen_idx = None;
+        for i in (0..before.len()).rev() {
+            match before[i] {
+                P(RParen) => depth += 1,
+                P(LParen) => {
+                    if depth == 0 {
+                        lparen_idx = Some(i);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        let Some(lp) = lparen_idx else { return false };
+        if !looks_like_fn_declarator_head(syms, index, &before[..lp]) {
+            return false;
+        }
+        let param_before = &before[lp + 1..];
+        let after_comma_or_start =
+            |slice: &[TokKind]| matches!(slice.last(), None | Some(P(Comma)));
+        let stripped_pb = strip_preceding_specs(syms, index, param_before);
+        // Prefix parameter attribute: `void f(M int x)` or `void f(int a, M const int *x)`.
+        if after_comma_or_start(stripped_pb) {
+            return general_decl_tail(syms, index, after, true);
+        }
+        // Post-declarator parameter attribute: `void f(int x M)` or `void f(int x M = 0)`.
+        if matches!(after, [P(Comma | RParen | Equal), ..]) {
+            let item = match param_before.iter().rposition(|t| *t == P(Comma)) {
+                Some(idx) => &param_before[idx + 1..],
+                None => param_before,
+            };
+            return post_declarator_var(syms, index, item);
+        }
+        return false;
+    }
+
+    // 2. Class/struct/union head: `class M Foo { ... };` / `struct M Bar;`.
+    if let [prev @ .., Id(key)] = before
+        && matches!(syms.as_str(*key), "class" | "struct" | "union")
+    {
+        let prev = strip_preceding_specs(syms, index, prev);
+        return is_general_boundary(syms, prev)
+            && matches!(after, [Id(_), P(LBrace | Semi | Colon | Less), ..]);
+    }
+
+    // 3. Declaration prefix (including after `static`/`extern`/`inline`/
+    //    `virtual`/`friend`/`[[...]]`/another attribute macro/`template<...>`/`public:`).
+    let stripped_before = strip_preceding_specs(syms, index, before);
+    if is_general_boundary(syms, stripped_before) && general_decl_tail(syms, index, after, false) {
+        return true;
+    }
+
+    // 4. Post-declarator function attribute: `void f() M;` / `void f() const M {}`.
+    if matches!(
+        after,
+        [P(Semi | LBrace | Comma | Equal) | Id(_), ..] | [P(LSquare), P(LSquare), ..]
+    ) {
+        let mut fn_before = before;
+        loop {
+            if let Some(rest) = strip_trailing_cxx_attr(fn_before) {
+                fn_before = rest;
+                continue;
+            }
+            if let Some(rest) = strip_trailing_gnu_attr(syms, fn_before) {
+                fn_before = rest;
+                continue;
+            }
+            match fn_before {
+                [rest @ .., Id(q)]
+                    if matches!(
+                        syms.as_str(*q),
+                        "const" | "volatile" | "noexcept" | "override" | "final"
+                    ) || is_known_attr_macro(index, syms.as_str(*q)) =>
+                {
+                    fn_before = rest;
+                }
+                [rest @ .., P(Amp | AmpAmp)] => fn_before = rest,
+                _ => break,
+            }
+        }
+        if matches!(fn_before.last(), Some(P(RParen))) {
+            let mut depth = 0usize;
+            for i in (0..fn_before.len()).rev() {
+                match fn_before[i] {
+                    P(RParen) => depth += 1,
+                    P(LParen) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            let valid_after = matches!(
+                                after,
+                                [P(Semi | LBrace | Comma | Equal), ..]
+                                    | [P(LSquare), P(LSquare), ..]
+                            ) || matches!(
+                                after,
+                                [Id(q), ..]
+                                    if matches!(
+                                        syms.as_str(*q),
+                                        "const" | "volatile" | "noexcept" | "override" | "final"
+                                    ) || is_known_attr_macro(index, syms.as_str(*q))
+                            );
+                            if valid_after
+                                && looks_like_fn_declarator_head(syms, index, &fn_before[..i])
+                            {
+                                return true;
+                            }
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // 5. Post-declarator variable/member attribute: `int x M;` / `int arr[4] M = {};`.
+    if matches!(after, [P(Semi | Equal | Comma), ..]) {
+        let frag_start = before
+            .iter()
+            .rposition(|t| matches!(t, P(Semi | LBrace | RBrace)))
+            .map_or(0, |idx| idx + 1);
+        let mut frag = &before[frag_start..];
+        if let [Id(access), P(Colon), rest @ ..] = frag
+            && matches!(syms.as_str(*access), "public" | "private" | "protected")
+        {
+            frag = rest;
+        }
+        if post_declarator_var(syms, index, frag) {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn general_decl_tail(
+    syms: &Interner,
+    index: &NeutralityIndex<'_>,
+    mut tail: &[TokKind],
+    in_param: bool,
+) -> bool {
+    use Punct::{
+        Amp, AmpAmp, ColonColon, Comma, Equal, LBrace, LParen, LSquare, RParen, Semi, Star,
+    };
+    use TokKind::{Identifier as Id, Punct as P};
+
+    loop {
+        if let Some(rest) = strip_leading_cxx_attr(tail) {
+            tail = rest;
+            continue;
+        }
+        if let Some(rest) = strip_leading_gnu_attr(syms, tail) {
+            tail = rest;
+            continue;
+        }
+        if let [Id(id), rest @ ..] = tail {
+            let s = syms.as_str(*id);
+            if is_decl_spec_keyword(s)
+                || matches!(s, "struct" | "class" | "union" | "enum" | "typename")
+                || is_known_attr_macro(index, s)
+            {
+                tail = rest;
+                continue;
+            }
+        }
+        break;
+    }
+
+    tail = tail.strip_prefix(&[P(ColonColon)]).unwrap_or(tail);
+    let [Id(ty), remaining @ ..] = tail else { return false };
+    let mut rest = remaining;
+    let ty_str = syms.as_str(*ty);
+    if is_non_decl_head_keyword(ty_str) {
+        return false;
+    }
+    // Multi-word builtin types (`unsigned long int`, `long double`, etc.).
+    if is_builtin_type_keyword(ty_str) {
+        while let [Id(next_ty), more @ ..] = rest
+            && (is_builtin_type_keyword(syms.as_str(*next_ty))
+                || matches!(syms.as_str(*next_ty), "const" | "volatile"))
+        {
+            rest = more;
+        }
+    } else {
+        while let [P(ColonColon), Id(_), more @ ..] = rest {
+            rest = more;
+        }
+        if let Some(more) = skip_angle_group(rest) {
+            rest = more;
+            while let [P(ColonColon), Id(_), more @ ..] = rest {
+                rest = more;
+            }
+        }
+    }
+
+    // Trailing cv-qualifiers, pointers, references.
+    let mut saw_star = false;
+    loop {
+        match rest {
+            [Id(q), more @ ..] if matches!(syms.as_str(*q), "const" | "volatile" | "restrict") => {
+                rest = more;
+            }
+            [P(Star), more @ ..] => {
+                saw_star = true;
+                rest = more;
+            }
+            [P(Amp | AmpAmp), more @ ..] => rest = more,
+            _ => break,
+        }
+    }
+
+    // Qualified declarator name (`S::foo`).
+    while let [Id(_), P(ColonColon), more @ ..] = rest {
+        rest = more;
+    }
+
+    if in_param {
+        return matches!(rest, [Id(_), P(Comma | RParen | Equal | LSquare), ..])
+            || matches!(rest, [P(Comma | RParen), ..]);
+    }
+    if saw_star && !is_builtin_type_keyword(ty_str) {
+        // `x * y;` is also an expression; require a function declarator unless built-in type.
+        return matches!(rest, [Id(_), P(LParen), ..]);
+    }
+    matches!(rest, [Id(_), P(LParen | Semi | LSquare | Equal | LBrace), ..])
+        || matches!(rest, [Id(op), ..] if syms.as_str(*op) == "operator")
+}
+
+fn post_declarator_var(syms: &Interner, index: &NeutralityIndex<'_>, mut frag: &[TokKind]) -> bool {
+    use Punct::{Amp, AmpAmp, ColonColon, LSquare, RSquare, Star};
+    use TokKind::{Identifier as Id, Punct as P};
+    // Strip trailing array bounds `[ ... ]`.
+    while matches!(frag.last(), Some(P(RSquare))) {
+        let mut depth = 0usize;
+        let mut found = None;
+        for i in (0..frag.len()).rev() {
+            match frag[i] {
+                P(RSquare) => depth += 1,
+                P(LSquare) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        found = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(ls) = found else { return false };
+        frag = &frag[..ls];
+    }
+    // Must end with declarator identifier `Id(var)`.
+    let [head_slice @ .., Id(var)] = frag else { return false };
+    let mut head = head_slice;
+    if is_non_decl_head_keyword(syms.as_str(*var)) {
+        return false;
+    }
+    // Strip leading decl-specifiers/attributes from `head`.
+    loop {
+        if let Some(rest) = strip_leading_cxx_attr(head) {
+            head = rest;
+            continue;
+        }
+        if let Some(rest) = strip_leading_gnu_attr(syms, head) {
+            head = rest;
+            continue;
+        }
+        if let [Id(id), rest @ ..] = head {
+            let s = syms.as_str(*id);
+            if is_decl_spec_keyword(s)
+                || matches!(s, "struct" | "class" | "union" | "enum" | "typename")
+                || is_known_attr_macro(index, s)
+            {
+                head = rest;
+                continue;
+            }
+        }
+        break;
+    }
+    head = head.strip_prefix(&[P(ColonColon)]).unwrap_or(head);
+    let [Id(ty), remaining @ ..] = head else { return false };
+    let mut rest = remaining;
+    let ty_str = syms.as_str(*ty);
+    if is_non_decl_head_keyword(ty_str) {
+        return false;
+    }
+    let builtin = is_builtin_type_keyword(ty_str);
+    if builtin {
+        while let [Id(next_ty), more @ ..] = rest
+            && (is_builtin_type_keyword(syms.as_str(*next_ty))
+                || matches!(syms.as_str(*next_ty), "const" | "volatile"))
+        {
+            rest = more;
+        }
+    } else {
+        while let [P(ColonColon), Id(_), more @ ..] = rest {
+            rest = more;
+        }
+        if let Some(more) = skip_angle_group(rest) {
+            rest = more;
+            while let [P(ColonColon), Id(_), more @ ..] = rest {
+                rest = more;
+            }
+        }
+    }
+    loop {
+        match rest {
+            [Id(q), more @ ..] if matches!(syms.as_str(*q), "const" | "volatile") => rest = more,
+            [P(Star), more @ ..] if builtin => rest = more,
+            [P(Amp | AmpAmp), more @ ..] => rest = more,
+            _ => break,
+        }
+    }
+    rest.is_empty()
+}
+
+/// A directive ends the current declaration fragment. Only the fact that
+/// we are at a boundary and the enclosing parentheses survive it.
+#[derive(Clone, Copy)]
+struct Context {
+    parens: Option<usize>,
+    boundary: bool,
+}
+
+impl Context {
+    fn token(&mut self, kind: TokKind) {
+        use TokKind::Punct as P;
+        match kind {
+            P(Punct::LParen) => self.parens = self.parens.map(|n| n + 1),
+            P(Punct::RParen) => self.parens = self.parens.and_then(|n| n.checked_sub(1)),
+            _ => {}
+        }
+        self.boundary = matches!(kind, P(Punct::Semi | Punct::LBrace | Punct::RBrace));
+    }
+}
+
+/// Inspect skipped operands too, but never splice their tokens or
+/// parenthesis depth into the live stream. Each sibling starts with the
+/// opener's context. Only a taken sibling can change the state at #endif.
+struct Branch {
+    incoming: Context,
+    taken: Option<Context>,
+    active: bool,
+}
+
+fn switch_arm(stack: &mut Vec<Branch>, context: &mut Context, row: &Conditional) -> bool {
+    let active = row.outcome() == CondOutcome::Taken;
+    if row.kind().is_opener() {
+        stack.push(Branch { incoming: *context, taken: None, active });
+    } else {
+        let Some(branch) = stack.last_mut() else { return false };
+        if branch.active {
+            branch.taken = Some(*context);
+        }
+        *context = branch.incoming;
+        if row.kind() == CondKind::Endif {
+            *context = branch.taken.unwrap_or(*context);
+            stack.pop();
+        } else {
+            branch.active = active;
+        }
+    }
+    true
+}
+
+fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let mut context = Context { parens: Some(0), boundary: true };
+    for (i, &kind) in directive.iter().enumerate() {
+        if kind == operand {
+            match directive {
+                [Id(d), _] if i == 1 && syms.as_str(*d) == "ifndef" => {}
+                [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
+                [Id(d), ..]
+                    if syms.as_str(*d) == "define"
+                        && context.parens == Some(0)
+                        && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
+                        && declaration(syms, &directive[..i], &directive[i + 1..]) => {}
+                _ => return false,
+            }
+        }
+        context.token(kind);
+    }
+    true
+}
+
+fn is_object_like_wrapper(index: &NeutralityIndex<'_>, pp: &PpRecord, wrapper: &str) -> bool {
+    if macro_state_changes(pp, index.syms, wrapper) {
+        return false;
+    }
+    if let Some(defs) = index.defs_by_name.get(wrapper)
+        && defs.iter().any(|d| d.source != DefSource::File || d.def.is_function_like())
+    {
+        return false;
+    }
+    if pp.skipped_macros().iter().any(|row| row.name() == Some(wrapper) && row.is_function_like()) {
+        return false;
+    }
+    true
+}
+
+fn general_directive_positions(
+    syms: &Interner,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    directive: &[TokKind],
+    operand: TokKind,
+    wrappers: &mut Vec<String>,
+) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let mut context = Context { parens: Some(0), boundary: true };
+    for (i, &kind) in directive.iter().enumerate() {
+        if kind == operand {
+            match directive {
+                [Id(d), _]
+                    if i == 1
+                        && matches!(
+                            syms.as_str(*d),
+                            "ifdef" | "ifndef" | "elifdef" | "elifndef"
+                        ) => {}
+                [Id(d), ..]
+                    if matches!(syms.as_str(*d), "if" | "elif")
+                        && (matches!(
+                            &directive[..i],
+                            [.., Id(op)] if syms.as_str(*op) == "defined"
+                        ) || (matches!(
+                            &directive[..i],
+                            [.., Id(op), P(Punct::LParen)] if syms.as_str(*op) == "defined"
+                        ) && directive.get(i + 1) == Some(&P(Punct::RParen)))) => {}
+                [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
+                [Id(d), Id(wrapper), ..] if syms.as_str(*d) == "define" => {
+                    if context.parens != Some(0)
+                        || directive.iter().any(|t| matches!(t, P(Punct::Hash | Punct::HashHash)))
+                    {
+                        return false;
+                    }
+                    let wrap_name = syms.as_str(*wrapper);
+                    if matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
+                        && general_position(
+                            syms,
+                            index,
+                            &directive[..i],
+                            &directive[i + 1..],
+                            Some(0),
+                        )
+                    {
+                        // Inline namespace-scoped declaration inside a helper macro.
+                    } else if is_object_like_wrapper(index, pp, wrap_name) {
+                        wrappers.push(wrap_name.to_owned());
+                    } else {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        context.token(kind);
+    }
+    true
+}
+
+struct Sites<'a> {
+    syms: &'a Interner,
+    sm: &'a SourceManager,
+    operand: TokKind,
+    prefixes: FxHashSet<Loc>,
+    empty_calls: FxHashSet<Loc>,
+    empty_controls: FxHashMap<TokKind, Loc>,
+    conditions: FxHashMap<Loc, &'a Conditional>,
+    used: bool,
+}
+
+impl Sites<'_> {
+    /// A skipped arm has no expansion rows. Recognize a class prefix only
+    /// after an earlier empty expansion of that same stable control macro.
+    /// Its invocation must itself start at a declaration boundary.
+    fn skipped_prefix<'t>(&self, before: &'t [TokKind], at: Loc) -> &'t [TokKind] {
+        use TokKind::{Identifier as Id, Punct as P};
+        if let [
+            prev @ ..,
+            control @ Id(_),
+            P(Punct::LParen),
+            TokKind::PpNumber,
+            P(Punct::RParen),
+            Id(key),
+        ] = before
+            && matches!(self.syms.as_str(*key), "class" | "struct")
+            && matches!(prev.last(), None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace)))
+            && let Some(&earlier) = self.empty_controls.get(control)
+            && kiln_ast::decl_order::tu_cmp(self.sm, earlier, at).is_lt()
+        {
+            return &before[before.len() - 1..];
+        }
+        before
+    }
+
+    fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
+        use TokKind::{Identifier as Id, Punct as P};
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
+        let mut context = Context { parens: Some(0), boundary: true };
+        let mut stack: Vec<Branch> = Vec::new();
         let mut code = Vec::new();
         let mut candidates = Vec::new();
         loop {
             let tok = lexer.next();
-            if tok.is_eof() {
-                break;
-            }
-            if tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE) {
-                if tok.kind == operand {
-                    let Some(site) = sm.offset_of(tok.span.lo) else { return false };
-                    if prefixes.contains(&site) {
-                        used = true;
-                    } else {
-                        candidates.push(code.len());
+            if !tok.is_eof()
+                && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
+            {
+                if tok.kind == self.operand {
+                    if context.parens != Some(0) {
+                        return false;
                     }
+                    let skipped = stack.iter().any(|arm| !arm.active).then_some(tok.span.lo);
+                    candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
+                    self.used = true;
                 }
+                context.token(tok.kind);
                 code.push(tok.kind);
+                // A recorded empty warning-control call may precede a class.
+                // A bare ')' (for instance after sizeof) is never a boundary.
+                if tok.kind == P(Punct::RParen)
+                    && self.empty_calls.contains(&tok.span.lo)
+                    && matches!(
+                        code.as_slice(),
+                        [.., id @ Id(_), P(Punct::LParen), TokKind::PpNumber, P(Punct::RParen)]
+                            if *id != self.operand
+                    )
+                {
+                    code.truncate(code.len() - 4);
+                    context.boundary = matches!(
+                        code.last(),
+                        None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace))
+                    );
+                }
                 continue;
+            }
+            for (i, parsed, skipped) in candidates.drain(..) {
+                let after = &code[i + 1..];
+                if parsed && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace))) {
+                    continue;
+                }
+                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+                if !declaration(self.syms, before, after) {
+                    return false;
+                }
+            }
+            if tok.is_eof() {
+                return stack.is_empty()
+                    && !lexer
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.kind.severity() == LexSeverity::Error);
             }
             lexer.set_in_directive(true);
             let mut directive = Vec::new();
@@ -302,39 +1119,278 @@ fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) 
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
-            for (i, &kind) in directive.iter().enumerate() {
-                if kind != operand {
-                    continue;
-                }
-                match directive.as_slice() {
-                    [Id(d), _] if i == 1 && syms.as_str(*d) == "ifndef" => {}
-                    [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
-                    [Id(d), ..]
-                        if syms.as_str(*d) == "define"
-                            && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
-                            && declaration(&syms, &directive[..i], &directive[i + 1..]) => {}
-                    _ => return false,
-                }
-            }
-        }
-        if lexer.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error) {
-            return false;
-        }
-        for i in candidates {
-            if !declaration(&syms, &code[..i], &code[i + 1..]) {
+            if !directive_positions(self.syms, &directive, self.operand) {
                 return false;
             }
-            used = true;
+            if let Some(row) = self.conditions.get(&tok.span.lo) {
+                if !switch_arm(&mut stack, &mut context, row) {
+                    return false;
+                }
+            } else if let [Id(word), ..] = directive.as_slice()
+                && matches!(
+                    self.syms.as_str(*word),
+                    "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
+                )
+            {
+                return false;
+            }
+            code.clear();
+            if !context.boundary {
+                code.push(TokKind::Eod);
+            }
         }
     }
-    used
+}
+
+pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    let sm = index.sm;
+    let syms = Interner::new();
+    let mut sites = Sites {
+        syms: &syms,
+        sm,
+        operand: TokKind::Identifier(syms.intern(name)),
+        prefixes: FxHashSet::default(),
+        empty_calls: FxHashSet::default(),
+        empty_controls: FxHashMap::default(),
+        conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
+        used: false,
+    };
+    let mut expanded = FxHashSet::default();
+    for e in pp.exps() {
+        if !e.name.is_file() {
+            continue;
+        }
+        let def = &pp.def(e.def).def;
+        if index.syms.as_str(def.name()) == name {
+            expanded.insert(e.name);
+        }
+        if def.is_function_like() && def.body().next().is_none() && !e.entry.is_valid() {
+            sites.empty_calls.insert(e.end);
+            let control = index.syms.as_str(def.name());
+            if pp.def(e.def).source == DefSource::File
+                && !def.is_variadic()
+                && def.params().len() == 1
+                && index.defs_by_name.get(control).is_some_and(|defs| defs.len() == 1)
+                && !macro_state_changes(pp, index.syms, control)
+            {
+                sites
+                    .empty_controls
+                    .entry(TokKind::Identifier(syms.intern(control)))
+                    .or_insert(e.name);
+            }
+        }
+    }
+    for (decl, ext) in ast.decl_extents.iter() {
+        let kind = ast.decls.get(decl).kind();
+        if kind.is_function() || kind == DeclKind::Var {
+            let start = sm.expansion_loc(ext.full.lo);
+            if expanded.contains(&start) {
+                sites.prefixes.insert(start);
+            }
+        }
+    }
+    let roots = pp.main_file().into_iter().chain(pp.prefix_main_files().iter().copied());
+    let includes = pp.incs().iter().filter_map(|inc| match inc.outcome {
+        IncOutcome::Entered { base } => Some((inc.file?, base)),
+        _ => None,
+    });
+    for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
+        if may_spell(index, sm.text(file), name)
+            && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts))
+        {
+            return false;
+        }
+    }
+    sites.used
+}
+
+#[allow(clippy::too_many_lines)]
+fn general_positions_for_name(
+    ast: &Ast,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+    macro_arg_spans: &[(Loc, Loc)],
+    wrappers: &mut Vec<String>,
+) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let sm = index.sm;
+    let syms = Interner::new();
+    let operand = Id(syms.intern(name));
+    let conditions: FxHashMap<Loc, &Conditional> =
+        pp.conds().iter().map(|row| (row.hash, row)).collect();
+    let mut expanded = FxHashSet::default();
+    let mut empty_calls = FxHashSet::default();
+    for e in pp.exps() {
+        if !e.name.is_file() {
+            continue;
+        }
+        let def = &pp.def(e.def).def;
+        if index.syms.as_str(def.name()) == name {
+            expanded.insert(e.name);
+        }
+        if def.is_function_like() && def.body().next().is_none() && !e.entry.is_valid() {
+            empty_calls.insert(e.end);
+        }
+    }
+    let mut prefixes = FxHashSet::default();
+    for (decl, ext) in ast.decl_extents.iter() {
+        let kind = ast.decls.get(decl).kind();
+        if kind.is_function() || kind == DeclKind::Var {
+            let start = sm.expansion_loc(ext.full.lo);
+            if expanded.contains(&start) {
+                prefixes.insert(start);
+            }
+        }
+    }
+    let in_macro_arg = |loc: Loc| macro_arg_spans.iter().any(|&(lo, hi)| lo < loc && loc <= hi);
+    let roots = pp.main_file().into_iter().chain(pp.prefix_main_files().iter().copied());
+    let includes = pp.incs().iter().filter_map(|inc| match inc.outcome {
+        IncOutcome::Entered { base } => Some((inc.file?, base)),
+        _ => None,
+    });
+    for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
+        if !may_spell(index, sm.text(file), name) {
+            continue;
+        }
+        let mut lexer = Lexer::new(sm, &syms, file, base, index.opts);
+        lexer.set_keep_comments(false);
+        lexer.set_record_comments(false);
+        let mut context = Context { parens: Some(0), boundary: true };
+        let mut stack: Vec<Branch> = Vec::new();
+        let mut code = Vec::new();
+        let mut candidates = Vec::new();
+        loop {
+            let tok = lexer.next();
+            if !tok.is_eof()
+                && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
+            {
+                if tok.kind == operand {
+                    let live = stack.iter().all(|arm| arm.active);
+                    if live && (in_macro_arg(tok.span.lo) || !expanded.contains(&tok.span.lo)) {
+                        return false;
+                    }
+                    candidates.push((
+                        code.len(),
+                        prefixes.contains(&tok.span.lo) && context.parens == Some(0),
+                        context.parens,
+                    ));
+                }
+                context.token(tok.kind);
+                code.push(tok.kind);
+                if tok.kind == P(Punct::RParen)
+                    && empty_calls.contains(&tok.span.lo)
+                    && matches!(
+                        code.as_slice(),
+                        [.., id @ Id(_), P(Punct::LParen), TokKind::PpNumber, P(Punct::RParen)]
+                            if *id != operand
+                    )
+                {
+                    code.truncate(code.len() - 4);
+                    context.boundary = matches!(
+                        code.last(),
+                        None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace))
+                    );
+                }
+                continue;
+            }
+            for (i, parsed_prefix, parens) in candidates.drain(..) {
+                let after = &code[i + 1..];
+                if parsed_prefix
+                    && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
+                {
+                    continue;
+                }
+                if !general_position(&syms, index, &code[..i], after, parens) {
+                    return false;
+                }
+            }
+            if tok.is_eof() {
+                if !stack.is_empty()
+                    || lexer.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error)
+                {
+                    return false;
+                }
+                break;
+            }
+            lexer.set_in_directive(true);
+            let mut directive = Vec::new();
+            loop {
+                let token = lexer.next();
+                if token.is_eof() || token.kind == TokKind::Eod {
+                    break;
+                }
+                directive.push(token.kind);
+            }
+            lexer.set_in_directive(false);
+            if !general_directive_positions(&syms, index, pp, &directive, operand, wrappers) {
+                return false;
+            }
+            if let Some(row) = conditions.get(&tok.span.lo) {
+                if !switch_arm(&mut stack, &mut context, row) {
+                    return false;
+                }
+            } else if let [Id(word), ..] = directive.as_slice()
+                && matches!(
+                    syms.as_str(*word),
+                    "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
+                )
+            {
+                return false;
+            }
+            code.clear();
+            if !context.boundary {
+                code.push(TokKind::Eod);
+            }
+        }
+    }
+    true
+}
+
+fn general_positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    let macro_arg_spans: Vec<(Loc, Loc)> = pp
+        .exps()
+        .iter()
+        .filter(|e| {
+            e.name.is_file()
+                && e.end.is_file()
+                && pp.def(e.def).def.is_function_like()
+                && e.name < e.end
+        })
+        .map(|e| (e.name, e.end))
+        .collect();
+    let mut visited = FxHashSet::default();
+    let mut worklist = vec![(name.to_owned(), 0u8)];
+    visited.insert(name.to_owned());
+    while let Some((cur, depth)) = worklist.pop() {
+        let mut next_wrappers = Vec::new();
+        if !general_positions_for_name(ast, index, pp, &cur, &macro_arg_spans, &mut next_wrappers) {
+            return false;
+        }
+        for w in next_wrappers {
+            if visited.contains(&w) {
+                // Cyclic wrapper chain refuses fail-closed unless self-referential
+                // across already-visited distinct wrappers.
+                if w == cur {
+                    return false;
+                }
+                continue;
+            }
+            if depth >= 4 {
+                return false;
+            }
+            visited.insert(w.clone());
+            worklist.push((w, depth + 1));
+        }
+    }
+    true
 }
 
 fn receipt(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
-    hash: kiln_source::Loc,
+    hash: Loc,
     deps: &mut A6Deps,
 ) -> Option<()> {
     let (base, _) = index.sm.entry_bounds(hash)?;
@@ -347,6 +1403,110 @@ fn receipt(
     };
     deps.insert_lookup(target);
     Some(())
+}
+
+/// The excluded guard can stand in for a missing final arm only when
+/// nothing can observe the name between the selector and its fallback.
+/// Permit the enclosing name guard's closing directive as well.
+fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end: Loc) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let syms = Interner::new();
+    pp.skipped_macros().iter().any(|row| {
+        if row.name() != Some(name) || !row.is_define() {
+            return false;
+        }
+        let Some(arm) = row.cond().map(|ix| pp.cond(ix)) else { return false };
+        if arm.kind() != CondKind::Ifndef || arm.outcome() != CondOutcome::NotTaken {
+            return false;
+        }
+        let Some(tokens) = range_tokens(index.sm, &syms, index.opts, end, row.hash, false) else {
+            return false;
+        };
+        let kinds: Vec<_> = tokens.iter().map(|t| t.kind).collect();
+        let prefix =
+            kinds.strip_prefix(&[P(Punct::Hash), Id(syms.intern("endif"))]).unwrap_or(&kinds);
+        prefix == [P(Punct::Hash), Id(syms.intern("ifndef")), Id(syms.intern(name))]
+    })
+}
+
+/// Definitions alone do not cover a selection in which no arm defines
+/// the name. Charge the untaken alternatives of the live provider too,
+/// including any skipped or implicit fallback of selector helper macros.
+fn selector_receipts(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+    hash: Loc,
+    deps: &mut A6Deps,
+) -> Option<()> {
+    let sm = index.sm;
+    let (base, _) = sm.entry_bounds(hash)?;
+    let syms = Interner::new();
+    let mut helpers = FxHashSet::default();
+    for active in condition_stack(sm, pp, base, hash) {
+        let chain = pp.cond(active).opener()?;
+        let opener = pp.cond(chain);
+        let list = arms.chain_arms.get(&chain)?;
+        let end = pp.cond(list.endif?);
+        // The macro's own name remains in A5. A guarded override
+        // of that name is not a separate platform choice.
+        if opener.is_guard()
+            || (opener.kind() == CondKind::Ifndef
+                && list.explicit_arms.len() == 1
+                && matches!(range_tokens(sm, &syms, index.opts, opener.cond, opener.end, true)?.as_slice(),
+                    [t] if t.kind == TokKind::Identifier(syms.intern(name))))
+        {
+            continue;
+        }
+        if !list.has_else && adjacent_fallback(index, pp, name, end.end) {
+            for &arm in &list.explicit_arms {
+                if arm != active {
+                    deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
+                }
+            }
+        } else {
+            deps.merge(&arms.non_live_arms_of_chain(sm, pp, chain));
+        }
+        for &ix in &list.explicit_arms {
+            let row = pp.cond(ix);
+            if !matches!(row.kind(), CondKind::If | CondKind::Elif) {
+                continue;
+            }
+            let tokens = range_tokens(sm, &syms, index.opts, row.cond, row.end, true)?;
+            for pair in tokens.windows(2) {
+                if let TokKind::Identifier(id) = pair[0].kind
+                    && pair[1].kind == TokKind::Punct(Punct::LParen)
+                    && syms.as_str(id) != "defined"
+                {
+                    helpers.insert(syms.as_str(id));
+                }
+            }
+        }
+    }
+    for helper in helpers {
+        if macro_state_changes(pp, index.syms, helper) {
+            return None;
+        }
+        for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(helper)) {
+            receipt(index, pp, arms, row.hash, deps)?;
+        }
+        if let Some(helper_defs) = index.defs_by_name.get(helper) {
+            for hd in helper_defs {
+                if hd.source != DefSource::File {
+                    continue;
+                }
+                let (hbase, _) = sm.entry_bounds(hd.hash)?;
+                for hactive in condition_stack(sm, pp, hbase, hd.hash) {
+                    let hchain = pp.cond(hactive).opener()?;
+                    if !pp.cond(hchain).is_guard() {
+                        deps.merge(&arms.non_live_arms_of_chain(sm, pp, hchain));
+                    }
+                }
+            }
+        }
+    }
+    matches!(deps, A6Deps::Known(_)).then_some(())
 }
 
 pub(super) fn prove(
@@ -397,6 +1557,11 @@ pub(super) fn prove(
         for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
             parts.insert(part.to_owned());
         }
+    } else if !general_positions(ast, index, pp, name) {
+        return None;
+    }
+    for d in definitions {
+        selector_receipts(index, pp, arms, name, d.hash, &mut deps)?;
     }
     for part in &parts {
         if index.defs_by_name.contains_key(part.as_str())
