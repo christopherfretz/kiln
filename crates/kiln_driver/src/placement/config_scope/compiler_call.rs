@@ -1,6 +1,6 @@
 //! Closed compiler-call replacements for A5 discovery and A6 neutrality.
 
-use super::pieces::Pieces;
+use super::pieces::DefinedPieces as Pieces;
 use kiln_lex::{Interner, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, Read, SkippedMacro};
 use kiln_source::Span;
@@ -43,7 +43,7 @@ pub(super) fn canon_body(syms: &Interner, tokens: &[CanonTok]) -> bool {
     )
 }
 
-fn skipped_define_tokens(
+pub(super) fn skipped_define_tokens(
     index: &NeutralityIndex<'_>,
     syms: &Interner,
     row: &SkippedMacro,
@@ -100,7 +100,11 @@ fn fixed_builtin_test(index: &NeutralityIndex<'_>, pp: &PpRecord) -> bool {
 
 /// A replacement can manufacture a definedness test even when the
 /// condition itself mentions only the wrapper macro ([cpp.cond]).
-fn definition_tests_operand(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+pub(super) fn definition_tests_operand(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
     fn mentions_both(
         (defined, operand): (TokKind, TokKind),
         mut tokens: impl Iterator<Item = Token>,
@@ -134,7 +138,7 @@ fn definition_tests_operand(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &s
     })
 }
 
-fn may_spell(index: &NeutralityIndex<'_>, text: &str, name: &str) -> bool {
+pub(super) fn may_spell(index: &NeutralityIndex<'_>, text: &str, name: &str) -> bool {
     text.contains(name)
         || ((text.contains('\\') || index.opts.trigraphs && text.contains("??"))
             && (text.contains("\\u")
