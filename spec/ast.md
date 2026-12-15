@@ -3016,11 +3016,13 @@ pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptio
 (`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
 `A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
 `R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`,
-`A6-observed-configurations`) were relied upon (WP-5271, WP-5274, WP-5275,
+`A6-observed-configurations`, `A7-paste-products`) were relied upon (WP-5271, WP-5274, WP-5275,
 WP-5282), `AssumedExternalMacros` recording the complete set of canonical
 external-macro names assumed head-neutral under A5 (WP-5278), and
 `AssumedObservedArms` recording the complete set of non-live conditional arms
-and skipped `#include` sites assumed not taken under A6 (WP-5282).
+and skipped `#include` sites assumed not taken under A6 (WP-5282), and
+`AssumedPasteProducts` recording the plain products assumed absent under
+A7 (WP-5315).
 `placement_admissible_with_options`, `placement_admissible_in_with_options`,
 `FrontEnd::placement_admissible_with_options`, and
 `FrontEnd::placement_admissible_in_with_options` accept `&PlacementOptions`
@@ -3029,7 +3031,8 @@ whose `a5: A5ExternalMacroPolicy` field defaults to `A5ExternalMacroPolicy::Off`
 discovery mode via `PlacementOptions::with_a5_discover_all`, WP-5274, WP-5278)
 and whose `a6_observed_configurations: bool` field defaults to `false`
 (`PlacementOptions::with_a6`, `PlacementOptions::with_a6_observed_configurations`,
-WP-5282). `RequalSession` likewise accepts `PlacementOptions` via
+WP-5282). The `a7` field defaults to `A7PasteProductPolicy::Off` (WP-5315).
+`RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
 `with_nested_split_segments_options`, and `with_split_directive_pair_options`
@@ -3044,6 +3047,9 @@ assumptions, assumed external-macro sets, and assumed observed arms through
 `RequalSession::assumed_observed_arms`,
 `RequalSession::split_cut_assumed_observed_arms`, and
 `RequalSession::directive_assumed_observed_arms` (WP-5275, WP-5278, WP-5282).
+The corresponding A7 accessors are `RequalSession::assumed_paste_products`,
+`RequalSession::split_cut_assumed_paste_products` and
+`RequalSession::directive_assumed_paste_products` (WP-5315).
 `external_macro_neutrality`, `external_macro_neutrality_with_options`,
 `non_neutral_external_macros`, `FrontEnd::external_macro_neutrality`,
 `FrontEnd::external_macro_neutrality_with_options`, and
@@ -3570,6 +3576,79 @@ The position must satisfy each step in order.
    unit's macro table (no read `#define`, `#undef`, platform def, `-D`/`-U`,
    conditional test, or `push_macro`/`pop_macro`). By A3' such a pasted token
    cannot expand as a macro or alter enclosing scope in any `C'`.
+
+   **A7 (caller opt-in paste closure, WP-5315).** The default
+   `A7PasteProductPolicy::Off` keeps Rule P, static paste closure and their
+   evidence unchanged. In either opt-in mode a closed user paste site can
+   discharge the paste contribution to Hot and Unstable, including the
+   paste-free premise of head-neutrality under A5. Static closure takes
+   precedence. A7 grants no waiver for platform pastes, tests, unbalanced
+   text, scope keywords, or other Rule B or head-neutrality failures.
+   A conditional definition stays unstable for H3. An open macro still
+   needs A5. An unread skipped include anywhere in the unit precludes A7.
+
+   A read user paste name is *regular* when it has no prefix definition or
+   macro-stack operation, its definitions agree on object-like form or
+   function-like arity, and each pasting definition is nonvariadic and
+   contains no `__VA_ARGS__` or `__VA_OPT__`. Every maximal `##` chain
+   (including `%:%:`) must consist of at most 32 identifier, parameter or
+   pp-number operands. Stringized, backslash-spelled and missing operands
+   fail. An object-like site has no following paren group. A function-like
+   site has exactly one complete group in the same file or replacement
+   list, split at top-level commas to the agreed arity. Each argument
+   pasted by any read definition must consist of a single identifier or
+   pp-number as written, with no backslash. An identifier must be absent
+   from the read name table and cannot be a builtin, preprocessing
+   operator or parameter of an enclosing definition. Forwarding a paste
+   argument and calling through a bare alias both fail. Directive uses
+   never close. Definition names and unexpanded operands of `defined`,
+   `#ifdef`, `#ifndef` and their `#elif` forms are tests or declarations,
+   outside the set of expansion sites.
+
+   Substitute unexpanded argument spellings as in `[cpp.concat]`. Every
+   contiguous run of two or more operands must lex to a single identifier
+   or pp-number under the unit's lexical options, in every definition.
+   The final token of each chain must be one of the following.
+
+   - A pp-number.
+   - A *plain* identifier. There must be no read definition, undefinition,
+     conditional test (including a derived test), platform definition,
+     command-line `-D` or `-U`, or macro-stack operation for the name.
+     Derived-test taint excludes this case. Scope and type-head keywords,
+     preprocessing operators, builtins, `__VA_OPT__`, `__VA_ARGS__`, and
+     names beginning with two underscores or underscore plus an uppercase
+     letter are excluded.
+   - A *leaf*, a Fixed object-like user name with one definition. Its
+     replacement contains no braces, `#`, `##`, scope or type-head keyword,
+     preprocessing operator, builtin or identifier with a name-table entry.
+     Parentheses and square brackets must balance, and every comma must
+     occur within parentheses.
+
+   All paste sites reachable in replacement lists must close. All sites
+   inside the mention's argument groups are checked too. A7 records
+   `A7-paste-products` for each proof used and takes the union of all its
+   plain products in `assumed_paste_products`. This includes sites in every
+   examined arm, prefix, entered or certified skipped header, and on the
+   includer path. Numbers and leaves add no names, so the assumption bit
+   can accompany `AssumedPasteProducts::None`. No unknown receipt exists.
+   A6 does not remove entries from the name table or omit alternative
+   definitions when evaluating a site.
+
+   Use `with_a7_discover_all()` to collect names. For every name in the
+   union, the caller must establish absence of external and platform
+   definitions across the entire closed build. Check `macro_name_status`
+   in each command and replay with `with_a7_allowlist(names)`. Replay
+   accepts precisely when the required set is a subset of the allowlist
+   and preserves the receipt. The two full-record queries also have
+   `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
+   a witness, or `Unknown` for incomplete evidence, unexamined headers or
+   derived-test taint. A6 can cover never-entered skipped includes with
+   the same receipt as external neutrality. `paste_closure` reports every
+   direct site in the command and its products or failure. Its product
+   set is unavailable if any site fails. The options-aware external
+   neutrality query can discharge `TokenPaste` only for a regular name
+   closed at every site of the command, with the same A7 evidence.
+   Other neutrality obligations continue to apply.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,

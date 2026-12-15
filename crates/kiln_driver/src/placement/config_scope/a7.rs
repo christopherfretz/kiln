@@ -1,6 +1,7 @@
 //! Per-site closure of user token pastes ([cpp.concat], WP-5310).
 //! Shape and body reachability depend only on the command. The receipt
 //! depends on the interval examined, and admission on the caller's policy.
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use super::super::paste::*;
@@ -56,7 +57,11 @@ struct Body {
 pub(super) struct Proofs {
     pub(super) index: Index,
     pub(super) unread: bool,
-    pub(super) invalid: FxHashSet<(bool, Loc)>,
+    invalid: FxHashSet<(bool, Loc)>,
+    // Actual pass-two uses, excluding static Rule P and locally undefined
+    // names. The scratch source manager has its own location space.
+    used: RefCell<FxHashSet<(bool, Loc)>>,
+    skipped: Vec<(Loc, Loc, Loc, Names)>,
     bodies: Vec<Body>,
     products: FxHashMap<Symbol, Names>,
 }
@@ -325,6 +330,29 @@ fn group_len(tokens: &[Atom]) -> usize {
 }
 
 impl Proofs {
+    pub(super) fn use_site(&self, scratch: bool, loc: Loc) -> bool {
+        if self.invalid.contains(&(scratch, loc)) {
+            return false;
+        }
+        self.used.borrow_mut().insert((scratch, loc));
+        true
+    }
+
+    pub(super) fn finish(mut self, instances: &FxHashMap<Loc, InstanceScan>) -> Index {
+        let used = self.used.into_inner();
+        for events in self.index.receipts.values_mut() {
+            events.retain(|(at, _)| used.contains(&(false, *at)));
+        }
+        self.index.receipts.retain(|_, events| !events.is_empty());
+        for (base, hash, at, names) in self.skipped {
+            if used.contains(&(true, at)) {
+                self.index.receipts.entry(base).or_default().push((hash, names));
+            }
+        }
+        self.index.propagate(instances);
+        self.index
+    }
+
     pub(super) fn note_body(
         &mut self,
         sm: &SourceManager,
@@ -367,18 +395,23 @@ impl Proofs {
             } else if e.cmdline {
                 (K::CommandLine, Loc::INVALID, true)
             } else if e.user_def {
-                let loc = e.single_def_site.map_or(Loc::INVALID, |(f, off)| sm.loc(f, off));
+                let loc = e
+                    .single_def_site
+                    .and_then(|(f, off)| sm.unique_file_loc(f, off))
+                    .unwrap_or(Loc::INVALID);
                 (K::Defined, loc, e.live_user_def)
             } else if e.platform_def {
                 (K::Platform, Loc::INVALID, true)
             } else if e.has_undef {
-                (K::Undefined, Loc::INVALID, true)
+                (K::Undefined, Loc::INVALID, e.live_unstable_evidence)
             } else {
                 let arm = e.tested_witness.map(|(_, c)| pp.cond(c));
                 (
                     K::Tested,
                     arm.map_or(Loc::INVALID, |r| r.hash),
-                    arm.is_some_and(|r| r.outcome() == CondOutcome::Taken),
+                    arm.is_some_and(|r| {
+                        matches!(r.outcome(), CondOutcome::Taken | CondOutcome::NotTaken)
+                    }),
                 )
             };
             self.index.names.insert(syms.as_str(s).to_owned(), presence(sm, kind, loc, live));
@@ -388,6 +421,38 @@ impl Proofs {
                 .names
                 .entry(syms.as_str(*s).to_owned())
                 .or_insert_with(|| presence(sm, K::PushPop, Loc::INVALID, true));
+        }
+    }
+
+    // Full records supply exact locations even when several live instances
+    // share a physical definition. Keep read-text test/pragma precedence.
+    pub(super) fn locations(&mut self, ast: &Ast, sm: &SourceManager, pp: &PpRecord) {
+        use MacroNamePresenceKind as K;
+        let mut locate = |name: &str, loc: Loc, kind: K, live: bool| {
+            if let Some(p) = self.index.names.get_mut(name)
+                && p.kind == kind
+                && !p.loc.is_valid()
+                && p.live == live
+            {
+                *p = presence(sm, kind, loc, live);
+            }
+        };
+        for d in pp.defs() {
+            let name = ast.symbols().as_str(d.def.name());
+            for k in [K::Defined, K::Platform, K::CommandLine] {
+                locate(name, d.hash, k, true);
+            }
+        }
+        for u in pp.undefs() {
+            locate(ast.symbols().as_str(u.name), u.hash, K::Undefined, true);
+        }
+        for e in pp.stack_events() {
+            locate(ast.symbols().as_str(e.name), e.at, K::PushPop, true);
+        }
+        for d in pp.skipped_macros() {
+            if let Some(name) = d.name() {
+                locate(name, d.hash, if d.is_define() { K::Defined } else { K::Undefined }, false);
+            }
         }
     }
 
@@ -522,7 +587,7 @@ impl Proofs {
             }
         }
         for r in raw {
-            let mut receipts = self.file(&ctx, sm, Some(pp), &r.events);
+            let receipts = self.file(&ctx, sm, Some(pp), &r.events);
             for ev in &r.events {
                 let ScanEvent::Include { hash, .. } = ev else { continue };
                 let Some(SkippedIncSiteResolution::UserHeader { root }) = skipped.sites.get(hash)
@@ -531,14 +596,13 @@ impl Proofs {
                 };
                 let mut pending = vec![root];
                 let mut seen = FxHashSet::default();
-                let mut union = None;
                 while let Some(key) = pending.pop() {
                     if !seen.insert(key) {
                         continue;
                     }
                     if let Some(sites) = summaries.get(key) {
-                        for (_, names) in sites {
-                            union.get_or_insert_with(Names::new).extend(names.iter().cloned());
+                        for (at, names) in sites {
+                            self.skipped.push((r.base, *hash, *at, names.clone()));
                         }
                     }
                     if let Some(file) = skipped.files.get(key) {
@@ -548,9 +612,6 @@ impl Proofs {
                             }
                         }
                     }
-                }
-                if let Some(names) = union {
-                    receipts.push((*hash, names));
                 }
             }
             if !receipts.is_empty() {
@@ -575,7 +636,7 @@ impl Proofs {
         let mut receipts = Vec::new();
         let mut stack = Vec::new();
         let mut live = pp.is_some();
-        let mut atoms = OnceLock::new();
+        let atoms = OnceLock::new();
         for (i, ev) in events.iter().enumerate() {
             if let ScanEvent::Cond { cond_ix, .. } = ev
                 && let Some(pp) = pp
@@ -750,7 +811,7 @@ impl Index {
         );
     }
 
-    pub(super) fn propagate(&mut self, instances: &FxHashMap<Loc, InstanceScan>) {
+    fn propagate(&mut self, instances: &FxHashMap<Loc, InstanceScan>) {
         if self.receipts.is_empty() {
             return;
         }
@@ -887,4 +948,116 @@ pub fn macro_name_status(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closure_checks_intermediate_tokens_in_both_orders() {
+        let syms = Interner::new();
+        let mk = syms.intern("MK");
+        let x = syms.intern("x");
+        let mut table = NameTable::new();
+        table.entries.insert(
+            mk,
+            NameEntry {
+                user_def: true,
+                has_paste: true,
+                any_func_like: true,
+                ..NameEntry::default()
+            },
+        );
+        let mut inputs = Inputs::default();
+        inputs.definitions.insert(
+            mk,
+            vec![Definition {
+                function: true,
+                irregular: false,
+                params: vec![x],
+                body: vec![
+                    Atom::Number(syms.intern("1.")),
+                    PASTE,
+                    Atom::Ident(x, true),
+                    PASTE,
+                    Atom::Number(syms.intern(".5")),
+                ],
+            }],
+        );
+        let opts = LexOptions::new(kiln_lex::Std::Cxx20);
+        let ctx = Context { table: &table, inputs: &inputs, syms: &syms, opts };
+        let site = [
+            Atom::Punct(Punct::LParen),
+            Atom::Ident(syms.intern("a"), true),
+            Atom::Punct(Punct::RParen),
+        ];
+        // 1.a.5 is a preprocessing number but a.5 is two tokens.
+        assert!(matches!(lex_paste(&syms, opts, "1.a.5".into()), Some(TokKind::PpNumber)));
+        assert_eq!(
+            ctx.site(&FxHashMap::default(), mk, &site, &[]),
+            Err(PasteUnclosed::ProductNotOneToken)
+        );
+    }
+
+    #[test]
+    fn nested_argument_does_not_bind_a_forwarded_parameter_as_a_literal() {
+        let syms = Interner::new();
+        let mk = syms.intern("LOG");
+        let x = syms.intern("level");
+        let arg = syms.intern("FATAL");
+        let mut table = NameTable::new();
+        table.entries.insert(
+            mk,
+            NameEntry {
+                user_def: true,
+                has_paste: true,
+                any_func_like: true,
+                ..NameEntry::default()
+            },
+        );
+        let mut inputs = Inputs::default();
+        inputs.definitions.insert(
+            mk,
+            vec![Definition {
+                function: true,
+                irregular: false,
+                params: vec![x],
+                body: vec![Atom::Ident(syms.intern("P_"), true), PASTE, Atom::Ident(x, true)],
+            }],
+        );
+        let opts = LexOptions::new(kiln_lex::Std::Cxx20);
+        let ctx = Context { table: &table, inputs: &inputs, syms: &syms, opts };
+        let site = [Atom::Punct(Punct::LParen), Atom::Ident(arg, true), Atom::Punct(Punct::RParen)];
+        let names = FxHashMap::default();
+        assert_eq!(ctx.site(&names, mk, &site, &[arg]), Err(PasteUnclosed::ArgumentForwarded));
+        assert_eq!(
+            ctx.site(&names, mk, &site, &[]),
+            Ok(vec![PasteProduct {
+                spelling: "P_FATAL".to_owned(),
+                class: PasteProductClass::Plain
+            }])
+        );
+    }
+
+    #[test]
+    fn static_closure_and_skipped_header_use_distinct_location_spaces() {
+        let mut a7 = Proofs::default();
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("test.cpp", "abc".to_owned()).unwrap();
+        let base = sm.loc(file, 0);
+        let at = sm.loc(file, 1);
+        let hi = sm.loc(file, 2);
+        a7.index.receipts.insert(base, vec![(at, Names::from(["STATIC".to_owned()]))]);
+        a7.skipped.push((base, at, at, Names::from(["FROM_HEADER".to_owned()])));
+        assert!(a7.use_site(true, at));
+        let index = a7.finish(&FxHashMap::default());
+        let mut ev = Step7Evidence::default();
+        let opts = PlacementOptions::off().with_a7_allowlist(["FROM_HEADER"]);
+        index.record(base, base, hi, &opts, &mut ev).unwrap();
+        assert_eq!(
+            ev.assumed_paste_products,
+            AssumedPasteProducts::Known(Names::from(["FROM_HEADER".to_owned()]))
+        );
+    }
 }
