@@ -1,0 +1,357 @@
+DESIGN REVIEW: export-annotation neutrality proof (-1793 / WP-5309, head 27d247cd0)
+with the sibling route -1795 / WP-5312 (head 0beeb58e6) folded in.
+
+VERDICT. The proof is repairable, but not by another shape rule. F1 and F4 are one
+defect seen twice: route (b) judges text with facts only a whole-TU pass can supply.
+Two NAME-independent per-TU structs supply them: MacroClosure (definitions: flags,
+pieces, memoized transitive closure; built by -1816 r2) and
+TextShape (one raw pass over the text: depth hygiene, argument pieces, include boundary
+shapes; built by -1793 r4 on top of it). -1795 r3 and -1822 only consume. -1795 r2
+already wrote the right depth core (list balance, sibling depth agreement); I measured
+it on the real TU. It is not applied on the export route and does not cover boundaries
+across includes, the parsed-prefix shortcut, or paste. The -1816 F1 rule does not
+conflict with this design (2.8).
+
+Evidence labels: [RUN] = run on head 27d247cd0 in an instrumented scratch copy (debug
+build); [CLANG] = both configurations
+compile with clang 19 and 22 and the HIDE configuration changes meaning; [CENSUS] = raw
+count over the 485 files / 705 instances of the VirtualFileSystemTest TU.
+
+------------------------------------------------------------------------------------
+1. DIAGNOSIS
+------------------------------------------------------------------------------------
+What the proof needs at a use of NAME is two facts that hold in EVERY admitted
+configuration C' (same read files and definitions, any arm selection no receipt excludes):
+  I1. the use is outside every macro argument list;
+  I2. the token before the use, after expansion, ends a declaration (or is class/struct/
+      friend), so nothing can be prepended to the declaration NAME heads;
+plus I3: no token equal to NAME (or a wrapper) is created by ## anywhere.
+
+Raw paren depth in one file cannot give I1 or I2, for four independent reasons:
+  (a) a replacement list can open an argument list (`#define BEGIN IGNORE(`); argument
+      collection is raw, so the opener may be in a live OR a skipped definition while
+      the raw text around the use is balanced. Looking only at skipped fragments (the
+      round-3 fix direction) misses the mirror case: a live fragment `BEGIN ;` whose
+      SKIPPED alternative definition is the opener;
+  (b) switch_arm (export_annotation.rs:160-189) restores the incoming depth after a
+      skipped arm and only clears the boundary bit, so an arm that opens `IGNORE(`
+      leaves depth 0 for everything behind the next `;`;
+  (c) every file scan starts at (depth 0, boundary) and an #include neither passes the
+      context in nor takes it back; files that do not spell NAME are never scanned;
+  (d) the parsed-prefix shortcut (Sites::scan, `if parsed && after has ; or {`) skips
+      declaration() entirely, so the live parse stands in for all configurations.
+M8 fails for the right reason: the carry across directives is sound once depth and
+boundary are configuration-independent facts. The carry is not the bug; its inputs are.
+
+------------------------------------------------------------------------------------
+2. DESIGN
+------------------------------------------------------------------------------------
+2.1 Lemma (what makes raw depth trustworthy). Assume
+  H1 every read replacement list is paren-balanced (no `)` before its `(`, net zero);
+  H2 in every read file instance all arms of a conditional group end at one common
+     paren depth, and without #else that depth is the entry depth;
+  H3 every include-family directive, in any arm, sits at paren depth 0;
+  H4 every file instance ends at depth 0 and never goes below 0;
+  H5 no lexer error; every conditional directive has a record row.
+Then in every C' each macro argument list is either wholly inside one replacement list
+or is a raw paren group of one file, and the raw depth of a token is the same number in
+every C'. Proof sketch: an invocation's `(` is spelled in a list (H1: its `)` is in the
+same list, substituted arguments are raw-balanced, so collection ends inside the list)
+or in file text (collection is raw, so it ends at the matching raw `)`; H2 makes that
+match independent of the arms, H3/H4 keep it inside one file). So "raw depth 0" = I1.
+
+2.2 The two structs
+MacroClosure (placement/config_scope/macro_closure.rs; -1816 r2 builds it; inputs are
+definitions only, no text pass; string-keyed because the routes use different interners)
+  bitflags Flags: u16   own = OR over every read definition of the name
+    PASTE (##)   STRINGIFY (#)   OPENS_PAREN (a `(` with no later `)` in its list)
+    CLOSES_PAREN (a `)` with no earlier `(`)   TAIL_IDENT (a list ends in an identifier
+    or parameter: it can leave a callee for the following text)   DERIVED_CALLEE (in a
+    list, `(` directly after a parameter or a ## operand)   EMPTY (an empty list)
+    FUNC  OBJ  DEFINED (spells `defined`)  BUILTIN (spells a builtin macro name)
+    ESCAPED (a backslash-spelled identifier or number)  LIVE  SKIPPED  NONFILE
+    STATE_CHANGE (#undef, push_macro, pop_macro)
+  struct MacroId(u32); struct PieceId(u32); struct PieceSet(Box<[u64]>)  // over PieceId
+  enum DefOrigin { Live, Skipped, NonFile, Scratch }
+  Builder::define(&mut self, name: &str, func_like: bool, params: &[Symbol],
+                  body: &[Atom], origin: DefOrigin)        // Atom as in cond_reach.rs
+  Builder::state_change(&mut self, name: &str)
+  Builder::unreadable(&mut self)                 // a #define that could not be relexed
+  Builder::finish(self) -> MacroClosure
+  fn complete(&self) -> bool                     // false after unreadable()
+  fn id(&self, name: &str) -> Option<MacroId>;   fn name(&self, m: MacroId) -> &str
+  fn own(&self, m: MacroId) -> Flags
+  fn reach(&self, m: MacroId) -> Flags           // own + everything reachable, O(1)
+  fn reach_pieces(&self, m: MacroId) -> &PieceSet            // same closure, O(1)
+  fn idents(&self, m: MacroId) -> &[PieceId]     // own non-parameter identifiers
+  fn for_each_reachable(&self, roots: &[MacroId], seen: &mut Seen, f: impl FnMut(MacroId))
+  fn all_flags(&self) -> Flags;  fn all_pieces(&self) -> &PieceSet  // union of all nodes
+  fn spellers(&self, name: &str) -> &[MacroId]   // macros whose own list spells name
+  fn piece_id(&self, spelling: &str) -> Option<PieceId>;  fn piece(&self, p) -> &str
+  fn can_form(&self, target: &str, set: &PieceSet, extra: &Pieces) -> bool
+        // target = concatenation of >= 2 members of set or extra (pieces.rs Pieces:
+        // test-site tokens, TextShape arguments, digits); DP over the O(len^2)
+        // substrings of target, one hash lookup each; cost independent of |set|
+  fn names_containing(&self, p: PieceId) -> &[MacroId]   // macro names having p as a
+        // substring; built lazily once per TU
+  fn close_products(&self, set: &mut PieceSet, extra: &Pieces, flags: &mut Flags,
+                    seen: &mut Seen, f: impl FnMut(MacroId))
+        // worklist: for each piece new in `set` (and once for each extra piece, by a
+        // substring scan of the name table), re-test only the names containing it; a
+        // formable unseen name adds its reach and reach_pieces. No per-round rescan.
+  Inside: names sorted by spelling; nodes; Tarjan SCC ids in reverse topological order;
+  per SCC {flags, PieceSet, members}. One node per NAME (all definitions united), so the
+  closure over-approximates any per-site binding: sound for every consumer.
+  A substring index, not the piece-prefix index of -1816 r1: a name that waits for a
+  LATER piece is not found by the prefix of the new piece, which is what forces the
+  per-round rescan behind -1816 F2.
+  Feed: every read definition. pp.defs() non-builtin (file, command line, predefined);
+  every skipped #define relexed with the loop of -1795 Macros::read_strict
+  (Lexer::new_in_range(name_span.hi..row.end), directive mode); scratch sources. Do NOT
+  use skipped_define_tokens/range_tokens: range_tokens stops at 32 tokens and returns
+  None for 56 real skipped defines of this TU (glibc cdefs.h, assert.h); the proper
+  loop fails on 0 of 20389 [RUN].
+TextShape (placement/config_scope/text_shape.rs; -1793 r4 builds it; ONE raw lex pass
+over every read file instance in TU order, given &MacroClosure)
+  hygiene: Result<(), Offender>                  // H2..H6 (2.3)
+  args: Pieces, escaped: bool                    // argument pieces A (2.4)
+  include_exit: FxHashMap<Loc /*directive #*/, Exit>;  entered_dirty: FxHashSet<FileId>
+  odd_ident: FxHashSet<FileId>   // an identifier whose spelling differs from its source
+                                 // text (splice, UCN, trigraph)
+Cache: two slots on PlacementIndex next to config_scope (kiln_ast/src/ns_placement.rs
+212-224, same get_or_init pattern): macro_closure, text_shape. Not fields of
+ConfigScopeIndex: ConfigScopeIndex::build -> close_aliases -> prove would re-enter its
+own initializer (the hazard -1795 skipped_headers.rs documents), and cond_reach needs
+the closure during that build.
+
+2.3 Refusals, per TU (hygiene; any hit answers Unknown for every route-(b) query)
+  H1..H5 as above. H1 = closure.complete() and all_flags() has neither OPENS_PAREN nor
+  CLOSES_PAREN (the check of -1795 Macros::record). H2 is exactly -1795's `strict`
+  switch_arm (common_depth); take it from commit 8e99ccca7 into the TextShape pass
+  and run it unconditionally: today `strict` is on only when `macros.is_some()`
+  (deprecated route), so the export route keeps F1. Bracket depth is not needed for
+  the lemma; keep it only where -1795's attribute grammar wants it.
+  Do NOT strengthen H2 to "every arm returns to its entry depth": 6 libstdc++ arms
+  (stl_algo.h, algorithmfwd.h, locale_facets_nonio.tcc) open the same call in both
+  arms; agreement accepts them, per-arm neutrality refuses the real TU [RUN].
+  H6 no include-family directive and no file end directly after an identifier run that
+     contains a name whose reach has PASTE (a callee cannot be separated from its `(`
+     by a file boundary). 0 hits [CENSUS].
+
+2.4 Refusals, per query: paste (replaces annotation_paste::may_form completely)
+  U = B + A.  B = closure.all_pieces() (all read lists, live and skipped).
+  "REACH_PASTE name" below = a macro whose reach() has PASTE.
+  A = text.args = identifier and pp-number spellings inside every paste-fed raw group of
+      running text and of directive operand lines, in all arms. A depth-0 `(` is
+      paste-fed when the identifier run directly before it (identifiers only, directives
+      ignored) contains a REACH_PASTE name, or it directly follows the `)` of a paste-fed
+      group, or any identifier inside the group is REACH_PASTE (helper passed as an
+      argument), or a conditional directive occurs while the group is open. Nested
+      groups inherit. If all_flags() has BUILTIN, the ten digits join A.
+  G1 refuse if all_flags() has ESCAPED or text.escaped, or closure.can_form(NAME, B, A).
+     Same test for every wrapper name (closure.spellers(NAME)).
+  Why this is closed by construction: a pasted token is a concatenation of tokens that
+  were spelled in some list or in an argument of a call that can reach ##; concatenations
+  of concatenations are still concatenations of base pieces, so there is no product
+  iteration (no close_products) and no question of WHERE the call is. -1795 F2
+  (`CAT(OL,D)` in a skipped #define used live) refuses because OL and D are in B. Only
+  ## counts: head sets the paste flag for # as well, which is why it needs per-fragment
+  locality to certify.
+
+2.5 Refusals, per query: use sites (Sites::scan, only instances that spell NAME or a
+    wrapper: text.contains(name) || odd_ident(file))
+  U1 a use at raw depth != 0 refuses (today's rule, now meaning I1).
+  U2 the parsed shortcut waives only the shape AFTER the use. Before it, the raw tokens
+     must end at `;` `{` `}` (after endpoint() removed certified empty controls) or be
+     class/struct/friend as in declaration(). endpoint()'s numeric form becomes
+     `ID ( pp-number+ )`: gmock-internal-utils.h:65 is
+     `GTEST_DISABLE_MSC_WARNINGS_PUSH_(4100 4805)` + use, and the naive U2 refuses the
+     real TU there [RUN].
+  U3 file start: boundary = !entered_dirty(file) (roots: true), depth 0 (by H3).
+     entered_dirty(f): some include site that can enter f (Entered; SkippedOnce /
+     SkippedGuard via inc.file; skipped-arm via SkippedInclusion Found(f)) is not at
+     (depth 0, boundary).
+  U4 at an include-family directive: Exit = Clean -> boundary := true; Inherit ->
+     unchanged; Dirty -> boundary := false. Exit of a file instance is the existing
+     boundary rule run on three values, Dirty < Inherit < Clean: start Inherit (= "as at
+     entry"); a code token sets Clean (`;` `{` `}`) or Dirty; a nested include applies
+     its own Exit; a conditional group yields the minimum over its arms, and over its
+     entry state when it has no #else. No endpoint() credit in this pass (a file that
+     ends in an empty warning control is Dirty; harmless, see section 3). A site that
+     does not enter: resolved to a read file -> worst Exit of that file's instances
+     seen so far (none yet: Dirty); unresolved -> Inherit
+     (check_skipped_inclusions_for_neutrality already demands a receipt for its arm or
+     refuses the query).
+  U5 wrappers = every macro name with a read list (live or skipped) spelling NAME. A use
+     of one in running text needs depth 0 and boundary; a live one must match a recorded
+     call (today), a skipped one is judged by position. Any read list that references a
+     wrapper name refuses.
+  U6 unchanged: uses.complete(), receipts, directive_positions, closes_declaration,
+     empty_control (now memoized per name, STATE_CHANGE from the node).
+
+2.6 The boundary carry stays exactly as written (Branch.all_boundaries, has_else,
+    incoming). It is now fed a depth that is the same in every C' (H2) and a boundary
+    that survives includes honestly (U3/U4).
+
+2.7 Spec (spec/ast.md near 3223 and 3321): state H1..H6, G1, U1..U5 as the rule set; state
+that H1 and G1 quantify over READ lists and that an open name with an unread external
+definition is A5's business, with A5 extended to "paren-balanced and paste-free".
+No A2' extension is needed: system text is hygiene-checked like user text.
+
+2.8 Step 7 on the same struct (-1816 r2, then -1822) and the F1 rule
+  Per test site: roots = the site's written identifiers; flags and P = union of reach()
+  and reach_pieces() over them; extra = the site's own tokens. Only if flags has PASTE:
+  close_products. Refuse the unit on ESCAPED, can_form("defined", P, extra) or
+  can_form(builtin, P, extra). Tested marks come from for_each_reachable. Step 7 must
+  stay per site: over the whole-TU set the real TU forms `__has_warning` (__has_ +
+  warning) and would refuse [CENSUS]; the annotation names do not (section 3), which
+  is why G1 may use the global set and needs no iteration.
+  F2 cost: no per-site closure; a union of 60-word bitsets per root; products touch only
+  names that contain a newly added piece (Boost.PP table: 512 names, a few pieces each).
+  Memoize the result by root set if profiles still show it.
+  The F1 rule ("refuse the unit when a written `defined` sits where a function-like
+  invocation can start without a written call group") does not conflict. By the lemma
+  an argument list is a written group or lies inside one list, so the only ways to have
+  an invocation without a written `NAME (` pair are the rule's three, and each is a
+  flag: followed list with OPENS_PAREN; pasted callee = DERIVED_CALLEE or a name found
+  by close_products; derived callee = the `(` follows `)` or an identifier run whose
+  members have TAIL_IDENT or EMPTY in reach. Two shapes to name explicitly in that
+  rule, same class: `F EMPTY (defined X)` (callee and group separated by identifiers
+  that vanish) and `APPLY(F, defined X)` (a parameter used as callee: DERIVED_CALLEE).
+  The rule is site-scoped; H1 is the TU-wide form of its third case and applies only
+  to the annotation routes. Both read the same flags.
+
+------------------------------------------------------------------------------------
+3. CHECK AGAINST SHAPES
+------------------------------------------------------------------------------------
+Must keep (real gtest/gmock + LLVM headers):
+  whole TU hygiene: 7185 live + 20389 skipped lists, 0 unbalanced; 705 instances, 36393
+    arms, 0 sibling disagreements, 0 includes at depth, 0 bad file ends, 0 lexer
+    errors, 0 conditionals without a row [RUN, prototype in the scratch copy].
+  GTEST_DISABLE_MSC_WARNINGS_POP_() before #endif: endpoint() + carry, unchanged.
+  GTEST_IMPL_CMP_HELPER_ ending in } then #undef then a use (gtest.h:1472):
+    closed_calls + carry, unchanged; the list is balanced.
+  the 28 uses directly after a directive in the gtest sources (16 in the TU): preceded
+    by #if/#ifdef/#elif/#else/#endif/#undef; no arm in front of them ends in an include
+    (checked the 10 after #endif by hand). All 229 raw uses are at `;` `}` `{`,
+    class/struct/friend, a directive, or one empty warning control [CENSUS]. No use is
+    a file's first code token. 10 gtest/gmock headers end in POP_() and 2 llvm-c
+    headers in LLVM_C_EXTERN_C_END (Dirty under U4): no use follows their include.
+  GTEST_DECLARE_* / GMOCK_DECLARE_* wrappers: live, single definition, no list in the TU
+    references them.
+  G1: GTEST_API_, GTEST_INTERNAL_DEPRECATED, GTEST_DECLARE_bool_, GMOCK_DECLARE_bool_,
+    LLVM_ABI, API, OLD, `defined` are not decomposable over U (2975 list pieces + 615
+    argument pieces; 595 of 5344 names reach ##) [CENSUS]. With # counted as paste,
+    GTEST_API_ = GTEST_+A+P+I+_ and the real TU refuses: the split matters.
+  Not reproduced end to end: my hand-built flags end in Unknown(NeverEnteredHeader) at
+    the generic gate, after export_annotation::prove succeeded. The implementer must
+    run the reviewer's exact VFS command.
+Must refuse:
+  F1(a) [RUN: head certifies]: H1 (BEGIN unbalanced) and H2 (the `)` arm).
+  F1(b) round-2 BEGIN/ID and S1 lines inside #if HIDE: H1 (skipped lists are read).
+  F1(c) [RUN: head certifies]: H1 and H4.
+  Round-2 paste repros and -1795 F2: G1.
+  New, all [RUN: head certifies] and [CLANG]:
+    B raw `IGNORE(` in a skipped arm, `;` after #endif ......... H2
+    C live `BEGIN ;`, skipped `#define BEGIN IGNORE(` .......... H1 (+H2)
+    F opener at the end of a header that does not spell NAME ... H4 (all files)
+    D/E `static` (skipped or live) then #include "decl.h" ...... U3
+    J header ending in `#if HIDE static #endif`, then a use .... U4
+    N `static` + guard-skipped re-inclusion of a use header .... U3
+    M `PRE API int hidden();`, PRE empty live, `static` skipped  U2
+
+------------------------------------------------------------------------------------
+4. COST (debug build; the reviewer's 0.15 s / 1.0-1.4 s / 35-47 s are debug figures:
+   I measure 0.12-0.18 s base and 40.2 s on head with the same binary)
+------------------------------------------------------------------------------------
+Head, one GTEST_API_ query: may_form 38.6 s; may_spell 0.35-0.38 s (kiln_lex::clean of
+every instance containing a backslash, 705 instances); expansion loop 0.20-0.24 s
+(empty_control -> macro_state_changes linear scans for 51867 expansions); the real use
+scans (21 instances, 809 KB) about 0.05 s; Uses::read and the decl loop 0.05 s each.
+So F4 has three parts, not one.
+Both structs, once per TU: MacroClosure 0.07-0.12 s (27574 lists); TextShape over all 705
+instances (11.7 MB, 1.32 M tokens) 0.4-0.5 s; SCC over 5.3 k names: milliseconds.
+About 0.5-0.6 s debug, paid by the first query of a TU (the closure is already there
+when the config-scope index was built). Release is unmeasured; expect
+an order of magnitude less.
+Per query after that: hygiene O(1); G1 is O(len(NAME)^2) hash lookups; file selection is
+a substring search (milliseconds); expansion loop memoized per definition; use scans
+0.05 s. Expected 0.2-0.3 s against the 0.15 s base, instead of 35-47 s. Without the
+cache slots every query pays the build: about 0.7 s. Take the slots.
+
+------------------------------------------------------------------------------------
+5. PACKAGE PLAN
+------------------------------------------------------------------------------------
+Order: -1816 r2 -> -1793 r4 -> -1795 r3 -> -1822. -1815 is not touched.
+-1816 r2 (builds MacroClosure):
+  1. FIRST commit: macro_closure.rs exactly as 2.2, with unit tests on the struct alone
+     (flags, closure over a cycle, can_form, close_products on an INC_n table), plus the
+     PlacementIndex::macro_closure slot. Atom moves into it (cond_reach re-exports).
+     This commit is what -1793 r4 builds on, so its API does not move in review.
+  2. cond_reach: Inputs::define also feeds the Builder; Reach::collect/derive/follow
+     and the per-site candidate scan are replaced by 2.8; the F1 rule on the flags.
+  3. Perf pins: the review's 100-site and 200-site Boost.PP cases.
+-1793 r4 (depends_on -1816; builds on its first commit; builds TextShape):
+  1. text_shape.rs: H2..H6, args, include_exit / entered_dirty / odd_ident; the
+     PlacementIndex::text_shape slot. H2 ported from -1795 commit 8e99ccca7.
+  2. Delete annotation_paste.rs (Macros, reachable, products, Scan, may_form);
+     positions() ends with H1 + G1 on NAME and wrappers.
+  3. Sites::scan: U2 (+ endpoint pp-number+), U3, U4, U5; empty_control memoized per
+     name; may_spell replaced by contains || odd_ident.
+  4. Spec text as in 2.7. Tests below. Measure the reviewer's VFS query and the
+     all-headers libstdc++ TU; record first-query and second-query time.
+  If -1793 is not coupled to -1816: r4 takes the first commit of
+  -1816 r2 by merging that branch point, nothing else. Do not write a second closure.
+-1795 r3 (rebased on r4; its repoint): delete Macros::{record, read_strict,
+  read_scratch, file_pieces, may_form, check}, the `strict` flag, nested_arm, the
+  per-fragment may_form in fragment() and read_directive(), and Context.brackets unless
+  its grammar needs it. Feed scratch sources into the Builder (DefOrigin::Scratch) and
+  into the TextShape pass: that closes its F2 and the cross-header order problem
+  read_scratch was written for. Keep deprecated_annotation.rs (site grammar,
+  directive_ok, replacement shapes); take U3/U4 from the shared scan.
+-1822 (after -1816): replace -1785 check_unevaluated's per-condition reach +
+  pieces.can_form("defined") by the 2.8 site query.
+
+Tests (every rule: a refusing case, an accepting twin, a mutant that must die):
+  H1  F1(a), F1(b), F1(c), C | twin: balanced `#define BEGIN IGNORE()` |
+      mutants: "live lists only" (C), "skipped lists only" (F1(a)).
+  H2  B | twin: both arms open the same call, closed after #endif |
+      mutants: "taken exit only" = head (B), "every arm neutral" (twin).
+  H3/H4 F | twin: header with a balanced call | mutant: "only files spelling NAME" (F).
+  U2  M | twin: `CTL(4100 4805) API int f();` with a certified empty control |
+      mutants: "parsed waives the prefix" (M), "one number only" (twin).
+  U3/U4 D, E, J, N | twins: directive-only export header then a use; header ending in
+      `}` then a use; `static int x;` + include + leading use |
+      mutants: "file starts at boundary" (D, E, N), "include keeps boundary" (J),
+      "not-entered include is transparent" (N).
+  U5  skipped-only wrapper used in a skipped argument; list referencing a wrapper.
+  G1  round-2 repros, -1795 F2, `CAT EMPTY (AP, I)`, `APPLY(CAT, AP, I)`,
+      `#if CAT(AP,I)`, group open across #if | twins: `CAT(AP, J)`, `STR(AP) STR(I)` |
+      mutants: "live lists only" (F2), "callee must be adjacent" (CAT EMPTY),
+      "# counts as ##" (STR twin).
+  Carry: M8 stays a required-to-die mutant (real gtest and the 6 positive tests).
+  Cost pin without a clock: each struct is built once per TU (counter), and a query lexes
+  only instances that spell NAME or a wrapper (byte counter).
+
+------------------------------------------------------------------------------------
+6. WRONG BEYOND F1 / F4
+------------------------------------------------------------------------------------
+ 1-4. The four reasons of section 1, each confirmed on head [RUN]: skipped-arm depth
+    discarded at #endif (B); live fragment with a skipped unbalanced alternative, which
+    the "check skipped fragments" direction cannot see (C); include boundaries (D, E,
+    F, J, N); the parsed-prefix shortcut (M).
+ 5. Paste flag is set by # as well as ##; real gtest certifies only through
+    per-fragment locality. Over all TU identifiers GTEST_API_ splits four ways. [CENSUS]
+ 6. F4 is three costs: may_form, may_spell (0.35 s), the expansion loop (0.2 s). [RUN]
+ 7. Wrappers are live definitions only; a skipped-only wrapper and a list referencing a
+    wrapper are unchecked. Predicted from reading, not run.
+ 8. range_tokens' 32-token cap makes skipped_define_tokens return None for long
+    defines; harmless for NAME's own rows today, wrong for the closure feed. [RUN]
+ 9. The spec does not say that open names with unread definitions are outside this
+    proof (A5); a reader takes route (b) as closed over all macros.
+10. -1795 at 0beeb58e6: strict hygiene only on its own route; H1 rebuilt per query
+    (27574 relexes) and read_scratch lexes every scratch file per query; skipped
+    fragments still go through per-fragment may_form (F4's cost class, and all scratch
+    text counts as skipped); its tests are synthetic, so the all-instance strict scan
+    had not met libstdc++ before my run (it passes: 0 disagreements).
+
