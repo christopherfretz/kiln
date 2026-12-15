@@ -3490,21 +3490,21 @@ The position must satisfy each step in order.
        uncertified skipped `#include` in a non-live arm) compose cleanly and
        report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
        `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
-       An admitted A5 waiver takes precedence for its own hazard, including an
-       unknown name set under `DiscoverAll`, except when A6 is enabled and the
-       same hazard also admits an exact combined A5+A6 pair waiver (an exact
-       `A5Deps::Known` set admitted by `options.a5` paired with a non-empty
-       `A6Deps::Known` arm set; WP-5317, WP-5325). In that case, the standalone
-       `A5 = Unknown` waiver yields to the exact combined A5+A6 pair in both
-       the placement walk and the diagnostic `placement_hazards` report (keeping
-       the `Ok` verdict unchanged while recording the exact `Known` A5 macro set
-       and A6 arm receipts instead of `Unknown`). Standalone `A5 = Unknown`
-       retains precedence whenever A6 is off, `options.a5` does not admit the
-       pair's macro set, the pair's A6 receipt is incomplete or hits
-       `LiveConflict`, the pair itself has `Unknown` A5, or no exact combined
-       A5+A6 pair exists (for example when only a standalone A6 waiver coexists
-       with `A5 = Unknown`). A6 contributes no arm for a hazard already covered
-       by a winning standalone A5 waiver. An independent hazard that requires A6
+       An admitted standalone `A5 = Unknown` waiver yields only when A6 is
+       enabled and the same hazard also admits an exact combined A5+A6 pair
+       waiver (an exact `A5Deps::Known` set admitted by `options.a5` paired with
+       a non-empty `A6Deps::Known` arm set; WP-5317, WP-5325); an admitted
+       standalone `A5 = Known` waiver always takes precedence for its own
+       hazard. When standalone `A5 = Unknown` yields, both the placement walk
+       and the diagnostic `placement_hazards` report keep the `Ok` verdict
+       unchanged while recording the exact `Known` A5 macro set and A6 arm
+       receipts instead of `Unknown`. Standalone `A5 = Unknown` retains
+       precedence whenever A6 is off, `options.a5` does not admit the pair's
+       macro set, the pair's A6 receipt is incomplete or hits `LiveConflict`,
+       the pair itself has `Unknown` A5, or no exact combined A5+A6 pair exists
+       (for example when only a standalone A6 waiver coexists with
+       `A5 = Unknown`). A6 contributes no arm for a hazard already covered by a
+       winning standalone A5 waiver. An independent hazard that requires A6
        still contributes its full receipt, even when an earlier hazard made the
        aggregate A5 set unknown. For example, if H1 admits standalone A5 with
        unknown names or standalone A6 with arm X (with no exact A5+A6 pair), and

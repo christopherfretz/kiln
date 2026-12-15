@@ -16787,4 +16787,99 @@ mod tests {
             assert!(!diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
         }
     }
+
+    /// WP-5325: `summarize_uncancelled_hazards` routes an `A5 = Unknown` hazard
+    /// into the `a5_unknown_or_both` bucket only when its combined A5+A6 pair
+    /// carries `A5Deps::Known(_)` and a non-empty `A6Deps::Known(arms)`.
+    /// Inexact pairs (`A5Deps::Unknown`, `A6Deps::Unknown`, or empty `A6Deps::Known`)
+    /// stay in the standalone `a5_only` bucket and do not taint an exact sibling.
+    #[test]
+    fn wp5325_summarize_uncancelled_hazards_inexact_pair_unit() {
+        let sm = SourceManager::new();
+        let f = sm.add_virtual("summary_pair.cpp", " ".repeat(64)).unwrap();
+        let base = sm.loc(f, 0);
+        let loc_exact = base.with_offset(10);
+        let loc_inexact = base.with_offset(30);
+
+        let pair_arm = WaivedArmTarget::ConditionalArm {
+            file: "summary_pair.cpp".to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (0, 6),
+            condition_text: "#ifdef _AIX".to_owned(),
+        };
+        let exact_a5 = A5Deps::single("INT64_MAX");
+        let exact_a6 = A6Deps::Known([pair_arm].into());
+        let other_a5 = A5Deps::single("OTHER");
+        let unk_exact =
+            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, Some("INT64_MAX".to_owned()));
+        let unk_other =
+            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, Some("OTHER".to_owned()));
+
+        let make_scan = |hazards: Vec<Hazard>| InstanceScan {
+            row_mismatch: false,
+            hazards,
+            unterminated: Vec::new(),
+            dirs: Vec::new(),
+            cond_rows: Vec::new(),
+            cond_boundary: FxHashMap::default(),
+            cond_boundary_a6: FxHashMap::default(),
+            closed_chains: Vec::new(),
+            mentions: Vec::new(),
+            entered_children: Vec::new(),
+            entered_sys_children: Vec::new(),
+            skipped_guard_children: Vec::new(),
+            ends_at_boundary: true,
+            live_ends_at_boundary: true,
+            live_boundary_a6_deps: A6Deps::None,
+            top_brace_depth: 0,
+            top_brace_min: 0,
+            has_opaque_top_hot: false,
+            sound_guard_opener: None,
+            shield_at: None,
+            dead_ifndef_guard: None,
+            macro_ops: Vec::new(),
+            all_macro_ops: FxHashSet::default(),
+            has_opaque_macro_effect: false,
+            assumptions: Vec::new(),
+            all_assumptions: PlacementAssumptions::NONE,
+        };
+
+        let inexact_pairs = [
+            ("pair_unknown_a5", (unk_other.clone(), exact_a6.clone())),
+            ("pair_unknown_a6", (other_a5.clone(), A6Deps::Unknown)),
+            ("pair_empty_a6_arms", (other_a5, A6Deps::Known(BTreeSet::new()))),
+        ];
+
+        for (label, inexact_pair) in inexact_pairs {
+            let h_exact =
+                Hazard::a5_waivable(loc_exact, None, HazardCause::OpenByTest, unk_exact.clone())
+                    .with_a5_and_a6(Some((exact_a5.clone(), exact_a6.clone())));
+            let mut h_inexact =
+                Hazard::a5_waivable(loc_inexact, None, HazardCause::OpenByTest, unk_other.clone());
+            h_inexact.waived_by_a5_and_a6 = Some(Box::new(inexact_pair));
+
+            let out = make_scan(vec![h_exact, h_inexact]).summarize_uncancelled_hazards(false);
+            assert_eq!(out.len(), 2, "{label}: exact and inexact hazards must stay separate");
+
+            assert_eq!(out[0].0, loc_exact, "{label}: exact bucket location");
+            assert_eq!(out[0].1.waived_by_a5.as_deref(), Some(&unk_exact), "{label}: exact a5_unk");
+            assert_eq!(
+                out[0].1.waived_by_a5_and_a6.as_deref(),
+                Some(&(exact_a5.clone(), exact_a6.clone())),
+                "{label}: exact pair must stay untainted"
+            );
+
+            assert_eq!(out[1].0, loc_inexact, "{label}: standalone a5_only bucket location");
+            assert_eq!(
+                out[1].1.waived_by_a5.as_deref(),
+                Some(&unk_other),
+                "{label}: inexact hazard stays standalone A5 = Unknown"
+            );
+            assert!(
+                out[1].1.waived_by_a5_and_a6.is_none(),
+                "{label}: inexact pair must not be retained on standalone a5_only bucket"
+            );
+        }
+    }
 }
