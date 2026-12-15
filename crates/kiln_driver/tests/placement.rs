@@ -15662,7 +15662,10 @@ int stay();
 }
 
 /// WP-5304, spec/ast.md §4.3.1: real hosted `<stdint.h>` with the exact
-/// `UINT32_MAX` / `UINT32_C` `#error` guard chains certifies with default options.
+/// `UINT32_MAX` / `UINT32_C` `#error` guard chains refuses without A6 (because
+/// the resource `<stdint.h>` wrapper dispatches via `#if __STDC_HOSTED__ &&
+/// __has_include_next(<stdint.h>)` with a freestanding `#else` arm) and
+/// certifies under A6 with that exact `#else` receipt and `A5=None`.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn wp5304_terminal_error_arm_certifies_hosted_stdint_uint32_max() {
@@ -15685,8 +15688,32 @@ int stay();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
             let cut = before(source, "int stay();");
-            let placed = u.at(cut).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
-            assert_eq!(placed.opening, u.ns("legacy"), "{compat}");
+            assert!(
+                u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                "{compat}: hosted resource <stdint.h> must refuse without A6",
+            );
+            let ev = u
+                .at_opts(cut, &PlacementOptions::with_a6())
+                .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(ev.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None, "{compat}");
+            let AssumedObservedArms::Known(arms) = &ev.assumed_observed_arms else {
+                panic!("{compat}: expected Known resource <stdint.h> arm: {ev:?}");
+            };
+            let arm_targets: Vec<_> = arms
+                .iter()
+                .filter_map(|arm| match arm {
+                    WaivedArmTarget::ConditionalArm { file, condition_text, .. } => {
+                        Some((file.as_str(), condition_text.as_str()))
+                    }
+                    WaivedArmTarget::SkippedInclude { .. } => None,
+                })
+                .collect();
+            let [(wrapper, "#else")] = arm_targets.as_slice() else {
+                panic!("{compat}: expected only the resource header #else arm: {arms:?}");
+            };
+            assert!(wrapper.ends_with("/resource/include/stdint.h"), "{compat}: {wrapper}");
+            assert_eq!(arms.len(), 1, "{compat}: {arms:?}");
         });
     }
 }
@@ -16458,5 +16485,260 @@ fn wp5304_terminal_error_arm_refuses_user_macro_mutations() {
                 );
             });
         }
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: fail-closed twins for forced-include prefixes
+/// (`-include`/`-imacros`), real include-guard requirements, platform macro
+/// mutations / conditional or late platform definitions, predefined macros,
+/// nested separate non-terminal tests, and unread skipped `#include`s.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5304_terminal_error_arm_prefix_real_guard_and_platform_twins() {
+    let dir = scratch::scratch("wp5304-terminal-error-hardening");
+    let sys = dir.join("sys");
+    std::fs::create_dir(&sys).unwrap();
+    let sys_args = ["-isystem", sys.to_str().unwrap()];
+
+    // Prefix headers (`-include` / `-imacros`).
+    let chk_prefix = dir.join("chk_prefix.h");
+    std::fs::write(&chk_prefix, "#ifdef X\n#error \"X\"\n#endif\n").unwrap();
+
+    // Non-real include guard headers (missing `#define`, or guard tested elsewhere).
+    std::fs::write(
+        dir.join("no_def_ifndef.h"),
+        "#ifndef Z\n#ifdef X\n#error \"X\"\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("no_def_not_defined.h"),
+        "#if !defined(Z)\n#ifdef X\n#error \"X\"\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("tested_elsewhere.h"),
+        "#ifndef CHK_TESTED_H\n#define CHK_TESTED_H\n#ifdef X\n#error \"X\"\n#endif\n#endif\n",
+    )
+    .unwrap();
+
+    // Platform mutation / conditional-def / late-def headers.
+    std::fs::write(sys.join("u_undef.h"), "#undef X\n").unwrap();
+    std::fs::write(sys.join("u_push.h"), "#pragma push_macro(\"X\")\n#undef X\n").unwrap();
+    std::fs::write(sys.join("d_cond.h"), "#ifndef X\n#define X 1\n#endif\n").unwrap();
+    std::fs::write(sys.join("d_late.h"), "#define X X\n").unwrap();
+
+    let plain_user_src = "namespace legacy {\nint X();\nint stay();\n}\n";
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // 1. Forced-include prefix files (`-include` and `-imacros`) refuse
+        //    both without A6 and under A6.
+        for flag in ["-include", "-imacros"] {
+            let flags = [flag, chk_prefix.to_str().unwrap()];
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &flags,
+                plain_user_src,
+                PpRecordScope::Full,
+                |u| {
+                    let cut = before(plain_user_src, "int stay();");
+                    assert!(
+                        u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                        "{compat} {flag}: prefix terminal guard must refuse without A6",
+                    );
+                    assert!(
+                        u.at_opts(cut, &PlacementOptions::with_a6()).is_err(),
+                        "{compat} {flag}: prefix terminal guard must refuse under A6",
+                    );
+                },
+            );
+        }
+
+        // 2. Non-real include guards (no `#define Z`) refuse without A6 and
+        //    require the enclosing guard's implicit `#else` receipt under A6.
+        for hdr_name in ["no_def_ifndef.h", "no_def_not_defined.h"] {
+            let src = format!("#include \"{hdr_name}\"\n{plain_user_src}");
+            with_front_end(dir.as_ref(), compat, &[], &src, PpRecordScope::Full, |u| {
+                let cut = before(&src, "int stay();");
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                    "{compat} {hdr_name}: header without #define Z must refuse without A6",
+                );
+                let ev = u.at_opts(cut, &PlacementOptions::with_a6()).unwrap_or_else(|e| {
+                    panic!("{compat} {hdr_name}: should certify under A6 with arm receipt: {e:?}")
+                });
+                let hdr = u.file(hdr_name);
+                let hdr_text = u.sm.text(hdr);
+                let last_endif = u32::try_from(hdr_text.rfind("#endif").unwrap()).unwrap();
+                let expected = BTreeSet::from([WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(hdr).to_owned(),
+                    chain_id: 0,
+                    arm_index: 1,
+                    byte_range: (last_endif, last_endif + 6),
+                    condition_text: "implicit #else".to_owned(),
+                }]);
+                assert_eq!(
+                    ev.assumed_observed_arms,
+                    AssumedObservedArms::Known(expected),
+                    "{compat} {hdr_name}",
+                );
+            });
+        }
+
+        // 3. Real guard whose macro `CHK_TESTED_H` is tested elsewhere in the
+        //    TU refuses without A6.
+        let tested_guard_src = "\
+#include \"tested_elsewhere.h\"
+#ifdef CHK_TESTED_H
+int seen;
+#endif
+namespace legacy {
+int X();
+int stay();
+}
+";
+        with_front_end(dir.as_ref(), compat, &[], tested_guard_src, PpRecordScope::Full, |u| {
+            let cut = before(tested_guard_src, "int stay();");
+            assert!(
+                u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                "{compat}: guard macro tested elsewhere must refuse without A6",
+            );
+        });
+
+        // 4. Platform `#undef X` and `#pragma push_macro("X") / #undef X`
+        //    between mention and `#ifdef X / #error` refuse under both A6 OFF
+        //    and A6 ON.
+        for hdr in ["u_undef.h", "u_push.h"] {
+            let src = format!(
+                "namespace legacy {{\nint X();\nint stay();\n}}\n#include <{hdr}>\n#ifdef X\n#error \"X\"\n#endif\n"
+            );
+            with_front_end(dir.as_ref(), compat, &sys_args, &src, PpRecordScope::Full, |u| {
+                let cut = before(&src, "int stay();");
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                    "{compat} {hdr}: platform mutation must refuse without A6",
+                );
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::with_a6()).is_err(),
+                    "{compat} {hdr}: platform mutation must refuse under A6",
+                );
+            });
+        }
+
+        // 5. `#if !defined(X) / #error` refuses for predefined `__INT_MAX__`,
+        //    conditional platform `#define` (`sys/d_cond.h`), and late platform
+        //    `#define` included after the mention (`sys/d_late.h`), under both
+        //    A6 OFF and A6 ON.
+        let defined_guard_refusals = [
+            (
+                "predefined-int-max",
+                "#if !defined(__INT_MAX__)\n#error \"missing\"\n#endif\nnamespace legacy {\nint f(int = __INT_MAX__);\nint stay();\n}\n",
+            ),
+            (
+                "conditional-platform-def",
+                "#include <d_cond.h>\n#if !defined(X)\n#error \"missing\"\n#endif\nnamespace legacy {\nint f(int = X);\nint stay();\n}\n",
+            ),
+            (
+                "late-platform-def-after-mention",
+                "namespace legacy {\nint X();\nint stay();\n}\n#include <d_late.h>\n#if !defined(X)\n#error \"missing\"\n#endif\n",
+            ),
+        ];
+        for (label, src) in defined_guard_refusals {
+            with_front_end(dir.as_ref(), compat, &sys_args, src, PpRecordScope::Full, |u| {
+                let cut = before(src, "int stay();");
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                    "{compat} {label}: must refuse without A6",
+                );
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::with_a6()).is_err(),
+                    "{compat} {label}: must refuse under A6",
+                );
+            });
+        }
+
+        // 6. Nested separate non-terminal test of `X` must refuse under A6 ON
+        //    with `ConditionalArmChangesScope`.
+        let nested_sep_src = "\
+#ifndef Z
+#ifdef X
+#error \"X\"
+#endif
+#endif
+#ifdef X
+int has_x;
+#endif
+namespace legacy {
+int X();
+int stay();
+}
+";
+        with_front_end(dir.as_ref(), compat, &[], nested_sep_src, PpRecordScope::Full, |u| {
+            let cut = before(nested_sep_src, "int stay();");
+            assert!(
+                matches!(
+                    u.at_opts(cut, &PlacementOptions::with_a6()),
+                    Err(R::ConditionalArmChangesScope { .. })
+                ),
+                "{compat}: nested separate non-terminal test must refuse under A6",
+            );
+        });
+
+        // 7. Real-guard-only terminal guard inside a guarded header combined
+        //    with an unread (opaque) skipped `#include` after the header's
+        //    inclusion in the main file (Rule E passes via the header's guard
+        //    shield, so A6 OFF refuses solely due to `!any_unread_skipped_include`
+        //    on the terminal guard).
+        let unread_hdr = concat!(
+            "#ifndef UNREAD_TARGET_H\n",
+            "#define UNREAD_TARGET_H\n",
+            "#ifdef X\n",
+            "#error \"X\"\n",
+            "#endif\n",
+            "namespace legacy {\n",
+            "int X();\n",
+            "int stay();\n",
+            "}\n",
+            "#endif\n",
+        );
+        std::fs::write(dir.join("unread_target.h"), unread_hdr).unwrap();
+        let unread_inc_src = "\
+#include \"unread_target.h\"
+#ifdef UNSEEN
+#include UNSEEN_HDR
+#endif
+";
+        with_front_end(dir.as_ref(), compat, &[], unread_inc_src, PpRecordScope::Full, |u| {
+            let hdr = u.file("unread_target.h");
+            let cut = before(unread_hdr, "int stay();");
+            assert!(
+                u.check_opts(hdr, cut, &PlacementOptions::off()).is_err(),
+                "{compat}: unread skipped include must refuse unconditional terminal guard without A6",
+            );
+            let ev = u.check_opts(hdr, cut, &PlacementOptions::with_a6()).unwrap_or_else(|e| {
+                panic!("{compat}: unread skipped include should certify under A6: {e:?}")
+            });
+            let arm_text = "#ifdef UNSEEN";
+            let arm_start = u32::try_from(before(unread_inc_src, arm_text)).unwrap();
+            let inc_text = "#include UNSEEN_HDR";
+            let inc_start = u32::try_from(before(unread_inc_src, inc_text)).unwrap();
+            let expected = BTreeSet::from([
+                WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(u.main).to_owned(),
+                    chain_id: 0,
+                    arm_index: 0,
+                    byte_range: (arm_start, arm_start + u32::try_from(arm_text.len()).unwrap()),
+                    condition_text: arm_text.to_owned(),
+                },
+                WaivedArmTarget::SkippedInclude {
+                    file: u.sm.file_name(u.main).to_owned(),
+                    chain_id: 0,
+                    arm_index: 0,
+                    byte_range: (inc_start, inc_start + u32::try_from(inc_text.len()).unwrap()),
+                    include_text: inc_text.to_owned(),
+                },
+            ]);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(expected), "{compat}");
+        });
     }
 }

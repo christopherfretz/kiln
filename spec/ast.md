@@ -3457,9 +3457,11 @@ The position must satisfy each step in order.
      **Terminal `#error` alternative arm (WP-5304):** A single-predicate
      definedness opener (`#ifdef X`, `#ifndef X`, `#if defined(X)`,
      `#if defined X`, `#if !defined(X)`, or `#if !defined X`, with no extra
-     tokens and no lex errors) in an entered user file whose non-taken
-     alternative arm is *terminal* can close `X` subject to whole-unit mutation
-     and reachability gates. An alternative arm is *terminal* only when it was
+     tokens and no lex errors) in an entered non-prefix user file (never in a
+     `-include`, `-imacros`, or PCH-prefix file, which A3' allows dropping)
+     under a full, complete `PpRecord` whose non-taken alternative arm is
+     *terminal* can close `X` subject to whole-unit mutation, polarity, and
+     reachability gates. An alternative arm is *terminal* only when it was
      evaluated `NotTaken` (never `Taken` and never `Dead` inside a skipped
      outer arm), closes cleanly at `#elif*`, `#else`, or `#endif`, contains at
      least one top-level `#error` directive, and contains nothing else except
@@ -3472,18 +3474,46 @@ The position must satisfy each step in order.
      `#include*`, unknown directive, running-text token, lex error, compound
      condition, or unterminated chain disqualifies the arm fail-closed.
      Furthermore, the terminal-guard waiver is refused (under both A6 OFF and
-     A6 ON) if `X` has *any* `#define`, `#undef`, or `push_macro`/`pop_macro`
-     in user text (live or skipped), any command-line `-D`/`-U`, `all_unstable`
-     taint, or any separate non-terminal conditional test in the unit.
-     - **Unconditional (no assumption, A6 OFF and A6 ON):** `X` is excluded
-       from **E** without any A6 assumption *only* when no unread skipped
-       `#include` exists and at least one certified terminal `#error` guard of
-       `X` is enclosed solely by confirmed A4 include guards (both inside its
-       own file and along its `#include` chain).
-     - **Nested under live non-guard conditionals (A6 ON only):** When every
-       certified terminal `#error` guard of `X` is enclosed by one or more
-       live non-guard conditionals (in-file or along its `#include` chain) or
-       an unread skipped `#include` exists, `X` remains in **E** (refused
+     A6 ON) if `X` is a compiler builtin, has *any* user `#define`, `#undef`,
+     or `push_macro`/`pop_macro` (live or skipped), any platform `#undef` or
+     `push_macro`/`pop_macro` (live or skipped), any command-line `-D`/`-U`,
+     `all_unstable` taint, or any separate non-terminal conditional test in the
+     unit. Polarity gates:
+     - *Proves-undefined form (`#ifdef X / #error`, `#if defined(X) / #error`,
+       or `#ifndef X / ... / #else / #error`):* additionally requires that `X`
+       is not predefined (`<built-in>`) and has no `#define` anywhere in user
+       or platform text (live or skipped).
+     - *Proves-defined form (`#ifndef X / #error`, `#if !defined(X) / #error`,
+       or `#ifdef X / ... / #else / #error`):* because this form proves only
+       definedness at the guard and not `X`'s replacement list, it certifies
+       only when `X` is not predefined (`<built-in>` / builtin), has *exactly
+       one* live file `#define` located in a non-prefix TU-scope platform
+       header, that `#define` is unconditional within its header (enclosed only
+       by a real system include guard not naming `X`), every skipped `#define`
+       of `X` (if any) is limited to the audited shipped resource `<stdint.h>`
+       freestanding `#else` arm (recorded as an A6 receipt), any non-guard
+       enclosing conditional on the provider header's `#include` chain (in
+       user or system headers such as `<cstdint>` or resource `<stdint.h>`,
+       with no arm testing `X` and no `LiveConflict`) is waived explicitly via
+       its A6 arm receipts, and that platform `#define` was entered strictly
+       before both the terminal guard and every mention of `X` (direct or via
+       `body_refs`).
+     - **Real include-guard requirement and unconditional waiver (A6 OFF and
+       A6 ON):** An enclosing conditional counts as a *real include guard* only
+       if it is a confirmed whole-file `#ifndef G` / `#if !defined(G)` guard
+       immediately followed by an empty `#define G` (no intervening tokens or
+       directives) whose macro `G` is tested nowhere else in the TU. `X` is
+       excluded from **E** without any A6 assumption *only* when no unread
+       skipped `#include` exists, the provider needs no A6 receipt, and at
+       least one certified terminal `#error` guard of `X` is enclosed solely by
+       real include guards (both inside its own file and along its `#include`
+       chain).
+     - **Nested or guarded-provider waiver (A6 ON only):** When every certified
+       terminal `#error` guard of `X` is enclosed by one or more non-real-guard
+       conditionals (in-file or along its `#include` chain, including wrappers
+       without `#define G` or guards tested elsewhere), its platform provider
+       requires an A6 receipt (such as the resource `<stdint.h>` `#else` arm),
+       or an unread skipped `#include` exists, `X` remains in **E** (refused
        identically to base when A6 is OFF). Under A6 ON, mentions of `X` (and
        platform/fixed macro chains referencing `X`, such as `<stdint.h>`'s
        `UINT32_MAX` via `UINT32_C`) whose only hotness comes from being
@@ -3491,16 +3521,20 @@ The position must satisfy each step in order.
        no unclosed paste once terminal-guarded names are treated as non-open,
        and no non-terminal-guarded callee or argument hazard) may be waived by
        recording an exact `WaivedArmTarget::ConditionalArm` receipt for every
-       non-live arm of every enclosing non-guard conditional chain (both
-       in-file and along the `#include` chain, plus any unread skipped
-       `#include` receipts). Any `LiveConflict` or unidentifiable enclosing
-       arm fails closed.
-     *Soundness:* Under A1, a compiling configuration `C'` that reaches the
-     terminal guard can never take the `#error` arm, and with no user-text
-     `#define`/`#undef`/`push_macro`/`pop_macro` of `X`, the macro's state
-     cannot be altered before or after the guard; when nested, the A6 receipts
-     guarantee every observed configuration enters the enclosing live arm(s)
-     and reaches the guard.
+       non-live arm of every enclosing non-real-guard conditional chain (both
+       in-file and along the `#include` chain, plus any provider and unread
+       skipped `#include` receipts). Any `LiveConflict` or unidentifiable
+       enclosing arm fails closed.
+     *Soundness:* Under A1, a compiling configuration `C'` that reaches a
+     non-prefix terminal guard can never take the `#error` arm. For
+     proves-undefined guards, the absence of any user/platform `#define`,
+     `#undef`, `push_macro`, `pop_macro`, or predefinition guarantees `X`
+     remains undefined across the TU; for proves-defined guards, the single
+     unconditional platform `#define` entered strictly before the guard and
+     every mention pins `X`'s active definition at every mention; when nested
+     or behind a guarded provider, the A6 receipts guarantee every observed
+     configuration enters the enclosing live arm(s) and reaches both the
+     provider and the guard.
    - *platform*: has a read definition, all in platform text (TU-scope system
      headers and `<built-in>` before `<command line>`), and is not open; a
      name defined in both platform and user text is a user name.

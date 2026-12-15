@@ -1187,6 +1187,14 @@ struct NameTable {
     /// Names explicitly targeted by `#pragma push_macro` / `pop_macro` or a
     /// `_Pragma` string naming `push_macro` / `pop_macro`.
     pragma_pushed_or_popped: FxHashSet<Symbol>,
+    /// Names targeted by `#undef`, `#pragma push_macro`, `#pragma pop_macro`, or
+    /// `_Pragma("push_macro/pop_macro(...)")` anywhere in a scanned platform
+    /// (system) header (live or skipped; used by terminal `#error` guard checks,
+    /// WP-5304).
+    platform_undef_or_pragma: FxHashSet<Symbol>,
+    /// True if any scanned platform header contains an unparseable `push_macro`
+    /// / `pop_macro` directive or string (disqualifies terminal `#error` guards).
+    platform_pragma_all_opaque: bool,
     /// Identifiers exempted from A3' definedness tests because they appeared
     /// inside a feature-test operator or certified wrapper operand (WP-5274).
     feature_test_exempted: FxHashSet<Symbol>,
@@ -1202,6 +1210,8 @@ impl NameTable {
             has_non_empty_def: FxHashSet::default(),
             used_in_body_or_running: FxHashSet::default(),
             pragma_pushed_or_popped: FxHashSet::default(),
+            platform_undef_or_pragma: FxHashSet::default(),
+            platform_pragma_all_opaque: false,
             feature_test_exempted: FxHashSet::default(),
         }
     }
@@ -2599,6 +2609,10 @@ struct RawInstance {
     /// standing directly inside the guard's opening group (not nested inside
     /// any inner conditional).
     direct_guard_define_hash: Option<Loc>,
+    /// Top-level include guard `(opener, macro)` whose `#ifndef G` /
+    /// `#if !defined(G)` opener was immediately followed by `#define G` with no
+    /// intervening tokens or directives (WP-5304).
+    immediate_guard_define: Option<(CondIx, Symbol)>,
     /// Hash location of the first `#pragma once` outside every conditional in
     /// this file.
     unconditional_pragma_once_hash: Option<Loc>,
@@ -2889,15 +2903,29 @@ struct ScanTarget {
     enclosing_guard: Option<CondIx>,
 }
 
+/// Polarity of a single-predicate definedness terminal `#error` guard (WP-5304).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TerminalGuardKind {
+    /// Surviving path proves the tested macro is undefined (`#ifdef X / #error`
+    /// or `#ifndef X / ... / #else / #error`).
+    ProvesUndefined,
+    /// Surviving path proves the tested macro is defined (`#ifndef X / #error`
+    /// or `#ifdef X / ... / #else / #error`).
+    ProvesDefined,
+}
+
 /// A single-macro definedness test whose non-taken arm is an unconditional
-/// `#error`-only arm, deferred until `confirmed_guards` and all user
-/// `#define`/`#undef`/`push_macro`/`pop_macro` directives are known (WP-5304).
+/// `#error`-only arm, deferred until real include guards and whole-unit macro
+/// definitions/mutations are known (WP-5304).
 struct TerminalErrorGuardCandidate {
     sym: Symbol,
     witness: CondWitness,
+    guard_base: Loc,
+    guard_hash: Loc,
+    kind: TerminalGuardKind,
     /// Every enclosing conditional chain opener in this file and along its
-    /// `#include` chain (candidate include guards are filtered against
-    /// `confirmed_guards` once Pass 1b finishes).
+    /// `#include` chain (filtered against real include guards once Pass 1b
+    /// finishes).
     enclosing_chains: Vec<CondIx>,
 }
 
@@ -5620,14 +5648,25 @@ impl ConfigScopeIndex {
         // `push_macro`/`pop_macro` strings when mentioned inside a conditional arm.
         attach_pragma_macro_witnesses(pp, &confirmed_guards, &raw_instances, &mut table);
 
-        // Resolve deferred terminal `#error` guards once `confirmed_guards` and
-        // all user `#define`/`#undef`/`push_macro`/`pop_macro` directives are
-        // settled, before `table.finalize()` (spec/ast.md §4.3.1, WP-5304).
+        // Resolve deferred terminal `#error` guards once real include guards
+        // and all user/platform definitions and mutations are settled, before
+        // `table.finalize()` (spec/ast.md §4.3.1, WP-5304).
+        let real_include_guards =
+            build_real_include_guards(sm, pp, &confirmed_guards, &raw_instances, &deferred, &table);
         let terminal_error_a6 = resolve_terminal_error_guards(
+            ast,
             sm,
             pp,
+            index,
+            opts,
+            &interner,
             &cond_arm_map,
-            &confirmed_guards,
+            &real_include_guards,
+            &tu_system_instances,
+            &system_includes_user,
+            &prefix_bases,
+            &prefix_order,
+            &raw_instances,
             any_unread_skipped_include,
             &deferred.terminal_error_guards,
             &mut table,
@@ -7531,6 +7570,16 @@ fn lex_system_header_into_table(
             if let TokKind::Identifier(id) = dir_tok.kind {
                 match interner.as_str(id) {
                     "define" => parse_platform_define_into_table(interner, &mut lexer, table),
+                    "undef" => {
+                        let target = lexer.next();
+                        if let TokKind::Identifier(sym) = target.kind {
+                            table.platform_undef_or_pragma.insert(sym);
+                        }
+                        consume_to_eod(&mut lexer, target.kind);
+                    }
+                    "pragma" => {
+                        scan_platform_pragma_directive(sm, interner, &mut lexer, opts, table);
+                    }
                     "error" | "warning" => {
                         consume_to_eod(&mut lexer, dir_tok.kind);
                         let _ = lexer.take_diagnostics();
@@ -7541,7 +7590,81 @@ fn lex_system_header_into_table(
                 consume_to_eod(&mut lexer, dir_tok.kind);
             }
             lexer.set_in_directive(false);
+        } else if matches!(tok.kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
+            scan_platform_pragma_string(sm, interner, tok, opts, table);
         }
+    }
+}
+
+fn scan_platform_pragma_directive(
+    sm: &SourceManager,
+    interner: &Interner,
+    lexer: &mut Lexer<'_>,
+    opts: LexOptions,
+    table: &mut NameTable,
+) {
+    let mut toks: Vec<Token> = Vec::new();
+    loop {
+        let t = lexer.next();
+        if matches!(t.kind, TokKind::Eod | TokKind::Eof) {
+            break;
+        }
+        toks.push(t);
+    }
+    let Some(first) = toks.first() else { return };
+    if let TokKind::Identifier(first_id) = first.kind
+        && matches!(interner.as_str(first_id), "push_macro" | "pop_macro")
+    {
+        if let Some(name) = parse_pragma_macro_tokens(sm, &toks[1..], opts) {
+            table.platform_undef_or_pragma.insert(interner.intern(&name));
+        } else {
+            table.platform_pragma_all_opaque = true;
+        }
+        return;
+    }
+    for &t in &toks[1..] {
+        if let TokKind::Identifier(id) = t.kind
+            && matches!(interner.as_str(id), "push_macro" | "pop_macro")
+        {
+            table.platform_pragma_all_opaque = true;
+        } else if matches!(t.kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
+            scan_platform_pragma_string(sm, interner, t, opts, table);
+        }
+    }
+}
+
+fn scan_platform_pragma_string(
+    sm: &SourceManager,
+    interner: &Interner,
+    tok: Token,
+    opts: LexOptions,
+    table: &mut NameTable,
+) {
+    let Some(raw) = sm.span_text(tok.span) else { return };
+    let maybe_macro = raw.contains("macro")
+        || raw.contains("\\x")
+        || raw.contains("\\u")
+        || raw.contains("\\U")
+        || raw.contains("\\0")
+        || raw.contains("\\1")
+        || (raw.contains("push") && raw.contains('\\'))
+        || (raw.contains("pop") && raw.contains('\\'));
+    if !maybe_macro {
+        return;
+    }
+    let Some(decoded) = decode_simple_string_literal(sm, tok, opts) else {
+        if raw.contains("push") || raw.contains("pop") || raw.contains("macro") {
+            table.platform_pragma_all_opaque = true;
+        }
+        return;
+    };
+    if !decoded.contains("push_macro") && !decoded.contains("pop_macro") {
+        return;
+    }
+    if let Some(name) = parse_pragma_string_macro_name(&decoded) {
+        table.platform_undef_or_pragma.insert(interner.intern(&name));
+    } else {
+        table.platform_pragma_all_opaque = true;
     }
 }
 
@@ -7581,7 +7704,7 @@ struct Pass1CondFrame {
     is_guard: bool,
     opener_taken: bool,
     has_elif: bool,
-    deferred_single_test: Option<(Symbol, CondWitness)>,
+    deferred_single_test: Option<(Symbol, CondWitness, bool, Loc)>,
     enclosing_chains: Vec<CondIx>,
     terminal_error: TerminalErrorArmState,
 }
@@ -7641,6 +7764,7 @@ fn lex_user_instance(
             row_mismatch: true,
             top_guard_candidate: None,
             direct_guard_define_hash: None,
+            immediate_guard_define: None,
             unconditional_pragma_once_hash: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
@@ -7660,15 +7784,19 @@ fn lex_user_instance(
     let mut cond_stack: Vec<Pass1CondFrame> = Vec::new();
     let mut top_guard_candidate: Option<(CondIx, Symbol)> = None;
     let mut direct_guard_define_hash: Option<Loc> = None;
+    let mut awaiting_immediate_guard_define: Option<(CondIx, Symbol)> = None;
+    let mut immediate_guard_define: Option<(CondIx, Symbol)> = None;
     let mut unconditional_pragma_once_hash: Option<Loc> = None;
     let mut dead_guard_state = WholeFileDeadGuard::Start;
     let mut macro_ops: Vec<RawMacroOp> = Vec::new();
 
     loop {
+        let mut prev_awaiting_guard_define = awaiting_immediate_guard_define.take();
         let tok = lexer.next();
         let before_errs = events.len();
         drain_lex_errors(&mut lexer, &mut events);
         if events.len() != before_errs {
+            prev_awaiting_guard_define = None;
             if cond_stack.is_empty() {
                 dead_guard_state = WholeFileDeadGuard::Invalid;
             }
@@ -7738,20 +7866,26 @@ fn lex_user_instance(
                             if is_guard_cand && cix == opener && cond_scan.tested.len() == 1 {
                                 deferred.guard_candidates.push((opener, cond_scan.tested[0]));
                                 if cond_stack.is_empty() && top_guard_candidate.is_none() {
-                                    top_guard_candidate = Some((opener, cond_scan.tested[0]));
+                                    let gsym = cond_scan.tested[0];
+                                    top_guard_candidate = Some((opener, gsym));
+                                    if cond_scan.not_defined_guard == Some(gsym) {
+                                        awaiting_immediate_guard_define = Some((opener, gsym));
+                                    }
                                 }
                                 for sym in cond_scan.bare_if {
                                     deferred.guard_if_idents.push((opener, sym, (opener, cix)));
                                 }
-                            } else if ck.is_opener()
+                            } else if !in_prefix
+                                && ck.is_opener()
                                 && cix == opener
-                                && let Some(sym) = cond_scan.single_defined_pred
+                                && let Some((sym, pred_negated)) = cond_scan.single_defined_pred
                                 && matches!(
                                     pp.cond(cix).outcome(),
                                     CondOutcome::NotTaken | CondOutcome::Taken
                                 )
                             {
-                                deferred_single_test = Some((sym, (opener, cix)));
+                                deferred_single_test =
+                                    Some((sym, (opener, cix), pred_negated, hash));
                             } else {
                                 for sym in cond_scan.tested {
                                     table.mark_tested(sym, (opener, cix));
@@ -7778,6 +7912,7 @@ fn lex_user_instance(
                             }
                             update_pass1_cond_stack(
                                 pp,
+                                base,
                                 cix,
                                 ck,
                                 deferred_single_test,
@@ -7860,6 +7995,12 @@ fn lex_user_instance(
                                         && top_guard_candidate == Some((cond_stack[0].chain, sym))
                                     {
                                         direct_guard_define_hash.get_or_insert(hash);
+                                        if prev_awaiting_guard_define
+                                            == Some((cond_stack[0].chain, sym))
+                                        {
+                                            immediate_guard_define
+                                                .get_or_insert((cond_stack[0].chain, sym));
+                                        }
                                     }
                                     if let Some(g) = cand_guard {
                                         deferred.defs_in_candidate_guard.push((sym, g));
@@ -8025,7 +8166,7 @@ fn lex_user_instance(
                 }
                 if let Some(top) = cond_stack.last_mut() {
                     top.terminal_error.disqualify();
-                    if let Some((sym, w)) = top.deferred_single_test.take() {
+                    if let Some((sym, w, _, _)) = top.deferred_single_test.take() {
                         table.mark_tested(sym, w);
                     }
                 }
@@ -8083,7 +8224,7 @@ fn lex_user_instance(
     }
 
     for frame in &mut cond_stack {
-        if let Some((sym, w)) = frame.deferred_single_test.take() {
+        if let Some((sym, w, _, _)) = frame.deferred_single_test.take() {
             table.mark_tested(sym, w);
         }
     }
@@ -8100,6 +8241,7 @@ fn lex_user_instance(
         row_mismatch,
         top_guard_candidate,
         direct_guard_define_hash,
+        immediate_guard_define,
         unconditional_pragma_once_hash,
         dead_ifndef_guard,
         macro_ops,
@@ -8692,10 +8834,11 @@ struct CondDirectiveScan {
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
     not_defined_guard: Option<Symbol>,
-    /// Exact single-predicate definedness operand (`#ifdef X`, `#ifndef X`,
-    /// `#if defined(X)`, `#if defined X`, `#if !defined(X)`, `#if !defined X`)
+    /// Exact single-predicate definedness operand `(sym, negated)` for
+    /// `#ifdef X` / `#if defined(X)` / `#if defined X` (`negated = false`) and
+    /// `#ifndef X` / `#if !defined(X)` / `#if !defined X` (`negated = true`)
     /// on an opener directive, with no extra tokens (WP-5304).
-    single_defined_pred: Option<Symbol>,
+    single_defined_pred: Option<(Symbol, bool)>,
     direct_ft_idents: Vec<Symbol>,
     wrapper_calls: Vec<(Symbol, usize, Vec<Symbol>)>,
     norm: Option<NormArmCond>,
@@ -8738,7 +8881,7 @@ fn scan_cond_directive(
                     }
                     let defined_sym = interner.intern("defined");
                     if matches!(ck, CondKind::Ifdef | CondKind::Ifndef) && sym != defined_sym {
-                        single_defined_pred = Some(sym);
+                        single_defined_pred = Some((sym, ck == CondKind::Ifndef));
                     }
                     let mut tokens = Vec::with_capacity(5);
                     if matches!(ck, CondKind::Ifndef | CondKind::Elifndef) {
@@ -8842,7 +8985,7 @@ fn scan_cond_directive(
                             && g != defined_sym =>
                     {
                         not_defined_guard = Some(g);
-                        single_defined_pred = Some(g);
+                        single_defined_pred = Some((g, true));
                     }
                     [t0, t1, t2, t3, t4]
                         if t0.kind == TokKind::Punct(Punct::Exclaim)
@@ -8853,14 +8996,14 @@ fn scan_cond_directive(
                             && g != defined_sym =>
                     {
                         not_defined_guard = Some(g);
-                        single_defined_pred = Some(g);
+                        single_defined_pred = Some((g, true));
                     }
                     [t0, t1]
                         if t0.kind == TokKind::Identifier(defined_sym)
                             && let TokKind::Identifier(g) = t1.kind
                             && g != defined_sym =>
                     {
-                        single_defined_pred = Some(g);
+                        single_defined_pred = Some((g, false));
                     }
                     [t0, t1, t2, t3]
                         if t0.kind == TokKind::Identifier(defined_sym)
@@ -8869,7 +9012,7 @@ fn scan_cond_directive(
                             && let TokKind::Identifier(g) = t2.kind
                             && g != defined_sym =>
                     {
-                        single_defined_pred = Some(g);
+                        single_defined_pred = Some((g, false));
                     }
                     _ => {}
                 }
@@ -9014,12 +9157,13 @@ fn scan_cond_directive(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn update_pass1_cond_stack(
     pp: &PpRecord,
+    base: Loc,
     cix: CondIx,
     ck: CondKind,
-    deferred_single_test: Option<(Symbol, CondWitness)>,
+    deferred_single_test: Option<(Symbol, CondWitness, bool, Loc)>,
     enclosing_all_chains: &[CondIx],
     table: &mut NameTable,
     deferred: &mut Pass1Deferred,
@@ -9035,7 +9179,7 @@ fn update_pass1_cond_stack(
             let row = pp.cond(cix);
             let outcome = row.outcome();
             let (deferred_single_test, enclosing_chains) =
-                if let Some((sym, w)) = deferred_single_test {
+                if let Some((sym, w, pred_negated, guard_hash)) = deferred_single_test {
                     if stack.iter().all(|f| pp.cond(f.cur_arm).outcome() == CondOutcome::Taken) {
                         let mut chains = enclosing_all_chains.to_vec();
                         for f in stack.iter() {
@@ -9043,7 +9187,7 @@ fn update_pass1_cond_stack(
                                 chains.push(f.chain);
                             }
                         }
-                        (Some((sym, w)), chains)
+                        (Some((sym, w, pred_negated, guard_hash)), chains)
                     } else {
                         table.mark_tested(sym, w);
                         (None, Vec::new())
@@ -9070,14 +9214,24 @@ fn update_pass1_cond_stack(
             if let Some(top) = stack.last_mut() {
                 if top.cur_arm == top.chain && !top.opener_taken {
                     if top.terminal_error.is_terminal() {
-                        if let Some((sym, w)) = top.deferred_single_test.take() {
+                        if let Some((sym, w, pred_negated, guard_hash)) =
+                            top.deferred_single_test.take()
+                        {
+                            let kind = if pred_negated {
+                                TerminalGuardKind::ProvesDefined
+                            } else {
+                                TerminalGuardKind::ProvesUndefined
+                            };
                             deferred.terminal_error_guards.push(TerminalErrorGuardCandidate {
                                 sym,
                                 witness: w,
+                                guard_base: base,
+                                guard_hash,
+                                kind,
                                 enclosing_chains: std::mem::take(&mut top.enclosing_chains),
                             });
                         }
-                    } else if let Some((sym, w)) = top.deferred_single_test.take() {
+                    } else if let Some((sym, w, _, _)) = top.deferred_single_test.take() {
                         table.mark_tested(sym, w);
                     }
                 }
@@ -9090,34 +9244,48 @@ fn update_pass1_cond_stack(
                         top.terminal_error = TerminalErrorArmState::CleanNoError;
                     } else {
                         top.terminal_error = TerminalErrorArmState::Disqualified;
-                        if let Some((sym, w)) = top.deferred_single_test.take() {
+                        if let Some((sym, w, _, _)) = top.deferred_single_test.take() {
                             table.mark_tested(sym, w);
                         }
                     }
                 } else {
                     top.has_elif = true;
                     top.terminal_error = TerminalErrorArmState::Disqualified;
-                    if let Some((sym, w)) = top.deferred_single_test.take() {
+                    if let Some((sym, w, _, _)) = top.deferred_single_test.take() {
                         table.mark_tested(sym, w);
                     }
                 }
-            } else if let Some((sym, w)) = deferred_single_test {
+            } else if let Some((sym, w, _, _)) = deferred_single_test {
                 table.mark_tested(sym, w);
             }
         }
         CondKind::Endif => {
             if let Some(frame) = stack.pop()
-                && let Some((sym, w)) = frame.deferred_single_test
+                && let Some((sym, w, pred_negated, guard_hash)) = frame.deferred_single_test
             {
-                let certified_terminal = if frame.cur_arm == frame.chain {
-                    !frame.opener_taken && frame.terminal_error.is_terminal()
+                let kind_opt = if frame.cur_arm == frame.chain {
+                    (!frame.opener_taken && frame.terminal_error.is_terminal()).then_some(
+                        if pred_negated {
+                            TerminalGuardKind::ProvesDefined
+                        } else {
+                            TerminalGuardKind::ProvesUndefined
+                        },
+                    )
                 } else {
-                    frame.opener_taken && !frame.has_elif && frame.terminal_error.is_terminal()
+                    (frame.opener_taken && !frame.has_elif && frame.terminal_error.is_terminal())
+                        .then_some(if pred_negated {
+                            TerminalGuardKind::ProvesUndefined
+                        } else {
+                            TerminalGuardKind::ProvesDefined
+                        })
                 };
-                if certified_terminal {
+                if let Some(kind) = kind_opt {
                     deferred.terminal_error_guards.push(TerminalErrorGuardCandidate {
                         sym,
                         witness: w,
+                        guard_base: base,
+                        guard_hash,
+                        kind,
                         enclosing_chains: frame.enclosing_chains,
                     });
                 } else {
@@ -9128,15 +9296,441 @@ fn update_pass1_cond_stack(
     }
 }
 
-/// Resolves deferred terminal `#error` guards once `confirmed_guards` and all
-/// user `#define`/`#undef`/`push_macro`/`pop_macro` directives have been
-/// collected, returning per-symbol A6 arm dependencies for nested guards
-/// (spec/ast.md §4.3.1, WP-5304).
-fn resolve_terminal_error_guards(
+/// Real include guards eligible as unconditional enclosing wrappers for a
+/// terminal `#error` guard (spec/ast.md §4.3.1, WP-5304):
+/// - confirmed file-wrapping `#ifndef G` / `#if !defined(G)`,
+/// - immediately followed by an empty `#define G` (no intervening tokens or
+///   directives), and
+/// - `G` is tested nowhere else in the TU (no non-guard test, `#if` operand,
+///   terminal guard, or second file's guard) and has no `#undef`/`push_macro`/
+///   `-D`/`-U`/platform definition.
+fn build_real_include_guards(
     sm: &SourceManager,
     pp: &PpRecord,
-    cond_arm_map: &CondArmMap,
     confirmed_guards: &FxHashSet<CondIx>,
+    raw_instances: &[RawInstance],
+    deferred: &Pass1Deferred,
+    table: &NameTable,
+) -> FxHashSet<CondIx> {
+    let mut immediate_defs: FxHashMap<CondIx, (FileId, Symbol)> = FxHashMap::default();
+    for raw in raw_instances {
+        if let Some((opener, gsym)) = raw.immediate_guard_define
+            && let Some((fid, _)) = sm.offset_of(pp.cond(opener).hash)
+        {
+            immediate_defs.insert(opener, (fid, gsym));
+        }
+    }
+    let mut guard_files_by_sym: FxHashMap<Symbol, FxHashSet<FileId>> = FxHashMap::default();
+    for &(opener, gsym) in &deferred.guard_candidates {
+        if let Some((fid, _)) = sm.offset_of(pp.cond(opener).hash) {
+            guard_files_by_sym.entry(gsym).or_default().insert(fid);
+        }
+    }
+    let bare_if_tested: FxHashSet<Symbol> =
+        deferred.bare_if_idents.iter().map(|&(s, _)| s).collect();
+    let tg_tested: FxHashSet<Symbol> =
+        deferred.terminal_error_guards.iter().map(|g| g.sym).collect();
+
+    let mut real_guards = FxHashSet::default();
+    for (&opener, &(fid, gsym)) in &immediate_defs {
+        let ok = confirmed_guards.contains(&opener)
+            && !table.has_non_empty_def.contains(&gsym)
+            && !table.used_in_body_or_running.contains(&gsym)
+            && !table.pragma_pushed_or_popped.contains(&gsym)
+            && !table.platform_undef_or_pragma.contains(&gsym)
+            && !table.platform_pragma_all_opaque
+            && !bare_if_tested.contains(&gsym)
+            && !tg_tested.contains(&gsym)
+            && table.entries.get(&gsym).is_some_and(|e| {
+                e.user_def
+                    && !e.tested
+                    && !e.cmdline
+                    && !e.has_undef
+                    && !e.any_func_like
+                    && !e.platform_def
+            })
+            && guard_files_by_sym
+                .get(&gsym)
+                .is_some_and(|files| files.len() == 1 && files.contains(&fid));
+        if ok {
+            real_guards.insert(opener);
+        }
+    }
+    real_guards
+}
+
+/// Returns true iff `arm` in platform header `base` is a real include guard
+/// (`#ifndef G` or `#if !defined(G)` / `#if !defined G`, `G != excluded_name`)
+/// immediately followed by a live file `#define G` in `base`.
+fn is_real_system_include_guard(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    opts: LexOptions,
+    base: Loc,
+    arm: CondIx,
+    excluded_name: &str,
+) -> bool {
+    let cond = pp.cond(arm);
+    if cond.outcome() != CondOutcome::Taken || !cond.is_guard() {
+        return false;
+    }
+    let syms = Interner::new();
+    let Some(toks) = numeric_fallback::range_tokens(sm, &syms, opts, cond.cond, cond.end, true)
+    else {
+        return false;
+    };
+    let defined = TokKind::Identifier(syms.intern("defined"));
+    let guard_sym = match (cond.kind(), toks.as_slice()) {
+        (CondKind::Ifndef, [t0]) => match t0.kind {
+            TokKind::Identifier(id) => Some(id),
+            _ => None,
+        },
+        (CondKind::If, [t0, t1, t2])
+            if t0.kind == TokKind::Punct(Punct::Exclaim) && t1.kind == defined =>
+        {
+            match t2.kind {
+                TokKind::Identifier(id) => Some(id),
+                _ => None,
+            }
+        }
+        (CondKind::If, [t0, t1, t2, t3, t4])
+            if t0.kind == TokKind::Punct(Punct::Exclaim)
+                && t1.kind == defined
+                && t2.kind == TokKind::Punct(Punct::LParen)
+                && t4.kind == TokKind::Punct(Punct::RParen) =>
+        {
+            match t3.kind {
+                TokKind::Identifier(id) => Some(id),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let Some(gsym) = guard_sym else { return false };
+    let gname = syms.as_str(gsym);
+    if gname == excluded_name {
+        return false;
+    }
+    let ast_syms = ast.symbols();
+    pp.defs().iter().any(|d| {
+        d.source == DefSource::File
+            && ast_syms.as_str(d.def.name()) == gname
+            && sm.entry_bounds(d.hash).map(|(b, _)| b) == Some(base)
+            && numeric_fallback::range_tokens(sm, &syms, opts, cond.end, d.hash, false)
+                .is_some_and(|between| between.is_empty())
+    })
+}
+
+enum ResourceStdintChainArm {
+    Exempt,
+    Receipt(CondIx, CondIx),
+    Unaudited,
+}
+
+/// Audits an enclosing taken conditional inside the shipped clang resource
+/// `<stdint.h>` wrapper on the `#include_next <stdint.h>` path:
+/// - `#ifndef __CLANG_STDINT_H` (wrapper guard) and `#else` of
+///   `#if defined(__MVS__) && __has_include_next(<stdint.h>)` (both arms
+///   dispatch `#include_next <stdint.h>`) need no extra receipt (`Exempt`).
+/// - `#if __STDC_HOSTED__ && __has_include_next(<stdint.h>)` records its
+///   non-taken freestanding `#else` arm (`Receipt(chain, else_arm)`).
+/// - Any other conditional returns `Unaudited` (fail closed).
+fn audited_resource_stdint_include_chain_arm(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    base: Loc,
+    arm: CondIx,
+) -> ResourceStdintChainArm {
+    let Some((file, _)) = sm.offset_of(base) else {
+        return ResourceStdintChainArm::Unaudited;
+    };
+    if sm.text(file) != numeric_fallback::RESOURCE_STDINT_TEXT {
+        return ResourceStdintChainArm::Unaudited;
+    }
+    let cond = pp.cond(arm);
+    if cond.outcome() != CondOutcome::Taken {
+        return ResourceStdintChainArm::Unaudited;
+    }
+    if cond.kind() == CondKind::Ifndef
+        && sm.span_text(cond.condition()).is_some_and(|s| s.trim() == "__CLANG_STDINT_H")
+    {
+        return ResourceStdintChainArm::Exempt;
+    }
+    if cond.kind() == CondKind::Else {
+        if let Some(opener) = cond.opener() {
+            let open_cond = pp.cond(opener);
+            if open_cond.kind() == CondKind::If
+                && open_cond.outcome() == CondOutcome::NotTaken
+                && sm.span_text(open_cond.condition()).is_some_and(|s| {
+                    s.trim() == "defined(__MVS__) && __has_include_next(<stdint.h>)"
+                })
+            {
+                return ResourceStdintChainArm::Exempt;
+            }
+        }
+        return ResourceStdintChainArm::Unaudited;
+    }
+    if cond.kind() == CondKind::If
+        && sm
+            .span_text(cond.condition())
+            .is_some_and(|s| s.trim() == "__STDC_HOSTED__ && __has_include_next(<stdint.h>)")
+        && let Some(else_arm) = cond.next()
+    {
+        let alt = pp.cond(else_arm);
+        if alt.kind() == CondKind::Else
+            && alt.outcome() == CondOutcome::NotTaken
+            && alt.opener() == Some(arm)
+        {
+            return ResourceStdintChainArm::Receipt(arm, else_arm);
+        }
+    }
+    ResourceStdintChainArm::Unaudited
+}
+
+/// Recognizes a skipped `#define` inside the freestanding `#else` arm of the
+/// shipped clang resource `<stdint.h>` wrapper, returning `(chain, else_arm)`.
+fn audited_resource_stdint_skipped_else(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    row: &SkippedMacro,
+) -> Option<(CondIx, CondIx)> {
+    let inc = pp.inc(row.parent()?);
+    let file = inc.file?;
+    if !inc.resolved_system
+        || file != sm.offset_of(row.hash)?.0
+        || sm.text(file) != numeric_fallback::RESOURCE_STDINT_TEXT
+    {
+        return None;
+    }
+    let (base, _) = sm.entry_bounds(row.hash)?;
+    let arm = condition_stack(sm, pp, base, row.hash)
+        .find(|&c| pp.cond(c).outcome() == CondOutcome::NotTaken)?;
+    let alt = pp.cond(arm);
+    let chain = alt.opener()?;
+    let hosted = pp.cond(chain);
+    if alt.kind() != CondKind::Else
+        || hosted.outcome() != CondOutcome::Taken
+        || sm.span_text(hosted.condition())?.trim()
+            != "__STDC_HOSTED__ && __has_include_next(<stdint.h>)"
+    {
+        return None;
+    }
+    Some((chain, arm))
+}
+
+/// Computes the earliest TU path of any running-text mention of each target
+/// symbol (or any macro transitively referencing it via `body_refs`) across all
+/// scanned user instances.
+fn collect_earliest_mentions_for_syms(
+    sm: &SourceManager,
+    index: &PlacementIndex,
+    prefix_order: &[Loc],
+    raw_instances: &[RawInstance],
+    table: &NameTable,
+    targets: &[Symbol],
+) -> FxHashMap<Symbol, Vec<(Loc, Loc)>> {
+    if targets.is_empty() {
+        return FxHashMap::default();
+    }
+    let mut rev_refs: FxHashMap<Symbol, Vec<Symbol>> = FxHashMap::default();
+    for (&caller, entry) in &table.entries {
+        for &callee in &entry.body_refs {
+            rev_refs.entry(callee).or_default().push(caller);
+        }
+    }
+    // Map each mentionable symbol -> every target symbol it can reach.
+    let mut mention_to_targets: FxHashMap<Symbol, Vec<Symbol>> = FxHashMap::default();
+    for &target in targets {
+        let mut visited: FxHashSet<Symbol> = FxHashSet::default();
+        let mut stack = vec![target];
+        while let Some(cur) = stack.pop() {
+            if !visited.insert(cur) {
+                continue;
+            }
+            mention_to_targets.entry(cur).or_default().push(target);
+            if let Some(callers) = rev_refs.get(&cur) {
+                stack.extend(callers.iter().copied());
+            }
+        }
+    }
+    let mut earliest: FxHashMap<Symbol, Vec<(Loc, Loc)>> = FxHashMap::default();
+    for raw in raw_instances {
+        for ev in &raw.events {
+            if let &ScanEvent::Ident { span, sym } = ev
+                && let Some(tlist) = mention_to_targets.get(&sym)
+            {
+                let path = tu_path(sm, index, raw.base, span.lo);
+                for &target in tlist {
+                    let replace = earliest.get(&target).is_none_or(|prev| {
+                        tu_cmp_paths_order(prefix_order, &path, prev) == std::cmp::Ordering::Less
+                    });
+                    if replace {
+                        earliest.insert(target, path.clone());
+                    }
+                }
+            }
+        }
+    }
+    earliest
+}
+
+/// Validates a `ProvesDefined` (`#ifndef X / #error` or `#ifdef X / #else / #error`)
+/// terminal guard (spec/ast.md §4.3.1, WP-5304): requires exactly one live
+/// unconditional platform `#define` of `name` (not predefined/builtin), zero
+/// other platform/user `#define`s (except the audited resource `<stdint.h>`
+/// freestanding `#else` arm, recorded as an A6 receipt), and TU order strictly
+/// preceding both the terminal guard and every mention of `name`.
+#[allow(clippy::too_many_arguments)]
+fn prove_platform_defined_guard(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    opts: LexOptions,
+    cond_arm_map: &CondArmMap,
+    real_include_guards: &FxHashSet<CondIx>,
+    tu_system_instances: &FxHashSet<Loc>,
+    system_includes_user: &FxHashSet<Loc>,
+    prefix_bases: &FxHashSet<Loc>,
+    prefix_order: &[Loc],
+    guard: &TerminalErrorGuardCandidate,
+    name: &str,
+    earliest_mention: Option<&[(Loc, Loc)]>,
+) -> Option<A6Deps> {
+    let ast_syms = ast.symbols();
+    let mut live_defs = pp.defs().iter().filter(|d| ast_syms.as_str(d.def.name()) == name);
+    let live = live_defs.next()?;
+    if live_defs.next().is_some() {
+        return None;
+    }
+    if live.source != DefSource::File || live.def.is_builtin() {
+        return None;
+    }
+    let (live_base, _) = sm.entry_bounds(live.hash)?;
+    if !tu_system_instances.contains(&live_base)
+        || system_includes_user.contains(&live_base)
+        || prefix_bases.contains(&live_base)
+    {
+        return None;
+    }
+    // The platform `#define` must be unconditional inside its own header
+    // (enclosed solely by a real system include guard not naming `name`).
+    for arm in condition_stack(sm, pp, live_base, live.hash) {
+        if !is_real_system_include_guard(ast, sm, pp, opts, live_base, arm, name) {
+            return None;
+        }
+    }
+    // Walk the `#include` chain leading to `live_base`.
+    let mut def_a6 = A6Deps::None;
+    let mut cur = live_base;
+    while let Some(inc) = index.sources.entries.get(&cur) {
+        let inc_hash = sm.expansion_loc(inc.lo);
+        let Some((p_base, _)) = sm.entry_bounds(inc_hash).filter(|&(p, _)| p < cur) else {
+            break;
+        };
+        if prefix_bases.contains(&p_base) {
+            return None;
+        }
+        let is_builtin = sm
+            .offset_of(p_base)
+            .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>");
+        if is_builtin {
+            return None;
+        }
+        for arm in condition_stack(sm, pp, p_base, inc_hash) {
+            let cond = pp.cond(arm);
+            let opener = cond.opener().unwrap_or(arm);
+            if tu_system_instances.contains(&p_base) {
+                if is_real_system_include_guard(ast, sm, pp, opts, p_base, arm, name) {
+                    continue;
+                }
+                match audited_resource_stdint_include_chain_arm(sm, pp, p_base, arm) {
+                    ResourceStdintChainArm::Exempt => continue,
+                    ResourceStdintChainArm::Receipt(chain, else_arm) => {
+                        def_a6.insert_lookup(cond_arm_map.arm_target(sm, pp, chain, else_arm));
+                        continue;
+                    }
+                    ResourceStdintChainArm::Unaudited => {}
+                }
+                // Any other enclosing system-header conditional chain on the
+                // provider's `#include` chain (such as `<cstdint>`'s C++11 /
+                // `__has_include(<stdint.h>)` dispatch) must not test `name`
+                // in any arm condition and must be waived explicitly via A6
+                // receipts.
+                let syms = Interner::new();
+                let name_tok = TokKind::Identifier(syms.intern(name));
+                let mut cur_arm = Some(opener);
+                while let Some(ci) = cur_arm {
+                    let row = pp.cond(ci);
+                    if matches!(
+                        row.kind(),
+                        CondKind::If
+                            | CondKind::Ifdef
+                            | CondKind::Ifndef
+                            | CondKind::Elif
+                            | CondKind::Elifdef
+                            | CondKind::Elifndef
+                    ) && numeric_fallback::range_tokens(sm, &syms, opts, row.cond, row.end, true)
+                        .is_none_or(|toks| toks.iter().any(|t| t.kind == name_tok))
+                    {
+                        return None;
+                    }
+                    cur_arm = row.next();
+                }
+                def_a6.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, opener));
+            } else if !real_include_guards.contains(&opener) {
+                def_a6.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, opener));
+            }
+        }
+        cur = p_base;
+    }
+    // Any skipped `#define` of `name` must be inside the audited resource
+    // `<stdint.h>` freestanding `#else` arm (recorded in `def_a6`).
+    for row in pp.skipped_macros().iter().filter(|r| r.name() == Some(name)) {
+        if !row.is_define() {
+            return None;
+        }
+        let (chain, else_arm) = audited_resource_stdint_skipped_else(sm, pp, row)?;
+        def_a6.insert_lookup(cond_arm_map.arm_target(sm, pp, chain, else_arm));
+    }
+    if def_a6.is_live_conflict() || matches!(def_a6, A6Deps::Unknown) {
+        return None;
+    }
+    // `live` must be entered strictly before both the terminal guard and every
+    // mention of `name` (direct or through `body_refs`).
+    let live_path = tu_path(sm, index, live_base, live.hash);
+    let guard_path = tu_path(sm, index, guard.guard_base, guard.guard_hash);
+    if tu_cmp_paths_order(prefix_order, &live_path, &guard_path) != std::cmp::Ordering::Less {
+        return None;
+    }
+    if let Some(m_path) = earliest_mention
+        && tu_cmp_paths_order(prefix_order, &live_path, m_path) != std::cmp::Ordering::Less
+    {
+        return None;
+    }
+    Some(def_a6)
+}
+
+/// Resolves deferred terminal `#error` guards once real include guards and all
+/// user/platform macro definitions and mutations have been collected, returning
+/// per-symbol A6 arm dependencies for nested or guarded-provider guards
+/// (spec/ast.md §4.3.1, WP-5304).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn resolve_terminal_error_guards(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    opts: LexOptions,
+    interner: &Interner,
+    cond_arm_map: &CondArmMap,
+    real_include_guards: &FxHashSet<CondIx>,
+    tu_system_instances: &FxHashSet<Loc>,
+    system_includes_user: &FxHashSet<Loc>,
+    prefix_bases: &FxHashSet<Loc>,
+    prefix_order: &[Loc],
+    raw_instances: &[RawInstance],
     any_unread_skipped_include: bool,
     guards: &[TerminalErrorGuardCandidate],
     table: &mut NameTable,
@@ -9152,54 +9746,125 @@ fn resolve_terminal_error_guards(
             })
             .push(g);
     }
+    if order.is_empty() {
+        return FxHashMap::default();
+    }
+    if pp.scope() != PpRecordScope::Full || !macro_neutrality_record_complete(pp) {
+        for sym in order {
+            table.mark_tested(sym, by_sym[&sym][0].witness);
+        }
+        return FxHashMap::default();
+    }
 
+    let defined_targets: Vec<Symbol> = order
+        .iter()
+        .copied()
+        .filter(|sym| by_sym[sym].iter().any(|g| g.kind == TerminalGuardKind::ProvesDefined))
+        .collect();
+    let earliest_mentions = collect_earliest_mentions_for_syms(
+        sm,
+        index,
+        prefix_order,
+        raw_instances,
+        table,
+        &defined_targets,
+    );
+
+    let ast_syms = ast.symbols();
     let mut nested_a6: FxHashMap<Symbol, A6Deps> = FxHashMap::default();
     for sym in order {
         let sym_guards = &by_sym[&sym];
         let first_witness = sym_guards[0].witness;
+        let name = interner.as_str(sym);
         // Refuse if `sym` has any user `#define`, `#undef`, `push_macro` /
-        // `pop_macro`, command-line `-D`/`-U`, `all_unstable`, or any
-        // non-terminal conditional test elsewhere in the unit.
+        // `pop_macro`, command-line `-D`/`-U`, `all_unstable`, any separate
+        // non-terminal conditional test, compiler builtin status, or any
+        // platform `#undef`/`push_macro`/`pop_macro` (live or skipped).
         let disqualified = table.all_unstable
             || table.pragma_pushed_or_popped.contains(&sym)
+            || table.platform_pragma_all_opaque
+            || table.platform_undef_or_pragma.contains(&sym)
+            || is_fixed_builtin_macro(name)
             || table
                 .entries
                 .get(&sym)
-                .is_some_and(|e| e.user_def || e.has_undef || e.cmdline || e.tested);
+                .is_some_and(|e| e.user_def || e.has_undef || e.cmdline || e.tested)
+            || pp.undefs().iter().any(|r| ast_syms.as_str(r.name) == name)
+            || pp.stack_events().iter().any(|r| ast_syms.as_str(r.name) == name)
+            || pp.skipped_macros().iter().any(|r| r.is_undef() && r.name() == Some(name));
         if disqualified {
             table.mark_tested(sym, first_witness);
             continue;
         }
-        // Unconditional (no-assumption) waiver: ONLY when no unread skipped
-        // `#include` exists and at least one terminal guard is enclosed solely
-        // by confirmed A4 include guards (in-file and along its include chain).
-        if !any_unread_skipped_include
-            && sym_guards
-                .iter()
-                .any(|g| g.enclosing_chains.iter().all(|c| confirmed_guards.contains(c)))
-        {
-            continue;
-        }
-        // Nested in non-guard conditional(s) (or behind unread skipped
-        // `#include`s): keep `sym` in `E` so A6 OFF refuses identically to base,
-        // and record an A6 waiver requiring every non-guard enclosing chain.
-        table.mark_tested(sym, first_witness);
+
+        let mut proved_unconditional = false;
+        let mut best_nested: Option<A6Deps> = None;
         for g in sym_guards {
-            let mut deps = A6Deps::None;
-            for &chain in &g.enclosing_chains {
-                if !confirmed_guards.contains(&chain) {
-                    deps.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, chain));
+            let def_a6 = match g.kind {
+                TerminalGuardKind::ProvesUndefined => {
+                    let has_any_def = table.entries.get(&sym).is_some_and(|e| e.platform_def)
+                        || pp.defs().iter().any(|d| ast_syms.as_str(d.def.name()) == name)
+                        || pp.skipped_macros().iter().any(|r| r.name() == Some(name));
+                    if has_any_def {
+                        continue;
+                    }
+                    A6Deps::None
                 }
-            }
-            if deps.is_live_conflict() || matches!(deps, A6Deps::Unknown) {
-                continue;
-            }
-            if any_unread_skipped_include
-                || matches!(&deps, A6Deps::Known(known) if !known.is_empty())
+                TerminalGuardKind::ProvesDefined => {
+                    let Some(deps) = prove_platform_defined_guard(
+                        ast,
+                        sm,
+                        pp,
+                        index,
+                        opts,
+                        cond_arm_map,
+                        real_include_guards,
+                        tu_system_instances,
+                        system_includes_user,
+                        prefix_bases,
+                        prefix_order,
+                        g,
+                        name,
+                        earliest_mentions.get(&sym).map(Vec::as_slice),
+                    ) else {
+                        continue;
+                    };
+                    deps
+                }
+            };
+            if !any_unread_skipped_include
+                && def_a6.is_none()
+                && g.enclosing_chains.iter().all(|c| real_include_guards.contains(c))
             {
-                nested_a6.insert(sym, deps);
+                proved_unconditional = true;
                 break;
             }
+            if best_nested.is_none() {
+                let mut deps = def_a6;
+                for &chain in &g.enclosing_chains {
+                    if !real_include_guards.contains(&chain) {
+                        deps.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, chain));
+                    }
+                }
+                if !deps.is_live_conflict()
+                    && !matches!(deps, A6Deps::Unknown)
+                    && (any_unread_skipped_include
+                        || matches!(&deps, A6Deps::Known(known) if !known.is_empty()))
+                {
+                    best_nested = Some(deps);
+                }
+            }
+        }
+
+        if proved_unconditional {
+            continue;
+        }
+        // Nested in non-guard conditional(s), behind audited resource
+        // `<stdint.h>` hosted dispatch, behind unread skipped `#include`s, or
+        // unproved: keep `sym` in `E` so A6 OFF refuses identically to base.
+        table.mark_tested(sym, first_witness);
+        if let Some(deps) = best_nested {
+            nested_a6.insert(sym, deps);
         }
     }
     nested_a6

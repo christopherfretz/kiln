@@ -201,6 +201,11 @@ fn skipped_integer(
     integer(sm, opts, *number, "")
 }
 
+/// Shipped clang resource `<stdint.h>` wrapper contents audited for hosted
+/// `#include_next <stdint.h>` dispatch vs freestanding `#else` fallback.
+pub(super) const RESOURCE_STDINT_TEXT: &str =
+    include_str!("../../../../../resource/include/stdint.h");
+
 /// The shipped resource wrapper has its own alternative `UINT64_MAX` definition.
 /// Bind this exception to the audited header contents and the inactive hosted
 /// dispatch arm. A system search path or basename alone cannot establish it.
@@ -218,7 +223,7 @@ fn resource_stdint_alternative(
     let file = inc.file?;
     if !inc.resolved_system
         || file != sm.offset_of(row.hash)?.0
-        || sm.text(file) != include_str!("../../../../../resource/include/stdint.h")
+        || sm.text(file) != RESOURCE_STDINT_TEXT
         || !sm.span_text(row.directive())?.split_whitespace().eq([
             "#",
             "define",
