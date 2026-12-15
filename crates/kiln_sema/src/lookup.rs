@@ -346,6 +346,7 @@ impl Sema<'_, '_> {
                     &mut |d| self.accept(d, kind),
                     &mut Some,
                 );
+                self.note_enum_ool_owner_read(ctx);
                 Found { decls: filtered.decls, found: filtered.found, ..Found::default() }
             }
             DeclKind::Namespace | DeclKind::TranslationUnit => {
@@ -423,6 +424,7 @@ impl Sema<'_, '_> {
             if !prov && !found.decls.is_empty() {
                 self.note_attempt_bound_lookup();
             }
+            self.note_enum_ool_owner_read(ctx);
             return (found, p);
         }
         if prov {
@@ -1657,7 +1659,7 @@ impl Sema<'_, '_> {
     /// in a dependent context ([temp.dep.type]/9) that is not the current
     /// instantiation, i.e. the context of the lookup is not nested in it
     /// ([temp.dep.type]/1, clang `isCurrentInstantiation`).
-    fn is_dependent_base(&self, b: DeclId) -> bool {
+    pub(crate) fn is_dependent_base(&self, b: DeclId) -> bool {
         self.ast.decls.get(b).has(DeclFlags::DEPENDENT_CTX)
             && self.kind_of(b) == DeclKind::CXXRecord
             && !self.encloses(b, self.ctx)
@@ -1689,6 +1691,7 @@ impl Sema<'_, '_> {
         // finds nothing read it too (a choice that brought the name in
         // would hide the outer declaration).
         self.note_base_choice_reads(&res.through);
+        self.note_class_ool_unscoped_enum_reads(c, kind, &res, skip_dependent_bases);
         Found { decls: res.decls, found: res.found, naming: res.naming, ambiguity: res.ambiguity }
     }
 

@@ -35,6 +35,7 @@ mod ns_layout;
 mod search;
 #[path = "written_refs_selcov.rs"]
 mod selcov;
+pub use selcov::instantiation::{InstantiationStatus, InstantiationUnknown, InstantiationVerdict};
 pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
@@ -378,13 +379,17 @@ pub const REF_CALL_HELD: u8 = 16;
 /// dependent pattern entry, encoded by [`WrittenRef::adl_reach`].
 pub const REF_ADL_REACH_MASK: u8 = 0b0110_0000;
 const ADL_REACH_SHIFT: u32 = 5;
+/// [`WrittenRef::extra_flags`]: a dependent name inside a template argument
+/// list kept only as spelling on a resolved reference (§18.19, WP-5244).
+pub const REF_FOLDED_OPERAND: u8 = 128;
 /// All valid bits of [`WrittenRef::extra_flags`].
 pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT
     | REF_PACK_INDEX_QUALIFIER
     | REF_DEPENDENT_TYPE_MEMBER
     | REF_DEPENDENT_CALL
     | REF_CALL_HELD
-    | REF_ADL_REACH_MASK;
+    | REF_ADL_REACH_MASK
+    | REF_FOLDED_OPERAND;
 
 /// How argument-dependent lookup can reach associated namespaces for a
 /// dependent callee or operator (spec/ast.md §18.12.8).
@@ -445,6 +450,10 @@ mod pattern_extra_flags {
         w.u8(*flags);
     }
 
+    #[allow(
+        clippy::bad_bit_mask,
+        reason = "all extra-flag bits are assigned; still rejects a bit freed later"
+    )]
     pub fn get(r: &mut Reader<'_>) -> Result<u8, SnapError> {
         let flags = r.u8()?;
         if flags & !super::REF_EXTRA_MASK != 0 {
@@ -1146,7 +1155,8 @@ pub struct WrittenRef {
     pub flags: u8,
     /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`],
     /// [`REF_DEPENDENT_TYPE_MEMBER`], [`REF_DEPENDENT_CALL`],
-    /// [`REF_CALL_HELD`], [`REF_ADL_REACH_MASK`]; spec/ast.md §§18.4, 18.9.1, 18.12.8).
+    /// [`REF_CALL_HELD`], [`REF_ADL_REACH_MASK`], [`REF_FOLDED_OPERAND`];
+    /// spec/ast.md §§18.4, 18.9.1, 18.12.8, 18.19).
     /// Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
     #[snap(with = "pattern_extra_flags")]
     pub extra_flags: u8,
@@ -1667,6 +1677,7 @@ pub struct WrittenRefs {
     /// arguments, spec/ast.md §18.8).
     no_nodes: bool,
     selection: SelectionCoverageState,
+    instantiation: selcov::instantiation::InstantiationRecord,
     /// The dump prefixes each line with the raw location of the name's
     /// start (`#<raw> `): the developer switch `KILN_WREF_RAW`, which the
     /// driver reads from the run's environment (spec/driver.md
@@ -4935,6 +4946,7 @@ impl WrittenRefs {
                 | REF_ADL_REACH_MASK);
         }
         if flags & REF_DEPENDENT == 0 {
+            r.extra_flags &= !REF_FOLDED_OPERAND;
             self.drop_found(id);
         }
     }
@@ -4953,8 +4965,11 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
-        r.extra_flags &=
-            !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD | REF_ADL_REACH_MASK);
+        r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER
+            | REF_DEPENDENT_CALL
+            | REF_CALL_HELD
+            | REF_ADL_REACH_MASK
+            | REF_FOLDED_OPERAND);
         // A callee recorded before its arguments, resolved at the
         // definition: no longer dependent, so no found set (§18.12).
         self.drop_found(id);
@@ -5637,6 +5652,18 @@ impl WrittenRefs {
     /// The recorded non-empty template argument lists `(head, lo, hi)` (§18.19).
     pub fn arg_lists(&self) -> &[(Loc, u32, u32)] {
         &self.selection.arg_lists
+    }
+
+    /// Marks dependent names in the written argument list at `head` when
+    /// resolving its template-id takes the operands out of substitution.
+    pub fn note_folded_template_args(&mut self, head: Loc) {
+        if let Some(&(_, lo, hi)) = self.selection.arg_lists.iter().rfind(|&&(h, _, _)| h == head) {
+            for entry in &mut self.entries[lo as usize..hi as usize] {
+                if entry.flags & REF_DEPENDENT != 0 {
+                    entry.extra_flags |= REF_FOLDED_OPERAND;
+                }
+            }
+        }
     }
 
     /// Verifier-only angle-bracket bounds `(l, r, lo, hi)` of recorded lists.

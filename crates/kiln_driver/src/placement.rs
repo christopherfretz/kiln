@@ -82,6 +82,9 @@ impl PlacementAssumptions {
     /// without being observed by another compile command in the caller's
     /// closed world (WP-5282).
     pub const A6_OBSERVED_CONFIGURATIONS: Self = Self(1 << 9);
+    /// **`R4-conditional-last-member`**: every arm supplies a complete
+    /// declaration at the preceding member's macro invocation (WP-5277).
+    pub const R4_CONDITIONAL_LAST_MEMBER: Self = Self(1 << 10);
 
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
@@ -139,6 +142,9 @@ impl PlacementAssumptions {
         }
         if self.contains(Self::A6_OBSERVED_CONFIGURATIONS) {
             out.push("A6-observed-configurations");
+        }
+        if self.contains(Self::R4_CONDITIONAL_LAST_MEMBER) {
+            out.push("R4-conditional-last-member");
         }
         out
     }
@@ -462,7 +468,7 @@ pub enum UnknownNeutralityReason {
     /// A definition of the macro is an alias for (or invokes) another macro
     /// whose expansion cannot be closed locally.
     MacroAlias,
-    /// A definition of the macro contains token pasting (`##` / `%:%:`).
+    /// A definition of the macro or a referenced macro uses an unproved token paste.
     TokenPaste,
     /// A `#define` of the macro occurred inside a skipped conditional group
     /// (`PpRecord::skipped_macros`), which carries no replacement list.
@@ -1265,50 +1271,52 @@ fn check_gap(
     lexer.set_start_of_line(lo == 0);
     lexer.set_keep_comments(false);
     lexer.set_record_comments(true);
-    let mut directive = None;
+    // `(raw_lo, start)`: `raw_lo` precedes any leading Phase-2 line splice,
+    // while `start` defaults to `#`'s physical byte (`tok_lo`). Continuing and
+    // closing conditionals (`#else`, `#elif*`, `#endif`) switch `start` back to
+    // `raw_lo` so they stay aligned with `PpRecord` and a spliced `#` stays
+    // `InsideDirective` without bypassing preceding-branch liveness (WP-5283).
+    let mut directive: Option<(Loc, Loc)> = None;
     let mut directive_name = false;
     let mut empty_until = Loc::INVALID;
     let mut empty_macros = empty_macros.peekable();
     let mut unknown = false;
+    let at_splice_start = |loc| {
+        sm.offset_of(loc)
+            .is_some_and(|(_, o)| precedes_line_splice(text, o as usize, opts.trigraphs))
+    };
     loop {
         let token = lexer.next();
-        if lexer.take_comments().into_iter().any(|span| {
-            span.lo < at
-                && (at < span.hi
-                    || (sm.span_text(span).is_some_and(|t| {
-                        kiln_lex::clean(t, TokKind::Comment, opts.trigraphs).starts_with("//")
-                    }) && (logical_newline(sm, span.hi)
-                        .is_some_and(|end| span.hi <= at && at <= end)
-                        || (at == span.hi
-                            && sm.offset_of(at).is_some_and(|(_, o)| {
-                                precedes_line_splice(text, o as usize, opts.trigraphs)
-                            })))))
-        }) {
+        if lexer.take_comments().into_iter().any(|span| comment_covers_at(sm, text, opts, span, at))
+        {
             return Err(R::InsideComment);
         }
         if token.kind == TokKind::Eof {
             break;
         }
-        if let Some(start) = directive {
+        if let Some((raw_lo, start)) = directive {
             if token.kind == TokKind::Eod {
                 let eod = token.span.lo;
                 let end = logical_newline(sm, eod).unwrap_or(eod);
-                let splice_at_eod = at == eod
-                    && sm.offset_of(eod).is_some_and(|(_, o)| {
-                        precedes_line_splice(text, o as usize, opts.trigraphs)
-                    });
-                if (start < at && at < eod) || (eod < at && at <= end) || splice_at_eod {
+                if (start < at && at < eod)
+                    || (eod < at && at <= end)
+                    || (at == eod && at_splice_start(eod))
+                {
                     return Err(R::InsideDirective);
                 }
                 directive = None;
+                directive_name = false;
             } else if directive_name {
-                if let TokKind::Identifier(id) = token.kind
-                    && matches!(
-                        ast.symbols().as_str(id),
-                        "include" | "include_next" | "import" | "embed"
-                    )
-                {
-                    lexer.set_mode(LexMode::HeaderName);
+                if let TokKind::Identifier(id) = token.kind {
+                    match ast.symbols().as_str(id) {
+                        "include" | "include_next" | "import" | "embed" => {
+                            lexer.set_mode(LexMode::HeaderName);
+                        }
+                        "else" | "elif" | "elifdef" | "elifndef" | "endif" => {
+                            directive = Some((raw_lo, raw_lo));
+                        }
+                        _ => {}
+                    }
                 }
                 directive_name = false;
             }
@@ -1328,7 +1336,7 @@ fn check_gap(
         {
             lexer.set_in_directive(true);
             directive_name = true;
-            directive = Some(token.span.lo);
+            directive = Some((token.span.lo, tok_lo));
         } else if !unknown
             && !(token.kind == TokKind::Punct(Punct::Semi) && (at <= tok_lo || at >= token.span.hi))
             && is_live(sm, pp, base, tok_lo)
@@ -1346,6 +1354,24 @@ fn check_gap(
     } else {
         Ok(())
     }
+}
+
+fn comment_covers_at(
+    sm: &SourceManager,
+    text: &str,
+    opts: kiln_lex::LexOptions,
+    span: Span,
+    at: Loc,
+) -> bool {
+    span.lo < at
+        && (at < span.hi
+            || (sm.span_text(span).is_some_and(|t| {
+                kiln_lex::clean(t, TokKind::Comment, opts.trigraphs).starts_with("//")
+            }) && (logical_newline(sm, span.hi).is_some_and(|end| span.hi <= at && at <= end)
+                || (at == span.hi
+                    && sm.offset_of(at).is_some_and(|(_, o)| {
+                        precedes_line_splice(text, o as usize, opts.trigraphs)
+                    })))))
 }
 
 /// Whether `offset` lies strictly inside a Phase-2 line splice (`\`, or `??/`

@@ -1,9 +1,7 @@
 //! Selection coverage of pattern sites (spec/ast.md §18.19, WP-5165).
 //!
-//! Everything here is a query on the finished tables: nothing is recorded
-//! for it beyond the region spans of §18.14.11, so it costs nothing until a
-//! client builds the index. A pattern site is a `DEPENDENT` main-table
-//! entry; its *group* is the site and its *twins*, the entries at the same
+//! Everything here is a query on the finished tables. A pattern site is a
+//! `DEPENDENT` main-table entry; its *group* is the site and its *twins*, the entries at the same
 //! offset in the equivalent parts of the other declarations of its entity.
 //! [`WrittenRefs::selection_coverage`] says whether the rows of the group
 //! account for every resolution a substitution made at the name.
@@ -12,6 +10,8 @@
 mod alias;
 #[path = "written_refs_selcov_evidence.rs"]
 mod evidence;
+#[path = "written_refs_instantiation.rs"]
+pub(super) mod instantiation;
 #[path = "written_refs_selcov_req.rs"]
 mod requires;
 
@@ -21,8 +21,8 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    PatternNode, QualLink, REF_DEPENDENT, RefRole, RegionPart, RegionSpan, SubstKeyId, SubstKind,
-    Unrecorded, WrittenRefId, WrittenRefs, dump_position,
+    PatternNode, QualLink, REF_DEPENDENT, REF_FOLDED_OPERAND, RefRole, RegionPart, RegionSpan,
+    SubstKeyId, SubstKind, Unrecorded, WrittenRefId, WrittenRefs, dump_position,
 };
 use crate::Ast;
 use crate::attr::{AttrKind, AttrNode};
@@ -109,6 +109,9 @@ pub enum Uncovered {
     /// A dependent entry in a declaration attribute or alignment specifier
     /// (`alignas`, `enable_if`, etc.) of a redeclared entity (§18.19).
     DeclAttribute,
+    /// A dependent entry inside a folded operand omitted from substitution
+    /// (§18.19 "Clause C, `folded-operand`").
+    FoldedOperand,
     /// A dependent entry whose evidence class requires a row from every
     /// concrete instantiation of its owning or enclosing pattern and at least
     /// one instantiation left no row (§18.19 "Substitution evidence").
@@ -201,6 +204,9 @@ impl CoverageGap {
             }
             CoverageGap::Uncovered { kind: Uncovered::DeclAttribute } => {
                 "uncovered(decl-attribute)"
+            }
+            CoverageGap::Uncovered { kind: Uncovered::FoldedOperand } => {
+                "uncovered(folded-operand)"
             }
             CoverageGap::Uncovered { kind: Uncovered::UnsubstitutedPart } => {
                 "uncovered(unsubstituted-part)"
@@ -320,6 +326,7 @@ pub struct SelectionCoverageIndex {
     unit_miss: Option<u32>,
     /// Instantiation and live-row tables for the substitution-evidence check.
     evidence: evidence::EvidenceIndex,
+    instantiation: instantiation::InstantiationIndex,
 }
 
 impl SelectionCoverageIndex {
@@ -346,6 +353,7 @@ impl SelectionCoverageIndex {
             + self.constraint_roots.capacity() * size_of::<((DeclId, u32), ExprId)>()
             + self.open_keys.capacity() * size_of::<(DeclId, Vec<(SubstKind, SubstKeyId)>)>()
             + self.evidence.heap_bytes()
+            + self.instantiation.heap_bytes()
             + self
                 .open_keys
                 .values()
@@ -1349,6 +1357,7 @@ impl WrittenRefs {
             })
             .collect();
         index.evidence = evidence::build(self, ast, sm);
+        index.instantiation = instantiation::InstantiationIndex::build(self);
         let uncovered_friends_by_record = collect_uncovered_friends(ast);
         for (id, entry) in self.iter() {
             if !index.misses_at.is_empty()
@@ -1405,6 +1414,8 @@ impl WrittenRefs {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::DiscardedAliasArg);
             } else if index.spliced_pattern[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::SplicedPattern);
+            } else if entry.extra_flags & REF_FOLDED_OPERAND != 0 {
+                index.uncovered_holders.entry(entity).or_insert(Uncovered::FoldedOperand);
             } else if self.is_uncovered_requires_site(ast, &index, id, part.as_ref()) {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::RequiresExpr);
             } else if let Some(kind) = self.holder_evidence_gap(ast, &index, owner, id, part) {
@@ -1615,7 +1626,7 @@ impl WrittenRefs {
             let (ea, eb) = (&self.entries[ia], &self.entries[ib]);
             if ea.role != eb.role
                 || ea.flags != eb.flags
-                || ea.extra_flags != eb.extra_flags
+                || (ea.extra_flags ^ eb.extra_flags) & !REF_FOLDED_OPERAND != 0
                 || ea.how != eb.how
                 || ix.in_requires.get(ia).copied().unwrap_or(false)
                     != ix.in_requires.get(ib).copied().unwrap_or(false)
@@ -1876,6 +1887,9 @@ impl WrittenRefs {
             }
             if ix.spliced_pattern.get(id.index()).copied().unwrap_or(false) {
                 return Some(Uncovered::SplicedPattern);
+            }
+            if self.get(id).extra_flags & REF_FOLDED_OPERAND != 0 {
+                return Some(Uncovered::FoldedOperand);
             }
             if self.is_uncovered_requires_site(ast, ix, id, part) {
                 return Some(Uncovered::RequiresExpr);

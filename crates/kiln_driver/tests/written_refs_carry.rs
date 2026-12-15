@@ -126,6 +126,57 @@ fn substitution_keys_use_the_same_header_identity_across_working_directories() {
     }
 }
 
+#[test]
+fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
+    let d = scratch("libcxx-enum-fact-keys");
+    let src = include_str!("fixtures/wp5111-enum-facts-libcxx.cpp");
+    std::fs::write(d.join("t.cpp"), src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for size in ["int", "long"] {
+            let out = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-stdlib=libc++",
+                    &format!("-DSZ={size}"),
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "t.cpp",
+                ],
+            );
+            if out.stderr.contains("'type_traits' file not found") {
+                eprintln!("Skipping {compat}: libc++ headers are unavailable");
+                continue;
+            }
+            assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);
+            for (alias, args, own, cert) in [
+                ("std::make_unsigned_t", "E9", 1, 0),
+                ("std::make_unsigned_t", "CE9", 0, 1),
+                ("StdUnsigned", "E9", 0, 0),
+                ("StdUnsigned", "CE9", 0, 1),
+                ("Q1", "E9", 0, 1),
+                ("Q2", "E9", 0, 1),
+                ("Q3", "E9", 0, 1),
+                ("R5s", "E9", 1, 0),
+                ("R5s", "CE9", 0, 1),
+            ] {
+                let prefix = format!("keys  key=alias:{alias}@");
+                let argument = format!("<{args}> rows=");
+                let verdict = format!(" unaccounted={own} cert={cert}");
+                assert!(
+                    out.stdout.lines().any(|l| {
+                        l.starts_with(&prefix) && l.contains(&argument) && l.ends_with(&verdict)
+                    }),
+                    "{compat} {size}: {prefix} {verdict}\n{}",
+                    out.stdout
+                );
+            }
+        }
+    }
+}
+
 /// The public key spellings stay distinct across libstdc++'s written
 /// forward declaration and definition of `basic_string` ([temp.param]/12).
 #[cfg(target_os = "linux")]
@@ -18442,8 +18493,8 @@ struct OB0 { using type = Other; };
 template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
 template <class T, class = void> struct IsC : IC<bool, false> {};
 template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
-struct MC1 { static const int s; struct In; };
-struct OC1 { static const int s; struct In; };
+struct MC1 { static const int s; struct In; enum class E : int; enum F : int; };
+struct OC1 { static const int s; struct In; enum class E : int; enum F : int; };
 using MO1 = Pick<__is_same(SN<long>::type, Meta), MC1, OC1>::type;
 struct MF1 { static constexpr bool f(); };
 struct MF2 { static constexpr bool f(); };
@@ -18453,36 +18504,68 @@ template <class T> struct TA1 { static const int xs; };
 template <class T> struct TB1 { static const int xs; };
 using TAB1 = Pick<__is_same(SN<long>::type, Meta), TA1<char>, TB1<char>>::type;
 struct CleanIn { static constexpr int s = 1; };
+struct CleanBefore { static const int s; static constexpr bool f(); };
+struct CleanBeforeEnum { enum class E : int; enum F : int; };
+struct CleanAfter { static const int s; };
 ";
 const WP5143_CARRY_TAIL: &str = "\
+constexpr int CleanBefore::s = 1;
+constexpr bool CleanBefore::f() { return true; }
+enum class CleanBeforeEnum::E : int { e = 1 };
+enum CleanBeforeEnum::F : int { f = 1 };
 constexpr int MO1::s = 1;
 struct MO1::In {};
+enum class MO1::E : int { e = 1 };
+enum MO1::F : int { f = 1 };
 constexpr bool ABf::f() { return true; }
 constexpr bool BAf::f() { return false; }
+constexpr int CleanAfter::s = 1;
 template <class T> constexpr int TA1<T>::xs = 0;
 template <class T> constexpr int TB1<T>::xs = 0;
 template <> constexpr int TAB1::xs = 1;
 ";
 const WP5143_CARRY_CONSUMER: &str = "\
 template <class T> concept HasS = requires { typename IC<int, T::s>; };
+template <class T> concept HasE = requires { T::E::e; };
+template <class T> concept HasF = requires { T::F::f; };
+template <class T> concept HasF2 = requires { T::f; };
 template <class U> using HS1 = IC<bool, HasS<typename Pick<sizeof(U) == 1, MC1, int>::type>>;
 using hs1 = HS1<char>;
 template <class U> using HC1 = IC<bool, IsC<typename Pick<sizeof(U) == 1, MC1, int>::type::In>::value>;
 using hc1 = HC1<char>;
 template <class U> using HF1 = IC<bool, sizeof(U) == 1 && MF1::f()>;
 using hf1 = HF1<char>;
+template <class U> using HE1 = IC<bool, HasE<typename Pick<sizeof(U) == 1, MC1, int>::type>>;
+using he1 = HE1<char>;
+template <class U> using HE2 = IC<bool, HasF<typename Pick<sizeof(U) == 1, MC1, int>::type>>;
+using he2 = HE2<char>;
+template <class U> using HE3 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, MC1, int>::type>>;
+using he3 = HE3<char>;
 template <class U> using HX1 = IC<bool, TA1<U>::xs == 1>;
 using hx1 = HX1<char>;
 template <class U> using HK1 = IC<bool, sizeof(U) == 1 && CleanIn::s == 1>;
 using hk1 = HK1<char>;
+template <class U> using HK2 = IC<bool, sizeof(U) == 1 && CleanBefore::s == 1>;
+using hk2 = HK2<char>;
+template <class U> using HK3 = IC<bool, sizeof(U) == 1 && CleanAfter::s == 1>;
+using hk3 = HK3<char>;
+template <class U> using HK4 = IC<bool, sizeof(U) == 1 && CleanBefore::f()>;
+using hk4 = HK4<char>;
+template <class U> using HK5 = IC<bool, HasE<typename Pick<sizeof(U) == 1, CleanBeforeEnum, int>::type>>;
+using hk5 = HK5<char>;
+template <class U> using HK6 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, CleanBeforeEnum, int>::type>>;
+using hk6 = HK6<char>;
 static_assert(hs1::value == {m} && hc1::value == {m} && hf1::value == {m} && hx1::value == {m});
-static_assert(hk1::value);
+static_assert(he1::value == {m} && he2::value == {m} && he3::value == {m});
+static_assert(hk1::value && hk2::value && hk3::value && hk4::value && hk5::value && hk6::value);
 ";
 
 /// WP-5143 (spec/ast.md §18.14.11): out-of-line member owner bits
-/// (`TemplState::ool_owner_miss`) carry through PCH snapshots and module
-/// images (and module replay) in both value worlds; in-class defined members
-/// stay certified.
+/// (`TemplState::ool_owner_miss`) and missed-definition marks
+/// (`TemplState::ool_missed_defs`) carry through PCH snapshots and module
+/// images (and module replay) in both value worlds, including opaque/defined
+/// member enumeration lookups; in-class and clean-qualifier same-name
+/// out-of-line members stay certified.
 #[test]
 fn wp5143_out_of_line_member_owner_carries_through_pch_and_bmi() {
     for (size, m) in [("int", "false"), ("long", "true")] {
@@ -18518,12 +18601,22 @@ fn wp5143_out_of_line_member_owner_carries_through_pch_and_bmi() {
         let keys = "-fkiln-written-ref-keys";
         let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
         let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
-        for k in ["HS1<char>", "HC1<char>", "HF1<char>", "HX1<char>"] {
+        for k in [
+            "HS1<char>",
+            "HC1<char>",
+            "HF1<char>",
+            "HE1<char>",
+            "HE2<char>",
+            "HE3<char>",
+            "HX1<char>",
+        ] {
             let a = one.get(k).map_or("", String::as_str);
             assert!(a.ends_with(" cert=0"), "{k} sizeof({size}): {one:?}");
         }
-        let hk1 = one.get("HK1<char>").map_or("", String::as_str);
-        assert!(hk1.ends_with(" cert=1"), "HK1<char> sizeof({size}): {one:?}");
+        for k in ["HK1<char>", "HK2<char>", "HK3<char>", "HK4<char>", "HK5<char>", "HK6<char>"] {
+            let a = one.get(k).map_or("", String::as_str);
+            assert!(a.ends_with(" cert=1"), "{k} sizeof({size}): {one:?}");
+        }
         let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
         assert_eq!(include, one, "-include sizeof({size})");
         let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
@@ -18544,10 +18637,12 @@ fn wp5143_out_of_line_member_owner_carries_through_pch_and_bmi() {
 }
 
 /// WP-5143 (spec/ast.md §18.14.11): pending out-of-line member owner bits
-/// (`LateNode::OolOwner`) carry through PCH snapshots and module images
+/// (`LateNode::OolOwner`) and pending missed-definition marks
+/// (`LateNode::OolDef`) carry through PCH snapshots and module images
 /// (and module replay) so a late charge arriving in the consumer charges
-/// readers of both plain out-of-line members and cross-template explicit
-/// member specializations.
+/// readers of opaque/undefined members, missed-defined members (including
+/// member enumerations), and cross-template explicit member specializations,
+/// while clean same-name out-of-line members stay certified.
 #[test]
 fn wp5143_out_of_line_member_late_carry_through_pch_and_bmi() {
     let dir = scratch("wp5143-ool-owner-late-carry");
@@ -18559,26 +18654,45 @@ namespace n1 { struct Tag {}; }
 template <class T> auto p1(T t) -> decltype(f1(t), 0) { return 0; }
 constexpr long p1(...) { return 1; }
 constexpr long v1 = p1(n1::Tag{});
-struct MA1 { static const long s; };
-struct MB1 { static const long s; };
+struct MA1 { static const long s; enum class E : int; enum F : int; };
+struct MB1 { static const long s; enum class E : int; enum F : int; };
 using MO1 = Pick<v1 == 0, MA1, MB1>::type;
+struct CleanBefore { static const long s; };
 template <class T> struct XA1 { static const long xs; };
 template <class T> struct XB1 { static const long xs; };
 using XAB1 = Pick<v1 == 0, XA1<char>, XB1<char>>::type;
 ";
     let tail = "\
+constexpr long CleanBefore::s = 1;
 constexpr long MO1::s = 1;
+enum class MO1::E : int { e = 1 };
+enum MO1::F : int { f = 1 };
 template <class T> constexpr long XA1<T>::xs = 0;
 template <class T> constexpr long XB1<T>::xs = 0;
 template <> constexpr long XAB1::xs = 1;
 ";
     let consumer = "\
 template <class T> concept HasS = requires { typename IC<long, T::s>; };
+template <class T> concept HasE = requires { T::E::e; };
+template <class T> concept HasF2 = requires { T::f; };
 template <class U> using HS1 = IC<bool, HasS<typename Pick<sizeof(U) == 1, MA1, int>::type>>;
+template <class U> using HS2 = IC<bool, sizeof(U) == 1 && MB1::s == 1>;
+template <class U> using HE1 = IC<bool, HasE<typename Pick<sizeof(U) == 1, MA1, int>::type>>;
+template <class U> using HE2 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, MA1, int>::type>>;
+template <class U> using HE3 = IC<bool, HasE<typename Pick<sizeof(U) == 1, MB1, int>::type>>;
+template <class U> using HE4 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, MB1, int>::type>>;
 template <class U> using HX1 = IC<bool, XA1<U>::xs == 1>;
+template <class U> using HK1 = IC<bool, sizeof(U) == 1 && CleanBefore::s == 1>;
 using hs1 = HS1<char>;
+using hs2 = HS2<char>;
+using he1 = HE1<char>;
+using he2 = HE2<char>;
+using he3 = HE3<char>;
+using he4 = HE4<char>;
 using hx1 = HX1<char>;
-static_assert(!hs1::value && !hx1::value);
+using hk1 = HK1<char>;
+static_assert(!hs1::value && hs2::value && !he1::value && !he2::value && he3::value && he4::value);
+static_assert(!hx1::value && hk1::value);
 namespace n1 { int f1(Tag); }
 long x1 = p1(n1::Tag{});
 ";
@@ -18606,10 +18720,14 @@ long x1 = p1(n1::Tag{});
     let keys = "-fkiln-written-ref-keys";
     let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
     let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
-    for k in ["HS1<char>", "HX1<char>"] {
+    for k in
+        ["HS1<char>", "HS2<char>", "HE1<char>", "HE2<char>", "HE3<char>", "HE4<char>", "HX1<char>"]
+    {
         let a = one.get(k).map_or("", String::as_str);
         assert!(a.ends_with(" cert=0"), "{k}: {one:?}");
     }
+    let hk1 = one.get("HK1<char>").map_or("", String::as_str);
+    assert!(hk1.ends_with(" cert=1"), "HK1<char>: {one:?}");
     let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
     assert_eq!(include, one, "-include");
     let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);

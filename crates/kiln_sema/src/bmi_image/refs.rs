@@ -39,16 +39,16 @@ use kiln_ast::written_refs::{
     DeductionParamKind, FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind,
     OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
     REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
-    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED,
-    REF_REWRITTEN, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup,
-    RefQualifier, RefRole, RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route,
-    RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
-    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace,
-    SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT, TemplateDeclKind,
-    TemplateIdContext, TemplateIdRecognition, TemplateIdRecognitionBasis, TokenLessCause,
-    TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
-    WrittenRefId, search_names, search_reversible,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
+    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
+    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
+    SUBST_NO_ACCOUNT, SelectionPlace, SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit,
+    SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TID_FLAGS_MASK,
+    TOKEN_LESS_DEPENDENT, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+    TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
+    UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
@@ -433,6 +433,10 @@ pub(super) struct RefsRec {
     /// Carried `TemplState::ool_owner_miss` out-of-line member owner keys
     /// (strictly sorted; spec/ast.md §18.14.11, WP-5143).
     ool_owner_miss: Vec<OolOwnerRec>,
+    /// Carried `TemplState::ool_missed_defs` canonical members whose attached
+    /// out-of-line definition arrived through a missed qualifier (declaration
+    /// words, strictly sorted; spec/ast.md §18.14.11, WP-5143).
+    ool_missed_defs: Vec<u32>,
     /// Carried `TemplState::extent_miss` members of instantiated classes
     /// that have no declaration word of their own (a member alias template
     /// of a class instantiated in the module): `(class, pattern member)`
@@ -1732,6 +1736,7 @@ impl Writer<'_, '_, '_> {
         ool_owner_miss.sort_unstable();
         ool_owner_miss.dedup();
         out.ool_owner_miss = ool_owner_miss;
+        out.ool_missed_defs = self.decl_set_words(&self.s.templ.ool_missed_defs);
     }
 
     fn ref_ool_owner_key(
@@ -1874,6 +1879,7 @@ impl Writer<'_, '_, '_> {
                 LateNode::ExcSpec(d) => (1, d),
                 LateNode::Body(d) => (2, d),
                 LateNode::Selection(d) => (3, d),
+                LateNode::OolDef(d) => (4, d),
                 LateNode::OolOwner(k) => {
                     let rec = self.ref_ool_owner_key(k, memos, out);
                     ool_nodes.push((rec, v));
@@ -2915,6 +2921,7 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for &r in &t.ool_owner_miss {
         encode_ool_owner_rec(b, r);
     }
+    encode_words(b, &t.ool_missed_defs);
 }
 
 fn encode_ool_owner_rec(b: &mut Wr, r: OolOwnerRec) {
@@ -3571,8 +3578,17 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.selection_miss.push(r.u32()?);
     }
     decode_template_ids(r, &mut t.template_ids)?;
+    decode_ool_owner_tail(r, t)
+}
+
+/// Decodes `ool_owner_miss` and `ool_missed_defs` at the end of `refs`
+/// (WP-5143).
+fn decode_ool_owner_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(6)? {
         t.ool_owner_miss.push(decode_ool_owner_rec(r)?);
+    }
+    for _ in 0..r.count(4)? {
+        t.ool_missed_defs.push(r.u32()?);
     }
     Ok(())
 }
@@ -3973,6 +3989,10 @@ fn ref_paths_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool, ne: u32
 /// qualifier precedes its entry, roles and lookups are known, pattern
 /// nodes name body expressions and types.
 #[allow(clippy::too_many_lines, reason = "one check per list of the section, in format order")]
+#[allow(
+    clippy::bad_bit_mask,
+    reason = "all extra-flag bits are assigned; still rejects a bit freed later"
+)]
 pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
     let Refs::Table(t) = &img.refs else { return Ok(()) };
     let nparams = super::body::param_count(img) as u32;
@@ -4016,6 +4036,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                 AdlReach::valid_entry(role, e.flags, e.extra_flags, entity != NONE)
             })
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
+            && (e.extra_flags & REF_FOLDED_OPERAND == 0 || e.flags & REF_DEPENDENT != 0)
             && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
                 || e.role == RefRole::Nns as u8 && entity != NONE)
             && (e.extra_flags & REF_DEPENDENT_TYPE_MEMBER == 0
@@ -4236,6 +4257,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_ool_owner_miss = (t.keys_on || t.ool_owner_miss.is_empty())
         && t.ool_owner_miss.windows(2).all(|w| w[0] < w[1])
         && t.ool_owner_miss.iter().all(|&r| ool_owner_rec_ok(r, t.route_strings.len()));
+    let ok_ool_missed_defs = (t.keys_on || t.ool_missed_defs.is_empty())
+        && t.ool_missed_defs.windows(2).all(|w| w[0] < w[1])
+        && t.ool_missed_defs.iter().all(|&w| w != LEX_TU && word_ok(w));
     let ok_member_extent_miss = (t.keys_on || t.member_extent_miss.is_empty())
         && t.member_extent_miss.windows(2).all(|w| w[0] < w[1])
         && t.member_extent_miss
@@ -4318,6 +4342,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_body_miss
         && ok_selection_miss
         && ok_ool_owner_miss
+        && ok_ool_missed_defs
         && ok_member_extent_miss
         && ok_template_ids
         && ok_proto_params
@@ -4682,7 +4707,7 @@ fn keys_ok(
             t.late_vertices.iter().enumerate().all(|(i, edges)| edges_ok(edges, i))
                 && t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
                 && t.late_nodes.iter().all(|n| {
-                    n.tag <= 3
+                    n.tag <= 4
                         && n.decl != LEX_TU
                         && word_ok(n.decl)
                         && (n.vertex as usize) < vertices
@@ -5109,6 +5134,11 @@ impl Sema<'_, '_> {
                 let _ = self.insert_ool_owner_miss(key);
             }
         }
+        for &w in &t.ool_missed_defs {
+            if let Some(d) = dec(w) {
+                let _ = self.insert_ool_missed_def(self.ast.first(d));
+            }
+        }
         if t.keys_on {
             self.image_late(img, tys, cx, t, &dec);
             self.image_template_ids(cx, t, &pushed, &dec);
@@ -5522,7 +5552,8 @@ impl Sema<'_, '_> {
                 0 => LateNode::Extent(d),
                 1 => LateNode::ExcSpec(d),
                 2 => LateNode::Body(d),
-                _ => LateNode::Selection(d),
+                3 => LateNode::Selection(d),
+                _ => LateNode::OolDef(d),
             };
             let v = match self.templ.late.nodes.get(&node) {
                 Some(&old) if old != v => {
@@ -7801,9 +7832,11 @@ mod tests {
         table(&mut img).entries[0].extra_flags = REF_WOULD_BE_DEPENDENT;
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
 
+        // Every `extra_flags` bit is assigned; the top one (`REF_FOLDED_OPERAND`)
+        // on an entry that is not dependent is rejected.
         let mut unknown = img.clone();
         table(&mut unknown).entries[0].extra_flags = 0x80;
-        assert!(decode(&encode(&unknown)).is_err(), "unknown extra_flags bit");
+        assert!(decode(&encode(&unknown)).is_err(), "folded-operand bit on a non-dependent entry");
         assert!(decode_with(&encode(&unknown), false).is_ok());
 
         let mut dep_combo = img.clone();
@@ -8198,7 +8231,7 @@ mod tests {
     }
 
     /// WP-5142: a pending selection fact (tag 3) round-trips with the
-    /// late-charge graph, and a tag past it fails the image.
+    /// late-charge graph, and an unknown tag fails the image.
     #[test]
     fn late_selection_nodes_round_trip_and_validation() {
         let mut img = with_attempt_keys();
@@ -8212,7 +8245,7 @@ mod tests {
         assert_eq!(decode(&encode(&img)), Ok(img.clone()));
 
         let mut bad = img.clone();
-        table(&mut bad).late_nodes[1].tag = 4;
+        table(&mut bad).late_nodes[1].tag = 5;
         let bytes = encode(&bad);
         assert!(decode(&bytes).is_err(), "expected rejection for an unknown late tag");
         assert!(decode_with(&bytes, false).is_ok(), "skip must still pass");
@@ -8222,13 +8255,14 @@ mod tests {
         assert!(decode(&encode(&bad)).is_err(), "expected rejection for unsorted late nodes");
     }
 
-    /// WP-5143: `ool_owner_miss` and `late_ool_nodes` round-trip and reject
-    /// invalid records, duplicates, unsorted order, or presence with
-    /// `keys_on=false`.
+    /// WP-5143: `ool_owner_miss`, `ool_missed_defs`, `late_ool_nodes`, and
+    /// `LateNode::OolDef` (`tag = 4`) round-trip and reject invalid records,
+    /// duplicates, unsorted order, or presence with `keys_on=false`.
     #[test]
     fn ool_owner_miss_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let t = table(&mut img);
+        let decl_word = t.keys[0].template;
         let str_idx = t.route_strings.len() as u32;
         t.route_strings.push("s".into());
         let plain_s = OolOwnerRec { spec: 0, name_kind: 0, name_val: str_idx };
@@ -8240,8 +8274,10 @@ mod tests {
         };
         let ctor = OolOwnerRec { spec: 0, name_kind: 2, name_val: 0 };
         t.ool_owner_miss = vec![plain_s, op_plus, ctor, spec_s];
+        t.ool_missed_defs = vec![decl_word];
         let key = DelegRec { linked: false, ..t.keys[1].delegations[0].clone() };
         t.late_vertices = vec![vec![LateEdgeRec::Key(key)]];
+        t.late_nodes = vec![LateNodeRec { tag: 4, decl: decl_word, vertex: 0 }];
         t.late_ool_nodes = vec![(plain_s, 0), (spec_s, 0)];
         assert_eq!(decode(&encode(&img)), Ok(img.clone()));
 
@@ -8274,6 +8310,18 @@ mod tests {
         check_bad("unknown name_kind in ool_owner_miss", bad);
 
         let mut bad = img.clone();
+        table(&mut bad).ool_missed_defs = vec![decl_word, decl_word];
+        check_bad("duplicate ool_missed_defs", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_missed_defs = vec![LEX_TU];
+        check_bad("LEX_TU in ool_missed_defs", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).late_nodes[0].tag = 5;
+        check_bad("invalid tag in late_nodes", bad);
+
+        let mut bad = img.clone();
         table(&mut bad).late_ool_nodes.swap(0, 1);
         check_bad("unsorted late_ool_nodes", bad);
 
@@ -8281,14 +8329,27 @@ mod tests {
         table(&mut bad).late_ool_nodes[0].1 = 99;
         check_bad("out-of-range vertex in late_ool_nodes", bad);
 
+        let mut bad = img.clone();
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        table(&mut bad).late_vertices.clear();
+        table(&mut bad).late_nodes.clear();
+        table(&mut bad).late_ool_nodes.clear();
+        table(&mut bad).ool_missed_defs.clear();
+        check_bad("non-empty ool_owner_miss with keys_on=false", bad);
+
         let mut bad = img;
         table(&mut bad).keys_on = false;
         table(&mut bad).place_attempts.clear();
         table(&mut bad).place_incomplete.clear();
         table(&mut bad).keys.clear();
         table(&mut bad).late_vertices.clear();
+        table(&mut bad).late_nodes.clear();
         table(&mut bad).late_ool_nodes.clear();
-        check_bad("non-empty ool_owner_miss with keys_on=false", bad);
+        table(&mut bad).ool_owner_miss.clear();
+        check_bad("non-empty ool_missed_defs with keys_on=false", bad);
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of carried instantiations

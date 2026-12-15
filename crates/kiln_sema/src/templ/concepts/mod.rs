@@ -217,6 +217,9 @@ impl crate::Sema<'_, '_> {
         if unexpanded || self.has_errors_in(e) {
             return None;
         }
+        // The enclosing declaration holds the requires-clause's non-dependent
+        // reads (spec/ast.md §18.14.11, WP-5095).
+        self.hold_constraint_expr(e);
         Some(e)
     }
 

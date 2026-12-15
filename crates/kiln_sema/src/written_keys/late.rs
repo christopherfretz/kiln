@@ -97,6 +97,11 @@ pub(crate) enum LateNode {
     /// clear while waiting on a late charge (`TemplState::ool_owner_miss`,
     /// WP-5143).
     OolOwner(OolOwnerKey),
+    /// A plain (`spec = false`) out-of-line member whose attached definition
+    /// arrived through a qualifier that ended clear while waiting on a late
+    /// charge (`TemplState::ool_missed_defs`, canonical first declaration;
+    /// WP-5143).
+    OolDef(DeclId),
 }
 
 /// One wait edge of the late-charge graph (spec/ast.md §18.14.11,
@@ -305,6 +310,26 @@ impl Sema<'_, '_> {
     pub(crate) fn note_late_node(&self, n: LateNode) {
         if matches!(n, LateNode::Body(_)) {
             self.key_scopes.late_body.set(2);
+        } else if matches!(n, LateNode::OolOwner(_) | LateNode::OolDef(_)) {
+            self.key_scopes.late_ool.set(2);
+        }
+    }
+
+    /// Whether some out-of-line member owner or missed-definition bit is
+    /// pending: scanned once, then kept by [`Self::note_late_node`].
+    fn late_ool_pending(&self) -> bool {
+        let nodes = &self.templ.late.nodes;
+        if nodes.is_empty() {
+            return false;
+        }
+        match self.key_scopes.late_ool.get() {
+            0 => {
+                let any =
+                    nodes.keys().any(|n| matches!(n, LateNode::OolOwner(_) | LateNode::OolDef(_)));
+                self.key_scopes.late_ool.set(if any { 2 } else { 1 });
+                any
+            }
+            state => state == 2,
         }
     }
 
@@ -342,11 +367,26 @@ impl Sema<'_, '_> {
         set
     }
 
-    /// Whether no out-of-line member owner bit is set and no late bit is
-    /// pending.
+    /// Out-of-line missed-definition fact (spec/ast.md §18.14.11, WP-5143):
+    /// whether canonical member `d` received its definition through a missed
+    /// qualifier (`TemplState::ool_missed_defs`); with `late`, a clear
+    /// pending one is read ([`Self::late_read`]).
+    #[inline]
+    pub(crate) fn ool_def_fact(&self, d: DeclId, late: bool) -> bool {
+        let set = !self.templ.ool_missed_defs.is_empty() && self.templ.ool_missed_defs.contains(&d);
+        if !set && late {
+            self.late_read(LateNode::OolDef(d));
+        }
+        set
+    }
+
+    /// Whether no out-of-line member owner or missed-definition bit is set
+    /// and no late out-of-line bit is pending.
     #[inline]
     pub(crate) fn no_ool_owner_bits(&self) -> bool {
-        self.templ.ool_owner_miss.is_empty() && self.templ.late.nodes.is_empty()
+        self.templ.ool_owner_miss.is_empty()
+            && self.templ.ool_missed_defs.is_empty()
+            && !self.late_ool_pending()
     }
 
     /// [`Self::extent_bit`] for a key scope `s` charged directly (not
@@ -528,7 +568,7 @@ impl Sema<'_, '_> {
                 && self.has_clean_operand_walk(d)
             {
                 self.drop_clean_operand_walks();
-            } else if matches!(n, LateNode::OolOwner(_)) {
+            } else if matches!(n, LateNode::OolOwner(_) | LateNode::OolDef(_)) {
                 self.drop_clean_operand_walks();
             }
             return;
