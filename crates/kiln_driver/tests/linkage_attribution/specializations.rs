@@ -185,10 +185,27 @@ inline int test() {
     + invoke([](unsigned n){ return n+2; });
 }
 int use() { return test(); }
+template<class T> int k(T) { return 0; }
+inline int body() {
+  return k([](auto x){ return 1; }) + k([]<class T>(T x){ return 2; })
+       + k([](auto... x){ return 3; }) + k([]<class... T>(T... x){ return 4; })
+       + k([](auto, auto){ return 5; }) + k([]<class T>(T, auto){ return 6; })
+       + k([]<class T, class U>(T, U){ return 7; });
+}
+int use_generic() { return body(); }
 ";
-    // Clang 19 and 22 object spellings, including two lambdas with
-    // identical parameter types and a third with a new signature.
+    // [expr.prim.lambda.closure], [dcl.fct] and Itanium ABI §5.1.8.
+    // The lambda signature encodes written template parameters only.
+    // Invented and written parameters can have identical canonical types
+    // and the same ordinal, even with packs or a mixed template head.
     let expected = [
+        "_Z1kIZ4bodyvEUlDpT_E_EiT_",
+        "_Z1kIZ4bodyvEUlT_E_EiS0_",
+        "_Z1kIZ4bodyvEUlT_T0_E_EiS0_",
+        "_Z1kIZ4bodyvEUlTpTyDpT_E_EiT_",
+        "_Z1kIZ4bodyvEUlTyT_E_EiS0_",
+        "_Z1kIZ4bodyvEUlTyT_T0_E_EiS0_",
+        "_Z1kIZ4bodyvEUlTyTyT_T0_E_EiS0_",
         "_Z6invokeIZ4testvEUliE0_EiT_",
         "_Z6invokeIZ4testvEUliE_EiT_",
         "_Z6invokeIZ4testvEUljE_EiT_",
@@ -198,17 +215,40 @@ int use() { return test(); }
         parse(src, true, |fe| {
             let tu = attributed_linkage_names(fe, None);
             let mut names = BTreeMap::new();
-            for e in tu.entities.iter().filter(|e| e.qualified_name.as_ref() == "invoke") {
+            for e in &tu.entities {
+                let owner = match e.qualified_name.as_ref() {
+                    "invoke" => "test",
+                    "k" => "body",
+                    _ => continue,
+                };
                 let s = &e.symbols.as_ref().unwrap_or_else(|why| panic!("{why:?} {e:?}"))[0];
-                assert!(meets(s, key(&tu, "test")), "{s:?}");
-                assert!(names.insert(s.name.to_string(), e.key.clone().unwrap()).is_none());
+                assert!(meets(s, key(&tu, owner)), "{s:?}");
+                let id = e.key.as_deref().unwrap();
+                let (_, spec) = fe.ast.spec_info(e.decl).unwrap();
+                let kiln_ast::types::ArgView::Type(q) = fe.ast.types.args(spec.args)[0].view()
+                else {
+                    panic!("missing closure argument");
+                };
+                let closure = fe.ast.types.as_record(q).unwrap();
+                let arg = kiln_driver::decl_identity_key(fe.ast, fe.sm, closure, None).unwrap();
+                assert!(meets(s, &arg), "{s:?}");
+                compare(&tu, &[&arg]);
+                assert!(names.insert(s.name.to_string(), (id.to_vec(), arg)).is_none());
             }
             assert_eq!(names.keys().map(String::as_str).collect::<Vec<_>>(), expected);
-            assert_ne!(names[expected[0]], names[expected[1]]);
-            assert_ne!(names[expected[1]], names[expected[2]]);
+            assert_eq!(
+                names.values().map(|(id, _)| id).collect::<BTreeSet<_>>().len(),
+                expected.len()
+            );
+            assert_eq!(
+                names.values().map(|(_, arg)| arg).collect::<BTreeSet<_>>().len(),
+                expected.len()
+            );
             images.lock().unwrap().push(names);
         });
-        images.into_inner().unwrap()
+        let images = images.into_inner().unwrap();
+        assert_eq!(images[0], images[1]);
+        images
     };
     let edited = format!("inline int unrelated() {{ return []{{return 1;}}(); }}\n{source}");
     assert_eq!(collect(source), collect(&edited));
