@@ -11173,10 +11173,10 @@ fn parse_user_define_into_table(
         pparams.func_like,
         pragma_targets,
     );
-    if !cmdline {
-        let hash = def_site.as_ref().filter(|_| !in_prefix).map(|site| site.1);
-        table.reach.user(name, &pparams, atoms, hash);
-    }
+    // A -D replacement can supply a callee, alias or paste operand.
+    // Its tokens participate in reach, but it cannot bind the name in C'.
+    let hash = def_site.as_ref().filter(|_| !cmdline && !in_prefix).map(|site| site.1);
+    table.reach.user(name, &pparams, atoms, hash);
     let canon = CanonDef {
         func_like: pparams.func_like,
         variadic: pparams.variadic,
