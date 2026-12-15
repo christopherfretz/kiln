@@ -7291,12 +7291,20 @@ fn lex_builtin_buffer(
                                 &MacroA6Provenance::Unmapped { is_live: true },
                             );
                         } else {
-                            parse_platform_define_into_table(interner, &mut lexer, table);
+                            parse_platform_define_into_table(
+                                sm,
+                                interner,
+                                &mut lexer,
+                                opts,
+                                table,
+                                cond_reach::Platform::Builtin,
+                            );
                         }
                     }
                     "undef" => {
                         let target = lexer.next();
                         if let TokKind::Identifier(sym) = target.kind {
+                            table.reach.invalidate(sym);
                             if in_cmdline {
                                 table.mark_cmdline_undef(sym);
                             } else {
@@ -7317,10 +7325,8 @@ fn lex_builtin_buffer(
     }
 }
 
-/// Pass 1b (platform): stream a TU-scope system header and record ONLY its
-/// `#define` lines into `NameTable` (Rule B, `cc`, `##`, `body_refs`,
-/// `paren_refs`). No conditional stack, row matching, `#undef`, or pragma
-/// scanning is needed because platform names are always unstable (A2').
+/// Pass 1b (platform): collect all read replacements and mutations,
+/// including skipped groups. Binding checks live instances separately.
 fn lex_system_header_into_table(
     sm: &SourceManager,
     interner: &Interner,
@@ -7345,7 +7351,45 @@ fn lex_system_header_into_table(
             let dir_tok = lexer.next();
             if let TokKind::Identifier(id) = dir_tok.kind {
                 match interner.as_str(id) {
-                    "define" => parse_platform_define_into_table(interner, &mut lexer, table),
+                    "define" => parse_platform_define_into_table(
+                        sm,
+                        interner,
+                        &mut lexer,
+                        opts,
+                        table,
+                        cond_reach::Platform::Header(tok.span.lo),
+                    ),
+                    "undef" => {
+                        let target = lexer.next();
+                        if let TokKind::Identifier(sym) = target.kind {
+                            table.reach.invalidate(sym);
+                        }
+                        consume_to_eod(&mut lexer, target.kind);
+                    }
+                    "pragma" => {
+                        let pragma = lexer.next();
+                        if matches!(pragma.kind, TokKind::Identifier(sym)
+                            if matches!(interner.as_str(sym), "push_macro" | "pop_macro"))
+                        {
+                            let mut args = Vec::new();
+                            loop {
+                                let arg = lexer.next();
+                                if matches!(arg.kind, TokKind::Eod | TokKind::Eof) {
+                                    break;
+                                }
+                                args.push(arg);
+                                if arg.kind == TokKind::Punct(Punct::RParen) {
+                                    consume_to_eod(&mut lexer, arg.kind);
+                                    break;
+                                }
+                            }
+                            if let Some(name) = parse_pragma_macro_tokens(sm, &args, opts) {
+                                table.reach.invalidate(interner.intern(&name));
+                            }
+                        } else {
+                            consume_to_eod(&mut lexer, pragma.kind);
+                        }
+                    }
                     "error" | "warning" => {
                         consume_to_eod(&mut lexer, dir_tok.kind);
                         let _ = lexer.take_diagnostics();
@@ -7356,6 +7400,8 @@ fn lex_system_header_into_table(
                 consume_to_eod(&mut lexer, dir_tok.kind);
             }
             lexer.set_in_directive(false);
+        } else {
+            check_platform_pragma_literal(sm, interner, tok, opts, table);
         }
     }
 }
@@ -9287,9 +9333,12 @@ fn parse_user_define_into_table(
 /// Parses a `#define` line in platform text (TU-scope system headers and
 /// `<built-in>` predefines) without allocating canonical token strings.
 fn parse_platform_define_into_table(
+    sm: &SourceManager,
     interner: &Interner,
     lexer: &mut Lexer<'_>,
+    opts: LexOptions,
     table: &mut NameTable,
+    origin: cond_reach::Platform,
 ) {
     let name_tok = lexer.next();
     let TokKind::Identifier(name) = name_tok.kind else {
@@ -9301,8 +9350,11 @@ fn parse_platform_define_into_table(
     };
 
     let mut body: Vec<BodyTok> = Vec::new();
+    let mut atoms = Vec::new();
     let mut cur = pparams.first_body_tok;
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+        check_platform_pragma_literal(sm, interner, cur, opts, table);
+        atoms.push(cond_reach::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         cur = lexer.next();
     }
@@ -9315,7 +9367,25 @@ fn parse_platform_define_into_table(
         pparams.func_like,
         Vec::new(),
     );
+    table.reach.platform(name, &pparams, atoms, origin);
     table.record_platform_define(name, parsed);
+}
+
+/// A platform macro can carry a `_Pragma` payload. Invalidate only the
+/// named binding, without changing the scope rules for system-header text.
+fn check_platform_pragma_literal(
+    sm: &SourceManager,
+    interner: &Interner,
+    tok: Token,
+    opts: LexOptions,
+    table: &mut NameTable,
+) {
+    if matches!(tok.kind, TokKind::StringLit(_) | TokKind::RawStringLit(_))
+        && let Some(payload) = decode_simple_string_literal(sm, tok, opts)
+        && let Some(name) = parse_pragma_string_macro_name(&payload)
+    {
+        table.reach.invalidate(interner.intern(&name));
+    }
 }
 
 /// Scans a `#pragma` line (after `pragma`). Updates `NameTable` for
