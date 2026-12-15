@@ -2750,14 +2750,38 @@ provide a definition. In particular, an extern template, a GNU inline
 body and a definition owned by an imported module can require another
 object. `provider_unit` identifies the supplying main file or imported
 unit when known. `OnUse` is conditional, including the entry points of
-unused implicit members. An undefined TLS object may still have an
-on-use wrapper in its client. A TLS wrapper is always `weak_odr`,
-including for a strong variable. Non-discardable storage definitions
-export a wrapper and clients emit one on demand. The shared variable rules in `Emit` cover
-discardability, instantiation kind and initializer side effects. An
-initializer requiring startup work can retain an otherwise discardable
-object, and a constant-initialized non-discardable `thread_local`
-definition exports a wrapper without a dynamic initialization function.
+unused implicit members. The shared variable rules in `Emit` cover
+discardability, instantiation kind and initializer side effects.
+Imported non-discardable storage belongs to the defining module. A
+discardable inline variable, static data member or implicit instantiation
+can supply storage in the importer. The importer records its own
+emission, guard and shared reference temporary as it would for a local
+definition. Its `provider_unit` then identifies the current TU while
+`module` still identifies the attachment. Unavailable initializer
+evidence invalidates the group.
+
+TLS entry points are distinct from their storage. An initializer with
+side effects can retain a discardable variable and guard even in a TU
+that never calls its wrapper. In that TU neither the wrapper (`_ZTW`)
+nor its initialization alias (`_ZTH`) is mandatory.
+
+| Storage | Wrapper | Dynamic initialization entry |
+| --- | --- | --- |
+| Non-discardable definition | Always, `weak_odr` | Always, with the storage's linkage |
+| Discardable definition | On use, `weak_odr` | On use, with the storage's `linkonce_odr` linkage |
+| Supplied elsewhere, including an extern instantiation | On use, `linkonce_odr` | Supplied elsewhere, referenced weakly |
+
+A non-discardable provider exports the wrapper even for a constant
+initializer. A declaration with `constinit` still needs a wrapper if
+destruction requires registration. A use while a template initializer
+is pending can request a wrapper even if the initializer later folds,
+in which case no initialization alias is needed. When weak or
+`selectany` storage could acquire an alias through a different ordered
+TLS initializer, report unknown for the group. For an implicit instantiation
+the on-use initialization entry carries `OnUse::ImplicitInstantiation`.
+An explicit instantiation definition supplies a `weak_odr` alias.
+These distinctions follow object generation's decision to create each
+alias while emitting the wrapper body.
 
 ### Symbol dependencies (WP-5336)
 
