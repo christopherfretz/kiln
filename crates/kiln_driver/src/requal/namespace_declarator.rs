@@ -60,10 +60,11 @@ pub fn respell_namespace_declarator_admissible(
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
+    session.require_forwarder_admission()?;
 
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
     let _certified = if form == MemberDeclaratorForm::Unrooted {
-        super::landing::certify(session, id, (replaced, target, false, true))?
+        super::landing::certify(session, id, (replaced, target, false, true), None)?
     } else {
         None
     };
@@ -101,6 +102,7 @@ pub fn respell_namespace_declarator_admissible(
                 target,
                 rooted,
                 NamespaceSpelling::ShapedNamespace { boundary: !rooted },
+                None,
             )
         },
         |at| {
@@ -539,6 +541,7 @@ fn check_sig_row_binding(
             tu,
             false,
             NamespaceSpelling::Ordinary { declarative: true },
+            None,
         )
         .map_err(|_| R::SignatureUnstable)?;
         return Ok(());

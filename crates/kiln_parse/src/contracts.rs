@@ -140,7 +140,7 @@ impl Parser<'_, '_> {
             self.expect_closing(Punct::RParen, Punct::LParen, lp);
             out.push(s);
         }
-        // The predicates' parts for selection coverage (spec/ast.md §18.18).
+        // The predicates' parts for selection coverage (spec/ast.md §18.19).
         self.s.note_contract_regions(f, &spans);
         out
     }

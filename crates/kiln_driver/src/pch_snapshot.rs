@@ -476,11 +476,30 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
 /// (`stat`-only) even in producer-searched directories and on the same
 /// search list.
-/// Version 331 (WP-5165) carries the quiet-window count of written
-/// references (`suspended_instantiations`) and the selection-coverage
-/// region parts, and adds `Args::dump_selection_coverage`, excluded from
-/// the identity.
-pub(crate) const FORMAT_VERSION: u32 = 331;
+/// Version 331 (WP-5249) gives written-reference entries an ADL reach
+/// in the keys-enabled pattern metadata.
+/// Version 332 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
+/// (`spec/ast.md` §18.18).
+/// Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
+/// and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
+/// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
+/// Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup`
+/// (schema hash only; not serialized, wire format unchanged).
+/// Version 335 (WP-5165) carries the quiet-window count of written
+/// references (`suspended_instantiations`), module-image entry ranges,
+/// parsed template argument-list spans (`arg_lists`), and the
+/// selection-coverage region parts, and adds `Args::dump_selection_coverage`,
+/// excluded from the identity (`spec/ast.md` §18.19).
+/// Version 336 (WP-5232) adds function-template deduction-input provenance
+/// (`subst_deduction_inputs`, `subst_deduction_input_params`,
+/// `subst_deduction_input_operands`) to `WrittenRefsSection`.
+/// Version 337 (WP-5268) describes the transient using-declaration ID
+/// on `Diag`. The ID is skipped by the snapshot encoder.
+/// Version 338 (WP-5094) adds `TemplState::atom_memo_miss` and
+/// `TemplState::atom_memo_late` for atomic-constraint memo taint and late
+/// waits carried alongside `ConceptState::atom_cache`.
+pub(crate) const FORMAT_VERSION: u32 = 338;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -521,6 +540,7 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_deduction_inputs: d.dump_deduction_inputs,
         dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
@@ -761,6 +781,10 @@ const NTTP_TYPE_KEYS_POLICY: &str = "1";
 const QUALIFIED_ROUTE_ORIGINS: &str = "written-reference qualified route origins";
 const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
 
+/// The producer accounted for enum representation reads in stored keys (WP-5111).
+const ENUM_FACT_EVIDENCE: &str = "written-reference enum fact evidence";
+const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
+
 /// The producer marked dependent names in skipped template operands (WP-5244).
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
@@ -809,6 +833,7 @@ fn identity_and_list(
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
+        add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
@@ -1204,6 +1229,11 @@ fn cxx_policy_difference(
                 QUALIFIED_ROUTE_ORIGINS,
                 QUALIFIED_ROUTE_ORIGINS_POLICY,
                 "written-reference qualified route origins differ",
+            ),
+            (
+                ENUM_FACT_EVIDENCE,
+                ENUM_FACT_EVIDENCE_POLICY,
+                "written-reference enum fact evidence differs",
             ),
             (
                 FOLDED_OPERAND_COVERAGE,
@@ -1910,6 +1940,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
+        (args.dump_deduction_inputs, "-fkiln-dump-deduction-inputs"),
         (args.dump_selection_coverage, "-fkiln-dump-selection-coverage"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
@@ -2526,6 +2557,24 @@ mod tests {
         assert_eq!(
             cxx_policy_difference(&current, std),
             Some("written-reference qualified route origins differ"),
+        );
+    }
+
+    #[test]
+    fn enum_fact_evidence_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        let (_, value) = current.iter_mut().find(|(name, _)| name == ENUM_FACT_EVIDENCE).unwrap();
+        *value = "1".into();
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
+        );
+        current.retain(|(name, _)| name != ENUM_FACT_EVIDENCE);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
         );
     }
 
@@ -3356,6 +3405,57 @@ int g = a + b;
                     (&[names.intern("legacy")], false),
                 );
                 assert!(matches!(result, Err(NsViewError::Unanswerable(_))), "{result:?}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn instantiation_verdict_stays_open_after_native_pch_restore() {
+        use kiln_ast::written_refs::{InstantiationStatus, InstantiationUnknown, RefRole};
+
+        use super::Capture;
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5265-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (header, pch, source) = (d.join("pattern.h"), d.join("pattern.pch"), d.join("use.cpp"));
+        std::fs::write(&header, "template<class T> bool f(T x) { return x == x; }\n").unwrap();
+        std::fs::write(&source, "\n").unwrap();
+        let (header, pch, source) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let flags = [compat, "-fkiln-written-ref-keys", "-fkiln-pch-snapshot"];
+            let err = Capture::default();
+            let rc = crate::run_as(
+                "kiln++",
+                &[
+                    &["-std=c++20", "-fkiln-pp-record"][..],
+                    &flags,
+                    &["-x", "c++-header", header, "-o", pch],
+                ]
+                .concat()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+                crate::Io {
+                    stdout: Box::new(Capture::default()),
+                    stderr: crate::SharedWriter::new(err.clone()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(rc, 0, "{}", err.text());
+            with_restored_pch(pch, source, &flags, |sm, _, ast, _| {
+                let refs = &ast.written_refs;
+                let (site, row) =
+                    refs.iter().find(|(_, row)| row.role == RefRole::Operator).unwrap();
+                assert!(sm.is_snapshot_prefix_loc(row.range.lo));
+                let index = refs.selection_coverage_index(ast, sm);
+                let result = refs.instantiation_verdict(ast, &index, site);
+                assert!(result.pattern.is_some());
+                assert_eq!(
+                    result.status,
+                    InstantiationStatus::Unknown(InstantiationUnknown::Artifact)
+                );
             });
         }
         let _ = std::fs::remove_dir_all(&d);

@@ -393,6 +393,12 @@ impl Sema<'_, '_> {
             how,
             flags,
         })?;
+        #[cfg(debug_assertions)]
+        if let Some(d) = entity
+            && flags & TOKEN_LESS_DEPENDENT == 0
+        {
+            self.audit_named_row_target(d, loc);
+        }
         // A row held by a template-keyed substitution's template is a
         // made-by row (§18.14.12).
         if let Some(s) = spec
@@ -798,7 +804,7 @@ impl Sema<'_, '_> {
             let delayed_typos = self.delayed_typos.len();
             let numbering = self.lambda_mangle.begin_probe();
             self.key_scope_suspend();
-            // A quiet window (spec/ast.md §18.18): a probe of what clang's
+            // A quiet window (spec/ast.md §18.19): a probe of what clang's
             // lookup would select.
             let quiet = self.ast.written_refs.enter_quiet();
             self.lmarks.suspend(true);
@@ -1033,7 +1039,7 @@ impl Sema<'_, '_> {
         let mut attempts = self.take_expr_attempts(e);
         let x = self.written_oper_peel(e);
         let more = self.take_expr_attempts(x);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
         let n = *self.ast.exprs.get(x);
@@ -1207,7 +1213,7 @@ impl Sema<'_, '_> {
                 }
             }
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             if let Some(perf) = pushed_id
                 .map(|id| crate::performer::Performer::hook(id, loc))
                 .or_else(|| self.existing_token_less_performer(loc, role))
@@ -1215,7 +1221,7 @@ impl Sema<'_, '_> {
                 self.attach_selection_attempts(perf, attempts);
             } else {
                 self.retain_unlinked_for_enclosing_token_less(loc, role, &mut attempts);
-                if attempts.is_empty() {
+                if attempts.is_unused() {
                     self.recycle_attempt_vec(attempts);
                 } else {
                     self.propagate_selection_attempts(attempts);
@@ -2418,7 +2424,7 @@ impl Sema<'_, '_> {
         let peeled = self.written_oper_peel(call);
         if peeled != call {
             let more = self.take_expr_attempts(peeled);
-            if !more.is_empty() {
+            if !more.is_unused() {
                 self.merge_attempts(&mut attempts, more);
             }
         }
@@ -2439,7 +2445,7 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             let perf = id
                 .map(|tl| crate::performer::Performer::hook(tl, loc))
                 .or_else(|| self.existing_token_less_performer(loc, role));

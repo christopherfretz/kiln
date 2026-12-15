@@ -4094,7 +4094,7 @@ impl Sema<'_, '_> {
                 OperResult::Converted(v) => self.builtin_unary(op, v[0], loc),
                 OperResult::Builtin | OperResult::BuiltinNotes(_) => self.builtin_unary(op, e, loc),
             };
-            if !attempts.is_empty() {
+            if !attempts.is_unused() {
                 self.stash_expr_attempts(out, attempts);
             }
             out
@@ -4760,7 +4760,7 @@ impl Sema<'_, '_> {
                 e
             }
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             self.stash_expr_attempts(out, attempts);
         }
         out
@@ -6801,14 +6801,14 @@ impl Sema<'_, '_> {
         };
         match res {
             OperResult::Done(e) => {
-                if !attempts.is_empty() {
+                if !attempts.is_unused() {
                     self.stash_expr_attempts(e, attempts);
                 }
                 return e;
             }
             OperResult::Converted(v) if v.len() == 2 => {
                 let e = self.builtin_subscript(v[0], v[1], loc);
-                if !attempts.is_empty() {
+                if !attempts.is_unused() {
                     self.stash_expr_attempts(e, attempts);
                 }
                 return e;
@@ -6829,7 +6829,7 @@ impl Sema<'_, '_> {
             }
             self.recover_err(&kids, loc)
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             self.stash_expr_attempts(out, attempts);
         }
         out
@@ -6944,7 +6944,7 @@ impl Sema<'_, '_> {
                 self.recover_err(&[base, idx], loc)
             }
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             self.stash_expr_attempts(out, attempts);
         }
         out
@@ -7002,7 +7002,7 @@ impl Sema<'_, '_> {
         }
         if self.records_written_refs() {
             if !self.is_err_expr(r) {
-                self.note_written_direct_call(callee);
+                self.note_written_direct_call(callee, args, r);
             }
             let c = self.ignore_parens(callee);
             self.written_walk_prov.exprs.remove(&c);
@@ -7125,8 +7125,10 @@ impl Sema<'_, '_> {
             // `(f)(x)`, `(f<A>)(x)`, `(&f)(x)`, `(&t)(x)`: parentheses and
             // unary `&` stay around the resolved name (clang's
             // `FixOverloadedFunctionReference`).
+            use crate::overload::call::UnresolvedCall;
             match self.resolve_unresolved_call(callee, args, &braced) {
-                Some((e, adl)) if !self.is_err_expr(e) => {
+                Some(UnresolvedCall::Dependent(dep)) => self.rebuild_parens(callee, dep),
+                Some(UnresolvedCall::Resolved(e, adl)) if !self.is_err_expr(e) => {
                     adl_winner = adl;
                     single = (!addr).then_some(e);
                     if addr {
@@ -7212,7 +7214,7 @@ impl Sema<'_, '_> {
                 crate::written_keys::AttemptBuf::new()
             };
             if let OperResult::Done(e) = res {
-                if !attempts.is_empty() {
+                if !attempts.is_unused() {
                     self.stash_expr_attempts(e, attempts);
                 }
                 return e;
@@ -9596,6 +9598,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        conv::note_enum_cast_fact_reads(self, ck, self.ety(sub), to);
         let vk = ValueCategory::PRValue;
         let flags = ExprFlags::NONE;
         if style == CastStyle::Functional {

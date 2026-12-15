@@ -54,6 +54,7 @@ impl Sources {
         opts.written_refs = true;
         opts.decl_extents = true;
         opts.pp_record = true;
+        opts.token_table = true;
         opts.record_lookups = true;
         let report = run_front_end("kiln++", &args, opts, |fe| check(fe)).unwrap();
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
@@ -285,10 +286,16 @@ fn in_place_qualification_checks_the_new_root_at_the_opening_token() {
     }
 }
 
+#[path = "ns_requal_in_place/forwarders.rs"]
+mod forwarders;
 #[path = "ns_requal_in_place/linkage_and_friends.rs"]
 mod linkage_and_friends;
+#[path = "ns_requal_in_place/macro_openings.rs"]
+mod macro_openings;
 #[path = "ns_requal_in_place/member.rs"]
 mod member;
+#[path = "ns_requal_in_place/nested_rename.rs"]
+mod nested_rename;
 #[path = "ns_requal_in_place/projected_owner.rs"]
 mod projected_owner;
 #[path = "ns_requal_in_place/retained.rs"]
@@ -307,6 +314,8 @@ mod wp4800;
 mod wp4984;
 #[path = "ns_requal_in_place/wp5136.rs"]
 mod wp5136;
+#[path = "ns_requal_in_place/wp5160.rs"]
+mod wp5160;
 #[path = "ns_requal_in_place/wp5162.rs"]
 mod wp5162;
 #[path = "ns_requal_in_place/wp5169.rs"]
@@ -315,6 +324,8 @@ mod wp5169;
 mod wp5172;
 #[path = "ns_requal_in_place/wp5173.rs"]
 mod wp5173;
+#[path = "ns_requal_in_place/wp5176.rs"]
+mod wp5176;
 #[path = "ns_requal_in_place/wp5177.rs"]
 mod wp5177;
 #[path = "ns_requal_in_place/wp5178.rs"]
@@ -337,3 +348,15 @@ mod wp5228;
 mod wp5231;
 #[path = "ns_requal_in_place/wp5235.rs"]
 mod wp5235;
+#[path = "ns_requal_in_place/wp5248.rs"]
+mod wp5248;
+#[path = "ns_requal_in_place/wp5254.rs"]
+mod wp5254;
+#[path = "ns_requal_in_place/wp5273.rs"]
+mod wp5273;
+#[path = "ns_requal_in_place/wp5275.rs"]
+mod wp5275;
+#[path = "ns_requal_in_place/wp5278.rs"]
+mod wp5278;
+#[path = "ns_requal_in_place/wp5282.rs"]
+mod wp5282;

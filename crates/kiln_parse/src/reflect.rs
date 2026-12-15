@@ -22,6 +22,7 @@ impl Parser<'_, '_> {
     /// the template (/5); a template-id that is not a type names the
     /// variable or function specialization (/7).
     pub(crate) fn parse_reflect_expr(&mut self) -> PExpr {
+        self.s.ast.written_refs.note_instantiation_gap();
         let loc = self.bump().span.lo;
         // `^^::` ([expr.reflect]/4): nothing that continues a qualified
         // name follows the `::`.
@@ -83,7 +84,28 @@ impl Parser<'_, '_> {
         if self.at(Punct::Less) {
             let class = self.s.classify_name(name, qual.map(|q| q.ctx));
             if is_template_class(class) {
-                let mut r = self.parse_template_id_rest(class, name, name_loc).ok()?;
+                let cap =
+                    self.s.capture_template_id_from_class(class, qual.map(|q| q.ctx), template_kw);
+                let (res, attempts, angles) =
+                    self.parse_template_id_rest_with_angles(class, name, name_loc);
+                if let Some(angles) = angles {
+                    let _ = self.record_template_id(
+                        cap,
+                        Some(kiln_ast::names::DeclName::ident(name)),
+                        self.token_span_at(name_loc),
+                        angles,
+                        kiln_ast::written_refs::TemplateIdContext::Reflection,
+                        qual.is_some(),
+                        false,
+                    );
+                }
+                if !attempts.is_empty() {
+                    match res {
+                        Ok(TemplateIdRef::Value(e)) => self.s.stash_expr_attempts(e, attempts),
+                        _ => self.s.propagate_selection_attempts(attempts),
+                    }
+                }
+                let mut r = res.ok()?;
                 // The whole overload set the name finds, not just the
                 // template classification picked ([over.over]/3).
                 if let TemplateIdRef::Overload(e) = r {
@@ -145,7 +167,19 @@ impl Parser<'_, '_> {
             // names the specialization its arguments select, as an
             // identifier template-id does (/7, [over.over]/3).
             if self.at_operator_template_args(name, qual, None) {
-                let (args, _, _) = self.parse_template_arg_list()?;
+                let name_span = kiln_source::Span::new(nl, self.prev_end());
+                let cap =
+                    self.s.capture_template_id_operator(name, qual.map(|q| q.ctx), template_kw);
+                let (args, langle, rangle) = self.parse_template_arg_list()?;
+                let _ = self.record_template_id(
+                    cap,
+                    Some(name),
+                    name_span,
+                    (langle, rangle),
+                    kiln_ast::written_refs::TemplateIdContext::Reflection,
+                    qual.is_some(),
+                    true,
+                );
                 let ctx = qual.map(|q| q.ctx);
                 let e = self.s.act_on_operator_template_id(name, &args, nl, ctx, false);
                 if let Some(q) = qual {
@@ -366,7 +400,19 @@ impl Parser<'_, '_> {
         let open = self.loc();
         let (e, close) = self.parse_splice_specifier()?;
         if self.at(Punct::Less) {
-            let (args, _, r) = self.parse_template_arg_list()?;
+            let cap = self.s.capture_template_id_fixed(
+                kiln_ast::written_refs::TemplateIdRecognitionBasis::SpliceTemplate,
+            );
+            let (args, l, r) = self.parse_template_arg_list()?;
+            let _ = self.record_template_id(
+                cap,
+                None,
+                kiln_source::Span::new(open, close),
+                (l, r),
+                kiln_ast::written_refs::TemplateIdContext::Reflection,
+                false,
+                false,
+            );
             return self.s.act_on_splice_template_type(e, &args, open, r);
         }
         self.s.act_on_splice_type(e, open, close)
@@ -376,6 +422,7 @@ impl Parser<'_, '_> {
     /// ([basic.splice]): its operand and the `:]` location. `None` after
     /// an error (the `:]` is consumed when present).
     pub(crate) fn parse_splice_specifier(&mut self) -> Option<(ExprId, Loc)> {
+        self.s.ast.written_refs.note_instantiation_gap();
         let open = self.bump().span.lo;
         let e = self.without_base_type_name(|p| p.with_greater_op(true, Self::parse_constant_expr));
         let close = self.expect_closing(Punct::SpliceClose, Punct::SpliceOpen, open);
@@ -426,7 +473,27 @@ impl Parser<'_, '_> {
     /// [`Parser::template_id_is_callee`]), resolves to its single
     /// specialization ([over.over]).
     fn parse_splice_template_args(&mut self, e: ExprId, open: Loc, begin: Loc) -> Option<ExprId> {
-        let (args, _, r) = self.parse_template_arg_list()?;
+        let cap = if begin == open {
+            self.s.capture_template_id_fixed(
+                kiln_ast::written_refs::TemplateIdRecognitionBasis::SpliceTemplate,
+            )
+        } else {
+            self.s.capture_template_id_fixed(
+                kiln_ast::written_refs::TemplateIdRecognitionBasis::ExplicitTemplateKeyword {
+                    keyword_loc: begin,
+                },
+            )
+        };
+        let (args, l, r) = self.parse_template_arg_list()?;
+        let _ = self.record_template_id(
+            cap,
+            None,
+            kiln_source::Span::new(open, open),
+            (l, r),
+            kiln_ast::written_refs::TemplateIdContext::Reflection,
+            false,
+            false,
+        );
         let x = self.s.act_on_splice_template_expr(e, &args, open, r);
         Some(if self.template_id_is_callee(begin) {
             x

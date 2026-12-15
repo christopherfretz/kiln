@@ -52,9 +52,9 @@ mod exact;
 pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
     ProjectedNamespace, RequalTag, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
-    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitRedeclaration,
-    SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective,
-    is_split_instantiation_backing, split_decl_file_spans,
+    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
+    SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective,
+    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 
@@ -530,6 +530,30 @@ pub struct NewNs {
 /// An absolute path of named namespace components, starting at the translation unit.
 pub type NsPath<'a> = &'a [Symbol];
 
+/// A rooted using-declaration inserted at a source position by an exact view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SyntheticUsing<'a> {
+    /// The file that receives the statement.
+    pub file: FileId,
+    /// The byte offset of the insertion in the file.
+    pub offset: u32,
+    /// The namespace that holds the statement in the edited unit.
+    pub scope: NsRef,
+    /// The nonempty absolute path to the nominated namespace.
+    pub qualifier: &'a [Symbol],
+    /// The identifier, operator-function-id or literal-operator-id to bring in.
+    pub name: DeclName,
+}
+
+/// A positioned result entry reached only through a synthetic using-declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Forwarded {
+    /// The declaration reported by this lookup.
+    pub decl: DeclId,
+    /// The index of the synthetic using-declaration in installation order.
+    pub forwarder: u32,
+}
+
 /// A hypothetical change to the unit for [`lookup_in_namespace`],
 /// [`resolve_ns_path`] and [`ns_closure`]: the lookup is answered as if
 /// the namespaces of `new_ns` existed, each namespace of `rehome_ns` were
@@ -594,15 +618,27 @@ pub struct NsCounterfactual<'a> {
     /// nominates the target if another directive of it does). A
     /// `Namespace` declaration is an error (use `rehome_ns`).
     pub remove: &'a [(NsRef, DeclId)],
+    /// Using-declarations inserted at known source positions in an exact view.
+    pub synthetic: &'a [SyntheticUsing<'a>],
 }
 
 impl NsCounterfactual<'_> {
     /// No change: the plain end-of-unit answer.
-    pub const NONE: NsCounterfactual<'static> =
-        NsCounterfactual { new_ns: &[], rehome_ns: &[], rename_ns: &[], add: &[], remove: &[] };
+    pub const NONE: NsCounterfactual<'static> = NsCounterfactual {
+        new_ns: &[],
+        rehome_ns: &[],
+        rename_ns: &[],
+        add: &[],
+        remove: &[],
+        synthetic: &[],
+    };
 
     /// True when it changes nothing.
     pub fn is_empty(&self) -> bool {
+        self.synthetic.is_empty() && self.structurally_empty()
+    }
+
+    fn structurally_empty(&self) -> bool {
         self.new_ns.is_empty()
             && self.rehome_ns.is_empty()
             && self.rename_ns.is_empty()
@@ -689,6 +725,10 @@ pub enum NsViewError {
     SplitRedeclaration(DeclId),
     /// An inserted using-directive cannot nominate its specified namespace.
     InvalidAddedDirective(Loc),
+    /// This synthetic using-declaration has no exact placement or brought set.
+    InvalidSynthetic(u32),
+    /// This lookup cannot order or classify the synthetic using-declaration.
+    Forwarder(u32),
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -778,6 +818,12 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::InvalidAddedDirective(at) => {
                 write!(f, "using-directive at {at:?} does not name its intended namespace")
+            }
+            NsViewError::InvalidSynthetic(i) => {
+                write!(f, "synthetic using-declaration {i} has no exact placement or brought set")
+            }
+            NsViewError::Forwarder(i) => {
+                write!(f, "lookup cannot order or classify synthetic using-declaration {i}")
             }
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
@@ -1063,7 +1109,7 @@ pub(super) fn closure_complete(
     // Route uniqueness (spec/ast.md §4.3.1): a namespace reached by two
     // or more routes, one through an added directive, has the path the
     // paste decides.
-    let check = !v.cf.is_empty();
+    let check = !v.cf.structurally_empty();
     let mut graph: Vec<(NsRef, NsRef, Option<DeclId>)> = Vec::new();
     walk_closure(
         n,
@@ -1615,6 +1661,8 @@ enum UsingOutcome {
     /// The view makes the program ill-formed: this using-declaration
     /// names nothing.
     IllFormed(DeclId),
+    /// Its lookup reached a synthetic statement without a source order.
+    Forwarder(u32),
 }
 
 /// Entries of the written-reference table, for written names.
@@ -1711,6 +1759,9 @@ enum Written {
 impl<'a, 'c> View<'a, 'c> {
     /// The view, after checking every entry of `cf`.
     pub(crate) fn new(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Result<Self, NsViewError> {
+        if !cf.synthetic.is_empty() {
+            return Err(NsViewError::InvalidSynthetic(0));
+        }
         Self::new_with_positions(ast, cf, None)
     }
 
@@ -1795,7 +1846,7 @@ impl<'a, 'c> View<'a, 'c> {
     ) -> Result<Self, NsViewError> {
         let v = Self::init(ast, cf, exact)?;
         let layout = v.layout;
-        if cf.is_empty() {
+        if cf.structurally_empty() {
             return Ok(v);
         }
         for &(t, d) in cf.add.iter().chain(cf.remove) {
@@ -2051,7 +2102,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// ([`View::written_same_from`]; a new namespace, or one inside a
     /// re-homed one, is not known to).
     pub(crate) fn alias_unsafe(&self, a: DeclId) -> bool {
-        if self.cf.is_empty() {
+        if self.cf.structurally_empty() {
             return false;
         }
         let adds = self.add_namespaces_of(a);
@@ -2241,6 +2292,9 @@ impl<'a, 'c> View<'a, 'c> {
             }
             return true;
         };
+        if let Some(opening) = self.namespace_opening_before(d, l) {
+            return opening.is_some();
+        }
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
         ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.before_limit(r, l))
@@ -2273,6 +2327,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// The re-homed namespaces (primary, sorted) declaration `d` is, or
     /// is inside, lexically or semantically.
     fn rehomed_around(&self, d: DeclId) -> Vec<DeclId> {
+        if self.cf.rehome_ns.is_empty() {
+            return Vec::new();
+        }
         let ast = self.ast;
         let mut out = Vec::new();
         for lexical in [false, true] {
@@ -3363,7 +3420,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// The tag-set invariant (L-tag and L-kept). Each name is proved once
     /// in a view, independently of the namespace the caller is reading.
     fn tag_name_stable(&self, name: DeclName) -> Result<(), DeclId> {
-        if self.cf.is_empty() {
+        if self.cf.structurally_empty() {
             return Ok(());
         }
         if let Some(&why) = self.tag_stability.borrow().get(&name) {
@@ -3774,11 +3831,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// declaration order) the view removes, or the first opening of a
     /// namespace it adds to; every declaration before it reads the same
     /// in any program the view stands for. `0` when the view creates or
-    /// re-homes a namespace. Built once per query.
+    /// re-homes a namespace or installs a positional forwarder. Built
+    /// once per query.
     pub(crate) fn edit_front(&self) -> u32 {
         let ast = self.ast;
         *self.front.get_or_init(|| {
-            if self.layout {
+            if self.layout || self.has_synthetic_usings() {
                 return 0;
             }
             let mut front = u32::MAX;
@@ -7213,18 +7271,18 @@ impl<'a, 'c> View<'a, 'c> {
             return;
         }
         if let NsRef::Real(xd) = x {
-            if !self.cf.is_empty() {
+            if !self.cf.structurally_empty() {
                 self.check_regrouping(xd, name, limit);
             }
             for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
                 if flags.contains(LookupFlags::ADL_ONLY) {
                     continue;
                 }
-                if !self.cf.is_empty() && self.carried_apart(d) {
+                if !self.cf.structurally_empty() && self.carried_apart(d) {
                     self.refuse(NsViewError::Unanswerable(d));
                     continue;
                 }
-                let d = if !self.cf.is_empty() && self.removed(d) {
+                let d = if !self.cf.structurally_empty() && self.removed(d) {
                     // The table keeps one shadow per entity: another
                     // using-declaration's (`using ::g; using ::g;`) is
                     // left.
@@ -7247,7 +7305,7 @@ impl<'a, 'c> View<'a, 'c> {
                 if !self.visible(d, limit) {
                     continue;
                 }
-                let d = if self.cf.is_empty() { d } else { self.present(d) };
+                let d = if self.cf.structurally_empty() { d } else { self.present(d) };
                 self.entry(d, held, home, name, &usings, accept, f);
             }
         }
@@ -7340,12 +7398,9 @@ impl<'a, 'c> View<'a, 'c> {
         match ast.decls.get(d).kind() {
             DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
                 let u = ast.shadow_using(d);
-                if self.cf.is_empty() || u.is_none() {
-                    let set = if self.cf.is_empty() {
-                        NsUsingSet::Unit
-                    } else {
-                        NsUsingSet::NotRecomputed
-                    };
+                let unchanged = self.cf.structurally_empty() && !self.has_synthetic_named(name);
+                if unchanged || u.is_none() {
+                    let set = if unchanged { NsUsingSet::Unit } else { NsUsingSet::NotRecomputed };
                     let item = NsRef::Real(self.present(ast.strip_shadow(d)));
                     let how = NsUsing { using_decl: u, shadow: Some(d), at: holder, set };
                     if accept(item) {
@@ -7542,6 +7597,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn check_added_using_conflict(&self, ud: DeclId, name: DeclName, t: NsRef) {
         match self.using_outcome(ud, name, t) {
             UsingOutcome::IllFormed(w) => self.refuse(NsViewError::UsingNamesNothing(w)),
+            UsingOutcome::Forwarder(i) => self.refuse(NsViewError::Forwarder(i)),
             UsingOutcome::Exact(found) => {
                 if self.dest_conflict(t, name, ud, &found, Side::Decl) {
                     self.refuse(NsViewError::Unanswerable(ud));
@@ -8381,6 +8437,7 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
             UsingOutcome::IllFormed(w) => self.refuse(NsViewError::UsingNamesNothing(w)),
+            UsingOutcome::Forwarder(i) => self.refuse(NsViewError::Forwarder(i)),
             UsingOutcome::NotExact => {
                 for s in ast.using_shadows(u) {
                     if ast.decls.get(s).name() != name {
@@ -8462,11 +8519,21 @@ impl<'a, 'c> View<'a, 'c> {
         let saved_fail = self.fail.take();
         let saved_cut = self.cut.replace(false);
         self.using_stack.borrow_mut().push(u);
-        let r = self.lookup(tns, name, &|_| true, limit.map(LookupLimit::Decl), false);
+        // A declaration-ordered exact search is used to detect forwarders
+        // on the recomputation's actual lookup routes. Keep the established
+        // using-declaration calculation for names that meet no statement.
+        let r = match self.check_forwarder_order(tns, name, limit) {
+            Ok(()) => self.lookup(tns, name, &|_| true, limit.map(LookupLimit::Decl), false),
+            Err(error) => {
+                self.refuse(error);
+                NsLookup::default()
+            }
+        };
         self.using_stack.borrow_mut().pop();
         let inner = self.fail.replace(saved_fail);
         self.cut.set(saved_cut || self.cut.get());
         match inner {
+            Some(NsViewError::Forwarder(i)) => UsingOutcome::Forwarder(i),
             Some(NsViewError::UsingNamesNothing(w)) => UsingOutcome::IllFormed(w),
             Some(_) => UsingOutcome::NotExact,
             None if !r.found.iter().all(|fd| self.exact_member(fd)) => UsingOutcome::NotExact,
@@ -8502,6 +8569,9 @@ impl<'a, 'c> View<'a, 'c> {
         let o = self.recompute(u, name, tns, None);
         let max = self.seen_max.replace(saved_max.max(self.seen_max.get()));
         self.unplaced.set(saved_unplaced);
+        if matches!(o, UsingOutcome::Forwarder(_)) {
+            return o;
+        }
         if max >= first_t.index() && !matches!(o, UsingOutcome::NotExact) {
             return UsingOutcome::NotExact;
         }
@@ -9071,7 +9141,7 @@ impl<'a, 'c> View<'a, 'c> {
         f: &mut dyn FnMut(NsRef, Option<DeclId>, bool),
     ) {
         let ast = self.ast;
-        if self.cf.is_empty() && limit.is_none() && !self.unplaced.get() {
+        if self.cf.structurally_empty() && limit.is_none() && !self.unplaced.get() {
             if let NsRef::Real(xd) = x {
                 for &t in ast.lookup.using_directives(xd) {
                     step(1);
@@ -9127,7 +9197,7 @@ impl<'a, 'c> View<'a, 'c> {
         for (i, d) in decls.into_iter().enumerate() {
             step(1);
             let Some(t) = ast.using_target(d) else { continue };
-            let needs_check = !self.cf.is_empty() && (i < kept || !added_verified_exact);
+            let needs_check = !self.cf.structurally_empty() && (i < kept || !added_verified_exact);
             if needs_check && self.written_unsafe(d) {
                 self.refuse(NsViewError::Unanswerable(d));
             }
@@ -9145,7 +9215,7 @@ impl<'a, 'c> View<'a, 'c> {
             return index.get(&target).copied().flatten();
         }
         let mut index: HashMap<NsRef, Option<DeclId>> = HashMap::new();
-        if !self.cf.is_empty() || limit.is_some() {
+        if !self.cf.structurally_empty() || limit.is_some() {
             self.edges(x, limit, &mut |t, d| {
                 step(1);
                 index.entry(t).or_insert(d);
@@ -9217,7 +9287,7 @@ impl<'a, 'c> View<'a, 'c> {
             self.refuse(NsViewError::Unanswerable(d));
             return out;
         }
-        let check = routes && !self.cf.is_empty();
+        let check = routes && !self.cf.structurally_empty();
         let mut reports: Vec<RouteReport> = Vec::new();
         let mut graph: Vec<(NsRef, NsRef, Option<DeclId>)> = Vec::new();
         // The entities reported, by their index in `out.found` (a map: an
@@ -9264,7 +9334,9 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         });
-        if !out.found.is_empty() || (self.cf.is_empty() && ast.lookup.has_no_using_directives()) {
+        if !out.found.is_empty()
+            || (self.cf.structurally_empty() && ast.lookup.has_no_using_directives())
+        {
             if check && let Some(d) = route_refusal(n, &reports, &graph) {
                 self.refuse(NsViewError::Unanswerable(d));
             }

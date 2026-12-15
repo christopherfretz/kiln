@@ -134,7 +134,7 @@ impl FrameKind {
     /// An instantiation whose result outlives it: it defines a
     /// specialization or a member of one, or forms part of its signature
     /// or definition. Begun inside a quiet window of a recording table it
-    /// is counted (spec/ast.md §18.18). Argument substitution and deduction
+    /// is counted (spec/ast.md §18.19). Argument substitution and deduction
     /// frames compute inputs. The resulting specialization, if formed,
     /// has its own frame.
     pub const fn keeps_a_specialization(self) -> bool {
@@ -573,9 +573,28 @@ impl Sema<'_, '_> {
         template: DeclId,
         poi: Loc,
     ) -> bool {
+        self.push_inst_frame_with_owner(kind, entity, template, poi, false)
+    }
+
+    /// A local overload or conversion probe owns no template. Any actual
+    /// instantiation started by the probe enters its own frame.
+    pub(super) fn push_constraint_trial(&mut self, poi: Loc) -> bool {
+        let tu = self.ast.tu;
+        self.push_inst_frame_with_owner(FrameKind::ConstraintSubstitution, tu, tu, poi, true)
+    }
+
+    fn push_inst_frame_with_owner(
+        &mut self,
+        kind: FrameKind,
+        entity: DeclId,
+        template: DeclId,
+        poi: Loc,
+        local_trial: bool,
+    ) -> bool {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("push_inst_frame");
         if self.instantiation_stopped() {
+            self.ast.written_refs.note_instantiation_gap();
             return false;
         }
         if self.stack_exhausted() || self.stack_low() {
@@ -585,6 +604,7 @@ impl Sema<'_, '_> {
             let _ = self.stack_ok(crate::stack_guard::StackPhase::Instantiation, poi);
             let _ = self.inst.stack.pop();
             self.inst.fatal = true;
+            self.ast.written_refs.note_instantiation_gap();
             return false;
         }
         let sfinae = match kind {
@@ -623,8 +643,10 @@ impl Sema<'_, '_> {
             self.emit(d);
             let _ = self.inst.stack.pop();
             self.inst.fatal = true;
+            self.ast.written_refs.note_instantiation_gap();
             return false;
         }
+        self.record_instantiation_frame(kind, entity, template, local_trial);
         if kind.is_instantiation() {
             self.inst.report.open();
         }
@@ -667,7 +689,31 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// Counts work that could be reused after recording resumes (§18.18).
+    /// Attributes an admitted frame before it becomes the active frame.
+    /// A TU sentinel borrows attribution from the nearest enclosing frame.
+    fn record_instantiation_frame(
+        &mut self,
+        kind: FrameKind,
+        entity: DeclId,
+        template: DeclId,
+        local_trial: bool,
+    ) {
+        if kind == FrameKind::MetaSubstitution {
+            self.ast.written_refs.note_instantiation_gap();
+        } else if entity != self.ast.tu && template != self.ast.tu {
+            self.ast.written_refs.note_instantiation_touch(entity, template);
+        } else if let Some(owner) = [entity, template]
+            .into_iter()
+            .chain(self.inst.stack.frames.iter().rev().flat_map(|f| [f.entity, f.template]))
+            .find(|&d| d != self.ast.tu)
+        {
+            self.ast.written_refs.note_instantiation_touch(owner, owner);
+        } else if !local_trial && !self.ast.written_refs.in_quiet_window() {
+            self.ast.written_refs.note_instantiation_gap();
+        }
+    }
+
+    /// Counts work that could be reused after recording resumes (§18.19).
     /// A closure allocated by a canonical-root replay is reachable only
     /// through tooling's copy of the root. Its own template and its memo
     /// entries cannot be the ones used by the ordinary substitution.
@@ -680,6 +726,18 @@ impl Sema<'_, '_> {
             return;
         }
         self.ast.written_refs.note_quiet_fill();
+    }
+
+    /// Seals evidence only after the end-of-TU instantiation drain completed.
+    pub fn finish_instantiation_verdict(&mut self) {
+        let complete = self.inst.at_end_of_tu
+            && !self.instantiation_stopped()
+            && self.inst.pending.is_empty()
+            && self.inst.stack.is_empty()
+            && self.vtable_uses.is_empty()
+            && self.special.pending_tid_uses.is_empty()
+            && !self.has_errors();
+        self.ast.seal_instantiation_record(complete);
     }
 
     /// Pops the innermost frame, charging its meter to its template's
