@@ -2080,6 +2080,10 @@ struct Mangler<'a, 'b> {
     /// declaration ids), used to detect cycles and identify a lambda's own
     /// init-captures named in its trailing requires-clause (WP-3926).
     encoding_stack: Vec<DeclId>,
+    /// During the bare signature of a direct specialization, dependent
+    /// type members are fixed tokens of the keyed template pattern.
+    /// Nested encodings must establish their own binding.
+    bound_signature: Option<DeclId>,
     /// Requires-clause expressions currently being mangled, so an
     /// instantiated lambda sharing its pattern's unsubstituted requires-clause
     /// immediately recognizes references to its pattern's own init-captures
@@ -2250,6 +2254,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             no_marker: false,
             marker_check: false,
             encoding_stack: Vec::new(),
+            bound_signature: None,
             active_requires: Vec::new(),
             cycle_hit: false,
             const_char_lits: false,
@@ -2599,7 +2604,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.enable_if_conds(d);
         let scope = self.ttp_scope_of(d);
         let saved = std::mem::replace(&mut self.ttp_scope, scope);
+        let outer = self.bound_signature.take();
+        if self.anon.trace.is_some()
+            && let Some((t, _)) = self.spec_of(d)
+            && self.ast.template_info(t).is_some_and(|i| i.pattern.is_some())
+            && self.ast.decls.get(d).ty().is_some_and(|q| !self.ast.types.is_dependent(q))
+        {
+            self.anon.visit(t);
+            self.bound_signature = Some(self.ast.first(d));
+        }
         self.bare_function_type(d);
+        self.bound_signature = outer;
         self.ttp_scope = saved;
         self.enclosing_records = saved_enclosing;
         self.class_scope = saved_scope;

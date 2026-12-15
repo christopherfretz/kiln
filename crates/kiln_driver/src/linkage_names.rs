@@ -5,8 +5,10 @@ use std::sync::Arc;
 use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_abi::mangle::{self, AnonIds, Structor};
 use kiln_abi::vtable::VTableSession;
+use kiln_ast::decl::SubstFailedKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits};
 use kiln_ast::dump::AstNames;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, SourceManager};
@@ -340,6 +342,52 @@ impl Record<'_> {
         Some(LinkageLocation { file: self.path(file), offset })
     }
 
+    // The general emission query describes a potential provider even
+    // for a declaration formed during overload resolution. Here the AST
+    // is finished, including end-of-unit instantiations. Refine only
+    // direct implicit specializations that never acquired a definition,
+    // an odr-use, a retention obligation or a vtable slot.
+    fn function_emission(&self, d: DeclId, def: Option<DeclId>) -> Emission {
+        let ast = self.ast;
+        let usual = self.emit.function(d);
+        if def.is_some()
+            || !matches!(
+                usual,
+                Emission::OnUse(OnUse::ImplicitInstantiation)
+                    | Emission::Elsewhere(Elsewhere::NoDefinition)
+                    | Emission::Unknown(Unknown::Invalid)
+            )
+            || !ast.spec_info(d).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+            || ast.module_attachment(d).is_some()
+            || ast.redecls_of(d).any(|r| {
+                ast.decls.get(r).has(DeclFlags::USED)
+                    || ast.decls.function(r).is_none_or(|f| f.spec.is_virtual())
+                    || self.emit.owned_by_imported_unit(r)
+            })
+            || self.emit.retained(d)
+        {
+            return usual;
+        }
+        if usual == Emission::Unknown(Unknown::Invalid) {
+            // INVALID on its own can come from a diagnosed error. Demand
+            // affirmative trapped-substitution evidence for every redecl.
+            return if ast.redecls_of(d).all(|r| {
+                ast.decls.get(r).has(DeclFlags::INVALID)
+                    && matches!(
+                        ast.decls.subst_failed(r),
+                        Some(
+                            SubstFailedKind::FunctionSignature | SubstFailedKind::ExplicitSpecifier
+                        )
+                    )
+            }) {
+                Emission::NoSymbol(NoSymbol::FailedSubstitution)
+            } else {
+                usual
+            };
+        }
+        Emission::NoSymbol(NoSymbol::DeclarationOnly)
+    }
+
     fn entity(
         &mut self,
         d: DeclId,
@@ -367,7 +415,7 @@ impl Record<'_> {
                 }
                 other => other,
             },
-            LinkageKind::Function => self.emit.function(d),
+            LinkageKind::Function => self.function_emission(d, def),
             _ => self.variable_emission(d, def),
         };
         let mut qualified_name = String::new();
@@ -404,7 +452,9 @@ impl Record<'_> {
             }
         } || matches!(emission, Emission::OnUse(OnUse::ImplicitInstantiation));
         let reflections = self.anon.reflection_literals();
-        let mut symbols = if key.is_none() {
+        // A proven empty set needs no spelling. A separate descriptor
+        // obligation can still invalidate that proof.
+        let mut symbols = if key.is_none() && !matches!(emission, Emission::NoSymbol(_)) {
             Err(LinkageUnknown::Identity)
         } else if self.descriptors.unsupported.contains(&d) {
             Err(LinkageUnknown::Descriptor)
