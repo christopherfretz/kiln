@@ -800,7 +800,7 @@ fn found_set_is_valid_def(ast: &Ast, set: FoundSet<'_>) -> bool {
     set.decls.iter().all(|e| is_ns_scope_function(ast, e.decl, e.found))
 }
 
-fn is_ns_scope_function(ast: &Ast, decl: DeclId, found: DeclId) -> bool {
+pub(super) fn is_ns_scope_function(ast: &Ast, decl: DeclId, found: DeclId) -> bool {
     let raw_target = ast.strip_shadow(found);
     let target = ast.strip_shadow(decl);
     let first = ast.first(target);
@@ -1701,7 +1701,7 @@ fn compute_eq_rewrite_stability(
 
 /// `[basic.scope.scope]/4` correspondence for non-member `operator==` and
 /// `operator!=` declarations: equal parameter-type-lists.
-fn non_member_functions_correspond(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+pub(super) fn non_member_functions_correspond(ast: &Ast, a: DeclId, b: DeclId) -> bool {
     if ast.decls.function(a).is_none() || ast.decls.function(b).is_none() {
         return false;
     }

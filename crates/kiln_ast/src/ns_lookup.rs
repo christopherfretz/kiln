@@ -53,8 +53,9 @@ pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
     ProjectedNamespace, RequalTag, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
     SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
-    SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective,
-    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
+    SplitOperatorCandidate, SplitOperatorLookup, SplitRedeclaration, SplitRedeclarations,
+    SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
+    is_split_instantiation_backing, split_decl_file_spans,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 

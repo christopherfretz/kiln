@@ -5553,7 +5553,10 @@ These forms stay refused, each with `DependentName`:
 - an unqualified call, a parenthesized unqualified callee `(f)(t)`, and an
   unqualified operator-function-id `operator+(a, b)`.
 
-A dependent operator `a + b` has no name token in this query and stays refused.
+A dependent operator `a + b` has no name token in this query and stays refused
+(for split-session certification of its definition-time unqualified candidate
+set and concrete projected path, see
+`RequalSession::dependent_operator_definition_lookup`, WP-5209).
 
 When the spelling changes, a call held by a type that can be mangled
 (`held_by_mangled_type() == Some(true)`, §18.12.8) refuses with `DependentName`,
@@ -6258,6 +6261,105 @@ It returns `SplitOpeningIndependence`:
   macro-written, invalid, unclosed, or enclosed in `extern "C"` or `export`, or
   required lookup, alias, directive, or emptiness evidence is missing or
   ambiguous.
+
+###### Definition-time unqualified lookup for dependent operators in an opening split (WP-5209)
+
+`RequalSession::dependent_operator_definition_lookup(id)` (backed by
+`NamespaceLookupAt::split_operator_unqualified_at`) certifies the complete
+ordinary definition-time unqualified candidate set (`[temp.dep.candidate]/1`,
+`[over.match.oper]/3.2`, ignoring enclosing class member functions) and concrete
+projected lookup path for a dependent non-member operator `WrittenRefId` in an
+in-place opening-split session (`with_retained_openings`, `with_split_segments`,
+`with_nested_split_segments`, or `with_split_directive_pair`), returning
+`Result<DependentOperatorDefinitionLookup, DependentOperatorLookupRefusal>`:
+
+- **Relationship to `WP-5132`, `projected_ref_owner`, and `respell_admissible`.**
+  An infix, prefix, postfix, or compound-assignment dependent operator (`a == b`,
+  `-x`, `x += y`) has no editable name token and remains open to
+  instantiation-time argument-dependent lookup. `projected_ref_owner` and
+  as-written `respell_admissible` therefore rightly continue to refuse it with
+  `RequalReason::DependentName` regardless of whether a paired directive is
+  early, late, or absent (WP-5132). `dependent_operator_definition_lookup`
+  answers directly at the dependent site instead: it proves that the
+  definition-time unqualified half of `[temp.dep.candidate]/1` produces the
+  exact same candidate set before and after the split, together with each
+  candidate's concrete path in the projected unit.
+- **Relationship to instantiation-time ADL.** Instantiation-time
+  argument-dependent lookup (`[temp.dep.candidate]/1`, `[basic.lookup.argdep]`)
+  stays out of scope for this query: `dependent_operator_definition_lookup`
+  proves only the definition-time unqualified lookup half (for all possible
+  instantiations, without requiring selection coverage or instantiation rows).
+  Callers combining it with instantiation-level checks also verify the ADL half
+  separately (or use `dependent_site_admissible`, WP-5250, when full selection
+  coverage is available).
+- **Relationship to `AddedUsingDirective` and guarded imports (WP-5186,
+  WP-5231).** Session construction (`with_retained_openings`,
+  `with_split_segments`, `with_nested_split_segments`,
+  `with_split_directive_pair`) validates every `AddedUsingDirective` and
+  `SplitGuardedImport` boundary, macro state, and nomination before any query
+  runs; `dependent_operator_definition_lookup` additionally checks forwarder
+  admission and added-directive conflicts and traces each projected candidate's
+  exact `SplitDirectiveId` provenance (`Written(DeclId)`, `Inserted(usize)`, or
+  `Guarded(u64)`) or direct ownership in the winning enclosing scope.
+- **Eligibility and definition-time evidence.** Only a complete opening-split
+  session (`NotSplitSession` otherwise) and a `RefRole::Operator`,
+  `REF_DEPENDENT`, unqualified row without `REF_WOULD_BE_DEPENDENT`,
+  `REF_MEMBER`, or `REF_BUILTIN`, carrying a `SEARCH_PER_INSTANTIATION`
+  `OperSearch` with at least one `SEARCH_UNQUALIFIED` operator name
+  (`NotDependentOperator` otherwise — rejecting non-dependent operators,
+  member-only operators `=`, `[]`, `()`, `->`, and non-operator rows) are
+  eligible. The unit must not have C++20 modules active, the operator token must
+  be file-spelled outside a macro invocation (`NoEvidence(InsideMacroInvocation)`
+  otherwise) and outside a redirected namespace opening, `found_at_definition`
+  must be a `RefLookup::Unqualified` set without `FOUND_DEPENDENT_BASE` or
+  `FOUND_UNRESOLVED_USING` containing only namespace-scope non-member functions
+  and function templates whose `pattern_ord_routes` (when recorded) are
+  namespace-scope ordinary routes, and replaying original-view
+  `lookup_operator_unqualified` at every applicable scope in `scope_set` must
+  reproduce the recorded set for every searched operator name
+  (`NoEvidence` on any mismatch or unanswerable local/block scope).
+- **Searched names, C++20+ rewrites and reversals, and `[over.match.oper]/4`.**
+  Every `SEARCH_UNQUALIFIED` name in `OperSearch::names()` is certified in
+  search order:
+  - the written operator itself (binary, unary, or compound-assignment);
+  - in C++20 and later, its rewrite target (`[over.match.oper]/3.4`):
+    `operator==` for `!=` (even when `operator!=` lookup is empty) and
+    `operator<=>` for `<`, `<=`, `>`, and `>=`. In C++17 mode no rewrite target
+    is searched.
+  - For every `operator==` candidate in C++20 and later (`reversible == true`),
+    `[over.match.oper]/4` rewrite-target suppression stability is checked via
+    `direct_namespace_lookup_at_end` on the candidate's original versus
+    projected innermost namespace; gaining or losing a corresponding
+    `operator!=` refuses with `RewriteTargetChanged { eq }`.
+- **Projected path, exact candidate-set equality, and typed refusals.**
+  `NamespaceLookupAt::split_operator_unqualified_at` replays unqualified lookup
+  with `ignore_class_members = true` (skipping enclosing class scopes and bases
+  per `[over.match.oper]/3.2`, failing closed on active block-scope
+  `using`-directives or local operator declarations) and records per-candidate
+  provenance (`SplitOperatorCandidate { decl, found, owner, direct, nominations
+  }`). A directive edge contributes only when it precedes the lookup point in
+  translation-unit order (`[namespace.udir]/2`, `inserted_before_site`).
+  Refusal precedence per searched name is deterministic:
+  1. `LookupShapeChanged { op, decl }` when post-edit lookup is ambiguous,
+     matches a new namespace, or finds a non-function / non-namespace-scope
+     declaration;
+  2. `CandidateLost { op, decl, found }` when any pre-edit candidate `(first
+     decl, using-shadow or first decl)` disappears (including a late paired
+     directive placed after the lookup point, an omitted pair, or
+     `[namespace.udir]/2` hiding by a retained sibling in an enclosing
+     namespace);
+  3. `CandidateGained { op, decl, found }` when post-edit lookup gains any
+     candidate not present in the original definition-time set;
+  4. `RewriteTargetChanged { eq }` when a C++20+ `operator==` candidate changes
+     `[over.match.oper]/4` suppression.
+- **Per-observer translation-unit semantics.** Because directive visibility
+  depends on translation-unit inclusion order, every answer is computed solely
+  from the observing translation unit's `RequalSession` (`Ast`, `SourceManager`,
+  and `PpRecord`) with no cross-TU caching. When one observer TU includes a
+  routing header carrying the paired directive before the template header and
+  another includes the routing header after the template header, the first TU
+  certifies and the second refuses with `CandidateLost`. Tests:
+  `crates/kiln_driver/tests/ns_requal_in_place/wp5209.rs`.
 
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 

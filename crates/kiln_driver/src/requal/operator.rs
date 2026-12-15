@@ -14,22 +14,26 @@
 //! suppression), and otherwise returns a closed [`RequalReason`].
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::lookup::{NsLookupEntry, NsLookupResult};
+use kiln_ast::lookup::{LookupKind, NsLookupEntry, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator as OO};
-use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef};
+use kiln_ast::ns_lookup::{
+    NamespaceLookupAt, NsRef, SplitDirectiveId, SplitOperatorCandidate, SplitOperatorLookup,
+};
 use kiln_ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RouteKind, RouteState,
-    SEARCH_ADL, SEARCH_UNQUALIFIED, WrittenRef, WrittenRefId,
+    AdlSet, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, QualLink, REF_BUILTIN, REF_DEPENDENT,
+    REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, RefLookup,
+    RefRole, RouteKind, RouteState, SEARCH_ADL, SEARCH_MEMBER_REVERSED, SEARCH_UNQUALIFIED,
+    WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
+use super::dependent_site::{is_ns_scope_function, non_member_functions_correspond};
 use super::scopes::{ScopeSet, scope_set};
 use super::{
-    RequalReason, RequalSession, check_source_site, has_redirected_namespace_opening,
-    is_function_name, lookup_refusal,
+    FoundKey, RequalReason, RequalSession, check_source_site, found_key,
+    has_redirected_namespace_opening, is_function_name, lookup_refusal,
 };
 
 const CHAIN_BOUND: usize = 256;
@@ -511,4 +515,398 @@ pub(super) fn projected_namespace_of_fn(
             owner.ok_or(R::NotNamespaceMember)
         }
     }
+}
+
+/// Certified definition-time unqualified candidate set for one searched
+/// operator name (`[temp.dep.candidate]/1`, `[over.match.oper]/3.2`,
+/// `[over.match.oper]/3.4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DependentOperatorNameLookup {
+    /// The searched operator name, in search order.
+    pub op: OO,
+    /// Whether this name is a C++20+ rewrite target (`operator==` for `!=`,
+    /// `operator<=>` for `<`, `<=`, `>`, `>=`) rather than the written operator.
+    pub rewritten: bool,
+    /// Whether C++20+ reversed candidates apply to this name (`operator==` and
+    /// `operator<=>` in C++20 and later, `[over.match.oper]/3.4.2, /3.4.4`).
+    pub reversible: bool,
+    /// Projected namespace in which unqualified lookup stopped, or `None` when
+    /// the definition-time candidate set for this operator name is empty both
+    /// before and after the projection.
+    pub scope: Option<NsRef>,
+    /// Certified non-member candidates in deterministic `(decl, found)` order,
+    /// each carrying its concrete projected path (direct and/or `using`-directive
+    /// nomination edges in effect at the lookup site).
+    pub candidates: Vec<SplitOperatorCandidate>,
+}
+
+/// Certified definition-time unqualified operator lookup (`[temp.dep.candidate]/1`,
+/// `[over.match.oper]/3.2`, ignoring member functions) at a dependent operator
+/// `WrittenRefId` in an in-place opening-split session (WP-5209).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DependentOperatorDefinitionLookup {
+    /// The written operator of the dependent expression.
+    pub written_op: OO,
+    /// Certified definition-time lookup for each unqualified searched operator
+    /// name in search order: the written operator first, followed in C++20+ by
+    /// its rewrite target (`operator==` for `!=`, `operator<=>` for `<`, `<=`,
+    /// `>`, `>=`).
+    pub searches: Vec<DependentOperatorNameLookup>,
+}
+
+impl DependentOperatorDefinitionLookup {
+    /// Iterates every certified `(searched_op, candidate)` across all searched
+    /// operator names in deterministic search and candidate order.
+    pub fn all_candidates(&self) -> impl Iterator<Item = (OO, &SplitOperatorCandidate)> {
+        self.searches.iter().flat_map(|s| s.candidates.iter().map(move |c| (s.op, c)))
+    }
+
+    /// True when at least one certified candidate's projected path uses
+    /// `directive`.
+    #[must_use]
+    pub fn uses_directive(&self, directive: SplitDirectiveId) -> bool {
+        self.all_candidates()
+            .any(|(_, cand)| cand.nominations.iter().any(|n| n.directive == directive))
+    }
+}
+
+/// Typed refusal returned by
+/// [`RequalSession::dependent_operator_definition_lookup`] (WP-5209).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DependentOperatorLookupRefusal {
+    /// The session is not a complete in-place opening-split session.
+    NotSplitSession,
+    /// The row is out of range or not an eligible dependent non-member
+    /// operator lookup (`RefRole::Operator`, `REF_DEPENDENT`, unqualified,
+    /// with `SEARCH_PER_INSTANTIATION` and `SEARCH_UNQUALIFIED`).
+    NotDependentOperator,
+    /// Required definition-time or projected lookup evidence is missing,
+    /// inconsistent with the recorded definition set, or failed a session /
+    /// source-site / split-redeclaration guard.
+    NoEvidence(RequalReason),
+    /// A definition-time candidate visible before the split is no longer found
+    /// after the split (for example, a paired added `using`-directive is absent
+    /// or appears after the lookup site in this observer translation unit).
+    CandidateLost {
+        /// The searched operator name.
+        op: OO,
+        /// First declaration of the lost candidate.
+        decl: DeclId,
+        /// Original found declaration (preserving `UsingShadow` identity).
+        found: DeclId,
+    },
+    /// Post-edit unqualified lookup gained a candidate not present in the
+    /// original definition-time set.
+    CandidateGained {
+        /// The searched operator name.
+        op: OO,
+        /// First declaration of the gained candidate.
+        decl: DeclId,
+        /// Post-edit found declaration (preserving `UsingShadow` identity).
+        found: DeclId,
+    },
+    /// Post-edit unqualified lookup became ambiguous or matched a non-function,
+    /// non-namespace-scope declaration, or new namespace.
+    LookupShapeChanged {
+        /// The searched operator name.
+        op: OO,
+        /// First declaration of the offending declaration, when one exists.
+        decl: Option<DeclId>,
+    },
+    /// In C++20 and later, a surviving `operator==` candidate changed its
+    /// `[over.match.oper]/4` rewrite-target suppression status because its
+    /// innermost namespace gained or lost a corresponding `operator!=`.
+    RewriteTargetChanged {
+        /// Canonical key of the affected `operator==` candidate.
+        eq: DeclId,
+    },
+}
+
+/// Certifies the complete ordinary definition-time unqualified candidate set
+/// and concrete projected lookup path for dependent operator `id` in an
+/// opening-split session (WP-5209).
+#[allow(
+    clippy::too_many_lines,
+    reason = "single deterministic certification pipeline with strict refusal precedence"
+)]
+pub(super) fn dependent_operator_definition_lookup(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+) -> Result<DependentOperatorDefinitionLookup, DependentOperatorLookupRefusal> {
+    use DependentOperatorLookupRefusal as R;
+
+    session.require_forwarder_admission().map_err(R::NoEvidence)?;
+    if !session.opening_split {
+        return Err(R::NotSplitSession);
+    }
+
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    if id.index() >= refs.len() {
+        return Err(R::NotDependentOperator);
+    }
+    let row = refs.get(id);
+    if row.role != RefRole::Operator
+        || row.flags & REF_DEPENDENT == 0
+        || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+        || row.qualifier.link() != QualLink::None
+        || row.flags & (REF_MEMBER | REF_BUILTIN) != 0
+    {
+        return Err(R::NotDependentOperator);
+    }
+    if row.flags & (REF_INEXACT | REF_UNRESOLVED) != 0 {
+        return Err(R::NoEvidence(RequalReason::NoEvidence));
+    }
+    let Some(search) = refs.search(id) else {
+        return Err(R::NotDependentOperator);
+    };
+    if !search.per_instantiation() {
+        return Err(R::NotDependentOperator);
+    }
+    let searched: Vec<(OO, bool, bool)> = search
+        .names()
+        .filter_map(|(oo, bits, _)| {
+            (bits & SEARCH_UNQUALIFIED != 0).then_some((
+                oo,
+                oo != search.op,
+                bits & SEARCH_MEMBER_REVERSED != 0,
+            ))
+        })
+        .collect();
+    if searched.is_empty() {
+        return Err(R::NotDependentOperator);
+    }
+
+    if ast.modules.active {
+        return Err(R::NoEvidence(RequalReason::NoEvidence));
+    }
+    let Some(found_set) = refs.found_at_definition(id) else {
+        return Err(R::NoEvidence(RequalReason::NoEvidence));
+    };
+    if found_set.how != RefLookup::Unqualified
+        || found_set.flags & (FOUND_DEPENDENT_BASE | FOUND_UNRESOLVED_USING) != 0
+    {
+        return Err(R::NoEvidence(RequalReason::NoEvidence));
+    }
+    for elem in found_set.decls {
+        if !is_ns_scope_function(ast, elem.decl, elem.found) {
+            return Err(R::NoEvidence(RequalReason::NoEvidence));
+        }
+        let elem_name = ast.decls.get(elem.decl).name();
+        if !searched.iter().any(|&(oo, _, _)| DeclName::operator(oo) == elem_name) {
+            return Err(R::NoEvidence(RequalReason::NoEvidence));
+        }
+        if let Some(routes) = refs.pattern_ord_routes(id, elem.decl) {
+            for route in routes {
+                match route.kind {
+                    RouteKind::Ordinary { scope, .. }
+                        if matches!(
+                            ast.decls.get(scope).kind(),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        ) => {}
+                    _ => return Err(R::NoEvidence(RequalReason::NoEvidence)),
+                }
+            }
+        }
+    }
+
+    if !row.range.lo.is_file() || !row.range.hi.is_file() {
+        return Err(R::NoEvidence(RequalReason::InsideMacroInvocation));
+    }
+    let (_, lo, _) =
+        session.sm.editable_file_range(row.range).ok_or(R::NoEvidence(RequalReason::NoNameToken))?;
+    let base = Loc::from_raw(row.range.lo.to_raw() - lo);
+    check_source_site(session, row.range, base).map_err(R::NoEvidence)?;
+    let start = row.range.lo;
+
+    let scopes = scope_set(session, row, None, start, false, &[]).map_err(R::NoEvidence)?;
+    let original_lookup = session.original_lookup().map_err(R::NoEvidence)?;
+    let edited_lookup = session.edited_lookup().map_err(R::NoEvidence)?;
+    edited_lookup.check_added_conflicts().map_err(|e| R::NoEvidence(lookup_refusal(e)))?;
+    let edit_at = edited_lookup
+        .edit_site(start, scopes.first)
+        .map_err(|e| R::NoEvidence(lookup_refusal(e)))?;
+    if has_redirected_namespace_opening(session, edit_at).map_err(R::NoEvidence)?
+        || (edit_at != start
+            && has_redirected_namespace_opening(session, start).map_err(R::NoEvidence)?)
+    {
+        return Err(R::NoEvidence(RequalReason::NoEvidence));
+    }
+
+    let mut results = Vec::with_capacity(searched.len());
+    for (op_oo, rewritten, reversible) in searched {
+        let op_name = DeclName::operator(op_oo);
+        let mut recorded_keys = Vec::new();
+        for elem in found_set.decls {
+            if ast.decls.get(elem.decl).name() != op_name {
+                continue;
+            }
+            let Some(FoundKey::Decl(decl, found)) =
+                found_key(ast, original_lookup, LookupKind::Ordinary, elem.decl, elem.found)
+            else {
+                return Err(R::NoEvidence(RequalReason::NoEvidence));
+            };
+            recorded_keys.push((decl, found));
+        }
+        recorded_keys.sort_unstable();
+        recorded_keys.dedup();
+
+        let mut certified_lookup: Option<SplitOperatorLookup> = None;
+        for enclosing in scopes.iter() {
+            let before_pos = original_lookup
+                .lookup_operator_unqualified(start, enclosing, op_name)
+                .map_err(|e| R::NoEvidence(lookup_refusal(e)))?;
+            if !before_pos.new_namespaces.is_empty() {
+                return Err(R::NoEvidence(RequalReason::NoEvidence));
+            }
+            let mut replayed_keys = Vec::new();
+            match &before_pos.found {
+                NsLookupResult::NotFound => {}
+                NsLookupResult::Ambiguous(_) => {
+                    return Err(R::NoEvidence(RequalReason::NoEvidence));
+                }
+                NsLookupResult::Found(entries) => {
+                    for entry in entries {
+                        if !is_ns_scope_function(ast, entry.decl, entry.found) {
+                            return Err(R::NoEvidence(RequalReason::NoEvidence));
+                        }
+                        let Some(FoundKey::Decl(decl, found)) = found_key(
+                            ast,
+                            original_lookup,
+                            LookupKind::Ordinary,
+                            entry.decl,
+                            entry.found,
+                        ) else {
+                            return Err(R::NoEvidence(RequalReason::NoEvidence));
+                        };
+                        replayed_keys.push((decl, found));
+                    }
+                }
+            }
+            replayed_keys.sort_unstable();
+            replayed_keys.dedup();
+            if replayed_keys != recorded_keys {
+                return Err(R::NoEvidence(RequalReason::NoEvidence));
+            }
+
+            let after = edited_lookup
+                .split_operator_unqualified_at((start, enclosing), op_name)
+                .map_err(|e| R::NoEvidence(lookup_refusal(e)))?;
+            if after.ambiguous || !after.new_namespaces.is_empty() {
+                return Err(R::LookupShapeChanged { op: op_oo, decl: None });
+            }
+            let mut after_keys = Vec::with_capacity(after.candidates.len());
+            for cand in &after.candidates {
+                if !is_ns_scope_function(ast, cand.decl, cand.found) {
+                    return Err(R::LookupShapeChanged {
+                        op: op_oo,
+                        decl: Some(ast.first(ast.strip_shadow(cand.decl))),
+                    });
+                }
+                if !cand.direct && cand.nominations.is_empty() {
+                    return Err(R::NoEvidence(RequalReason::NoEvidence));
+                }
+                let Some(FoundKey::Decl(decl, found)) =
+                    found_key(ast, edited_lookup, LookupKind::Ordinary, cand.decl, cand.found)
+                else {
+                    return Err(R::NoEvidence(RequalReason::NoEvidence));
+                };
+                after_keys.push((decl, found));
+            }
+            after_keys.sort_unstable();
+            after_keys.dedup();
+
+            for &(decl, found) in &recorded_keys {
+                if !after_keys.contains(&(decl, found)) {
+                    return Err(R::CandidateLost { op: op_oo, decl, found });
+                }
+            }
+            for &(decl, found) in &after_keys {
+                if !recorded_keys.contains(&(decl, found)) {
+                    return Err(R::CandidateGained { op: op_oo, decl, found });
+                }
+            }
+
+            match &certified_lookup {
+                None => certified_lookup = Some(after),
+                Some(prev) if prev == &after => {}
+                Some(_) => return Err(R::NoEvidence(RequalReason::NoEvidence)),
+            }
+        }
+
+        let certified = certified_lookup.ok_or(R::NoEvidence(RequalReason::NoEvidence))?;
+        if op_oo == OO::EqualEqual && reversible {
+            let mut checked = Vec::new();
+            for cand in &certified.candidates {
+                let eq_decl = canonical_fn_key(ast, cand.decl);
+                let orig_ns = ast.enclosing_namespace_by_ctx(eq_decl);
+                let proj_ns =
+                    projected_namespace_of_fn(ast, edited_lookup, eq_decl).map_err(R::NoEvidence)?;
+                if checked.contains(&(eq_decl, orig_ns, proj_ns)) {
+                    continue;
+                }
+                checked.push((eq_decl, orig_ns, proj_ns));
+                if !dependent_eq_rewrite_stable(
+                    ast,
+                    original_lookup,
+                    edited_lookup,
+                    scopes.first,
+                    eq_decl,
+                    orig_ns,
+                    proj_ns,
+                )
+                .map_err(R::NoEvidence)?
+                {
+                    return Err(R::RewriteTargetChanged { eq: eq_decl });
+                }
+            }
+        }
+
+        results.push(DependentOperatorNameLookup {
+            op: op_oo,
+            rewritten,
+            reversible,
+            scope: certified.scope,
+            candidates: certified.candidates,
+        });
+    }
+
+    Ok(DependentOperatorDefinitionLookup { written_op: search.op, searches: results })
+}
+
+/// Checks `[over.match.oper]/4` rewrite-target stability at end-of-unit for one
+/// non-member `operator==` candidate in a C++20+ dependent comparison.
+fn dependent_eq_rewrite_stable(
+    ast: &Ast,
+    original_lookup: &NamespaceLookupAt<'_, '_>,
+    edited_lookup: &NamespaceLookupAt<'_, '_>,
+    enclosing: DeclId,
+    eq_decl: DeclId,
+    orig_ns: DeclId,
+    proj_ns: NsRef,
+) -> Result<bool, RequalReason> {
+    let ne = DeclName::operator(OO::ExclaimEqual);
+    let before_entries = original_lookup
+        .direct_namespace_lookup_at_end(enclosing, NsRef::Real(orig_ns), ne)
+        .map_err(lookup_refusal)?;
+    let after_entries = edited_lookup
+        .direct_namespace_lookup_at_end(enclosing, proj_ns, ne)
+        .map_err(lookup_refusal)?;
+    let before_ne = entries_fn_keys(ast, &before_entries);
+    let after_ne = entries_fn_keys(ast, &after_entries);
+
+    let eq_is_tmpl = ast.decls.get(eq_decl).kind() == DeclKind::FunctionTemplate;
+    let any_ne_tmpl = before_ne
+        .iter()
+        .chain(&after_ne)
+        .any(|&d| ast.decls.get(d).kind() == DeclKind::FunctionTemplate);
+    if eq_is_tmpl || any_ne_tmpl {
+        return Ok(before_ne == after_ne);
+    }
+
+    let before_has_corr =
+        before_ne.iter().any(|&ne_fn| non_member_functions_correspond(ast, eq_decl, ne_fn));
+    let after_has_corr =
+        after_ne.iter().any(|&ne_fn| non_member_functions_correspond(ast, eq_decl, ne_fn));
+    Ok(before_has_corr == after_has_corr)
 }

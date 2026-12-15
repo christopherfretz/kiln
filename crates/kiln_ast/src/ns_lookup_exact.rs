@@ -68,6 +68,44 @@ pub struct SplitNamespaceBinding {
     pub nominations: Vec<SplitNomination>,
 }
 
+/// One non-member candidate found by projected unqualified operator lookup
+/// (`[over.match.oper]/3.2`) in an opening split, with its concrete route
+/// provenance in the winning scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitOperatorCandidate {
+    /// First declaration of the found entity (stripped through `UsingShadow`).
+    pub decl: DeclId,
+    /// Declaration lookup reached directly (preserving `UsingShadow` identity).
+    pub found: DeclId,
+    /// Projected namespace that owns `found` in the split view (for a
+    /// `UsingShadow`, the namespace containing its `using`-declaration;
+    /// otherwise the entity's projected semantic namespace).
+    pub owner: NsRef,
+    /// Whether `found` was reached directly in the winning enclosing namespace
+    /// (or its inline namespace set) without a `using`-directive.
+    pub direct: bool,
+    /// Directive edges on paths from the enclosing scopes to `found`'s holder
+    /// namespace in the winning scope, sorted and deduplicated.
+    pub nominations: Vec<SplitNomination>,
+}
+
+/// Traced result of unqualified operator lookup (`[over.match.oper]/3.2`,
+/// ignoring class member scopes) for one operator name in an opening split.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitOperatorLookup {
+    /// Namespace in which unqualified lookup stopped, or `None` if nothing
+    /// was found.
+    pub scope: Option<NsRef>,
+    /// Whether lookup ended in ambiguity.
+    pub ambiguous: bool,
+    /// Destination-root namespaces matched by the lookup (empty for valid
+    /// operator names; retained so callers can fail closed).
+    pub new_namespaces: Vec<NsRef>,
+    /// Candidates found in the winning scope, sorted deterministically by
+    /// `(decl, found)`.
+    pub candidates: Vec<SplitOperatorCandidate>,
+}
+
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequalTag {
@@ -391,31 +429,62 @@ struct SplitLookupTrace {
     hits: Vec<NsRef>,
     walked: Vec<(usize, NsRef, SplitNomination)>,
     winning_scope: usize,
+    track_candidates: bool,
+    direct_raws: Vec<DeclId>,
+    target_raws: Vec<(NsRef, DeclId)>,
 }
 
 impl SplitLookupTrace {
+    fn with_candidates() -> Self {
+        Self { track_candidates: true, ..Self::default() }
+    }
+
+    fn record_direct(&mut self, own: &ExactCandidates) {
+        if self.track_candidates {
+            self.direct_raws.extend_from_slice(&own.raw);
+            self.direct_raws.extend(own.via.iter().map(|via| via.decl));
+        }
+    }
+
     fn record_hit(&mut self, holder: NsRef, own: &ExactCandidates) {
         if !own.is_empty() {
             self.hits.push(holder);
         }
+        if self.track_candidates {
+            self.target_raws.extend(own.raw.iter().copied().map(|raw| (holder, raw)));
+            self.target_raws.extend(own.via.iter().map(|via| (holder, via.decl)));
+        }
     }
 
-    fn nominations(self) -> Vec<SplitNomination> {
-        let mut incoming: HashMap<_, Vec<_>> = HashMap::new();
-        for (index, from, edge) in self.walked {
+    fn clear_hits(&mut self) {
+        self.hits.clear();
+        self.direct_raws.clear();
+        self.target_raws.clear();
+    }
+
+    fn incoming_edges(&self) -> HashMap<NsRef, Vec<(NsRef, SplitNomination)>> {
+        let mut incoming: HashMap<NsRef, Vec<(NsRef, SplitNomination)>> = HashMap::new();
+        for &(index, from, edge) in &self.walked {
             if index <= self.winning_scope {
                 incoming.entry(edge.target).or_default().push((from, edge));
             }
         }
+        incoming
+    }
+
+    fn nominations_for(
+        incoming: &HashMap<NsRef, Vec<(NsRef, SplitNomination)>>,
+        targets: &[NsRef],
+    ) -> Vec<SplitNomination> {
         let mut found = HashSet::new();
         let mut visited = HashSet::new();
-        let mut pending = self.hits;
+        let mut pending: Vec<NsRef> = targets.to_vec();
         while let Some(target) = pending.pop() {
             if !visited.insert(target) {
                 continue;
             }
-            if let Some(edges) = incoming.remove(&target) {
-                for (from, edge) in edges {
+            if let Some(edges) = incoming.get(&target) {
+                for &(from, edge) in edges {
                     found.insert(edge);
                     pending.push(from);
                 }
@@ -424,6 +493,11 @@ impl SplitLookupTrace {
         let mut found: Vec<_> = found.into_iter().collect();
         found.sort_unstable();
         found
+    }
+
+    fn nominations(self) -> Vec<SplitNomination> {
+        let incoming = self.incoming_edges();
+        Self::nominations_for(&incoming, &self.hits)
     }
 }
 
@@ -2121,6 +2195,102 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         })
     }
 
+    /// Replays unqualified operator lookup (`[over.match.oper]/3.2`, ignoring
+    /// enclosing class member scopes) for `name` at `(at, enclosing)` in a
+    /// complete opening split, returning each found candidate together with
+    /// its concrete direct or `using`-directive provenance in the winning scope.
+    ///
+    /// # Errors
+    /// The view is not a complete opening split, C++20 modules are active, the
+    /// lookup site or local/block scope is uncertain, or a found declaration
+    /// splits across namespaces or lacks a projected namespace owner.
+    pub fn split_operator_unqualified_at(
+        &self,
+        (at, enclosing): (Loc, DeclId),
+        name: DeclName,
+    ) -> Result<SplitOperatorLookup, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        let refuse = NsViewError::Unanswerable(enclosing);
+        let Some(split) = self.split.as_deref().filter(|s| !s.is_bounded()) else {
+            return Err(refuse);
+        };
+        if ast.modules.active {
+            return Err(refuse);
+        }
+        view.take_fail();
+        let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
+        if !matches!(
+            self.prove_no_local_shadow_with_opts(
+                enclosing,
+                at,
+                name,
+                LookupKind::Ordinary,
+                true,
+                false,
+            )?,
+            LocalScopeOutcome::Clear(_)
+        ) {
+            return Err(refuse);
+        }
+        let mut trace = SplitLookupTrace::with_candidates();
+        let matched = self.unqualified_split(
+            scope,
+            name,
+            LookupKind::Ordinary,
+            LookupLimit::Site(lookup_at),
+            &[],
+            Some(&mut trace),
+        );
+        view.moved_block_externs(name);
+        let matched = view.finish(matched)?;
+        let ambiguous = matched.found.is_ambiguous();
+        let new_namespaces = matched.new;
+        let mut candidates = Vec::new();
+        if !ambiguous && new_namespaces.is_empty() {
+            let exact = view.exact.as_ref().ok_or(refuse)?;
+            let incoming = trace.incoming_edges();
+            let raw_key = |raw: DeclId| {
+                let first = ast.first(ast.strip_shadow(raw));
+                let found_key = if ast.decls.get(raw).kind() == DeclKind::UsingShadow {
+                    raw
+                } else {
+                    ast.first(raw)
+                };
+                (first, found_key)
+            };
+            for entry in matched.found.entries() {
+                let decl = ast.first(ast.strip_shadow(entry.decl));
+                let entity_owner = self.projected_owner(decl)?.ok_or(refuse)?;
+                let owner = if ast.decls.get(entry.found).kind() == DeclKind::UsingShadow {
+                    split.decl_scope(ast, exact.sm, entry.found)?
+                } else {
+                    entity_owner
+                };
+                let key = raw_key(entry.found);
+                let direct = trace.direct_raws.iter().any(|&raw| raw_key(raw) == key);
+                let mut hit_targets: Vec<NsRef> = trace
+                    .target_raws
+                    .iter()
+                    .filter_map(|&(target, raw)| (raw_key(raw) == key).then_some(target))
+                    .collect();
+                hit_targets.sort_unstable();
+                hit_targets.dedup();
+                let nominations = SplitLookupTrace::nominations_for(&incoming, &hit_targets);
+                candidates.push(SplitOperatorCandidate {
+                    decl,
+                    found: entry.found,
+                    owner,
+                    direct,
+                    nominations,
+                });
+            }
+            candidates.sort_by_key(|c| (c.decl, c.found));
+            candidates.dedup();
+        }
+        Ok(SplitOperatorLookup { scope: trace.scope, ambiguous, new_namespaces, candidates })
+    }
+
     fn lookup_namespace_path_at(
         &self,
         at: Loc,
@@ -3185,6 +3355,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
 
         for (index, (ns, nominated)) in scopes.into_iter().zip(nominated).enumerate() {
             let mut entries = edges.own(ns, name);
+            if let Some(trace) = trace.as_deref_mut() {
+                trace.record_direct(&entries);
+            }
             for target in nominated {
                 let own = edges.own(target, name);
                 if let Some(trace) = trace.as_deref_mut() {
@@ -3201,7 +3374,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 return matched;
             }
             if let Some(trace) = trace.as_deref_mut() {
-                trace.hits.clear();
+                trace.clear_hits();
             }
         }
         ExactMatch { found: NsLookupResult::NotFound, new: Vec::new(), forwarded: Vec::new() }

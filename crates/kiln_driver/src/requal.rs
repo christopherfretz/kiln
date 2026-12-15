@@ -16,7 +16,7 @@ use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 pub use kiln_ast::ns_lookup::{
     BoundarySide, ProjectedNamespace, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
     SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
-    SplitRedeclaration, SplitRedeclarations, SplitSide,
+    SplitOperatorCandidate, SplitRedeclaration, SplitRedeclarations, SplitSide,
 };
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
@@ -85,6 +85,9 @@ pub use member::{
 #[doc(hidden)]
 pub use namespace_declarator::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use namespace_declarator::respell_namespace_declarator_admissible;
+pub use operator::{
+    DependentOperatorDefinitionLookup, DependentOperatorLookupRefusal, DependentOperatorNameLookup,
+};
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
@@ -763,6 +766,31 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     ) -> Result<RetainedNamespaceLookup, RequalReason> {
         self.require_forwarder_admission()?;
         split::retained_namespace_lookup(self, id)
+    }
+
+    /// Certifies the complete ordinary definition-time unqualified candidate
+    /// set (`[temp.dep.candidate]/1`, `[over.match.oper]/3.2`, ignoring member
+    /// functions) and concrete projected lookup path for a dependent operator
+    /// `WrittenRefId` in an in-place opening-split session (WP-5209).
+    ///
+    /// Checks every unqualified operator name searched at the template
+    /// definition (including C++20+ rewrite targets `operator==` for `!=` and
+    /// `operator<=>` for `<`, `<=`, `>`, `>=`, plus `[over.match.oper]/4`
+    /// rewrite-target suppression stability for `operator==`). Does not claim
+    /// instantiation-time argument-dependent lookup.
+    ///
+    /// # Errors
+    /// Returns a typed [`DependentOperatorLookupRefusal`] whenever the session
+    /// is not a complete opening split, `id` is not an eligible dependent
+    /// non-member operator lookup, evidence is missing or disagrees with the
+    /// recorded definition lookup, any candidate is lost or gained, lookup
+    /// shape changes, or a C++20 `operator==` candidate changes rewrite-target
+    /// suppression.
+    pub fn dependent_operator_definition_lookup(
+        &self,
+        id: WrittenRefId,
+    ) -> Result<DependentOperatorDefinitionLookup, DependentOperatorLookupRefusal> {
+        operator::dependent_operator_definition_lookup(self, id)
     }
 
     /// Checks whether the supplied `unresolved_openings` cannot change:
