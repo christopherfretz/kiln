@@ -2511,31 +2511,19 @@ impl InstanceScan {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
             return true;
         }
-        let combined_discovery = options.a6_observed_configurations
-            && matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll);
-        let cancellation = h
-            .cancelled_after_a5
-            .as_ref()
-            .filter(|(until, _)| *until < at)
-            .map(|(_, deps)| deps.as_ref());
-        let a5_route = cancellation
-            .into_iter()
-            .chain(h.waived_by_a5.as_deref())
-            .filter(|deps| a5_policy_admits(&options.a5, deps))
-            .min_by_key(|deps| combined_discovery && matches!(deps, A5Deps::Unknown));
-        if let Some(deps) = a5_route {
-            // Discovery can expose an unclosable set of external macros.
-            // Use the independent A6 route only if it gives a complete
-            // alternative for this hazard.
-            if combined_discovery
-                && matches!(deps, A5Deps::Unknown)
-                && let Some(arms @ A6Deps::Known(known)) = h.waived_by_a6.as_deref()
-                && !known.is_empty()
-            {
-                ev.record_a6(arms);
-            } else {
-                ev.record_a5(deps);
-            }
+        // An admitted A5 route already covers this hazard, even if discovery
+        // cannot enumerate its names. Only consult A6 for outstanding hazards.
+        if let Some((until, deps)) = &h.cancelled_after_a5
+            && *until < at
+            && a5_policy_admits(&options.a5, deps)
+        {
+            ev.record_a5(deps);
+            return true;
+        }
+        if let Some(deps) = &h.waived_by_a5
+            && a5_policy_admits(&options.a5, deps)
+        {
+            ev.record_a5(deps);
             return true;
         }
         if options.a6_observed_configurations {
@@ -13702,7 +13690,7 @@ mod tests {
 
     /// WP-5295, spec/ast.md §4.3.1. Report the route used for each hazard.
     #[test]
-    fn combined_macro_discovery_keeps_known_routes() {
+    fn combined_macro_discovery_omits_only_redundant_arms() {
         let at = Loc::from_raw(40);
         let options =
             PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
@@ -13715,29 +13703,25 @@ mod tests {
         };
         let unnecessary_arms = A6Deps::Known([arm(0, (11, 16))].into());
         let needed_arms = A6Deps::Known([arm(1, (31, 36))].into());
-        let known = A5Deps::single("visibility");
-        let named_hazard =
-            Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, known.clone())
-                .with_a6(Some(unnecessary_arms));
-        let unknown_hazard =
-            Hazard::a5_waivable(Loc::from_raw(36), None, HazardCause::OpenByTest, A5Deps::Unknown)
-                .with_a6(Some(needed_arms.clone()));
-        let mut evidence = Step7Evidence::default();
-        for hazard in [&named_hazard, &unknown_hazard] {
-            assert!(InstanceScan::try_waive_hazard(hazard, at, &[], &options, &mut evidence));
-        }
-        assert_eq!(evidence.assumed_external_macros, known.to_public());
-        assert_eq!(evidence.assumed_observed_arms, needed_arms.to_public());
-        assert!(evidence.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
-        assert!(evidence.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
-
-        for deps in [A6Deps::Unknown, A6Deps::LiveConflict] {
-            // Set the live conflict directly to exercise route selection.
-            let hazard = Hazard { waived_by_a6: Some(Box::new(deps)), ..unknown_hazard.clone() };
-            let mut evidence = Step7Evidence::default();
-            assert!(InstanceScan::try_waive_hazard(&hazard, at, &[], &options, &mut evidence));
-            assert_eq!(evidence.assumed_external_macros, AssumedExternalMacros::Unknown);
-            assert_eq!(evidence.assumed_observed_arms, AssumedObservedArms::None);
+        let only_a6 = Hazard::a6_waivable(
+            Loc::from_raw(36),
+            None,
+            HazardCause::OpenByTest,
+            needed_arms.clone(),
+        );
+        for deps in [A5Deps::single("visibility"), A5Deps::Unknown] {
+            let either =
+                Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, deps.clone())
+                    .with_a6(Some(unnecessary_arms.clone()));
+            let mut ev = Step7Evidence::default();
+            assert!(InstanceScan::try_waive_hazard(&either, at, &[], &options, &mut ev));
+            assert_eq!(ev.assumed_external_macros, deps.to_public());
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert!(InstanceScan::try_waive_hazard(&only_a6, at, &[], &options, &mut ev));
+            assert_eq!(ev.assumed_external_macros, deps.to_public());
+            assert_eq!(ev.assumed_observed_arms, needed_arms.to_public());
+            assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
         }
     }
 
