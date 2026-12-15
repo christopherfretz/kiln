@@ -10,6 +10,7 @@ mod compiler_call;
 mod include_operand;
 mod numeric_fallback;
 mod pieces;
+pub(super) mod provenance;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -613,7 +614,7 @@ enum A5Deps {
     #[default]
     None,
     Known(BTreeSet<String>),
-    Unknown(ExternalMacroUnknown, Option<String>),
+    Unknown(ExternalMacroUnknown, Vec<String>),
 }
 
 impl A5Deps {
@@ -636,13 +637,21 @@ impl A5Deps {
 
     fn unknown_macro(&self) -> Option<&str> {
         match self {
-            Self::Unknown(_, name) => name.as_deref(),
+            Self::Unknown(_, names) => names.first().map(String::as_str),
             Self::None | Self::Known(_) => None,
         }
     }
 
     fn merge(&mut self, other: &Self) {
         match (&mut *self, other) {
+            (Self::Unknown(_, names), Self::Unknown(_, more)) => {
+                // Preserve the first contributor for the legacy diagnostic.
+                for name in more {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+            }
             (_, Self::None) | (Self::Unknown(_, _), _) => {}
             (Self::None, Self::Known(b)) if b.is_empty() => {}
             (Self::None, _) => *self = other.clone(),
@@ -769,7 +778,7 @@ impl Hazard {
     ) -> Self {
         debug_assert!(!deps.is_none(), "A5-waivable hazard must carry non-empty A5Deps or Unknown");
         let deps = if deps.is_none() {
-            A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+            A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())
         } else {
             deps
         };
@@ -829,7 +838,7 @@ impl Hazard {
             None
         } else {
             let a5 = if a5.is_none() {
-                A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+                A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())
             } else {
                 a5
             };
@@ -867,7 +876,7 @@ impl Hazard {
                 self.a6_live_conflict = true;
             } else {
                 let a5 = if a5.is_none() {
-                    A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+                    A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())
                 } else {
                     a5
                 };
@@ -1335,6 +1344,7 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    macro_sites: provenance::Sites,
     reach: cond_reach::Inputs,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
@@ -1361,6 +1371,7 @@ mod cond_reach;
 impl NameTable {
     fn new() -> Self {
         Self {
+            macro_sites: provenance::Sites::default(),
             reach: cond_reach::Inputs::default(),
             entries: FxHashMap::default(),
             all_unstable: false,
@@ -1972,12 +1983,12 @@ impl NameTable {
                 } else if e.has_alias_def {
                     A5Deps::Unknown(
                         ExternalMacroUnknown::MacroAlias,
-                        Some(interner.as_str(sym).to_owned()),
+                        vec![interner.as_str(sym).to_owned()],
                     )
                 } else if e.has_undef {
                     A5Deps::Unknown(
                         ExternalMacroUnknown::UndefRedefChain,
-                        Some(interner.as_str(sym).to_owned()),
+                        vec![interner.as_str(sym).to_owned()],
                     )
                 } else {
                     A5Deps::single(interner.as_str(sym))
@@ -2039,7 +2050,7 @@ impl NameTable {
                             if self_is_alias {
                                 add_a5_deps = A5Deps::Unknown(
                                     ExternalMacroUnknown::MacroAlias,
-                                    Some(interner.as_str(sym).to_owned()),
+                                    vec![interner.as_str(sym).to_owned()],
                                 );
                             } else {
                                 add_a5_deps.merge(&re.a5_deps);
@@ -2108,12 +2119,12 @@ impl NameTable {
                     if e.has_alias_def {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::MacroAlias,
-                            Some(interner.as_str(sym).to_owned()),
+                            vec![interner.as_str(sym).to_owned()],
                         );
                     } else if e.is_open() && e.has_undef {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::UndefRedefChain,
-                            Some(interner.as_str(sym).to_owned()),
+                            vec![interner.as_str(sym).to_owned()],
                         );
                     }
                     if e.a5_deps != prev {
@@ -3063,6 +3074,7 @@ struct RuleEA5SkippedSite {
 
 /// Lazily built, cached configuration-scope index for a finished unit.
 pub(crate) struct ConfigScopeIndex {
+    macro_sites: provenance::Index,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -3524,6 +3536,12 @@ impl SkippedHeaderCache {
                                             &a6_prov,
                                         );
                                         if let Some(sym) = defined_name {
+                                            table.macro_sites.skipped(
+                                                sym,
+                                                &self.scratch_sm,
+                                                hash,
+                                                true,
+                                            );
                                             macro_ops.push((sym, true));
                                             events.push(ScanEvent::MacroOp {
                                                 hash,
@@ -3551,6 +3569,12 @@ impl SkippedHeaderCache {
                                                 }
                                             };
                                             table.mark_user_undef(sym, witness, &a6_prov);
+                                            table.macro_sites.skipped(
+                                                sym,
+                                                &self.scratch_sm,
+                                                hash,
+                                                false,
+                                            );
                                             macro_ops.push((sym, false));
                                             undef_sym = Some(sym);
                                         }
@@ -5345,6 +5369,7 @@ impl ConfigScopeIndex {
     fn build(ast: &Ast, sm: &SourceManager, pp: &PpRecord, index: &PlacementIndex) -> Self {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
+                macro_sites: provenance::Index::default(),
                 has_bmi_image: true,
                 any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
@@ -6096,6 +6121,7 @@ impl ConfigScopeIndex {
         Self {
             has_bmi_image,
             any_unread_skipped_include,
+            macro_sites: table.macro_sites.finish(&interner),
             defined_in_macro: table.defined_in_macro,
             cond_arm_map,
             instances,
@@ -6220,7 +6246,7 @@ impl<'a> HazardSink<'a> {
         {
             self.first_unknown_a5 = Some(A5UnknownContributor {
                 reason: *reason,
-                macro_name: macro_name.clone(),
+                macro_name: macro_name.first().cloned(),
                 chain_opener,
                 raising_site,
             });
@@ -6357,6 +6383,7 @@ pub(crate) fn collect_config_scope_hazards(
     )
     .unwrap_or_default();
     dedup_hazards_in_place(&mut sink.hazards);
+    provenance::complete_report(ast, sm, pp, &mut sink.hazards);
     let verdict = if let Some(reason) = sink.first_refusal {
         Err(reason)
     } else {
@@ -6994,7 +7021,8 @@ fn evaluate_instance_hazard(
         a5_macros,
         a5_unknown_reason,
         a5_unknown_macro,
-        a5_unknown_provenance: Vec::new(),
+        a5_unknown_provenance: a5_deps_opt
+            .map_or_else(Vec::new, |deps| provenance::placement(deps, sm, pp, cs, options)),
         a6_receipt,
         waived_by,
     })
@@ -7080,6 +7108,7 @@ fn same_hazard_payload(a: &PlacementHazard, b: &PlacementHazard) -> bool {
         && a.a5_macros == b.a5_macros
         && a.a5_unknown_reason == b.a5_unknown_reason
         && a.a5_unknown_macro == b.a5_unknown_macro
+        && a.a5_unknown_provenance == b.a5_unknown_provenance
         && a.a6_receipt == b.a6_receipt
         && a.waived_by == b.waived_by
 }
@@ -8546,7 +8575,7 @@ fn check_gap_r4(
                         a5_macros: deps.to_public(),
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
-                        a5_unknown_provenance: Vec::new(),
+                        a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
                         a6_receipt: AssumedObservedArms::None,
                         waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
                             .union(PlacementAssumptions::R1_PAIRED_CHAINS),
@@ -8577,7 +8606,7 @@ fn check_gap_r4(
                         a5_macros: deps.to_public(),
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
-                        a5_unknown_provenance: Vec::new(),
+                        a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
                         a6_receipt: AssumedObservedArms::None,
                         waived_by: PlacementAssumptions::NONE,
                     });
@@ -9454,6 +9483,12 @@ fn lex_user_instance(
                                 if let Some(sym) = defined_name {
                                     let (guard_only_cond, in_other_cond) =
                                         classify_macro_op_cond(&cond_stack, top_guard_candidate);
+                                    table.macro_sites.entered(
+                                        sym,
+                                        hash,
+                                        true,
+                                        outer_non_live.is_some(),
+                                    );
                                     macro_ops.push(RawMacroOp {
                                         hash,
                                         sym,
@@ -9503,6 +9538,12 @@ fn lex_user_instance(
                                     table.mark_user_undef(sym, ng, &a6_prov);
                                     let (guard_only_cond, in_other_cond) =
                                         classify_macro_op_cond(&cond_stack, top_guard_candidate);
+                                    table.macro_sites.entered(
+                                        sym,
+                                        hash,
+                                        false,
+                                        outer_non_live.is_some(),
+                                    );
                                     macro_ops.push(RawMacroOp {
                                         hash,
                                         sym,
@@ -15891,7 +15932,7 @@ pub(crate) fn external_macro_neutrality_with_options(
     options: &PlacementOptions,
 ) -> ExternalMacroNeutralityEvidence {
     let plain = |verdict| ExternalMacroNeutralityEvidence {
-        unknown_provenance: Vec::new(),
+        unknown_provenance: provenance::neutrality(ast, sm, Some(pp), name, options, &verdict),
         verdict,
         assumptions: PlacementAssumptions::NONE,
         assumed_observed_arms: AssumedObservedArms::None,
@@ -16066,9 +16107,10 @@ mod tests {
             HazardCause::OpenByTest,
             needed_arms.clone(),
         );
-        for deps in
-            [A5Deps::single("visibility"), A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None)]
-        {
+        for deps in [
+            A5Deps::single("visibility"),
+            A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, Vec::new()),
+        ] {
             let either =
                 Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, deps.clone())
                     .with_a6(Some(unnecessary_arms.clone()));

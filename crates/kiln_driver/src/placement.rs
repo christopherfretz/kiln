@@ -912,6 +912,13 @@ impl PlacementHazard {
                 }
             }
         }
+        for evidence in &self.a5_unknown_provenance {
+            write!(
+                f,
+                " origin={:?} names={:?} directives={:?}",
+                evidence.origin_tu, evidence.names, evidence.directives
+            )?;
+        }
         match &self.a6_receipt {
             AssumedObservedArms::None => {}
             AssumedObservedArms::Known(arms) => {
@@ -1724,7 +1731,14 @@ impl crate::front_end::FrontEnd<'_, '_> {
     ) -> ExternalMacroNeutralityEvidence {
         let Some(pp) = self.pp.record() else {
             return ExternalMacroNeutralityEvidence {
-                unknown_provenance: Vec::new(),
+                unknown_provenance: config_scope::provenance::neutrality(
+                    self.ast,
+                    self.sm,
+                    None,
+                    name,
+                    options,
+                    &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord),
+                ),
                 verdict: ExternalMacroNeutrality::Unknown(
                     UnknownNeutralityReason::IncompleteRecord,
                 ),
