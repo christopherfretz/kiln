@@ -672,3 +672,64 @@ fn wp5315_name_absence_is_verified_in_each_command() {
         }
     }
 }
+
+#[test]
+fn wp5315_forwarded_integer_suffix_in_a_condition() {
+    let dir = scratch::scratch("wp5315-forwarded-suffix");
+    // The command tests a forwarded literal. An unresolved identifier paste
+    // here would also prevent proving absence for unrelated names.
+    let helpers = "#define JOIN(a,b) a##b\n#define ADD_U(v,suffix) JOIN(v##U, suffix)\n#define SUFFIX LL\n#define UINT_C(v) ADD_U(v, SUFFIX)\n";
+    let use_site = "#if LIMIT > 0\n#endif\n";
+    for (label, defs, limit, numeric) in [
+        ("typed literal", helpers.to_owned(), "UINT_C(4294967295)", true),
+        ("non-numeric", helpers.to_owned(), "UINT_C(STEM)", false),
+        (
+            "mixed sites",
+            format!("{helpers}#define SECOND UINT_C(STEM)\n"),
+            "UINT_C(1) || SECOND",
+            false,
+        ),
+        (
+            "skipped helper",
+            helpers.replace(
+                "#define JOIN(a,b) a##b",
+                "#if 1\n#define JOIN(a,b) a##b\n#else\n#define JOIN(a,b) OTHER_##b\n#endif",
+            ),
+            "UINT_C(2)",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "{defs}#define LIMIT {limit}\n{use_site}{CONDITIONAL}namespace n {{ int MK(Info); int end(); }}"
+        );
+        native(&dir, &source, &[]);
+        for compat in COMPATS {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(&dir, compat, &[], &source, scope, |u| {
+                    let cut = before(&source, "int end");
+                    if numeric {
+                        replay(&u, cut, &[], &["item_Info"]);
+                    } else {
+                        let policy = PlacementOptions::off().with_a7_discover_all();
+                        assert!(u.at_opts(cut, &policy).is_err(), "{label} {scope:?}");
+                    }
+                    if scope == PpRecordScope::Full {
+                        let results = macro_name_status(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            &["item_Info"],
+                            &PlacementOptions::off(),
+                        );
+                        let expected = if numeric {
+                            MacroNameStatus::Absent
+                        } else {
+                            MacroNameStatus::Unknown(super::UnknownNeutralityReason::DerivedTest)
+                        };
+                        assert_eq!(results[0].verdict, expected, "{label}");
+                    }
+                });
+            }
+        }
+    }
+}
