@@ -1,5 +1,5 @@
 //! WP-5357. Signature expression forms used by the Itanium mangler.
-use super::parse;
+use super::{parse, parse_with_standard};
 use kiln_ast::decl::DeclKind;
 use kiln_driver::{
     DeclIdentityMove, NamespaceRename, attributed_linkage_names,
@@ -122,6 +122,8 @@ fn otherwise_identical_overloads_distinguish_operands() {
         "::delete p",
         "x + 1",
         "x - 1",
+        "x += 1",
+        "x -= 1",
         "x + 2",
         "-x",
         "+x",
@@ -138,21 +140,51 @@ fn otherwise_identical_overloads_distinguish_operands() {
         } else {
             format!("template<class T> auto check(T x,T y,T* p) -> decltype({form});")
         }).collect::<Vec<_>>().join("\n");
-        parse(&source, true, |fe| {
-            let ast = fe.ast;
-            let mut keys = BTreeSet::new();
-            for d in ast.decls.ids() {
-                let n = ast.decls.get(d);
-                if n.kind() == DeclKind::FunctionTemplate
-                    && n.name().as_ident().is_some_and(|id| ast.symbols().as_str(id) == "check")
-                {
-                    let form = forms[keys.len()];
-                    let key = decl_identity_key(ast, fe.sm, d, None)
-                        .unwrap_or_else(|| panic!("missing key for {form}"));
-                    assert!(keys.insert(key), "duplicate key for {form}");
-                }
-            }
-            assert_eq!(keys.len(), forms.len());
-        });
+        check_overloads(&source, "c++20", &forms);
     }
+}
+
+fn check_overloads(source: &str, standard: &str, forms: &[&str]) {
+    parse_with_standard(source, standard, true, |fe| {
+        let ast = fe.ast;
+        let mut keys = BTreeSet::new();
+        for d in ast.decls.ids() {
+            let n = ast.decls.get(d);
+            if n.kind() == DeclKind::FunctionTemplate
+                && n.name().as_ident().is_some_and(|id| ast.symbols().as_str(id) == "check")
+            {
+                let form = forms[keys.len()];
+                let key = decl_identity_key(ast, fe.sm, d, None)
+                    .unwrap_or_else(|| panic!("missing key for {form}"));
+                assert!(keys.insert(key), "duplicate key for {form}");
+            }
+        }
+        assert_eq!(keys.len(), forms.len());
+    });
+}
+
+/// [temp.over.link], [lex.string]. Before C++20 these literals have the
+/// same element type and bytes. Only their recorded encoding differs.
+#[test]
+fn ordinary_and_utf8_literals_keep_their_encoding() {
+    let forms = [r#"x + sizeof("ab")"#, r#"x + sizeof(u8"ab")"#];
+    let source = r#"
+        template<class T> auto check(T x) -> decltype(x + sizeof("ab"));
+        template<class T> auto check(T x) -> decltype(x + sizeof(u8"ab"));
+    "#;
+    check_overloads(source, "c++17", &forms);
+}
+
+/// [temp.over.link], [expr.prim.this]. Both references select the same
+/// field through the same object type, with only one explicit object.
+#[test]
+fn implicit_and_explicit_this_keep_distinct_keys() {
+    let source = "
+        struct Holder {
+            int m;
+            template<class T> auto check(T x) -> decltype(x + m);
+            template<class T> auto check(T x) -> decltype(x + this->m);
+        };
+    ";
+    check_overloads(source, "c++17", &["x + m", "x + this->m"]);
 }
