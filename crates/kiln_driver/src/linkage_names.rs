@@ -28,6 +28,7 @@ mod bounds;
 mod modules;
 mod nested;
 mod objects;
+mod providers;
 mod rtti;
 mod variables;
 
@@ -132,6 +133,15 @@ pub enum LinkageUnknown {
     Layout,
 }
 
+/// How the source and unit in a linkage record can supply a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderKind {
+    /// A specific definition, including an explicit instantiation definition.
+    Definition,
+    /// A source pattern any eligible translation unit may instantiate or emit.
+    Pattern,
+}
+
 /// One ABI name. Its declaration metadata and comparison key are on the enclosing entity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkageSymbol {
@@ -141,6 +151,15 @@ pub struct LinkageSymbol {
     pub variant: LinkageVariant,
     /// Unprojected input identities and the source spellings which enter this name.
     pub attribution: Result<Box<[LinkageDependency]>, AttributionUnknown>,
+    /// Whether a concrete definition is present here. On-use emission
+    /// still depends on use and need not produce an object-file entry.
+    pub defined_here: bool,
+    /// This symbol’s source, including a nested declaration or template body.
+    pub provider: Option<LinkageLocation>,
+    /// Main file or imported unit supplying the source.
+    pub provider_unit: Option<Arc<str>>,
+    /// A single definition or a pattern reusable across eligible units.
+    pub provider_kind: Option<ProviderKind>,
     /// Where and under what conditions the definition is emitted.
     pub emission: Emission,
 }
@@ -168,6 +187,9 @@ pub struct LinkageEntity {
     pub provider: Option<LinkageLocation>,
     /// Main-file spelling, or the owning imported unit key for that provider.
     pub provider_unit: Option<Arc<str>>,
+    /// Provider of the primary symbol only. For nested symbols use
+    /// [`LinkageSymbol::provider_kind`] and its matching source and unit.
+    pub provider_kind: Option<ProviderKind>,
     /// Named-module attachment, if any.
     pub module: Option<Arc<str>>,
     /// External or named-module linkage.
@@ -249,6 +271,10 @@ fn symbol(
             variant,
             emission,
             attribution: Err(AttributionUnknown::NotRequested),
+            defined_here: false,
+            provider: None,
+            provider_unit: None,
+            provider_kind: None,
         },
         trace: anon.take_name_trace(),
     }
@@ -526,24 +552,8 @@ impl Record<'_> {
         .flatten();
         let holds_key_function = key_function
             .map(|(_, body)| body.is_some_and(|f| !self.emit.owned_by_imported_unit(f)));
-        let provider_decl = match emission {
-            Emission::OnUse(_)
-            | Emission::Always(_)
-            | Emission::Elsewhere(Elsewhere::ImportedModuleUnit) => {
-                key_function.and_then(|(_, body)| body).or(def)
-            }
-            _ => None,
-        };
-        let local_storage = matches!(kind, LinkageKind::Variable | LinkageKind::StaticMember)
-            && matches!(emission, Emission::Always(_) | Emission::OnUse(_));
-        let provider_unit = provider_decl.and_then(|decl| {
-            let owner = ast.modules.owner(decl).unit;
-            if local_storage || owner == 0 || !self.emit.owned_by_imported_unit(decl) {
-                self.main.map(|file| self.path(file))
-            } else {
-                ast.modules.units.get(usize::from(owner)).map(|info| Arc::from(info.key.as_str()))
-            }
-        });
+        let provider =
+            self.provider(d, kind, def, emission, key_function.and_then(|(_, body)| body));
         let inline_odr = match kind {
             LinkageKind::Function => self.emit.fn_is_inline(d),
             LinkageKind::Class | LinkageKind::Enum => matches!(emission, Emission::OnUse(_)),
@@ -556,7 +566,7 @@ impl Record<'_> {
         let reflections = self.anon.reflection_literals();
         // A proven empty set needs no spelling. A separate descriptor
         // obligation can still invalidate that proof.
-        let mut symbols = self.group_names(d, kind, def, emission);
+        let mut symbols = self.group_names(d, kind, def, emission, &provider);
         let bad_expr = !self.anon.take_unmangleable().is_empty();
         let order_dependent = self.anon.take_order_dependent_ids();
         if !self.anon.take_unlaid_member_pointers().is_empty()
@@ -582,10 +592,10 @@ impl Record<'_> {
             qualified_name: qualified_name.into(),
             location: self.location(d),
             definition: def.and_then(|r| self.definition_location(r)),
-            defined_here: def
-                .is_some_and(|r| local_storage || !self.emit.owned_by_imported_unit(r)),
-            provider: provider_decl.and_then(|r| self.definition_location(r)),
-            provider_unit,
+            defined_here: provider.defined_here,
+            provider: provider.site,
+            provider_unit: provider.unit,
+            provider_kind: provider.kind,
             module: modules::attachment(ast, d),
             language: ast.language_linkage(d),
             inline_odr,

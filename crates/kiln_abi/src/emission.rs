@@ -289,7 +289,9 @@ impl<'a> Emit<'a> {
                     ast.decls.function(r).is_some_and(|x| x.spec.defaulted() != Defaulted::No)
                 })
                 || self.is_instantiation(first)
-                    && ast.instantiated_from(first).is_some_and(|p| self.pattern_defined(p)))
+                    && ast
+                        .instantiated_from(first)
+                        .is_some_and(|p| self.pattern_definition(p).is_some()))
         {
             return Emission::OnUse(OnUse::Internal);
         }
@@ -313,7 +315,7 @@ impl<'a> Emit<'a> {
             if self.is_instantiation(first) {
                 return match ast.instantiated_from(first) {
                     None => Emission::Unknown(Unknown::NoTemplateLink),
-                    Some(p) if self.pattern_defined(p) => {
+                    Some(p) if self.pattern_definition(p).is_some() => {
                         Emission::OnUse(OnUse::ImplicitInstantiation)
                     }
                     Some(_) if spec_any(&FnSpec::is_pure) => {
@@ -536,19 +538,22 @@ impl<'a> Emit<'a> {
         }
     }
 
-    /// Whether pattern `p` (or the pattern it was itself instantiated
-    /// from) has a definition in this unit.
-    fn pattern_defined(&self, p: DeclId) -> bool {
+    /// The body supplying a would-be instantiation of pattern `p`, following
+    /// its own origin if necessary. The concrete specialization can still
+    /// have no body in the completed unit ([temp.inst]).
+    pub fn pattern_definition(&self, p: DeclId) -> Option<DeclId> {
         let ast = self.ast;
-        let mut cur = Some(p);
+        let mut cur = p;
         for _ in 0..16 {
-            let Some(x) = cur else { return false };
-            if ast.redecls_of(x).any(|r| ast.decls.function(r).is_some_and(|f| f.body.is_some())) {
-                return true;
+            if let Some(r) = ast
+                .redecls_of(cur)
+                .find(|&r| ast.decls.function(r).is_some_and(|f| f.body.is_some()))
+            {
+                return Some(r);
             }
-            cur = ast.instantiated_from(ast.first(x));
+            cur = ast.instantiated_from(ast.first(cur))?;
         }
-        false
+        None
     }
 
     /// Whether `d` is a templated entity ([temp.pre]/8): the pattern of a
