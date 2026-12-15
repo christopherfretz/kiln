@@ -346,6 +346,22 @@ VER_END
             let new_root = fe.ast.symbols().intern("moved_ns");
             let cut_off = u32::try_from(undef_cut_src.find("int keep_me();").unwrap()).unwrap();
             let cut_loc = fe.sm.loc(main, cut_off);
+            let rep_fe_off = fe.placement_hazards(main, cut_off, &a6_off);
+            let norm_off =
+                placement_admissible_with_options(fe.ast, fe.sm, pp, main, cut_off, &a6_off);
+            assert_eq!(rep_fe_off.verdict, norm_off);
+            let rep_fe_on = fe.placement_hazards(main, cut_off, &a6_on);
+            let norm_on =
+                placement_admissible_with_options(fe.ast, fe.sm, pp, main, cut_off, &a6_on);
+            assert_eq!(rep_fe_on.verdict, norm_on);
+            let cf = NsCounterfactual::NONE;
+            let session =
+                RequalSession::new(fe.ast, fe.sm, pp, &cf).with_placement_options(a6_on.clone());
+            assert_eq!(session.placement_hazards(main, cut_off), rep_fe_on);
+            assert_eq!(
+                session.placement_hazards_in(main, cut_off, legacy).verdict,
+                fe.placement_admissible_in_with_options(main, cut_off, legacy, &a6_on)
+            );
             let split_segments = [
                 OpeningWrapSegment {
                     opening: legacy,
@@ -468,14 +484,14 @@ int moved_fn() {
             // Destination paste position inside `namespace dest {` is admissible
             // under both A6 OFF and A6 ON (before `#undef OTHER_OS`).
             let paste_off = u32::try_from(move_src.find("}\n#undef OTHER_OS").unwrap()).unwrap();
-            assert!(
-                placement_admissible_with_options(fe.ast, fe.sm, pp, main_fid, paste_off, &a6_off)
-                    .is_ok()
-            );
-            assert!(
-                placement_admissible_with_options(fe.ast, fe.sm, pp, main_fid, paste_off, &a6_on)
-                    .is_ok()
-            );
+            for opts in [&a6_off, &a6_on] {
+                let norm =
+                    placement_admissible_with_options(fe.ast, fe.sm, pp, main_fid, paste_off, opts);
+                let rep = fe.placement_hazards(main_fid, paste_off, opts);
+                assert_eq!(rep.verdict, norm);
+                assert_eq!(rep.blocking_hazards().count(), 0);
+                assert!(norm.is_ok());
+            }
 
             // Moving `moved_fn` into `namespace dest` crosses `#undef OTHER_OS`,
             // flipping `#ifdef OTHER_OS` from NotTaken to Taken (and entering

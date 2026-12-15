@@ -499,7 +499,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 338 (WP-5094) adds `TemplState::atom_memo_miss` and
 /// `TemplState::atom_memo_late` for atomic-constraint memo taint and late
 /// waits carried alongside `ConceptState::atom_cache`.
-pub(crate) const FORMAT_VERSION: u32 = 338;
+/// Version 344 (WP-5084) stores indirect-call proof in the Oven memo's
+/// `proof_flags` byte and carries lambda body evidence in `body_miss`.
+/// Provisional versions 341 and 342 can lack misses from required
+/// evaluations inside constexpr bodies and must replay the prefix.
+pub(crate) const FORMAT_VERSION: u32 = 344;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

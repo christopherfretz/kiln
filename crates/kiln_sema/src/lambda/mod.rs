@@ -1691,7 +1691,7 @@ impl Sema<'_, '_> {
         let lbracket = self.ast.exprs.lambdas.get(id).lbracket;
         let e = self.builder().lambda_expr(id, ty, top.has_packs, lbracket, rbrace);
         if let Some(hold) = top.body_hold.filter(|h| h.is_ns()) {
-            self.release_ns_lambda_body(hold, closure, top.call_op, Some(e));
+            self.release_ns_lambda_body(hold, top.call_op, Some(e));
         }
         if !top.packs.is_empty() {
             self.lambda_packs.insert(id, top.packs);
@@ -1844,7 +1844,7 @@ impl Sema<'_, '_> {
         }
         self.end_closure_head_extent(&mut top);
         if let Some(hold) = top.body_hold.filter(|h| h.is_ns()) {
-            self.release_ns_lambda_body(hold, top.closure, top.call_op, None);
+            self.release_ns_lambda_body(hold, top.call_op, None);
         }
         if let Some(depth) = top.saved_dependent_depth {
             self.ast.templates.dependent_depth = depth;
@@ -1870,7 +1870,7 @@ impl Sema<'_, '_> {
         if !self.declared_with_placeholder_return(f) {
             self.end_closure_head_extent(&mut top);
         }
-        top.body_hold = self.hold_lambda_body();
+        top.body_hold = self.hold_lambda_body(f);
         self.lambdas.push(top);
     }
 
