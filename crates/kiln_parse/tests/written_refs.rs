@@ -40728,16 +40728,15 @@ using u6 = Ctor<T6, Src2>;
 /// data member or variable template; a typedef or alias named as
 /// a nested-name-specifier component, directly, in a namespace, over a
 /// closure, through a using-declaration, in a base-specifier or an
-/// elaborated-type-specifier); and the conservative charges `Ret<UD>` and
-/// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
-/// its type or address) and `Inv<..>` (the invocability of a closure whose
-/// body missed), charged while their values do not flip. Last, a constexpr
+/// elaborated-type-specifier); and the conservative charge `Inv<..>` (the
+/// invocability of a closure whose body missed), charged while its value
+/// does not flip. Last, a constexpr
 /// function's body read by a constant evaluation (`CF<int>`) and a generic
 /// lambda's body whose call operator is specialized after its declaration
 /// ended (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
 /// inline function), charged through the body closure (WP-4641) in every
 /// order (WP-5089).
-const WP5062_NS_CHARGED: [&str; 53] = [
+const WP5062_NS_CHARGED: [&str; 51] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -40763,8 +40762,6 @@ const WP5062_NS_CHARGED: [&str; 53] = [
     "alias:DB2<int>",
     "alias:Ret<UT>",
     "alias:DT<int>",
-    "alias:Ret<UD>",
-    "alias:AD<int>",
     "alias:IV<int>",
     "alias:Ret<UIC>",
     "alias:CLX<int>",
@@ -40799,8 +40796,9 @@ const WP5062_NS_CHARGED: [&str; 53] = [
 /// body under a written return type missed (`Ret<UL>`, `Ret<ULV>`,
 /// `Ret<UK>`, the closure type), calls of a body that did not miss
 /// (`CLZC<int>`, `CLPC<int>`), an alias over a clean type named as a
-/// qualifier (`Ret<UN4>`).
-const WP5062_NS_COMPLETE: [&str; 20] = [
+/// qualifier (`Ret<UN4>`), and type and address uses of a variable whose
+/// initializer missed (`Ret<UD>`, `AD<int>`).
+const WP5062_NS_COMPLETE: [&str; 22] = [
     "alias:CLZC<int>",
     "alias:CLPC<int>",
     "alias:Ret<ULV>",
@@ -40821,6 +40819,8 @@ const WP5062_NS_COMPLETE: [&str; 20] = [
     "alias:Ret<UV2>",
     "alias:Ret<UI>",
     "alias:Ret<UN4>",
+    "alias:Ret<UD>",
+    "alias:AD<int>",
 ];
 /// The lambdas' keys, by enclosing variable or function: written and
 /// deduced return types charge, their clean twins do not, and a body under a
@@ -40948,6 +40948,100 @@ static_assert(k64::value == {yes});
                     Some(account),
                     "{var} sizeof({size}) compat {compat}"
                 );
+            }
+        }
+    }
+}
+
+/// WP-5081: an initializer-only miss is read by the value conversion,
+/// including a load through a pointer, and by copying an object by value.
+#[test]
+fn wp5081_namespace_initializer_value_read_twins() {
+    let src = r"
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(WORLD)); };
+template <class T, T V> struct IC { static constexpr T value = V; };
+constexpr bool value = noexcept(W<long>());
+constexpr auto deduced = noexcept(W<long>());
+constexpr bool other = true;
+constexpr auto &deduced_ref = noexcept(W<long>()) ? other : value;
+constexpr const bool *ptr = &value;
+constexpr bool read_ptr(const bool *p) { return *p; }
+constexpr bool by_value(bool v) { return v; }
+struct Box { bool value; };
+constexpr Box object{noexcept(W<long>())};
+constexpr bool copy_value(Box box) { return box.value; }
+struct Constructed {
+  bool value;
+  constexpr Constructed();
+};
+constexpr Constructed::Constructed() : value(noexcept(W<long>())) {}
+constexpr Constructed built{};
+template <class, class U> struct TypeTag { using Type = U; };
+
+template <class T> using Read = IC<bool, sizeof(T) ? value : false>;
+template <class T> using Indirect = IC<bool, read_ptr(sizeof(T) ? ptr : nullptr)>;
+template <class T> using ByValue = IC<bool, by_value(sizeof(T) ? value : false)>;
+template <class T> using Copy = IC<bool, copy_value((static_cast<void>(sizeof(T)), object))>;
+template <class T> using MemberValue = IC<bool, sizeof(T) ? built.value : false>;
+template <class T> using ObjectType = typename TypeTag<T, decltype((built))>::Type;
+template <class T> using Type = decltype((T{}, value));
+template <class T> using UnaryType = decltype((T{}, +value));
+template <class T> using Address = IC<const bool *, sizeof(T) ? &value : nullptr>;
+template <class T> using AddressThroughPointer = IC<const bool *, sizeof(T) ? ptr : nullptr>;
+template <class T> using ReferenceAddress = IC<const bool *, sizeof(T) ? &deduced_ref : nullptr>;
+template <class T> using Size = IC<unsigned long, sizeof((T{}, value))>;
+template <class T> using Bound = IC<unsigned long, sizeof(char[(sizeof(T) && value) ? 2 : 1])>;
+template <class T> using Exception = IC<bool, noexcept(value) && sizeof(T)>;
+template <class T> using AutoType = decltype((T{}, deduced));
+template <class T> using AutoRef = decltype((T{}, deduced_ref));
+
+static_assert(Read<int>::value == __is_same(WORLD, long));
+static_assert(Indirect<int>::value == Read<int>::value);
+static_assert(ByValue<int>::value == Read<int>::value);
+static_assert(Copy<int>::value == Read<int>::value);
+static_assert(MemberValue<int>::value == Read<int>::value);
+static_assert(__is_same(ObjectType<int>, const Constructed &));
+static_assert(__is_same(Type<int>, const bool &));
+static_assert(__is_same(UnaryType<int>, int));
+static_assert(Address<int>::value == &value && AddressThroughPointer<int>::value == &value);
+static_assert(ReferenceAddress<int>::value == (__is_same(WORLD, long) ? &other : &value));
+static_assert(Size<int>::value == sizeof(bool) && Exception<int>::value);
+static_assert(Bound<int>::value == (__is_same(WORLD, long) ? 2 : 1));
+static_assert(__is_same(AutoType<int>, const bool &) && __is_same(AutoRef<int>, const bool &));
+";
+    let charged = [
+        "Read",
+        "Indirect",
+        "ByValue",
+        "Copy",
+        "MemberValue",
+        "AutoType",
+        "AutoRef",
+        "ReferenceAddress",
+        "Bound",
+    ];
+    let complete = [
+        "Type",
+        "UnaryType",
+        "Address",
+        "AddressThroughPointer",
+        "Size",
+        "Exception",
+        "ObjectType",
+    ];
+    for compat in [19, 22] {
+        for world in ["int", "long"] {
+            let (accounts, dump) =
+                key_accounts("ns_init_values.cpp", &src.replace("WORLD", world), compat);
+            for (labels, miss) in [(&charged[..], 1), (&complete[..], 0)] {
+                for label in labels {
+                    let key = format!("alias:{label}<int>");
+                    assert_eq!(
+                        accounts.get(&key),
+                        Some(&Some(miss)),
+                        "{key}: {world}, compat {compat}\n{dump}"
+                    );
+                }
             }
         }
     }

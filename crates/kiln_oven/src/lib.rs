@@ -1070,6 +1070,21 @@ struct Inner {
 }
 
 impl Oven {
+    /// Runs an evaluation while collecting the variables whose stored
+    /// values it reads. The trace is local to this evaluation and is
+    /// neither memoized nor written to a snapshot.
+    pub fn with_global_value_reads<R>(
+        &mut self,
+        eval: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Vec<DeclId>) {
+        let outer = self.mem.value_reads.replace(Some(FxHashSet::default()));
+        let result = eval(self);
+        let reads = self.mem.value_reads.replace(outer).expect("value reader is open");
+        let mut reads: Vec<_> = reads.into_iter().collect();
+        reads.sort_unstable();
+        (result, reads)
+    }
+
     /// A new evaluator with the given limits.
     pub fn new(budget: Budget) -> Self {
         Oven {

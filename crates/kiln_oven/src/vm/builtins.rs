@@ -847,7 +847,10 @@ impl Oven {
             && a.flags & flags::HAS_UNION == 0
             && space.is_init(abs, n)
             && !space.any_ptr(abs, n))
-        .then(|| &space.bytes[abs as usize..(abs + n) as usize])
+        .then(|| {
+            self.mem.note_value_read(a.origin);
+            &space.bytes[abs as usize..(abs + n) as usize]
+        })
     }
 
     /// `strlen`/`wcslen`: reads elements of type `ct` up to the first
@@ -1151,6 +1154,7 @@ impl Oven {
             return false;
         }
         let s_alloc_flags = s_alloc.flags;
+        let origin = s_alloc.origin;
         let space = self.mem.space(ss);
         if !space.is_init(sa, n) || space.any_ptr(sa, n) {
             return false;
@@ -1167,6 +1171,7 @@ impl Oven {
             return false;
         }
         let indet = s_alloc_flags & flags::INDET_BITS != 0;
+        self.mem.note_value_read(origin);
         self.mem.copy(ds, da, ss, sa, n);
         if indet {
             self.mark_indet_bits(dst);

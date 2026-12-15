@@ -430,6 +430,8 @@ pub(super) struct RefsRec {
     /// (declaration words, strictly sorted; spec/ast.md §18.14.11 rule S,
     /// WP-5142).
     selection_miss: Vec<u32>,
+    /// Namespace initializer values whose evidence missed (WP-5081).
+    value_init_miss: Vec<u32>,
     /// Carried `TemplState::extent_miss` members of instantiated classes
     /// that have no declaration word of their own (a member alias template
     /// of a class instantiated in the module): `(class, pattern member)`
@@ -489,8 +491,7 @@ pub(super) enum LateEdgeRec {
     Vertex(u32),
 }
 
-/// One pending extent bit or selection fact in an image (spec/ast.md
-/// §18.14.11, WP-5121; tag 3 is a selection fact, rule S).
+/// One pending fact in an image (spec/ast.md §18.14.11, WP-5121).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct LateNodeRec {
     tag: u8,
@@ -1702,6 +1703,7 @@ impl Writer<'_, '_, '_> {
         out.exc_spec_miss = self.decl_set_words(&self.s.templ.exc_spec_miss);
         out.body_miss = self.decl_set_words(&self.s.templ.body_miss);
         out.selection_miss = self.decl_set_words(&self.s.templ.selection_miss);
+        out.value_init_miss = self.decl_set_words(&self.s.templ.value_init_miss);
     }
 
     /// The image words of a set of first declarations, sorted, with
@@ -1826,6 +1828,7 @@ impl Writer<'_, '_, '_> {
                 LateNode::ExcSpec(d) => (1, d),
                 LateNode::Body(d) => (2, d),
                 LateNode::Selection(d) => (3, d),
+                LateNode::InitializerValue(d) => (4, d),
                 LateNode::Sat(..) => continue,
             };
             if let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) {
@@ -2849,6 +2852,7 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     encode_late(b, t);
     encode_words(b, &t.selection_miss);
     encode_template_ids(b, &t.template_ids);
+    encode_words(b, &t.value_init_miss);
 }
 
 /// Carried deduction-input provenance records (WP-5232).
@@ -3489,7 +3493,11 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(4)? {
         t.selection_miss.push(r.u32()?);
     }
-    decode_template_ids(r, &mut t.template_ids)
+    decode_template_ids(r, &mut t.template_ids)?;
+    for _ in 0..r.count(4)? {
+        t.value_init_miss.push(r.u32()?);
+    }
+    Ok(())
 }
 
 /// Inverse of [`encode_deduction_inputs`].
@@ -4143,6 +4151,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_selection_miss = (t.keys_on || t.selection_miss.is_empty())
         && t.selection_miss.windows(2).all(|w| w[0] < w[1])
         && t.selection_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
+    let ok_value_init_miss = (t.keys_on || t.value_init_miss.is_empty())
+        && t.value_init_miss.windows(2).all(|w| w[0] < w[1])
+        && t.value_init_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
     let ok_member_extent_miss = (t.keys_on || t.member_extent_miss.is_empty())
         && t.member_extent_miss.windows(2).all(|w| w[0] < w[1])
         && t.member_extent_miss
@@ -4224,6 +4235,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_exc_spec_miss
         && ok_body_miss
         && ok_selection_miss
+        && ok_value_init_miss
         && ok_member_extent_miss
         && ok_template_ids
         && ok_proto_params
@@ -4588,7 +4600,7 @@ fn keys_ok(
             t.late_vertices.iter().enumerate().all(|(i, edges)| edges_ok(edges, i))
                 && t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
                 && t.late_nodes.iter().all(|n| {
-                    n.tag <= 3
+                    n.tag <= 4
                         && n.decl != LEX_TU
                         && word_ok(n.decl)
                         && (n.vertex as usize) < vertices
@@ -4993,6 +5005,11 @@ impl Sema<'_, '_> {
         for &w in &t.selection_miss {
             if let Some(d) = dec(w) {
                 let _ = self.templ.selection_miss.insert(self.ast.first(d));
+            }
+        }
+        for &w in &t.value_init_miss {
+            if let Some(d) = dec(w) {
+                self.insert_initializer_value_miss(self.ast.first(d));
             }
         }
         if t.keys_on {
@@ -5408,7 +5425,9 @@ impl Sema<'_, '_> {
                 0 => LateNode::Extent(d),
                 1 => LateNode::ExcSpec(d),
                 2 => LateNode::Body(d),
-                _ => LateNode::Selection(d),
+                3 => LateNode::Selection(d),
+                4 => LateNode::InitializerValue(d),
+                _ => continue,
             };
             let v = match self.templ.late.nodes.get(&node) {
                 Some(&old) if old != v => {
@@ -8052,10 +8071,10 @@ mod tests {
         check_bad("non-empty selection_miss with keys_on=false", bad);
     }
 
-    /// WP-5142: a pending selection fact (tag 3) round-trips with the
-    /// late-charge graph, and a tag past it fails the image.
+    /// Pending selection facts (tag 3) and initializer values (tag 4)
+    /// round-trip with the graph. Unknown tags fail the image.
     #[test]
-    fn late_selection_nodes_round_trip_and_validation() {
+    fn late_nodes_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let t = table(&mut img);
         let key = DelegRec { linked: false, ..t.keys[1].delegations[0].clone() };
@@ -8063,11 +8082,12 @@ mod tests {
         t.late_nodes = vec![
             LateNodeRec { tag: 0, decl: 0, vertex: 0 },
             LateNodeRec { tag: 3, decl: 0, vertex: 0 },
+            LateNodeRec { tag: 4, decl: 0, vertex: 0 },
         ];
         assert_eq!(decode(&encode(&img)), Ok(img.clone()));
 
         let mut bad = img.clone();
-        table(&mut bad).late_nodes[1].tag = 4;
+        table(&mut bad).late_nodes[2].tag = 5;
         let bytes = encode(&bad);
         assert!(decode(&bytes).is_err(), "expected rejection for an unknown late tag");
         assert!(decode_with(&bytes, false).is_ok(), "skip must still pass");
@@ -8075,6 +8095,19 @@ mod tests {
         let mut bad = img;
         table(&mut bad).late_nodes.swap(0, 1);
         assert!(decode(&encode(&bad)).is_err(), "expected rejection for unsorted late nodes");
+    }
+
+    #[test]
+    fn initializer_value_bits_round_trip_and_validation() {
+        let mut img = with_attempt_keys();
+        table(&mut img).value_init_miss = vec![0];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+
+        for words in [vec![0, 0], vec![LEX_TU], vec![9999]] {
+            let mut bad = img.clone();
+            table(&mut bad).value_init_miss = words;
+            assert!(decode(&encode(&bad)).is_err());
+        }
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of carried instantiations

@@ -556,6 +556,10 @@ Version 338 (WP-5094) carries `TemplState::atom_memo_miss` and
 prefix replays its taint bit or late wait into the reader just as the
 first evaluation did (spec/ast.md §18.14.11, rule O).
 
+Version 339 (WP-5081) carries namespace initializer value misses
+(`TemplState::value_init_miss`) and pending `InitializerValue` waits
+in the late-charge graph (spec/ast.md §18.14.11).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

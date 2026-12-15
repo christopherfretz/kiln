@@ -58,6 +58,8 @@ pub(crate) enum LateNode {
     /// mark (`TemplState::selection_miss`, first declaration; rule S,
     /// WP-5142).
     Selection(DeclId),
+    /// A namespace variable's initializer value bit (WP-5081).
+    InitializerValue(DeclId),
 }
 
 /// One wait edge of the late-charge graph (spec/ast.md §18.14.11,
@@ -264,9 +266,28 @@ impl Sema<'_, '_> {
 
     /// Bit `n` became pending (published, or carried in by a module image).
     pub(crate) fn note_late_node(&self, n: LateNode) {
-        if matches!(n, LateNode::Body(_)) {
-            self.key_scopes.late_body.set(2);
+        match n {
+            LateNode::Body(_) => self.key_scopes.late_body.set(2),
+            LateNode::InitializerValue(_) => self.key_scopes.late_value_init.set(2),
+            _ => {}
         }
+    }
+
+    /// Whether no namespace initializer value bit is set or pending.
+    pub(super) fn no_value_init_bits(&self) -> bool {
+        if !self.templ.value_init_miss.is_empty() {
+            return false;
+        }
+        let nodes = &self.templ.late.nodes;
+        if nodes.is_empty() {
+            return true;
+        }
+        let state = &self.key_scopes.late_value_init;
+        if state.get() == 0 {
+            let any = nodes.keys().any(|n| matches!(n, LateNode::InitializerValue(_)));
+            state.set(if any { 2 } else { 1 });
+        }
+        state.get() == 1
     }
 
     /// Whether function `f`'s body bit (`f` a first declaration) is set;
@@ -470,6 +491,9 @@ impl Sema<'_, '_> {
                 && self.has_clean_operand_walk(d)
             {
                 self.drop_clean_operand_walks();
+            }
+            if matches!(n, LateNode::InitializerValue(_)) {
+                self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
             }
             return;
         };

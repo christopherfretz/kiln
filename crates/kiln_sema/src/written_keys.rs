@@ -406,10 +406,12 @@ pub(crate) struct TraitReads {
 
 /// An open read scope of a variable's initialization (spec/ast.md
 /// §18.14.11, WP-5058): where its reads start in `KeyScopes::class_reads`.
-/// Its drain is the variable's bit in `extent_miss`.
+/// Its drain is the variable's declaration or initializer value bit.
 #[derive(Debug)]
 pub struct VarInitReads {
     mark: usize,
+    /// A written namespace initializer whose value has its own bit.
+    value_part: bool,
 }
 
 /// An open tag-head read ([`Sema::begin_tag_head_reads`]): the head's
@@ -472,9 +474,8 @@ struct NsDecl {
     /// (a simple-declaration's): each declarator starts from it.
     head_missed: Option<bool>,
     /// At the current declarator's initializer: whether the extent had
-    /// missed by then, and whether a use of the declarator's entity reads
-    /// its initializer.
-    at_init: Option<(bool, bool)>,
+    /// missed by then, and which reads use its initializer.
+    at_init: Option<(bool, NamespaceInitializer)>,
     /// Whether a declarator's own part missed.
     declarator_missed: bool,
     /// The declarators' entities, accounted at their ends.
@@ -536,6 +537,13 @@ impl LambdaBodyHold {
     pub(crate) const fn is_ns(self) -> bool {
         self.ns
     }
+}
+
+#[derive(Debug, Copy, Clone)]
+enum NamespaceInitializer {
+    Declaration,
+    Value,
+    Unobserved,
 }
 
 /// A memoized computation's account in progress
@@ -2008,6 +2016,8 @@ pub(crate) struct KeyScopes {
     /// WP-5131). Pending bits are never dropped (but a cached
     /// satisfaction's), so a new one only moves it to 2. Transient.
     late_body: std::cell::Cell<u8>,
+    /// As for `late_body`, for namespace initializer value bits.
+    late_value_init: std::cell::Cell<u8>,
     /// The late-wait edges holders took while a memoized computation runs
     /// ([`Sema::begin_memo_account`]), and how many are open. Transient.
     late_journal: Vec<LateEdge>,
@@ -7992,6 +8002,14 @@ impl Sema<'_, '_> {
         new
     }
 
+    /// Stores an initializer's value miss under the variable's first
+    /// declaration and invalidates any trait memo that could now read it.
+    pub(crate) fn insert_initializer_value_miss(&mut self, target: DeclId) {
+        if self.templ.value_init_miss.insert(target) {
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        }
+    }
+
     /// Drops every `Clean` operand walk (`Missed` entries stay true): a
     /// class of a `Clean` entry's closure, which has a `Clean` entry of its
     /// own, entered `extent_miss` or became pending (WP-5121).
@@ -8354,7 +8372,7 @@ impl Sema<'_, '_> {
             scopes_len: self.key_scopes.scopes.len(),
             extents_len: self.key_scopes.extents.len(),
         });
-        Some(VarInitReads { mark })
+        Some(VarInitReads { mark, value_part: false })
     }
 
     /// Opens the read scope of the initialization of variable `v`, as
@@ -8371,27 +8389,37 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        self.begin_var_init_reads()
+        let mut r = self.begin_var_init_reads()?;
+        r.value_part = self.ns_decl_innermost().is_some()
+            && matches!(self.namespace_initializer(v), NamespaceInitializer::Value);
+        Some(r)
     }
 
     /// Closes a variable initialization read scope (WP-5058): when the
     /// subobject walk of a class it read misses, `var` enters
-    /// `extent_miss` (its value is not proved by the expression alone,
+    /// `extent_miss` or its separate namespace initializer value set
+    /// (its value is not proved by the expression alone,
     /// [`Self::dependent_object_init_unproved`]) and a key holding the
     /// initialization (its `VarInit` key) is charged; an extent is not:
     /// every read of the value consults the bit. The reads stay noted
     /// for an enclosing scope.
     pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
+        let value_part = r.as_ref().is_some_and(|r| r.value_part);
         let missed = self.finish_read_scope(r, |s| {
             let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.no_extent_bits())
+            (dependent || !s.no_extent_bits() || !s.no_value_init_bits())
                 && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
         });
         if missed {
-            let _ = self.insert_var_init_miss(self.ast.first(var));
-            #[cfg(debug_assertions)]
-            self.note_naming_audit_probe(var);
+            let first = self.ast.first(var);
+            if value_part {
+                self.insert_initializer_value_miss(first);
+            } else {
+                let _ = self.insert_var_init_miss(first);
+                #[cfg(debug_assertions)]
+                self.note_naming_audit_probe(var);
+            }
             if !matches!(self.extent_holder(), ExtentHolder::Key(_))
                 && let Some(id) = self.innermost_var_init_key()
             {
@@ -8732,6 +8760,25 @@ impl Sema<'_, '_> {
                 }
             }
             match ex.get(e).kind() {
+                ExprKind::ImplicitCastExpr
+                    if matches!(
+                        ex.cast_kind(e),
+                        CastKind::LValueToRValue
+                            | CastKind::LValueToRValueBitCast
+                            | CastKind::NullToPointer
+                    ) =>
+                {
+                    let operand = self.ignore_paren_full_imp_casts(ex.operand(e));
+                    if ex.get(operand).value_category().is_glvalue()
+                        && ex.get(operand).kind() == ExprKind::DeclRefExpr
+                    {
+                        let d = ast.first(ex.decl(operand));
+                        if self.templ.value_init_miss.contains(&d) {
+                            return true;
+                        }
+                        self.late_read(LateNode::InitializerValue(d));
+                    }
+                }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
                     let k = self.kind_of(d);
@@ -11067,6 +11114,9 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        if kind == OnDemandPart::Initializer {
+            self.probe_initializer_value(entity);
+        }
         let mut teed = false;
         if self.part_proved_for_holder(kind, entity, holder, &mut teed) {
             return;
@@ -12203,16 +12253,22 @@ impl Sema<'_, '_> {
     /// Whether the value of the unevaluated operand form `e` (in a
     /// constant evaluation owned by a key of kind `kind`) is covered by a
     /// written proof (spec/ast.md §18.14.11, WP-5018). Default-deny: a
-    /// `sizeof` / `alignof` of a type with a fixed layout and one of the
-    /// pure type traits are covered. In a Satisfaction key, the
+    /// `sizeof` / `alignof` of a type with a fixed layout, `noexcept(v)`
+    /// of a variable's simple name, and the pure type traits are covered.
+    /// In a Satisfaction key, the
     /// requires-expression is the key's own constraint, whose
     /// requirements its Constraint region accounts for (a `noexcept`
     /// requirement charges where it is checked). Every other form,
-    /// including every `noexcept`, `typeid`, `__offsetof` and expression
+    /// including other `noexcept` forms, `typeid`, `__offsetof` and expression
     /// trait, is not.
     fn unevaluated_operand_is_proven(&self, e: ExprId, kind: Option<SubstKind>) -> bool {
         let ex = &self.ast.exprs;
         match ex.get(e).kind() {
+            ExprKind::CXXNoexceptExpr => {
+                let operand = self.ignore_parens(ex.noexcept_operand(e));
+                ex.get(operand).kind() == ExprKind::DeclRefExpr
+                    && matches!(self.kind_of(ex.decl(operand)), DeclKind::Var | DeclKind::ParmVar)
+            }
             ExprKind::UnaryExprOrTypeTraitExpr => {
                 matches!(
                     ex.trait_kind(e),
@@ -20970,9 +21026,7 @@ impl Sema<'_, '_> {
     }
 
     /// The start of the initializer of namespace-scope declarator `v`: a
-    /// miss in the initializer alone is not read by a use of a variable
-    /// whose value no constant expression reads
-    /// ([`Self::initializer_read_by_uses`]).
+    /// miss in the initializer alone follows the part it determines.
     pub fn act_on_namespace_declarator_init(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
         // The declarator's base-choice reads are not the initializer's, nor
@@ -20982,26 +21036,42 @@ impl Sema<'_, '_> {
         self.resolve_extent_pending();
         let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
         let late = self.key_scopes.extents.last().map_or(0, |e| e.late.len());
-        let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
-        self.key_scopes.ns_decls[i].at_init = Some((missed, read));
+        let part = v.map_or(NamespaceInitializer::Declaration, |v| self.namespace_initializer(v));
+        self.key_scopes.ns_decls[i].at_init = Some((missed, part));
         self.key_scopes.ns_decls[i].init_late = Some(late);
     }
 
-    /// Whether a use of `v` can read its initializer: not a variable of a
-    /// written, complete, non-`const`, non-reference type that is not
-    /// `constexpr` (no constant expression reads its value, [expr.const]/4,
-    /// and its type does not come from the initializer).
-    fn initializer_read_by_uses(&self, v: DeclId) -> bool {
-        let n = self.ast.decls.get(v);
-        if n.kind() != DeclKind::Var {
-            return true;
+    /// A placeholder, an omitted array bound or a reference reads its
+    /// initializer to determine the declaration's type or designator.
+    /// Other variables of written type only read it for the value.
+    fn namespace_initializer(&self, v: DeclId) -> NamespaceInitializer {
+        if self.kind_of(v) != DeclKind::Var {
+            return NamespaceInitializer::Declaration;
         }
-        let Some(ty) = n.ty() else { return true };
-        self.contains_placeholder(ty)
+        let Some(var) = self.ast.decls.var(v) else { return NamespaceInitializer::Declaration };
+        let Some(ty) = self.ast.decls.get(v).ty() else { return NamespaceInitializer::Declaration };
+        if self.contains_placeholder(ty)
             || matches!(self.ast.types.canonical_view(ty), TypeView::IncompleteArray(_))
             || self.ast.types.is_reference(ty)
-            || self.ast.types.effective_quals(ty).is_const()
-            || self.ast.decls.var(v).is_none_or(|x| x.spec.is_constexpr())
+        {
+            NamespaceInitializer::Declaration
+        } else if self.ast.types.effective_quals(ty).is_const() || var.spec.is_constexpr() {
+            // Template variables and static members keep their existing
+            // accounting through the template wrapper or class extent.
+            if self.ast.templ_link(v).get().is_none()
+                && self.ast.semantic_parent(v).is_some_and(|c| {
+                    matches!(self.kind_of(c), DeclKind::TranslationUnit | DeclKind::Namespace)
+                })
+            {
+                NamespaceInitializer::Value
+            } else {
+                NamespaceInitializer::Declaration
+            }
+        } else {
+            // No constant expression reads a namespace object's mutable
+            // value ([expr.const]/4).
+            NamespaceInitializer::Unobserved
+        }
     }
 
     /// The end of a namespace-scope declarator and its initializer, which
@@ -21024,13 +21094,31 @@ impl Sema<'_, '_> {
         let bodies_missed = bodies.iter().any(|&l| Some(l) != whole);
         let Some(e) = self.key_scopes.extents.last_mut() else { return };
         let mut missed = std::mem::replace(&mut e.missed, head) || bodies_missed;
-        // The declarator's waits (WP-5121): the extent's since it opened,
-        // the next declarator starting from the decl-specifiers' again.
+        // The next declarator starts again from the decl-specifiers' waits.
         let mut waits = e.late.clone();
         e.late.truncate(head_late);
-        if let Some((before, false)) = at_init {
-            missed = before;
-            waits.truncate(init_late.unwrap_or(waits.len()));
+        match at_init {
+            Some((before, NamespaceInitializer::Value)) => {
+                let init = init_late.unwrap_or(waits.len()).min(waits.len());
+                if let Some(v) = v
+                    && self.is_ns_decl_target(v)
+                {
+                    let first = self.ast.first(v);
+                    if missed && !before {
+                        self.insert_initializer_value_miss(first);
+                    } else if !missed {
+                        let _ =
+                            self.late_publish(LateNode::InitializerValue(first), &waits[init..]);
+                    }
+                }
+                missed = before;
+                waits.truncate(init);
+            }
+            Some((before, NamespaceInitializer::Unobserved)) => {
+                missed = before;
+                waits.truncate(init_late.unwrap_or(waits.len()));
+            }
+            _ => {}
         }
         if let Some(v) = v {
             if missed && self.is_ns_decl_target(v) {
@@ -21663,6 +21751,88 @@ impl Sema<'_, '_> {
             Some(e) => e.missed,
             None => self.extent_bit(d),
         }
+    }
+
+    /// Whether the current reader can observe the initializer's value
+    /// evidence. The Oven traces reads only for such evaluations.
+    pub(crate) fn observes_initializer_values(&self) -> bool {
+        !self.no_value_init_bits() && self.extent_events_recorded()
+    }
+
+    /// Reads the initializer's value part (WP-5081). Declaration and
+    /// value bits are independent, as are their late waits.
+    pub(crate) fn probe_initializer_value(&mut self, d: DeclId) {
+        if self.no_value_init_bits() || !self.extent_events_recorded() {
+            return;
+        }
+        let first = self.ast.first(d);
+        if self.templ.value_init_miss.contains(&first) {
+            self.note_extent_miss(None, ExtentChargeEvent::VarInit);
+        } else {
+            self.late_read(LateNode::InitializerValue(first));
+        }
+    }
+
+    /// A potentially evaluated lvalue conversion or copy consumes its
+    /// operand's value. Follow direct designators and their subobjects.
+    /// The Oven tracks value reads through computed pointers while it runs.
+    pub(crate) fn note_object_value_read(&mut self, e: ExprId) {
+        if self.unevaluated == 0 && self.observes_initializer_values() {
+            self.probe_object_designator(e, 0);
+        }
+    }
+
+    fn probe_object_designator(&mut self, e: ExprId, depth: u8) {
+        use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, UnaryOp};
+        if depth >= 64 {
+            return;
+        }
+        let ex = &self.ast.exprs;
+        let n = *ex.get(e);
+        if !n.value_category().is_glvalue() {
+            return;
+        }
+        let next = match n.kind() {
+            ExprKind::DeclRefExpr => return self.probe_initializer_value(ex.decl(e)),
+            ExprKind::MemberExpr => {
+                let d = ex.decl(e);
+                if self.kind_of(d) == DeclKind::Var {
+                    return self.probe_initializer_value(d);
+                }
+                if self.kind_of(d) != DeclKind::Field || n.has(ExprFlags::ARROW) {
+                    return;
+                }
+                ex.operand(e)
+            }
+            ExprKind::ParenExpr => ex.operand(e),
+            ExprKind::ImplicitCastExpr
+                if matches!(
+                    ex.cast_kind(e),
+                    CastKind::NoOp | CastKind::DerivedToBase | CastKind::UncheckedDerivedToBase
+                ) =>
+            {
+                ex.operand(e)
+            }
+            ExprKind::BinaryOperator if ex.binary_op(e) == BinaryOp::Comma => {
+                let Some(rhs) = ExprId::from_raw(n.b()) else { return };
+                rhs
+            }
+            ExprKind::UnaryOperator if ex.unary_op(e) == UnaryOp::Deref => {
+                let p = self.ignore_parens(ex.operand(e));
+                if ex.get(p).kind() != ExprKind::UnaryOperator || ex.unary_op(p) != UnaryOp::AddrOf
+                {
+                    return;
+                }
+                ex.operand(p)
+            }
+            ExprKind::ConditionalOperator => {
+                let [a, b] = ex.cond_arms(e);
+                self.probe_object_designator(a, depth + 1);
+                b
+            }
+            _ => return,
+        };
+        self.probe_object_designator(next, depth + 1);
     }
 
     /// A use names `d` (spec/ast.md §18.14.11, WP-5062): a variable,

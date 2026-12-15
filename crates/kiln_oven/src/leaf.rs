@@ -152,6 +152,7 @@ impl Oven {
         object: Option<DeclId>,
     ) -> Option<Leaf> {
         if self.ctx_depth != 0
+            || self.mem.tracks_value_reads()
             || self.cev_warn_next
             || self.ub_check_next
             || self.potential_next.is_some()

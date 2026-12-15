@@ -2085,7 +2085,13 @@ impl Oven {
                 } else {
                     // P2280R4 is a defect report: every mode from C++11
                     // (as GCC; clang 22 only from C++23, WP-1527).
+                    // Resolving an address can lazily materialize the
+                    // object. Its initializer's reads are not the reads
+                    // of the address expression. A later load accounts
+                    // for the evidence belonging to the resolved object.
+                    let reads = self.mem.value_reads.take();
                     let p = self.resolve_var(b, g, d, top);
+                    self.mem.value_reads.replace(reads);
                     if self.run.var_limit.is_some() {
                         p
                     } else {

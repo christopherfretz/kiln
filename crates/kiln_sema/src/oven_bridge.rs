@@ -673,9 +673,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let year = Bridge { sema: self, run: None }.cxx_year();
         oven.set_cxx_year(year);
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
-        let r = self.with_sub_engine_frame(|s| f(&mut oven, &mut Bridge { sema: s, run: None }));
+        let observe = self.observes_initializer_values();
+        let (r, reads) = self.with_sub_engine_frame(|s| {
+            let eval = |o: &mut Oven| f(o, &mut Bridge { sema: s, run: None });
+            if observe { oven.with_global_value_reads(eval) } else { (eval(&mut oven), Vec::new()) }
+        });
         self.inst.eval_loc = saved;
         self.oven = Some(oven);
+        if !reads.is_empty() {
+            self.with_body_extents_hidden(|s| {
+                for d in reads {
+                    s.probe_initializer_value(d);
+                }
+            });
+        }
         self.record_eval_answer(&r);
         r
     }
@@ -796,7 +807,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_key_constexpr_eval(e);
-        if let Some(v) = self.carried_lookup(e, &ctx) {
+        // The carried scalar or aggregate has no trace of which globals
+        // it read through pointers. Active value readers replay that
+        // evaluation, as the source capsule allows.
+        if !self.observes_initializer_values()
+            && let Some(v) = self.carried_lookup(e, &ctx)
+        {
             if self.clang_compat < 22 && self.ast.has_eval_rejected() {
                 let mut bits = self.ast.expr_eval_rejected(e);
                 if let Some(obj) = ctx.object {

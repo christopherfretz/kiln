@@ -3095,7 +3095,7 @@ impl Oven {
             return Err(Fault::Depth);
         }
         let nb = fb + base;
-        let memo = f.memo && self.memo.enabled();
+        let memo = f.memo && self.memo.enabled() && !self.mem.tracks_value_reads();
         let (entry, nregs, light, structor) =
             (f.entry as usize, f.nregs as usize, f.light, f.structor);
         if memo {
@@ -4797,6 +4797,7 @@ impl Oven {
             s.set(Phase::Memory);
         }
         let v = sp.read(abs, len);
+        self.mem.note_value_read(a.origin);
         if sp.any_ptr(abs, len) != is_ptr && !(is_ptr && v == 0) {
             return Err(fault(MemFault::Incompatible));
         }
@@ -4965,6 +4966,7 @@ impl Oven {
             return Ok(0);
         }
         let v = sp.read(abs, n) >> bit;
+        self.mem.note_value_read(a.origin);
         let mask = if width >= 128 { u128::MAX } else { (1u128 << width) - 1 };
         let v = v & mask;
         Ok(match self.types.kind(ty) {
@@ -5099,6 +5101,9 @@ impl Oven {
             };
             let (ss, sa, sa_alloc) =
                 checked.map_err(|f| Fault::Mem { f, ak: ak::READ, ty, p: src })?;
+            if size != 0 {
+                self.mem.note_value_read(sa_alloc.origin);
+            }
             src_at = Some((ss, sa));
             src_indet = sa_alloc.flags & flags::INDET_BITS != 0;
             if sa_alloc.flags & flags::MUTABLE_OUTSIDE != 0 {

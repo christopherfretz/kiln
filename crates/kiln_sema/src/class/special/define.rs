@@ -1294,6 +1294,12 @@ impl Sema<'_, '_> {
                     && !self.is_function_spec(m)
                     && self.copy_or_move_ctor_param(m, class);
                 let args = self.ctor_args(am, call.args, call.narrowing, explicit_first, loc)?;
+                if matches!(mk, Some(SpecialKind::CopyCtor | SpecialKind::MoveCtor))
+                    && !self.is_user_provided(m)
+                    && let Some(&source) = args.first()
+                {
+                    self.note_object_value_read(source);
+                }
                 self.check_diagnose_if_call(am, &args, loc);
                 let info = ConstructInfo { zeroing, ..call.info };
                 let e = match call.temp_end {
