@@ -19773,6 +19773,10 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - a class-qualified expression, explicit member access, or specialized
   lookup with a recorded using-shadow and an available naming class
   (WP-5214);
+- an exact, resolved, nondependent entry naming a class member as a type,
+  template, nested-name-specifier component or base. The naming class
+  comes from the qualifier or the class scope where unqualified lookup
+  stopped. Injected-class-names keep their own provenance (WP-5227);
 - a replayed enclosing-class binding on a member `Alias` or `DefaultArg`
   key (`SubstRef`), both for class-qualified bindings
   (`naming_class.is_some()`; WP-4657, WP-4659) and for unqualified
@@ -19863,11 +19867,11 @@ Other rows have no set. `route_state(id) -> RouteState`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as an ordinary class qualifier or explicit member access without
-  a recorded using-shadow outside a replayed member `Alias`/`DefaultArg` key, or a
+  such as an ordinary class-qualified expression or explicit member access
+  without a recorded using-shadow outside a replayed member `Alias`/`DefaultArg` key, or a
   direct qualified enumeration-member enumerator lookup;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for a final unqualified member or built-in winner —
+  of them (empty for a final unqualified member function or built-in winner —
   where no dependent base or unresolved `using`-declaration could affect
   member lookup — except for an entry lookup with a class using-shadow
   (WP-5227) or when replayed through an enclosing class's
@@ -19950,6 +19954,9 @@ and `RouteKind` is:
   ([class.member.lookup]): through a type-valued specifier (WP-4537),
   through a class qualifier or explicit member access with a recorded
   using-shadow and an available naming class (WP-5214),
+  through a class scope for an entry naming a type, template, qualifier
+  component or base, or for an implicit method lookup that retained a
+  using-shadow (WP-5227),
   through a replayed enclosing-class qualified member lookup on a member
   `Alias`/`DefaultArg` key (WP-4657, WP-4659), or through an unqualified
   lookup resolved via an enclosing class's dependent `using`-declaration
@@ -20246,16 +20253,20 @@ PCH/BMI round-trip tests in `written_refs.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
 - **C1:** a complete set for qualified namespace lookup, class lookup
-  through a type-valued specifier or a using-shadow, unqualified lookup of a
-  namespace or
-  alias, or a replayed enclosing-class binding on a member `Alias` or
+  through a type-valued specifier or a using-shadow, class lookup of a
+  written type, template, qualifier component or base (WP-5227),
+  unqualified lookup of a namespace or alias, or a replayed enclosing-class
+  binding on a member `Alias` or
   `DefaultArg` key—both class-qualified member replays (WP-4657, WP-4659)
   and unqualified lookups through an enclosing specialization's
   `UsingShadow` (WP-4767, including member functions, overloaded
   `using`-declaration sets, variables, enumerators, types, and
   templates)—is non-empty when lookup found a declaration, and empty for a
-  miss. A complete non-function route set for an unqualified name reached
-  through a using-directive or a using-declaration includes at least one
+  miss. Unqualified entry routes from class lookup share a single naming
+  class, include the selected entity or its template, and retain the raw
+  shadow if the entry records one. A complete non-function route set for
+  an unqualified name reached outside class scope through a using-directive
+  or a using-declaration includes at least one
   ordinary route through an introduction. Unqualified uses of namespace-scope
   anonymous-union members also have non-empty complete sets. For a failed unqualified/ADL call,
   operator, or literal operator lookup (`REF_UNRESOLVED`, WP-4730), a

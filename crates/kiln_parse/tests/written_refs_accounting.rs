@@ -2201,6 +2201,63 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
     verify_routes_and_bringers_in(path, src, None).map(|c| (c.adl, c.routes, c.bad))
 }
 
+/// WP-5227: an unqualified entry can carry class lookup evidence for a
+/// type name or an implicit method lookup with a using-shadow. Check the
+/// raw witness and selected declaration independently of C4's owner walk.
+fn unqualified_class_entry(
+    ast: &kiln_ast::Ast,
+    row: &kiln_ast::written_refs::WrittenRef,
+    routes: &[kiln_ast::written_refs::Route],
+) -> bool {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{
+        QualLink, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, RefLookup, RefRole,
+        RouteKind,
+    };
+
+    let Some(entity) = row.entity else { return false };
+    let Some(witness) = routes.first() else { return false };
+    if row.how != RefLookup::Unqualified
+        || row.qualifier.link() != QualLink::None
+        || row.flags & (REF_DEPENDENT | REF_INEXACT | REF_MEMBER | REF_UNRESOLVED) != 0
+        || !matches!(witness.kind, RouteKind::Member { .. })
+        || !routes.iter().all(|r| r.kind == witness.kind)
+    {
+        return false;
+    }
+    match row.role {
+        RefRole::Type | RefRole::Template | RefRole::Nns | RefRole::Base => {}
+        RefRole::Expr
+            if matches!(
+                ast.decls.get(entity).kind(),
+                DeclKind::CXXMethod | DeclKind::FunctionTemplate
+            ) && routes
+                .iter()
+                .any(|r| ast.decls.get(r.found).kind() == DeclKind::UsingShadow) => {}
+        _ => return false,
+    }
+    if let Some(raw) = row.found
+        && ast.shadow_using(raw).is_some()
+        && !routes.iter().any(|r| r.found == raw)
+    {
+        return false;
+    }
+    // Lookup can name the template while the selected entity is its
+    // pattern or a specialization.
+    let first = ast.first(ast.strip_shadow(entity));
+    let family = ast
+        .spec_info(first)
+        .map(|(_, s)| ast.first(s.template))
+        .or_else(|| ast.described_template(first).map(|d| ast.first(d)))
+        .unwrap_or(first);
+    routes.iter().any(|r| {
+        let raw = ast.first(ast.strip_shadow(r.found));
+        raw == first
+            || (ast.spec_info(raw).is_none()
+                && ast.described_template(raw).map_or(raw, |d| ast.first(d)) == family)
+    })
+}
+
 /// Verifies WP-3885 invariants A1, A2, C1, C3, and C4 on every `WrittenRef`,
 /// `SpecRef`, `SubstRef`, and `TokenLessSelection` row of one TU, and the
 /// presence invariant P (spec/ast.md §18.16.1, WP-3959): every row of an
@@ -2676,7 +2733,7 @@ fn verify_routes_and_bringers_with(
                          entity: Option<kiln_ast::DeclId>,
                          failed: bool,
                          how: RefLookup,
-                         has_class_specifier: bool,
+                         class_lookup: bool,
                          member_key_row: bool,
                          adl: Option<&AdlSet>,
                          routes: &[Route],
@@ -2713,7 +2770,8 @@ fn verify_routes_and_bringers_with(
             // A using-directive or using-declaration can bring in other
             // namespace-scope names. Qualified namespace and class Member
             // routes can name types, variables, or an overload set without a
-            // selection yet. On member Alias/DefaultArg keys, replayed
+            // selection yet. Entry rows also admit the verified class
+            // origins in unqualified_class_entry. On member Alias/DefaultArg keys, replayed
             // enclosing-class bindings also carry Member routes for
             // class-qualified lookups (WP-4657/WP-4659) and for unqualified
             // lookups through an enclosing specialization's UsingShadow
@@ -2724,13 +2782,13 @@ fn verify_routes_and_bringers_with(
                 && has_member
                 && routes.iter().all(|r| matches!(r.kind, RouteKind::Member { .. }))
                 && routes.iter().any(|r| ast.decls.get(r.found).kind() == DeclKind::UsingShadow);
-            if has_member && !has_class_specifier && !unqual_member_key_shadow {
+            if has_member && !class_lookup && !unqual_member_key_shadow {
                 bad.push(format!(
-                    "{label}: C1 violated: Member routes {routes:?} without class specifier outside an unqualified member-key UsingShadow replay (how={how:?}, member_key_row={member_key_row})"
+                    "{label}: C1 violated: Member routes {routes:?} without class lookup evidence outside an unqualified member-key UsingShadow replay (how={how:?}, member_key_row={member_key_row})"
                 ));
             }
             let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
-                || (has_member && (has_class_specifier || unqual_member_key_shadow));
+                || (has_member && (class_lookup || unqual_member_key_shadow));
             let ordinary_using = how == RefLookup::Unqualified
                 && entity.and_then(enclosing_ns).is_some()
                 && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
@@ -2992,7 +3050,8 @@ fn verify_routes_and_bringers_with(
             r.how,
             r.qualifier.link() != QualLink::None
                 || r.flags & REF_MEMBER != 0
-                || matches!(r.role, RefRole::Member | RefRole::MemInit),
+                || matches!(r.role, RefRole::Member | RefRole::MemInit)
+                || unqualified_class_entry(ast, r, refs.routes(id)),
             false,
             refs.adl_set(id),
             refs.routes(id),
@@ -3512,6 +3571,59 @@ struct E {
     assert!(c.bad.is_empty(), "invariant P violations:\n{}", c.bad.join("\n"));
     // Entry rows for `f(p)` and `(f)(p)` in `M::t` plus spec row for `f(p)` in `MT<int>::t`.
     assert!(c.presence >= 3, "expected >= 3 presence checks, got {}", c.presence);
+}
+
+/// WP-5227: C1 accepts the actual entry routes, but never treats a direct
+/// implicit call, a different declaration, or a mixed lookup as forwarded.
+#[test]
+fn invariant_c1_checks_class_entry_origins() {
+    use kiln_ast::written_refs::{RefRole, Route, RouteKind};
+
+    let src = "
+struct B { struct Ty {}; static int f(int); };
+struct D : B {
+  using B::f;
+  Ty value;
+  static int g(int);
+  int test() { return f(1) + g(2); }
+};";
+    let c = verify_routes_and_bringers_in(Path::new("class-entry.cpp"), src, None)
+        .expect("class entry fixture compiles");
+    assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
+
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("class-entry.cpp", src.to_owned()).unwrap();
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        main,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let find = |name, role| {
+        refs.iter().find(|(_, r)| r.role == role && sm.span_text(r.range) == Some(name)).unwrap()
+    };
+    let (ty, ty_row) = find("Ty", RefRole::Type);
+    let (f, f_row) = find("f", RefRole::Expr);
+    let (g, g_row) = find("g", RefRole::Expr);
+    assert!(unqualified_class_entry(ast, ty_row, refs.routes(ty)));
+    assert!(unqualified_class_entry(ast, f_row, refs.routes(f)));
+    assert!(refs.routes_complete(g) && refs.routes(g).is_empty());
+    let forwarded = refs.routes(f)[0];
+    let direct = Route { found: g_row.entity.unwrap(), kind: forwarded.kind };
+    assert!(!unqualified_class_entry(ast, g_row, &[direct]));
+    assert!(!unqualified_class_entry(ast, ty_row, &[forwarded]));
+    let unrelated =
+        Route { kind: RouteKind::AdlFriend { class: ty_row.entity.unwrap() }, ..forwarded };
+    assert!(!unqualified_class_entry(ast, f_row, &[forwarded, unrelated]));
 }
 
 /// WP-4767 (spec/ast.md §18.16.4 C1): replayed enclosing-class bindings on
