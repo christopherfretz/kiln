@@ -1,5 +1,7 @@
 //! Synthetic using-declaration overlay at each positional lookup entry point.
 
+use std::process::Command;
+
 use kiln_ast::decl::DeclKind;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::{DeclName, OverloadedOperator};
@@ -7,6 +9,7 @@ use kiln_ast::ns_lookup::{
     BoundarySide, Forwarded, PositionedLookup, SplitSegment, SplitSide, SplitUsingDirective,
     SyntheticUsing,
 };
+use kiln_pp::PpRecordScope;
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
@@ -1239,10 +1242,14 @@ fn replay_split_forwarder(
     name: &str,
     error: Option<&str>,
 ) {
-    let edited = source
+    clang(sources, compat, &split_forwarder_edit(source, name), error);
+}
+
+fn split_forwarder_edit(source: &str, name: &str) -> String {
+    source
         .replacen("namespace legacy", "namespace dest", 1)
-        .replace("/*paste*/", &format!("using ::dest::{name};"));
-    clang(sources, compat, &(edited + "\nint main() {}"), error);
+        .replace("/*paste*/", &format!("using ::dest::{name};"))
+        + "\nint main() {}"
 }
 
 #[test]
@@ -1326,6 +1333,169 @@ fn driver_forwarder_reports_the_written_retained_friend() {
             });
             replay_split_forwarder(&sources, compat, &source, name, Some(error));
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FriendFamilyUse {
+    NeverNamed,
+    OnlyNamed,
+    GccInstantiates,
+    AllInstantiate,
+}
+
+fn check_pattern_friend_native_edit(
+    sources: &Sources,
+    edited: &str,
+    clang_rejects: bool,
+    gcc_rejects: bool,
+) {
+    let path = sources.0.join("edited.cpp");
+    std::fs::write(&path, edited).unwrap();
+    let clang_error = clang_rejects.then_some("cannot befriend target of using declaration");
+    let gcc_error = gcc_rejects.then_some("conflicts with a previous declaration");
+    for (compiler, error) in
+        [("clang++-19", clang_error), ("clang++-22", clang_error), ("g++-14", gcc_error)]
+    {
+        let output = match Command::new(compiler)
+            .env("LC_ALL", "C")
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(&path)
+            .output()
+        {
+            Ok(output) => output,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("skipping oracle {compiler}: {err}");
+                continue;
+            }
+            Err(err) => panic!("could not run {compiler}: {err}"),
+        };
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), error.is_none(), "{compiler}: {diagnostics}\n{edited}");
+        if let Some(error) = error {
+            assert!(diagnostics.contains(error), "{compiler}: {diagnostics}\n{edited}");
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_checks_named_pre_paste_pattern_friend_families() {
+    use FriendFamilyUse::{AllInstantiate, GccInstantiates, NeverNamed, OnlyNamed};
+    use kiln_driver::ForwarderReason::Conflict;
+    const H: &str = "template<class T> struct H { static legacy::C<T> s; };";
+    const H_WITH_METHOD: &str = "template<class T> struct H {
+      static legacy::C<T> s; static int g() { return 0; }
+    };";
+    const H_WITH_POINTER: &str =
+        "template<class T> struct H { static constexpr legacy::C<T>* p = nullptr; };";
+    const H_WITH_INLINE: &str = "template<class T> struct H { static inline legacy::C<T> s{}; };";
+    for (moved, friend, name) in [
+        ("int f(int) { return 1; }", "friend int f(int);", "f"),
+        ("int f(int) { return 1; }", "friend int f(T);", "f"),
+        ("int f(int);", "friend int f(int) { return 2; }", "f"),
+        ("template<class U> int t(U) { return 1; }", "template<class U> friend int t(U);", "t"),
+    ] {
+        let header = format!("namespace legacy {{ template<class T> struct C {{ {friend} }}; }}");
+        let written_friend = offset(&header, &format!("{name}("));
+        for (outer, use_class, family_use) in [
+            ("", "", NeverNamed),
+            (H, "H<int>* h;", NeverNamed),
+            ("", "template<class T> struct Other {}; Other<int> other;", NeverNamed),
+            ("", "using A = legacy::C<int>; A *p;", OnlyNamed),
+            ("", "template<class T> struct legacy::C<T*> {};", OnlyNamed),
+            (H_WITH_POINTER, "H<int> h;", OnlyNamed),
+            (H, "H<int> h;", GccInstantiates),
+            (H, "constexpr auto size = sizeof(H<int>);", GccInstantiates),
+            (H, "extern template struct H<int>;", GccInstantiates),
+            (H, "template<class T> struct E : H<T> {}; E<int> e;", GccInstantiates),
+            (H_WITH_METHOD, "int y = H<int>::g();", GccInstantiates),
+            (
+                H,
+                "template<class T> int make() { H<T> h; return 0; } int y = make<int>();",
+                GccInstantiates,
+            ),
+            (H, "void u() { H<int> h; }", GccInstantiates),
+            (H, "template<class T> legacy::C<T> H<T>::s; H<int> h;", GccInstantiates),
+            (H_WITH_INLINE, "H<int> h;", GccInstantiates),
+            ("", "legacy::C<int> use_class;", AllInstantiate),
+            ("", "using A = legacy::C<int>; A use_class;", AllInstantiate),
+            (
+                "",
+                "template<class U, int = sizeof(U)> struct D {}; D<legacy::C<int>> d;",
+                AllInstantiate,
+            ),
+            ("", "template struct legacy::C<int>;", AllInstantiate),
+        ] {
+            let source = format!(
+                "#include \"lookup.h\"\nnamespace legacy {{ {moved} }}\n\
+                 namespace legacy {{ /*paste*/ }}\n{outer}\n{use_class}"
+            );
+            let sources = Sources::new(&header, &source);
+            for compat in ["19", "22"] {
+                for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+                    sources.check_with_record_scope(compat, &["-std=c++20"], scope, |fe| {
+                        let preview = driver_split_forwarder(fe, &source, name);
+                        if family_use == NeverNamed {
+                            assert!(preview.is_ok(), "{preview:?}\n{header}\n{source}");
+                            return;
+                        }
+                        let Err(Conflict { with }) = preview else {
+                            panic!("{preview:?}\n{header}\n{source}");
+                        };
+                        let decl = fe.ast.decls.get(with);
+                        let (file, offset) = fe.sm.offset_of(decl.loc()).unwrap();
+                        assert_eq!(decl.kind(), DeclKind::Friend);
+                        assert_eq!(
+                            Path::new(fe.sm.file_name(file)).file_name().unwrap(),
+                            "lookup.h"
+                        );
+                        assert_eq!(offset, written_friend, "{header}\n{source}");
+                    });
+                }
+            }
+            check_pattern_friend_native_edit(
+                &sources,
+                &split_forwarder_edit(&source, name),
+                family_use == AllInstantiate,
+                matches!(family_use, GccInstantiates | AllInstantiate),
+            );
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_preserves_unrelated_detached_pattern_friends() {
+    for (scope, moved, friend, name) in [
+        ("legacy", "int f(int);", "friend int f(char) { return 2; }", "f"),
+        ("legacy", "int f(int);", "friend int f(T, int);", "f"),
+        ("other", "int f(int);", "friend int f(int) { return 2; }", "f"),
+        (
+            "legacy",
+            "template<class U> int t(U*) { return 1; }",
+            "template<class U> friend int t(U);",
+            "t",
+        ),
+    ] {
+        let header = format!("namespace {scope} {{ template<class T> struct C {{ {friend} }}; }}");
+        let source = format!(
+            "#include \"lookup.h\"\nnamespace legacy {{ {moved} }}\n\
+             namespace legacy {{ /*paste*/ }}\n{scope}::C<int> c;"
+        );
+        let sources = Sources::new(&header, &source);
+        for compat in ["19", "22"] {
+            for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+                sources.check_with_record_scope(compat, &["-std=c++20"], scope, |fe| {
+                    let preview = driver_split_forwarder(fe, &source, name);
+                    assert!(preview.is_ok(), "{preview:?}\n{header}\n{source}");
+                });
+            }
+        }
+        check_pattern_friend_native_edit(
+            &sources,
+            &split_forwarder_edit(&source, name),
+            false,
+            false,
+        );
     }
 }
 

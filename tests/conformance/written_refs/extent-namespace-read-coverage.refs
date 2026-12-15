@@ -560,10 +560,407 @@
 332:70-332:71  type  'T' -> T@332:17 in=XB16K@332:26
 332:34-332:36  template  'IC' -> IC@24:32 in=XB16K@332:26
 333:15-333:20  template  'XB16K' -> XB16K@332:26 in=kB16k@333:7
+337:12-337:16  nns  'Pick' -> Pick@26:45 in=CE9@337:6
+337:51-337:55  type  'type' -> Pick<false, char, int>::type@27:64 q=337:12 in=CE9@337:6
+338:19-338:22  type  'CE9' -> CE9@337:6 in=cA10@338:7
+338:14-338:18  template  'XA10' -> XA10@85:26 in=cA10@338:7
+339:60-339:61  type  'U' -> U@339:17 in=XA10Identity@339:26
+339:63-339:64  type  'U' -> U@339:17 in=XA10Identity@339:26
+339:41-339:43  template  'IC' -> IC@24:32 in=XA10Identity@339:26
+340:35-340:37  type  'E9' -> E9@84:6 in=cA10Identity@340:7
+340:22-340:34  template  'XA10Identity' -> XA10Identity@339:26 in=cA10Identity@340:7
+341:40-341:42  type  'D6' -> D6@34:8 in=cA10ClassIdentity@341:7
+341:27-341:39  template  'XA10Identity' -> XA10Identity@339:26 in=cA10ClassIdentity@341:7
+343:47-343:50  expr  'ceb' -> ceb@342:19 in=XA11Clean@343:26
+343:61-343:62  type  'T' -> T@343:17 in=XA11Clean@343:26
+343:38-343:40  template  'IC' -> IC@24:32 in=XA11Clean@343:26
+344:16-344:19  redecl  'ceb' -> ceb@342:19 in=ceb@344:16
+345:14-345:23  template  'XA11Clean' -> XA11Clean@343:26 in=cA11@345:7
+347:48-347:51  nns  'CSE' -> CSE@346:8 in=XA11SClean@347:26
+347:53-347:55  expr  'eb' -> CSE::eb@346:32 q=347:48 in=XA11SClean@347:26
+347:66-347:67  type  'T' -> T@347:17 in=XA11SClean@347:26
+347:39-347:41  template  'IC' -> IC@24:32 in=XA11SClean@347:26
+348:12-348:15  nns  'CSE' -> CSE@346:8 in=CSE::eb@348:17
+348:17-348:19  redecl  'eb' -> CSE::eb@346:32 q=348:12 in=CSE::eb@348:17
+349:15-349:25  template  'XA11SClean' -> XA11SClean@347:26 in=cA11s@349:7
+350:47-350:52  type  'Other' -> Other@29:8 in=CX30::type@350:40
+351:25-351:29  nns  'TrBC' -> TrBC@31:27 in=CX30@351:20
+351:37-351:41  type  'type' -> TrBC<long>::type@31:40 q=351:25 in=CX30@351:20
+351:20-351:24  spec-target  'CX30' -> CX30@350:27 in=CX30@351:20
+351:58-351:62  type  'Meta' -> Meta@28:8 in=CX30<Meta>::type@351:51
+352:52-352:53  type  'U' -> U@352:17 in=XA12Clean@352:26
+352:47-352:51  nns  'CX30' -> CX30@350:27 in=XA12Clean@352:26
+352:56-352:60  type  'type' -> (dependent) q=352:47 in=XA12Clean@352:26 dep-lookup=type-member
+352:56-352:60  type  'type' -> CX30<Meta>::type@351:51 spec=XA12Clean@352:26
+352:56-352:60  type  'type' -> CX30<Meta>::type@351:51 key=alias:XA12Clean@352:26<Meta>
+353:24-353:28  type  'Meta' -> Meta@28:8 in=cA12@353:7
+353:14-353:23  template  'XA12Clean' -> XA12Clean@352:26 in=cA12@353:7
+355:32-355:36  nns  'TrBC' -> TrBC@31:27 in=cv12@355:27
+355:44-355:48  type  'type' -> TrBC<long>::type@31:40 q=355:32 in=cv12@355:27
+355:27-355:31  spec-target  'cv12' -> cv12@354:34 in=cv12@355:27
+356:52-356:53  type  'U' -> U@356:17 in=XA12VClean@356:26
+356:47-356:51  expr  'cv12' -> cv12@354:34 in=XA12VClean@356:26
+356:39-356:41  template  'IC' -> IC@24:32 in=XA12VClean@356:26
+357:26-357:30  type  'Meta' -> Meta@28:8 in=cA12v@357:7
+357:15-357:25  template  'XA12VClean' -> XA12VClean@356:26 in=cA12v@357:7
+358:28-358:32  type  'Meta' -> Meta@28:8 in=CP13@358:41
+358:61-358:66  type  'Other' -> Other@29:8 in=CP13::type@358:54
+359:32-359:33  type  'T' -> T@359:17 in=CP13@359:27
+359:35-359:39  nns  'TrBC' -> TrBC@31:27 in=CP13@359:27
+359:47-359:51  type  'type' -> TrBC<long>::type@31:40 q=359:35 in=CP13@359:27
+359:27-359:31  spec-target  'CP13' -> CP13@358:41 in=CP13@359:27
+359:68-359:72  type  'Meta' -> Meta@28:8 in=CP13::type@359:61
+360:52-360:53  type  'U' -> U@360:17 in=XA13Clean@360:26
+360:47-360:51  nns  'CP13' -> CP13@358:41 in=XA13Clean@360:26
+360:56-360:60  type  'type' -> (dependent) q=360:47 in=XA13Clean@360:26 dep-lookup=type-member
+360:56-360:60  type  'type' -> CP13<int>::type@359:61 spec=XA13Clean@360:26
+360:56-360:60  type  'type' -> CP13<int>::type@359:61 key=alias:XA13Clean@360:26<int>
+361:14-361:23  template  'XA13Clean' -> XA13Clean@360:26 in=cA13@361:7
+366:53-366:58  type  'Other' -> Other@29:8 in=EarlyClass::type@366:46
+367:58-367:59  type  'U' -> U@367:17 in=XA12Early@367:26
+367:47-367:57  nns  'EarlyClass' -> EarlyClass@366:27 in=XA12Early@367:26
+367:62-367:66  type  'type' -> (dependent) q=367:47 in=XA12Early@367:26 dep-lookup=type-member
+367:62-367:66  type  'type' -> EarlyClass<Unrelated>::type@366:46 spec=XA12Early@367:26
+367:62-367:66  type  'type' -> EarlyClass<Unrelated>::type@366:46 key=alias:XA12Early@367:26<Unrelated>
+368:29-368:38  type  'Unrelated' -> Unrelated@365:8 in=cA12Early@368:7
+368:19-368:28  template  'XA12Early' -> XA12Early@367:26 in=cA12Early@368:7
+369:31-369:34  nns  'TrB' -> TrB@30:27 in=EarlyClass@369:20
+369:42-369:46  type  'type' -> TrB<long>::type@30:39 q=369:31 in=EarlyClass@369:20
+369:20-369:30  spec-target  'EarlyClass' -> EarlyClass@366:27 in=EarlyClass@369:20
+369:63-369:67  type  'Meta' -> Meta@28:8 in=EarlyClass<Other>::type@369:56
+371:59-371:60  type  'U' -> U@371:17 in=XA12VEarly@371:26
+371:47-371:58  expr  'early_value' -> early_value@370:34 in=XA12VEarly@371:26
+371:39-371:41  template  'IC' -> IC@24:32 in=XA12VEarly@371:26
+372:31-372:40  type  'Unrelated' -> Unrelated@365:8 in=cA12vEarly@372:7
+372:20-372:30  template  'XA12VEarly' -> XA12VEarly@371:26 in=cA12vEarly@372:7
+373:39-373:42  nns  'TrB' -> TrB@30:27 in=early_value@373:27
+373:50-373:54  type  'type' -> TrB<long>::type@30:39 q=373:39 in=early_value@373:27
+373:27-373:38  spec-target  'early_value' -> early_value@370:34 in=early_value@373:27
+374:64-374:69  type  'Other' -> Other@29:8 in=EarlyPartial::type@374:57
+375:60-375:61  type  'U' -> U@375:17 in=XA13Early@375:26
+375:63-375:72  type  'Unrelated' -> Unrelated@365:8 in=XA13Early@375:26
+375:47-375:59  nns  'EarlyPartial' -> EarlyPartial@374:36 in=XA13Early@375:26
+375:75-375:79  type  'type' -> (dependent) q=375:47 in=XA13Early@375:26 dep-lookup=type-member
+375:75-375:79  type  'type' -> EarlyPartial<int, Unrelated>::type@374:57 spec=XA13Early@375:26
+375:75-375:79  type  'type' -> EarlyPartial<int, Unrelated>::type@374:57 key=alias:XA13Early@375:26<int>
+376:19-376:28  template  'XA13Early' -> XA13Early@375:26 in=cA13Early@376:7
+377:40-377:41  type  'T' -> T@377:17 in=EarlyPartial@377:27
+377:43-377:46  nns  'TrB' -> TrB@30:27 in=EarlyPartial@377:27
+377:54-377:58  type  'type' -> TrB<long>::type@30:39 q=377:43 in=EarlyPartial@377:27
+377:27-377:39  spec-target  'EarlyPartial' -> EarlyPartial@374:36 in=EarlyPartial@377:27
+377:75-377:79  type  'Meta' -> Meta@28:8 in=EarlyPartial::type@377:68
+382:32-382:33  template  'W' -> W@25:27 in=E10@382:12
+382:18-382:22  nns  'Pick' -> Pick@26:45 in=E10@382:12
+382:63-382:67  type  'type' -> Pick<false, short, long long>::type@27:64 q=382:18 in=E10@382:12
+384:37-384:38  type  'U' -> U@384:17 in=Underlying@384:48
+385:38-385:39  type  'U' -> U@385:17 in=Underlying@385:27
+385:27-385:37  spec-target  'Underlying' -> Underlying@384:48 in=Underlying@385:27
+385:80-385:81  type  'U' -> U@385:17 in=Underlying::type@385:55
+386:60-386:61  type  'U' -> U@386:17 in=UnderlyingT@386:26
+386:49-386:59  nns  'Underlying' -> Underlying@384:48 in=UnderlyingT@386:26
+386:64-386:68  type  'type' -> (dependent) q=386:49 in=UnderlyingT@386:26 dep-lookup=type-member
+386:64-386:68  type  'type' -> Underlying<CE9>::type@385:55 spec=UnderlyingT@386:26
+386:64-386:68  type  'type' -> Underlying<E9>::type@385:55 spec=UnderlyingT@386:26
+386:64-386:68  type  'type' -> Underlying<CE9>::type@385:55 key=alias:UnderlyingT@386:26<CE9>
+386:64-386:68  type  'type' -> Underlying<E9>::type@385:55 key=alias:UnderlyingT@386:26<E9>
+387:68-387:69  type  'U' -> U@387:17 in=A2@387:26
+387:31-387:33  template  'IC' -> IC@24:32 in=A2@387:26
+388:44-388:45  type  'U' -> U@388:17 in=A12@388:26
+388:32-388:43  template  'UnderlyingT' -> UnderlyingT@386:26 in=A12@388:26
+389:69-389:70  type  'U' -> U@389:17 in=A16@389:26
+389:32-389:34  template  'IC' -> IC@24:32 in=A16@389:26
+390:75-390:76  type  'U' -> U@390:17 in=A17@390:26
+390:32-390:34  template  'IC' -> IC@24:32 in=A17@390:26
+391:45-391:46  type  'U' -> U@391:17 in=A8@391:26
+391:31-391:33  template  'IC' -> IC@24:32 in=A8@391:26
+392:36-392:37  type  'U' -> U@392:17 in=A8To@392:26
+392:51-392:52  type  'U' -> U@392:17 in=A8To@392:26
+392:33-392:35  template  'IC' -> IC@24:32 in=A8To@392:26
+393:60-393:61  type  'U' -> U@393:17 in=A8From@393:26
+393:35-393:37  template  'IC' -> IC@24:32 in=A8From@393:26
+394:15-394:17  type  'E9' -> E9@84:6 in=a2@394:7
+394:12-394:14  template  'A2' -> A2@387:26 in=a2@394:7
+395:17-395:19  type  'E9' -> E9@84:6 in=a12@395:7
+395:13-395:16  template  'A12' -> A12@388:26 in=a12@395:7
+396:17-396:20  type  'E10' -> E10@382:12 in=a16@396:7
+396:13-396:16  template  'A16' -> A16@389:26 in=a16@396:7
+397:17-397:19  type  'E9' -> E9@84:6 in=a17@397:7
+397:13-397:16  template  'A17' -> A17@390:26 in=a17@397:7
+398:15-398:17  type  'E9' -> E9@84:6 in=a8@398:7
+398:12-398:14  template  'A8' -> A8@391:26 in=a8@398:7
+399:19-399:21  type  'E9' -> E9@84:6 in=a8To@399:7
+399:14-399:18  template  'A8To' -> A8To@392:26 in=a8To@399:7
+400:23-400:26  type  'E10' -> E10@382:12 in=a8From@400:7
+400:16-400:22  template  'A8From' -> A8From@393:26 in=a8From@400:7
+401:15-401:18  type  'CE9' -> CE9@337:6 in=c2@401:7
+401:12-401:14  template  'A2' -> A2@387:26 in=c2@401:7
+402:17-402:20  type  'CE9' -> CE9@337:6 in=c12@402:7
+402:13-402:16  template  'A12' -> A12@388:26 in=c12@402:7
+403:17-403:21  type  'CE10' -> CE10@383:12 in=c16@403:7
+403:13-403:16  template  'A16' -> A16@389:26 in=c16@403:7
+404:17-404:20  type  'CE9' -> CE9@337:6 in=c17@404:7
+404:13-404:16  template  'A17' -> A17@390:26 in=c17@404:7
+405:15-405:18  type  'CE9' -> CE9@337:6 in=c8@405:7
+405:12-405:14  template  'A8' -> A8@391:26 in=c8@405:7
+406:19-406:22  type  'CE9' -> CE9@337:6 in=c8To@406:7
+406:14-406:18  template  'A8To' -> A8To@392:26 in=c8To@406:7
+407:23-407:27  type  'CE10' -> CE10@383:12 in=c8From@407:7
+407:16-407:22  template  'A8From' -> A8From@393:26 in=c8From@407:7
+412:20-412:21  type  'U' -> U@412:17 in=qDeclval@412:24
+413:64-413:65  type  'U' -> U@413:17 in=P1@413:26
+413:31-413:33  template  'IC' -> IC@24:32 in=P1@413:26
+414:73-414:74  type  'U' -> U@414:17 in=P1u@414:26
+414:32-414:34  template  'IC' -> IC@24:32 in=P1u@414:26
+415:57-415:58  type  'U' -> U@415:17 in=Q4@415:26
+415:31-415:33  template  'IC' -> IC@24:32 in=Q4@415:26
+416:60-416:61  type  'U' -> U@416:17 in=QConvertible@416:28
+417:42-417:43  type  'U' -> U@416:17 in=QConvertible@416:28
+417:33-417:41  expr  'qDeclval' -> (dependent) in=QConvertible@416:28 held def=1+adl
+417:33-417:41  expr  'qDeclval' def=qDeclval@412:24
+417:33-417:41  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QConvertible@416:28 adl-ns= routes=ord(::->qDeclval@412:24)
+417:33-417:41  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 key=sat:QConvertible@416:28<E9> adl-ns= routes=ord(::->qDeclval@412:24)
+418:53-418:54  type  'U' -> U@418:17 in=Q2@418:26
+418:40-418:52  concept  'QConvertible' -> QConvertible@416:28 in=Q2@418:26
+418:31-418:33  template  'IC' -> IC@24:32 in=Q2@418:26
+420:63-420:69  expr  'qFixed' -> (dependent) in=QFixed@420:26 held def=1+adl
+420:63-420:69  expr  'qFixed' def=qFixed@419:6
+420:63-420:69  expr  'qFixed' -> qFixed@419:6 spec=QFixed@420:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qFixed@419:6),adl-ns(::->qFixed@419:6)
+420:63-420:69  expr  'qFixed' -> qFixed@419:6 key=alias:QFixed@420:26<E9> how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qFixed@419:6),adl-ns(::->qFixed@419:6)
+420:79-420:80  type  'U' -> U@420:17 in=QFixed@420:26
+420:70-420:78  expr  'qDeclval' -> (dependent) in=QFixed@420:26 held def=1+adl
+420:70-420:78  expr  'qDeclval' def=qDeclval@412:24
+420:70-420:78  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QFixed@420:26 adl-ns= routes=ord(::->qDeclval@412:24)
+420:70-420:78  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 key=alias:QFixed@420:26<E9> adl-ns= routes=ord(::->qDeclval@412:24)
+420:35-420:37  template  'IC' -> IC@24:32 in=QFixed@420:26
+421:15-421:17  type  'E9' -> E9@84:6 in=p1@421:7
+421:12-421:14  template  'P1' -> P1@413:26 in=p1@421:7
+422:17-422:19  type  'E9' -> E9@84:6 in=p1u@422:7
+422:13-422:16  template  'P1u' -> P1u@414:26 in=p1u@422:7
+423:16-423:19  type  'CE9' -> CE9@337:6 in=cp1@423:7
+423:13-423:15  template  'P1' -> P1@413:26 in=cp1@423:7
+424:18-424:21  type  'CE9' -> CE9@337:6 in=cp1u@424:7
+424:14-424:17  template  'P1u' -> P1u@414:26 in=cp1u@424:7
+425:15-425:17  type  'E9' -> E9@84:6 in=q4@425:7
+425:12-425:14  template  'Q4' -> Q4@415:26 in=q4@425:7
+426:25-426:27  type  'E9' -> E9@84:6 in=qconvertible@426:7
+426:22-426:24  template  'Q2' -> Q2@418:26 in=qconvertible@426:7
+427:23-427:25  type  'E9' -> E9@84:6 in=qfixed@427:7
+427:16-427:22  template  'QFixed' -> QFixed@420:26 in=qfixed@427:7
+433:64-433:71  expr  'qRanked' -> (dependent) in=QRanked@433:26 held def=2+adl
+433:64-433:71  expr  'qRanked' def=qRanked@431:5
+433:64-433:71  expr  'qRanked' def=qRanked@432:6
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 key=alias:QRanked@433:26<CE9> how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 key=alias:QRanked@433:26<E9> how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+433:81-433:82  type  'U' -> U@433:17 in=QRanked@433:26
+433:72-433:80  expr  'qDeclval' -> (dependent) in=QRanked@433:26 held def=1+adl
+433:72-433:80  expr  'qDeclval' def=qDeclval@412:24
+433:72-433:80  expr  'qDeclval' -> qDeclval<CE9>@412:24 found=qDeclval@412:24 spec=QRanked@433:26 adl-ns= routes=ord(::->qDeclval@412:24)
+433:72-433:80  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QRanked@433:26 adl-ns= routes=ord(::->qDeclval@412:24)
+433:72-433:80  expr  'qDeclval' -> qDeclval<CE9>@412:24 found=qDeclval@412:24 key=alias:QRanked@433:26<CE9> adl-ns= routes=ord(::->qDeclval@412:24)
+433:72-433:80  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 key=alias:QRanked@433:26<E9> adl-ns= routes=ord(::->qDeclval@412:24)
+433:36-433:38  template  'IC' -> IC@24:32 in=QRanked@433:26
+434:76-434:77  type  'U' -> U@434:17 in=QPromoted@434:26
+434:67-434:75  expr  'qDeclval' -> (dependent) in=QPromoted@434:26 held def=1+adl
+434:67-434:75  expr  'qDeclval' def=qDeclval@412:24
+434:67-434:75  expr  'qDeclval' -> qDeclval<CE9>@412:24 found=qDeclval@412:24 spec=QPromoted@434:26 adl-ns= routes=ord(::->qDeclval@412:24)
+434:67-434:75  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QPromoted@434:26 adl-ns= routes=ord(::->qDeclval@412:24)
+434:67-434:75  expr  'qDeclval' -> qDeclval<CE9>@412:24 found=qDeclval@412:24 key=alias:QPromoted@434:26<CE9> adl-ns= routes=ord(::->qDeclval@412:24)
+434:67-434:75  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 key=alias:QPromoted@434:26<E9> adl-ns= routes=ord(::->qDeclval@412:24)
+434:66-434:67  operator  '+' -> (dependent) in=QPromoted@434:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+434:66-434:67  operator  '+' -> (builtin) spec=QPromoted@434:26 how=builtin adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=none search=operator+:unqualified+adl()
+434:66-434:67  operator  '+' -> (builtin) spec=QPromoted@434:26 how=builtin adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=none search=operator+:unqualified+adl()
+434:66-434:67  operator  '+' -> (builtin) key=alias:QPromoted@434:26<CE9> how=builtin adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=none
+434:66-434:67  operator  '+' -> (builtin) key=alias:QPromoted@434:26<E9> how=builtin adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=none
+434:38-434:40  template  'IC' -> IC@24:32 in=QPromoted@434:26
+437:36-437:37  type  'U' -> U@437:17 in=FitsChar@437:27
+437:53-437:60  type  'CharBox' -> CharBox@435:8 in=FitsChar@437:27
+437:70-437:71  type  'U' -> U@437:17 in=FitsChar@437:27
+437:61-437:69  expr  'qDeclval' -> (dependent) in=FitsChar@437:27 held def=1+adl
+437:61-437:69  expr  'qDeclval' def=qDeclval@412:24
+437:61-437:69  expr  'qDeclval' -> qDeclval<CleanChar>@412:24 found=qDeclval@412:24 key=partial:FitsChar@437:27<CleanChar, void> adl-ns= routes=ord(::->qDeclval@412:24)
+437:61-437:69  expr  'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 key=partial:FitsChar@437:27<E9, void> adl-ns= routes=ord(::->qDeclval@412:24) failed
+437:27-437:35  spec-target  'FitsChar' -> FitsChar@436:41 in=FitsChar@437:27
+440:54-440:55  type  'U' -> U@440:17 in=QNarrow@440:26
+440:45-440:53  nns  'FitsChar' -> FitsChar@436:41 in=QNarrow@440:26
+440:58-440:63  expr  'value' -> (dependent) q=440:45 in=QNarrow@440:26 dep-lookup=type-member
+440:58-440:63  expr  'value' -> FitsChar<CleanChar>::value@438:27 spec=QNarrow@440:26
+440:58-440:63  expr  'value' -> FitsChar<E9>::value@436:74 spec=QNarrow@440:26
+440:58-440:63  expr  'value' -> FitsChar<CleanChar>::value@438:27 key=alias:QNarrow@440:26<CleanChar>
+440:58-440:63  expr  'value' -> FitsChar<E9>::value@436:74 key=alias:QNarrow@440:26<E9>
+440:36-440:38  template  'IC' -> IC@24:32 in=QNarrow@440:26
+442:25-442:27  type  'E9' -> E9@84:6 in=qranked@442:7
+442:17-442:24  template  'QRanked' -> QRanked@433:26 in=qranked@442:7
+443:29-443:31  type  'E9' -> E9@84:6 in=qpromoted@443:7
+443:19-443:28  template  'QPromoted' -> QPromoted@434:26 in=qpromoted@443:7
+444:25-444:27  type  'E9' -> E9@84:6 in=qnarrow@444:7
+444:17-444:24  template  'QNarrow' -> QNarrow@440:26 in=qnarrow@444:7
+445:26-445:29  type  'CE9' -> CE9@337:6 in=cqranked@445:7
+445:18-445:25  template  'QRanked' -> QRanked@433:26 in=cqranked@445:7
+446:30-446:33  type  'CE9' -> CE9@337:6 in=cqpromoted@446:7
+446:20-446:29  template  'QPromoted' -> QPromoted@434:26 in=cqpromoted@446:7
+447:26-447:35  type  'CleanChar' -> CleanChar@441:6 in=cqnarrow@447:7
+447:18-447:25  template  'QNarrow' -> QNarrow@440:26 in=cqnarrow@447:7
+451:41-451:42  type  'U' -> U@451:17 in=EnumStorage::a@451:43
+452:88-452:89  type  'U' -> U@452:17 in=R5@452:26
+452:76-452:87  template  'EnumStorage' -> EnumStorage@451:27 in=R5@452:26
+452:31-452:33  template  'IC' -> IC@24:32 in=R5@452:26
+454:43-454:44  type  'U' -> U@454:17 in=EnumBitCastable@454:27
+454:79-454:80  type  'U' -> U@454:17 in=EnumBitCastable@454:27
+454:27-454:42  spec-target  'EnumBitCastable' -> EnumBitCastable@453:41 in=EnumBitCastable@454:27
+457:56-457:57  type  'U' -> U@457:17 in=R9@457:26
+457:40-457:55  nns  'EnumBitCastable' -> EnumBitCastable@453:41 in=R9@457:26
+457:60-457:65  expr  'value' -> (dependent) q=457:40 in=R9@457:26 dep-lookup=type-member
+457:60-457:65  expr  'value' -> EnumBitCastable<CE9>::value@455:27 spec=R9@457:26
+457:60-457:65  expr  'value' -> EnumBitCastable<E9>::value@455:27 spec=R9@457:26
+457:60-457:65  expr  'value' -> EnumBitCastable<CE9>::value@455:27 key=alias:R9@457:26<CE9>
+457:60-457:65  expr  'value' -> EnumBitCastable<E9>::value@455:27 key=alias:R9@457:26<E9>
+457:31-457:33  template  'IC' -> IC@24:32 in=R9@457:26
+458:20-458:22  type  'E9' -> E9@84:6 in=enum_r5@458:7
+458:17-458:19  template  'R5' -> R5@452:26 in=enum_r5@458:7
+459:20-459:22  type  'E9' -> E9@84:6 in=enum_r9@459:7
+459:17-459:19  template  'R9' -> R9@457:26 in=enum_r9@459:7
+460:20-460:23  type  'CE9' -> CE9@337:6 in=enum_c5@460:7
+460:17-460:19  template  'R5' -> R5@452:26 in=enum_c5@460:7
+461:20-461:23  type  'CE9' -> CE9@337:6 in=enum_c9@461:7
+461:17-461:19  template  'R9' -> R9@457:26 in=enum_c9@461:7
+keys  key=alias:A12@388:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:A12@388:26<CE9> delegation=alias:UnderlyingT@386:26<CE9>
+keys  key=alias:A12@388:26<CE9> place=written:template@402:13
+keys  key=alias:A12@388:26<CE9> root[0]=UnderlyingT<CE9>
+keys  key=alias:A12@388:26<E9> rows=0 unaccounted=0 cert=0
+keys  key=alias:A12@388:26<E9> delegation=alias:UnderlyingT@386:26<E9>
+keys  key=alias:A12@388:26<E9> place=written:template@395:13
+keys  key=alias:A12@388:26<E9> root[0]=UnderlyingT<E9>
+keys  key=alias:A16@389:26<CE10> rows=0 unaccounted=0 cert=1
+keys  key=alias:A16@389:26<CE10> place=written:template@403:13
+keys  key=alias:A16@389:26<CE10> root[0]=IC<bool, __is_same(__underlying_type(CE10), short)>
+keys  key=alias:A16@389:26<E10> rows=0 unaccounted=1 cert=0
+keys  key=alias:A16@389:26<E10> place=written:template@396:13
+keys  key=alias:A16@389:26<E10> root[0]=IC<bool, __is_same(__underlying_type(E10), short)>
+keys  key=alias:A16@389:26<E10> unaccounted-misses=1
+keys  key=alias:A17@390:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:A17@390:26<CE9> place=written:template@404:13
+keys  key=alias:A17@390:26<CE9> root[0]=IC<unsigned long, sizeof(__underlying_type(CE9))>
+keys  key=alias:A17@390:26<E9> rows=0 unaccounted=1 cert=0
+keys  key=alias:A17@390:26<E9> place=written:template@397:13
+keys  key=alias:A17@390:26<E9> root[0]=IC<unsigned long, sizeof(__underlying_type(E9))>
+keys  key=alias:A17@390:26<E9> unaccounted-misses=1
+keys  key=alias:A2@387:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:A2@387:26<CE9> place=written:template@401:12
+keys  key=alias:A2@387:26<CE9> root[0]=IC<bool, __is_same(__underlying_type(CE9), char)>
+keys  key=alias:A2@387:26<E9> rows=0 unaccounted=1 cert=0
+keys  key=alias:A2@387:26<E9> place=written:template@394:12
+keys  key=alias:A2@387:26<E9> root[0]=IC<bool, __is_same(__underlying_type(E9), char)>
+keys  key=alias:A2@387:26<E9> unaccounted-misses=1
+keys  key=alias:A8@391:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:A8@391:26<CE9> place=written:template@405:12
+keys  key=alias:A8@391:26<CE9> made=tokenless:391:44  builtin-conversion -> (builtin) in=A8@391:26 spec=A8@391:26 how=builtin
+keys  key=alias:A8@391:26<CE9> root[0]=IC<int, (int)(CE9)300>
+keys  key=alias:A8@391:26<E9> rows=0 unaccounted=1 cert=0
+keys  key=alias:A8@391:26<E9> place=written:template@398:12
+keys  key=alias:A8@391:26<E9> made=tokenless:391:44  builtin-conversion -> (builtin) in=A8@391:26 spec=A8@391:26 how=builtin
+keys  key=alias:A8@391:26<E9> root[0]=IC<int, (int)(E9)300>
+keys  key=alias:A8@391:26<E9> unaccounted-misses=1
+keys  key=alias:A8From@393:26<CE10> rows=0 unaccounted=0 cert=1
+keys  key=alias:A8From@393:26<CE10> place=written:template@407:16
+keys  key=alias:A8From@393:26<CE10> root[0]=IC<int, static_cast<int>(CE10{})>
+keys  key=alias:A8From@393:26<E10> rows=0 unaccounted=1 cert=0
+keys  key=alias:A8From@393:26<E10> place=written:template@400:16
+keys  key=alias:A8From@393:26<E10> root[0]=IC<int, static_cast<int>(E10{})>
+keys  key=alias:A8From@393:26<E10> unaccounted-misses=1
+keys  key=alias:A8To@392:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:A8To@392:26<CE9> place=written:template@406:14
+keys  key=alias:A8To@392:26<CE9> root[0]=IC<CE9, static_cast<CE9>(300)>
+keys  key=alias:A8To@392:26<E9> rows=0 unaccounted=1 cert=0
+keys  key=alias:A8To@392:26<E9> place=written:template@399:14
+keys  key=alias:A8To@392:26<E9> root[0]=IC<E9, static_cast<E9>(300)>
+keys  key=alias:A8To@392:26<E9> unaccounted-misses=1
 keys  key=alias:NG2@64:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NG2@64:26<int> place=written:template@65:14
 keys  key=alias:NG2@64:26<int> root[0]=GT::type
 keys  key=alias:NG2@64:26<int> unaccounted-misses=1
+keys  key=alias:P1@413:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:P1@413:26<CE9> place=written:template@423:13
+keys  key=alias:P1@413:26<CE9> root[0]=IC<bool, __is_same(__make_signed(CE9), signed char)>
+keys  key=alias:P1@413:26<E9> rows=0 unaccounted=1 cert=0
+keys  key=alias:P1@413:26<E9> place=written:template@421:12
+keys  key=alias:P1@413:26<E9> root[0]=IC<bool, __is_same(__make_signed(E9), signed char)>
+keys  key=alias:P1@413:26<E9> unaccounted-misses=1
+keys  key=alias:P1u@414:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:P1u@414:26<CE9> place=written:template@424:14
+keys  key=alias:P1u@414:26<CE9> root[0]=IC<unsigned long, sizeof(__make_unsigned(CE9))>
+keys  key=alias:P1u@414:26<E9> rows=0 unaccounted=1 cert=0
+keys  key=alias:P1u@414:26<E9> place=written:template@422:13
+keys  key=alias:P1u@414:26<E9> root[0]=IC<unsigned long, sizeof(__make_unsigned(E9))>
+keys  key=alias:P1u@414:26<E9> unaccounted-misses=1
+keys  key=alias:Q2@418:26<E9> rows=0 unaccounted=0 cert=1
+keys  key=alias:Q2@418:26<E9> delegation=sat:QConvertible@416:28<E9>
+keys  key=alias:Q2@418:26<E9> place=written:template@426:22
+keys  key=alias:Q2@418:26<E9> root[0]=IC<bool, QConvertible<E9>>
+keys  key=alias:Q4@415:26<E9> rows=0 unaccounted=0 cert=1
+keys  key=alias:Q4@415:26<E9> place=written:template@425:12
+keys  key=alias:Q4@415:26<E9> root[0]=IC<bool, __is_convertible(E9, char)>
+keys  key=alias:QFixed@420:26<E9> rows=2 unaccounted=0 cert=1
+keys  key=alias:QFixed@420:26<E9> place=written:template@427:16
+keys  key=alias:QFixed@420:26<E9> made=spec:420:63-420:69 expr 'qFixed' -> qFixed@419:6 spec=QFixed@420:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qFixed@419:6),adl-ns(::->qFixed@419:6)
+keys  key=alias:QFixed@420:26<E9> made=spec:420:70-420:78 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QFixed@420:26 adl-ns= routes=ord(::->qDeclval@412:24)
+keys  key=alias:QFixed@420:26<E9> made=tokenless:420:70  builtin-conversion -> (builtin) in=QFixed@420:26 spec=QFixed@420:26 how=builtin
+keys  key=alias:QFixed@420:26<E9> root[0]=IC<bool, __is_same(decltype(qFixed(qDeclval<E9>())), void)>
+keys  key=alias:QNarrow@440:26<CleanChar> rows=1 unaccounted=0 cert=1
+keys  key=alias:QNarrow@440:26<CleanChar> place=written:template@447:18
+keys  key=alias:QNarrow@440:26<CleanChar> made=spec:440:58-440:63 expr 'value' -> FitsChar<CleanChar>::value@438:27 spec=QNarrow@440:26
+keys  key=alias:QNarrow@440:26<CleanChar> root[0]=IC<bool, FitsChar<CleanChar>::value>
+keys  key=alias:QNarrow@440:26<E9> rows=1 unaccounted=1 cert=0
+keys  key=alias:QNarrow@440:26<E9> delegation=partial:FitsChar@437:27<E9, void>
+keys  key=alias:QNarrow@440:26<E9> place=written:template@444:17
+keys  key=alias:QNarrow@440:26<E9> made=spec:440:58-440:63 expr 'value' -> FitsChar<E9>::value@436:74 spec=QNarrow@440:26
+keys  key=alias:QNarrow@440:26<E9> root[0]=IC<bool, FitsChar<E9>::value>
+keys  key=alias:QNarrow@440:26<E9> unaccounted-misses=1
+keys  key=alias:QPromoted@434:26<CE9> rows=2 unaccounted=0 cert=1
+keys  key=alias:QPromoted@434:26<CE9> place=written:template@446:20
+keys  key=alias:QPromoted@434:26<CE9> made=spec:434:66-434:67 operator '+' -> (builtin) spec=QPromoted@434:26 how=builtin adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=none search=operator+:unqualified+adl()
+keys  key=alias:QPromoted@434:26<CE9> made=spec:434:67-434:75 expr 'qDeclval' -> qDeclval<CE9>@412:24 found=qDeclval@412:24 spec=QPromoted@434:26 adl-ns= routes=ord(::->qDeclval@412:24)
+keys  key=alias:QPromoted@434:26<CE9> made=tokenless:434:67  builtin-conversion -> (builtin) in=QPromoted@434:26 spec=QPromoted@434:26 how=builtin
+keys  key=alias:QPromoted@434:26<CE9> root[0]=IC<bool, __is_same(decltype(+qDeclval<CE9>()), int)>
+keys  key=alias:QPromoted@434:26<E9> rows=2 unaccounted=1 cert=0
+keys  key=alias:QPromoted@434:26<E9> place=written:template@443:19
+keys  key=alias:QPromoted@434:26<E9> made=spec:434:66-434:67 operator '+' -> (builtin) spec=QPromoted@434:26 how=builtin adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=none search=operator+:unqualified+adl()
+keys  key=alias:QPromoted@434:26<E9> made=spec:434:67-434:75 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QPromoted@434:26 adl-ns= routes=ord(::->qDeclval@412:24)
+keys  key=alias:QPromoted@434:26<E9> made=tokenless:434:67  builtin-conversion -> (builtin) in=QPromoted@434:26 spec=QPromoted@434:26 how=builtin
+keys  key=alias:QPromoted@434:26<E9> root[0]=IC<bool, __is_same(decltype(+qDeclval<E9>()), int)>
+keys  key=alias:QPromoted@434:26<E9> unaccounted-misses=1
+keys  key=alias:QRanked@433:26<CE9> rows=2 unaccounted=0 cert=1
+keys  key=alias:QRanked@433:26<CE9> place=written:template@445:18
+keys  key=alias:QRanked@433:26<CE9> made=spec:433:64-433:71 expr 'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+keys  key=alias:QRanked@433:26<CE9> made=spec:433:72-433:80 expr 'qDeclval' -> qDeclval<CE9>@412:24 found=qDeclval@412:24 spec=QRanked@433:26 adl-ns= routes=ord(::->qDeclval@412:24)
+keys  key=alias:QRanked@433:26<CE9> made=tokenless:433:72  builtin-conversion -> (builtin) in=QRanked@433:26 spec=QRanked@433:26 how=builtin
+keys  key=alias:QRanked@433:26<CE9> root[0]=IC<bool, __is_same(decltype(qRanked(qDeclval<CE9>())), int)>
+keys  key=alias:QRanked@433:26<E9> rows=2 unaccounted=1 cert=0
+keys  key=alias:QRanked@433:26<E9> place=written:template@442:17
+keys  key=alias:QRanked@433:26<E9> made=spec:433:64-433:71 expr 'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+keys  key=alias:QRanked@433:26<E9> made=spec:433:72-433:80 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QRanked@433:26 adl-ns= routes=ord(::->qDeclval@412:24)
+keys  key=alias:QRanked@433:26<E9> made=tokenless:433:72  builtin-conversion -> (builtin) in=QRanked@433:26 spec=QRanked@433:26 how=builtin
+keys  key=alias:QRanked@433:26<E9> root[0]=IC<bool, __is_same(decltype(qRanked(qDeclval<E9>())), int)>
+keys  key=alias:QRanked@433:26<E9> unaccounted-misses=1
+keys  key=alias:R5@452:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:R5@452:26<CE9> place=written:template@460:17
+keys  key=alias:R5@452:26<CE9> root[0]=IC<bool, __has_unique_object_representations(EnumStorage<CE9>)>
+keys  key=alias:R5@452:26<E9> rows=0 unaccounted=1 cert=0
+keys  key=alias:R5@452:26<E9> place=written:template@458:17
+keys  key=alias:R5@452:26<E9> root[0]=IC<bool, __has_unique_object_representations(EnumStorage<E9>)>
+keys  key=alias:R5@452:26<E9> unaccounted-misses=1
+keys  key=alias:R9@457:26<CE9> rows=1 unaccounted=0 cert=1
+keys  key=alias:R9@457:26<CE9> place=written:template@461:17
+keys  key=alias:R9@457:26<CE9> made=spec:457:60-457:65 expr 'value' -> EnumBitCastable<CE9>::value@455:27 spec=R9@457:26
+keys  key=alias:R9@457:26<CE9> root[0]=IC<bool, EnumBitCastable<CE9>::value>
+keys  key=alias:R9@457:26<E9> rows=1 unaccounted=1 cert=0
+keys  key=alias:R9@457:26<E9> delegation=partial:EnumBitCastable@454:27<E9, void>
+keys  key=alias:R9@457:26<E9> place=written:template@459:17
+keys  key=alias:R9@457:26<E9> made=spec:457:60-457:65 expr 'value' -> EnumBitCastable<E9>::value@455:27 spec=R9@457:26
+keys  key=alias:R9@457:26<E9> root[0]=IC<bool, EnumBitCastable<E9>::value>
+keys  key=alias:R9@457:26<E9> unaccounted-misses=1
 keys  key=alias:Ret@32:26<UA1> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA1> place=written:template@48:13
 keys  key=alias:Ret@32:26<UA1> made=spec:32:51-32:52 member 'f' -> UA1::f@47:23 spec=Ret@32:26
@@ -617,44 +1014,89 @@ keys  key=alias:Ret@32:26<UC1> place=written:template@73:13
 keys  key=alias:Ret@32:26<UC1> made=spec:32:51-32:52 member 'f' -> UC1::f@72:24 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UC1> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UC1> root[0]=decltype(((UC1 *)0)->f())
-keys  key=alias:Ret@32:26<UO4> rows=1 unaccounted=1 cert=0
+keys  key=alias:Ret@32:26<UO4> rows=1 unaccounted=0 cert=1
 keys  key=alias:Ret@32:26<UO4> place=written:template@230:13
 keys  key=alias:Ret@32:26<UO4> made=spec:32:51-32:52 member 'f' -> UO4::f@229:17 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UO4> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UO4> root[0]=decltype(((UO4 *)0)->f())
-keys  key=alias:Ret@32:26<UO4> unaccounted-misses=1
 keys  key=alias:Ret@32:26<UR6> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UR6> place=written:template@275:13
 keys  key=alias:Ret@32:26<UR6> made=spec:32:51-32:52 member 'f' -> UR6::f@274:18 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UR6> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UR6> root[0]=decltype(((UR6 *)0)->f())
 keys  key=alias:Ret@32:26<UR6> unaccounted-misses=1
+keys  key=alias:UnderlyingT@386:26<CE9> rows=1 unaccounted=0 cert=1
+keys  key=alias:UnderlyingT@386:26<CE9> place=subst:alias:A12@388:26<CE9>
+keys  key=alias:UnderlyingT@386:26<CE9> made=spec:386:64-386:68 type 'type' -> Underlying<CE9>::type@385:55 spec=UnderlyingT@386:26
+keys  key=alias:UnderlyingT@386:26<CE9> root[0]=typename Underlying<CE9>::type
+keys  key=alias:UnderlyingT@386:26<E9> rows=1 unaccounted=1 cert=0
+keys  key=alias:UnderlyingT@386:26<E9> place=subst:alias:A12@388:26<E9>
+keys  key=alias:UnderlyingT@386:26<E9> made=spec:386:64-386:68 type 'type' -> Underlying<E9>::type@385:55 spec=UnderlyingT@386:26
+keys  key=alias:UnderlyingT@386:26<E9> root[0]=typename Underlying<E9>::type
+keys  key=alias:UnderlyingT@386:26<E9> unaccounted-misses=1
+keys  key=alias:XA10@85:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:XA10@85:26<CE9> place=written:template@338:14
+keys  key=alias:XA10@85:26<CE9> root[0]=IC<unsigned long, sizeof(CE9)>
 keys  key=alias:XA10@85:26<E9> rows=0 unaccounted=1 cert=0
 keys  key=alias:XA10@85:26<E9> place=written:template@86:14
 keys  key=alias:XA10@85:26<E9> root[0]=IC<unsigned long, sizeof(E9)>
 keys  key=alias:XA10@85:26<E9> unaccounted-misses=1
+keys  key=alias:XA10Identity@339:26<D6> rows=0 unaccounted=0 cert=1
+keys  key=alias:XA10Identity@339:26<D6> place=written:template@341:27
+keys  key=alias:XA10Identity@339:26<D6> root[0]=IC<bool, __is_same(D6, D6)>
+keys  key=alias:XA10Identity@339:26<E9> rows=0 unaccounted=0 cert=1
+keys  key=alias:XA10Identity@339:26<E9> place=written:template@340:22
+keys  key=alias:XA10Identity@339:26<E9> root[0]=IC<bool, __is_same(E9, E9)>
 keys  key=alias:XA11@88:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XA11@88:26<int> place=written:template@90:14
 keys  key=alias:XA11@88:26<int> root[0]=IC<bool, eb && sizeof(int)>
 keys  key=alias:XA11@88:26<int> unaccounted-misses=1
+keys  key=alias:XA11Clean@343:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:XA11Clean@343:26<int> place=written:template@345:14
+keys  key=alias:XA11Clean@343:26<int> root[0]=IC<bool, ceb && sizeof(int)>
 keys  key=alias:XA11S@92:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XA11S@92:26<int> place=written:template@94:15
 keys  key=alias:XA11S@92:26<int> root[0]=IC<bool, SE::eb && sizeof(int)>
 keys  key=alias:XA11S@92:26<int> unaccounted-misses=1
+keys  key=alias:XA11SClean@347:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:XA11SClean@347:26<int> place=written:template@349:15
+keys  key=alias:XA11SClean@347:26<int> root[0]=IC<bool, CSE::eb && sizeof(int)>
 keys  key=alias:XA12@97:26<Meta> rows=1 unaccounted=1 cert=0
 keys  key=alias:XA12@97:26<Meta> place=written:template@98:14
 keys  key=alias:XA12@97:26<Meta> made=spec:97:50-97:54 type 'type' -> X30<Meta>::type@95:39 spec=XA12@97:26
 keys  key=alias:XA12@97:26<Meta> root[0]=typename X30<Meta>::type
 keys  key=alias:XA12@97:26<Meta> unaccounted-misses=1
+keys  key=alias:XA12Clean@352:26<Meta> rows=1 unaccounted=0 cert=1
+keys  key=alias:XA12Clean@352:26<Meta> place=written:template@353:14
+keys  key=alias:XA12Clean@352:26<Meta> made=spec:352:56-352:60 type 'type' -> CX30<Meta>::type@351:51 spec=XA12Clean@352:26
+keys  key=alias:XA12Clean@352:26<Meta> root[0]=typename CX30<Meta>::type
+keys  key=alias:XA12Early@367:26<Unrelated> rows=1 unaccounted=0 cert=1
+keys  key=alias:XA12Early@367:26<Unrelated> place=written:template@368:19
+keys  key=alias:XA12Early@367:26<Unrelated> made=spec:367:62-367:66 type 'type' -> EarlyClass<Unrelated>::type@366:46 spec=XA12Early@367:26
+keys  key=alias:XA12Early@367:26<Unrelated> root[0]=typename EarlyClass<Unrelated>::type
 keys  key=alias:XA12V@101:26<Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:XA12V@101:26<Meta> place=written:template@102:15
 keys  key=alias:XA12V@101:26<Meta> root[0]=IC<int, v12>
 keys  key=alias:XA12V@101:26<Meta> unaccounted-misses=1
+keys  key=alias:XA12VClean@356:26<Meta> rows=0 unaccounted=0 cert=1
+keys  key=alias:XA12VClean@356:26<Meta> place=written:template@357:15
+keys  key=alias:XA12VClean@356:26<Meta> root[0]=IC<int, cv12>
+keys  key=alias:XA12VEarly@371:26<Unrelated> rows=0 unaccounted=0 cert=1
+keys  key=alias:XA12VEarly@371:26<Unrelated> place=written:template@372:20
+keys  key=alias:XA12VEarly@371:26<Unrelated> root[0]=IC<int, early_value>
 keys  key=alias:XA13@105:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XA13@105:26<int> place=written:template@106:14
 keys  key=alias:XA13@105:26<int> made=spec:105:50-105:54 type 'type' -> P13<int>::type@103:53 spec=XA13@105:26
 keys  key=alias:XA13@105:26<int> root[0]=typename P13<int>::type
 keys  key=alias:XA13@105:26<int> unaccounted-misses=1
+keys  key=alias:XA13Clean@360:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:XA13Clean@360:26<int> place=written:template@361:14
+keys  key=alias:XA13Clean@360:26<int> made=spec:360:56-360:60 type 'type' -> CP13<int>::type@359:61 spec=XA13Clean@360:26
+keys  key=alias:XA13Clean@360:26<int> root[0]=typename CP13<int>::type
+keys  key=alias:XA13Early@375:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:XA13Early@375:26<int> place=written:template@376:19
+keys  key=alias:XA13Early@375:26<int> made=spec:375:75-375:79 type 'type' -> EarlyPartial<int, Unrelated>::type@374:57 spec=XA13Early@375:26
+keys  key=alias:XA13Early@375:26<int> root[0]=typename EarlyPartial<int, Unrelated>::type
 keys  key=alias:XA7@62:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XA7@62:26<int> place=written:template@63:13
 keys  key=alias:XA7@62:26<int> made=spec:62:45-62:46 operator ',' -> (builtin) spec=XA7@62:26 how=builtin adl-ns=:: adl-cls=Other@29:8 adl-bring=::<-Other@29:8 routes=none search=operator,:unqualified+adl()
@@ -678,11 +1120,12 @@ keys  key=alias:XB12@159:26<int> delegation=sat:C12@158:28<int>
 keys  key=alias:XB12@159:26<int> place=written:template@160:14
 keys  key=alias:XB12@159:26<int> root[0]=IC<bool, C12<int>>
 keys  key=alias:XB12@159:26<int> unaccounted-misses=1
-keys  key=alias:XB13@165:26<int> rows=1 unaccounted=0 cert=0
+keys  key=alias:XB13@165:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB13@165:26<int> delegation=sat:f13@162:6<int>
 keys  key=alias:XB13@165:26<int> place=written:template@166:14
 keys  key=alias:XB13@165:26<int> made=spec:165:42-165:45 expr 'f13' -> f13@164:7 spec=XB13@165:26 adl-ns= routes=ord(::->f13@164:7)
 keys  key=alias:XB13@165:26<int> root[0]=decltype(f13(int{}))
+keys  key=alias:XB13@165:26<int> unaccounted-misses=1
 keys  key=alias:XB16A@179:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16A@179:26<int> place=written:template@180:15
 keys  key=alias:XB16A@179:26<int> root[0]=IC<bool, l16() && sizeof(int)>
@@ -773,11 +1216,12 @@ keys  key=alias:XB8@144:26<int> place=written:template@145:13
 keys  key=alias:XB8@144:26<int> made=spec:144:41-144:43 expr 'f8' -> f8<int>@143:35 found=f8@143:35 spec=XB8@144:26 adl-ns= routes=ord(::->f8@143:35)
 keys  key=alias:XB8@144:26<int> root[0]=IC<bool, f8(int{})>
 keys  key=alias:XB8@144:26<int> unaccounted-misses=1
-keys  key=alias:XB9@150:26<int> rows=1 unaccounted=0 cert=0
+keys  key=alias:XB9@150:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB9@150:26<int> delegation=sat:f9@148:6<int>
 keys  key=alias:XB9@150:26<int> place=written:template@151:13
 keys  key=alias:XB9@150:26<int> made=spec:150:41-150:43 expr 'f9' -> f9@149:7 spec=XB9@150:26 adl-ns= routes=ord(::->f9@149:7)
 keys  key=alias:XB9@150:26<int> root[0]=decltype(f9(int{}))
+keys  key=alias:XB9@150:26<int> unaccounted-misses=1
 keys  key=alias:XLC@206:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XLC@206:26<int> place=written:template@207:13
 keys  key=alias:XLC@206:26<int> root[0]=IC<bool, lc() && sizeof(int)>
@@ -786,14 +1230,12 @@ keys  key=alias:XLCC@209:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XLCC@209:26<int> place=written:template@210:14
 keys  key=alias:XLCC@209:26<int> root[0]=IC<bool, lcc() && sizeof(int)>
 keys  key=alias:XLCC@209:26<int> unaccounted-misses=1
-keys  key=alias:XO1@220:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:XO1@220:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:XO1@220:26<int> place=written:template@221:13
 keys  key=alias:XO1@220:26<int> root[0]=IC<bool, n1 && sizeof(int)>
-keys  key=alias:XO1@220:26<int> unaccounted-misses=1
-keys  key=alias:XO2@223:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:XO2@223:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:XO2@223:26<int> place=written:template@224:13
 keys  key=alias:XO2@223:26<int> root[0]=IC<bool, n2 && sizeof(int)>
-keys  key=alias:XO2@223:26<int> unaccounted-misses=1
 keys  key=alias:XO3@226:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:XO3@226:26<int> place=written:template@227:13
 keys  key=alias:XO3@226:26<int> root[0]=IC<bool, n3 && sizeof(int)>
@@ -875,6 +1317,29 @@ keys  key=default:D11@155:84<>#0 root[0]=decltype(...)
 keys  key=default:D16@196:91<>#0 rows=0 unaccounted=0 cert=1
 keys  key=default:D16@196:91<>#0 place=written:nns@197:43
 keys  key=default:D16@196:91<>#0 root[0]=decltype(...)
+keys  key=partial:CP13@359:27<int, Meta> rows=0 unaccounted=0 cert=1
+keys  key=partial:CP13@359:27<int, Meta> place=subst:alias:XA13Clean@360:26<int>
+keys  key=partial:CP13@359:27<int, Meta> root[0]=int
+keys  key=partial:CP13@359:27<int, Meta> root[1]=TrBC<long>::type
+keys  key=partial:EnumBitCastable@454:27<CE9, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:EnumBitCastable@454:27<CE9, void> place=subst:alias:R9@457:26<CE9>
+keys  key=partial:EnumBitCastable@454:27<CE9, void> root[0]=CE9
+keys  key=partial:EnumBitCastable@454:27<CE9, void> root[1]=decltype(void(__builtin_bit_cast(CE9, 0)))
+keys  key=partial:EnumBitCastable@454:27<E9, void> rows=0 unaccounted=1 cert=0
+keys  key=partial:EnumBitCastable@454:27<E9, void> place=subst:alias:R9@457:26<E9>
+keys  key=partial:EnumBitCastable@454:27<E9, void> root[0]=E9
+keys  key=partial:EnumBitCastable@454:27<E9, void> root[1]=decltype(void(__builtin_bit_cast(E9, 0)))
+keys  key=partial:EnumBitCastable@454:27<E9, void> unaccounted-misses=1
+keys  key=partial:FitsChar@437:27<CleanChar, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:FitsChar@437:27<CleanChar, void> place=subst:alias:QNarrow@440:26<CleanChar>
+keys  key=partial:FitsChar@437:27<CleanChar, void> root[0]=CleanChar
+keys  key=partial:FitsChar@437:27<CleanChar, void> root[1]=decltype(void(CharBox{qDeclval<CleanChar>()}))
+keys  key=partial:FitsChar@437:27<E9, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:FitsChar@437:27<E9, void> fail=sema_init_list_variable_narrowing
+keys  key=partial:FitsChar@437:27<E9, void> place=subst:alias:QNarrow@440:26<E9>
+keys  key=partial:FitsChar@437:27<E9, void> root[0]=E9
+keys  key=partial:FitsChar@437:27<E9, void> root[1]=decltype(void(CharBox{qDeclval<E9>()}))
+keys  key=partial:FitsChar@437:27<E9, void> unaccounted-misses=1
 keys  key=partial:Pick@27:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@27:37<false, Meta, Other> place=spec-entry:nns@30:55 in=TrB<long>@30:27
 keys  key=partial:Pick@27:37<false, Meta, Other> place=written:nns@134:32
@@ -884,6 +1349,7 @@ keys  key=partial:Pick@27:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@27:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@27:37<false, Meta, Other> root[2]=Other
 keys  key=partial:Pick@27:37<false, char, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@27:37<false, char, int> place=written:nns@337:12
 keys  key=partial:Pick@27:37<false, char, int> place=written:nns@84:11
 keys  key=partial:Pick@27:37<false, char, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:Pick@27:37<false, char, int> root[0]=false
@@ -895,6 +1361,20 @@ keys  key=partial:Pick@27:37<false, int, char> place=unplaced reason=unrecorded-
 keys  key=partial:Pick@27:37<false, int, char> root[0]=false
 keys  key=partial:Pick@27:37<false, int, char> root[1]=int
 keys  key=partial:Pick@27:37<false, int, char> root[2]=char
+keys  key=partial:Pick@27:37<false, short, long long> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@27:37<false, short, long long> place=written:nns@382:18
+keys  key=partial:Pick@27:37<false, short, long long> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pick@27:37<false, short, long long> root[0]=false
+keys  key=partial:Pick@27:37<false, short, long long> root[1]=short
+keys  key=partial:Pick@27:37<false, short, long long> root[2]=long long
+keys  key=partial:Underlying@385:27<CE9, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:Underlying@385:27<CE9, true> place=subst:alias:UnderlyingT@386:26<CE9>
+keys  key=partial:Underlying@385:27<CE9, true> root[0]=CE9
+keys  key=partial:Underlying@385:27<CE9, true> root[1]=true
+keys  key=partial:Underlying@385:27<E9, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:Underlying@385:27<E9, true> place=subst:alias:UnderlyingT@386:26<E9>
+keys  key=partial:Underlying@385:27<E9, true> root[0]=E9
+keys  key=partial:Underlying@385:27<E9, true> root[1]=true
 keys  key=sat:C12@158:28<int> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:C12@158:28<int> place=subst:alias:XB12@159:26<int>
 keys  key=sat:C12@158:28<int> made=spec:158:78-158:79 operator '(' -> (lambda)::operator()@158:34 spec=C12@158:28 how=member routes=none search=operator():member+conversions
@@ -907,6 +1387,12 @@ keys  key=sat:C16@199:28<int> made=spec:199:87-199:88 operator '(' -> (lambda)::
 keys  key=sat:C16@199:28<int> root[0]=(...)()
 keys  key=sat:C16@199:28<int> root[1]=-
 keys  key=sat:C16@199:28<int> unaccounted-misses=1
+keys  key=sat:QConvertible@416:28<E9> rows=1 unaccounted=0 cert=1
+keys  key=sat:QConvertible@416:28<E9> place=subst:alias:Q2@418:26<E9>
+keys  key=sat:QConvertible@416:28<E9> made=spec:417:33-417:41 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QConvertible@416:28 adl-ns= routes=ord(::->qDeclval@412:24)
+keys  key=sat:QConvertible@416:28<E9> made=tokenless:417:33  builtin-conversion -> (builtin) in=QConvertible@416:28 spec=QConvertible@416:28 how=builtin
+keys  key=sat:QConvertible@416:28<E9> root[0]=__is_convertible(E9, int)
+keys  key=sat:QConvertible@416:28<E9> root[1]=requires { }
 keys  key=sat:f13@162:6<int> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f13@162:6<int> place=spec:expr@165:42 in=XB13@165:26
 keys  key=sat:f13@162:6<int> made=spec:163:56-163:57 operator '(' -> f13(type-parameter-0-0)::(lambda)::operator()@163:12 spec=f13@162:6 how=member routes=none search=operator():member+conversions
@@ -968,3 +1454,10 @@ token-less  314:53  builtin-conversion -> (builtin) in=XS12@314:26 how=builtin
 token-less  326:63  builtin-conversion -> (builtin) in=XB16I@326:26 how=builtin
 token-less  329:63  builtin-conversion -> (builtin) in=XB16J@329:26 how=builtin
 token-less  332:63  builtin-conversion -> (builtin) in=XB16K@332:26 how=builtin
+token-less  343:54  builtin-conversion -> (builtin) in=XA11Clean@343:26 how=builtin
+token-less  347:59  builtin-conversion -> (builtin) in=XA11SClean@347:26 how=builtin
+token-less  391:44  builtin-conversion -> (builtin) in=A8@391:26 spec=A8@391:26 how=builtin
+token-less  417:33  builtin-conversion -> (builtin) in=QConvertible@416:28 spec=QConvertible@416:28 how=builtin
+token-less  420:70  builtin-conversion -> (builtin) in=QFixed@420:26 spec=QFixed@420:26 how=builtin
+token-less  433:72  builtin-conversion -> (builtin) in=QRanked@433:26 spec=QRanked@433:26 how=builtin
+token-less  434:67  builtin-conversion -> (builtin) in=QPromoted@434:26 spec=QPromoted@434:26 how=builtin
