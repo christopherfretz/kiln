@@ -39,6 +39,10 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             return None;
         }
         let (file, _) = self.sm.offset_of(node.loc())?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "position: physical file for a post-parse comparison key, never a semantic input"
+        )]
         let path = self.sm.file_name(file);
         if path.is_empty() || path.starts_with('<') {
             return None;
