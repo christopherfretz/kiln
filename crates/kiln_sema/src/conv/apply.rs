@@ -11,7 +11,7 @@ use super::rank::is_integral_or_unscoped_enum;
 use super::scs::{
     FirstStep, SecondStep, StandardConversion, ThirdStep, class_decl, member_pointer_parts,
 };
-use super::{ConvError, cast_to, decay, lvalue_to_rvalue, strip_cv, ty};
+use super::{ConvError, cast_to, cast_to_fixed_arithmetic, decay, lvalue_to_rvalue, strip_cv, ty};
 use crate::Sema;
 
 /// Applies the standard conversion sequence `scs` (computed by
@@ -128,7 +128,7 @@ fn apply_second(
         }
         SecondStep::IntegralPromotion | SecondStep::IntegralConversion => {
             let ck = if to_bool { CastKind::IntegralToBoolean } else { CastKind::IntegralCast };
-            cast_to(s, ck, e, to, None)
+            cast_to_fixed_arithmetic(s, ck, e, to)
         }
         SecondStep::FloatingPromotion => cast_to(s, CastKind::FloatingCast, e, to, None),
         SecondStep::FloatingConversion => {
@@ -143,7 +143,7 @@ fn apply_second(
             } else {
                 CastKind::IntegralToFloating
             };
-            cast_to(s, ck, e, to, None)
+            cast_to_fixed_arithmetic(s, ck, e, to)
         }
         SecondStep::ComplexPromotion | SecondStep::ComplexConversion => {
             let ck = complex_cast_kind(s, from, to);
@@ -187,7 +187,7 @@ fn boolean_conversion(s: &mut Sema<'_, '_>, e: ExprId, from: QualType, to: QualT
     } else {
         CastKind::NoOp
     };
-    cast_to(s, ck, e, to, None)
+    cast_to_fixed_arithmetic(s, ck, e, to)
 }
 
 /// [conv.ptr]: a null pointer constant, a derived-to-base pointer

@@ -39,16 +39,16 @@ use kiln_ast::written_refs::{
     DeductionParamKind, FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind,
     OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
     REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
-    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED,
-    REF_REWRITTEN, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup,
-    RefQualifier, RefRole, RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route,
-    RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
-    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace,
-    SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT, TemplateDeclKind,
-    TemplateIdContext, TemplateIdRecognition, TemplateIdRecognitionBasis, TokenLessCause,
-    TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
-    WrittenRefId, search_names, search_reversible,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
+    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
+    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
+    SUBST_NO_ACCOUNT, SelectionPlace, SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit,
+    SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TID_FLAGS_MASK,
+    TOKEN_LESS_DEPENDENT, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+    TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
+    UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
@@ -3883,6 +3883,10 @@ fn ref_paths_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool, ne: u32
 /// qualifier precedes its entry, roles and lookups are known, pattern
 /// nodes name body expressions and types.
 #[allow(clippy::too_many_lines, reason = "one check per list of the section, in format order")]
+#[allow(
+    clippy::bad_bit_mask,
+    reason = "all extra-flag bits are assigned; still rejects a bit freed later"
+)]
 pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
     let Refs::Table(t) = &img.refs else { return Ok(()) };
     let nparams = super::body::param_count(img) as u32;
@@ -3926,6 +3930,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                 AdlReach::valid_entry(role, e.flags, e.extra_flags, entity != NONE)
             })
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
+            && (e.extra_flags & REF_FOLDED_OPERAND == 0 || e.flags & REF_DEPENDENT != 0)
             && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
                 || e.role == RefRole::Nns as u8 && entity != NONE)
             && (e.extra_flags & REF_DEPENDENT_TYPE_MEMBER == 0
@@ -7656,9 +7661,11 @@ mod tests {
         table(&mut img).entries[0].extra_flags = REF_WOULD_BE_DEPENDENT;
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
 
+        // Every `extra_flags` bit is assigned; the top one (`REF_FOLDED_OPERAND`)
+        // on an entry that is not dependent is rejected.
         let mut unknown = img.clone();
         table(&mut unknown).entries[0].extra_flags = 0x80;
-        assert!(decode(&encode(&unknown)).is_err(), "unknown extra_flags bit");
+        assert!(decode(&encode(&unknown)).is_err(), "folded-operand bit on a non-dependent entry");
         assert!(decode_with(&encode(&unknown), false).is_ok());
 
         let mut dep_combo = img.clone();
