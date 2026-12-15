@@ -14073,7 +14073,7 @@ fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
     }
 }
 
-/// [cpp.cond], [dcl.inline], [dcl.attr.grammar].
+/// [cpp.cond], [dcl.inline], [dcl.attr.grammar], [class.access.spec], [class.dtor].
 #[test]
 fn wp5303_feature_test_attributes_preserve_function_scope() {
     let dir = scratch::scratch("wp5303-attribute-chain");
@@ -14092,9 +14092,22 @@ int cut;
         .replace("__has_attribute(always_inline)", "__has_cpp_attribute(nodiscard)")
         .replace("inline __attribute__((always_inline))", "[[nodiscard]] inline")
         .replace("void f() {}", "int f() { return 1; }");
+    let feature = source.replace("__has_attribute(always_inline)", "__has_feature(cxx_rtti)");
+    let extension = feature.replace("__has_feature", "__has_extension");
+    let destructor = "\
+#if __has_cpp_attribute(gnu::always_inline)
+#define ATTR [[gnu::always_inline]] inline
+#else
+#define ATTR __declspec(noinline) inline
+#endif
+struct S { protected: ATTR ~S() {} };
+int cut;
+";
+    let public = destructor.replace("protected:", "public:");
+    let private = destructor.replace("protected:", "private:");
     let combined = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for src in [source, &cpp] {
+        for src in [source, &cpp, &feature, &extension, destructor, &public, &private] {
             with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
                 let cut = src.find("int cut").unwrap();
                 for options in [&PlacementOptions::off(), &combined] {
@@ -14141,6 +14154,63 @@ int cut;
                     "{compat} {replacement:?} {verdict:?}"
                 );
             });
+        }
+    }
+}
+
+/// [cpp.cond], [cpp.replace], [cpp.pragma]: the proof needs a closed
+/// definition history, even when the visible alternatives look harmless.
+#[test]
+fn wp5303_specifier_rejects_open_or_unstable_definitions() {
+    let dir = scratch::scratch("wp5303-specifier-history");
+    let system = dir.join("system");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::write(system.join("platform.h"), "#if 0\n#define ATTR inline\n#endif\n").unwrap();
+    let chain = "\
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#else
+#define ATTR inline
+#endif
+";
+    let use_site = "ATTR void f() {}\nint cut;\n";
+    let guarded = format!("#ifndef ATTR\n{chain}#endif\n{use_site}");
+    let ordinary = format!("{chain}{use_site}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let refuse = |label: &str, src: &str, args: &[&str]| {
+            with_front_end(dir.as_ref(), compat, args, src, PpRecordScope::Full, |u| {
+                let verdict = u.at(before(src, "int cut"));
+                assert!(
+                    matches!(verdict, Err(R::ConditionalArmChangesScope { .. })),
+                    "{label} {compat} {verdict:?}"
+                );
+            });
+        };
+        refuse("open", &guarded, &[]);
+        refuse("command_line", &guarded, &["-DATTR=inline"]);
+        // Here the only definition of the specifier is in a skipped arm.
+        refuse(
+            "no_live_definition",
+            "#if __has_feature(never_available)\n#define static inline\n#endif\nstatic void f() {}\nint cut;\n",
+            &[],
+        );
+        // With an external definition the same cut can fall inside a namespace.
+        refuse("namespace", &format!("{guarded}}}\n"), &["-DATTR=namespace moved {"]);
+        refuse(
+            "platform",
+            &format!("{ordinary}#include <platform.h>\n"),
+            &["-isystem", system.to_str().unwrap()],
+        );
+        // Keep state changes after the cut to isolate their effect on ATTR.
+        for (label, suffix) in [
+            ("skipped_undef", "#if 0\n#undef ATTR\n#endif\n"),
+            ("redefine", "#undef ATTR\n#define ATTR inline\n"),
+            ("conflict", "#define ATTR inline\n"),
+            ("stack", "#pragma push_macro(\"ATTR\")\n#pragma pop_macro(\"ATTR\")\n"),
+            // A bare stack-operation token taints the whole macro table.
+            ("untracked_stack", "int push_macro;\n"),
+        ] {
+            refuse(label, &format!("{ordinary}{suffix}"), &[]);
         }
     }
 }
