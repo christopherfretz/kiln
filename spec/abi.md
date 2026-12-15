@@ -2732,6 +2732,51 @@ initializer requiring startup work can retain an otherwise discardable
 object, and a constant-initialized non-discardable `thread_local`
 definition exports a wrapper without a dynamic initialization function.
 
+### Symbol dependencies (WP-5336)
+
+For planning, retain `FrontEndOptions::written_refs` before parsing the
+original image and call `attributed_linkage_names(fe, None)` in the same
+callback. Use `static_init_facts` as for the verification record. Each
+symbol gets its own attribution, independent of its emission state.
+`attributed_linkage_names_after_move` projects the verification identities
+just as `linkage_names_after_move` does. In both APIs, the keys inside
+`LinkageDependency` are always `decl_identity_key(ast, sm, d, None)` on
+the input AST. The plan can therefore use its original keys even for a
+split move.
+
+The Itanium mangler records declarations as it encodes the name. This
+includes scope prefixes, the selected declaration, encoded parameter
+and return types, template names and arguments, and the types supplying
+derived ABI tags. An untagged ordinary return type does not contribute a
+name. Discarded tag trials leave no visits when they supply no tag.
+Substitutions share a table within one symbol. A back-reference uses the
+original candidate, whose constituent names have already been visited.
+The standard short forms also record their implicit namespace and fixed
+template arguments. A guard, thunk, TLS auxiliary or class descriptor
+uses the visits of its own encoding. A fixed assembler label has no
+declaration-derived spelling.
+
+A dependency groups the physical spelling starts of references to that
+key within the contributing declaration, across its redeclarations and
+the originating pattern where available. A repeated spelling can
+therefore have several sites even when the ABI compresses the later
+mentions into substitutions. An implicit prefix or type can have only a
+declaration location, or no source site for a synthesized name. The
+written-reference table supplies locations. The mangler supplies the
+set of keys.
+
+`TuLinkage::symbols_depending_on(keys)` looks up a union of original
+keys in the inverted index built with the record. The result contains
+each matching (entity index, symbol index) once in record order.
+`DependencyMatches::Complete` certifies the full result.
+`DependencyMatches::Partial` supplies that same union over known rows
+and a shared list of every undetermined row with its cause. An unknown
+symbol set has only an entity index. Missing identity, an unresolved
+name, or missing written-reference information can invalidate one
+symbol's attribution even when its ABI spelling is known. A caller
+cannot infer independence for any undetermined row. Plain
+`linkage_names` leaves attribution at `NotRequested`.
+
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
 function definition for the link-time ODR checks: record kind 2 of

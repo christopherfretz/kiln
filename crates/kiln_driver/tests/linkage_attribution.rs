@@ -1,0 +1,279 @@
+//! WP-5336. The eager symbol walk is the authority for reverse queries.
+#![forbid(unsafe_code)]
+mod scratch;
+
+use kiln_ast::names::DeclName;
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::{
+    AttributionUnknown, DeclIdentityMove, DependencyMatches, LinkageEntity, LinkageSymbol,
+    LinkageVariant, NamespaceRename, TuLinkage, Undetermined, attributed_linkage_names,
+    attributed_linkage_names_after_move, decl_identity_key, linkage_names,
+};
+
+fn parse(src: &str, written: bool, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
+    let dir = scratch::scratch("abi-dependencies");
+    let path = dir.join("client.cpp");
+    std::fs::write(&path, src).unwrap();
+    for level in [19, 22] {
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = written;
+        opts.static_init_facts = true;
+        let args = [
+            "-fsyntax-only".into(),
+            "-std=c++20".into(),
+            format!("-fclang-compat={level}"),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, opts, &check).unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        report.value.unwrap();
+    }
+}
+
+fn row<'a>(tu: &'a TuLinkage, name: &str) -> &'a LinkageEntity {
+    tu.entities
+        .iter()
+        .find(|e| &*e.qualified_name == name)
+        .unwrap_or_else(|| panic!("missing {name}"))
+}
+fn first<'a>(tu: &'a TuLinkage, name: &str) -> &'a LinkageSymbol {
+    &row(tu, name).symbols.as_ref().unwrap()[0]
+}
+fn key<'a>(tu: &'a TuLinkage, name: &str) -> &'a [u8] {
+    row(tu, name).key.as_deref().unwrap()
+}
+fn meets(sym: &LinkageSymbol, k: &[u8]) -> bool {
+    sym.attribution
+        .as_ref()
+        .unwrap_or_else(|cause| panic!("{} {cause:?}", sym.name))
+        .iter()
+        .any(|a| a.key.as_ref() == k)
+}
+
+fn compare(tu: &TuLinkage, keys: &[&[u8]]) {
+    let mut known = Vec::new();
+    let mut unknown = Vec::new();
+    for (entity, e) in tu.entities.iter().enumerate() {
+        match &e.symbols {
+            Err(why) => unknown.push(Undetermined {
+                entity,
+                symbol: None,
+                cause: AttributionUnknown::SymbolSet(*why),
+            }),
+            Ok(symbols) => {
+                for (i, s) in symbols.iter().enumerate() {
+                    match &s.attribution {
+                        Err(why) => {
+                            unknown.push(Undetermined { entity, symbol: Some(i), cause: *why })
+                        }
+                        Ok(deps) => {
+                            if deps.iter().any(|dep| keys.contains(&dep.key.as_ref())) {
+                                known.push((entity, i));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match tu.symbols_depending_on(keys) {
+        DependencyMatches::Complete(v) => {
+            assert!(unknown.is_empty());
+            assert_eq!(known, v);
+        }
+        DependencyMatches::Partial { dependents, undetermined } => {
+            assert!(!unknown.is_empty());
+            assert_eq!(known, dependents);
+            assert_eq!(unknown, undetermined);
+        }
+    }
+}
+
+#[test]
+fn retained_function_indexes_the_written_parameter_not_an_unrelated_use() {
+    let src = "namespace legacy { struct FPClassTest {}; bool fneg(FPClassTest); }\nlegacy::FPClassTest unrelated();\n";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let old = key(&tu, "legacy::FPClassTest");
+        let f = first(&tu, "legacy::fneg");
+        assert!(meets(f, old));
+        let dep = f.attribution.as_ref().unwrap().iter().find(|d| &*d.key == old).unwrap();
+        let offsets = dep.occurrences.iter().map(|s| s.offset as usize).collect::<Vec<_>>();
+        assert_eq!(offsets, vec![src.find("FPClassTest);").unwrap()]);
+        assert!(!meets(first(&tu, "unrelated"), old));
+        let lookup = |ctx, name| {
+            fe.ast
+                .lookup_local(ctx, DeclName::ident(fe.ast.symbols().get(name).unwrap()))
+                .single()
+                .unwrap()
+        };
+        let ns = lookup(fe.ast.tu, "legacy");
+        let moved = lookup(ns, "FPClassTest");
+        let ns_key = decl_identity_key(fe.ast, fe.sm, ns, None).unwrap();
+        assert!(meets(f, &ns_key));
+        let mv = DeclIdentityMove::new(
+            fe.ast,
+            fe.sm,
+            NamespaceRename { from: &["legacy"], to: &["acme"] },
+            &[moved],
+            &[],
+        )
+        .unwrap();
+        let projected = attributed_linkage_names_after_move(fe, &mv);
+        assert_ne!(key(&projected, "legacy::FPClassTest"), old);
+        assert_eq!(first(&projected, "legacy::fneg"), f);
+        compare(&projected, &[old]);
+        compare(&tu, &[old, &ns_key, old]);
+        compare(&tu, &[]);
+        assert!(matches!(tu.symbols_depending_on(&[old]), DependencyMatches::Complete(_)));
+    });
+}
+
+#[test]
+fn prefixes_substitutions_template_arguments_and_derivation_of_tags() {
+    let src = r#"
+namespace ns {
+  struct Plain {};
+  struct [[gnu::abi_tag("v2")]] Tagged {};
+  template<class T> struct Box {};
+  template<template<class> class TT, class T> struct Use {};
+  struct Outer { struct Inner {}; void g(Inner,Inner,Plain,Plain); };
+  void repeated(Plain,Plain,Plain);
+  Plain ignored();
+  Tagged derived();
+  void nested(Box<Plain>,Use<Box,Plain>);
+  void ttp(Use<Box,int>);
+  template<class T> Plain build(T);
+  extern template Plain build<int>(int);
+}
+"#;
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let plain = key(&tu, "ns::Plain");
+        let tagged = key(&tu, "ns::Tagged");
+        let repeated = first(&tu, "ns::repeated");
+        assert!(repeated.name.contains("S_") && repeated.name.contains("S0_"), "{repeated:?}");
+        assert!(meets(repeated, plain));
+        let uses =
+            repeated.attribution.as_ref().unwrap().iter().find(|d| &*d.key == plain).unwrap();
+        assert_eq!(uses.occurrences.len(), 3, "{uses:?}");
+        assert!(!meets(first(&tu, "ns::ignored"), plain));
+        let derived = first(&tu, "ns::derived");
+        assert!(derived.name.contains("B2v2") && meets(derived, tagged));
+        let member = first(&tu, "ns::Outer::g");
+        assert!(meets(member, key(&tu, "ns::Outer")));
+        assert!(meets(member, key(&tu, "ns::Outer::Inner")));
+        let nested = first(&tu, "ns::nested");
+        assert!(meets(nested, plain));
+        let lookup = |ctx, name| {
+            fe.ast
+                .lookup_local(ctx, DeclName::ident(fe.ast.symbols().get(name).unwrap()))
+                .single()
+                .unwrap()
+        };
+        let namespace = lookup(fe.ast.tu, "ns");
+        let template = lookup(namespace, "Box");
+        let box_key = decl_identity_key(fe.ast, fe.sm, template, None).unwrap();
+        let ttp = first(&tu, "ns::ttp");
+        assert!(meets(ttp, &box_key));
+        assert!(!meets(ttp, plain));
+        compare(&tu, &[&box_key, plain]);
+        assert!(
+            tu.entities
+                .iter()
+                .filter_map(|e| e.symbols.as_ref().ok())
+                .flatten()
+                .any(|s| s.name.contains("5build") && meets(s, plain))
+        );
+        let keys: Vec<_> = tu.entities.iter().filter_map(|e| e.key.as_deref()).collect();
+        for k in &keys {
+            compare(&tu, &[k]);
+        }
+        compare(&tu, &keys);
+        let old = linkage_names(fe, None);
+        for (a, b) in tu.entities.iter().zip(&old.entities) {
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.emission, b.emission);
+            let info = |e: &LinkageEntity| {
+                e.symbols
+                    .as_ref()
+                    .map(|set| {
+                        set.iter()
+                            .map(|s| (s.name.clone(), s.variant, s.emission))
+                            .collect::<Vec<_>>()
+                    })
+                    .map_err(|why| *why)
+            };
+            assert_eq!(info(a), info(b));
+        }
+    });
+}
+
+#[test]
+fn special_names_use_the_same_inverted_index() {
+    parse(
+        "namespace n { struct T {virtual ~T();}; T::~T(){} int create(); inline int x=create(); thread_local int y=create(); inline int& get(T){static int a=create();return a;} }",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            for (name, kind) in [
+                ("n::T", LinkageVariant::VTable),
+                ("n::T", LinkageVariant::TypeInfo),
+                ("n::x", LinkageVariant::Guard),
+                ("n::y", LinkageVariant::TlsInit),
+                ("n::y", LinkageVariant::TlsWrapper),
+                ("n::get", LinkageVariant::StaticLocal),
+                ("n::get", LinkageVariant::Guard),
+            ] {
+                let entity = row(&tu, name);
+                let symbol =
+                    entity.symbols.as_ref().unwrap().iter().find(|s| s.variant == kind).unwrap();
+                let k = key(&tu, name);
+                assert!(meets(symbol, k));
+                if name == "n::get" {
+                    assert!(meets(symbol, key(&tu, "n::T")));
+                }
+                compare(&tu, &[k]);
+            }
+        },
+    );
+}
+
+#[test]
+fn partial_is_explicit_for_missing_evidence() {
+    parse("struct T {}; void f(T);", false, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        assert_eq!(first(&tu, "f").attribution, Err(AttributionUnknown::MissingWrittenRefs));
+        compare(&tu, &[key(&tu, "T")]);
+        let old = linkage_names(fe, None);
+        assert_eq!(first(&old, "f").attribution, Err(AttributionUnknown::NotRequested));
+        compare(&old, &[key(&tu, "T")]);
+    });
+}
+
+#[test]
+fn fixed_names_and_unclassifiable_entities_do_not_hide_known_matches() {
+    let src = r#"
+struct T {};
+extern "C" void c_api(T);
+void fixed(T) asm("old_export");
+void client(T);
+extern "C" int original(){return 0;}
+extern "C" int alternate() __attribute__((alias("original")));
+"#;
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let t = key(&tu, "T");
+        assert!(!meets(first(&tu, "c_api"), t));
+        assert!(first(&tu, "fixed").attribution.as_ref().unwrap().is_empty());
+        let DependencyMatches::Partial { dependents, undetermined } = tu.symbols_depending_on(&[t])
+        else {
+            panic!("alias was silently omitted");
+        };
+        assert_eq!(dependents.len(), 1);
+        assert_eq!(&*tu.entities[dependents[0].0].qualified_name, "client");
+        assert!(undetermined.iter().any(|r| matches!(r.cause, AttributionUnknown::SymbolSet(_))
+            && &*tu.entities[r.entity].qualified_name == "alternate"));
+        compare(&tu, &[t]);
+    });
+}
