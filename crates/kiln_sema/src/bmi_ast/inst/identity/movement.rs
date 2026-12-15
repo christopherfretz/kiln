@@ -127,6 +127,20 @@ impl<'a> DeclIdentityMove<'a> {
         Ok(plan)
     }
 
+    /// Immediate placement owners of a declaration. Taking this closure
+    /// accounts for whole-declaration moves, including hidden friends,
+    /// partial specializations, primary templates and their namespaces.
+    /// A missing parent prevents certification.
+    pub fn owners_of(ast: &Ast, d: DeclId) -> Option<Vec<DeclId>> {
+        let mut owners = vec![placement_parent(ast, d)?];
+        // A specialization's selection parent may be a partial. The
+        // primary and the semantic context also control its placement.
+        owners.extend(ast.spec_info(d).map(|(_, s)| s.template));
+        owners.extend(identity_parent(ast, d));
+        owners.push(canonical_selection(ast, d));
+        Some(owners)
+    }
+
     /// The pre-edit parse to which selection IDs and query IDs belong.
     pub const fn ast(&self) -> &Ast {
         self.ast

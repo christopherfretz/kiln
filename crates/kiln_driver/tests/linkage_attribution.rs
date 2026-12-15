@@ -1,6 +1,8 @@
 //! WP-5336. The eager symbol walk is the authority for reverse queries.
 #![forbid(unsafe_code)]
 mod scratch;
+#[path = "linkage_attribution/block_extern.rs"]
+mod block_extern;
 #[path = "linkage_attribution/sites.rs"]
 mod sites;
 #[path = "linkage_attribution/specializations.rs"]
@@ -10,7 +12,7 @@ use kiln_ast::names::DeclName;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
     AttributionUnknown, DeclIdentityMove, DependencyMatches, LinkageEntity, LinkageSymbol,
-    LinkageVariant, NamespaceRename, TuLinkage, Undetermined, attributed_linkage_names,
+    LinkageVariant, NamespaceRename, TuLinkage, attributed_linkage_names,
     attributed_linkage_names_after_move, decl_identity_key, linkage_names,
 };
 
@@ -65,16 +67,12 @@ fn compare(tu: &TuLinkage, keys: &[&[u8]]) {
     let mut unknown = Vec::new();
     for (entity, e) in tu.entities.iter().enumerate() {
         match &e.symbols {
-            Err(why) => unknown.push(Undetermined {
-                entity,
-                symbol: None,
-                cause: AttributionUnknown::SymbolSet(*why),
-            }),
+            Err(why) => unknown.push((entity, None, AttributionUnknown::SymbolSet(*why))),
             Ok(symbols) => {
                 for (i, s) in symbols.iter().enumerate() {
                     match &s.attribution {
                         Err(why) => {
-                            unknown.push(Undetermined { entity, symbol: Some(i), cause: *why });
+                            unknown.push((entity, Some(i), *why));
                         }
                         Ok(deps) => {
                             if deps.iter().any(|dep| keys.contains(&dep.key.as_ref())) {
@@ -86,6 +84,10 @@ fn compare(tu: &TuLinkage, keys: &[&[u8]]) {
             }
         }
     }
+    let all: Vec<_> = tu.undetermined().iter().map(|u| (u.entity, u.symbol, u.cause)).collect();
+    assert_eq!(unknown, all);
+    let unknown: Vec<_> =
+        tu.undetermined().iter().filter(|u| u.original_keys.may_depend_on(keys)).collect();
     match tu.symbols_depending_on(keys) {
         DependencyMatches::Complete(v) => {
             assert!(unknown.is_empty());

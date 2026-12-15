@@ -2821,6 +2821,25 @@ constraint alone does not prove a failed substitution.
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
 
+### Namespace identities (WP-5356)
+
+Under [basic.link]/6, a block-scope function declaration or extern
+variable can designate a namespace entity. Its canonical declaration
+chain supplies the same verification identity and ABI name regardless
+of declaration order. A hidden declaration still has block visibility.
+The identity of a retained function includes its parameter types, so
+a selective move of a parameter type can change the projected key and
+the spelling observed in the edited translation unit.
+
+The namespace const rule in [basic.link]/3 excludes variable templates.
+Consult the primary template's linkage before encoding its pattern and
+canonical specialization arguments. A static template or one in an
+unnamed namespace keeps its internal linkage. In C++20 both
+`template<class T> constexpr int n = 1;` and the explicitly inline
+form give an implicit instantiation on use. A constant-expression check
+alone does not require storage. Taking the address of `n<int>` emits
+a weak definition named `_Z1nIiE` at both compatibility levels.
+
 ### Symbol dependencies (WP-5336)
 
 For planning, retain `FrontEndOptions::written_refs` before parsing the
@@ -2909,12 +2928,44 @@ keys in the inverted index built with the record. The result contains
 each matching (entity index, symbol index) once in record order.
 `DependencyMatches::Complete` certifies the full result.
 `DependencyMatches::Partial` supplies that same union over known rows
-and a shared list of every undetermined row with its cause. An unknown
-symbol set has only an entity index. Missing identity, an unresolved
-name, or missing written-reference information can invalidate one
-symbol's attribution even when its ABI spelling is known. A caller
-cannot infer independence for any undetermined row. Plain
-`linkage_names` leaves attribution at `NotRequested`.
+and references to the remaining undetermined rows. An unavailable
+group occupies one row with its entity index and cause. Failure of
+one spelling within a known group occupies a row with both indices.
+Neither failure removes a match elsewhere. Plain `linkage_names`
+leaves attribution at `NotRequested`.
+
+#### Bounds for incomplete rows (WP-5356)
+
+`TuLinkage::undetermined()` returns the full inventory before filtering.
+Each row has `original_names` for the actual parsed ABI spelling or
+complete group when known. A failed comparison key does not discard
+a complete mangling. A failed or partial mangling gives no name set.
+`projected_names` holds verified target spellings when available. On
+a normalized pre-edit parse the target spellings require a separate
+post-edit parse. Projecting a key does not synthesize a changed name.
+
+Each bound is explicitly `Certified(keys)` or `Uncertified`. Certification
+requires a complete resolved mangler walk, including the signature,
+template arguments, nested components and implicit ABI-tag trials.
+Take the union over the group for an unavailable entity, add its owner,
+and close transitively over enclosing declarations and namespaces,
+primary templates, selecting partial specializations and their owners.
+An unresolved visit, missing trace, unsupported parent or unavailable
+key in that image prevents a certificate. A subset of the visited keys
+is never a certificate.
+
+`original_keys` uses unnormalized declaration identities of the parsed
+image. `projected_keys` uses that record's requested projection. Each
+bound is evaluated separately. With no projection both use the parsed
+image. In particular, compare pre-edit mover keys with `original_keys`
+on the projected pre-edit parse and actual post-edit mover keys with
+`original_keys` on the unprojected post-edit parse. The latter record's
+two key spaces and two name sets coincide.
+
+`symbols_depending_on` accepts original-image keys. It excludes an
+undetermined row only when the original bound is certified and disjoint.
+An intersection means possible dependence. An uncertified row always
+remains in the partial result, including for an empty query.
 
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a

@@ -180,11 +180,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         let template = ast.template_info(signature_decl);
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let function = ast.decls.get(pattern).kind().is_function();
-        let linkage = ast.language_linkage(pattern);
         // [basic.link]/3 excludes variable templates from the namespace
         // const rule. The Var pattern alone looks like an ordinary const
         // variable. Ask the template instead, preserving static and unnamed
-        // namespace exclusions as well as the pattern's language linkage.
+        // namespace exclusions. The const pattern alone also lacks the
+        // template's external C++ language linkage.
         let owner = if kind == DeclKind::VarTemplate {
             d
         } else if kind == DeclKind::Var {
@@ -192,7 +192,13 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         } else {
             pattern
         };
-        if ast.formal_linkage(owner) == Linkage::Internal && linkage != LanguageLinkage::C {
+        let formal = ast.formal_linkage(owner);
+        let linkage = if owner != pattern && formal == Linkage::External {
+            LanguageLinkage::Cxx
+        } else {
+            ast.language_linkage(pattern)
+        };
+        if formal == Linkage::Internal && linkage != LanguageLinkage::C {
             return None;
         }
         let parent = identity_parent(ast, d)?;
