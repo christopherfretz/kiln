@@ -566,7 +566,11 @@ impl Mangler<'_, '_> {
         let kind = ast.decls.get(member).kind();
         (matches!(kind, DeclKind::CXXMethod | DeclKind::CXXConstructor)
             && ast.decls.get(pattern).kind() == kind
-            && ast.decls.get(owner).kind() == DeclKind::ClassTemplateSpecialization
+            && matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            )
+            && ast.decls.get(spec.template).kind() == DeclKind::ClassTemplate
             && matches!(
                 spec.kind,
                 SpecKind::ImplicitInstantiation
