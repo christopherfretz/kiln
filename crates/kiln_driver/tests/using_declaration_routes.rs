@@ -527,3 +527,6 @@ static_assert(D::sf(2) == 1);
         });
     }
 }
+
+#[path = "using_declaration_routes/dependent.rs"]
+mod dependent;

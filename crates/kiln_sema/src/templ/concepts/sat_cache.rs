@@ -94,9 +94,21 @@ impl Sema<'_, '_> {
             self.record_sat_result(id, hint_decl, hint_args);
             return id;
         }
-        let account = self.begin_memo_account(key.0);
+        let account = cacheable.then(|| self.begin_memo_account(key.0)).flatten();
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
         let (charged, waits) = self.end_memo_account(account);
+        if charged {
+            let target = SubstDelegation {
+                kind: SubstKind::Satisfaction,
+                template: self.ast.first(key.0),
+                args: key.1,
+                extra: 0,
+            };
+            let committed = self.ast.written_refs.subst_delegation_key(target);
+            if committed.is_none_or(|k| self.key_certified(k)) {
+                self.charge_var_init_reads_for_memo();
+            }
+        }
         if cacheable && should_cache {
             if charged {
                 let _ = self.templ.sat_memo_miss.insert(key);
@@ -120,33 +132,47 @@ impl Sema<'_, '_> {
         id
     }
 
-    /// A carried answer can predate key recording. Replay its first keyed
-    /// check while preserving normal hits for committed and trivial targets.
-    /// Rule O (spec/ast.md §18.14.11): a cached satisfaction whose
-    /// computation charged charges its reader, unless a committed
-    /// `Satisfaction` key carries the answer (the reader's edge to it).
+    /// Rule O (spec/ast.md §18.14.11, WP-5068, WP-5094): a cached
+    /// satisfaction whose computation charged outside itself (or dropped a
+    /// charge with no holder) charges its reader, unless the reader already
+    /// delegates to a committed `Satisfaction` key carrying the miss (or an
+    /// extent already conserved that key). A clear hit that waits on a late
+    /// charge (or hits a certified key without delegating to it) replays its
+    /// late wait.
     fn read_sat_memo_bit(&mut self, key: (DeclId, ArgListId)) {
-        let node = crate::written_keys::LateNode::Sat(key.0, key.1);
-        let set = !self.templ.sat_memo_miss.is_empty() && self.templ.sat_memo_miss.contains(&key);
-        if !set && !self.late_pending(node) {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        let node = crate::written_keys::LateNode::Sat(key.0, key.1);
+        let set = !self.templ.sat_memo_miss.is_empty() && self.templ.sat_memo_miss.contains(&key);
+        let pending = self.late_pending(node);
         let target = SubstDelegation {
             kind: SubstKind::Satisfaction,
             template: self.ast.first(key.0),
             args: key.1,
             extra: 0,
         };
-        if self.ast.written_refs.subst_delegation_key(target).is_none() {
-            if set {
-                self.note_extent_miss(
-                    None,
-                    kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary,
-                );
-            } else {
-                // A clear answer that waits on a late charge (WP-5121).
+        let committed = self.ast.written_refs.subst_delegation_key(target);
+        let key_uncertified = committed.is_some_and(|k| !self.key_certified(k));
+        if !set && !pending && !key_uncertified {
+            if let Some(k) = committed {
+                self.late_wait_if_undelegated_sat(k, target);
+            }
+            return;
+        }
+        if let Some(k) = committed
+            && self.reader_accounts_sat_key(k, target, set)
+        {
+            if !set && pending {
                 self.late_read(node);
             }
+            return;
+        }
+        if set || key_uncertified {
+            self.charge_var_init_reads_for_memo();
+            self.note_extent_miss(None, kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary);
+        } else if pending {
+            self.late_read(node);
         }
     }
 

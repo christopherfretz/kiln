@@ -2605,6 +2605,7 @@ impl Sema<'_, '_> {
         if !self.ast.types.is_integral(from) && !unscoped_enum {
             return None;
         }
+        self.note_enum_fact_read(t);
         self.check_narrowing(e, u, ty);
         let r = conv::lvalue_to_rvalue(self, e);
         let c = conv::cast_to(self, kiln_ast::expr::CastKind::IntegralCast, r, t, None);
@@ -2667,6 +2668,9 @@ impl Sema<'_, '_> {
         let Some(scs) = conv::standard_conversion(self, e, to, ConvCtx::Initialization) else {
             return;
         };
+        if !self.ast.types.same_unqualified(from, t) {
+            self.note_enum_fact_read(from);
+        }
         let value = self.try_fold(e);
         let n = conv::narrowing_kind(self, &scs, e, value);
         if let Some(d) = conv::narrowing_diag(self, &n, e, entity) {

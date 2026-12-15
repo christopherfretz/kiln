@@ -69,6 +69,7 @@ pub fn respell_out_of_line_in_place(
     openings: &[DeclId],
     new_root: Symbol,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    session.require_forwarder_admission()?;
     let definition =
         NamespaceDefinition::new(session, id, openings, new_root).map_err(|reason| {
             if reason == RequalReason::FriendMemberDeclarator {
@@ -103,6 +104,7 @@ pub fn respell_namespace_declarator_in_place(
     new_root: Symbol,
     form: MemberDeclaratorForm,
 ) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
+    session.require_forwarder_admission()?;
     if let Some(edit) = try_unchanged_c_language_linkage_in_place(session, id, openings, new_root)?
     {
         return Ok(edit);
@@ -369,6 +371,7 @@ pub fn respell_member_declarator_in_place(
     form: MemberDeclaratorForm,
 ) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
+    session.require_forwarder_admission()?;
     let ast = session.ast;
     if session.opening_split || !session.cf.is_empty() || openings.is_empty() {
         return Err(R::UnsupportedForm);
