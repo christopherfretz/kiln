@@ -403,9 +403,11 @@ API int annotate();
         let file = dir.join("main.cpp");
         std::fs::write(&file, src).unwrap();
         let args = vec!["-fsyntax-only".into(), "-std=c++17".into(), file.display().to_string()];
-        let mut options = FrontEndOptions::default();
-        options.decl_extents = true;
-        options.pp_record_resolve_skipped = true;
+        let options = FrontEndOptions {
+            decl_extents: true,
+            pp_record_resolve_skipped: true,
+            ..FrontEndOptions::default()
+        };
         let result = run_front_end("kiln++", &args, options, |fe| {
             CLOSURES.set(0);
             SHAPES.set(0);
