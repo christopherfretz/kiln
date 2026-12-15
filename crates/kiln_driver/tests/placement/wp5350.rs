@@ -44,11 +44,20 @@ const INPUTS: &[&str] = &[
     "struct S { int a; S(); }; S::S() try : a{1} {} catch (int) {}\n#ifdef ALT\n; int va\n#else\ncatch (...)\n#endif\n{}",
     // The conditional in mid.h belongs to another file instance.
     "int f()\n#include \"mid.h\"\n{}",
+    // [except.pre] The try-block and handler heads are in a header, but
+    // the last body is in the includer. Its opening brace cannot bound a
+    // scan of conditional directives in the header's source entry.
+    "#include \"tryhead.h\"\n{}",
 ];
 
-fn with_mid_header(name: &str) -> scratch::ScratchDir {
+fn with_brace_headers(name: &str) -> scratch::ScratchDir {
     let dir = scratch::scratch(name);
     std::fs::write(dir.join("mid.h"), "#ifdef ALT\n; int va\n#endif\n").unwrap();
+    std::fs::write(
+        dir.join("tryhead.h"),
+        "int f() try { return 0; } catch (int) { return 1; }\n#ifdef ALT\n; int va\n#else\ncatch (...)\n#endif\n",
+    )
+    .unwrap();
     dir
 }
 
@@ -108,7 +117,7 @@ fn check(u: &Unit<'_>, src: &str, accept: bool) {
 
 #[test]
 fn wp5350_initializer_ends_only_at_semicolon() {
-    let dir = with_mid_header("wp5350-init");
+    let dir = with_brace_headers("wp5350-init");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
             for (cases, accept) in [(INPUTS, false), (COMPLETE, true)] {
@@ -156,7 +165,7 @@ T co() { co_return; }";
 
 #[test]
 fn wp5350_native_paste_needs_the_conditional_semicolon() {
-    let dir = with_mid_header("wp5350-native");
+    let dir = with_brace_headers("wp5350-native");
     for clang in ["clang++-19", "clang++-22"] {
         if Command::new(clang).arg("--version").output().is_err() {
             continue;
