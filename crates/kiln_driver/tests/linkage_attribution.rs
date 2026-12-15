@@ -567,3 +567,16 @@ template<> int size<a::Box<a::S>> = sizeof(a::S);";
         assert_eq!(sites.len(), 2);
     });
 }
+
+#[test]
+fn nested_conversion_arguments_keep_the_enclosing_name_role() {
+    let src = "namespace a { struct S {}; template<class> struct Box {}; }
+struct X { operator a::Box<a::S>(); };
+X::operator a::Box<a::S>() { return a::Box<a::S>{}; }";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let s = key(&tu, "a::S");
+        assert_eq!(offsets(named_symbol(&tu, "_ZN1XcvN1a3BoxINS0_1SEEEEv"), s), [90, 121]);
+        compare(&tu, &[s]);
+    });
+}
