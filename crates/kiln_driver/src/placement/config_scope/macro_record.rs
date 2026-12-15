@@ -13,6 +13,7 @@ pub(super) fn get<'a>(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
+    scratch: Option<&SourceManager>,
 ) -> &'a MacroClosure {
     index.macro_closure(|| {
         #[cfg(test)]
@@ -24,6 +25,11 @@ pub(super) fn get<'a>(
             return builder.finish();
         };
         read(&mut builder, &syms, ast.symbols(), sm, opts, pp);
+        if let Some(sm) = scratch
+            && read_headers(&mut builder, &syms, sm, opts).is_none()
+        {
+            builder.unreadable();
+        }
         builder.finish()
     })
 }
@@ -101,5 +107,65 @@ fn skipped(
         return None;
     }
     builder.define(name, parsed.func_like, &parsed.params, &body, DefOrigin::Skipped);
+    Some(())
+}
+
+/// These headers have no preprocessor rows. Collect every definition
+/// before checking uses, including uses in earlier skipped headers.
+fn read_headers(
+    builder: &mut Builder<'_>,
+    syms: &Interner,
+    sm: &SourceManager,
+    opts: LexOptions,
+) -> Option<()> {
+    use kiln_lex::{Punct, TokFlags};
+    for file in sm.file_ids() {
+        let mut lex = Lexer::new(sm, syms, file, sm.loc(file, 0), opts);
+        lex.set_keep_comments(false);
+        lex.set_record_comments(false);
+        loop {
+            let hash = lex.next();
+            if hash.is_eof() {
+                break;
+            }
+            if hash.kind != TokKind::Punct(Punct::Hash) || !hash.has(TokFlags::START_OF_LINE) {
+                continue;
+            }
+            lex.set_in_directive(true);
+            let mut tok = lex.next();
+            if let TokKind::Identifier(id) = tok.kind
+                && matches!(syms.as_str(id), "define" | "undef")
+            {
+                let TokKind::Identifier(name) = lex.next().kind else { return None };
+                let name = syms.as_str(name);
+                if syms.as_str(id) == "undef" {
+                    builder.state_change(name);
+                } else {
+                    let mut parsed = parse_define_params(&mut lex, syms)?;
+                    parsed.params.extend(parsed.variadic_param);
+                    let mut body = Vec::new();
+                    tok = parsed.first_body_tok;
+                    while !tok.is_eof() && tok.kind != TokKind::Eod {
+                        body.push(Atom::read(sm, syms, tok));
+                        tok = lex.next();
+                    }
+                    builder.define(
+                        name,
+                        parsed.func_like,
+                        &parsed.params,
+                        &body,
+                        DefOrigin::Scratch,
+                    );
+                }
+            }
+            while !tok.is_eof() && tok.kind != TokKind::Eod {
+                tok = lex.next();
+            }
+            lex.set_in_directive(false);
+        }
+        if lex.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error) {
+            return None;
+        }
+    }
     Some(())
 }

@@ -9,6 +9,7 @@
 mod annotation_uses;
 mod compiler_call;
 mod include_operand;
+mod deprecated_annotation;
 mod export_annotation;
 mod numeric_fallback;
 mod pieces;
@@ -1604,8 +1605,10 @@ impl NameTable {
         let pure_paired_closer = parse_paired_closer_def(interner, &canon);
         let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
-        let is_alias = is_alias_def(interner, name, &canon);
-        let annotation = export_annotation::recognized(interner, &canon);
+        let is_alias = is_alias_def(interner, name, &canon)
+            || deprecated_annotation::candidate(interner, &canon);
+        let annotation = export_annotation::recognized(interner, &canon)
+            || deprecated_annotation::recognized(interner, &canon);
         let a5_call_alias = classify_a5_call_alias(interner, &canon, is_alias);
         let is_live_op = matches!(
             a6_prov,
@@ -3114,6 +3117,9 @@ struct RuleEA5SkippedSite {
 
 /// Lazily built, cached configuration-scope index for a finished unit.
 pub(crate) struct ConfigScopeIndex {
+    /// Keep the exact snapshot of transitive skipped user headers. The
+    /// per-command annotation check must see the same text as placement.
+    skipped_sources: Option<Box<SourceManager>>,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -5466,6 +5472,7 @@ impl ConfigScopeIndex {
     fn build(ast: &Ast, sm: &SourceManager, pp: &PpRecord, index: &PlacementIndex) -> Self {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
+                skipped_sources: None,
                 has_bmi_image: true,
                 any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
@@ -5806,6 +5813,7 @@ impl ConfigScopeIndex {
                     prefix: &prefix_order,
                     wrappers: &ft_wrappers,
                     systems: &tu_system_instances,
+                    scratch: Some(&skipped_cache.scratch_sm),
                 },
             );
             ft_wrappers.retain(|id, _| !table.entries[id].is_open());
@@ -5860,7 +5868,15 @@ impl ConfigScopeIndex {
 
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
-        export_annotation::close_aliases(ast, sm, pp, &cond_arm_map, &interner, &mut table);
+        export_annotation::close_aliases(
+            ast,
+            sm,
+            pp,
+            &cond_arm_map,
+            &interner,
+            &mut table,
+            &skipped_cache.scratch_sm,
+        );
         table.finalize(sm, pp, &interner, &cond_arm_map);
 
         let pragma_op_sym = interner.intern("_Pragma");
@@ -6258,6 +6274,8 @@ impl ConfigScopeIndex {
                     .any(|&(_, hash, _)| !skipped_cache.sites.contains_key(&hash)),
         );
         Self {
+            skipped_sources: (!skipped_cache.files.is_empty())
+                .then(|| Box::new(skipped_cache.scratch_sm)),
             has_bmi_image,
             any_unread_skipped_include,
             defined_in_macro: table.defined_in_macro,
@@ -15877,6 +15895,9 @@ impl<'a> NeutralityIndex<'a> {
             for &d in defs {
                 if !d.def.is_builtin() {
                     if d.def.is_function_like() {
+                        if deprecated_annotation::live_candidate(self.syms, &d.def) {
+                            first_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
+                        }
                         if any_obj && mixed_prov.is_none() {
                             mixed_prov = Some(def_provenance(
                                 self.sm,
@@ -16216,15 +16237,17 @@ pub(crate) fn external_macro_neutrality_with_options(
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
+                let no_credit = !options.a6_observed_configurations;
                 if !matches!(
                     reason,
                     UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
-                ) || !options.a6_observed_configurations
-                    || !macro_neutrality_record_complete(pp)
+                ) || !macro_neutrality_record_complete(pp)
+                    || no_credit && !deprecated_annotation::direct_candidate(&index, name)
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
                 let proof = match reason {
+                    _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
                         if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
                             return ExternalMacroNeutralityEvidence {
@@ -16233,21 +16256,32 @@ pub(crate) fn external_macro_neutrality_with_options(
                                 assumed_observed_arms: deps.to_public(),
                             };
                         }
-                        export_annotation::prove(ast, &index, pp, &arms, name, &mut external)
+                        export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
                     }
                     UnknownNeutralityReason::MacroAlias => {
                         compiler_call::prove(&index, pp, &arms, name).or_else(|| {
-                            export_annotation::prove(ast, &index, pp, &arms, name, &mut external)
+                            export_annotation::prove(
+                                ast,
+                                &index,
+                                pp,
+                                &arms,
+                                name,
+                                None,
+                                &mut external,
+                            )
                         })
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
-                let Some(deps) = proof else {
+                let Some(deps) = proof.or_else(|| {
+                    deprecated_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
+                }) else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
-                if !external.is_none()
-                    && (!matches!(options.a5, A5ExternalMacroPolicy::Allowlist(_))
-                        || !a5_policy_admits(options, &external))
+                if no_credit && !deps.is_none()
+                    || !external.is_none()
+                        && (!matches!(options.a5, A5ExternalMacroPolicy::Allowlist(_))
+                            || !a5_policy_admits(options, &external))
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
@@ -16276,20 +16310,23 @@ pub(crate) fn external_macro_neutrality_with_options(
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            match deps {
-                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
-                deps => ExternalMacroNeutralityEvidence {
-                    verdict: ExternalMacroNeutrality::HeadNeutral,
-                    assumptions: if external.is_none() {
-                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
-                    } else {
-                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
-                            .union(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
-                    },
-                    assumed_observed_arms: deps.to_public(),
-                },
-            }
+            neutral_evidence(&external, &deps)
         }
+    }
+}
+
+fn neutral_evidence(external: &A5Deps, deps: &A6Deps) -> ExternalMacroNeutralityEvidence {
+    let mut assumptions = PlacementAssumptions::NONE;
+    if !external.is_none() {
+        assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+    }
+    if !deps.is_none() {
+        assumptions.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    }
+    ExternalMacroNeutralityEvidence {
+        verdict: ExternalMacroNeutrality::HeadNeutral,
+        assumptions,
+        assumed_observed_arms: deps.to_public(),
     }
 }
 
@@ -16515,6 +16552,7 @@ mod tests {
             },
         );
         let cs = ConfigScopeIndex {
+            skipped_sources: None,
             has_bmi_image: false,
             any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,

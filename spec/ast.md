@@ -3240,6 +3240,10 @@ The position must satisfy each step in order.
      lists below quantify over read definitions, including skipped ones.
      Ordinary transitive dependencies and the remaining head-neutrality
      checks still apply.
+     The same rule applies to a function-like deprecation annotation
+     (WP-5312). The open macro is still an A5 dependency even when every
+     argument is a literal. Check all uses in the entered files and the
+     skipped headers read by placement before retaining that name.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3474,6 +3478,40 @@ The position must satisfy each step in order.
           complete definition path in the receipt. Without A6 or a complete
           receipt, or with any independent empty redefinition, retain the
           weakest exit. This rule gives no credit to a live guard skip.
+
+       For a function-like deprecation annotation (WP-5312), every
+       definition must have exactly one named nonvariadic parameter
+       `p`. Its replacement must be empty or exactly one of
+       `[[deprecated(p)]]`, `__attribute__((deprecated(p)))` or
+       `__declspec(deprecated(p))`. At least one replacement must be
+       nonempty. These rules preclude stringification, pastes and any
+       parameter outside the attribute argument. Check helper names
+       and record the outer inactive arm of every skipped definition,
+       including any legacy empty GNU attribute shim, as above.
+       With no excluded arms or headers, no A6 credit is necessary.
+       The standard syntax also requires this check even though its
+       replacement does not start with an identifier.
+       Each site must directly invoke the macro with one or more adjacent
+       ordinary string literals. Require a declaration boundary followed
+       by the annotation, optional specifiers and a simple built-in type
+       with a declarator, or a class-head position after `class` or
+       `struct`. Inspect all entered source including inactive branches.
+       The export and deprecation proofs use the same translation-unit
+       summaries and site scanner. For deprecation calls, also require
+       square brackets to balance in each replacement list, agree at
+       sibling exits and close before includes and file ends. Require
+       zero bracket depth at the name. A sibling group can begin or end
+       within a parenthesized expression when every exit agrees, even in
+       a file that also uses the annotation. No expression can supply a
+       declaration boundary inside that group.
+       Include all available skipped user headers and their children in
+       the shared replacement-list and argument summaries before checking
+       any uses. Apply the same checks to their deprecation sites in both
+       placement and the standalone query. An excluded include cannot
+       excuse a malformed site. Reject indirect expansions, calls in
+       replacement lists, arguments or conditions, and uses interrupted
+       by a directive. Only the definition name and direct definedness
+       tests are exempt from the site check.
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.

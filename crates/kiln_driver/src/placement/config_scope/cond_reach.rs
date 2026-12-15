@@ -120,6 +120,8 @@ pub(super) struct Context<'a> {
     pub prefix: &'a [Loc],
     pub wrappers: &'a FxHashMap<Symbol, usize>,
     pub systems: &'a FxHashSet<Loc>,
+    /// Skipped headers read for the shared macro graph (WP-5312).
+    pub scratch: Option<&'a SourceManager>,
 }
 
 struct Position {
@@ -459,7 +461,7 @@ impl Inputs {
             return done;
         }
         cx.graph = Some(if cx.pp.scope() == super::PpRecordScope::Full {
-            super::macro_record::get(cx.index, cx.ast, cx.sm, cx.pp)
+            super::macro_record::get(cx.index, cx.ast, cx.sm, cx.pp, cx.scratch)
         } else {
             cx.index.macro_closure(|| self.structure_graph(cx.syms, cx.sm, cx.pp, table))
         });
