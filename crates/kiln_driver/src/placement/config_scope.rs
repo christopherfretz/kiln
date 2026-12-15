@@ -2913,7 +2913,10 @@ impl InstanceScan {
                     entry.1.merge(d5);
                     entry.2.merge(d6);
                 }
-                (Some(d5_unk @ A5Deps::Unknown(_, _)), None, Some((d5, d6))) => {
+                (Some(d5_unk @ A5Deps::Unknown(_, _)), None, Some((d5, d6)))
+                    if matches!(d5, A5Deps::Known(_))
+                        && matches!(d6, A6Deps::Known(arms) if !arms.is_empty()) =>
+                {
                     let entry = a5_unknown_or_both.get_or_insert((
                         h,
                         A5Deps::None,
@@ -7053,9 +7056,14 @@ fn evaluate_instance_hazard(
     let a5_unknown_reason = a5_deps_opt.and_then(A5Deps::unknown_reason);
     let a5_unknown_macro = a5_deps_opt.and_then(A5Deps::unknown_macro).map(str::to_owned);
 
-    // Extract A6 receipt requirements (even when A6 is OFF).
-    let a6_deps_opt: Option<&A6Deps> =
-        h.waived_by_a6.as_deref().or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6));
+    // Extract A6 receipt requirements (even when A6 is OFF). When the combined
+    // A5+A6 pair route waived this hazard, report that pair's A6 arms rather
+    // than any separate `waived_by_a6` field (WP-5325).
+    let a6_deps_opt: Option<&A6Deps> = if used_a5_and_a6 {
+        h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6)
+    } else {
+        h.waived_by_a6.as_deref().or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6))
+    };
     let a6_receipt = a6_deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public);
     let a6_is_unknown = matches!(a6_deps_opt, Some(A6Deps::Unknown));
 
@@ -16547,5 +16555,236 @@ mod tests {
 
         // Before `early_at`, no hazard applies.
         assert!(scan.first_hazard_in(base, early_at).is_none());
+    }
+
+    /// WP-5325, spec/ast.md §4.3.1: an `Unknown` standalone A5 waiver yields to
+    /// an admissible exact `A5(Known) + non-empty A6(Known)` pair route when A6
+    /// is enabled, in both `try_waive_hazard` and `evaluate_instance_hazard`
+    /// (including `a6_receipt` when both `waived_by_a6` and `waived_by_a5_and_a6`
+    /// exist), and keeps `Unknown` whenever A6 is off or no exact pair is
+    /// admissible.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn wp5325_unknown_a5_waiver_precedence_unit() {
+        let src = "int a;\nint b;\n";
+        let sm = SourceManager::new();
+        let interner = Interner::new();
+        let main = sm.add_virtual("precedence.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp_opts = PpOptions::new(Std::Cxx20);
+        pp_opts.pp_record = true;
+        pp_opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+        let base = sm.loc(main, 0);
+        let h_loc = base.with_offset(4);
+        let until_loc = base.with_offset(6);
+        let query_at = base.with_offset(10);
+
+        let cs = ConfigScopeIndex {
+            has_bmi_image: false,
+            any_unread_skipped_include: false,
+            defined_in_macro: DefinedInMacro::Absent,
+            cond_arm_map: CondArmMap::default(),
+            instances: FxHashMap::default(),
+            tu_system_instances: FxHashSet::default(),
+            system_includes_user: FxHashSet::default(),
+            prefix_bases: FxHashSet::default(),
+            prefix_order: Vec::new(),
+            inc_sites: Vec::new(),
+            known_entered_bases: FxHashSet::default(),
+            file_ends_at_boundary: FxHashMap::default(),
+            file_live_ends_at_boundary: FxHashMap::default(),
+            file_live_boundary_a6_deps: FxHashMap::default(),
+            file_assumptions: FxHashMap::default(),
+            file_live_shielded_instances: FxHashMap::default(),
+            rule_e_skipped_assumptions: Vec::new(),
+            rule_e_a5_skipped_sites: Vec::new(),
+            all_unstable: false,
+            pragma_pushed_or_popped: FxHashSet::default(),
+            pure_split_openers: FxHashMap::default(),
+            pure_split_closers: FxHashMap::default(),
+            conditional_members: FxHashMap::default(),
+        };
+
+        let pair_arm = WaivedArmTarget::ConditionalArm {
+            file: "precedence.cpp".to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (0, 6),
+            condition_text: "#ifdef _AIX".to_owned(),
+        };
+        let other_arm = WaivedArmTarget::ConditionalArm {
+            file: "precedence.cpp".to_owned(),
+            chain_id: 1,
+            arm_index: 0,
+            byte_range: (7, 13),
+            condition_text: "#ifdef ALT".to_owned(),
+        };
+        let good_a6 = A6Deps::Known([pair_arm].into());
+        let other_a6 = A6Deps::Known([other_arm].into());
+        let known_limit = A5Deps::single("LIMIT_MAX");
+        let unknown_a5 =
+            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, Some("LIMIT_MAX".to_owned()));
+
+        let discover_a6 =
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+        let discover_no_a6 = PlacementOptions::with_a5_discover_all();
+        let allow_limit_a6 = PlacementOptions::with_a5_allowlist(["LIMIT_MAX"])
+            .with_a6_observed_configurations(true);
+        let allow_other_a6 =
+            PlacementOptions::with_a5_allowlist(["OTHER"]).with_a6_observed_configurations(true);
+
+        let check_both = |h: &Hazard,
+                          opts: &PlacementOptions|
+         -> (bool, Step7Evidence, PlacementHazard) {
+            let mut ev_walk = Step7Evidence::default();
+            let waived_walk = InstanceScan::try_waive_hazard(h, query_at, &[], opts, &mut ev_walk);
+            let mut ev_diag = Step7Evidence::default();
+            let diag = evaluate_instance_hazard(
+                &sm,
+                &rec,
+                &cs,
+                h,
+                false,
+                Some(query_at),
+                &[],
+                opts,
+                &mut ev_diag,
+            )
+            .expect("hazard is active at query_at");
+            assert_eq!(waived_walk, !diag.waived_by.is_empty(), "walk vs diag waived parity");
+            assert_eq!(ev_walk.assumptions, ev_diag.assumptions);
+            assert_eq!(ev_walk.assumed_external_macros, ev_diag.assumed_external_macros);
+            assert_eq!(ev_walk.assumed_observed_arms, ev_diag.assumed_observed_arms);
+            (waived_walk, ev_walk, diag)
+        };
+
+        // 1. Standalone `waived_by_a5 = Unknown` + exact admissible pair:
+        //    defers under DiscoverAll+A6 and Allowlist+A6; keeps Unknown under A6 OFF;
+        //    refuses when allowlist omits the macro.
+        let h_direct =
+            Hazard::a5_waivable(h_loc, None, HazardCause::OpenByTest, unknown_a5.clone())
+                .with_a5_and_a6(Some((known_limit.clone(), good_a6.clone())));
+        for opts in [&discover_a6, &allow_limit_a6] {
+            let (waived, ev, diag) = check_both(&h_direct, opts);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, known_limit.to_public());
+            assert_eq!(ev.assumed_observed_arms, good_a6.to_public());
+            assert_eq!(diag.a5_macros, known_limit.to_public());
+            assert_eq!(diag.a5_unknown_reason, None);
+            assert_eq!(diag.a6_receipt, good_a6.to_public());
+            assert!(diag.waived_by.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+        {
+            let (waived, ev, diag) = check_both(&h_direct, &discover_no_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert_eq!(diag.a5_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(diag.a5_unknown_reason, Some(ExternalMacroUnknown::UndefRedefChain));
+            assert!(!diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+        {
+            let (waived, ev, _) = check_both(&h_direct, &allow_other_a6);
+            assert!(!waived);
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+        }
+
+        // 2. Both `waived_by_a6` (distinct arm) AND `waived_by_a5_and_a6` exist on
+        //    the same hazard: when the combined A5+A6 pair waives it under
+        //    DiscoverAll+A6, `diag.a6_receipt` reports the winning pair's A6 arms
+        //    rather than the separate `waived_by_a6` field.
+        let h_both_a6_fields =
+            Hazard::a5_waivable(h_loc, None, HazardCause::OpenByTest, unknown_a5.clone())
+                .with_a6(Some(other_a6))
+                .with_a5_and_a6(Some((known_limit.clone(), good_a6.clone())));
+        {
+            let (waived, ev, diag) = check_both(&h_both_a6_fields, &discover_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, known_limit.to_public());
+            assert_eq!(ev.assumed_observed_arms, good_a6.to_public());
+            assert_eq!(diag.a5_macros, known_limit.to_public());
+            assert_eq!(diag.a6_receipt, good_a6.to_public());
+            assert!(diag.waived_by.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+
+        // 3. Paired-chain `cancelled_after_a5 = Unknown` + exact admissible pair:
+        //    defers under DiscoverAll+A6; keeps Unknown + R1_PAIRED_CHAINS under A6 OFF.
+        let mut h_cancel = Hazard::new(h_loc, None, HazardCause::OpenByTest)
+            .with_a5_and_a6(Some((known_limit.clone(), good_a6.clone())));
+        h_cancel.cancelled_after_a5 = Some((until_loc, Box::new(unknown_a5.clone())));
+        {
+            let (waived, ev, diag) = check_both(&h_cancel, &discover_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, known_limit.to_public());
+            assert_eq!(ev.assumed_observed_arms, good_a6.to_public());
+            assert_eq!(diag.a5_macros, known_limit.to_public());
+            assert!(!diag.waived_by.contains(PlacementAssumptions::R1_PAIRED_CHAINS));
+        }
+        {
+            let (waived, ev, diag) = check_both(&h_cancel, &discover_no_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert!(diag.waived_by.contains(PlacementAssumptions::R1_PAIRED_CHAINS));
+        }
+
+        // 4. Pair itself has `Unknown` A5 -> does NOT defer; keeps standalone Unknown with no A6.
+        let h_pair_unk =
+            Hazard::a5_waivable(h_loc, None, HazardCause::OpenByTest, unknown_a5.clone())
+                .with_a5_and_a6(Some((unknown_a5.clone(), good_a6.clone())));
+        {
+            let (waived, ev, diag) = check_both(&h_pair_unk, &discover_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert_eq!(diag.a5_macros, AssumedExternalMacros::Unknown);
+            assert!(!diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+
+        // 5. Pair has inadmissible/incomplete A6 (`Unknown` or `LiveConflict`) -> keeps Unknown.
+        for bad_a6 in [A6Deps::Unknown, A6Deps::LiveConflict] {
+            let mut h_bad_a6 =
+                Hazard::a5_waivable(h_loc, None, HazardCause::OpenByTest, unknown_a5.clone());
+            h_bad_a6.waived_by_a5_and_a6 = Some(Box::new((known_limit.clone(), bad_a6)));
+            let (waived, ev, diag) = check_both(&h_bad_a6, &discover_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert_eq!(diag.a5_macros, AssumedExternalMacros::Unknown);
+            assert!(!diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+
+        // 6. Standalone `Unknown` A5 + standalone `waived_by_a6` (no A5+A6 pair) -> keeps Unknown.
+        let h_a6_only = Hazard::a5_waivable(h_loc, None, HazardCause::OpenByTest, unknown_a5)
+            .with_a6(Some(good_a6.clone()));
+        {
+            let (waived, ev, diag) = check_both(&h_a6_only, &discover_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert_eq!(diag.a5_macros, AssumedExternalMacros::Unknown);
+            assert!(!diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+
+        // 7. Standalone `Known` A5 + exact pair -> keeps standalone Known A5 without adding A6.
+        let direct_known = A5Deps::single("DIRECT");
+        let h_known_direct =
+            Hazard::a5_waivable(h_loc, None, HazardCause::OpenByTest, direct_known.clone())
+                .with_a5_and_a6(Some((known_limit, good_a6)));
+        {
+            let (waived, ev, diag) = check_both(&h_known_direct, &discover_a6);
+            assert!(waived);
+            assert_eq!(ev.assumed_external_macros, direct_known.to_public());
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert_eq!(diag.a5_macros, direct_known.to_public());
+            assert!(!diag.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
     }
 }
