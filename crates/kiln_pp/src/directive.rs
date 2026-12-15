@@ -17,7 +17,7 @@ use crate::preprocessor::{
     Cond, CondGuards, Frame, IncludeGuardAtom, Marker, ObservedDirectiveKind, Preprocessor,
 };
 use crate::record::{
-    CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
+    CondKind, CondOutcome, DefSource, DirectiveRead, IncKind, IncOutcome, SkippedIncOperandKind,
     SkippedIncResolution, SkippedMacroKind,
 };
 use crate::tok::{PpFlags, PpTok};
@@ -1022,6 +1022,8 @@ struct IfCx<'p, 'a, 'd> {
     end: Option<Token>,
     /// `defined` was evaluated.
     used_defined: bool,
+    /// Origin of the current `defined` operator, before reading its operand.
+    expanded_defined: bool,
     /// The first tokens read (for `#if !defined(X)` guard detection).
     rec: [Token; IF_REC],
     /// How many of `rec` are filled; `None` once more than
@@ -1045,6 +1047,7 @@ impl<'p, 'a, 'd> IfCx<'p, 'a, 'd> {
             paren: paren.then_some(0),
             end: None,
             used_defined: false,
+            expanded_defined: false,
             rec: [crate::preprocessor::eof_tok(Span::INVALID); IF_REC],
             rec_len: Some(0),
             saw_end: false,
@@ -1060,7 +1063,10 @@ impl<'p, 'a, 'd> IfCx<'p, 'a, 'd> {
     fn rec_next(&mut self, t: &Token) {
         match t.kind {
             TokKind::Eod | TokKind::Eof => self.saw_end = true,
-            TokKind::Identifier(s) if s != self.pp.syms.defined => {
+            TokKind::Identifier(s) if s == self.pp.syms.defined => {
+                self.expanded_defined = self.pp.sm.is_macro_loc(t.span.lo);
+            }
+            TokKind::Identifier(s) => {
                 let pp = &mut *self.pp;
                 let name = pp.interner.as_str(s);
                 let cxx = pp.opts.c.is_none();
@@ -1075,7 +1081,7 @@ impl<'p, 'a, 'd> IfCx<'p, 'a, 'd> {
                 let d = pp.macros.get_rc(s).cloned();
                 pp.shadow_read(s, t.span.lo, true);
                 if let Some(r) = pp.record.as_deref_mut() {
-                    r.read(true, t.span.lo, s, d.as_ref());
+                    r.read(DirectiveRead::Left, t.span.lo, s, d.as_ref());
                 }
             }
             _ => {}
@@ -1186,7 +1192,12 @@ impl IfContext for IfCx<'_, '_, '_> {
             let at = std::mem::replace(&mut self.last_name, Loc::INVALID);
             self.pp.shadow_read(name, at, false);
             if let Some(r) = self.pp.record.as_deref_mut() {
-                r.read(false, at, name, d.as_ref());
+                let kind = if self.expanded_defined {
+                    DirectiveRead::ExpandedDefined
+                } else {
+                    DirectiveRead::Tested
+                };
+                r.read(kind, at, name, d.as_ref());
             }
         }
         self.used_defined = true;
@@ -1525,7 +1536,7 @@ impl Preprocessor<'_, '_> {
         if let Some(r) = self.record.as_deref_mut() {
             r.begin_reads();
             if let Some((s, at)) = name {
-                r.read(false, at, s, d.as_ref());
+                r.read(DirectiveRead::Tested, at, s, d.as_ref());
             }
             r.end_reads(name.is_none());
         }

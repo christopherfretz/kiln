@@ -3214,6 +3214,9 @@ The position must satisfy each step in order.
      its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
+     With A6 enabled, both policies keep an admitted, known A5 proof.
+     A complete, nonempty A6 receipt can replace a waiver with unknown
+     names for the same hazard (see A5 + A6 composition below).
 
      For placement (WP-5297), an object-like macro whose read replacements
      are exactly `__builtin_unreachable()` or `__assume(false)` can name its
@@ -3290,25 +3293,67 @@ The position must satisfy each step in order.
        another command line is a read `<command line>` definition in that
        command's own query. At placement the open name remains an A5
        dependency.
-       A main-file `#ifndef NAME`, `#if !defined NAME`, or
-       `#if !defined(NAME)` that was not taken can supply a receipt when its
-       only contents are a definition of that name as an integer literal.
-       The observed definition
+       A `#ifndef NAME`, `#if !defined NAME`, or `#if !defined(NAME)`
+       that was not taken in the main file or an entered `#include` or
+       `#include_next` instance can supply a receipt when its only contents
+       are a definition of that name as an integer literal. The observed definition
        must precede the guard and have the same integer value, either as a
        literal or a literal-suffix helper call as above. Optional balanced
        parentheses are transparent to the proof. The shipped resource
        `<stdint.h>` has a separate inactive freestanding arm for
        `UINT64_MAX`. The proof checks the wrapper contents and reports the
-       observed exclusion of that arm as a separate dependency. Every
-       skipped definition must be accounted for and its arm must be
+       observed exclusion of that arm as a separate dependency, including
+       when it is the only skipped alternative. Every skipped definition must
+       be accounted for and its arm must be
        identifiable and non-live throughout the command. The receipts
        describe observed configurations and must be discharged for the fleet.
+       The same inclusion checks apply to a main-file fallback, an
+       entered-header fallback and the audited resource arm alone, as
+       well as to combinations of these cases. For every live computed
+       include the proof checks the operand through rescan, including
+       forwarded arguments and identifiers that remained unexpanded.
+       It requires the receipts for alternative definitions or
+       undefinitions and for the conditional path to a live definition
+       through its enclosing includes. An unprovable path refuses the
+       query. No fallback arm substitutes for an operand receipt.
+
        The proof also requires that every never-entered inclusion has an
        identifiable skipped-include receipt, and returns those receipts with
        the integer fallback receipts. A live unentered inclusion or an
        indeterminate receipt leaves the proof unknown.
        Equal literal values do not establish equal C++ expression types.
        Placement still treats an externally open macro as an A5 dependency.
+       With A6 enabled (WP-5301), the direct object-like compiler-call forms
+       `__builtin_unreachable()` and `__assume(false)` can also close a
+       `MacroAlias` verdict. Every live file definition and each exactly
+       relexed skipped definition must have one of these forms. The call
+       identifiers have no recorded definition, undefinition, stack change,
+       or conditional use other than a direct `__has_builtin` operand.
+       A live or skipped macro definition containing both `defined` and
+       a call identifier blocks the proof, since expansion can introduce
+       a definedness test even when the condition omits the identifier.
+       The proof also refuses when any evaluated condition obtained its
+       `defined` operator from expansion. The operator and operand may
+       come from separate macros, including a pasted operand. A condition
+       in a skipped group or an unevaluated `#elif` lacks those reads.
+       Analyze each such `#if` or `#elif` separately. Starting with its
+       identifiers, follow all read definitions, live and skipped,
+       transitively, including skipped alternatives of a platform macro
+       with a preceding live definition. Compute each reachable name's
+       replacement summary once per record and combine the summaries
+       separately for each condition.
+       Refuse if a reached replacement spells `defined` or the tokens
+       cannot be recovered. If a reached replacement contains `##` or
+       `%:%:`, also refuse when two or more identifier or preprocessing-number
+       spellings from this condition and its reached replacements can
+       concatenate to `defined`. Exclude each replacement's own parameters
+       from traversal and from these spellings. Do not combine spellings
+       across conditions.
+       Every recorded definition of that feature test is the builtin or a
+       one-parameter function-like macro replacing its argument with `0`.
+       The queried macro has no undefinition or stack change. Each skipped
+       definition contributes its exact outer non-live arm receipt. An
+       unidentified arm, or an arm live in another inclusion, refuses.
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.
