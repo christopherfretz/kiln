@@ -2556,9 +2556,18 @@ struct InstanceScan {
     /// Opener of this instance's sound include guard (confirmed under A4,
     /// Fixed controlling macro, direct `#define` in the guard group; Rule E1).
     sound_guard_opener: Option<CondIx>,
+    /// Opener and complete `A6Deps` of an A4-confirmed whole-file include guard
+    /// whose controlling macro is Fixed under A6 (`!unstable_a6`, single
+    /// definition site, direct `#define` in the guard group), when
+    /// `sound_guard_opener` is `None` (e.g., entered under a live non-guard
+    /// conditional; WP-5305).
+    sound_guard_opener_a6: Option<(CondIx, A6Deps)>,
     /// Earliest shield point `σ` in this instance: `#define G` of a sound
     /// guard, or `#pragma once` outside every conditional (Rule E2/E3).
     shield_at: Option<Loc>,
+    /// Shield point `σ` (`#define G`) and complete `A6Deps` of an A6-sound
+    /// include guard when `sound_guard_opener_a6` is present (WP-5305).
+    shield_at_a6: Option<(Loc, A6Deps)>,
     /// Controlling macro `G` if this entire instance is a `NotTaken` whole-file
     /// `#ifndef G` / `#if !defined(G)` group (Rule E provably-dead exclusion).
     dead_ifndef_guard: Option<Symbol>,
@@ -5717,7 +5726,9 @@ impl ConfigScopeIndex {
                     top_brace_min: 0,
                     has_opaque_top_hot: false,
                     sound_guard_opener: None,
+                    sound_guard_opener_a6: None,
                     shield_at: None,
+                    shield_at_a6: None,
                     dead_ifndef_guard: None,
                     macro_ops: Vec::new(),
                     all_macro_ops: FxHashSet::default(),
@@ -6583,7 +6594,9 @@ fn path_entry_a6_waiver(
         if from_builtin || cs.prefix_bases.contains(&p_base) {
             return None;
         }
-        let parent_guard = cs.instances.get(&p_base).and_then(|ins| ins.sound_guard_opener);
+        let parent_inst = cs.instances.get(&p_base);
+        let parent_guard = parent_inst.and_then(|ins| ins.sound_guard_opener);
+        let parent_guard_a6 = parent_inst.and_then(|ins| ins.sound_guard_opener_a6.as_ref());
         for c in condition_stack(sm, pp, p_base, s_hash) {
             let opener = pp.cond(c).opener().unwrap_or(c);
             if parent_guard == Some(opener) {
@@ -6591,6 +6604,15 @@ fn path_entry_a6_waiver(
             }
             if pp.cond(c).outcome() != CondOutcome::Taken {
                 return None;
+            }
+            if let Some((a6_opener, a6_deps)) = parent_guard_a6
+                && *a6_opener == opener
+            {
+                deps.merge(a6_deps);
+                if deps.is_live_conflict() {
+                    return None;
+                }
+                continue;
             }
             deps.merge(&cs.cond_arm_map.non_live_arms_of_chain(sm, pp, opener));
             if deps.is_live_conflict() {
@@ -6730,30 +6752,47 @@ fn check_rule_e_on_includer_path(
             continue;
         }
         // Live sites remain in `K(f)`: require E1 (optionally waiving live
-        // enclosing non-guard conditionals' non-live sibling arms), E2, and E3
-        // for all live sites; waive any `a6_k_sites` that lie `<= sigma_path`.
+        // enclosing non-guard conditionals' non-live sibling arms), E2 (strict
+        // or A6-sound guard shield), and E3 for all live sites; waive any
+        // `a6_k_sites` that lie `<= sigma_path`.
         let e1_a6 = if certain_no_a6 {
             Some(A6Deps::None)
         } else {
             path_entry_a6_waiver(sm, pp, cs, &path, idx)
         };
-        let (Some(e1_deps), Some(sigma_loc)) = (e1_a6, sigma_loc_opt) else {
+        let Some(e1_deps) = e1_a6 else {
             return Err((
                 PlacementReason::ConditionalEntry { file: step.file },
                 HazardCause::ConditionalEntry,
             ));
         };
-        let sigma_path = tu_path(sm, index, step.base, sigma_loc);
-        if !live_k_paths
-            .iter()
-            .all(|sp| tu_cmp_paths(cs, sp, &sigma_path) == std::cmp::Ordering::Greater)
-        {
+        let shield_choice = sigma_loc_opt
+            .and_then(|loc| {
+                let spath = tu_path(sm, index, step.base, loc);
+                live_k_paths
+                    .iter()
+                    .all(|sp| tu_cmp_paths(cs, sp, &spath) == std::cmp::Ordering::Greater)
+                    .then_some((spath, None))
+            })
+            .or_else(|| {
+                let (loc, deps) =
+                    cs.instances.get(&step.base).and_then(|ins| ins.shield_at_a6.as_ref())?;
+                let spath = tu_path(sm, index, step.base, *loc);
+                live_k_paths
+                    .iter()
+                    .all(|sp| tu_cmp_paths(cs, sp, &spath) == std::cmp::Ordering::Greater)
+                    .then_some((spath, Some(deps)))
+            });
+        let Some((sigma_path, shield_a6_deps)) = shield_choice else {
             return Err((
                 PlacementReason::ConditionalEntry { file: step.file },
                 HazardCause::ConditionalEntry,
             ));
-        }
+        };
         evidence.record_a6(&e1_deps);
+        if let Some(deps) = shield_a6_deps {
+            evidence.record_a6(deps);
+        }
         for (sp, deps) in &a6_k_sites {
             if tu_cmp_paths(cs, sp, &sigma_path) != std::cmp::Ordering::Greater {
                 evidence.record_a6(deps);
@@ -9978,8 +10017,31 @@ fn analyze_instance(
                 .get(&gsym)
                 .is_some_and(|e| e.user_def && !e.unstable && !e.multiple_def_sites)
     });
+    let sound_guard_a6 = if sound_guard.is_some() {
+        None
+    } else {
+        raw.top_guard_candidate.and_then(|(opener, gsym)| {
+            let def_hash = raw.direct_guard_define_hash?;
+            if !confirmed_guards.contains(&opener) || table.all_unstable {
+                return None;
+            }
+            let e = table.entries.get(&gsym)?;
+            if !e.user_def
+                || !e.live_user_def
+                || e.multiple_def_sites
+                || e.unstable_a6
+                || !e.a6_deps.is_admissible()
+            {
+                return None;
+            }
+            Some((opener, def_hash, e.a6_deps.clone()))
+        })
+    };
     let sound_guard_opener = sound_guard.map(|(opener, _)| opener);
+    let sound_guard_opener_a6 =
+        sound_guard_a6.as_ref().map(|(opener, _, deps)| (*opener, deps.clone()));
     let guard_shield = sound_guard.and(raw.direct_guard_define_hash);
+    let shield_at_a6 = sound_guard_a6.map(|(_, def_hash, deps)| (def_hash, deps));
     // `#pragma once` in the main file is ignored unless the main file is
     // compiled as a header (`opts.main_is_header`); `pp.onces()` records only
     // directives that took effect.
@@ -10009,7 +10071,9 @@ fn analyze_instance(
             top_brace_min: 0,
             has_opaque_top_hot: false,
             sound_guard_opener: None,
+            sound_guard_opener_a6: None,
             shield_at: None,
+            shield_at_a6: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
             all_macro_ops: FxHashSet::default(),
@@ -11986,7 +12050,9 @@ fn analyze_instance(
         top_brace_min,
         has_opaque_top_hot,
         sound_guard_opener,
+        sound_guard_opener_a6,
         shield_at,
+        shield_at_a6,
         dead_ifndef_guard: raw.dead_ifndef_guard,
         macro_ops,
         all_macro_ops,
@@ -14291,7 +14357,9 @@ mod tests {
                 top_brace_min: 0,
                 has_opaque_top_hot: false,
                 sound_guard_opener: None,
+                sound_guard_opener_a6: None,
                 shield_at: None,
+                shield_at_a6: None,
                 dead_ifndef_guard: None,
                 macro_ops: Vec::new(),
                 all_macro_ops: FxHashSet::default(),
@@ -14369,7 +14437,9 @@ mod tests {
             top_brace_min: 0,
             has_opaque_top_hot: false,
             sound_guard_opener: None,
+            sound_guard_opener_a6: None,
             shield_at: None,
+            shield_at_a6: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
             all_macro_ops: FxHashSet::default(),
