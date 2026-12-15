@@ -15896,6 +15896,114 @@ fn wp5309_annotation_positions_in_arguments_and_skipped_expressions() {
     }
 }
 
+/// [cpp.subst], [cpp.stringize]: BEGIN supplies the opening parenthesis
+/// from a replacement list. A raw semicolon or brace cannot end the call.
+#[test]
+fn wp5309_annotation_inside_macro_supplied_parentheses() {
+    let dir = scratch::scratch("wp5309-replacement-paren");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let ignore = "#define IGNORE(...)\n#define BEGIN IGNORE(";
+    for (defs, body) in [
+        (ignore, "BEGIN ; API int discarded; )"),
+        (ignore, "BEGIN { API int discarded; } )"),
+        ("#define ID(...) __VA_ARGS__\n#define BEGIN ID(", "BEGIN ; API int variable; )"),
+        (
+            "#define S2(...) #__VA_ARGS__\n#define S1(...) S2(__VA_ARGS__)\n#define BEGIN S1(",
+            "const char *spelled = BEGIN ; API int f(); );",
+        ),
+    ] {
+        let source = format!(
+            "#include \"port.h\"\n{defs}\nAPI int valid();\n{body}\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &source, &[]);
+            compile_with_clang(cc, dir.as_ref(), &source, &WP5309_EMPTY_FLAGS);
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
+    }
+}
+
+/// [cpp.cond]: an unobserved arm can start an invocation that discards
+/// the declaration. The preceding declaration boundary cannot cross it.
+#[test]
+fn wp5309_annotation_after_skipped_invocation_opener() {
+    let dir = scratch::scratch("wp5309-skipped-opener");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let source = r#"#include "port.h"
+#define IGNORE(...)
+API int valid();
+#if HIDE
+IGNORE(
+#endif
+API int hidden();
+#if HIDE
+)
+#endif
+namespace legacy { int moved(); }
+"#;
+    let visible = format!("{source}int check() {{ return ::hidden(); }}");
+    // A variable of the same name would conflict with a surviving function.
+    let hidden = format!("{source}int hidden;");
+    for (cc, compat) in [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")] {
+        for flags in [&[][..], WP5309_EMPTY_FLAGS.as_slice()] {
+            compile_with_clang(cc, dir.as_ref(), &visible, flags);
+            compile_with_clang(cc, dir.as_ref(), &hidden, &[flags, &["-DHIDE=1"]].concat());
+        }
+        wp5309_assert_unproved_position(dir.as_ref(), compat, source);
+    }
+}
+
+/// [cpp.concat], [cpp.subst]: neither a pasted expansion nor a latent
+/// invocation in skipped text has a checked raw API token at the use site.
+#[test]
+fn wp5309_pasted_annotation_changes_variadic_operand_emptiness() {
+    let dir = scratch::scratch("wp5309-pasted-operand");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let preamble = r#"#include "port.h"
+#define SECOND(a, b, ...) b
+#define OPENQ(...) SECOND(__VA_OPT__(;,) int live_open;, namespace q {, )
+#define CLOSEQ(...) SECOND(__VA_OPT__(;,) int live_close;, }, )
+#define CAT(a, b) a##b
+API int valid();
+"#;
+    let pasted = "OPENQ(CAT(A, PI))\nint inner_marker();\nCLOSEQ(CAT(A, PI))";
+    let skipped = format!("#if PASTE_ON\n{pasted}\n#endif");
+    let wrappers = r"#if PASTE_ON
+#define OPEN_IT OPENQ(CAT(A, PI))
+#define CLOSE_IT CLOSEQ(CAT(A, PI))
+#else
+#define OPEN_IT
+#define CLOSE_IT
+#endif
+OPEN_IT
+int inner_marker();
+CLOSE_IT";
+    let enabled = ["-DPASTE_ON=1"];
+    for (body, flags) in
+        [(pasted, &[][..]), (skipped.as_str(), enabled.as_slice()), (wrappers, enabled.as_slice())]
+    {
+        let source = format!("{preamble}{body}\nnamespace legacy {{ int moved(); }}\n");
+        let live =
+            format!("{source}int check() {{ return ::inner_marker() + live_open + live_close; }}");
+        let empty = format!("{source}int check() {{ return q::inner_marker(); }}");
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &live, flags);
+            compile_with_clang(
+                cc,
+                dir.as_ref(),
+                &empty,
+                &[flags, WP5309_EMPTY_FLAGS.as_slice()].concat(),
+            );
+            // Keep PASTE_ON off in the observed run for both skipped twins.
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
+    }
+}
+
 #[test]
 fn wp5309_live_log_paste_stays_held() {
     let dir = scratch::scratch("wp5309-log");
