@@ -477,7 +477,7 @@ impl Sites<'_> {
         }
     }
     fn scan(&mut self, index: &NeutralityIndex<'_>, file: FileId, base: Loc, name: &str) -> bool {
-        use TokKind::{Identifier as Id, Punct as P};
+        use TokKind::Punct as P;
         self.nested_arm = false;
         let mut lexer = Lexer::new(self.sm, self.syms, file, base, index.opts);
         lexer.set_keep_comments(false);
