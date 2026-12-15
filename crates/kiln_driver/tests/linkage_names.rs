@@ -199,16 +199,7 @@ fn symbol_sets_match_objects() {
         ] {
             assert!(variants.contains(&v), "{v:?}");
         }
-        for (name, state) in [
-            ("_Z6squareIiET_S0_", Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration)),
-            ("_Z6squareIlET_S0_", Emission::Always(Always::WeakOdr)),
-            ("_Z6squareIdET_S0_", Emission::OnUse(OnUse::ImplicitInstantiation)),
-        ] {
-            assert!(
-                tu.entities.iter().any(|e| e.emission == state && names(e).contains(name)),
-                "{name}"
-            );
-        }
+        check_instantiations(&tu);
     }
 }
 
@@ -477,5 +468,18 @@ fn shared_objects_belong_to_each_using_group() {
         assert_eq!(objects["_ZTAXtl1PLi1EEE"].len(), 3, "{objects:?}");
         assert_eq!(objects["_ZTAXtl1PLi2EEE"].len(), 2, "{objects:?}");
         assert!(!names(row(&tu, "private_temp")).iter().any(|s| s.starts_with("_ZGR")));
+    }
+}
+
+fn check_instantiations(tu: &TuLinkage) {
+    for (name, state) in [
+        ("_Z6squareIiET_S0_", Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration)),
+        ("_Z6squareIlET_S0_", Emission::Always(Always::WeakOdr)),
+        ("_Z6squareIdET_S0_", Emission::OnUse(OnUse::ImplicitInstantiation)),
+    ] {
+        assert!(
+            tu.entities.iter().any(|e| e.emission == state && names(e).contains(name)),
+            "{name}"
+        );
     }
 }

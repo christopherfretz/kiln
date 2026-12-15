@@ -1,9 +1,10 @@
 //! Auxiliary objects without a stand-alone external declaration.
 use super::{
-    Always, DeclFlags, DeclId, Elsewhere, Emission, LinkageSymbol, LinkageVariant as V, OnUse,
-    Record, mangle, symbol,
+    Always, DeclId, Elsewhere, Emission, LinkageSymbol, LinkageVariant as V, OnUse, Record, mangle,
+    symbol,
 };
 use kiln_ast::ArgListId;
+use kiln_ast::expr::ExprKind;
 use kiln_ast::types::ArgView;
 
 impl Record<'_> {
@@ -53,41 +54,46 @@ impl Record<'_> {
             return;
         }
         let Some((_, spec)) = self.ast.spec_info(d) else { return };
-        let mut stack = vec![spec.args];
-        while let Some(args) = stack.pop() {
-            self.parameter_list(args, &mut stack, out);
+        if !self.has_structural_argument(spec.args) {
+            return;
+        }
+        let ast = self.ast;
+        let mut objects = Vec::new();
+        // Template parameter objects are interned by value across the TU.
+        // A global REFERENCED bit alone would charge ignore<P{1}> when
+        // only addr<P{1}> reads p. Follow the instantiated replacements.
+        for decl in ast.redecls_of(d) {
+            kiln_ast::dump::for_each_decl_expr(ast, decl, |e| {
+                if ast.exprs.get(e).kind() == ExprKind::DeclRefExpr {
+                    let target = ast.exprs.decl(e);
+                    if ast.decls.get(target).kind() == super::DeclKind::TemplateParamObject
+                        && !objects.contains(&target)
+                    {
+                        objects.push(target);
+                    }
+                }
+            });
+        }
+        for obj in objects {
+            if !mangle::is_internal_symbol(ast, obj) {
+                let name = mangle::mangle_param_object(ast, &mut self.anon, obj);
+                out.push(symbol(V::TemplateParameterObject, name, Emission::OnUse(OnUse::Inline)));
+            }
         }
     }
 
-    fn parameter_list(
-        &mut self,
-        args: ArgListId,
-        stack: &mut Vec<ArgListId>,
-        out: &mut Vec<LinkageSymbol>,
-    ) {
+    fn has_structural_argument(&self, args: ArgListId) -> bool {
         let ast = self.ast;
-        for a in ast.types.args(args) {
-            match a.view() {
-                ArgView::Pack(pack) => stack.push(pack),
-                ArgView::Value { ty, value } if ast.types.as_record(ty).is_some() => {
-                    let key = ast.types.reflection_arg_key(value);
-                    let Some(obj) = ast.templates.param_object(key) else { continue };
-                    if !ast.decls.get(obj).has(DeclFlags::REFERENCED)
-                        || mangle::is_internal_symbol(ast, obj)
-                    {
-                        continue;
-                    }
-                    let name = mangle::mangle_param_object(ast, &mut self.anon, obj);
-                    if !out.iter().any(|s| s.name.as_ref() == name) {
-                        out.push(symbol(
-                            V::TemplateParameterObject,
-                            name,
-                            Emission::OnUse(OnUse::Inline),
-                        ));
-                    }
+        let mut stack = vec![args];
+        while let Some(list) = stack.pop() {
+            for arg in ast.types.args(list) {
+                match arg.view() {
+                    ArgView::Pack(pack) => stack.push(pack),
+                    ArgView::Value { ty, .. } if ast.types.as_record(ty).is_some() => return true,
+                    _ => {}
                 }
-                _ => {}
             }
         }
+        false
     }
 }

@@ -132,7 +132,7 @@ impl Record<'_> {
         {
             return Ok(());
         }
-        // Cg::emit_static_local uses linkonce_odr for the local storage
+        // Cg::static_local uses linkonce_odr for the local storage
         // and its guard even when the enclosing definition is retained.
         let emission = if matches!(emission, Emission::Elsewhere(_)) {
             emission
