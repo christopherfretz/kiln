@@ -1,0 +1,18 @@
+integration/next (best effort; never a landing input)
+main 0244d338cedf190d1653cb29337fe9cdf372910d
+pr -1785 r4 ext/wp-5301 c67dd012a1e3ee524365be029dabea3afb92673e (pin chain; contains -1781 r2 and -1780 r2; clean merge)
+pr -1780 r4 ext/wp-5296 165d8352c9afa817374ec8ea6b95e3a79e3c175c (r4 lazy-arm per-command prove; kept entered-include fallback guards and sole stdint receipt; dispatcher keeps SkippedDefine/MacroAlias match)
+pr -1790 r2 #1785 bcb691d3bec1db7e2656d1b9d6923483dbeaee80 (on pin chain r2; compiler_call ConditionReach + prove_boolean_argument union)
+pr -1787 r2 #1784 c00236ce3f4f4bd9b6fd559ac177cd423e48b9f4 (conditional_member_defs + non_specifier_def union)
+pr -1793 r2 ext/wp-5309 881fffbcee8a9d93a8957bc1956a66af02b5c860 (main's A5-first try_waive_hazard with options signatures; numeric/compiler-call or export_annotation)
+pr -1788 ext/wp-5304 0d166641a3abdcf51fd772499bc6e4cfd9f9e7f0 (prove split: definition_targets + prove_definitions (eager) / prove (lazy arms); options signatures)
+pr -1789 ext/wp-5305 8255e71b712d2a3bc166e010123259c3f92345fa (clean merge)
+pr -1778 r2 #1769 3dc6c15fe487e6e0e60aeb057b8c36f9518f82ee (A5Deps Known(set, arms) + Unknown(cause) union; call sites take options)
+pr -1796 #1789 b27b56c271ca53865b033db375f13bf6d9a08f07 (on -1793 r1, an ancestor of r2; mod pieces + skipped_definition)
+pr -1797 ext/wp-5314 c31651e3afd342265ac48a467a3f3eee35ddbe3e (close_aliases moved with finalize after local brackets; CondDirectiveScan field union)
+pr -1799 ext/wp-5317 909f63b99e172faf096eef37a5a220ad97b53fa3 (guarded_fallback_arm in definition_targets; guarded_alias_proofs param after any_unread; Unknown(_)/Known(..) adapt)
+pr -1800 ext/wp-5318 f2896ccea37b2065e81c6a191a8290bd002c1f5a (enum_alias after 3-arg analyze_pp_def_neutrality; duplicate pp field dropped)
+pr -1808 ext/wp-5325 60d44db09924a782a24374c0fa5dd815338d1ae4 (skipped #undef + live_constant in definition_targets)
+pr -1807 ext/wp-5324 89e1ec4026a47a2af6fcdc7113499a98210d5f3a (general attribute annotations + -1793 r2 selector_receipts)
+skipped none (-1794 e784b643a and -1798 14bb4d589 excluded; no listed input contains either)
+known: placement 135 passed, 17 failed. 11 diag==normal equality pins (-1778 forked collector): wp5277 x2, wp5304_r4_h3 x3, wp5305 rule_e_a6_guard_shield x6. 6 semantic: wp5317 x2 and wp5325 x2 expect Known A5 but get Unknown (main's A5-first waiver vs the combined A5+A6 route); wp5313 expects Unknown(SkippedDefine) but -1780 r4/-1799 fallback proof yields HeadNeutral; wp5324_noinline_declspec unwrap on None
