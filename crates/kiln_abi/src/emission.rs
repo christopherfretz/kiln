@@ -26,6 +26,7 @@ use kiln_ast::templates::SpecKind;
 
 use crate::mangle;
 
+mod modules;
 mod variables;
 pub use variables::VariableInstantiation;
 
@@ -70,8 +71,8 @@ pub enum Emission {
 pub enum Always {
     /// A strong (`external`) definition.
     Strong,
-    /// A `weak_odr` definition (an explicit instantiation definition,
-    /// [temp.explicit]/10).
+    /// A `weak_odr` definition, including explicit instantiation definitions
+    /// ([temp.explicit]/10) and exported thread-local wrappers.
     WeakOdr,
     /// A `weak` definition (GNU `weak`, not inline): another object
     /// file's strong definition overrides it at link time.
@@ -87,8 +88,11 @@ pub enum Always {
 /// Why a definition is emitted on use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OnUse {
+    /// A wrapper for a discardable TLS definition, emitted as `weak_odr` on demand.
+    WeakOdr,
     /// An inline function (or a vtable whose key function is inline, or
-    /// a class without a key function), `linkonce_odr`.
+    /// a class without a key function), or a client-side TLS wrapper for
+    /// storage supplied elsewhere, `linkonce_odr`.
     Inline,
     /// Explicitly defaulted on its first declaration, or implicitly
     /// declared: defined where odr-used ([dcl.fct.def.default]/5), inline

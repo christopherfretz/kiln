@@ -1,6 +1,7 @@
 //! Variable linkage decisions shared with object generation.
-use kiln_ast::decl::{DeclKind, TemplLinkKind};
+use kiln_ast::decl::{DeclKind, TemplLinkKind, TlsKind};
 use kiln_ast::expr::{CastKind, ExprKind};
+use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{DeclId, ExprId};
 
@@ -18,6 +19,40 @@ pub enum VariableInstantiation {
 }
 
 impl Emit<'_> {
+    /// For the extending variable `vfirst` of a lifetime-extended
+    /// temporary: `Some(true)` when an imported named-module unit defines
+    /// it, `Some(false)` when this unit, a module unit other units can
+    /// import, does; then the temporary is one external symbol rather than
+    /// a copy per unit (clang 22 makes it `internal` in the module unit and
+    /// `available_externally` in an importer, which then fails to link;
+    /// WP-1653). `None` otherwise, and for an internal, inline, templated
+    /// or `thread_local` variable.
+    pub fn module_shared_temporary(&self, vfirst: DeclId, static_local: bool) -> Option<bool> {
+        let ast = self.ast;
+        let mt = &ast.modules;
+        if !mt.active {
+            return None;
+        }
+        let owner = mt.owner(vfirst);
+        if !owner.purview
+            || static_local
+            || mangle::is_internal_symbol(ast, vfirst)
+            || self.var_is_inline(vfirst)
+            || self.var_instantiation_linkage(vfirst).is_some()
+            || ast.decls.var(vfirst).is_some_and(|v| v.spec.tls() != TlsKind::None)
+        {
+            return None;
+        }
+        if mt.is_imported_named_unit(owner.unit) {
+            return Some(true);
+        }
+        let importable = owner.unit == 0
+            && mt.units.first().is_some_and(|u| {
+                u.kind.is_interface() || u.kind == UnitKind::PartitionImplementation
+            });
+        importable.then_some(false)
+    }
+
     /// Any redeclaration with an inline specifier, including an implied one.
     pub fn var_is_inline(&self, d: DeclId) -> bool {
         let ast = self.ast;

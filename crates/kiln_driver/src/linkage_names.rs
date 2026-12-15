@@ -21,6 +21,9 @@ pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 mod attribution;
 pub use attribution::{AttributionUnknown, DependencyMatches, LinkageDependency, Undetermined};
 use attribution::{Attributor, ReverseIndex};
+mod modules;
+mod nested;
+mod objects;
 mod rtti;
 mod variables;
 
@@ -29,7 +32,7 @@ mod variables;
 pub struct TuLinkage {
     /// The main file, when the driver entered one.
     pub main_file: Option<Arc<str>>,
-    /// One row group per first declaration. No internal- or no-linkage entities.
+    /// One row group per first declaration, then module unit groups.
     pub entities: Vec<LinkageEntity>,
     reverse: ReverseIndex,
 }
@@ -46,6 +49,8 @@ pub struct LinkageLocation {
 /// Which declaration owns the group of ABI names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkageKind {
+    /// A named module interface unit or partition (including imports).
+    ModuleUnit,
     /// A free or member function.
     Function,
     /// A namespace-scope variable or variable template specialization.
@@ -61,6 +66,8 @@ pub enum LinkageKind {
 /// Which entry point or object a symbol denotes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LinkageVariant {
+    /// An Itanium module initialization function.
+    ModuleInitializer,
     /// Ordinary function or object.
     Ordinary,
     /// Complete-object constructor.
@@ -91,6 +98,10 @@ pub enum LinkageVariant {
     PointerTypeInfoName,
     /// A function's externally visible inline static local.
     StaticLocal,
+    /// A lifetime-extended temporary with external linkage.
+    ReferenceTemporary,
+    /// A class-type non-type template parameter object.
+    TemplateParameterObject,
     /// Dynamic initialization guard.
     Guard,
     /// Thread-local wrapper.
@@ -132,7 +143,7 @@ pub struct LinkageSymbol {
 /// An entity and the complete set of names it contributes to the ABI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkageEntity {
-    /// First declaration in this parse, for further AST queries only.
+    /// First declaration in this parse, or the TU for a module unit.
     pub decl: DeclId,
     /// Opaque verification identity, normalized for the requested move.
     pub key: Option<Box<[u8]>>,
@@ -144,7 +155,8 @@ pub struct LinkageEntity {
     pub location: Option<LinkageLocation>,
     /// Source of the visible definition, even when imported or suppressed.
     pub definition: Option<LinkageLocation>,
-    /// Whether that definition is in the current unit.
+    /// Whether this unit defines the entity, including an imported
+    /// discardable variable whose storage this unit can provide.
     pub defined_here: bool,
     /// Definition supplying the primary symbol, if identifiable. In particular,
     /// a visible GNU inline body is not evidence of a provider.
@@ -161,7 +173,7 @@ pub struct LinkageEntity {
     pub inline_odr: bool,
     /// For a class with a key function, whether this TU defines it.
     pub holds_key_function: Option<bool>,
-    /// Primary definition status. `NoSymbol` has an empty set, never a guessed spelling.
+    /// Primary definition status. Nested objects have their own status.
     pub emission: Emission,
     /// Complete symbol set or the reason the entire set is unavailable.
     pub symbols: Result<Box<[LinkageSymbol]>, LinkageUnknown>,
@@ -173,7 +185,9 @@ pub struct LinkageEntity {
 /// For split moves use [`linkage_names_after_move`] on the pre image and
 /// `linkage_names(&post, None)` on the overlay image. Request
 /// [`crate::front_end::FrontEndOptions::static_init_facts`] to resolve
-/// guards and dynamic TLS. An unknown set must never compare as an empty set.
+/// guards and dynamic TLS. Compare each symbol’s own emission state.
+/// A retained TLS variable can have on-use wrapper and initialization
+/// entry points. An unknown set must never compare as an empty set.
 #[must_use]
 pub fn linkage_names(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> TuLinkage {
     collect(fe, false, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
@@ -247,6 +261,9 @@ struct Record<'a> {
     files: FxHashMap<FileId, Arc<str>>,
     locals: FxHashMap<DeclId, Vec<DeclId>>,
     attribution: Option<Attributor>,
+    nested: FxHashMap<DeclId, Vec<(DeclId, LinkageKind)>>,
+    temporaries: FxHashMap<DeclId, Vec<u32>>,
+    has_parameter_objects: bool,
 }
 
 fn collect(
@@ -275,15 +292,33 @@ fn collect(
         files: FxHashMap::default(),
         locals: FxHashMap::default(),
         attribution: trace.then(|| Attributor::new(fe)),
+        nested: FxHashMap::default(),
+        temporaries: FxHashMap::default(),
+        has_parameter_objects: false,
     };
     if trace {
         record.anon.enable_name_trace();
     }
     let mut decls = Vec::new();
+    let mut classes = Vec::new();
     for d in ast.decls.ids() {
         let decl = ast.decls.get(d);
         let k = decl.kind();
         let kind = match k {
+            DeclKind::TemplateParamObject => {
+                record.has_parameter_objects = true;
+                continue;
+            }
+            DeclKind::LifetimeExtendedTemporary => {
+                if let Some(t) = ast.decls.lifetime_extended(d) {
+                    record
+                        .temporaries
+                        .entry(ast.first(t.extending))
+                        .or_default()
+                        .push(t.mangling_index);
+                }
+                continue;
+            }
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
                 if ast.is_function_local(d) && ast.is_static_local(d) {
                     if let Some(f) = mangle::enclosing_function(ast, d) {
@@ -312,21 +347,25 @@ fn collect(
         let linkage = ast.linkage(d);
         if matches!(linkage, Linkage::External | Linkage::Module) {
             decls.push((d, kind, linkage));
+        } else if let Some(owner) = record.nested_owner(d, kind) {
+            record.nested.entry(owner).or_default().push((d, kind));
+        } else {
+            continue;
+        }
+        if kind == LinkageKind::Class {
+            classes.push(d);
         }
     }
-    record.descriptors = rtti::demands(
-        ast,
-        opts.rtti,
-        decls.iter().filter_map(|&(d, k, _)| (k == LinkageKind::Class).then_some(d)),
-    );
+    record.descriptors = rtti::demands(ast, opts.rtti, classes.into_iter());
     decls.retain(|&(d, k, _)| {
         k != LinkageKind::Enum
             || record.descriptors.descriptors.contains_key(&d)
             || record.descriptors.unsupported.contains(&d)
     });
     let main_file = fe.main_file.map(|f| record.path(f));
-    let entities: Vec<_> =
+    let mut entities: Vec<_> =
         decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    record.module_units(&mut entities);
     let reverse = ReverseIndex::new(&entities);
     TuLinkage { main_file, entities, reverse }
 }
@@ -405,16 +444,8 @@ impl Record<'_> {
         }
     }
 
-    fn entity(
-        &mut self,
-        d: DeclId,
-        kind: LinkageKind,
-        linkage: Linkage,
-        key: Option<Box<[u8]>>,
-    ) -> LinkageEntity {
-        let ast = self.ast;
-        let def = self.definition(d, kind);
-        let emission = match kind {
+    fn emission(&self, d: DeclId, kind: LinkageKind, def: Option<DeclId>) -> Emission {
+        match kind {
             LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
             LinkageKind::Class => match self.emit.class(d) {
                 Emission::NoSymbol(NoSymbol::NotDynamic)
@@ -426,7 +457,19 @@ impl Record<'_> {
             },
             LinkageKind::Function => self.function_emission(d, def),
             _ => self.variable_emission(d, def),
-        };
+        }
+    }
+
+    fn entity(
+        &mut self,
+        d: DeclId,
+        kind: LinkageKind,
+        linkage: Linkage,
+        key: Option<Box<[u8]>>,
+    ) -> LinkageEntity {
+        let ast = self.ast;
+        let def = self.definition(d, kind);
+        let emission = self.emission(d, kind, def);
         let mut qualified_name = String::new();
         AstNames::new(ast).write_qualified_spec_name(d, &mut qualified_name);
         let key_function = (kind == LinkageKind::Class
@@ -443,9 +486,11 @@ impl Record<'_> {
             }
             _ => None,
         };
+        let local_storage = matches!(kind, LinkageKind::Variable | LinkageKind::StaticMember)
+            && matches!(emission, Emission::Always(_) | Emission::OnUse(_));
         let provider_unit = provider_decl.and_then(|decl| {
             let owner = ast.modules.owner(decl).unit;
-            if owner == 0 || !self.emit.owned_by_imported_unit(decl) {
+            if local_storage || owner == 0 || !self.emit.owned_by_imported_unit(decl) {
                 self.main.map(|file| self.path(file))
             } else {
                 ast.modules.units.get(usize::from(owner)).map(|info| Arc::from(info.key.as_str()))
@@ -465,19 +510,14 @@ impl Record<'_> {
         // obligation can still invalidate that proof.
         let mut symbols = if key.is_none() && !matches!(emission, Emission::NoSymbol(_)) {
             Err(LinkageUnknown::Identity)
-        } else if self.descriptors.unsupported.contains(&d) {
-            Err(LinkageUnknown::Descriptor)
         } else {
-            match emission {
-                Emission::Unknown(why) => Err(LinkageUnknown::Emission(why)),
-                Emission::NoSymbol(_) => Ok(Vec::new()),
-                _ => match kind {
-                    LinkageKind::Class | LinkageKind::Enum => self.class_names(d, emission),
-                    LinkageKind::Function => self.function_names(d, emission),
-                    _ => self.variable_names(d, def, emission),
-                },
-            }
+            self.group_names(d, kind, def, emission)
         };
+        // A primary NoSymbol can still own nested names or template
+        // parameter objects. Only a truly empty group needs no key.
+        if key.is_none() && symbols.as_ref().is_ok_and(|rows| !rows.is_empty()) {
+            symbols = Err(LinkageUnknown::Identity);
+        }
         let bad_expr = !self.anon.take_unmangleable().is_empty();
         let order_dependent = self.anon.take_order_dependent_ids();
         if !self.anon.take_unlaid_member_pointers().is_empty()
@@ -495,10 +535,11 @@ impl Record<'_> {
             qualified_name: qualified_name.into(),
             location: self.location(d),
             definition: def.and_then(|r| self.location(r)),
-            defined_here: def.is_some_and(|r| !self.emit.owned_by_imported_unit(r)),
+            defined_here: def
+                .is_some_and(|r| local_storage || !self.emit.owned_by_imported_unit(r)),
             provider: provider_decl.and_then(|r| self.location(r)),
             provider_unit,
-            module: ast.module_attachment(d).map(Arc::from),
+            module: modules::attachment(ast, d),
             language: ast.language_linkage(d),
             inline_odr,
             holds_key_function,

@@ -2684,10 +2684,34 @@ external or module linkage, inline/ODR flag, source sites, provider and
 module information. Physical locations pair a file spelling with a
 zero-based byte offset, following macro expansion to the caller. Nested
 symbol rows inherit the group's metadata, with their own ABI variant,
-spelling and emission state. Internal and no-linkage declarations are
-excluded. Externally visible static locals and their guards belong to
-the function that gives them linkage. Template patterns contribute
+spelling and emission state. Internal and no-linkage declarations have
+no independent group. The ABI can still give an enclosing inline or
+instantiated entity externally visible names. Collect those names using
+the object generator's visibility rules and the semantic owner chain.
+This includes closure call operators in inline variable initializers,
+local class members, structors, virtual tables, RTTI, static locals and
+guards. A nested entry has its own emission decision. A failure anywhere
+in the chain invalidates the whole group. Template patterns contribute
 through their named or instantiated specializations.
+
+A shared lifetime-extended temporary (`_ZGR`) belongs to the extending
+variable, or to its enclosing function for a local static. Exclude the
+TU-private copy created for an ordinary non-inline reference. A template
+parameter object (`_ZTA`) can be shared by value across specializations.
+Each using specialization lists the on-use object once, including when
+a pack contains the same value more than once.
+
+A named module interface or partition has one `ModuleUnit` group for
+its `_ZGIW` initializer. These groups follow the declaration groups,
+first the current unit if applicable, then its direct named imports in
+object generation order. Imported initializers are declarations supplied
+by their units, including when the object generator can omit a call
+because the imported unit has no work to run. The AST has no declaration
+for the initializer. Its `decl` is the translation unit and its opaque
+key extends the terminal TU identity with the module and partition name.
+The key is the same in the provider and every importer. A member's module
+attachment follows its enclosing type and a specialization's follows its
+template, even when the declaration was built in an importer.
 
 For a namespace split, call `linkage_names_after_move(fe, &movement)`
 on the original image with the verification session's `DeclIdentityMove`.
@@ -2702,9 +2726,10 @@ diagnostic name and position in the vector are not cross-image keys.
 
 The symbol set is either complete or `Err(LinkageUnknown)`. Unsupported
 attribute or mangling evidence, unavailable layout and undecided
-initialization invalidate the entire group. A known `NoSymbol` has an
-empty set even if the declaration has no comparison key. An independent
-descriptor obligation still applies. Every nonempty group requires a key.
+initialization invalidate the entire group. A primary `NoSymbol`
+contributes no primary name. Independent descriptor obligations, nested
+names and template parameter objects still belong to its group. An empty
+group needs no comparison key. Every nonempty group requires one.
 Preserve unknown results when replaying a shard.
 Treating an unknown set as empty can mask a missing provider.
 
@@ -2727,12 +2752,38 @@ provide a definition. In particular, an extern template, a GNU inline
 body and a definition owned by an imported module can require another
 object. `provider_unit` identifies the supplying main file or imported
 unit when known. `OnUse` is conditional, including the entry points of
-unused implicit members. An undefined TLS object may still have an
-on-use wrapper in its client. The shared variable rules in `Emit` cover
-discardability, instantiation kind and initializer side effects. An
-initializer requiring startup work can retain an otherwise discardable
-object, and a constant-initialized non-discardable `thread_local`
-definition exports a wrapper without a dynamic initialization function.
+unused implicit members. The shared variable rules in `Emit` cover
+discardability, instantiation kind and initializer side effects.
+Imported non-discardable storage belongs to the defining module. A
+discardable inline variable, static data member or implicit instantiation
+can supply storage in the importer. The importer records its own
+emission, guard and shared reference temporary as it would for a local
+definition. Its `provider_unit` then identifies the current TU while
+`module` still identifies the attachment. Unavailable initializer
+evidence invalidates the group.
+
+TLS entry points are distinct from their storage. An initializer with
+side effects can retain a discardable variable and guard even in a TU
+that never calls its wrapper. In that TU neither the wrapper (`_ZTW`)
+nor its initialization alias (`_ZTH`) is mandatory.
+
+| Storage | Wrapper | Dynamic initialization entry |
+| --- | --- | --- |
+| Non-discardable definition | Always, `weak_odr` | Always, with the storage's linkage |
+| Discardable definition | On use, `weak_odr` | On use, with the storage's `linkonce_odr` linkage |
+| Supplied elsewhere, including an extern instantiation | On use, `linkonce_odr` | Supplied elsewhere, referenced weakly |
+
+A non-discardable provider exports the wrapper even for a constant
+initializer. A declaration with `constinit` still needs a wrapper if
+destruction requires registration. A use while a template initializer
+is pending can request a wrapper even if the initializer later folds,
+in which case no initialization alias is needed. When weak or
+`selectany` storage could acquire an alias through a different ordered
+TLS initializer, report unknown for the group. For an implicit instantiation
+the on-use initialization entry carries `OnUse::ImplicitInstantiation`.
+An explicit instantiation definition supplies a `weak_odr` alias.
+These distinctions follow object generation's decision to create each
+alias while emitting the wrapper body.
 
 ### Template specializations (WP-5342)
 
