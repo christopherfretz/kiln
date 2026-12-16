@@ -103,6 +103,29 @@ fn conversion_template_specialization_and_instantiation() {
     });
 }
 
+/// [class.conv.fct], [temp.expl.spec], [temp.explicit]. The enclosing
+/// namespace is implicit on both declarations. Only the conversion type
+/// supplies an unmatched template argument.
+#[test]
+fn conversion_template_separates_the_implicit_namespace_prefix() {
+    let src = "namespace a { struct S {}; }
+namespace n {
+struct X { template<class T> operator T(); };
+template<class T> X::operator T() { return T{}; }
+template<> X::operator a::S() { return {}; }
+template X::operator a::S*();
+}
+";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let namespace = namespace_key(fe, "n");
+        for symbol in ["_ZN1n1XcvT_IN1a1SEEEv", "_ZN1n1XcvT_IPN1a1SEEEv"] {
+            check_key(&tu, symbol, &namespace, &[], Some(SiteCause::NotWritten));
+            check(&tu, symbol, "a::S", &[], Some(SiteCause::ConversionTemplate));
+        }
+    });
+}
+
 /// [dcl.fct.spec], [class.conv.fct]. The explicit-specifier operand
 /// at 59 is not a third spelling of the conversion type.
 #[test]
