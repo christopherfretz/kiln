@@ -159,6 +159,16 @@ fn d1_direct_pointer_and_ellipsis_calls_decay() {
     accepts("extern \"C\" int printf(const char*, ...);", "(printf(\"%s\", #expr), (expr))", 1);
 }
 
+// Default symbol visibility does not change argument passing or overload resolution.
+#[test]
+fn d1_default_visibility_preserves_pointer_decay() {
+    accepts(
+        "__attribute__((visibility(\"default\"))) int check(int v, const char*) { return v; }",
+        "check((expr), #expr)",
+        1,
+    );
+}
+
 #[test]
 fn d1_nested_stringize_and_each_concatenated_copy_decay() {
     accepts(&format!("{CHECK}\n{STR}"), "check((expr), XSTR(expr))", 1);
