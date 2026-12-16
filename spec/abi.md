@@ -2720,11 +2720,32 @@ on the original image with the verification session's `DeclIdentityMove`.
 Store that record with the original shard. Call `linkage_names(fe, None)`
 on the edited image in the existing overlay callback. For a whole
 namespace rename use the same `NamespaceRename` as `decl_identity_key`.
-Projection changes only the key. In particular, a declaration that stays
+Projection changes only the identity keys (`LinkageEntity::key` and
+`LinkageSymbol::member_key`). In particular, a declaration that stays
 in place can acquire a different symbol when a parameter's type moves.
-Compare groups by the opaque key, then compare variant and spelling
-within each group. A `DeclId` is local to one parse. The file offset,
-diagnostic name and position in the vector are not cross-image keys.
+Compare groups by the opaque key, then compare `(member_key, variant)`
+and spelling within each group. `LinkageSymbol::member_key` (`Option<Box<[u8]>>`,
+WP-5388) is `None` for the enclosing entity's own direct symbols and
+`Some(...)` for nested declarations (local classes, local-class members,
+closures, unnamed aggregates) and distinct auxiliary members (thunks,
+static locals, reference temporaries, construction vtables, pointer RTTI
+descriptors, template parameter objects). Each `member_key` encodes
+structural path, declaration-order discriminators, and move-normalized
+referenced declaration keys rather than raw namespace spellings or
+mangled names, so distinct members (such as overloaded local-class
+constructors sharing `C1`/`C2`) never collide and pre- and post-move
+records produce identical `(entity.key, member_key, variant)` keys.
+Identical adjustment-thunk entries for the same `(method, this, return)`
+adjustment (such as duplicate virtual-base destructor thunks produced
+across vtable layout paths) are deduplicated before emission while
+distinct adjustments and destructor variants remain separate, so every
+`Ok` entity group guarantees unique `(member_key, variant)` pairs across
+all rows. If a
+nonempty nested or auxiliary member cannot be given a move-normalized
+`member_key`, the group fails closed with `Err(LinkageUnknown::Identity)`
+(retaining its potential names in the reverse index). A `DeclId` is local
+to one parse. The file offset, diagnostic name and position in the vector
+are not cross-image keys.
 
 The symbol set is either complete or `Err(LinkageUnknown)`. Unsupported
 attribute or mangling evidence, unavailable layout and undecided
@@ -2862,16 +2883,37 @@ An uncertain operation has `Emission::Unknown(AnonymousSubobject)`,
 set has `Err(LinkageUnknown::Emission(AnonymousSubobject))`. An anonymous
 child has no separate key, so an uncertain child makes the containing
 symbol set uncertain, including the child's Itanium `Ut_` entries. The
-primary class's emission still describes its own vtable group. These
-answers withhold evidence where anonymous member deletion or move
+primary class's emission still describes its own vtable group. Under attributed linkage queries (`attributed_linkage_names` and
+`attributed_linkage_names_after_move`), these rows retain this uncertain
+emission and symbol-set contract while supplying conservative potential
+ABI spellings in `original_names` whenever the entire group mangles
+cleanly and certified dependency bounds when every row in the group also
+carries a complete, resolved `NameTrace` (see "Bounds for incomplete rows
+(WP-5356, WP-5382)").
+These answers withhold evidence where anonymous member deletion or move
 selection can differ between implementations and compatibility levels.
 They do not change overload resolution, diagnostics, ABI lowering or
 object emission.
 
-### Template specializations (WP-5342)
+### Template specializations (WP-5342) and local-class members (WP-5388)
 
 The record refines the general emission query after end-of-unit
-instantiations. A direct implicit function specialization with no
+instantiations. By `[class.local]/2`, a member function of a local class
+(including a class nested inside a local class, but not a namespace-scope
+`friend` declaration) cannot be defined outside its class definition. A
+bodiless local-class member function whose raw emission is
+`Elsewhere(NoDefinition)` therefore has no definition in any translation
+unit: if it is never odr-used, not virtual (referenced by the class's
+vtable), and not retained (`[[gnu::used]]` / constructor / destructor),
+it produces `NoSymbol(DeclarationOnly)` and contributes no symbol; if it
+is odr-used, virtual, or retained, it produces `Unknown(Invalid)` (failing
+the enclosing group with `Err(LinkageUnknown::Emission(Unknown::Invalid))`)
+rather than claiming `Elsewhere(NoDefinition)`. Deleted, implicitly
+declared, and explicitly defaulted local-class members retain their
+normal `NoSymbol(Deleted)` and `OnUse(NotUserProvided)` rules, and
+undefined members of non-local classes remain `Elsewhere(NoDefinition)`.
+
+A direct implicit function specialization with no
 definition, odr-use, virtual obligation, retention or module ownership
 may be a deduction candidate or exist only for an unevaluated operand.
 For `OnUse(ImplicitInstantiation)` and `Elsewhere(NoDefinition)` this
@@ -2978,6 +3020,43 @@ the bound. In both linkage modes, reject selections that split the
 chain before projection (§18.12.9 of spec/ast.md). A split could separate
 a C++ host from the declaration that supplies its C linkage.
 
+### Iterative declaration identity encoding and builtin templates (WP-5387)
+
+Cross-parse declaration identity keys (`decl_identity_key`,
+`DeclIdentityMove::declaration_key`, and overload-signature projection)
+use an explicit heap work stack with active-path cycle detection,
+byte-exact subtree span memoization for context-independent
+declarations and types, and fail-closed budgets of 32 KiB output bytes,
+16,384 work steps, and 2,048 queued work items (with immediate exit on
+output-byte overflow) rather than a fixed 48-level nesting depth
+cutoff, keeping the encoded key byte representation unchanged below
+those budgets. Deeply nested linear template instantiations (such as
+30-, 60-, or 200-level wrapper nests) therefore produce certified
+identities and exact attribution bounds rather than failing closed with
+`LinkageUnknown::Identity` and `DependencyBound::Uncertified`, while
+exponential-shape type or expression DAGs and cyclic declaration, type,
+argument list, qualifier, expression, or constant-value graphs fail
+closed with `None` in bounded linear work.
+
+Builtin templates declared at translation-unit scope
+(`__make_integer_seq`, `__type_pack_element`, `__builtin_common_type`)
+are admitted into cross-parse identity keys only while encoding the
+uninstantiated primary pattern of an instantiated member declaration
+whose own substituted signature (the signature emitted by the ABI
+mangler) is verified free of `DeclKind::BuiltinTemplate`. This allows
+instantiated member function templates whose enclosing-class return or
+parameter aliases expanded through `std::index_sequence_for<Args...>`
+(such as `zippy::begin_impl` and `zippy::end_impl`) to certify their
+identities and dependency bounds while keeping standalone builtin
+templates, dependent `__integer_pack(...)` expressions, and function
+templates whose emitted mangled signatures still reference a builtin
+template (such as `std::index_sequence_for<Rs...>` or
+`__type_pack_element<0, Ts...>`) refused (`LinkageUnknown::Identity`,
+`DependencyBound::Uncertified`) alongside genuinely unkeyable entities
+(local classes, internal linkage, unnamed non-linkage records) and
+unresolved traces. BMI instantiation keys (`entity_key`, `decl_key`,
+`value_bytes`, `subst_key`) retain their fixed BMI format limits.
+
 A known compatibility difference concerns a block declaration inside
 a lambda in an `extern "C++"` region nested in `extern "C"`. Kiln follows
 the innermost language linkage ([dcl.link]/4) at both levels. Clang 22
@@ -2996,6 +3075,21 @@ unnamed namespace keeps its internal linkage. In C++20 both
 form give an implicit instantiation on use. A constant-expression check
 alone does not require storage. Taking the address of `n<int>` emits
 a weak definition named `_Z1nIiE` at both compatibility levels.
+
+For selective moves (WP-5390), `DeclIdentityMove::specializations_without_template`
+is an input-order-independent query that walks every selected specialization
+in `DeclId` order and reports every one whose placement owner stays behind
+together with that staying owner as canonical `(specialization, owner)`
+pairs, while preserving `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)`
+unchanged for existing callers. Its per-specialization owners and selection
+validation errors (`InvalidNamespacePath`, `InvalidSelection`,
+`InvalidRetainedSpecialization`, `ConflictingSelection`) match
+`DeclIdentityMove::new` one-to-one. However, if any selected specialization's
+placement walk exhausts the depth budget, `specializations_without_template`
+returns `Err(DeclIdentityMoveError::Unkeyable(..))` (discarding any pairs
+found), even when `DeclIdentityMove::new` would first report
+`SpecializationWithoutTemplate` for an earlier failing specialization in
+input order.
 
 ### Symbol dependencies (WP-5336)
 
@@ -3108,12 +3202,22 @@ one spelling within a known group occupies a row with both indices.
 Neither failure removes a match elsewhere. Plain `linkage_names`
 leaves attribution at `NotRequested`.
 
-#### Bounds for incomplete rows (WP-5356)
+#### Bounds for incomplete rows (WP-5356, WP-5382)
 
 `TuLinkage::undetermined()` returns the full inventory before filtering.
 Each row has `original_names` for the actual parsed ABI spelling or
 complete group when known. A failed comparison key does not discard
-a complete mangling. A failed or partial mangling gives no name set.
+a complete mangling. On an `Emission::Unknown(AnonymousSubobject)` entity
+or group, `original_names` records the group's **potential ABI
+spellings**—a conservative superset of what codegen emits (deleted
+defaulted operations emit no symbol)—whenever the entire group mangles
+cleanly. Certified dependency bounds additionally require every row in
+the group to carry a complete, resolved `NameTrace`; an unresolved trace
+or unattributed query preserves `original_names` while leaving both
+bounds `Uncertified`. Any mangling failure, unsupported descriptor,
+layout error, or other `Emission::Unknown` error in the group withholds
+all evidence (`Uncertified` bounds and `original_names = None`, never a
+partial group). A failed or partial mangling gives no name set.
 `projected_names` holds verified target spellings when available. On
 a normalized pre-edit parse the target spellings require a separate
 post-edit parse. Projecting a key does not synthesize a changed name.
@@ -3121,12 +3225,26 @@ post-edit parse. Projecting a key does not synthesize a changed name.
 Each bound is explicitly `Certified(keys)` or `Uncertified`. Certification
 requires a complete resolved mangler walk, including the signature,
 template arguments, nested components and implicit ABI-tag trials.
+In the bound signature or constraint of a concrete function template
+specialization or a non-template member of a primary class template
+instantiation, a dependent member identifier after a resolved type
+qualifier (`Nns::Type`) encodes literally from the primary signature
+after recording the qualifier's declarations and the concrete class,
+primary template, and member pattern; any unresolved qualifier,
+partial-specialization member, or unqualified lookup still marks the
+trace unresolved.
 Take the union over the group for an unavailable entity, add its owner,
 and close transitively over enclosing declarations and namespaces,
 primary templates, selecting partial specializations and their owners.
-An unresolved visit, missing trace, unsupported parent or unavailable
-key in that image prevents a certificate. A subset of the visited keys
-is never a certificate.
+An unnamed non-closure, non-typedef anonymous subobject record inside a
+named (or linkage-typedef-named) class—and any declaration or closure
+nested inside it—has no standalone `decl_identity_key`, cannot be
+selected independently in a `DeclIdentityMove`, and inherits its
+placement wholly from that enclosing class; it does not block
+certification provided that enclosing class is in the closed owner set
+and itself encodes a key. Any other unresolved visit, missing trace,
+unsupported parent or unavailable key in that image prevents a
+certificate. A subset of the visited keys is never a certificate.
 
 `original_keys` uses unnormalized declaration identities of the parsed
 image. `projected_keys` uses that record's requested projection. Each

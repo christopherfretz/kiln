@@ -584,6 +584,50 @@ pub(super) fn specifier_body(syms: &Interner, def: &CanonDef) -> bool {
     }
 }
 
+fn is_closed_specifier_ident(syms: &Interner, table: &NameTable, id: Symbol) -> bool {
+    let literal = !super::is_fixed_builtin_macro(syms.as_str(id))
+        && table
+            .entries
+            .get(&id)
+            .is_none_or(|e| !e.is_open() && !e.has_def() && !e.unstable_evidence);
+    literal
+        // Some system headers suppress GNU attributes for other compilers.
+        // Only a one-argument eraser can replace this exact balanced group.
+        || (syms.as_str(id) == "__attribute__"
+            && !table.opaque_platform_attribute
+            && table
+                .entries
+                .get(&id)
+                .is_some_and(|e| e.is_platform() && !e.unstable_evidence))
+}
+
+/// True iff every read definition of `sym` in the unit satisfies
+/// [`specifier_body`] with closed identifiers, has a live user file
+/// definition, and cannot be altered by external openings, platform or prefix
+/// definitions, `#undef`, conflicting live definitions, pragma macro-stack
+/// operations, or unread skipped inclusions.
+pub(super) fn proved_specifier_macro(
+    syms: &Interner,
+    table: &NameTable,
+    sym: Symbol,
+    entry: &NameEntry,
+    any_unread_skipped_include: bool,
+) -> bool {
+    if any_unread_skipped_include
+        || entry.non_specifier_def
+        || !entry.live_user_def
+        || entry.is_open()
+        || entry.platform_def
+        || entry.has_undef
+        || entry.defined_in_prefix
+        || entry.live_unstable_evidence
+        || table.pragma_pushed_or_popped.contains(&sym)
+    {
+        return false;
+    }
+    entry.body_refs.iter().all(|&id| is_closed_specifier_ident(syms, table, id))
+}
+
 /// `inline` can alter a namespace head ([namespace.def]). Only discharge a
 /// direct mention starting a declaration, followed by a literal identifier
 /// other than a scope keyword or by the tilde of a destructor. In particular
@@ -628,11 +672,5 @@ pub(super) fn specifier_mention(
         Some(ScanEvent::Punct { punct: Punct::Tilde, .. }) => {}
         _ => return false,
     }
-    entry.body_refs.iter().all(|&id| {
-        literal(id)
-            // Some system headers suppress GNU attributes for other compilers.
-            // Only a one-argument eraser can replace this exact balanced group.
-            || (syms.as_str(id) == "__attribute__" && !table.opaque_platform_attribute
-                && table.entries.get(&id).is_some_and(|e| e.is_platform() && !e.unstable_evidence))
-    })
+    entry.body_refs.iter().all(|&id| is_closed_specifier_ident(syms, table, id))
 }
