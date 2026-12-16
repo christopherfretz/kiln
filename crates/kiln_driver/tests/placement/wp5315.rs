@@ -812,3 +812,51 @@ fn wp5315_rule_e_after_cut() {
         }
     }
 }
+
+#[test]
+fn wp5315_lazy_conditional_products_stay_open_in_both_tables() {
+    let dir = scratch::scratch("wp5315-conditional-vocabulary");
+    // Direct replay sees HA1 and WZ. At this one conditional site the
+    // vocabulary can also form HA1Z. Only a later paste spells it, so
+    // there is no written identifier to seed the ordinary test inventory.
+    let prefix = "#define JOIN(a,b) a##b\n#if 1\n#elif JOIN(HA,1) || JOIN(W,Z)\n#endif\n\
+                  #if 1\n#define MAKE(x) H##x\n#endif\n";
+    for (label, code) in [
+        ("direct", "namespace n { int MAKE(A1Z); int anchor(); int end(); }"),
+        (
+            "projected",
+            "#ifdef ALT\n#define DECL() namespace changed {\n#else\n\
+            #define DECL() namespace t { extern bool MAKE(A1Z); }\n#endif\n\
+            namespace n { DECL(); int anchor(); int end(); }",
+        ),
+    ] {
+        for (suffix, product, open) in [("A1Z", "HA1Z", true), ("A2Z", "HA2Z", false)] {
+            let source = format!("{prefix}{}", code.replace("A1Z", suffix));
+            native(&dir, &source, &[]);
+            for compat in COMPATS {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(&dir, compat, &[], &source, scope, |u| {
+                        let context = format!("{label} {product} {compat} {scope:?}");
+                        let policy = PlacementOptions::with_a6().with_a7_discover_all();
+                        let cut = before(&source, "int end");
+                        let verdict = u.at_opts(cut, &policy);
+                        assert_eq!(verdict.is_err(), open, "{context}: {verdict:?}");
+                        if scope == PpRecordScope::Full {
+                            let results = macro_name_status(u.ast, u.sm, u.pp, &[product], &policy);
+                            let expected = if open {
+                                MacroNameStatus::Unknown(
+                                    super::UnknownNeutralityReason::DerivedTest,
+                                )
+                            } else {
+                                MacroNameStatus::Absent
+                            };
+                            assert_eq!(results[0].verdict, expected, "{context}");
+                            let closure = paste_closure(u.ast, u.sm, u.pp, "MAKE");
+                            assert_eq!(closure.products.is_none(), open, "{context}: {closure:?}");
+                        }
+                    });
+                }
+            }
+        }
+    }
+}
