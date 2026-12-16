@@ -7427,17 +7427,20 @@ impl ConfigScopeIndex {
         let mut numeric_fallback_candidate_syms: FxHashSet<Symbol> = FxHashSet::default();
         let mut numeric_fallback_candidates: FxHashSet<String> = FxHashSet::default();
         let mut numeric_fallback_unread_inc_a6 = A6Deps::None;
-        if !table.all_unstable
+        let unread_inc_a6_opt = (!table.all_unstable
             && pp.scope() == PpRecordScope::Full
-            && macro_neutrality_record_complete(pp)
-            && let Some(unread_inc_a6) = collect_unread_skipped_include_receipts(
+            && macro_neutrality_record_complete(pp))
+        .then(|| {
+            collect_unread_skipped_include_receipts(
                 sm,
                 pp,
                 &skipped_cache,
                 &deferred.skipped_inc_sites,
                 &cond_arm_map,
             )
-        {
+        })
+        .flatten();
+        if let Some(unread_inc_a6) = &unread_inc_a6_opt {
             for row in pp.skipped_macros() {
                 if row.is_define()
                     && !row.function_like
@@ -7457,18 +7460,18 @@ impl ConfigScopeIndex {
                 }
             }
             if !numeric_fallback_candidates.is_empty() {
-                numeric_fallback_unread_inc_a6 = unread_inc_a6;
+                numeric_fallback_unread_inc_a6 = unread_inc_a6.clone();
             }
         }
         // Build A5+A6 closure proofs for macros whose only A5-Unknown alias
         // definitions or `#undef`s lie inside audited non-taken conditional
         // guards (WP-5317, WP-5325).
         let mut guarded_alias_proofs: FxHashMap<Symbol, (A5Deps, A6Deps)> = FxHashMap::default();
+        let mut neutrality_index = None;
         if !table.all_unstable
             && pp.scope() == PpRecordScope::Full
             && macro_neutrality_record_complete(pp)
         {
-            let mut neutrality_index = None;
             let mut seen: FxHashSet<&str> = FxHashSet::default();
             for row in pp.skipped_macros() {
                 if !row.is_define() && !row.is_undef() {
@@ -7516,7 +7519,19 @@ impl ConfigScopeIndex {
 
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
-        let declaration_braces = DeclarationBraces::collect(ast, sm, pp, &raw_instances, &table);
+        let declaration_braces = DeclarationBraces::collect(
+            ast,
+            sm,
+            pp,
+            &interner,
+            &raw_instances,
+            &table,
+            &skipped_cache,
+            any_unread_skipped_include,
+            unread_inc_a6_opt.as_ref(),
+            &cond_arm_map,
+            &mut neutrality_index,
+        );
         let empty_ft_sites: Vec<Loc> = Vec::new();
         for raw in &raw_instances {
             let base = raw.base;
@@ -14219,6 +14234,8 @@ fn all_defs_precede_use(
 struct DeclarationBraces {
     opens: FxHashSet<Loc>,
     closes: FxHashSet<Loc>,
+    a6_opens: FxHashMap<Loc, A6Deps>,
+    a6_closes: FxHashMap<Loc, A6Deps>,
 }
 
 impl DeclarationBraces {
@@ -14249,12 +14266,61 @@ impl DeclarationBraces {
         }
     }
 
-    fn collect(
-        ast: &Ast,
-        sm: &SourceManager,
-        pp: &PpRecord,
+    #[allow(clippy::too_many_arguments)]
+    fn a6_decl_head_macro_deps<'a>(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        interner: &Interner,
+        table: &NameTable,
+        skipped_cache: &SkippedHeaderCache,
+        unread_inc_a6: Option<&A6Deps>,
+        cond_arm_map: &CondArmMap,
+        neutrality_index: &mut Option<NeutralityIndex<'a>>,
+        sym: Symbol,
+    ) -> Option<A6Deps> {
+        let unread_a6 = unread_inc_a6?;
+        let entry = table.entries.get(&sym)?;
+        if table.pragma_pushed_or_popped.contains(&sym)
+            || entry.has_undef
+            || skipped_cache
+                .files
+                .values()
+                .any(|file| file.macro_ops.iter().any(|&(n, _)| n == sym))
+        {
+            return None;
+        }
+        // `prove_definitions` rejects `-D` and `-include` prefix definitions
+        // (`DefSource::File` and `IncKind::Include | IncludeNext`), `-U` / live
+        // `#undef` / live stack ops (`live_macro_state_changes`), function-like
+        // definitions, and any live or skipped body outside the audited
+        // numeric/identifier fallback grammar (excluding `{`, `}`, `;`, and
+        // unbalanced parens/brackets).
+        let name = interner.as_str(sym);
+        let nidx = neutrality_index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+        let mut deps = numeric_fallback::prove_definitions(nidx, pp, cond_arm_map, name)?;
+        for &(chain, arm) in &entry.a6_macro_arms {
+            if arm.is_none() {
+                deps.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, chain));
+            }
+        }
+        deps.merge(unread_a6);
+        Some(deps)
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn collect<'a>(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        interner: &Interner,
         instances: &[RawInstance],
         table: &NameTable,
+        skipped_cache: &SkippedHeaderCache,
+        any_unread_skipped_include: bool,
+        unread_inc_a6: Option<&A6Deps>,
+        cond_arm_map: &CondArmMap,
+        neutrality_index: &mut Option<NeutralityIndex<'a>>,
     ) -> Self {
         use kiln_ast::decl::{DeclKind, PayloadClass};
         // Only user instances are scanned by analyze_instance. Avoid
@@ -14270,33 +14336,45 @@ impl DeclarationBraces {
         };
         // Use raw events: an identifier absent from the current expansion
         // can still make a declarator out of an alternative head.
-        let mut changes = Vec::new();
+        let mut hard_changes = Vec::new();
+        let mut ident_changes: Vec<(Loc, Symbol)> = Vec::new();
         for instance in instances {
             for event in &instance.events {
                 match event {
                     ScanEvent::Cond { hash, .. } | ScanEvent::Include { hash, .. } => {
-                        changes.push(*hash);
+                        hard_changes.push(*hash);
                     }
                     ScanEvent::Ident { span, sym } if table.is_unstable(*sym) => {
-                        // The WP-5312 proof preserves the declaration head.
-                        // Only disregard the spelling here. The normal Hot
-                        // mention still requires its A5 name and A6 arms.
+                        // Unconditionally head-preserving macros:
+                        // - WP-5312 proved function-like deprecation annotations
+                        //   (their normal Hot mention still requires A5/A6),
+                        // - Proved object-like specifier/attribute macros whose
+                        //   every read definition is closed and brace-/semicolon-free.
                         let proved = !table.all_unstable
                             && table.entries.get(sym).is_some_and(|e| {
-                                e.proved_deprecation
+                                (e.proved_deprecation
                                     && e.hot
                                     && !e.hot_a5
-                                    && matches!(e.a5_deps, A5Deps::Known(..))
+                                    && matches!(e.a5_deps, A5Deps::Known(..)))
+                                    || compiler_call::proved_specifier_macro(
+                                        interner,
+                                        table,
+                                        *sym,
+                                        e,
+                                        any_unread_skipped_include,
+                                    )
                             });
                         if !proved {
-                            changes.push(span.lo);
+                            ident_changes.push((span.lo, *sym));
                         }
                     }
                     _ => {}
                 }
             }
         }
-        changes.sort_unstable();
+        hard_changes.sort_unstable();
+        ident_changes.sort_unstable_by_key(|&(at, _)| at);
+        let mut a6_ident_cache: FxHashMap<Symbol, Option<A6Deps>> = FxHashMap::default();
         let mut result = Self::default();
         for (d, extent) in ast.decl_extents.iter() {
             let body = extent.body;
@@ -14322,12 +14400,12 @@ impl DeclarationBraces {
             };
             let open = sm.expansion_loc(edge);
             let through = sm.expansion_loc(through);
-            let next = changes.partition_point(|&at| at < start);
+            let next_hard = hard_changes.partition_point(|&at| at < start);
             // Even a namespace name or linkage string can expand to the
             // end of a head followed by an initializer in a sibling arm.
             if sm.same_entry_distance(start, open).is_none()
                 || (through != open && sm.same_entry_distance(open, through).is_none())
-                || changes.get(next).is_some_and(|&at| at < through)
+                || hard_changes.get(next_hard).is_some_and(|&at| at < through)
             {
                 continue;
             }
@@ -14339,15 +14417,57 @@ impl DeclarationBraces {
                     continue;
                 }
             }
-            if edge.is_file() {
-                result.opens.insert(edge);
+            let next_ident = ident_changes.partition_point(|&(at, _)| at < start);
+            let mut head_a6 = A6Deps::None;
+            let mut a6_blocked = false;
+            for &(at, sym) in &ident_changes[next_ident..] {
+                if at >= through {
+                    break;
+                }
+                let deps = a6_ident_cache.entry(sym).or_insert_with(|| {
+                    Self::a6_decl_head_macro_deps(
+                        ast,
+                        sm,
+                        pp,
+                        interner,
+                        table,
+                        skipped_cache,
+                        unread_inc_a6,
+                        cond_arm_map,
+                        neutrality_index,
+                        sym,
+                    )
+                });
+                if let Some(d6) = deps {
+                    head_a6.merge(d6);
+                } else {
+                    a6_blocked = true;
+                    break;
+                }
             }
-            // The tag specifier can be followed by a declarator. The
-            // declaration itself still needs its terminating semicolon.
-            if body.hi.is_file()
-                && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
-            {
-                result.closes.insert(body.hi);
+            if a6_blocked {
+                continue;
+            }
+            if head_a6.is_none() {
+                if edge.is_file() {
+                    result.opens.insert(edge);
+                }
+                // The tag specifier can be followed by a declarator. The
+                // declaration itself still needs its terminating semicolon.
+                if body.hi.is_file()
+                    && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
+                {
+                    result.closes.insert(body.hi);
+                }
+            } else if matches!(&head_a6, A6Deps::Known(set) if !set.is_empty()) {
+                if edge.is_file() {
+                    result.a6_opens.insert(edge, head_a6.clone());
+                }
+                if body.hi.is_file()
+                    && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
+                {
+                    result.a6_closes.insert(body.hi, head_a6);
+                }
             }
         }
         result
@@ -15696,8 +15816,16 @@ fn analyze_instance(
                             scope
                         };
                         if all_live {
-                            live_at_boundary = at_boundary;
-                            live_boundary_a6_deps = A6Deps::None;
+                            if at_boundary {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = A6Deps::None;
+                            } else if let Some(deps) = declaration_braces.a6_opens.get(&lo) {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = deps.clone();
+                            } else {
+                                live_at_boundary = false;
+                                live_boundary_a6_deps = A6Deps::None;
+                            }
                         }
                     }
                     Punct::RBrace => {
@@ -15748,8 +15876,16 @@ fn analyze_instance(
                             skipped_scope_close(&mut cond_stack, &mut top_pending_pairs)
                         };
                         if all_live {
-                            live_at_boundary = at_boundary;
-                            live_boundary_a6_deps = A6Deps::None;
+                            if at_boundary {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = A6Deps::None;
+                            } else if let Some(deps) = declaration_braces.a6_closes.get(&hi) {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = deps.clone();
+                            } else {
+                                live_at_boundary = false;
+                                live_boundary_a6_deps = A6Deps::None;
+                            }
                         }
                     }
                     Punct::Semi => {
