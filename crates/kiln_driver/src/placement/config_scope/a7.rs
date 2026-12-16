@@ -1058,11 +1058,17 @@ pub fn macro_name_status(
         let arms = std::cell::LazyCell::new(|| {
             super::CondArmMap::build(sm, pp, &super::cond_rows_by_instance(sm, pp))
         });
-        match check_skipped_inclusions_for_neutrality(|| &*arms, &neutrality, pp, &entered, options)
-        {
+        match check_skipped_inclusions_for_neutrality(
+            || &*arms,
+            &neutrality,
+            pp,
+            &entered,
+            options,
+            false,
+        ) {
             Err(()) => plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader)),
-            Ok(A6Deps::None) => plain(MacroNameStatus::Absent),
-            Ok(deps) => MacroNameStatusEvidence {
+            Ok((A6Deps::None, _)) => plain(MacroNameStatus::Absent),
+            Ok((deps, _)) => MacroNameStatusEvidence {
                 verdict: MacroNameStatus::Absent,
                 assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                 assumed_observed_arms: deps.to_public(),

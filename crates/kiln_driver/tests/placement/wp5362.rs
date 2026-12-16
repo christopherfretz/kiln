@@ -258,15 +258,35 @@ void *use_it(void *p) {{
 }}
 {CUT}"
     );
+    let cut = before(&src, "int moved");
     for compat in COMPATS {
         with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
-            check_admitted(
-                &u,
-                &src,
-                "ASSUME_ALIGNED",
-                "TEST_UNREACHABLE",
-                &["#ifndef __has_builtin", "#elif defined(TEST_UNREACHABLE)", "#else"],
+            // Placement lexes the skipped user header into its skipped-header
+            // cache, verifies it does not mention `ASSUME_ALIGNED`, and charges
+            // only the macro's own selector arms.
+            let found = u.at_opts(cut, &discover()).unwrap();
+            let names = found.assumed_external_macros.known().unwrap();
+            assert!(names.contains("TEST_UNREACHABLE"), "{names:?}");
+            let found_arms = found.assumed_observed_arms.known().unwrap();
+            for expected_cond in
+                ["#ifndef __has_builtin", "#elif defined(TEST_UNREACHABLE)", "#else"]
+            {
+                assert!(
+                    found_arms.iter().any(|arm| matches!(
+                        arm,
+                        WaivedArmTarget::ConditionalArm { condition_text, .. }
+                            if condition_text == expected_cond
+                    )),
+                    "missing arm `{expected_cond}` in {found_arms:?}"
+                );
+            }
+            assert!(
+                !found_arms.iter().any(|a| matches!(a, WaivedArmTarget::SkippedInclude { .. })),
+                "clean skipped user header should not charge SkippedInclude in placement: {found_arms:?}"
             );
+
+            // Standalone neutrality does not lex skipped user headers, so it
+            // still carries the SkippedInclude receipt for `"alt.h"`.
             let ev = external_macro_neutrality_with_options(
                 u.ast,
                 u.sm,
@@ -274,6 +294,7 @@ void *use_it(void *p) {{
                 "ASSUME_ALIGNED",
                 &PlacementOptions::with_a6(),
             );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{ev:?}");
             let arms = ev.assumed_observed_arms.known().unwrap();
             assert!(
                 arms.iter().any(|a| matches!(a, WaivedArmTarget::SkippedInclude { .. })),

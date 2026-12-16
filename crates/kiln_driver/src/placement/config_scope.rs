@@ -18738,6 +18738,96 @@ fn short_range_tokens(
     }
 }
 
+/// Returns `true` iff `name` (and every macro transitively referenced in its
+/// live replacement lists) has no live, skipped, or `#undef` record in a
+/// system header and no predefined or builtin definition.
+///
+/// Under A2' (`spec/ast.md` §4.3.1), platform system headers leave user macros
+/// alone, so a non-system macro need not charge A6 `SkippedInclude` receipts
+/// for skipped platform-system includes when A2' is explicitly recorded.
+fn macro_is_non_system(
+    sm: &SourceManager,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    root: &str,
+) -> bool {
+    let mut stack: Vec<&str> = vec![root];
+    let mut seen: FxHashSet<&str> = FxHashSet::default();
+    while let Some(name) = stack.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        if let Some(defs) = index.defs_by_name.get(name) {
+            for d in defs {
+                if d.source != DefSource::File
+                    || d.def.is_builtin()
+                    || sm.is_in_system_header(d.hash)
+                {
+                    return false;
+                }
+                for tok in d.def.body() {
+                    if let TokKind::Identifier(id) = tok.kind
+                        && !d.def.params().contains(&id)
+                    {
+                        let callee = index.syms.as_str(id);
+                        if index.all_macro_names.contains(callee) {
+                            stack.push(callee);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(rows) = index.skipped_defines.get(name)
+            && rows.iter().any(|row| sm.is_in_system_header(row.hash))
+        {
+            return false;
+        }
+        if pp
+            .undefs()
+            .iter()
+            .any(|u| index.syms.as_str(u.name) == name && sm.is_in_system_header(u.hash))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Returns `true` iff `sinc` is a skipped angled `#include` / `#include_next`
+/// governed by A2' (`PlacementAssumptions::A2_PLATFORM`):
+/// - either the directive itself lies inside an entered system header (by
+///   A2'(i), system headers enter no non-system file other than those entered
+///   in this run and leave user macros alone), or
+/// - `sinc` is a resolved `#include <...>` (`SkippedIncResolution::Found(_)`)
+///   whose `SkippedIncludeLookup` classifies the target as
+///   `SkippedLookupResult::PlatformSystem`.
+fn skipped_include_is_a2_platform(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    sinc: &kiln_pp::SkippedInclusion,
+) -> bool {
+    if sinc.operand_kind != SkippedIncOperandKind::HeaderName {
+        return false;
+    }
+    let Some(inner) = sinc.written.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    if sinc.hash.is_file() && sm.is_in_system_header(sinc.hash) {
+        return true;
+    }
+    if sinc.kind != IncKind::Include || !matches!(sinc.resolution, SkippedIncResolution::Found(_)) {
+        return false;
+    }
+    let Some(lookup) = pp.skipped_include_lookup() else {
+        return false;
+    };
+    let includer = sm.offset_of(sinc.hash).map(|(fid, _)| sm.include_search_name(fid));
+    matches!(
+        lookup.resolve_skipped(sm, inner, true, includer),
+        SkippedLookupResult::PlatformSystem { .. }
+    )
+}
+
 /// Checks the alternatives of live computed includes as well as
 /// never-entered skipped `#include` directives in
 /// `pp.skipped_inclusions()` (skipped conditional arms and false
@@ -18746,24 +18836,33 @@ fn short_range_tokens(
 /// - When `options.a6_observed_configurations` is `false`, returns `Err(())`
 ///   if any skipped inclusion's target was not entered elsewhere in this
 ///   command (preserving `Unknown(NeverEnteredHeader)` with A6 OFF).
-/// - When `options.a6_observed_configurations` is `true`, returns `Ok(deps)`
-///   listing every waived `WaivedArmTarget::SkippedInclude` site (or
-///   `A6Deps::Unknown` if any waived site lacks stable provenance), or
-///   `Err(())` if any candidate skipped `#include` site was actually live in
-///   another inclusion instance of this command (fail closed).
+/// - When `options.a6_observed_configurations` is `true`, returns
+///   `Ok((deps, assumptions))` listing every waived
+///   `WaivedArmTarget::SkippedInclude` site (or `A6Deps::Unknown` if any
+///   waived site lacks stable provenance), or `Err(())` if any candidate
+///   skipped `#include` site was actually live in another inclusion instance
+///   of this command (fail closed). When `allow_a2_platform` is `true`, a
+///   skipped angled platform-system include is exempted under A2' and
+///   explicitly records `PlacementAssumptions::A2_PLATFORM` in `assumptions`.
 fn check_skipped_inclusions_for_neutrality<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     entered_files: &FxHashSet<FileId>,
     options: &PlacementOptions,
-) -> Result<A6Deps, ()> {
+    allow_a2_platform: bool,
+) -> Result<(A6Deps, PlacementAssumptions), ()> {
     let sm = index.sm;
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
+    let mut assumptions = PlacementAssumptions::NONE;
     for sinc in pp.skipped_inclusions() {
         if skipped_unentered(sinc, entered_files) {
             if !options.a6_observed_configurations {
                 return Err(());
+            }
+            if allow_a2_platform && skipped_include_is_a2_platform(sm, pp, sinc) {
+                assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+                continue;
             }
             unentered.push(sinc);
         }
@@ -18789,7 +18888,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     let map = std::cell::LazyCell::new(arms);
     let mut deps = include_operand::check(index, pp, || *map, options.a6_observed_configurations)?;
     if unentered.is_empty() {
-        return Ok(deps);
+        return Ok((deps, assumptions));
     }
 
     let cond_arm_map = *map;
@@ -18800,9 +18899,9 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     if deps.has_conflict() {
         Err(())
     } else if deps.is_none() {
-        Ok(A6Deps::Unknown)
+        Ok((A6Deps::Unknown, assumptions))
     } else {
-        Ok(deps)
+        Ok((deps, assumptions))
     }
 }
 
@@ -18949,18 +19048,26 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
-    match check_skipped_inclusions_for_neutrality(|| &arms, &index, pp, &entered_files, options) {
+    let allow_a2 = macro_is_non_system(sm, &index, pp, name);
+    match check_skipped_inclusions_for_neutrality(
+        || &arms,
+        &index,
+        pp,
+        &entered_files,
+        options,
+        allow_a2,
+    ) {
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
-        Ok(mut deps) => {
+        Ok((mut deps, inc_assumptions)) => {
             if let Some((reason, fallback_deps)) = fallback {
                 deps.merge(&fallback_deps);
                 if matches!(deps, A6Deps::Unknown | A6Deps::Conflict) {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            let mut result = neutral_evidence(&external, &deps);
+            let mut result = neutral_evidence(&external, &deps, inc_assumptions);
             if let Some(names) = index.assumed_products {
                 result.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
                 if !names.is_empty() {
@@ -18972,8 +19079,12 @@ pub(crate) fn external_macro_neutrality_with_options(
     }
 }
 
-fn neutral_evidence(external: &A5Deps, deps: &A6Deps) -> ExternalMacroNeutralityEvidence {
-    let mut assumptions = PlacementAssumptions::NONE;
+fn neutral_evidence(
+    external: &A5Deps,
+    deps: &A6Deps,
+    extra_assumptions: PlacementAssumptions,
+) -> ExternalMacroNeutralityEvidence {
+    let mut assumptions = extra_assumptions;
     if !external.is_none() {
         assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
     }

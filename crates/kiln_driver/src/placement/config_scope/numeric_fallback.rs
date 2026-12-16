@@ -627,12 +627,13 @@ fn prove_with_policy<'a>(
     // Keep the map lazy until both the fallback shape and the cheap
     // inclusion conflicts have been checked, even for a resource-only row.
     let arms = std::cell::LazyCell::new(arms);
-    let mut deps = check_skipped_inclusions_for_neutrality(
+    let (mut deps, _) = check_skipped_inclusions_for_neutrality(
         || *arms,
         index,
         pp,
         &entered,
         &PlacementOptions::with_a6(),
+        false,
     )
     .ok()?;
     for (chain, arm) in targets {

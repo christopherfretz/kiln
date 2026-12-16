@@ -48,42 +48,47 @@ impl<'a> Objects<'a> {
         arms: &CondArmMap,
         name: &str,
         tail: Tail,
-    ) -> Exit {
+    ) -> (Exit, A6Deps) {
         let index = self.index;
         let Some(b) = self
             .by_name
             .entry(name.to_owned())
             .or_insert_with(|| binding(index, pp, graph, name, arms))
         else {
-            return Exit::Dirty;
+            return (Exit::Dirty, A6Deps::None);
         };
+        let mut deps = tail.before_deps;
         if tail.skipped {
             if b.open || !kiln_ast::decl_order::tu_cmp(index.sm, b.at, tail.at).is_lt() {
-                return Exit::Dirty;
+                return (Exit::Dirty, A6Deps::None);
             }
-            let Some(path) = &b.path else { return Exit::Dirty };
-            scan.exclusions.merge(path);
+            let Some(path) = &b.path else { return (Exit::Dirty, A6Deps::None) };
+            deps.merge(path);
         } else if !self.expansions.contains(&tail.at) {
-            return Exit::Dirty;
+            return (Exit::Dirty, A6Deps::None);
         } else if b.open {
             scan.external.insert(name.to_owned());
         }
         match b.effect {
-            Effect::Close => Exit::Clean,
+            Effect::Close => (
+                Exit::Clean,
+                if tail.skipped { b.path.clone().unwrap_or_default() } else { A6Deps::None },
+            ),
             Effect::CloseWithPath if !b.open && !tail.skipped && tail.before != Exit::Clean => {
-                let Some(path @ A6Deps::Known(_)) = &b.path else { return tail.before };
-                scan.exclusions.merge(path);
-                Exit::Clean
+                let Some(path @ A6Deps::Known(_)) = &b.path else {
+                    return (tail.before, deps);
+                };
+                (Exit::Clean, path.clone())
             }
-            _ => tail.before,
+            _ => (tail.before, if tail.before == Exit::Dirty { A6Deps::None } else { deps }),
         }
     }
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct Tail {
     pub(super) at: Loc,
     pub(super) before: Exit,
+    pub(super) before_deps: A6Deps,
     pub(super) skipped: bool,
     pub(super) id: super::Symbol,
 }

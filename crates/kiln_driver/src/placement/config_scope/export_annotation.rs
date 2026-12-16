@@ -125,12 +125,14 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
 }
 
 /// A directive ends the current declaration fragment. Only the fact that
-/// we are at a boundary and the enclosing parentheses survive it.
-#[derive(Clone, Copy)]
+/// we are at a boundary, its A6 exclusions, and the enclosing parentheses
+/// survive it.
+#[derive(Clone)]
 struct Context {
     parens: Option<usize>,
     brackets: usize,
     boundary: bool,
+    boundary_deps: A6Deps,
 }
 
 impl Context {
@@ -144,6 +146,7 @@ impl Context {
             _ => {}
         }
         self.boundary = matches!(kind, P(Punct::Semi | Punct::LBrace | Punct::RBrace));
+        self.boundary_deps = A6Deps::None;
     }
 }
 
@@ -154,6 +157,7 @@ struct Branch {
     incoming: Context,
     active: bool,
     all_boundaries: bool,
+    all_boundary_deps: A6Deps,
     has_else: bool,
 }
 
@@ -164,17 +168,35 @@ fn switch_arm(
     active: bool,
 ) -> bool {
     if kind.is_opener() {
-        stack.push(Branch { incoming: *context, active, all_boundaries: true, has_else: false });
+        stack.push(Branch {
+            incoming: context.clone(),
+            active,
+            all_boundaries: true,
+            all_boundary_deps: A6Deps::None,
+            has_else: false,
+        });
     } else {
         let Some(branch) = stack.last_mut() else { return false };
         branch.all_boundaries &= context.boundary && context.parens == Some(0);
+        if branch.all_boundaries {
+            branch.all_boundary_deps.merge(&context.boundary_deps);
+        } else {
+            branch.all_boundary_deps = A6Deps::None;
+        }
         if kind == CondKind::Endif {
-            context.boundary = branch.all_boundaries
-                && (branch.has_else
-                    || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
+            let incoming_clean = branch.incoming.boundary && branch.incoming.parens == Some(0);
+            context.boundary = branch.all_boundaries && (branch.has_else || incoming_clean);
+            if context.boundary {
+                if !branch.has_else {
+                    branch.all_boundary_deps.merge(&branch.incoming.boundary_deps);
+                }
+                context.boundary_deps = std::mem::take(&mut branch.all_boundary_deps);
+            } else {
+                context.boundary_deps = A6Deps::None;
+            }
             stack.pop();
         } else {
-            *context = branch.incoming;
+            *context = branch.incoming.clone();
             branch.has_else = kind == CondKind::Else;
             branch.active = active;
         }
@@ -224,7 +246,8 @@ fn directive_positions(
     pasted: bool,
 ) -> bool {
     use TokKind::{Identifier as Id, Punct as P};
-    let mut context = Context { parens: Some(0), brackets: 0, boundary: true };
+    let mut context =
+        Context { parens: Some(0), brackets: 0, boundary: true, boundary_deps: A6Deps::None };
     for (i, &kind) in directive.iter().enumerate() {
         if kind == operand {
             match directive {
@@ -323,6 +346,7 @@ struct Sites<'a> {
     conditions: FxHashMap<Loc, &'a Conditional>,
     uses: Uses,
     used: bool,
+    used_deps: A6Deps,
 }
 
 /// The MSVC warning operand can contain several adjacent numbers. Only
@@ -359,10 +383,17 @@ impl Sites<'_> {
 
     /// Only empty warning controls preserve a boundary. A complete
     /// braced declaration may also provide one before a directive.
-    fn endpoint(&self, end: Loc, code: &mut Vec<TokKind>, context: &mut Context) {
+    fn endpoint(
+        &self,
+        end: Loc,
+        code: &mut Vec<TokKind>,
+        context: &mut Context,
+        segment_deps: &A6Deps,
+    ) {
         use TokKind::{Identifier as Id, Punct as P};
         if self.shape.controls.closed_calls.contains(&end) {
             context.boundary = true;
+            context.boundary_deps = A6Deps::None;
             return;
         }
         if self.shape.controls.empty_zero.contains(&end)
@@ -378,16 +409,26 @@ impl Sites<'_> {
             return;
         }
         context.boundary = boundary(code);
+        context.boundary_deps =
+            if context.boundary && code.is_empty() { segment_deps.clone() } else { A6Deps::None };
     }
 
     fn wrapper_use(&mut self, tok: &Token, context: &Context, active: bool) -> bool {
         if self.uses.pasted.contains(&tok.kind) && !active {
             return false;
         }
-        !self.uses.wrappers.contains(&tok.kind)
-            || (context.parens == Some(0)
-                && context.boundary
-                && (!active || self.uses.calls.remove(&tok.span.lo)))
+        if !self.uses.wrappers.contains(&tok.kind) {
+            return true;
+        }
+        if context.parens == Some(0)
+            && context.boundary
+            && (!active || self.uses.calls.remove(&tok.span.lo))
+        {
+            self.used_deps.merge(&context.boundary_deps);
+            true
+        } else {
+            false
+        }
     }
 
     fn literal_kind(&self, tok: Token) -> TokKind {
@@ -428,19 +469,35 @@ impl Sites<'_> {
             if self.scratch && matches!(name, "include" | "include_next" | "import" | "embed") {
                 // No recorded child exit exists in the separate source manager.
                 context.boundary = false;
+                context.boundary_deps = A6Deps::None;
             }
         }
         if !self.scratch {
-            context.boundary = self.shape.after(hash, context.boundary);
+            let next_boundary = self.shape.after(hash, context.boundary);
+            if next_boundary {
+                if self.shape.exit_is_clean(hash) {
+                    context.boundary_deps =
+                        self.shape.site_exclusions(hash).cloned().unwrap_or_default();
+                } else if let Some(sd) = self.shape.site_exclusions(hash) {
+                    context.boundary_deps.merge(sd);
+                }
+                context.boundary = true;
+            } else {
+                context.boundary = false;
+                context.boundary_deps = A6Deps::None;
+            }
         }
         true
     }
 
-    fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
+    fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool, entry_deps: Option<&A6Deps>) -> bool {
         use TokKind::Punct as P;
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
-        let mut context = Context { parens: Some(0), brackets: 0, boundary: entry };
+        let init_deps = if entry { entry_deps.cloned().unwrap_or_default() } else { A6Deps::None };
+        let mut context =
+            Context { parens: Some(0), brackets: 0, boundary: entry, boundary_deps: init_deps };
+        let mut segment_deps = context.boundary_deps.clone();
         let mut stack: Vec<Branch> = Vec::new();
         let mut code = Vec::new();
         if !entry {
@@ -473,29 +530,32 @@ impl Sites<'_> {
                 context.token(tok.kind);
                 code.push(self.literal_kind(tok));
                 if !self.scratch && tok.kind == P(Punct::RParen) && context.parens == Some(0) {
-                    self.endpoint(tok.span.lo, &mut code, &mut context);
+                    self.endpoint(tok.span.lo, &mut code, &mut context, &segment_deps);
                 }
                 continue;
             }
             for (i, parsed, skipped) in candidates.drain(..) {
                 let after = &code[i + 1..];
-                if self.deprecated {
-                    if !deprecated_annotation::site(self.syms, &code[..i], after) {
-                        return false;
-                    }
-                    continue;
-                }
-                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
-                // The parse only proves the declaration tail. A different
-                // arm can still prepend a specifier to a parsed declaration.
-                if parsed
-                    && boundary(before)
-                    && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
-                {
-                    continue;
-                }
-                if !declaration(self.syms, before, after) {
+                let ok = if self.deprecated {
+                    deprecated_annotation::site(self.syms, &code[..i], after)
+                } else {
+                    let before =
+                        skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+                    // The parse only proves the declaration tail. A different
+                    // arm can still prepend a specifier to a parsed declaration.
+                    (parsed
+                        && boundary(before)
+                        && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace))))
+                        || declaration(self.syms, before, after)
+                };
+                if !ok {
                     return false;
+                }
+                if !code[..i]
+                    .iter()
+                    .any(|t| matches!(t, P(Punct::Semi | Punct::LBrace | Punct::RBrace)))
+                {
+                    self.used_deps.merge(&segment_deps);
                 }
             }
             if tok.is_eof() {
@@ -523,6 +583,7 @@ impl Sites<'_> {
                 return false;
             }
             code.clear();
+            segment_deps = context.boundary_deps.clone();
             if !context.boundary {
                 code.push(TokKind::Eod);
             }
@@ -576,8 +637,8 @@ pub(super) fn positions(
         prefixes: FxHashSet::default(),
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
+        used_deps: A6Deps::None,
     };
-    deps.merge(&shape.exclusions);
     for name in &shape.external {
         request.external.merge(&super::A5Deps::single(name));
     }
@@ -613,7 +674,11 @@ pub(super) fn positions(
         {
             #[cfg(test)]
             super::text_shape::cost::BYTES.with(|n| n.set(n.get() + text.len()));
-            if !sites.scan(Lexer::new(sm, &syms, file, base, index.opts), shape.entry(file)) {
+            if !sites.scan(
+                Lexer::new(sm, &syms, file, base, index.opts),
+                shape.entry(file),
+                shape.entry_exclusions(file),
+            ) {
                 return false;
             }
         }
@@ -627,11 +692,14 @@ pub(super) fn positions(
         sites.scratch = true;
         sites.sm = sm;
         sites.prefixes.clear();
-        return sm.file_ids().all(|file| {
+        if !sm.file_ids().all(|file| {
             (!shape.odd_scratch(file) && !sm.text(file).contains(name))
-                || sites.scan(Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts), true)
-        });
+                || sites.scan(Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts), true, None)
+        }) {
+            return false;
+        }
     }
+    deps.merge(&sites.used_deps);
     true
 }
 
