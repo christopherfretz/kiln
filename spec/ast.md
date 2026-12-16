@@ -4533,10 +4533,40 @@ The position must satisfy each step in order.
      closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
    - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
      must be hazard-free; any macro-form `#include` operand must contain
-     only Fixed user identifiers; imported header units and BMI images fail
+     only Fixed user identifiers or satisfy the dominating-definition
+     rule below; imported header units and BMI images fail
      closed (`UnknownText`); and any TU-scope system header entered before
      or containing `at` that transitively includes a non-system file
      (`!Inclusion::resolved_system`) refuses with `SystemIncludesUserText`.
+     **Computed operands (WP-5376, R3 and Rule E).** For a live
+     `#include H` the definition need only be fixed whenever this directive
+     runs. This extension requires a complete Full record, no unread skipped
+     user include, a single recorded expansion of the sole identifier `H`,
+     and a single earlier object-like user file definition. It must produce
+     precisely one quoted or angled header name. Use the recorded file
+     entered or skipped by guard/once at the directive. In particular a
+     quoted name is looked up relative to the **includer**, even when the
+     macro is defined in another directory. A3' fixes the search path.
+     A command-line, prefix, platform, pasted or stringized operand,
+     live redefinition, live undefinition or macro-stack change cannot
+     use this proof. Check identifiers in the live body too, including
+     unexpanded pieces of an angled name omitted from the expansion reads.
+     An unstable such identifier or dynamic builtin refuses this route.
+
+     Every taken conditional arm enclosing the definition, including
+     arms around the directives entering its file, must enclose this
+     inclusion in the same instance, except confirmed A4 guards. A
+     similarly spelled condition elsewhere does not suffice. Sharing a
+     live arm needs no receipt. Each skipped definition or undefinition
+     of the operand requires the exact inactive arm under A6, plus the
+     skipped include site for a definition in a lexed skipped header.
+     An unidentifiable or live target refuses. An externally open name
+     additionally requires a closed nonempty A5 name set admitted by the
+     caller and an exact nonempty A6 set for the alternatives. The normal
+     Fixed rule is unchanged except that stringizing the operand also
+     refuses. `PlacementHazard::include_operand` names the operand
+     independently of any A5 assumption or unknown provenance.
+
    - **R4 (Heads and paste point):** For every enclosing namespace opening
      `O` of `at`, for `at` itself, and for each `#include` site on the
      includer path, over the gap `G` from the previous lexical sibling's end
@@ -4626,7 +4656,11 @@ The position must satisfy each step in order.
        by guard or once, and its operand is a header-name, or a macro form
        whose identifiers, closing over read definitions, are all Fixed and
        include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
-       `__INCLUDE_LEVEL__`, ...). A skipped literal `#include` certified
+       `__INCLUDE_LEVEL__`, ...), or the computed operand proved by R3
+       under the caller's options. Apply that proof at E0 and when
+       excluding the site from `K(f)` for other files, recording its
+       dependencies in either case. The actual target still participates
+       in the single-entry check. A skipped literal `#include` certified
        under R1 (WP-5271) is likewise not *open*: an `A1/A3'-unresolvable`
        site enters no file; an `A2'-platform` site enters at most its
        resolved `SourceManager` file (if any, by A2'(i)); and an
