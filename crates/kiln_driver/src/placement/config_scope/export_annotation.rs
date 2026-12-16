@@ -971,7 +971,9 @@ fn is_strict_include_guard(
     def_base == guard_base
         && !pp.undefs().iter().any(|r| index.syms.as_str(r.name) == guard_name)
         && !pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name))
-        && !index.has_push_pop(guard_name)
+        && !index.has_live_push_pop(guard_name)
+        && !index.skipped_pragmas.has_unconditional(guard_name)
+        && !index.skipped_pragmas.has_named_skipped(guard_name)
 }
 
 /// Definitions alone do not cover a selection in which no arm defines

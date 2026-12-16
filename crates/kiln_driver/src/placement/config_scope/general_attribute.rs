@@ -13,7 +13,7 @@ use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
 use super::compiler_call::may_spell;
-use super::numeric_fallback::{macro_state_changes, range_tokens};
+use super::numeric_fallback::{live_macro_state_changes, range_tokens};
 use super::{CanonTok, NeutralityIndex};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -199,7 +199,9 @@ pub(super) fn skipped_parens_ok(
         ParenHead::Ident(id) => {
             let name = syms.as_str(id);
             !index.all_macro_names.contains(name)
-                && !macro_state_changes(index, pp, name)
+                && !live_macro_state_changes(index, pp, name)
+                && !index.skipped_pragmas.has_named_skipped(name)
+                && !pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
                 && !cond_mentions(index, pp, name)
         }
     })

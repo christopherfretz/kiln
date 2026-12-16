@@ -3593,23 +3593,26 @@ The position must satisfy each step in order.
          - *Spelled operations:* a token spells an operation when it is (a) an
            identifier equal to `push_macro` or `pop_macro`; (b) a string or
            raw-string literal whose phase-2 splice-cleaned (and, for raw
-           strings, payload-splice-cleaned) pragma text begins with an
-           operation followed by `(` or an escape/UCN spelling one; or (c) an
-           identifier containing a universal character name or a stray `\`
-           token. A spelling is strict for `n` when it reads `op("n")` with one
-           ordinary string literal free of backslashes (as a `#pragma` line,
-           the destringized payload of one ordinary string literal, or a token
-           run); a strict spelling names `n`, and any other names every name in
-           `N`. Inside a non-live arm (running text, any directive line, or any
-           definition body), a spelled operation receipts the outermost
-           non-live arm under A6 (or refuses with `PushPopMacro` when A6 is
-           off). In a live replacement list, on the command line, in an
-           unevaluated directive expression (such as `#elif`) outside any
-           non-live arm, or inside a live expansion site, it refuses
-           unconditionally. In live running text outside expansion sites, a
-           `#pragma` line or executed `_Pragma` is handled by its recorded
-           stack event (Rule 2 below), and any other live spelling (such as an
-           ordinary variable named `push_macro`) is no event.
+           strings, payload-splice-cleaned) pragma text — with C and C++
+           comments (`/*...*/` and `//...`) skipped inside the destringized
+           `_Pragma` payload — begins with an operation followed by `(` or an
+           escape/UCN spelling one; or (c) an identifier containing a universal
+           character name or a stray `\` token. A spelling is strict for `n`
+           when it reads `op("n")` with one ordinary string literal free of
+           backslashes (as a `#pragma` line, the destringized payload of one
+           ordinary string literal, or a token run); a strict spelling names
+           `n`, and any other names every name in `N`. Inside a non-live arm
+           (running text, any directive line, or any definition body), a spelled
+           operation receipts the outermost non-live arm under A6 (or refuses
+           with `PushPopMacro` when A6 is off). In a live replacement list, on
+           the command line, in an unevaluated directive expression (such as
+           `#elif`) outside any non-live arm, inside a live expansion site, or
+           inside a live parenthesis group opened in another conditional arm, it
+           refuses unconditionally. In live running text outside expansion sites
+           and cross-arm parenthesis groups, a `#pragma` line or executed
+           `_Pragma` is handled by its recorded stack event (Rule 2 below), and
+           any other live spelling (such as an ordinary variable named
+           `push_macro`) is no event.
          - *Formed operations:* an operation piece is a non-parameter
            identifier token that is a proper non-empty substring of
            `push_macro` or `pop_macro`, and `forms(S)` holds when an operation
@@ -3623,23 +3626,34 @@ The position must satisfy each step in order.
            refuse unconditionally. If `S` is live and `forms(B* ∪ P_S)` holds,
            or `forms(B*)` holds with no site, receipt every arm `A` whose `B_A`
            contributes a piece absent from `B`.
-         - *Expansion sites:* a read replacement list is balanced when its
-           parentheses never close below zero and end at zero. When all live
-           and command-line definitions are balanced, an expansion site is
-           either (i) a raw parenthesis group not inside another site whose
-           head (as Rule S computes it) is an unknown directive boundary or an
-           identifier that is a macro name in read text (defined live or
-           skipped, pushed, or undef'd) or open (mentioned in a conditional
-           directive), together with every `)(` group directly following it and
-           all tokens from its first `(` to its last `)` (including tokens of
-           conditional arms inside it; live iff it starts in live text), or
-           (ii) the token line of any macro-expanded directive (every directive
-           other than `#define`, `#undef`, `#ifdef`, `#ifndef`, `#elifdef`,
-           `#elifndef`, `#else`, `#endif`, `#error`, `#warning`, and
-           non-computed `#include`/`#include_next`/`#import`/`#embed`). An
-           unbalanced `#define` in a non-live arm receipts that arm; a live or
-           command-line unbalanced `#define` falls back to treating each file's
-           whole text as one live site.
+         - *Expansion sites and cross-arm backstop:* a read replacement list is
+           balanced when its parentheses never close below zero and end at zero.
+           When all live and command-line definitions are balanced, an expansion
+           site is either (i) a raw parenthesis group not inside another site
+           whose head (as Rule S computes it) is an unknown directive boundary,
+           `_Pragma` or `__pragma`, or an identifier that is a macro name in
+           read text (defined live or skipped, pushed, or undef'd) or open
+           (mentioned in a conditional directive), together with every `)(`
+           group directly following it and all tokens from its first `(` to its
+           last `)` (including tokens of conditional arms inside it; live iff it
+           starts in live text), or (ii) the token line of any macro-expanded
+           directive (every directive other than `#define`, `#undef`, `#ifdef`,
+           `#ifndef`, `#elifdef`, `#elifndef`, `#else`, `#endif`, `#error`,
+           `#warning`, and non-computed
+           `#include`/`#include_next`/`#import`/`#embed`). In addition, a coarse
+           backstop prevents cross-arm splits from escaping site tracking:
+           (a) any non-live arm whose running text or non-`#define` directive
+           line contains `_Pragma` or `__pragma` receipts that outermost
+           non-live arm unconditionally; (b) any expansion site opened inside a
+           non-live arm and cut by `#else`/`#elif`/`#endif` receipts that arm
+           (while a live arm-cut site flushes its accumulated tokens at
+           `#else`/`#elif`); and (c) any live parenthesis group that crossed a
+           conditional boundary (`#endif` from an inner arm) is evaluated as a
+           live site so a live operation spelling or piece assembly inside it
+           refuses unconditionally. An unbalanced or unparsable `#define` in a
+           non-live arm receipts that arm; a live or command-line unbalanced
+           `#define` falls back to treating each file's whole text as one live
+           site.
          - *Accepted boundaries:* an external definition this run did not read
            under A3' contributes no token to a `push_macro`/`pop_macro` pragma
            (no `_Pragma`, `__pragma`, operation name, operation piece, or

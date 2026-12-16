@@ -139,8 +139,12 @@ impl SkippedPragmaState {
         }
     }
 
-    fn has_unconditional(&self, name: &str) -> bool {
+    pub(super) fn has_unconditional(&self, name: &str) -> bool {
         self.unconditional_all || self.unconditional_names.contains(name)
+    }
+
+    pub(super) fn has_named_skipped(&self, name: &str) -> bool {
+        self.skipped_named.contains_key(name)
     }
 
     pub(super) fn has_any_for(&self, name: &str) -> bool {
@@ -648,13 +652,23 @@ fn is_non_computed_include(name: &str, rest: &[Token]) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OpenParen {
+    head: ParenHead,
+    cond_depth: usize,
+    crossed_arm: bool,
+}
+
+#[allow(clippy::struct_excessive_bools)]
 struct ArmFrame {
     outermost_non_live: Option<CondIx>,
+    arm_taken: bool,
     incoming_boundary: bool,
     all_boundaries: bool,
     has_else: bool,
-    incoming_paren_heads: Vec<ParenHead>,
-    exit_paren_heads: Vec<ParenHead>,
+    incoming_parens: Vec<OpenParen>,
+    exit_parens: Vec<OpenParen>,
+    live_exit_parens: Option<Vec<OpenParen>>,
     incoming_site_depth: Option<usize>,
 }
 
@@ -664,11 +678,12 @@ struct ActiveSite {
     non_live_arm: Option<CondIx>,
 }
 
-fn diff_paren_heads(exit: &mut [ParenHead], arm: &[ParenHead]) {
-    for (slot, &head) in exit.iter_mut().zip(arm) {
-        if *slot != head {
-            *slot = ParenHead::Unknown;
+fn diff_open_parens(exit: &mut [OpenParen], arm: &[OpenParen]) {
+    for (slot, entry) in exit.iter_mut().zip(arm) {
+        if slot.head != entry.head {
+            slot.head = ParenHead::Unknown;
         }
+        slot.crossed_arm |= entry.crossed_arm;
     }
 }
 
@@ -683,10 +698,16 @@ struct ScanCtx<'a> {
     conditions: &'a FxHashMap<Loc, (CondIx, CondKind, CondOutcome)>,
     kw_push: Symbol,
     kw_pop: Symbol,
+    kw_u_pragma: Symbol,
+    kw_ms_pragma: Symbol,
     state: &'a mut SkippedPragmaState,
 }
 
 impl ScanCtx<'_> {
+    fn is_pragma_op(&self, sym: Symbol) -> bool {
+        sym == self.kw_u_pragma || sym == self.kw_ms_pragma
+    }
+
     fn is_site_head(&self, head: ParenHead) -> bool {
         match head {
             ParenHead::None => false,
@@ -767,6 +788,14 @@ impl ScanCtx<'_> {
         toks.clear();
     }
 
+    fn flush_cross_arm_live(&mut self, toks: &mut Vec<Token>) {
+        if toks.is_empty() {
+            return;
+        }
+        self.eval_site(None, toks, false);
+        toks.clear();
+    }
+
     fn flush_site(&mut self, slot: &mut Option<ActiveSite>, site_toks: &mut Vec<Token>) {
         if let Some(site) = slot.take() {
             self.eval_site(site.non_live_arm, site_toks, false);
@@ -782,7 +811,7 @@ impl ScanCtx<'_> {
         lex.set_record_comments(false);
 
         let mut cond_stack: Vec<ArmFrame> = Vec::new();
-        let mut paren_heads: Vec<ParenHead> = Vec::new();
+        let mut open_parens: Vec<OpenParen> = Vec::new();
         let mut last_closed: Option<ParenHead> = None;
         let mut prev_kind: Option<TokKind> = None;
         let mut boundary = true;
@@ -791,6 +820,7 @@ impl ScanCtx<'_> {
         let mut just_closed_site: Option<ActiveSite> = None;
         let mut site_toks: Vec<Token> = Vec::new();
         let mut skipped_run_toks: Vec<Token> = Vec::new();
+        let mut cross_arm_live_toks: Vec<Token> = Vec::new();
         let mut dir_toks: Vec<Token> = Vec::new();
 
         loop {
@@ -801,6 +831,7 @@ impl ScanCtx<'_> {
             if tok.is_eof() {
                 let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
                 self.flush_skipped_run(cur_arm, &mut skipped_run_toks);
+                self.flush_cross_arm_live(&mut cross_arm_live_toks);
                 self.flush_site(&mut just_closed_site, &mut site_toks);
                 self.flush_site(&mut active_site, &mut site_toks);
                 if !cond_stack.is_empty() {
@@ -811,6 +842,7 @@ impl ScanCtx<'_> {
             if tok.kind == P(Punct::Hash) && tok.has(TokFlags::START_OF_LINE) {
                 let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
                 self.flush_skipped_run(cur_arm, &mut skipped_run_toks);
+                self.flush_cross_arm_live(&mut cross_arm_live_toks);
                 self.flush_site(&mut just_closed_site, &mut site_toks);
 
                 lex.set_in_directive(true);
@@ -830,20 +862,32 @@ impl ScanCtx<'_> {
                     _ => None,
                 };
                 let cond_row = self.conditions.get(&hash_loc).copied();
+                let dir_non_live = if cond_row.is_some_and(|(_, k, _)| !k.is_opener()) {
+                    cond_stack
+                        .get(..cond_stack.len().saturating_sub(1))
+                        .and_then(|s| s.last())
+                        .and_then(|f| f.outermost_non_live)
+                } else {
+                    cur_arm
+                };
+
+                // Backstop (a): any non-live directive line (other than `#define`,
+                // handled in Pass 1b) naming `_Pragma` or `__pragma` receipts its
+                // outermost non-live arm unconditionally.
+                if let Some(arm) = dir_non_live
+                    && dir_name != Some("define")
+                    && dir_toks[1..]
+                        .iter()
+                        .any(|t| matches!(t.kind, TokKind::Identifier(s) if self.is_pragma_op(s)))
+                {
+                    self.state.record_skipped(arm, SkippedPragmaTarget::All);
+                }
 
                 // Evaluate macro-expanded directive site and spelled operations.
                 if let Some(name) = dir_name
                     && !is_non_site_directive(name)
                     && !is_non_computed_include(name, &dir_toks[1..])
                 {
-                    let dir_non_live = if cond_row.is_some_and(|(_, k, _)| !k.is_opener()) {
-                        cond_stack
-                            .get(..cond_stack.len().saturating_sub(1))
-                            .and_then(|s| s.last())
-                            .and_then(|f| f.outermost_non_live)
-                    } else {
-                        cur_arm
-                    };
                     self.eval_site(dir_non_live, &dir_toks[1..], name == "pragma");
                 }
 
@@ -852,16 +896,18 @@ impl ScanCtx<'_> {
                     let is_taken = outcome == CondOutcome::Taken;
                     if kind.is_opener() {
                         let outer_non_live = cur_arm.or_else(|| (!is_taken).then_some(cond_ix));
-                        let incoming_paren_heads = paren_heads.clone();
-                        let exit_paren_heads = incoming_paren_heads.clone();
+                        let incoming_parens = open_parens.clone();
+                        let exit_parens = incoming_parens.clone();
                         let incoming_site_depth = active_site.as_ref().map(|s| s.depth);
                         cond_stack.push(ArmFrame {
                             outermost_non_live: outer_non_live,
+                            arm_taken: is_taken && cur_arm.is_none(),
                             incoming_boundary: boundary,
                             all_boundaries: true,
                             has_else: false,
-                            incoming_paren_heads,
-                            exit_paren_heads,
+                            incoming_parens,
+                            exit_parens,
+                            live_exit_parens: None,
                             incoming_site_depth,
                         });
                     } else if !cond_stack.is_empty() {
@@ -870,17 +916,40 @@ impl ScanCtx<'_> {
                             .get(..stack_len - 1)
                             .and_then(|s| s.last())
                             .and_then(|f| f.outermost_non_live);
+                        // Backstop (b): any expansion site (including `_Pragma(` /
+                        // `__pragma(`) opened in this arm and cut by
+                        // `#else`/`#elif`/`#endif` receipts the arm when non-live.
+                        let site_cut =
+                            active_site.as_ref().is_some_and(|s| s.arm_depth >= stack_len);
+                        if site_cut && let Some(arm) = cur_arm {
+                            self.state.record_skipped(arm, SkippedPragmaTarget::All);
+                        }
                         let frame = cond_stack.last_mut().unwrap();
-                        frame.all_boundaries &= boundary && paren_heads.is_empty();
+                        if frame.arm_taken {
+                            frame.live_exit_parens = Some(open_parens.clone());
+                        }
+                        frame.all_boundaries &= boundary && open_parens.is_empty();
                         if kind == CondKind::Endif {
                             boundary = frame.all_boundaries
                                 && (frame.has_else
                                     || (frame.incoming_boundary
-                                        && frame.incoming_paren_heads.is_empty()));
+                                        && frame.incoming_parens.is_empty()));
                             let mut popped = cond_stack.pop().unwrap();
-                            diff_paren_heads(&mut popped.exit_paren_heads, &paren_heads);
-                            popped.exit_paren_heads.resize(paren_heads.len(), ParenHead::Unknown);
-                            paren_heads = popped.exit_paren_heads;
+                            diff_open_parens(&mut popped.exit_parens, &open_parens);
+                            let mut merged = popped.live_exit_parens.unwrap_or(open_parens);
+                            let incoming_len = popped.incoming_parens.len();
+                            for (idx, slot) in merged.iter_mut().enumerate() {
+                                if let Some(prev) = popped.exit_parens.get(idx)
+                                    && prev.head != slot.head
+                                {
+                                    slot.head = ParenHead::Unknown;
+                                }
+                                if idx >= incoming_len || slot.cond_depth >= stack_len {
+                                    slot.crossed_arm = true;
+                                    slot.cond_depth = cond_stack.len();
+                                }
+                            }
+                            open_parens = merged;
                             if let Some(site) = active_site.as_mut()
                                 && site.arm_depth >= stack_len
                             {
@@ -890,20 +959,28 @@ impl ScanCtx<'_> {
                         } else {
                             // `#elif` / `#elifdef` / `#elifndef` / `#else`:
                             // if an active site opened inside the arm we are leaving,
-                            // flush it; if it opened before this chain, restore its depth.
+                            // flush it when live (non-live arms are already receipted
+                            // by backstop (b)); if opened before this chain, restore
+                            // its depth.
                             if active_site.as_ref().is_some_and(|s| s.arm_depth >= stack_len) {
-                                self.flush_site(&mut active_site, &mut site_toks);
+                                if cur_arm.is_none() {
+                                    self.flush_site(&mut active_site, &mut site_toks);
+                                } else {
+                                    active_site = None;
+                                    site_toks.clear();
+                                }
                             } else if let Some(site) = active_site.as_mut()
                                 && let Some(saved) = frame.incoming_site_depth
                             {
                                 site.depth = saved;
                             }
                             boundary = frame.incoming_boundary;
-                            diff_paren_heads(&mut frame.exit_paren_heads, &paren_heads);
-                            paren_heads.clone_from(&frame.incoming_paren_heads);
+                            diff_open_parens(&mut frame.exit_parens, &open_parens);
+                            open_parens.clone_from(&frame.incoming_parens);
                             frame.has_else = kind == CondKind::Else;
                             frame.outermost_non_live =
                                 outer_non_live.or_else(|| (!is_taken).then_some(cond_ix));
+                            frame.arm_taken = is_taken && outer_non_live.is_none();
                         }
                     } else {
                         self.state.record_unconditional(SkippedPragmaTarget::All);
@@ -928,6 +1005,16 @@ impl ScanCtx<'_> {
 
             // Running token outside directives.
             let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
+            // Backstop (a): any `_Pragma` or `__pragma` token in a non-live arm
+            // receipts that outermost non-live arm unconditionally.
+            if let Some(arm) = cur_arm
+                && let TokKind::Identifier(sym) = tok.kind
+                && self.is_pragma_op(sym)
+            {
+                self.state.record_skipped(arm, SkippedPragmaTarget::All);
+            }
+
+            let in_cross_arm_before = open_parens.iter().any(|p| p.crossed_arm);
             let head_for_lparen = if tok.kind == P(Punct::LParen) {
                 let head = match prev_kind {
                     Some(TokKind::Identifier(id)) => ParenHead::Ident(id),
@@ -935,16 +1022,21 @@ impl ScanCtx<'_> {
                     Some(TokKind::Eod) => ParenHead::Unknown,
                     _ => ParenHead::None,
                 };
-                paren_heads.push(head);
+                open_parens.push(OpenParen {
+                    head,
+                    cond_depth: cond_stack.len(),
+                    crossed_arm: false,
+                });
                 last_closed = None;
                 Some(head)
             } else if tok.kind == P(Punct::RParen) {
-                last_closed = paren_heads.pop();
+                last_closed = open_parens.pop().map(|p| p.head);
                 None
             } else {
                 last_closed = None;
                 None
             };
+            let in_cross_arm_after = open_parens.iter().any(|p| p.crossed_arm);
 
             if let Some(site) = active_site.as_mut() {
                 site_toks.push(tok);
@@ -965,6 +1057,7 @@ impl ScanCtx<'_> {
                     && self.is_site_head(head)
                 {
                     self.flush_skipped_run(cur_arm, &mut skipped_run_toks);
+                    self.flush_cross_arm_live(&mut cross_arm_live_toks);
                     site_toks.clear();
                     site_toks.push(tok);
                     active_site = Some(ActiveSite {
@@ -974,11 +1067,18 @@ impl ScanCtx<'_> {
                     });
                 } else if cur_arm.is_some() {
                     skipped_run_toks.push(tok);
+                } else if in_cross_arm_before {
+                    cross_arm_live_toks.push(tok);
                 }
             } else {
                 self.flush_site(&mut just_closed_site, &mut site_toks);
                 if cur_arm.is_some() {
                     skipped_run_toks.push(tok);
+                } else if in_cross_arm_before {
+                    cross_arm_live_toks.push(tok);
+                    if !in_cross_arm_after {
+                        self.flush_cross_arm_live(&mut cross_arm_live_toks);
+                    }
                 }
             }
 
@@ -1133,6 +1233,8 @@ pub(super) fn collect(
     // Pass 1b: skipped `#define` replacement lists, grouped per outermost
     // non-live conditional arm.
     let local_syms = Interner::new();
+    let kw_u_pragma = local_syms.intern("_Pragma");
+    let kw_ms_pragma = local_syms.intern("__pragma");
     let mut arm_pieces: FxHashMap<CondIx, OpPieces> = FxHashMap::default();
     for row in pp.skipped_macros() {
         if !row.is_define() {
@@ -1147,8 +1249,7 @@ pub(super) fn collect(
             continue;
         };
         let Some((params, body)) = split_skipped_define(&toks, row.is_function_like()) else {
-            // A skipped function-like `#define` with an unclosed parameter list
-            // is a hard preprocessing error if entered and cannot define a macro.
+            state.record_skipped(arm, SkippedPragmaTarget::All);
             continue;
         };
         if !is_paren_balanced(body) {
@@ -1197,6 +1298,8 @@ pub(super) fn collect(
         }
     }
     collect_open_names(sm, &local_syms, pp, opts, &mut site_heads);
+    site_heads.insert(kw_u_pragma);
+    site_heads.insert(kw_ms_pragma);
 
     let conditions: FxHashMap<Loc, (CondIx, CondKind, CondOutcome)> = pp
         .conds()
@@ -1219,6 +1322,8 @@ pub(super) fn collect(
         conditions: &conditions,
         kw_push,
         kw_pop,
+        kw_u_pragma,
+        kw_ms_pragma,
         state: &mut state,
     };
 
