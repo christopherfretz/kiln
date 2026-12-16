@@ -9,8 +9,9 @@ use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitDirectivePair,
-    SplitNamespaceBinding, SplitOpeningIndependence, SplitSegment, SplitSide, SplitUsingDirective,
-    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
+    SplitDirectivePairConflict, SplitNamespaceBinding, SplitOpeningIndependence, SplitSegment,
+    SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
+    is_split_instantiation_backing, split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -35,10 +36,11 @@ use super::member::check_macro;
 pub use super::split_reopen::{SplitReopenChain, SplitReopenComponent, SplitReopenGroup};
 use super::split_reopen::{opening_body_bounds, validate_reopen_chain};
 use super::{
-    AddedUsingDirective, DEFAULT_PLACEMENT_OPTIONS, RequalPlacementState, RequalReason,
-    RequalSession, check_namespace_token, check_root_boundary, check_source_site,
-    has_redirected_namespace_opening, lex_written_name, lookup_kind, lookup_refusal,
-    respell_admissible, scope_set, spelling_path, written_macro, written_name,
+    AddedUsingDirective, DEFAULT_PLACEMENT_OPTIONS, FoundKey, RequalPlacementState, RequalReason,
+    RequalSession, ScopeSet, check_namespace_token, check_root_boundary, check_source_site,
+    forwarded_found_set, has_redirected_namespace_opening, lex_written_name, lookup_kind,
+    lookup_refusal, positioned_found_set, respell_admissible, scope_set, spelling_path,
+    written_macro, written_name,
 };
 
 /// One contiguous half-open wrap segment `[start, end)` within a physical
@@ -120,14 +122,117 @@ pub(super) fn locate_refusal(
     refusal
 }
 
+/// Classification of a retained written lookup under the post-edit directive
+/// set relative to its pre-edit target (WP-5398).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RetainedLookupOutcome {
+    /// Post-edit lookup unambiguously resolves to the same expected namespace
+    /// (and, for an unqualified member, yields the exact same pre-edit found
+    /// declaration set, including cross-namespace overload sets).
+    Same(NsRef),
+    /// Post-edit lookup is ambiguous, naming the matched candidate namespaces
+    /// at the failing component.
+    Ambiguous(Vec<NsRef>),
+    /// Post-edit lookup unambiguously resolves to a different single namespace
+    /// than the pre-edit target.
+    Different {
+        /// Pre-edit expected namespace (or projected owner).
+        expected: NsRef,
+        /// Post-edit resolved namespace.
+        actual: NsRef,
+    },
+    /// Post-edit unqualified member lookup is unambiguous, but its found
+    /// declaration set differs from pre-edit lookup (for example, an overload
+    /// was added or dropped across the listed candidate namespaces).
+    DifferentOverloadSet(Vec<NsRef>),
+    /// Post-edit lookup found no matching candidate at the failing component.
+    NotFound,
+}
+
 /// Exact lookup of the namespace prefix of a retained written name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetainedNamespaceLookup {
     /// Lookup at each written component, stopping on absence or ambiguity.
     pub components: Vec<SplitNamespaceBinding>,
+    /// Overall classification relative to the pre-edit target.
+    pub outcome: RetainedLookupOutcome,
     /// Checked replacement for the namespace prefix, to be written with `::`,
     /// or the reason it could not be certified.
     pub rooted_retained: Result<Vec<Symbol>, RequalReason>,
+}
+
+fn classify_namespace_outcome(
+    components: &[SplitNamespaceBinding],
+    expected_components: usize,
+    expected: NsRef,
+) -> Result<RetainedLookupOutcome, RequalReason> {
+    let Some(last) = components.last() else {
+        return Ok(RetainedLookupOutcome::NotFound);
+    };
+    if last.ambiguous {
+        return Ok(RetainedLookupOutcome::Ambiguous(last.nominees.clone()));
+    }
+    if components.len() < expected_components {
+        return Ok(RetainedLookupOutcome::NotFound);
+    }
+    match last.nominees.as_slice() {
+        [] => Ok(RetainedLookupOutcome::NotFound),
+        [actual] if *actual == expected => Ok(RetainedLookupOutcome::Same(*actual)),
+        [actual] => Ok(RetainedLookupOutcome::Different { expected, actual: *actual }),
+        _ => Err(RequalReason::NoEvidence),
+    }
+}
+
+fn classify_unqualified_member_outcome(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (site_at, scopes): (Loc, &ScopeSet),
+    (name, kind, role): (DeclName, kiln_ast::lookup::LookupKind, RefRole),
+    binding: &SplitNamespaceBinding,
+    expected: NsRef,
+) -> Result<RetainedLookupOutcome, RequalReason> {
+    use RequalReason as R;
+    if binding.ambiguous {
+        return Ok(RetainedLookupOutcome::Ambiguous(binding.nominees.clone()));
+    }
+    if binding.nominees.is_empty() {
+        return Ok(RetainedLookupOutcome::NotFound);
+    }
+    let ast = session.ast;
+    let orig_lookup = session.original_lookup()?;
+    let decl_sets_at = |enclosing| -> Result<(Vec<FoundKey>, Vec<FoundKey>), RequalReason> {
+        let before = orig_lookup
+            .lookup(site_at, enclosing, &[], false, name, kind)
+            .map_err(lookup_refusal)?
+            .ok_or(R::NoEvidence)?;
+        let pre = positioned_found_set(ast, orig_lookup, kind, &before).ok_or(R::NoEvidence)?;
+        let after = lookup
+            .lookup(site_at, enclosing, &[], false, name, kind)
+            .map_err(lookup_refusal)?
+            .ok_or(R::NoEvidence)?;
+        let post = positioned_found_set(ast, lookup, kind, &after)
+            .and_then(|keys| forwarded_found_set(keys, role, false))
+            .ok_or(R::NoEvidence)?;
+        Ok((pre, post))
+    };
+    let (pre, post) = decl_sets_at(scopes.first)?;
+    for enclosing in scopes.iter().skip(1) {
+        let (other_pre, other_post) = decl_sets_at(enclosing)?;
+        if other_pre != pre || other_post != post {
+            return Err(R::NoEvidence);
+        }
+    }
+    if post == pre {
+        return Ok(RetainedLookupOutcome::Same(expected));
+    }
+    if pre.len() == 1
+        && post.len() == 1
+        && let [actual] = binding.nominees.as_slice()
+        && *actual != expected
+    {
+        return Ok(RetainedLookupOutcome::Different { expected, actual: *actual });
+    }
+    Ok(RetainedLookupOutcome::DifferentOverloadSet(binding.nominees.clone()))
 }
 
 fn written_namespace_prefix(ast: &Ast, mut link: QualLink) -> Result<WrittenRefId, RequalReason> {
@@ -193,9 +298,10 @@ pub(super) fn retained_namespace_lookup(
     if !original.rooted && has_redirected_namespace_opening(session, original.start)? {
         return Err(R::NoEvidence);
     }
+    let member_kind =
+        if unqualified_member { Some(lookup_kind(ast, id, row, false)?.0) } else { None };
     let replay = |enclosing| {
-        if unqualified_member {
-            let (kind, _) = lookup_kind(ast, id, row, false)?;
+        if let Some(kind) = member_kind {
             lookup
                 .split_unqualified_member_binding_at((site.0, enclosing), original.name, kind)
                 .map(|binding| vec![binding])
@@ -217,28 +323,58 @@ pub(super) fn retained_namespace_lookup(
             return Err(R::NoEvidence);
         }
     }
-    let rooted_retained = (|| {
-        if unqualified_member {
-            if !matches!(expected, NsRef::Real(_)) {
-                return Err(R::QualifierUnstable);
-            }
-            return respell_admissible(session, id, 0, expected, true);
-        }
-        let rooted = lookup.path(expected).map_err(lookup_refusal)?.ok_or(R::NotNamespaceMember)?;
-        if !original.rooted {
-            check_root_boundary(session, original.start, original.start, true)?;
-        }
-        for &part in &rooted {
-            check_macro(session, part, original.start)?;
-        }
-        if lookup.lookup_namespace_at(site.0, site.1, &rooted, true).map_err(lookup_refusal)?
-            != Some(expected)
-        {
+    let outcome = if let Some(kind) = member_kind {
+        let [binding] = components.as_slice() else { return Err(R::NoEvidence) };
+        classify_unqualified_member_outcome(
+            session,
+            lookup,
+            (site.0, &scopes),
+            (original.name, kind, row.role),
+            binding,
+            expected,
+        )?
+    } else {
+        classify_namespace_outcome(&components, path.len(), expected)?
+    };
+    let rooted_retained = rooted_retained_spelling(
+        session,
+        lookup,
+        id,
+        unqualified_member,
+        expected,
+        (original.start, original.rooted, site),
+    );
+    Ok(RetainedNamespaceLookup { components, outcome, rooted_retained })
+}
+
+fn rooted_retained_spelling(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    id: WrittenRefId,
+    unqualified_member: bool,
+    expected: NsRef,
+    (start, original_rooted, site): (Loc, bool, (Loc, DeclId)),
+) -> Result<Vec<Symbol>, RequalReason> {
+    use RequalReason as R;
+    if unqualified_member {
+        if !matches!(expected, NsRef::Real(_)) {
             return Err(R::QualifierUnstable);
         }
-        Ok(rooted)
-    })();
-    Ok(RetainedNamespaceLookup { components, rooted_retained })
+        return respell_admissible(session, id, 0, expected, true);
+    }
+    let rooted = lookup.path(expected).map_err(lookup_refusal)?.ok_or(R::NotNamespaceMember)?;
+    if !original_rooted {
+        check_root_boundary(session, start, start, true)?;
+    }
+    for &part in &rooted {
+        check_macro(session, part, start)?;
+    }
+    if lookup.lookup_namespace_at(site.0, site.1, &rooted, true).map_err(lookup_refusal)?
+        != Some(expected)
+    {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(rooted)
 }
 
 pub(super) fn split_directive_pair_independence(
@@ -662,6 +798,12 @@ fn validate_cut_boundaries(
     ))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SplitDirectivePairsInput<'a> {
+    pub(super) pairs: &'a [SplitDirectivePair<'a>],
+    pub(super) allow_root_and_empty_dest: bool,
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn build_split_session<'a, 'c>(
     ast: &'a Ast,
@@ -671,10 +813,22 @@ pub(super) fn build_split_session<'a, 'c>(
     (edited_openings, segments): (&[DeclId], &[OpeningWrapSegment]),
     new_root: Symbol,
     added: &[AddedUsingDirective<'_>],
-    pair: Option<SplitDirectivePair<'_>>,
+    directive_pairs: Option<SplitDirectivePairsInput<'_>>,
     placement_options: &PlacementOptions,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
+
+    if let Some(input) = directive_pairs
+        && input.pairs.is_empty()
+    {
+        return Err(SplitSegmentRefusal::new(
+            None,
+            None,
+            None,
+            None,
+            R::DirectivePairs(SplitDirectivePairConflict::Empty),
+        ));
+    }
 
     let mut session = RequalSession {
         opening_split: true,
@@ -730,9 +884,9 @@ pub(super) fn build_split_session<'a, 'c>(
             mut directive_products,
         ),
     ) = validate_added_directives(&session, added, &effective)?;
-    if let Some(pair) = pair {
+    if let Some(input) = directive_pairs {
         let (guard_assumptions, guard_assumed, guard_arms, guard_products) =
-            validate_directive_pair(&session, pair, &effective, &mut directive_meta)?;
+            validate_directive_pairs(&session, input.pairs, &effective, &mut directive_meta)?;
         directive_assumptions.insert(guard_assumptions);
         directive_assumed.merge(&guard_assumed);
         directive_arms.merge(&guard_arms);
@@ -743,14 +897,24 @@ pub(super) fn build_split_session<'a, 'c>(
         .iter()
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
-    let build_lookup = || match pair {
-        Some(pair) => NamespaceLookupAt::with_split_directive_pair(
+    let build_lookup = || match directive_pairs {
+        Some(input) if input.allow_root_and_empty_dest => {
+            NamespaceLookupAt::with_split_directive_pairs(
+                ast,
+                sm,
+                &lowered,
+                new_root,
+                &directives,
+                input.pairs,
+            )
+        }
+        Some(input) => NamespaceLookupAt::with_split_directive_pair(
             ast,
             sm,
             &lowered,
             new_root,
             &directives,
-            pair,
+            input.pairs[0],
         ),
         None => NamespaceLookupAt::with_rooted_split_segments(
             ast,
@@ -835,6 +999,109 @@ fn resolve_dangling_directives<'a, 'c>(
         };
         session.edited.set(Ok(Box::new(lookup))).expect("new requalification session");
     }
+}
+
+fn validate_directive_pairs(
+    session: &RequalSession<'_, '_>,
+    pairs: &[SplitDirectivePair<'_>],
+    effective: &OpeningMap,
+    meta: &mut DirectiveMeta,
+) -> Result<Step7SiteEvidence, SplitSegmentRefusal> {
+    use RequalReason as R;
+    use SplitDirectivePairConflict as C;
+    if pairs.is_empty() {
+        return Err(SplitSegmentRefusal::new(None, None, None, None, R::DirectivePairs(C::Empty)));
+    }
+    if pairs.len() == 1 {
+        return validate_directive_pair(session, pairs[0], effective, meta);
+    }
+    let ast = session.ast;
+    let sm = session.sm;
+    let mut seen_directives = HashSet::with_capacity(pairs.len());
+    for pair in pairs {
+        if !seen_directives.insert(pair.retained_directive) {
+            return Err(SplitSegmentRefusal::new(
+                None,
+                None,
+                None,
+                Some(pair.retained_directive),
+                R::DirectivePairs(C::DuplicateDirective(pair.retained_directive)),
+            ));
+        }
+    }
+    let mut canonical: Vec<_> = pairs.to_vec();
+    let dir_loc = |d: DeclId| {
+        if (d.index() as usize) >= ast.decls.len() {
+            return Loc::INVALID;
+        }
+        ast.decl_extent(d).map_or_else(|| ast.decls.get(d).loc(), |ext| ext.name.lo)
+    };
+    canonical.sort_by(|a, b| {
+        tu_cmp(sm, dir_loc(a.retained_directive), dir_loc(b.retained_directive))
+            .then_with(|| a.retained_directive.cmp(&b.retained_directive))
+    });
+    let mut seen_guard_ids = HashSet::new();
+    for pair in &canonical {
+        if let Some(guard) = pair.guard
+            && !seen_guard_ids.insert(guard.id)
+        {
+            return Err(SplitSegmentRefusal::new(
+                None,
+                None,
+                None,
+                Some(pair.retained_directive),
+                R::DirectivePairs(C::DuplicateGuardId(pair.retained_directive)),
+            ));
+        }
+    }
+    let mut first_opening: Option<((Loc, Loc), DeclId)> = None;
+    for pair in &canonical {
+        let dir = pair.retained_directive;
+        if (dir.index() as usize) >= ast.decls.len() {
+            continue;
+        }
+        let Some(ext) = ast.decl_extent(dir) else { continue };
+        let Some(dir_bounds) = sm.entry_bounds(sm.expansion_loc(ext.name.lo)) else { continue };
+        let Some(lex_ctx) = ast.decls.lexical_ctx(dir) else { continue };
+        if let Some((expected_bounds, expected_ctx)) = first_opening {
+            if dir_bounds != expected_bounds || lex_ctx != expected_ctx {
+                return Err(SplitSegmentRefusal::new(
+                    None,
+                    None,
+                    None,
+                    Some(dir),
+                    R::DirectivePairs(C::DifferentOpening(dir)),
+                ));
+            }
+        } else {
+            first_opening = Some((dir_bounds, lex_ctx));
+        }
+        if let Some(guard) = pair.guard
+            && let Some(guard_bounds) = sm.entry_bounds(sm.expansion_loc(guard.at))
+            && guard_bounds != dir_bounds
+        {
+            return Err(SplitSegmentRefusal::new(
+                None,
+                None,
+                Some(guard.at),
+                Some(dir),
+                R::DirectivePairs(C::DifferentOpening(dir)),
+            ));
+        }
+    }
+
+    let mut assumptions = PlacementAssumptions::NONE;
+    let mut assumed_macros = AssumedExternalMacros::None;
+    let mut assumed_arms = AssumedObservedArms::None;
+    let mut products = AssumedPasteProducts::None;
+    for pair in canonical {
+        let (a, m, arms, p) = validate_directive_pair(session, pair, effective, meta)?;
+        assumptions.insert(a);
+        assumed_macros.merge(&m);
+        assumed_arms.merge(&arms);
+        products.merge(&p);
+    }
+    Ok((assumptions, assumed_macros, assumed_arms, products))
 }
 
 fn validate_directive_pair(
@@ -1960,6 +2227,12 @@ fn map_view_error(
         NsViewError::InvalidAddedDirective(at) => {
             let (seg, op) = directive_meta.get(&at).map_or((None, None), |&(s, o)| (s, Some(o)));
             SplitSegmentRefusal::new(seg, op, Some(at), None, reason)
+        }
+        NsViewError::InvalidDirectivePairs(conflict) => {
+            let (seg, op) = conflict
+                .decl()
+                .map_or((None, None), |d| decl_segment_context(ast, sm, d, effective));
+            SplitSegmentRefusal::new(seg, op, None, conflict.decl(), reason)
         }
         NsViewError::SplitRedeclaration(d)
         | NsViewError::InlineNamespaceCollision(d)

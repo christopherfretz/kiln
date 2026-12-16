@@ -14,9 +14,10 @@ pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 pub use kiln_ast::ns_lookup::{
-    BoundarySide, ProjectedNamespace, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
-    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
-    SplitRedeclaration, SplitRedeclarations, SplitSide,
+    BoundarySide, ProjectedNamespace, SplitDirectiveId, SplitDirectivePair,
+    SplitDirectivePairConflict, SplitGuardedImport, SplitNamespaceBinding, SplitNomination,
+    SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations,
+    SplitSide,
 };
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
@@ -96,9 +97,9 @@ use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{
-    OpeningWrapSegment, RenameRulePlan, RenameRuleRefusal, RetainedNamespaceLookup,
-    SplitReopenChain, SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, UnplacedMember,
-    rename_rule_plan,
+    OpeningWrapSegment, RenameRulePlan, RenameRuleRefusal, RetainedLookupOutcome,
+    RetainedNamespaceLookup, SplitReopenChain, SplitReopenComponent, SplitReopenGroup,
+    SplitSegmentRefusal, UnplacedMember, rename_rule_plan,
 };
 pub use template_id::{
     TemplateIdObserver, TemplateIdParseRefusal, TemplateIdSite, template_id_parse_admissible,
@@ -816,6 +817,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pair: SplitDirectivePair<'_>,
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        let pairs = [pair];
         split::build_split_session(
             ast,
             sm,
@@ -824,14 +826,80 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(pair),
+            Some(split::SplitDirectivePairsInput {
+                pairs: &pairs,
+                allow_root_and_empty_dest: false,
+            }),
+            options,
+        )
+        .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
+    }
+
+    /// Constructs one complete alternative of a namespace split with several
+    /// checked rooted retained directives and their optional guarded imports
+    /// (WP-5398).
+    ///
+    /// # Errors
+    /// Returns a named split refusal when `pairs` is empty, repeats a
+    /// directive or guard identifier, mixes different openings, or nominates
+    /// overlapping namespaces, or when any segment, insertion site, or
+    /// directive nomination fails its exact lookup check.
+    pub fn with_split_directive_pairs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        Self::with_split_directive_pairs_options(
+            ast,
+            sm,
+            pp,
+            openings,
+            new_root,
+            added,
+            pairs,
+            &DEFAULT_PLACEMENT_OPTIONS,
+        )
+    }
+
+    /// Like [`Self::with_split_directive_pairs`], threading caller opt-in
+    /// [`PlacementOptions`] into every split-cut and added-directive placement
+    /// check and exposing the relied-upon [`PlacementAssumptions`] and
+    /// A5, A6 and A7 receipts on the returned session.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_split_directive_pairs_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        options: &PlacementOptions,
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(
+            ast,
+            sm,
+            pp,
+            None,
+            openings,
+            new_root,
+            added,
+            Some(split::SplitDirectivePairsInput { pairs, allow_root_and_empty_dest: true }),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
     }
 
     /// Checks whether the prospective moved counterpart of a retained nested
-    /// namespace has contents or nominations in this observing unit.
+    /// namespace has contents or nominations in this observing unit, across
+    /// all directive pairs present in this session.
     ///
     /// # Errors
     /// There is no complete split proof for the namespace in this unit.
@@ -843,7 +911,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     }
 
     /// Replays a retained written namespace qualifier or namespace-alias
-    /// target in this split alternative, including every winning nomination.
+    /// target in this split alternative, including every winning nomination
+    /// and a [`RetainedLookupOutcome`] classification relative to the pre-edit
+    /// target.
     ///
     /// # Errors
     /// The row, retained site, or lookup context has no complete evidence.
@@ -856,16 +926,18 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     }
 
     /// Checks whether the supplied `unresolved_openings` cannot change:
-    /// 1. the old and new directive nominations of this split directive pair;
+    /// 1. the old and new directive nominations of every split directive pair
+    ///    in this session;
     /// 2. the binding of any watched retained written head in `watched_heads`;
-    /// 3. moved-nominee emptiness of the retained directive's nominee anywhere
-    ///    in this translation unit.
+    /// 3. moved-nominee emptiness of every retained directive's nominee
+    ///    anywhere in this translation unit.
     ///
     /// Follows inline namespaces (`[namespace.def.inline]`), namespace aliases
     /// (`[namespace.alias]`), transitive using-directives (`[namespace.udir]`),
     /// and later openings for moved-nominee emptiness. Fails closed with
     /// [`SplitOpeningIndependence::Unknown`] whenever the session was not built
-    /// with [`Self::with_split_directive_pair`] or required evidence is missing.
+    /// with [`Self::with_split_directive_pair`] or
+    /// [`Self::with_split_directive_pairs`] or required evidence is missing.
     #[must_use]
     pub fn split_directive_pair_independence(
         &self,
@@ -1638,6 +1710,8 @@ pub enum RequalReason {
     DirectiveSite,
     /// An added using-directive cannot name its intended projected namespace.
     DirectiveNomination,
+    /// A multi-pair split directive set failed validation.
+    DirectivePairs(SplitDirectivePairConflict),
     /// A synthetic using-declaration failed admission.
     Forwarder,
     /// The unit lacks reliable evidence of the edit position or its lookup.
@@ -1650,6 +1724,7 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
             RequalReason::QualifierUnstable
         }
         NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
+        NsViewError::InvalidDirectivePairs(conflict) => RequalReason::DirectivePairs(conflict),
         NsViewError::InvalidSynthetic(_) => RequalReason::Forwarder,
         _ => RequalReason::NoEvidence,
     }

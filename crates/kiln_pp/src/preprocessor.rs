@@ -1454,7 +1454,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         use std::fmt::Write as _;
         self.main_file = Some(file);
         if let Some(r) = self.record.as_deref_mut() {
-            r.main_file = Some(file);
+            r.set_main_file(file);
         }
         self.push_file(file, None, None, None, false, false);
         let mut text = self.opts.predefines.clone();

@@ -32,10 +32,10 @@ use split::OpeningSplit;
 #[path = "ns_lookup_synthetic.rs"]
 mod synthetic;
 pub use split::{
-    BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport, SplitNomination,
-    SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations,
-    SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
-    is_split_instantiation_backing, split_decl_file_spans,
+    BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitDirectivePairConflict,
+    SplitGuardedImport, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
+    SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective,
+    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
 };
 use synthetic::{Installed, SyntheticOverlay, inserted_before_site};
 
@@ -784,16 +784,66 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         directives: &[SplitUsingDirective<'_>],
         pair: SplitDirectivePair<'_>,
     ) -> Result<Self, NsViewError> {
-        let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
-        lookup.view.check_decl(pair.retained_directive)?;
-        let mut split = OpeningSplit::with_segments(ast, sm, None, segments, new_root)?;
-        split.set_pair(ast, sm, pair)?;
-        lookup.split = Some(Box::new(split));
-        if let Some(guard) = pair.guard {
-            lookup.split.as_ref().expect("split lookup").check_guard_stub(&lookup, guard)?;
+        Self::with_split_directive_pairs_inner(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            &[pair],
+            false,
+        )
+    }
+
+    /// Projects a complete segment split with several rooted retained
+    /// directives and their optional guarded stubs and imports (WP-5398).
+    /// Each pair must come from the same file opening and lexical scope, name
+    /// a distinct non-overlapping nominee in the split root tree (including
+    /// the split root itself), and carry distinct guard identifiers.
+    ///
+    /// # Errors
+    /// A split, insertion, directive-pair set, or nomination cannot be
+    /// validated.
+    pub fn with_split_directive_pairs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+    ) -> Result<Self, NsViewError> {
+        Self::with_split_directive_pairs_inner(ast, sm, segments, new_root, directives, pairs, true)
+    }
+
+    fn with_split_directive_pairs_inner(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        allow_root_and_empty_dest: bool,
+    ) -> Result<Self, NsViewError> {
+        if pairs.is_empty() {
+            return Err(NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty));
         }
-        lookup.add_split_directives_and_guard(sm, directives, pair.guard)?;
-        lookup.split_directive_nominee(pair.retained_directive)?;
+        let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
+        for pair in pairs {
+            lookup.view.check_decl(pair.retained_directive)?;
+        }
+        let mut split = OpeningSplit::with_segments(ast, sm, None, segments, new_root)?;
+        let canonical = split.set_pairs(ast, sm, directives, pairs, allow_root_and_empty_dest)?;
+        lookup.split = Some(Box::new(split));
+        for pair in &canonical {
+            if let Some(guard) = pair.guard {
+                lookup.split.as_ref().expect("split lookup").check_guard_stub(&lookup, guard)?;
+            }
+        }
+        let guards: Vec<_> = canonical.iter().filter_map(|pair| pair.guard).collect();
+        lookup.add_split_directives_and_guards(sm, directives, &guards)?;
+        for pair in &canonical {
+            lookup.split_directive_nominee(pair.retained_directive)?;
+        }
         Ok(lookup)
     }
 

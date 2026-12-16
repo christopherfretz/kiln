@@ -30,6 +30,7 @@ struct Caches {
     observed: OnceLock<ConfigScopeIndex>,
     observed_paste: OnceLock<ConfigScopeIndex>,
     cond_arms: OnceLock<super::CondArmMap>,
+    skipped_pragmas: OnceLock<super::CachedSkippedPragmas>,
     stdint_closure: OnceLock<Mutex<super::StdintClosureCache>>,
 }
 
@@ -77,6 +78,24 @@ pub(super) fn cond_arms<'a>(
     cache
         .cond_arms
         .get_or_init(|| super::CondArmMap::build(sm, pp, &super::cond_rows_by_instance(sm, pp)))
+}
+
+/// Returns the cached `SkippedPragmaState` for `index` when its `(opts,
+/// sm.file_count(), record_shape)` key matches, building it once on demand.
+pub(super) fn skipped_pragmas<'a>(
+    sm: &SourceManager,
+    syms: &Interner,
+    pp: &PpRecord,
+    opts: LexOptions,
+    all_macro_names: &FxHashSet<&str>,
+    index: &'a PlacementIndex,
+) -> Option<&'a super::SkippedPragmaState> {
+    let cache = index.config_scope(Caches::default);
+    let key = super::CachedSkippedPragmas::key(sm, pp, opts);
+    let entry = cache
+        .skipped_pragmas
+        .get_or_init(|| super::CachedSkippedPragmas::build(sm, syms, pp, opts, all_macro_names));
+    entry.matches(key)
 }
 
 /// Returns the lazy per-unit transitive-closure cache used by numeric-fallback
@@ -1097,11 +1116,9 @@ pub fn macro_name_status(
         plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
     } else {
         let neutrality = super::NeutralityIndex::new(ast, sm, pp);
-        let arms = std::cell::LazyCell::new(|| {
-            super::CondArmMap::build(sm, pp, &super::cond_rows_by_instance(sm, pp))
-        });
+        let arms = std::cell::LazyCell::new(|| super::MaybeCachedArms::for_unit(ast, sm, pp));
         match check_skipped_inclusions_for_neutrality(
-            || &*arms,
+            || arms.as_ref(),
             &neutrality,
             pp,
             &entered,
