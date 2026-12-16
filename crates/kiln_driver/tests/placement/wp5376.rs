@@ -43,8 +43,8 @@ fn inspect(
     let mut args = vec!["-std=c++17", compat, "-fsyntax-only", "-DON_UNIX", "-I."];
     args.extend(flags);
     args.push("Signals.cpp");
-    let argv = args.iter().map(ToString::to_string).collect::<Vec<_>>();
-    let r = run_front_end("kiln++", &argv, opts, |fe| {
+    let command = args.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let r = run_front_end("kiln++", &command, opts, |fe| {
         let u = super::Unit {
             ast: fe.ast,
             sm: fe.sm,
