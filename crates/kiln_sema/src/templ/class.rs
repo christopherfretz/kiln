@@ -1709,6 +1709,14 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        if std::env::var_os("KILN_TRACE_POI").is_some()
+            && self.decl_name(tmpl) == "allocator"
+            && self.ast.decls.get(spec).ty().is_some_and(|t| { let ty = self.decl_ty_str(t); ty.contains("std::pair<const int, int>") || ty == "allocator<int>" })
+        {
+            let sm = self.diags.sm();
+            let at = sm.offset_of(sm.expansion_loc(poi)).map(|(f, p)| (sm.file_name(f), p));
+            eprintln!("ALLOCATOR POI {at:?} wr={}\n{}", self.records_written_refs(), std::backtrace::Backtrace::force_capture());
+        }
         let was_undeclared =
             self.ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::Undeclared);
         if let Some((i, _)) = self.ast.spec_info(spec) {
