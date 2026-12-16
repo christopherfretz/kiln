@@ -19726,7 +19726,8 @@ int x = RLIMIT_RSS;
 
 /// WP-5318: Fail-closed twins for enumerator-alias external-macro neutrality
 /// covering `[cpp.cond]` conditional tests (direct, expanded, pasted, and
-/// unevaluated) and `[dcl.enum]` scoping and ordering constraints.
+/// unevaluated), `[lex.name]` UTF-8 identifiers, `[lex.trigraph]` trigraph
+/// line splices, and `[dcl.enum]` scoping and ordering constraints.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5318_enumerator_alias_fail_closed_twins() {
@@ -19802,6 +19803,18 @@ fn wp5318_enumerator_alias_fail_closed_twins() {
             "line-spliced-skipped-ifdef-target",
             &[],
             "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#ifdef __\\\nRLIMIT_RSS\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "utf8-enumerator-skipped-ifdef",
+            &["-std=c++23"],
+            "enum E { ét = 5 };\n#define RLIMIT_RSS ét\n#if 0\n#ifdef ét\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "trigraph-spliced-skipped-ifdef",
+            &["-std=c++14"],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#if 0\n#ifdef __??/\nR\n#endif\n#endif\n",
             unknown_alias.clone(),
         ),
         (
