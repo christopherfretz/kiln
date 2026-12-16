@@ -3189,3 +3189,220 @@ fn wp5380_general_attribute_keeps_whole_text_shape_exclusions() {
         }
     }
 }
+
+fn general_attr_arm_tags(arms: &BTreeSet<WaivedArmTarget>) -> Vec<String> {
+    let mut tags: Vec<String> = arms
+        .iter()
+        .map(|a| match a {
+            WaivedArmTarget::ConditionalArm { file, condition_text, .. } => {
+                let base =
+                    std::path::Path::new(file).file_name().and_then(|s| s.to_str()).unwrap_or(file);
+                format!("cond:{base}:{condition_text}")
+            }
+            WaivedArmTarget::SkippedInclude { file, include_text, .. } => {
+                let base =
+                    std::path::Path::new(file).file_name().and_then(|s| s.to_str()).unwrap_or(file);
+                format!("inc:{base}:{include_text}")
+            }
+            other @ WaivedArmTarget::SkippedDefinition { .. } => format!("other:{other:?}"),
+        })
+        .collect();
+    tags.sort();
+    tags
+}
+
+/// On the general-attribute route, `TextShape::exclusions` must retain
+/// skipped-arm include-site receipts (`SkippedInclude`) for both adjacent and
+/// `;`-separated uses as well as two-arm `#ifdef`/`#else` include switches.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5380_general_attribute_keeps_skipped_include_text_shape_exclusions() {
+    let dir = scratch::scratch("wp5380-general-attr-skipped-inc");
+    let sys_dir = dir.join("sys_inc");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(
+        sys_dir.join("defs.h"),
+        "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("select.h"),
+        "BEGIN\n#ifdef REDIRECT\n#define sel sel64\n#else\nint sel();\n#endif\nEND\n",
+    )
+    .unwrap();
+    std::fs::write(sys_dir.join("other.h"), "BEGIN\nint o();\nEND\n").unwrap();
+    std::fs::write(
+        dir.join("port.h"),
+        "\
+#if __has_attribute(noinline)
+#define NOINL __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define NOINL __declspec(noinline)
+#else
+#define NOINL
+#endif
+",
+    )
+    .unwrap();
+
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let isys = ["-isystem", sys_arg.as_str()];
+    let pre = "\
+#include \"port.h\"
+#ifdef __cplusplus
+#include <defs.h>
+#else
+#endif
+";
+    let base = format!(
+        "{pre}#ifdef ALT\n#include <select.h>\n#endif\nNOINL int visible();\nnamespace n {{ int moved(); }}\n"
+    );
+    let separated = format!(
+        "{pre}#ifdef ALT\n#include <select.h>\n#endif\nint sep;\nNOINL int visible();\nnamespace n {{ int moved(); }}\n"
+    );
+    let alt_other = format!(
+        "{pre}#ifdef ALT\n#include <select.h>\n#else\n#include <other.h>\n#endif\nNOINL int visible();\nnamespace n {{ int moved(); }}\n"
+    );
+    let live_select_skipped_other = format!(
+        "{pre}#ifndef ALT\n#include <select.h>\n#else\n#include <other.h>\n#endif\nNOINL int visible();\nnamespace n {{ int moved(); }}\n"
+    );
+
+    let cases: [(&str, &str, &[&str]); 4] = [
+        (
+            "base",
+            &base,
+            &[
+                "cond:port.h:#elif defined(_MSC_VER)",
+                "cond:port.h:#else",
+                "inc:unit.cpp:#include <select.h>",
+            ],
+        ),
+        (
+            "separated",
+            &separated,
+            &[
+                "cond:port.h:#elif defined(_MSC_VER)",
+                "cond:port.h:#else",
+                "inc:unit.cpp:#include <select.h>",
+            ],
+        ),
+        (
+            "alt_other",
+            &alt_other,
+            &[
+                "cond:port.h:#elif defined(_MSC_VER)",
+                "cond:port.h:#else",
+                "inc:unit.cpp:#include <select.h>",
+            ],
+        ),
+        (
+            "live_select_skipped_other",
+            &live_select_skipped_other,
+            &[
+                "cond:defs.h:#else",
+                "cond:port.h:#elif defined(_MSC_VER)",
+                "cond:port.h:#else",
+                "cond:unit.cpp:#else",
+                "inc:unit.cpp:#include <other.h>",
+            ],
+        ),
+    ];
+
+    for compat in COMPATS {
+        for (label, src, expected) in cases {
+            with_resolved_front_end(&dir, compat, &isys, src, |u| {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "NOINL",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} {label}");
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                let mut want: Vec<String> = expected.iter().map(|s| (*s).to_owned()).collect();
+                want.sort();
+                assert_eq!(
+                    general_attr_arm_tags(arms),
+                    want,
+                    "{compat} {label} exact arms mismatch: {arms:?}"
+                );
+            });
+        }
+    }
+}
+
+/// On the general-attribute route, `TextShape::exclusions` must retain
+/// definition-path exclusions collected from a skipped-arm object endpoint
+/// tail (`#ifdef ALT / END / #else / END / #endif` after a `;` boundary).
+#[test]
+fn wp5380_general_attribute_keeps_skipped_endpoint_text_shape_exclusions() {
+    let dir = scratch::scratch("wp5380-general-attr-skipped-endpoint");
+    let sys_dir = dir.join("sys_inc");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(
+        sys_dir.join("defs.h"),
+        "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("select3.h"),
+        "BEGIN\nint s3();\n#ifdef ALT\nEND\n#else\nEND\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("port.h"),
+        "\
+#if __has_attribute(noinline)
+#define NOINL __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define NOINL __declspec(noinline)
+#else
+#define NOINL
+#endif
+",
+    )
+    .unwrap();
+
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let isys = ["-isystem", sys_arg.as_str()];
+    let src = "\
+#include \"port.h\"
+#ifdef __cplusplus
+#include <defs.h>
+#else
+#endif
+#include <select3.h>
+NOINL int visible();
+namespace n { int moved(); }
+";
+    let mut want: Vec<String> = [
+        "cond:defs.h:#else",
+        "cond:port.h:#elif defined(_MSC_VER)",
+        "cond:port.h:#else",
+        "cond:unit.cpp:#else",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    want.sort();
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &isys, src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "NOINL",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let arms = nev.assumed_observed_arms.known().unwrap();
+            assert_eq!(
+                general_attr_arm_tags(arms),
+                want,
+                "{compat} select3 exact arms mismatch: {arms:?}"
+            );
+        });
+    }
+}

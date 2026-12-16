@@ -59,7 +59,7 @@ pub(super) fn live_macro_state_changes(
 
 pub(super) fn macro_state_changes(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
     live_macro_state_changes(index, pp, name)
-        || index.skipped_pragmas.has_any_for(name)
+        || index.skipped_pragmas().has_any_for(name)
         || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
 }
 

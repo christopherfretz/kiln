@@ -168,6 +168,39 @@ pub struct SplitDirectivePair<'a> {
     pub guard: Option<SplitGuardedImport<'a>>,
 }
 
+/// Why a multi-pair split directive set could not be validated (WP-5398).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SplitDirectivePairConflict {
+    /// No directive pairs were supplied.
+    Empty,
+    /// The same written using-directive appears more than once.
+    DuplicateDirective(DeclId),
+    /// Two guarded pairs share the same caller-supplied guard identifier;
+    /// names the conflicting directive.
+    DuplicateGuardId(DeclId),
+    /// Two pairs (or a pair's guard) come from different files, include
+    /// openings, or lexical namespace openings; names the offending directive.
+    DifferentOpening(DeclId),
+    /// Two pairs nominate the same or inline-overlapping namespace, or a
+    /// pair's guarded import duplicates an ordinary added directive target;
+    /// names the offending directive.
+    OverlappingNominee(DeclId),
+}
+
+impl SplitDirectivePairConflict {
+    /// Offending directive declaration, if this conflict names one.
+    #[must_use]
+    pub const fn decl(self) -> Option<DeclId> {
+        match self {
+            Self::Empty => None,
+            Self::DuplicateDirective(d)
+            | Self::DuplicateGuardId(d)
+            | Self::DifferentOpening(d)
+            | Self::OverlappingNominee(d) => Some(d),
+        }
+    }
+}
+
 /// A whole-unit emptiness proof for a prospective moved namespace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitNomineeEmptiness {
@@ -298,12 +331,14 @@ pub(super) struct OpeningSplit {
     destinations: Vec<DestinationNamespace>,
     /// The renamed namespace: its openings are the root openings of the plan.
     root: DeclId,
+    /// Destination identifier for the renamed root namespace.
+    new_root: Symbol,
     by_original: HashMap<DeclId, NsRef>,
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
     added_directives: Vec<RecordedAddedDirective>,
-    retained_directive: Option<(DeclId, Vec<Symbol>)>,
-    pair_guard: Option<(Loc, Vec<Symbol>, u64)>,
+    retained_directives: Vec<(DeclId, Vec<Symbol>)>,
+    pair_guards: Vec<(Loc, Vec<Symbol>, u64)>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
     /// Written directives and namespace aliases for which the caller found
     /// no certifiable respelling of the projected target. They resolve by text.
@@ -330,32 +365,175 @@ impl OpeningSplit {
         self.bounded
     }
 
-    pub(super) fn set_pair(
+    pub(super) fn set_pairs<'a>(
         &mut self,
         ast: &Ast,
         sm: &SourceManager,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'a>],
+        allow_root_and_empty_dest: bool,
+    ) -> Result<Vec<SplitDirectivePair<'a>>, NsViewError> {
+        if pairs.is_empty() {
+            return Err(NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty));
+        }
+        if pairs.len() == 1 {
+            let mut seen_nominees = Vec::with_capacity(1);
+            self.install_pair(
+                ast,
+                sm,
+                directives,
+                pairs[0],
+                allow_root_and_empty_dest,
+                false,
+                &mut seen_nominees,
+            )?;
+            return Ok(vec![pairs[0]]);
+        }
+        let canonical = Self::canonicalize_pair_openings(ast, sm, pairs)?;
+        let mut seen_nominees: Vec<DeclId> = Vec::with_capacity(canonical.len());
+        for pair in &canonical {
+            self.install_pair(
+                ast,
+                sm,
+                directives,
+                *pair,
+                allow_root_and_empty_dest,
+                true,
+                &mut seen_nominees,
+            )?;
+        }
+        Ok(canonical)
+    }
+
+    fn canonicalize_pair_openings<'a>(
+        ast: &Ast,
+        sm: &SourceManager,
+        pairs: &[SplitDirectivePair<'a>],
+    ) -> Result<Vec<SplitDirectivePair<'a>>, NsViewError> {
+        use SplitDirectivePairConflict as C;
+        if pairs.is_empty() {
+            return Err(NsViewError::InvalidDirectivePairs(C::Empty));
+        }
+        let mut seen_directives = HashSet::with_capacity(pairs.len());
+        for pair in pairs {
+            let directive = pair.retained_directive;
+            let decl = ast.decls.get(directive);
+            if decl.kind() != DeclKind::UsingDirective
+                || decl.has(DeclFlags::IMPLICIT)
+                || ast.using_target(directive).is_none()
+            {
+                return Err(NsViewError::Unanswerable(directive));
+            }
+            if !seen_directives.insert(directive) {
+                return Err(NsViewError::InvalidDirectivePairs(C::DuplicateDirective(directive)));
+            }
+        }
+        // Canonicalize pair order by translation-unit position and DeclId so
+        // destination numbering, validation errors, and lookups are invariant
+        // to the caller's slice order.
+        let mut canonical: Vec<_> = pairs.to_vec();
+        let dir_loc = |d: DeclId| {
+            ast.decl_extent(d).map_or_else(|| ast.decls.get(d).loc(), |ext| ext.name.lo)
+        };
+        canonical.sort_by(|a, b| {
+            tu_cmp(sm, dir_loc(a.retained_directive), dir_loc(b.retained_directive))
+                .then_with(|| a.retained_directive.cmp(&b.retained_directive))
+        });
+
+        let mut seen_guard_ids = HashSet::new();
+        let mut first_opening: Option<((Loc, Loc), DeclId)> = None;
+        for pair in &canonical {
+            let directive = pair.retained_directive;
+            if let Some(guard) = pair.guard
+                && !seen_guard_ids.insert(guard.id)
+            {
+                return Err(NsViewError::InvalidDirectivePairs(C::DuplicateGuardId(directive)));
+            }
+            let refuse = NsViewError::Unanswerable(directive);
+            let ext = ast.decl_extent(directive).ok_or(refuse)?;
+            let dir_at = sm.expansion_loc(ext.name.lo);
+            let dir_bounds = sm.entry_bounds(dir_at).ok_or(refuse)?;
+            let lex_ctx = ast.decls.lexical_ctx(directive).ok_or(refuse)?;
+            if !matches!(
+                ast.decls.get(lex_ctx).kind(),
+                DeclKind::TranslationUnit | DeclKind::Namespace
+            ) {
+                return Err(refuse);
+            }
+            if let Some((expected_bounds, expected_ctx)) = first_opening {
+                if dir_bounds != expected_bounds || lex_ctx != expected_ctx {
+                    return Err(NsViewError::InvalidDirectivePairs(C::DifferentOpening(directive)));
+                }
+            } else {
+                first_opening = Some((dir_bounds, lex_ctx));
+            }
+            if let Some(guard) = pair.guard {
+                if sm.offset_of(guard.at).is_none() {
+                    return Err(NsViewError::InvalidAddedDirective(guard.at));
+                }
+                let guard_bounds = sm
+                    .entry_bounds(sm.expansion_loc(guard.at))
+                    .ok_or(NsViewError::InvalidAddedDirective(guard.at))?;
+                if guard_bounds != dir_bounds {
+                    return Err(NsViewError::InvalidDirectivePairs(C::DifferentOpening(directive)));
+                }
+            }
+        }
+        Ok(canonical)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_pair(
+        &mut self,
+        ast: &Ast,
+        sm: &SourceManager,
+        directives: &[SplitUsingDirective<'_>],
         pair: SplitDirectivePair<'_>,
+        allow_root_and_empty_dest: bool,
+        check_added_overlap: bool,
+        seen_nominees: &mut Vec<DeclId>,
     ) -> Result<(), NsViewError> {
+        use SplitDirectivePairConflict as C;
         let directive = pair.retained_directive;
         let refuse = NsViewError::Unanswerable(directive);
-        let Some(root) = self.destinations.first().map(|dest| dest.original) else {
-            return Err(refuse);
+        let root = if allow_root_and_empty_dest {
+            if semantic_namespace(ast, self.root) != ast.tu {
+                return Err(refuse);
+            }
+            self.root
+        } else {
+            let Some(root) = self.destinations.first().map(|dest| dest.original) else {
+                return Err(refuse);
+            };
+            root
         };
         let target = ast.using_target(directive).ok_or(refuse)?;
-        let chain = Self::nested_chain(ast, root, ast.primary_context(ast.resolve_alias(target)))
-            .ok_or(refuse)?;
-        self.retained_directive = Some((directive, pair.retained.to_vec()));
+        let nominee = ast.primary_context(ast.resolve_alias(target));
+        let chain = if allow_root_and_empty_dest {
+            Self::chain_from_root(ast, root, nominee)
+        } else {
+            Self::nested_chain(ast, root, nominee)
+        }
+        .ok_or(refuse)?;
+        if seen_nominees.iter().any(|&prev| Self::inline_related(ast, nominee, prev)) {
+            return Err(NsViewError::InvalidDirectivePairs(C::OverlappingNominee(directive)));
+        }
+        seen_nominees.push(nominee);
+        self.retained_directives.push((directive, pair.retained.to_vec()));
         let Some(guard) = pair.guard else { return Ok(()) };
-        let refuse = NsViewError::InvalidAddedDirective(guard.at);
+        let guard_refuse = NsViewError::InvalidAddedDirective(guard.at);
         if sm.offset_of(guard.at).is_none() || guard.target.len() != chain.len() {
-            return Err(refuse);
+            return Err(guard_refuse);
         }
         let mut parent = NsRef::Real(ast.tu);
         for (index, (original, &name)) in chain.into_iter().zip(guard.target).enumerate() {
-            let expected =
-                if index == 0 { self.name(0) } else { ast.decls.get(original).name().as_ident() };
+            let expected = if index == 0 {
+                Some(self.new_root)
+            } else {
+                ast.decls.get(original).name().as_ident()
+            };
             if expected != Some(name) || ast.is_inline_namespace(original) {
-                return Err(refuse);
+                return Err(guard_refuse);
             }
             let ns = *self.by_original.entry(original).or_insert_with(|| {
                 let id = NsRef::New(self.destinations.len() as u32);
@@ -363,12 +541,17 @@ impl OpeningSplit {
                 id
             });
             if self.parent(ast, ns) != Some(parent) {
-                return Err(refuse);
+                return Err(guard_refuse);
             }
             self.record_start(ns, NsStart::Stub { tu: ast.tu, at: guard.at });
             parent = ns;
         }
-        self.pair_guard = Some((guard.at, guard.target.to_vec(), guard.id));
+        if check_added_overlap
+            && directives.iter().any(|d| d.opening == ast.tu && d.target == guard.target)
+        {
+            return Err(NsViewError::InvalidDirectivePairs(C::OverlappingNominee(directive)));
+        }
+        self.pair_guards.push((guard.at, guard.target.to_vec(), guard.id));
         Ok(())
     }
 
@@ -404,10 +587,7 @@ impl OpeningSplit {
         Ok(())
     }
 
-    fn nested_chain(ast: &Ast, root: DeclId, leaf: DeclId) -> Option<Vec<DeclId>> {
-        if leaf == root {
-            return None;
-        }
+    pub(super) fn chain_from_root(ast: &Ast, root: DeclId, leaf: DeclId) -> Option<Vec<DeclId>> {
         let mut chain = Vec::new();
         let mut current = leaf;
         for _ in 0..CHAIN_BOUND {
@@ -423,6 +603,34 @@ impl OpeningSplit {
             current = semantic_namespace(ast, current);
         }
         None
+    }
+
+    fn nested_chain(ast: &Ast, root: DeclId, leaf: DeclId) -> Option<Vec<DeclId>> {
+        if leaf == root {
+            return None;
+        }
+        Self::chain_from_root(ast, root, leaf)
+    }
+
+    fn is_inline_descendant(ast: &Ast, mut cur: DeclId, ancestor: DeclId) -> bool {
+        for _ in 0..CHAIN_BOUND {
+            if !ast.is_inline_namespace(cur) {
+                return false;
+            }
+            let parent = semantic_namespace(ast, cur);
+            if parent == ancestor {
+                return true;
+            }
+            if parent == ast.tu || parent == cur {
+                return false;
+            }
+            cur = parent;
+        }
+        false
+    }
+
+    fn inline_related(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+        a == b || Self::is_inline_descendant(ast, a, b) || Self::is_inline_descendant(ast, b, a)
     }
 
     fn nominee_emptiness(
@@ -575,12 +783,13 @@ impl OpeningSplit {
             affected_primaries: HashSet::new(),
             destinations: Vec::new(),
             root: original_root,
+            new_root,
             by_original: HashMap::new(),
             inline: HashMap::new(),
             directives: HashMap::new(),
             added_directives: Vec::new(),
-            retained_directive: None,
-            pair_guard: None,
+            retained_directives: Vec::new(),
+            pair_guards: Vec::new(),
             written_targets: RefCell::new(HashMap::new()),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
@@ -2263,7 +2472,7 @@ impl OpeningSplit {
             .collect::<Option<_>>()
             .ok_or(refuse)?;
         let at = ast.decl_extent(decl).ok_or(refuse)?.name.lo;
-        if let Some((_, path)) = self.retained_directive.as_ref().filter(|(id, _)| *id == decl) {
+        if let Some((_, path)) = self.retained_directives.iter().find(|(id, _)| *id == decl) {
             let target = lookup.resolve_split_nomination(scope, at, false, path, true)?;
             if target == Some(NsRef::Real(original))
                 && lookup.path(NsRef::Real(original))?.as_ref() == Some(path)
@@ -2646,6 +2855,14 @@ fn boundary_rank(side: Option<BoundarySide>) -> u8 {
         Some(BoundarySide::EndsSegment) => 0,
         None => 1,
         Some(BoundarySide::StartsSegment) => 2,
+    }
+}
+
+fn directive_tie_rank(id: SplitDirectiveId) -> (u8, u64) {
+    match id {
+        SplitDirectiveId::Written(d) => (0, u64::from(d.index())),
+        SplitDirectiveId::Inserted(i) => (1, i as u64),
+        SplitDirectiveId::Guarded(g) => (2, g),
     }
 }
 
@@ -3104,14 +3321,14 @@ impl NamespaceLookupAt<'_, '_> {
         sm: &SourceManager,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<(), NsViewError> {
-        self.add_split_directives_and_guard(sm, directives, None)
+        self.add_split_directives_and_guards(sm, directives, &[])
     }
 
-    pub(super) fn add_split_directives_and_guard(
+    pub(super) fn add_split_directives_and_guards(
         &mut self,
         sm: &SourceManager,
         directives: &[SplitUsingDirective<'_>],
-        guard: Option<SplitGuardedImport<'_>>,
+        guards: &[SplitGuardedImport<'_>],
     ) -> Result<(), NsViewError> {
         self.split.as_ref().expect("split lookup").check_omitted_inline_openings(self, sm)?;
         let mut ordered: Vec<_> = directives
@@ -3120,7 +3337,7 @@ impl NamespaceLookupAt<'_, '_> {
             .enumerate()
             .map(|(index, directive)| (SplitDirectiveId::Inserted(index), directive))
             .collect();
-        if let Some(guard) = guard {
+        for &guard in guards {
             ordered.push((
                 SplitDirectiveId::Guarded(guard.id),
                 SplitUsingDirective {
@@ -3133,9 +3350,10 @@ impl NamespaceLookupAt<'_, '_> {
                 },
             ));
         }
-        ordered.sort_by(|(_, a), (_, b)| {
+        ordered.sort_by(|(id_a, a), (id_b, b)| {
             tu_cmp(sm, a.at, b.at)
                 .then_with(|| boundary_rank(a.at_boundary).cmp(&boundary_rank(b.at_boundary)))
+                .then_with(|| directive_tie_rank(*id_a).cmp(&directive_tie_rank(*id_b)))
         });
         for (id, directive) in ordered {
             let invalid = || NsViewError::InvalidAddedDirective(directive.at);

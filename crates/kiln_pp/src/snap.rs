@@ -229,7 +229,7 @@ impl Preprocessor<'_, '_> {
         }
         self.main_file = Some(file);
         if let Some(r) = self.record.as_deref_mut()
-            && let Some(prev) = r.main_file.replace(file)
+            && let Some(prev) = r.set_main_file(file)
         {
             r.push_prefix_main_file(prev);
         }
