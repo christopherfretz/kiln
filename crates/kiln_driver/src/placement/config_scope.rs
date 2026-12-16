@@ -1272,6 +1272,9 @@ struct NameEntry {
     has_alias_def: bool,
     non_annotation_def: bool,
     annotation_deps: Option<Box<A5Deps>>,
+    /// WP-5312 proved every definition and use of this function-like
+    /// annotation. A shape match or general A5 neutrality is insufficient.
+    proved_deprecation: bool,
     a5_call_alias: A5CallAlias,
     /// Some read replacement is outside the closed specifier grammar (WP-5303).
     non_specifier_def: bool,
@@ -2779,10 +2782,12 @@ enum ScanEvent {
     },
     Punct {
         punct: Punct,
+        lo: Loc,
         hi: Loc,
     },
     StringTok {
         pragma_inert: bool,
+        linkage: bool,
     },
     /// Preprocessing number (paste-safe LHS or RHS literal for Rule P).
     PpNumber(Span),
@@ -3878,7 +3883,7 @@ impl SkippedHeaderCache {
                         events.push(ScanEvent::Ident { span, sym });
                     }
                     TokKind::Punct(punct) => {
-                        events.push(ScanEvent::Punct { punct, hi: tok.span.hi });
+                        events.push(ScanEvent::Punct { punct, lo: tok.span.lo, hi: tok.span.hi });
                     }
                     TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
                         inspect_string_for_pragma_macro(
@@ -3897,7 +3902,7 @@ impl SkippedHeaderCache {
                                         || parse_pragma_string_macro_name(&d).is_some()
                                 },
                             );
-                        events.push(ScanEvent::StringTok { pragma_inert });
+                        events.push(ScanEvent::StringTok { pragma_inert, linkage: false });
                     }
                     TokKind::PpNumber => {
                         events.push(ScanEvent::PpNumber(tok.span));
@@ -5202,7 +5207,7 @@ fn eval_skipped_file_local(
                 if sym == pragma_op_sym
                     && let [
                         ScanEvent::Punct { punct: Punct::LParen, .. },
-                        ScanEvent::StringTok { pragma_inert },
+                        ScanEvent::StringTok { pragma_inert, .. },
                         ScanEvent::Punct { punct: Punct::RParen, .. },
                         ..,
                     ] = &events[i + 1..]
@@ -6301,11 +6306,13 @@ impl ConfigScopeIndex {
 
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
+        let declaration_braces = DeclarationBraces::collect(ast, sm, pp, &raw_instances, &table);
         let empty_ft_sites: Vec<Loc> = Vec::new();
         for raw in &raw_instances {
             let base = raw.base;
             let ft_sites = ft_assumption_sites.get(&base).unwrap_or(&empty_ft_sites);
             let scan = analyze_instance(
+                &declaration_braces,
                 sm,
                 pp,
                 index,
@@ -10026,7 +10033,7 @@ fn lex_user_instance(
                 events.push(ScanEvent::Ident { span, sym });
             }
             TokKind::Punct(punct) => {
-                events.push(ScanEvent::Punct { punct, hi: tok.span.hi });
+                events.push(ScanEvent::Punct { punct, lo: tok.span.lo, hi: tok.span.hi });
             }
             TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
                 let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
@@ -10035,7 +10042,8 @@ fn lex_user_instance(
                     is_known_diagnostic_u_pragma_decoded(&d)
                         || parse_pragma_string_macro_name(&d).is_some()
                 });
-                events.push(ScanEvent::StringTok { pragma_inert });
+                let linkage = matches!(sm.span_text(tok.span), Some("\"C\"" | "\"C++\""));
+                events.push(ScanEvent::StringTok { pragma_inert, linkage });
             }
             TokKind::PpNumber => {
                 events.push(ScanEvent::PpNumber(tok.span));
@@ -10368,7 +10376,7 @@ fn detect_local_undef_brackets(
                             raw.events.get(ev_idx + 1..),
                             Some([
                                 ScanEvent::Punct { punct: Punct::LParen, .. },
-                                ScanEvent::StringTok { pragma_inert: true },
+                                ScanEvent::StringTok { pragma_inert: true, .. },
                                 ScanEvent::Punct { punct: Punct::RParen, .. },
                                 ..,
                             ])
@@ -12291,6 +12299,7 @@ fn parse_pragma_string_macro_name(decoded: &str) -> Option<String> {
 /// linkage/scope macro within one enclosing conditional context (WP-5274).
 enum PendingPair {
     Chain {
+        opens_skipped_scope: bool,
         hazard_idx: Option<usize>,
         witness: CondWitness,
         arms: Vec<ChainArmSummary>,
@@ -12361,6 +12370,9 @@ impl PendingPair {
 /// Per-frame conditional state maintained during Pass 2.
 #[allow(clippy::struct_excessive_bools)]
 struct CondFrame {
+    /// Raw skipped braces unmatched inside the current arm. True only
+    /// for a direct namespace or language-linkage opener.
+    skipped_scopes: Vec<bool>,
     chain: CondIx,
     cur_arm: CondIx,
     chain_lo: Loc,
@@ -12466,10 +12478,194 @@ fn all_defs_precede_use(
     })
 }
 
+/// Only file-spelled declaration bodies supply running-text boundaries.
+/// A closing brace in an initializer or a lambda expression does not end
+/// its declaration. Skipped text without a parsed body has no such proof.
+/// Keep the two edges separate: adjacent tokens can share an endpoint.
+#[derive(Default)]
+struct DeclarationBraces {
+    opens: FxHashSet<Loc>,
+    closes: FxHashSet<Loc>,
+}
+
+impl DeclarationBraces {
+    /// The declaration extent can start its body at a ctor-initializer
+    /// colon or a function-try-block's `try`. Only the actual compound
+    /// statement supplies the opening edge ([dcl.fct.def.general]).
+    /// Return that edge and the opening brace through which the head
+    /// must stay stable. A function-try-block ends in its final handler,
+    /// whose head can change independently of the try block ([except.pre]).
+    fn function_open(ast: &Ast, d: DeclId) -> Option<(Loc, Loc)> {
+        use kiln_ast::stmt::StmtKind;
+        let mut stmt = ast.decls.function(d)?.body?;
+        if ast.stmts.get(stmt).kind() == StmtKind::CoroutineBodyStmt {
+            stmt = ast.stmts.coroutine_body(stmt).body;
+        }
+        let compound = |id| {
+            let node = ast.stmts.get(id);
+            (node.kind() == StmtKind::CompoundStmt).then(|| node.loc())
+        };
+        if ast.stmts.get(stmt).kind() == StmtKind::CXXTryStmt {
+            let last = ast.lists.iter(ast.stmts.try_handlers(stmt)).last()?;
+            let open = compound(ast.stmts.try_block(stmt))?;
+            let handler = compound(ast.stmts.catch_block(last))?;
+            Some((open, handler))
+        } else {
+            let open = compound(stmt)?;
+            Some((open, open))
+        }
+    }
+
+    fn collect(
+        ast: &Ast,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        instances: &[RawInstance],
+        table: &NameTable,
+    ) -> Self {
+        use kiln_ast::decl::{DeclKind, PayloadClass};
+        // Only user instances are scanned by analyze_instance. Avoid
+        // inspecting the declarations and conditional stacks of system
+        // headers (usually the bulk of the TU).
+        let mut ranges: Vec<_> = instances.iter().filter_map(|i| sm.entry_bounds(i.base)).collect();
+        ranges.sort_unstable();
+        let user_edge = |at: Loc| {
+            at.is_file()
+                && ranges
+                    .get(ranges.partition_point(|&(_, hi)| hi < at))
+                    .is_some_and(|&(lo, _)| lo <= at)
+        };
+        // Use raw events: an identifier absent from the current expansion
+        // can still make a declarator out of an alternative head.
+        let mut changes = Vec::new();
+        for instance in instances {
+            for event in &instance.events {
+                match event {
+                    ScanEvent::Cond { hash, .. } | ScanEvent::Include { hash, .. } => {
+                        changes.push(*hash);
+                    }
+                    ScanEvent::Ident { span, sym } if table.is_unstable(*sym) => {
+                        // The WP-5312 proof preserves the declaration head.
+                        // Only disregard the spelling here. The normal Hot
+                        // mention still requires its A5 name and A6 arms.
+                        let proved = !table.all_unstable
+                            && table.entries.get(sym).is_some_and(|e| {
+                                e.proved_deprecation
+                                    && e.hot
+                                    && !e.hot_a5
+                                    && matches!(e.a5_deps, A5Deps::Known(..))
+                            });
+                        if !proved {
+                            changes.push(span.lo);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        changes.sort_unstable();
+        let mut result = Self::default();
+        for (d, extent) in ast.decl_extents.iter() {
+            let body = extent.body;
+            if !body.is_valid() || !(user_edge(body.lo) || user_edge(body.hi)) {
+                continue;
+            }
+            let kind = ast.decls.get(d).kind();
+            if !kind.is_function()
+                && kind.payload() != PayloadClass::Record
+                && !matches!(
+                    kind,
+                    DeclKind::Enum | DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                )
+            {
+                continue;
+            }
+            let start = sm.expansion_loc(extent.full.lo);
+            let (edge, through) = if kind.is_function() {
+                let Some(edges) = Self::function_open(ast, d) else { continue };
+                edges
+            } else {
+                (body.lo, body.lo)
+            };
+            let open = sm.expansion_loc(edge);
+            let through = sm.expansion_loc(through);
+            let next = changes.partition_point(|&at| at < start);
+            // Even a namespace name or linkage string can expand to the
+            // end of a head followed by an initializer in a sibling arm.
+            if sm.same_entry_distance(start, open).is_none()
+                || (through != open && sm.same_entry_distance(open, through).is_none())
+                || changes.get(next).is_some_and(|&at| at < through)
+            {
+                continue;
+            }
+            if kind.is_function() {
+                let close = sm.expansion_loc(body.hi);
+                if sm.same_entry_distance(through, close).is_none()
+                    || pp.cond_at(sm, open) != pp.cond_at(sm, close)
+                {
+                    continue;
+                }
+            }
+            if edge.is_file() {
+                result.opens.insert(edge);
+            }
+            // The tag specifier can be followed by a declarator. The
+            // declaration itself still needs its terminating semicolon.
+            if body.hi.is_file()
+                && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
+            {
+                result.closes.insert(body.hi);
+            }
+        }
+        result
+    }
+}
+
+/// No AST exists for an inactive arm. Only an unambiguous, non-macro
+/// namespace or linkage head can establish a skipped body edge.
+fn skipped_scope_head(events: &[ScanEvent], interner: &Interner, table: &NameTable) -> bool {
+    let plain = |sym: Symbol| !table.all_unstable && !table.entries.contains_key(&sym);
+    match events {
+        [.., ScanEvent::Ident { sym, .. }, ScanEvent::StringTok { linkage: true, .. }] => {
+            plain(*sym) && interner.as_str(*sym) == "extern"
+        }
+        [.., ScanEvent::Ident { sym, .. }] if interner.as_str(*sym) == "namespace" => plain(*sym),
+        [.., ScanEvent::Ident { sym, .. }, ScanEvent::Ident { sym: name, .. }] => {
+            plain(*sym) && plain(*name) && interner.as_str(*sym) == "namespace"
+        }
+        _ => false,
+    }
+}
+
+fn skipped_scope_close(stack: &mut [CondFrame], top: &mut Vec<PendingPair>) -> bool {
+    let Some((frame, outer)) = stack.split_last_mut() else { return false };
+    if let Some(scope) = frame.skipped_scopes.pop() {
+        return scope;
+    }
+    // A paired linkage wrapper may put the opening and closing braces
+    // in two separate single-arm chains. R1 still checks the full pair.
+    let Some(PendingPair::Chain {
+        opens_skipped_scope: true,
+        arms,
+        between_brace_depth: 0,
+        between_brace_min: 0,
+        between_tainted: false,
+        ..
+    }) = current_pending_pairs(outer, top).last()
+    else {
+        return false;
+    };
+    matches!(arms.as_slice(), [arm] if arm.brace_depth == 1
+        && frame.brace_depth == -1
+        && frame.cur_cond.is_some()
+        && arm.cond == frame.cur_cond)
+}
+
 /// Pass 2: analyze one user instance (after all its entered children have been
 /// finalized) to produce hazards, H1–H4 tables, and top-level balance.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_instance(
+    declaration_braces: &DeclarationBraces,
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
@@ -12629,6 +12825,7 @@ fn analyze_instance(
                         let is_guard = confirmed_guards.contains(&cond_ix);
                         let arm_is_live = crow.outcome() == CondOutcome::Taken;
                         cond_stack.push(CondFrame {
+                            skipped_scopes: Vec::new(),
                             chain: cond_ix,
                             cur_arm: cond_ix,
                             chain_lo: hash,
@@ -12710,6 +12907,7 @@ fn analyze_instance(
                             if ck == CondKind::Else {
                                 frame.has_else = true;
                             }
+                            frame.skipped_scopes.clear();
                             frame.cur_arm = cond_ix;
                             frame.cur_cond = norm;
                             frame.arm_is_live = crow.outcome() == CondOutcome::Taken;
@@ -12983,6 +13181,8 @@ fn analyze_instance(
                                             .with_a6_live_conflict(chain_a5_and_a6_live_conflict),
                                     );
                                     parent_pending.push(PendingPair::Chain {
+                                        opens_skipped_scope: frame.skipped_scopes.as_slice()
+                                            == [true],
                                         hazard_idx: Some(hidx),
                                         witness: w,
                                         arms: frame.chain_arms,
@@ -13710,7 +13910,7 @@ fn analyze_instance(
                 }
                 i += 1;
             }
-            &ScanEvent::Punct { punct, hi } => {
+            &ScanEvent::Punct { punct, lo, hi } => {
                 if let Some(frame) = cond_stack.last_mut() {
                     frame.arm_undef_only = ArmUndefState::Other;
                 }
@@ -13732,9 +13932,17 @@ fn analyze_instance(
                         } else if all_live {
                             top_brace_depth += 1;
                         }
-                        at_boundary = true;
+                        at_boundary = if all_live {
+                            declaration_braces.opens.contains(&lo)
+                        } else {
+                            let scope = skipped_scope_head(&events[..i], interner, table);
+                            if let Some(frame) = cond_stack.last_mut() {
+                                frame.skipped_scopes.push(scope);
+                            }
+                            scope
+                        };
                         if all_live {
-                            live_at_boundary = true;
+                            live_at_boundary = at_boundary;
                             live_boundary_a6_deps = A6Deps::None;
                         }
                     }
@@ -13780,9 +13988,13 @@ fn analyze_instance(
                             top_brace_depth -= 1;
                             top_brace_min = top_brace_min.min(top_brace_depth);
                         }
-                        at_boundary = true;
+                        at_boundary = if all_live {
+                            declaration_braces.closes.contains(&hi)
+                        } else {
+                            skipped_scope_close(&mut cond_stack, &mut top_pending_pairs)
+                        };
                         if all_live {
-                            live_at_boundary = true;
+                            live_at_boundary = at_boundary;
                             live_boundary_a6_deps = A6Deps::None;
                         }
                     }
@@ -13880,7 +14092,7 @@ fn analyze_instance(
                 if sym == pragma_op_sym
                     && let [
                         ScanEvent::Punct { punct: Punct::LParen, .. },
-                        ScanEvent::StringTok { pragma_inert },
+                        ScanEvent::StringTok { pragma_inert, .. },
                         ScanEvent::Punct { punct: Punct::RParen, .. },
                         ..,
                     ] = &events[i + 1..]
@@ -15027,7 +15239,19 @@ fn finish_arm_check(
             is_impossible: true,
             arm_boundary: true,
         });
-        return (frame.entry_boundary, None);
+        // This arm inherits its entry. If the live entry was clean
+        // only under a known A6 proof, the same proof is required on
+        // the inherited edge. Never waive the impossible arm itself
+        // or use an arm's own final tokens to repair a dirty entry.
+        let entry_proof = (outer_live
+            && !frame.entry_boundary
+            && frame.entry_live_boundary
+            && matches!(&frame.entry_live_boundary_a6_deps, A6Deps::Known(set) if !set.is_empty()))
+        .then(|| frame.entry_live_boundary_a6_deps.clone());
+        if let Some(deps) = &entry_proof {
+            frame.chain_boundary_a6_deps.merge(deps);
+        }
+        return (frame.entry_boundary, entry_proof);
     }
     let has_non_brace_hazard = frame.arm_non_inert_witness.is_some()
         || frame.arm_has_lex_error
@@ -15275,7 +15499,7 @@ fn scan_macro_group(
                 prev_was_rparen = false;
                 at_piece_start = false;
             }
-            &ScanEvent::Punct { punct, hi } => match punct {
+            &ScanEvent::Punct { punct, hi, .. } => match punct {
                 Punct::LParen => {
                     paren_depth += 1;
                     literal_only = false;
@@ -16932,6 +17156,9 @@ fn is_fixed_builtin_macro(name: &str) -> bool {
             | "__building_module"
     )
 }
+
+#[cfg(test)]
+mod brace_tests;
 
 #[cfg(test)]
 mod tests {

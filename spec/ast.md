@@ -4302,8 +4302,51 @@ The position must satisfy each step in order.
      (**H1**) no directive lies between `O`'s first token and its `{`;
      (**H2**) every conditional chain with a directive in `G` has all its
      conditional directives before `G`'s end at a declaration boundary
-     (previous running-text token `;`, `{`, `}`, boundary-ending Fixed
-     macro, or none); (**H3**) every mention in `G` not inside a chain
+     (previous running-text token `;`, a certified declaration body edge,
+     a boundary-ending Fixed macro, or none). **WP-5350.** In an entered
+     instance, a running-text `{` or `}` needs the matching file-spelled
+     start or end of a §19 function, namespace, linkage or export body.
+     Check each edge at its own source location. From the declaration
+     start to its body the spelling must stay in one file instance with
+     no intervening conditional or include directive. This prevents a
+     function head in one arm from standing in for an initializer in
+     another. Both edges of a function body must be in the same file
+     instance and the same conditional arm (or both outside any arm).
+     For a function, use the opening brace of its parsed compound
+     statement, including in a function-try-block. The head check covers
+     the ctor-initializer up to that brace. Neither the colon nor a
+     member initializer’s braces supply a function edge. For a
+     function-try-block ([except.pre]), the closing edge follows the
+     last handler. Extend the single-instance check and the exclusions
+     for conditionals, includes and Unstable identifiers through the
+     opening brace of that handler’s compound statement. Otherwise a
+     different configuration could replace the handler head with a
+     declarator and turn its body into a braced initializer.
+     For every kind of declaration supplying an edge, no raw identifier
+     from its start up to the opening brace may be Unstable, with one
+     exception. The WP-5312 proof can establish that a function-like
+     deprecation annotation preserves the declaration head. Every read
+     definition must be empty or an accepted deprecation attribute, and
+     the proof must cover all uses and arguments. The mention still
+     carries the A5 name and any required A6 arms. General A5
+     head-neutrality would still allow a parameter list to disappear,
+     or a namespace name or linkage string to expand to a declaration
+     followed by the start of a braced initializer.
+     Class and enum bodies supply an opening edge only. Their
+     declarations, like those with braced initializers and lambda
+     expressions, still need the terminating `;`.
+     In skipped text the raw scan recognizes only literal, non-macro
+     `namespace [name] {` and `extern "C" {` or `extern "C++" {` heads.
+     It matches the close by nesting within the same arm or through
+     the single-arm paired-chain proof above. The same boundary state
+     supplies H4's entered-file summary.
+     When an inactive arm is impossible under A1 and A3′ because a
+     literal include is unresolvable, its closing edge inherits the
+     chain's entry boundary. At a live parent, if only the live entry is
+     clean, A6 may carry that entry's exact nonempty known receipt to the
+     inherited edge. This gives no credit for the impossible arm's own
+     tokens. A dirty live entry remains dirty.
+     (**H3**) Every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
      platform and open names), subject to the boundary proofs below; and
