@@ -1,7 +1,7 @@
 //! D2 ([over.match.oper], [ostream.inserters.character]). Prove the
 //! selected narrow stream inserter and exclude non-library overloads.
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind};
-use kiln_ast::expr::{CastKind, ExprKind, StringKind, ValueCategory};
+use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, Quals, TemplateArg, TypeView};
@@ -10,13 +10,16 @@ use kiln_source::SourceManager;
 
 pub(super) fn accepts(ast: &Ast, sm: &SourceManager, call: ExprId) -> bool {
     let exprs = &ast.exprs;
-    let node = exprs.get(call);
-    if node.kind() != ExprKind::CXXOperatorCallExpr
-        || node.is_instantiation_dependent()
-        || exprs.operator_call_op(call) != OverloadedOperator::LessLess
-    {
+    // The index walks only non-template runtime bodies. Explicit template
+    // arguments require call syntax and cannot occur on an infix operator.
+    if exprs.get(call).kind() != ExprKind::CXXOperatorCallExpr {
         return false;
     }
+    let op = exprs.operator_call_op(call);
+    if op != OverloadedOperator::LessLess {
+        return false;
+    }
+    let name = DeclName::operator(op);
     let mut args = ast.lists.iter::<ExprId>(exprs.call_args(call));
     let (Some(lhs), Some(rhs), None) = (args.next(), args.next(), args.next()) else {
         return false;
@@ -28,8 +31,10 @@ pub(super) fn accepts(ast: &Ast, sm: &SourceManager, call: ExprId) -> bool {
         return false;
     }
     let target = exprs.operand(callee);
+    // decayed_literal already proved ordinary string decay. The immediate
+    // literal operand excludes parentheses and intervening conversions.
+    // Cross-check the outer cast before accessing that operand.
     if exprs.get(target).kind() != ExprKind::DeclRefExpr
-        || exprs.decl_ref_extra(target).is_some_and(|e| e.template_args.is_some())
         || exprs.get(rhs).kind() != ExprKind::ImplicitCastExpr
         || exprs.cast_kind(rhs) != CastKind::ArrayToPointerDecay
     {
@@ -37,8 +42,7 @@ pub(super) fn accepts(ast: &Ast, sm: &SourceManager, call: ExprId) -> bool {
     }
     let literal = exprs.operand(rhs);
     if exprs.get(literal).kind() != ExprKind::StringLiteral
-        || exprs.string_kind(literal) != StringKind::Ordinary
-        || !inserter(ast, sm, exprs.decl(target), lhs)
+        || !inserter(ast, sm, exprs.decl(target), lhs, name)
     {
         return false;
     }
@@ -47,22 +51,22 @@ pub(super) fn accepts(ast: &Ast, sm: &SourceManager, call: ExprId) -> bool {
     // template. Check a superset of member, ordinary and ADL candidates,
     // including uninstantiated patterns and hidden friends. This may refuse
     // unrelated overloads elsewhere in the TU.
-    let name = DeclName::operator(OverloadedOperator::LessLess);
     ast.decls.ids().all(|d| ast.decls.get(d).name() != name || system_std(ast, sm, d, false))
 }
 
-fn inserter(ast: &Ast, sm: &SourceManager, function: DeclId, lhs: ExprId) -> bool {
+fn inserter(ast: &Ast, sm: &SourceManager, function: DeclId, lhs: ExprId, name: DeclName) -> bool {
     let decl = ast.decls.get(function);
     let Some(data) = ast.decls.function(function) else { return false };
     let Some((_, spec)) = ast.spec_info(function) else { return false };
+    // The token selects the operation. Cross-check the resolved name and
+    // template origin. constexpr_kind covers consteval, and only constexpr
+    // function templates can escalate among nonmember inserters.
     if decl.kind() != DeclKind::Function
-        || decl.name() != DeclName::operator(OverloadedOperator::LessLess)
+        || decl.name() != name
         || data.spec.constexpr_kind() != ConstexprKind::None
-        || data.spec.is_immediate()
         || spec.kind == SpecKind::ExplicitSpecialization
         || ast.decls.get(spec.template).kind() != DeclKind::FunctionTemplate
-        || !system_std(ast, sm, function, true)
-        || !system_std(ast, sm, spec.template, true)
+        || ![function, spec.template].into_iter().all(|d| system_std(ast, sm, d, true))
     {
         return false;
     }
@@ -72,6 +76,10 @@ fn inserter(ast: &Ast, sm: &SourceManager, function: DeclId, lhs: ExprId) -> boo
     let TypeView::LValueRef(os) = ast.types.canonical_view(stream) else { return false };
     let TypeView::Pointer(pointee) = ast.types.canonical_view(text) else { return false };
     let object = ast.exprs.get(lhs);
+    // The direct decay above fixes the argument type. Also verify the
+    // declared pointee defensively. The lvalue reference and the standard
+    // receiver type are primary. The converted argument's category and
+    // canonical type cross-check that binding, including derived objects.
     if proto.variadic()
         || proto.ret() != stream
         || pointee != QualType::new(TypeId::CHAR, Quals::CONST.bits())
@@ -122,7 +130,9 @@ fn system_std(ast: &Ast, sm: &SourceManager, d: DeclId, direct: bool) -> bool {
     let decl = ast.decls.get(d);
     let loc = decl.loc();
     // Failed substitutions may mark losing library specializations invalid.
-    // Their provenance still matters, but only the selected path must be valid.
+    // The TU screen checks their provenance too. The selected path alone
+    // must name a direct std declaration. INVALID is a defensive check for
+    // a recovered AST. A successful call selects a valid declaration.
     if (direct && decl.has(DeclFlags::INVALID))
         || !loc.is_valid()
         || !sm.is_in_system_header(loc)
