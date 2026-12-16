@@ -1119,3 +1119,84 @@ fn wp5378_many_retained_specializations_certify_same() {
         });
     }
 }
+
+/// Class-template explicit instantiation declaration (`extern template`,
+/// `[temp.explicit]/2`) moved to the opposite side from its retained primary
+/// refuses kept direct lookup (`=`) with `QualifierUnstable`.
+#[test]
+fn wp5378_extern_template_class_split_refuses() {
+    let src = "\
+namespace legacy { namespace yaml {
+  template <class T> struct Trait { static constexpr int flow = 1; };
+  struct Keep { int v; };
+  extern template struct Trait<long>;
+} }
+int main() { return !(legacy::yaml::Trait<long>::flow == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, src, "struct Keep")
+                .unwrap_or_else(|e| panic!("c{compat}: {e:?}"));
+            let id = row_at(fe, src, "legacy::yaml::^Trait<long>::flow", RefRole::Nns);
+            assert_eq!(
+                ask(fe, &session, id, 0, "="),
+                "QualifierUnstable",
+                "c{compat} split class extern template must refuse"
+            );
+        });
+    }
+}
+
+/// Function-template explicit instantiation declaration (`extern template`,
+/// `[temp.explicit]/2`) moved to the opposite side from its retained primary
+/// refuses kept direct lookup (`=`) with `QualifierUnstable`.
+#[test]
+fn wp5378_extern_template_function_split_refuses() {
+    let src = "\
+namespace legacy { namespace yaml {
+  template <class T> int f() { return 1; }
+  struct Keep { int v; };
+  extern template int f<long>();
+} }
+int main() { return !(legacy::yaml::f<long>() == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, src, "struct Keep")
+                .unwrap_or_else(|e| panic!("c{compat}: {e:?}"));
+            let id = row_at(fe, src, "legacy::yaml::^f<long>()", RefRole::Expr);
+            assert_eq!(
+                ask(fe, &session, id, 0, "="),
+                "QualifierUnstable",
+                "c{compat} split function extern template must refuse"
+            );
+        });
+    }
+}
+
+/// Variable-template explicit instantiation declaration (`extern template`,
+/// `[temp.explicit]/2`) moved to the opposite side from its retained primary
+/// refuses kept direct lookup (`=`) with `QualifierUnstable`.
+#[test]
+fn wp5378_extern_template_variable_split_refuses() {
+    let src = "\
+namespace legacy { namespace yaml {
+  template <class T> int v = 1;
+  struct Keep { int v; };
+  extern template int v<long>;
+} }
+int main() { return !(legacy::yaml::v<long> == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, src, "struct Keep")
+                .unwrap_or_else(|e| panic!("c{compat}: {e:?}"));
+            let id = row_at(fe, src, "legacy::yaml::^v<long>", RefRole::Expr);
+            assert_eq!(
+                ask(fe, &session, id, 0, "="),
+                "QualifierUnstable",
+                "c{compat} split variable extern template must refuse"
+            );
+        });
+    }
+}
