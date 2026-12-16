@@ -2684,9 +2684,11 @@ external or module linkage, inline/ODR flag, source sites, provider and
 module information. Physical locations pair a file spelling with a
 zero-based byte offset, following macro expansion to the caller. Nested
 symbol rows inherit the group's metadata, with their own ABI variant,
-spelling and emission state. Internal and no-linkage declarations have
-no independent group. The ABI can still give an enclosing inline or
-instantiated entity externally visible names. Collect those names using
+spelling and emission state. Internal declarations have no independent
+group. Declarations without linkage normally belong to their enclosing
+ABI group, with the template-default exception below. The ABI can give
+an enclosing inline or instantiated entity externally visible names.
+Collect those names using
 the object generator's visibility rules and the semantic owner chain.
 This includes closure call operators in inline variable initializers,
 local class members, structors, virtual tables, RTTI, static locals and
@@ -2887,6 +2889,41 @@ constraint alone does not prove a failed substitution.
 
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
+
+A specialization taking a numbered closure from a function's default
+argument has its own group when externally visible (WP-5353,
+spec/ast.md §29.4). This includes member functions, in-class friend
+definitions and lambda call operators. The local name includes the
+enclosing function and the default-argument discriminator. A reverse
+query on the function or its enclosing class therefore includes the
+specialization. An unavailable identity, including an unsupported
+constraint expression, keeps the group explicitly undetermined.
+
+A closure in a default template argument can have externally visible
+members even when the template is an alias or its class emits no
+symbols. A template parameter has no ABI group. This also applies to
+a parameter of a template template parameter. Use the instantiated
+closure's semantic context, which can be a namespace, a class
+specialization or the function that instantiated an alias. A member
+visible outside the object file gets its own group with that context's
+external or module linkage ([basic.link], [temp.param]).
+
+When following a closure's written owners yields no attributable group,
+each externally visible member still needs a record. This includes an
+instantiated lambda in the defining type of an alias template, even
+without a default argument. A dependent pattern omitted from the record
+cannot stand in for an emitted member. Give the member an explicit
+`Identity` unknown so a reverse query cannot report a complete result
+that silently omits it. This also applies when the template parameter
+prevents identity encoding.
+
+The code generator's visibility test excludes internal members. For
+closure members recorded separately, an implicit member emitted only on
+use contributes no group if every redeclaration lacks both a use and a
+body. Apply that rule to each nested closure, including one in a call
+operator's default argument. A direct call needs no conversion or static
+invoker. A function-pointer conversion can require both helpers along
+with the call operator ([expr.prim.lambda.closure]).
 
 ### Namespace identities (WP-5356)
 

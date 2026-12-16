@@ -3104,15 +3104,17 @@ fn check_split_member_class_placement(
         .projected_owner(record.declaration)
         .map_err(lookup_refusal)?
         .ok_or(R::QualifierUnstable)?;
-    if let Some((_, spec)) = ast.spec_info(record.declaration) {
-        if namespace != NsRef::Real(record.namespace) {
-            return Err(R::MemberSpecialization);
-        }
-        member::check_retained_specialized_owner(
+    // Split projection checks every written specialization against the
+    // primary's projected owner. Separately prove that the untouched class
+    // suffix still selects this particular specialization.
+    if ast.spec_info(record.declaration).is_some()
+        || ast.partial_spec_info(record.declaration).is_some()
+    {
+        member::check_specialized_owner(
             session,
             member_and_class,
             record.declaration,
-            spec,
+            namespace != NsRef::Real(record.namespace),
         )?;
     }
     for &d in &record.definitions {
