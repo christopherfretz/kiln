@@ -3838,7 +3838,7 @@ The position must satisfy each step in order.
        conflict-free pure A6 waiver with a non-empty `A6Deps::Known` arm set
        exists, or the candidate A6 receipt is incomplete (`A6Deps::Unknown`),
        empty, or hits `LiveConflict`. In particular, a hazard carrying
-       `A5Deps::Unknown` with no exact conflict-free enclosing-arm A6 waiver
+       `A5Deps::Unknown` with no exact conflict-free pure A6 waiver
        (for example, `a6_receipt: None` or a live-arm macro-alias chain)
        remains `A5Deps::Unknown` under `DiscoverAll + A6` and is out of scope
        of the route-ordering / wholly-skipped-arm rule. For nested

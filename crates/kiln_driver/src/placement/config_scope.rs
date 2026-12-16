@@ -20768,6 +20768,88 @@ mod tests {
                 "{label}: exact sibling still contributes its A6 arm"
             );
         }
+
+        // 3. Known A5 + exact A6 coexisting with Unknown A5 + inexact admissible
+        //    A6 (`A6Deps::Unknown` and empty `A6Deps::Known({})`): must stay in
+        //    two separate buckets so the Known-A5 bucket preserves `KEEP_ME`
+        //    while the Unknown-A5/inexact bucket keeps its own refusing witness
+        //    under A6-OFF `Allowlist(["KEEP_ME"])`.
+        let w_known = (CondIx::from_index(1), CondIx::from_index(1));
+        let w_inexact = (CondIx::from_index(2), CondIx::from_index(2));
+        let allow_keep_no_a6 = PlacementOptions::with_a5_allowlist(["KEEP_ME"]);
+        for (label, inexact_a6) in [
+            ("known_vs_unknown_a6", A6Deps::Unknown),
+            ("known_vs_empty_a6", A6Deps::Known(BTreeSet::new())),
+        ] {
+            let h_known = Hazard::a5_waivable(
+                loc_known,
+                Some(w_known),
+                HazardCause::OpenByTest,
+                a5_known.clone(),
+            )
+            .with_a6(Some(a6_a.clone()));
+            let mut h_inexact = Hazard::a5_waivable(
+                loc_unk_inexact,
+                Some(w_inexact),
+                HazardCause::OpenByTest,
+                a5_unk_2.clone(),
+            );
+            h_inexact.waived_by_a6 = Some(Box::new(inexact_a6));
+
+            let out3 = make_scan(vec![h_known, h_inexact]).summarize_uncancelled_hazards(false);
+            assert_eq!(
+                out3.len(),
+                2,
+                "{label}: Known A5 and Unknown+inexact-A6 must stay in distinct buckets"
+            );
+            assert_eq!(
+                out3[0].1.waived_by_a5.as_deref(),
+                Some(&a5_known),
+                "{label}: Known bucket must preserve KEEP_ME"
+            );
+            assert_eq!(
+                out3[0].1.waived_by_a6.as_deref(),
+                Some(&a6_a),
+                "{label}: Known bucket must preserve its exact A6 arm"
+            );
+            assert_eq!(
+                out3[1].1.waived_by_a5.as_deref(),
+                Some(&a5_unk_2),
+                "{label}: inexact bucket must preserve Unknown A5"
+            );
+            assert_eq!(
+                out3[1].1.waived_by_a6.as_deref(),
+                Some(&A6Deps::Unknown),
+                "{label}: inexact bucket must preserve non-exact A6Deps::Unknown"
+            );
+            assert_eq!(
+                out3[1].1.witness,
+                Some(w_inexact),
+                "{label}: inexact bucket must carry its own refusing witness chain"
+            );
+
+            let mut ev3 = Step7Evidence::default();
+            assert!(
+                InstanceScan::try_waive_hazard(
+                    &out3[0].1,
+                    query_loc,
+                    &[],
+                    &allow_keep_no_a6,
+                    &mut ev3,
+                ),
+                "{label}: A6-OFF Allowlist([KEEP_ME]) must waive the Known bucket"
+            );
+            assert!(
+                !InstanceScan::try_waive_hazard(
+                    &out3[1].1,
+                    query_loc,
+                    &[],
+                    &allow_keep_no_a6,
+                    &mut ev3,
+                ),
+                "{label}: A6-OFF Allowlist([KEEP_ME]) must refuse on the Unknown/inexact bucket"
+            );
+        }
     }
 
     #[test]
