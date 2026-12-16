@@ -15225,6 +15225,19 @@ A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
 also requires its primary or originating partial specialization to move.
+`DeclIdentityMove::new` keeps its single-error
+`DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
+when a selected specialization's placement owner stays behind. To
+inspect every such specialization together with its staying placement
+owner in one pass (WP-5390), call
+`DeclIdentityMove::specializations_without_template(ast, rename, moved, retained_specializations)`.
+It runs the same path, selection and depth-budget checks as
+`DeclIdentityMove::new` and returns canonical `(specialization, owner)`
+pairs, deduplicated and ordered by `DeclId`, where `owner` is the
+canonical selection of `placement_parent` (the primary template for a
+partial specialization, the originating partial specialization for an
+instance of a partial specialization, or the primary template
+otherwise).
 
 The prefix substitution applies at the selected entity's namespace
 ownership edge. Entities independently encoded in types, signatures,
