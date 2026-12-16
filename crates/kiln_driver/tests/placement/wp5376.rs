@@ -421,6 +421,23 @@ fn policies() -> [PlacementOptions; 4] {
     ]
 }
 
+#[test]
+fn wp5376_unread_skipped_include_blocks_definition_credit() {
+    let dir = super::scratch::scratch("wp5376-unread");
+    // A skipped #undef would independently disqualify the definition.
+    // The unread include matters even when it uses a different operand.
+    for unread in ["#include BACKTRACE_HEADER", "#define H2 <Demangle.h>\n#include H2"] {
+        let inc = INC.replace(
+            "#include \"Demangle.h\"",
+            &format!("#ifdef ALT\n#define BACKTRACE_HEADER <Demangle.h>\n{unread}\n#endif\n#include \"Demangle.h\""),
+        );
+        setup(dir.as_ref(), DEF, &inc);
+        for compat in LEVELS {
+            inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, no_definition_credit);
+        }
+    }
+}
+
 // The remaining redundant checks on record consistency, lexical shape and
 // entry ancestry are defensive even when an earlier check excludes the input.
 #[test]
