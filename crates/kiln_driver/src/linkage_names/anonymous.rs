@@ -1,4 +1,4 @@
-//! Provider evidence for defaulted special members, independent of Sema's
+//! Provider evidence for defaulted operations, independent of Sema's
 //! compatibility-dependent anonymous-member deletion and ABI decisions.
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits as B};
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
@@ -14,11 +14,25 @@ enum Operation {
     CopyAssign,
     MoveAssign,
     Dtor,
+    Comparison(OverloadedOperator),
 }
 
 impl Operation {
     fn of(ast: &Ast, d: DeclId) -> Option<Self> {
+        use OverloadedOperator as O;
         let decl = ast.decls.get(d);
+        if let DeclNameView::Operator(
+            op @ (O::EqualEqual
+            | O::ExclaimEqual
+            | O::Spaceship
+            | O::Less
+            | O::LessEqual
+            | O::Greater
+            | O::GreaterEqual),
+        ) = ast.names.view(decl.name())
+        {
+            return Some(Self::Comparison(op));
+        }
         let ctor = match decl.kind() {
             DeclKind::CXXDestructor => return Some(Self::Dtor),
             DeclKind::CXXConstructor => true,
@@ -99,6 +113,7 @@ impl Operation {
             Self::CopyAssign => (B::TRIVIAL_COPY_ASSIGN, B::NONTRIVIAL_COPY_ASSIGN),
             Self::MoveAssign => (B::TRIVIAL_MOVE_ASSIGN, B::NONTRIVIAL_MOVE_ASSIGN),
             Self::Dtor => (B::TRIVIAL_DTOR, B::DEFAULTED_DTOR_DELETED),
+            Self::Comparison(_) => return false,
         };
         bits.contains(yes)
             && bits.bits() & no.bits() == 0
@@ -118,7 +133,7 @@ impl Operation {
                 ast.types.effective_quals(ty).is_const() || ast.types.is_reference(ty)
             }
             Self::CopyCtor => matches!(ast.types.canonical_view(ty), TypeView::RValueRef(_)),
-            Self::MoveCtor | Self::Dtor => false,
+            Self::MoveCtor | Self::Dtor | Self::Comparison(_) => false,
         }
     }
 }
@@ -147,7 +162,23 @@ impl Checks {
             return false;
         }
         let Some(op) = Operation::of(ast, first) else { return false };
-        let Some(owner) = decl.ctx().and_then(|c| ast.definition(c)) else { return false };
+        let context = if matches!(op, Operation::Comparison(_)) {
+            // A defaulted friend belongs lexically to the compared
+            // class even though it names a free function.
+            ast.decls.lexical_ctx(first)
+        } else {
+            decl.ctx()
+        };
+        let Some(owner) = context.and_then(|c| ast.definition(c)) else { return false };
+        // A direct variant member already establishes deletion under
+        // [class.compare.default]/2. Do not generalize this exception
+        // to a comparison that reaches an anonymous nest indirectly.
+        if matches!(op, Operation::Comparison(_))
+            && ast.decls.function(first).is_some_and(|f| f.spec.is_deleted())
+            && ast.decls.record(owner).is_some_and(|r| r.defn.contains(B::HAS_VARIANT_MEMBERS))
+        {
+            return false;
+        }
         let root = (owner, op);
         if let Some(&answer) = self.uncertain.get(&root) {
             return answer;
@@ -212,6 +243,12 @@ fn inspect(ast: &Ast, (class, op): Key, work: &mut Vec<Step>) -> bool {
         let Some(def) = ast.definition(rec) else { return false };
         let Some(r) = ast.decls.record(def) else { return false };
         if r.defn.contains(B::ANONYMOUS) {
+            // [class.compare.default], [class.compare.secondary]. Variant
+            // members can delete a comparison. Even a scalar-only anonymous
+            // struct can disagree on whether a definition is emitted.
+            if matches!(op, Operation::Comparison(_)) {
+                return false;
+            }
             // Do not rely on a wrapper's own triviality or move selection.
             work.push(Step::Visit((def, op)));
             continue;
