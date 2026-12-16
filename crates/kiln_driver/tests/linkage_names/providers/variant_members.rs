@@ -61,13 +61,16 @@ fn unknown(tu: &TuLinkage, e: &LinkageEntity, traced: bool) {
     }
 }
 
-pub(super) fn check_owner(
+// A named subobject or base contributes no Ut_ group to its enclosing
+// class. Check the individual operation independently of any group row.
+fn inspect_operations(
     src: &str,
-    owner: &str,
-    affected: &[Operation],
-    also: impl Fn(&TuLinkage) + Sync,
+    owners: &[&str],
+    operations: &[Operation],
+    check: impl Fn(&TuLinkage, &LinkageEntity, bool) + Sync,
+    also: impl Fn(&TuLinkage, bool) + Sync,
 ) {
-    let dir = scratch::scratch("abi-provider-uncertain");
+    let dir = scratch::scratch("abi-indirect-subobject");
     let path = dir.join("unit.cpp");
     std::fs::write(&path, src).unwrap();
     for compat in [19, 22] {
@@ -78,27 +81,45 @@ pub(super) fn check_owner(
                 } else {
                     linkage_names(fe, None)
                 };
-                // Ut_ functions appear only through this class's group.
-                let class = owner.split('<').next().unwrap();
-                unknown(&tu, row(&tu, class), traced);
-                for &op in affected {
-                    let mut members = tu.entities.iter().filter(|e| {
-                        e.qualified_name
-                            .rsplit_once("::")
-                            .is_some_and(|(parent, _)| parent == owner)
-                            && operation(fe.ast, e.decl) == op
-                    });
-                    let member =
-                        members.next().unwrap_or_else(|| panic!("{compat} {owner} {op:?}\n{src}"));
-                    assert!(members.next().is_none(), "duplicate {owner} {op:?}");
-                    assert_eq!(member.emission, Emission::Unknown(Unknown::AnonymousSubobject));
-                    assert!(!member.defined_here, "{member:?}");
-                    unknown(&tu, member, traced);
+                for &owner in owners {
+                    for &op in operations {
+                        let mut rows = tu.entities.iter().filter(|e| {
+                            e.qualified_name.rsplit_once("::").is_some_and(|(p, _)| p == owner)
+                                && operation(fe.ast, e.decl) == op
+                        });
+                        let e =
+                            rows.next().unwrap_or_else(|| panic!("{compat} {owner} {op:?}\n{src}"));
+                        assert!(rows.next().is_none(), "duplicate {owner} {op:?}");
+                        check(&tu, e, traced);
+                    }
                 }
-                also(&tu);
+                also(&tu, traced);
             }
         });
     }
+}
+
+fn for_operations(
+    src: &str,
+    owners: &[&str],
+    operations: &[Operation],
+    check: impl Fn(&TuLinkage, &LinkageEntity, bool) + Sync,
+) {
+    inspect_operations(src, owners, operations, check, |_, _| {});
+}
+
+pub(super) fn check_owner(
+    src: &str,
+    owner: &str,
+    affected: &[Operation],
+    also: impl Fn(&TuLinkage) + Sync,
+) {
+    inspect_operations(src, &[owner], affected, no_provider, |tu, traced| {
+        // Ut_ functions appear only through this class's group.
+        let class = owner.split('<').next().unwrap();
+        unknown(tu, row(tu, class), traced);
+        also(tu);
+    });
 }
 
 pub(super) fn uncertain(src: &str, affected: &[Operation]) {
@@ -204,4 +225,119 @@ fn deleted_assignment_is_uncertain_even_when_trivial() {
 struct W { union { T a; int x; }; };
 bool f() { return __is_assignable(W&, const W&); } }";
     uncertain(src, &[CopyAssign, MoveAssign]);
+}
+
+const TRANSFERS: &[Operation] = &[CopyCtor, MoveCtor, CopyAssign, MoveAssign];
+const INDIRECT: &str = include_str!("indirect-variants.cpp");
+const TRIVIAL: &str = "struct Leaf { int v; };";
+
+fn trivial_leaf() -> String {
+    let (_, wrappers) = INDIRECT.split_once("struct W {").unwrap();
+    format!("namespace legacy {{\n{TRIVIAL}\nstruct W {{{wrappers}")
+}
+
+fn no_provider(tu: &TuLinkage, e: &LinkageEntity, traced: bool) {
+    assert_eq!(e.emission, Emission::Unknown(Unknown::AnonymousSubobject), "{e:?}");
+    assert!(!e.defined_here, "{e:?}");
+    unknown(tu, e, traced);
+}
+
+fn pattern(tu: &TuLinkage, e: &LinkageEntity, _: bool) {
+    assert_eq!(e.emission, Emission::OnUse(super::OnUse::NotUserProvided), "{e:?}");
+    assert!(e.defined_here && e.provider.is_some(), "{e:?}");
+    assert_eq!(e.provider_kind, Some(super::Pattern));
+    assert_eq!(e.provider_unit, tu.main_file);
+    let symbols = e.symbols.as_deref().unwrap();
+    assert!(!symbols.is_empty());
+    for s in symbols {
+        assert_eq!(s.emission, e.emission);
+        assert!(s.defined_here);
+        assert_eq!(s.provider, e.provider);
+        assert_eq!(s.provider_kind, e.provider_kind);
+        assert_eq!(s.provider_unit, e.provider_unit);
+    }
+}
+
+// [dcl.fct.def.default]/5. Defaulted on its first declaration is not
+// user-provided, even though the declaration has a written location.
+#[test]
+fn defaulted_anonymous_operations_are_uncertain() {
+    uncertain(INDIRECT, TRANSFERS);
+    for_operations(&trivial_leaf(), &["legacy::W"], TRANSFERS, pattern);
+}
+
+// [class.copy.ctor]/10 and [class.copy.assign]. A direct base, a
+// non-static data member and each element of a member array are
+// potentially constructed subobjects. Deep reaches B through all three.
+#[test]
+fn uncertainty_reaches_bases_named_members_and_arrays() {
+    let owners = ["legacy::D", "legacy::H", "legacy::A", "legacy::Mixed", "legacy::Deep"];
+    for_operations(INDIRECT, &owners, TRANSFERS, no_provider);
+    for_operations(&trivial_leaf(), &owners, TRANSFERS, pattern);
+}
+
+// [class.copy.ctor]/8, [class.copy.assign]/4. A leaf with only a
+// declared copy constructor selects that copy for an rvalue too.
+#[test]
+fn indirect_copy_only_leaf_can_affect_a_move() {
+    let src = trivial_leaf().replace(TRIVIAL, "struct Leaf { Leaf(); Leaf(const Leaf&); int v; };");
+    for_operations(
+        &src,
+        &["legacy::W", "legacy::D", "legacy::H"],
+        &[CopyCtor, MoveCtor],
+        no_provider,
+    );
+}
+
+// WP-5373, [class.copy.ctor], [class.copy.assign]. Keep the real
+// by-value ABI use. Kiln's ABI choice does not justify a provider.
+#[test]
+fn indirect_move_abi_is_not_certified() {
+    let src = include_str!("variant-move.cpp").replace(
+        "struct W { struct { union { NM a; int x; }; int y; }; };",
+        "struct B { union { union { NM a; int x; }; int y; }; int z; };\nstruct D : B { int k; };",
+    ).replace('W', "D");
+    for_operations(&src, &["legacy::D"], &[MoveCtor, MoveAssign], no_provider);
+    for_operations(&src, &["legacy::D"], &[CopyCtor, CopyAssign], pattern);
+}
+
+// [over.ics.ref], [class.copy.ctor], [class.copy.assign]. L's
+// implicit copy cannot bind to its volatile subobject.
+#[test]
+fn volatile_class_member_disables_all_copy_and_move_providers() {
+    let src = "namespace legacy { struct L { int v; };
+struct W { struct { volatile L a; int x; }; };
+bool probe() { return __is_constructible(W, const W&) + __is_constructible(W, W&&)
+    + __is_assignable(W&, const W&) + __is_assignable(W&, W&&); } }";
+    uncertain(src, TRANSFERS);
+    for_operations(&src.replace("volatile L", "L"), &["legacy::W"], TRANSFERS, pattern);
+}
+
+// [dcl.fct.def.delete], [dcl.fct.def.default]. Neither an explicit
+// deletion nor an independent user body delegates to B::operator=.
+#[test]
+fn independent_assignment_and_explicit_deletion_keep_their_own_answers() {
+    let src = format!(
+        "{INDIRECT}
+namespace legacy {{
+struct User {{ B b; User& operator=(const User&); }};
+User& User::operator=(const User&) {{ return *this; }}
+struct Deleted {{ B b; Deleted& operator=(const Deleted&) = delete; }};
+}}"
+    );
+    for_operations(&src, &["legacy::Deleted"], &[CopyAssign], |_, e, _| deleted(e));
+    for_operations(&src, &["legacy::User"], &[CopyAssign], |tu, e, _| {
+        assert_eq!(e.provider_kind, Some(super::Definition));
+        assert_eq!(e.provider_unit, tu.main_file);
+        assert!(e.defined_here);
+        assert_eq!(
+            e.provider.as_ref().unwrap().offset as usize,
+            src.find("operator=(const User&) {").unwrap()
+        );
+        let [s] = e.symbols.as_deref().unwrap() else { panic!("{e:?}") };
+        assert!(s.defined_here);
+        assert_eq!(s.provider, e.provider);
+        assert_eq!(s.provider_kind, e.provider_kind);
+        assert_eq!(s.provider_unit, tu.main_file);
+    });
 }

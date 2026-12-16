@@ -286,6 +286,7 @@ struct Record<'a> {
     sm: &'a SourceManager,
     emit: Emit<'a>,
     anon: AnonIds,
+    subobjects: anonymous::Checks,
     tables: VTableSession<'a>,
     rtti: bool,
     descriptors: rtti::Demands,
@@ -320,6 +321,7 @@ fn collect(
         ),
         tables: VTableSession::new(ast, fe.target),
         anon: AnonIds::new().with_clang_compat(opts.clang_compat),
+        subobjects: anonymous::Checks::default(),
         rtti: opts.rtti,
         descriptors: rtti::Demands::default(),
         main: fe.main_file,
@@ -469,9 +471,9 @@ impl Record<'_> {
     // is finished, including end-of-unit instantiations. Refine only
     // direct implicit specializations that never acquired a definition,
     // an odr-use, a retention obligation or a vtable slot.
-    fn function_emission(&self, d: DeclId, def: Option<DeclId>) -> Emission {
+    fn function_emission(&mut self, d: DeclId, def: Option<DeclId>) -> Emission {
         let ast = self.ast;
-        if anonymous::uncertain(ast, d) {
+        if self.subobjects.uncertain(ast, d) {
             return Emission::Unknown(Unknown::AnonymousSubobject);
         }
         let usual = self.emit.function(d);
@@ -522,7 +524,7 @@ impl Record<'_> {
         }
     }
 
-    fn emission(&self, d: DeclId, kind: LinkageKind, def: Option<DeclId>) -> Emission {
+    fn emission(&mut self, d: DeclId, kind: LinkageKind, def: Option<DeclId>) -> Emission {
         match kind {
             LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
             LinkageKind::Class => match self.emit.class(d) {

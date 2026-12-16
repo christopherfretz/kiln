@@ -1,12 +1,12 @@
-//! Provider evidence for implicit special members, independent of Sema's
+//! Provider evidence for defaulted special members, independent of Sema's
 //! compatibility-dependent anonymous-member deletion and ABI decisions.
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits as B};
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType};
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::FxHashMap;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Operation {
     DefaultCtor,
     CopyCtor,
@@ -123,54 +123,105 @@ impl Operation {
     }
 }
 
-pub(super) fn uncertain(ast: &Ast, d: DeclId) -> bool {
-    let decl = ast.decls.get(d);
-    if !decl.has(DeclFlags::IMPLICIT) {
-        return false;
-    }
-    let Some(op) = Operation::of(ast, d) else { return false };
-    let Some(owner) = decl.ctx().and_then(|c| ast.definition(c)) else { return false };
-    // Only descend into anonymous fields of the owner. A named sibling,
-    // even one with a user-provided operation, is outside this restriction.
-    // Inspect the leaves even when a wrapper reports a trivial operation:
-    // a deleted move may have fallen back to a trivial copy.
-    let mut pending = vec![owner];
-    let mut seen = FxHashSet::default();
-    while let Some(class) = pending.pop() {
-        if !seen.insert(class) {
-            continue;
+type Key = (DeclId, Operation);
+
+#[derive(Default)]
+pub(super) struct Checks {
+    uncertain: FxHashMap<Key, bool>,
+}
+
+enum Step {
+    Visit(Key),
+    Finish(Key),
+}
+
+impl Checks {
+    pub fn uncertain(&mut self, ast: &Ast, d: DeclId) -> bool {
+        // [dcl.fct.def.default]: defaulting on the first declaration is
+        // not user-provided. An out-of-line default after a declaration is.
+        let first = ast.first(d);
+        let decl = ast.decls.get(first);
+        if !decl.has(DeclFlags::IMPLICIT)
+            && ast.decls.function(first).is_none_or(|f| f.spec.defaulted() == Defaulted::No)
+        {
+            return false;
         }
-        let anonymous = ast.decls.record(class).is_some_and(|r| r.defn.contains(B::ANONYMOUS));
-        for m in ast.members(class) {
-            let field = ast.decls.get(m);
-            if field.kind() != DeclKind::Field {
-                continue;
-            }
-            let Some(mut ty) = field.ty() else { return true };
-            while ast.types.is_array(ty) {
-                let Some(t) = ast.types.element(ty) else { return true };
-                ty = t;
-            }
-            if anonymous && (op.sensitive_field(ast, ty) || ast.types.is_dependent(ty)) {
-                return true;
-            }
-            let Some(rec) = ast.types.as_record(ty) else { continue };
-            let Some(def) = ast.definition(rec) else { return true };
-            let Some(r) = ast.decls.record(def) else { return true };
-            if r.defn.contains(B::ANONYMOUS) {
-                pending.push(def);
-            } else if anonymous {
-                let quals = ast.types.effective_quals(ty);
-                // A const subobject can select a copy for an rvalue even
-                // when a non-const move was declared. Volatile overload
-                // resolution is outside this structural proof.
-                if quals.is_volatile()
-                    || !op.selected(r.defn, quals.is_const()).trivial(ast, def, r.defn)
-                {
-                    return true;
+        let Some(op) = Operation::of(ast, first) else { return false };
+        let Some(owner) = decl.ctx().and_then(|c| ast.definition(c)) else { return false };
+        let root = (owner, op);
+        if let Some(&answer) = self.uncertain.get(&root) {
+            return answer;
+        }
+
+        // Depth-first postorder without using the call stack. A pending
+        // ancestor stays uncertain until *all* its children are proved.
+        // Thus a cycle, or an early exit on any child, fails closed for
+        // exactly the active path. Unvisited siblings have no cache entry.
+        let mut work = vec![Step::Visit(root)];
+        while let Some(step) = work.pop() {
+            match step {
+                Step::Finish(key) => {
+                    self.uncertain.insert(key, false);
+                }
+                Step::Visit(key) => {
+                    if let Some(&answer) = self.uncertain.get(&key) {
+                        if answer {
+                            return true;
+                        }
+                        continue;
+                    }
+                    self.uncertain.insert(key, true);
+                    work.push(Step::Finish(key));
+                    if !inspect(ast, key, &mut work) {
+                        return true;
+                    }
                 }
             }
         }
+        false
     }
-    false
+}
+
+// A named field or base need not itself be trivial. Follow it to find
+// anonymous subobjects that could affect this operation. Within an
+// anonymous record, additionally prove each leaf operation trivial.
+fn inspect(ast: &Ast, (class, op): Key, work: &mut Vec<Step>) -> bool {
+    let Some(record) = ast.decls.record(class) else { return false };
+    let anonymous = record.defn.contains(B::ANONYMOUS);
+    for base in ast.decls.bases(class, &ast.lists) {
+        let Some(def) = ast.types.as_record(base.ty).and_then(|r| ast.definition(r)) else {
+            return false;
+        };
+        let Some(r) = ast.decls.record(def) else { return false };
+        work.push(Step::Visit((def, op.selected(r.defn, false))));
+    }
+    for m in ast.members(class) {
+        let field = ast.decls.get(m);
+        if field.kind() != DeclKind::Field {
+            continue;
+        }
+        let Some(mut ty) = field.ty() else { return false };
+        while ast.types.is_array(ty) {
+            let Some(t) = ast.types.element(ty) else { return false };
+            ty = t;
+        }
+        if anonymous && (op.sensitive_field(ast, ty) || ast.types.is_dependent(ty)) {
+            return false;
+        }
+        let Some(rec) = ast.types.as_record(ty) else { continue };
+        let Some(def) = ast.definition(rec) else { return false };
+        let Some(r) = ast.decls.record(def) else { return false };
+        if r.defn.contains(B::ANONYMOUS) {
+            // Do not rely on a wrapper's own triviality or move selection.
+            work.push(Step::Visit((def, op)));
+            continue;
+        }
+        let quals = ast.types.effective_quals(ty);
+        let selected = op.selected(r.defn, quals.is_const());
+        if anonymous && (quals.is_volatile() || !selected.trivial(ast, def, r.defn)) {
+            return false;
+        }
+        work.push(Step::Visit((def, selected)));
+    }
+    true
 }

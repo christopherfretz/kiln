@@ -164,7 +164,7 @@ pub enum Unknown {
     Attribute,
     /// The owning module unit is not recorded.
     Module,
-    /// The linkage record cannot certify the implicit operation through
+    /// The linkage record cannot certify the defaulted operation through
     /// an anonymous struct or union. This does not affect code generation.
     AnonymousSubobject,
 }

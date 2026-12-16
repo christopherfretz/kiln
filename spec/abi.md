@@ -2826,15 +2826,24 @@ entity and each ABI entry have `defined_here = false` for their own
 a visible suppressed body or a deleted definition. Conditional emission still depends
 on use, including for special members.
 
-For an implicit special member the record checks the corresponding
-operation through every level of an anonymous struct or union
-([class.union.anon], [class.copy.ctor], [class.copy.assign], [class.dtor]).
-A non-trivial, user-provided or deleted subobject operation makes the
-provider uncertain. The check includes array elements, a copy used in
-the absence of a move, and const or reference fields that can delete
-the operation. A wrapper's triviality alone cannot establish this proof.
-Trivial anonymous members retain their own provider locations. Ordinary
-named siblings and a user-provided operation on the owner are independent.
+For a special member declared implicitly or explicitly defaulted on
+its first declaration, the record follows the corresponding operation
+through bases and non-static data members, including array elements
+([dcl.fct.def.default], [class.copy.ctor], [class.copy.assign], [class.dtor]).
+A named field or a base can itself contain an anonymous struct or union.
+Uncertainty propagates through these subobjects to the containing
+operation. The record caches each class and operation separately.
+A cyclic dependency cannot establish a provider.
+
+Within an anonymous struct or union ([class.union.anon]), a non-trivial,
+user-provided or deleted subobject operation makes the provider uncertain.
+The check accounts for a copy selected in the absence of a move, const
+or reference fields that can delete the operation, and volatile class
+fields whose overload selection cannot be proved. A wrapper's triviality
+alone cannot establish this proof. Trivial anonymous members retain their
+own locations. A named sibling's non-triviality alone does not trigger
+the rule. User-provided operations and explicit deletions on the owner
+retain their own emission and provider rules.
 
 An uncertain operation has `Emission::Unknown(AnonymousSubobject)`,
 `defined_here = false`, and no provider, unit or provider kind. Its symbol
