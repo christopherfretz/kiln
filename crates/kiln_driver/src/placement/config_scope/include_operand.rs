@@ -189,7 +189,7 @@ fn single_header(body: &kiln_pp::MacroDef, angled: bool) -> bool {
     false
 }
 
-/// Both points are live, so a shared opener (an instance-specific CondIx)
+/// Both points are live, so a shared opener (an instance-specific `CondIx`)
 /// necessarily selects the same arm. Never use a receipt to manufacture
 /// dominance when the provider could be bypassed.
 fn dominates(
@@ -326,7 +326,7 @@ impl Binding {
     }
 }
 
-/// The PP glues an expanded angle sequence into a scratch HeaderName
+/// The PP glues an expanded angle sequence into a scratch `HeaderName`
 /// entry whose nominal "macro name" is the opening '<'. That is not a
 /// second macro invocation. Never suppress the original name, other
 /// synthetic entries, or a join whose directive still lacks a proof.

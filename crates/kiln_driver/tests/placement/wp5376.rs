@@ -236,3 +236,89 @@ fn wp5376_r3_and_rule_e_preserve_the_operands_own_pair() {
         }
     }
 }
+
+#[test]
+fn wp5376_actual_operand_gate_and_prefix_origin() {
+    let dir = super::scratch::scratch("wp5376-gates");
+    let tested = INC.replace("#ifdef HAVE_BACKTRACE", "#ifdef BACKTRACE_HEADER");
+    let def = format!("{DEF}#ifdef ALT\n#define BACKTRACE_HEADER <other.h>\n#endif\n");
+    let gated = "#if __has_include(\"config.h\")";
+    let separate =
+        INC.replace("#include \"config.h\"", &format!("{gated}\n#include \"config.h\"\n#endif"));
+    fs::write(dir.join("prefix.h"), DEF).unwrap();
+    for compat in LEVELS {
+        setup(dir.as_ref(), &def, &tested);
+        inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+            let found = report(u, &discovery());
+            let ev = found.verdict.as_ref().unwrap_or_else(|_| panic!("{found}"));
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Known([NAME.to_owned()].into())
+            );
+            let allow =
+                PlacementOptions::with_a5_allowlist([NAME]).with_a6_observed_configurations(true);
+            assert_eq!(report(u, &allow).verdict, found.verdict);
+            refused(&report(u, &PlacementOptions::with_a6()), NAME);
+        });
+        setup(dir.as_ref(), "", INC);
+        inspect(dir.as_ref(), compat, &["-include", "prefix.h"], PpRecordScope::Full, |u| {
+            refused(&report(u, &discovery()), NAME);
+        });
+        setup(dir.as_ref(), DEF, &separate);
+        inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+            refused(&report(u, &discovery()), NAME);
+        });
+        setup(dir.as_ref(), DEF, INC);
+        fs::write(dir.join("Signals.cpp"), MAIN.replace("#ifdef ON_UNIX", gated)).unwrap();
+        inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+            let strict = report(u, &PlacementOptions::off()).verdict.unwrap();
+            assert!(strict.assumptions.is_empty());
+        });
+    }
+}
+
+#[test]
+fn wp5376_skipped_header_or_skipped_operand_requires_both_receipts() {
+    let dir = super::scratch::scratch("wp5376-unentered");
+    let mutate = "#include \"mutate.h\"";
+    let def = format!("{DEF}#ifdef ALT\n{mutate}\n#endif\n");
+    let dead = INC.replace("#ifdef HAVE_BACKTRACE", "#ifdef ALT");
+    fs::write(
+        dir.join("mutate.h"),
+        "#undef BACKTRACE_HEADER\n#define BACKTRACE_HEADER \"other.h\"\n",
+    )
+    .unwrap();
+    for compat in LEVELS {
+        for (config, text, path, src, include) in [
+            (def.as_str(), INC, "config.h", def.as_str(), mutate),
+            (DEF, dead.as_str(), "Signals.inc", dead.as_str(), "#include BACKTRACE_HEADER"),
+        ] {
+            setup(dir.as_ref(), config, text);
+            inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+                let strict = report(u, &PlacementOptions::with_a5_discover_all());
+                assert!(strict.verdict.is_err(), "{strict}");
+                let found = report(u, &discovery());
+                let ev = found.verdict.as_ref().unwrap_or_else(|_| panic!("{found}"));
+                let file = u.sm.file_name(u.file(path)).to_owned();
+                let arm = WaivedArmTarget::ConditionalArm {
+                    file: file.clone(),
+                    chain_id: 0,
+                    arm_index: 0,
+                    byte_range: super::wp5296_directive_range(src, "#ifdef ALT"),
+                    condition_text: "#ifdef ALT".into(),
+                };
+                let site = WaivedArmTarget::SkippedInclude {
+                    file,
+                    chain_id: 0,
+                    arm_index: 0,
+                    byte_range: super::wp5296_directive_range(src, include),
+                    include_text: include.to_owned(),
+                };
+                assert_eq!(
+                    ev.assumed_observed_arms,
+                    AssumedObservedArms::Known([arm, site].into())
+                );
+            });
+        }
+    }
+}
