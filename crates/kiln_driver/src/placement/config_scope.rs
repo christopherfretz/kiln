@@ -4184,6 +4184,11 @@ pub(crate) struct ConfigScopeIndex {
     skipped_sources: Option<Box<SourceManager>>,
     a7: a7::Index,
     definition_credits: FxHashMap<String, A6Deps>,
+    /// Canonical set of open macro names (`NameEntry::is_open()`, i.e. named by
+    /// `-D`/`-U` or in `E` across live and skipped read definitions), or `None`
+    /// when the table fell closed (`all_unstable`, incomplete reach, BMI image,
+    /// or `defined` in macro). Reused by A2' neutrality eligibility (WP-5380).
+    open_names: Option<FxHashSet<String>>,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -6641,6 +6646,7 @@ impl ConfigScopeIndex {
                 skipped_sources: None,
                 a7: a7::Index::default(),
                 definition_credits: FxHashMap::default(),
+                open_names: None,
                 has_bmi_image: true,
                 any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
@@ -7570,6 +7576,18 @@ impl ConfigScopeIndex {
         }
 
         let definition_credits = table.definition_credits(sm, pp, &interner, &cond_arm_map);
+        let open_names = (!table.all_unstable
+            && complete
+            && !has_bmi_image
+            && table.defined_in_macro == DefinedInMacro::Absent)
+            .then(|| {
+                table
+                    .entries
+                    .iter()
+                    .filter(|(_, e)| e.is_open())
+                    .map(|(&sym, _)| interner.as_str(sym).to_owned())
+                    .collect()
+            });
         let conditional_members = conditional_last_member::closed_chains(
             pp,
             &interner,
@@ -7592,6 +7610,7 @@ impl ConfigScopeIndex {
                 .then(|| Box::new(skipped_cache.scratch_sm)),
             a7,
             definition_credits,
+            open_names,
             has_bmi_image,
             any_unread_skipped_include,
             macro_sites: table.macro_sites.finish(&interner),
@@ -18869,126 +18888,49 @@ fn short_range_tokens(
     }
 }
 
-struct CondTestedNames {
-    any_cond: FxHashSet<String>,
-    non_ft_cond: FxHashSet<String>,
-}
-
-/// Scans every conditional directive in `pp.conds()` (live and skipped) to
-/// collect identifiers tested in conditionals, closing transitively over live
-/// macro bodies. Returns `None` (fail closed) if any conditional directive
-/// cannot be lexed from a file location.
-fn collect_cond_tested_names(
-    sm: &SourceManager,
-    index: &NeutralityIndex<'_>,
-    pp: &PpRecord,
-) -> Option<CondTestedNames> {
-    let scratch_syms = Interner::new();
-    let mut any_cond: FxHashSet<String> = FxHashSet::default();
-    let mut non_ft_cond: FxHashSet<String> = FxHashSet::default();
-    let mut bare_if_roots: Vec<String> = Vec::new();
-    for cond in pp.conds() {
-        let ck = cond.kind();
-        if matches!(ck, CondKind::Else | CondKind::Endif) {
-            continue;
-        }
-        let (file, start) = sm.offset_of(cond.hash)?;
-        let (base, _) = sm.entry_bounds(cond.hash)?;
-        let text_len = u32::try_from(sm.text(file).len()).ok()?;
-        let mut lexer =
-            Lexer::new_in_range(sm, &scratch_syms, file, start..text_len, base, index.opts);
-        lexer.set_in_directive(true);
-        lexer.set_keep_comments(false);
-        let hash_tok = lexer.next();
-        if !matches!(hash_tok.kind, TokKind::Punct(Punct::Hash)) {
-            return None;
-        }
-        let dir_tok = lexer.next();
-        let TokKind::Identifier(dir_id) = dir_tok.kind else {
-            return None;
-        };
-        if parse_cond_kind(scratch_syms.as_str(dir_id)) != Some(ck) {
-            return None;
-        }
-        let scan = scan_cond_directive(sm, &mut lexer, &scratch_syms, index.opts, ck);
-        if !lexer.diagnostics().is_empty() {
-            return None;
-        }
-        for sym in scan.all_idents {
-            any_cond.insert(scratch_syms.as_str(sym).to_owned());
-        }
-        for sym in scan.tested {
-            non_ft_cond.insert(scratch_syms.as_str(sym).to_owned());
-        }
-        for sym in scan.bare_if {
-            let s = scratch_syms.as_str(sym).to_owned();
-            non_ft_cond.insert(s.clone());
-            bare_if_roots.push(s);
-        }
-    }
-    // Only value-expression identifiers (`#if`/`#elif` `bare_if`) are macro-
-    // expanded by the preprocessor; `defined(X)` / `#ifdef X` / `#ifndef X`
-    // never expand `X`'s replacement list.
-    let mut work = bare_if_roots;
-    let mut seen_expanded: FxHashSet<String> = FxHashSet::default();
-    while let Some(name) = work.pop() {
-        if !seen_expanded.insert(name.clone()) {
-            continue;
-        }
-        if let Some(defs) = index.defs_by_name.get(name.as_str()) {
-            for d in defs {
-                for tok in d.def.body() {
-                    if let TokKind::Identifier(id) = tok.kind
-                        && !d.def.params().contains(&id)
-                    {
-                        let s = index.syms.as_str(id).to_owned();
-                        any_cond.insert(s.clone());
-                        non_ft_cond.insert(s.clone());
-                        work.push(s);
-                    }
-                }
-            }
-        }
-    }
-    Some(CondTestedNames { any_cond, non_ft_cond })
-}
-
 /// Returns `true` iff `root` is eligible for the A2' platform-system skipped
-/// include exemption (`spec/ast.md` §4.3.1):
+/// include exemption (`spec/ast.md` §4.3.1), reusing `ConfigScopeIndex::open_names`
+/// (the spec's `NameEntry::is_open()` classification: named by `-D`/`-U`, or in
+/// `E` across all live and skipped read definitions):
 /// - **A2'(i) (live user macro):** `root` has at least one live definition, and
 ///   `root` plus every macro transitively referenced in its live replacement
 ///   lists has only non-system file definitions, no system-header skipped
-///   definitions or `#undef`s, and no open undefined body identifier tested in
-///   a non-feature-test conditional; OR
+///   definitions or `#undef`s, and no open undefined body identifier; OR
 /// - **A2'(iii) (absent non-open name):** `root` has no live definition, no
-///   skipped definition or `#undef`, no live `#undef` (including `-U`), no
-///   macro-stack event, and is not mentioned in any conditional directive.
-///
-/// An open name with no live definition (such as `#ifdef ERROR` alongside a
-/// skipped `#include <winstuff.h>`) is NOT covered by A2'(i) or A2'(iii) and
-/// returns `false` so skipped platform includes stay charged.
+///   skipped definition or `#undef`, no live `#undef`, no macro-stack event,
+///   and is not open in `ConfigScopeIndex::open_names`.
 fn macro_is_non_system(
+    ast: &Ast,
     sm: &SourceManager,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     root: &str,
 ) -> bool {
-    let cond_names: OnceCell<Option<CondTestedNames>> = OnceCell::new();
-    let get_cond_names = || cond_names.get_or_init(|| collect_cond_tested_names(sm, index, pp));
+    let open_names_cell: OnceCell<Option<&FxHashSet<String>>> = OnceCell::new();
+    let get_open_names = || {
+        *open_names_cell.get_or_init(|| {
+            let pindex = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
+                super::source_instances(sm, pp)
+            })?;
+            a7::any_cached_or_strict(ast, sm, pp, pindex).open_names.as_ref()
+        })
+    };
 
     let root_has_live_def = index.defs_by_name.get(root).is_some_and(|defs| !defs.is_empty());
     if !root_has_live_def {
-        if index.skipped_defines.contains_key(root)
-            || index.push_pop_names.contains(root)
-            || pp.skipped_macros().iter().any(|row| row.name() == Some(root))
+        // `eval_local_root` has already returned `Unknown(PushPopMacro)` or
+        // `Unknown(SkippedDefine)` for any live stack event or skipped
+        // `#define` on an undefined root. Still reject skipped `#undef`, live
+        // `#undef`, and any name open in `ConfigScopeIndex::open_names`.
+        if pp.skipped_macros().iter().any(|row| row.name() == Some(root))
             || pp.undefs().iter().any(|u| index.syms.as_str(u.name) == root)
         {
             return false;
         }
-        let Some(tested) = get_cond_names().as_ref() else {
+        let Some(open) = get_open_names() else {
             return false;
         };
-        return !tested.any_cond.contains(root);
+        return !open.contains(root);
     }
 
     let mut stack: Vec<&str> = vec![root];
@@ -19012,12 +18954,13 @@ fn macro_is_non_system(
                         let callee = index.syms.as_str(id);
                         if index.all_macro_names.contains(callee) {
                             stack.push(callee);
-                        } else if let Some(tested) = get_cond_names().as_ref() {
-                            if tested.non_ft_cond.contains(callee) {
+                        } else {
+                            let Some(open) = get_open_names() else {
+                                return false;
+                            };
+                            if open.contains(callee) {
                                 return false;
                             }
-                        } else {
-                            return false;
                         }
                     }
                 }
@@ -19083,26 +19026,31 @@ fn skipped_include_is_a2_platform(
 ///   `WaivedArmTarget::SkippedInclude` site (or `A6Deps::Unknown` if any
 ///   waived site lacks stable provenance), or `Err(())` if any candidate
 ///   skipped `#include` site was actually live in another inclusion instance
-///   of this command (fail closed). When `allow_a2_platform` is `true`, a
-///   skipped angled platform-system include is exempted under A2' and
-///   explicitly records `PlacementAssumptions::A2_PLATFORM` in `assumptions`.
+///   of this command (fail closed). When `a2_root` is `Some(root)` and `root`
+///   is eligible under A2' (`macro_is_non_system`), a skipped angled
+///   platform-system include is exempted under A2' and explicitly records
+///   `PlacementAssumptions::A2_PLATFORM` in `assumptions`.
 fn check_skipped_inclusions_for_neutrality<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     entered_files: &FxHashSet<FileId>,
     options: &PlacementOptions,
-    allow_a2_platform: bool,
+    a2_root: Option<&str>,
 ) -> Result<(A6Deps, PlacementAssumptions), ()> {
     let sm = index.sm;
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
     let mut assumptions = PlacementAssumptions::NONE;
+    let allow_a2: OnceCell<bool> = OnceCell::new();
     for sinc in pp.skipped_inclusions() {
         if skipped_unentered(sinc, entered_files) {
             if !options.a6_observed_configurations {
                 return Err(());
             }
-            if allow_a2_platform && skipped_include_is_a2_platform(sm, pp, sinc) {
+            if let Some(root) = a2_root
+                && skipped_include_is_a2_platform(sm, pp, sinc)
+                && *allow_a2.get_or_init(|| macro_is_non_system(index.ast, sm, index, pp, root))
+            {
                 assumptions.insert(PlacementAssumptions::A2_PLATFORM);
                 continue;
             }
@@ -19197,6 +19145,20 @@ pub(crate) fn external_macro_neutrality(
     external_macro_neutrality_with_options(ast, sm, pp, name, &PlacementOptions::off()).verdict
 }
 
+enum MaybeCachedArms<'a> {
+    Cached(&'a CondArmMap),
+    Owned(Box<CondArmMap>),
+}
+
+impl MaybeCachedArms<'_> {
+    fn as_ref(&self) -> &CondArmMap {
+        match self {
+            Self::Cached(m) => m,
+            Self::Owned(m) => m,
+        }
+    }
+}
+
 /// Per-command external-macro head-neutrality query accepting caller opt-in
 /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
 /// (spec/ast.md §4.3.1, WP-5282).
@@ -19219,9 +19181,21 @@ pub(crate) fn external_macro_neutrality_with_options(
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     // The same command supplies both the fallback and skipped-include
-    // receipts. Index its arms only after the cheap checks succeed.
-    let arms =
-        std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
+    // receipts. Index its arms only after the cheap checks succeed, reusing
+    // the per-unit `PlacementIndex` cache when available.
+    let arms = std::cell::LazyCell::new(|| {
+        if let Some(pindex) = ast
+            .placement_index(sm, std::ptr::from_ref(pp).addr(), || super::source_instances(sm, pp))
+        {
+            MaybeCachedArms::Cached(a7::cond_arms(sm, pp, pindex))
+        } else {
+            MaybeCachedArms::Owned(Box::new(CondArmMap::build(
+                sm,
+                pp,
+                &cond_rows_by_instance(sm, pp),
+            )))
+        }
+    });
     let mut index = NeutralityIndex::new(ast, sm, pp);
     index.a7 = a7::enabled(ast, sm, pp, options).map(|proofs| (proofs, &options.a7));
     let mut fallback = None;
@@ -19241,12 +19215,23 @@ pub(crate) fn external_macro_neutrality_with_options(
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
-                let mut visibility =
-                    || export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external);
+                let mut visibility = || {
+                    export_annotation::prove(
+                        ast,
+                        &index,
+                        pp,
+                        arms.as_ref(),
+                        name,
+                        None,
+                        &mut external,
+                    )
+                };
                 let proof = match reason {
                     _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
-                        if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
+                        if let Some(deps) =
+                            numeric_fallback::prove(&index, pp, || arms.as_ref(), name)
+                        {
                             return ExternalMacroNeutralityEvidence {
                                 unknown_provenance: Vec::new(),
                                 verdict: ExternalMacroNeutrality::HeadNeutral,
@@ -19258,14 +19243,24 @@ pub(crate) fn external_macro_neutrality_with_options(
                         visibility().or_else(|| observed::neutrality(ast, &index, name, options))
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name).or_else(visibility).or_else(
-                            || body_builtin_call::prove(ast, &index, pp, &arms, name, None),
-                        )
+                        compiler_call::prove(&index, pp, arms.as_ref(), name)
+                            .or_else(visibility)
+                            .or_else(|| {
+                                body_builtin_call::prove(ast, &index, pp, arms.as_ref(), name, None)
+                            })
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
                 let Some(deps) = proof.or_else(|| {
-                    deprecated_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
+                    deprecated_annotation::prove(
+                        ast,
+                        &index,
+                        pp,
+                        arms.as_ref(),
+                        name,
+                        None,
+                        &mut external,
+                    )
                 }) else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
@@ -19290,14 +19285,13 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
-    let allow_a2 = macro_is_non_system(sm, &index, pp, name);
     match check_skipped_inclusions_for_neutrality(
-        || &arms,
+        || arms.as_ref(),
         &index,
         pp,
         &entered_files,
         options,
-        allow_a2,
+        Some(name),
     ) {
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
@@ -19744,6 +19738,7 @@ mod tests {
             skipped_sources: None,
             a7: a7::Index::default(),
             definition_credits: FxHashMap::default(),
+            open_names: None,
             has_bmi_image: false,
             any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
@@ -20068,6 +20063,7 @@ mod tests {
             ConfigScopeIndex {
                 a7: a7::Index::default(),
                 definition_credits: FxHashMap::default(),
+                open_names: None,
                 macro_sites: provenance::Index::default(),
                 skipped_sources: None,
                 has_bmi_image: false,
@@ -20289,6 +20285,7 @@ mod tests {
         let cs = ConfigScopeIndex {
             a7: a7::Index::default(),
             definition_credits: FxHashMap::default(),
+            open_names: None,
             macro_sites: provenance::Index::default(),
             skipped_sources: None,
             has_bmi_image: false,

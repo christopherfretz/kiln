@@ -29,6 +29,7 @@ struct Caches {
     paste: OnceLock<ConfigScopeIndex>,
     observed: OnceLock<ConfigScopeIndex>,
     observed_paste: OnceLock<ConfigScopeIndex>,
+    cond_arms: OnceLock<super::CondArmMap>,
 }
 
 pub(super) fn scope<'a>(
@@ -47,6 +48,39 @@ pub(super) fn scope<'a>(
         (true, true) => &cache.observed_paste,
     };
     slot.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, enabled, observed))
+}
+
+/// Returns any already-cached `ConfigScopeIndex` slot for `index`, or builds
+/// and caches the strict slot. Suitable for read-only fields like `open_names`
+/// whose values are computed from the full `NameTable` identically across slots.
+pub(super) fn any_cached_or_strict<'a>(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &'a PlacementIndex,
+) -> &'a ConfigScopeIndex {
+    let cache = index.config_scope(Caches::default);
+    cache
+        .strict
+        .get()
+        .or_else(|| cache.observed.get())
+        .or_else(|| cache.paste.get())
+        .or_else(|| cache.observed_paste.get())
+        .unwrap_or_else(|| {
+            cache.strict.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, false, false))
+        })
+}
+
+/// Returns the cached `CondArmMap` for `index`, building it once on demand.
+pub(super) fn cond_arms<'a>(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &'a PlacementIndex,
+) -> &'a super::CondArmMap {
+    let cache = index.config_scope(Caches::default);
+    cache
+        .cond_arms
+        .get_or_init(|| super::CondArmMap::build(sm, pp, &super::cond_rows_by_instance(sm, pp)))
 }
 
 fn query<'a>(ast: &'a Ast, sm: &SourceManager, pp: &PpRecord) -> Option<&'a Index> {
@@ -1064,7 +1098,7 @@ pub fn macro_name_status(
             pp,
             &entered,
             options,
-            false,
+            None,
         ) {
             Err(()) => plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader)),
             Ok((A6Deps::None, _)) => plain(MacroNameStatus::Absent),

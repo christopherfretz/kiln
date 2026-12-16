@@ -633,7 +633,7 @@ fn prove_with_policy<'a>(
         pp,
         &entered,
         &PlacementOptions::with_a6(),
-        false,
+        None,
     )
     .ok()?;
     for (chain, arm) in targets {
