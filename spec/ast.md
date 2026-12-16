@@ -3711,13 +3711,13 @@ The position must satisfy each step in order.
          (`INT64_MAX`, `INT64_MIN`, `UINT32_MAX`, `UINT64_MAX`) in numeric
          fallback proofs (both neutrality and placement direct-mention proofs)
          when: (i) the sole live definition is a matching integer constant in an
-         entered system `<stdint.h>` (or its system sub-headers) with no live or
-         skipped `#undef` or macro-stack event, (ii) `<stdint.h>` resolves to
-         `PlatformSystem` via `SkippedIncludeLookup::resolve_skipped` (not
-         shadowed by `-I`), (iii) the macro is not named on the command line
-         (`-D`/`-U`), (iv) every skipped alternative passes numeric fallback
-         verification, and (v) in placement, the skipped-header cache has no
-         unread skipped user header and no skipped user header touches the macro.
+         entered system `<stdint.h>` (or its system sub-headers) with no live
+         `#undef` or macro-stack event, (ii) `<stdint.h>` is not shadowed by
+         `-I`, (iii) the macro is not named on the command line (`-D`/`-U`),
+         (iv) every skipped alternative or skipped `#undef` passes numeric
+         fallback verification (charging its conditional arm), and (v) in
+         placement, the skipped-header cache has no unread skipped user header
+         and no skipped user header touches the macro.
          The lookup is always
          consulted without short-circuiting on whether the includer is a system
          header, so a `-I` user directory shadowing `<cfg.h>` or `<stdint.h>`
@@ -4199,13 +4199,16 @@ The position must satisfy each step in order.
      conditional chain with an explicit `#else`, and are each either a pure
      feature-test wrapper of matching arity (at least one) or constant `0` of
      the same arity—with no `-D`/`-U`, no live or skipped `#undef`, no
-     `push_macro`/`pop_macro`, no unread or defining skipped user header, and
+     `push_macro`/`pop_macro`, no read skipped user header touching `W`, and
      all calls occurring in entered files strictly after the guard's `#endif`—
      likewise keeps its operands out of **E**, while consistently charging the
      `#ifndef W` guard's untaken arm(s) into `assumed_observed_arms` in both
-     placement (at mentions of the operand or macros referencing it) and
+     placement (at mentions of the operand or macros referencing it; any unread
+     opaque or budget-exceeded skipped user `#include` remains charged by
+     placement's own skipped-include receipts) and
      neutrality (when the A2' platform exemption relies on the operand staying
-     out of **E**). With A6 off, the operand remains open.
+     out of **E**, where non-platform and opaque skipped `#include` sites remain
+     charged directly). With A6 off, the operand remains open.
    - *platform*: has a read definition, all in platform text (TU-scope system
      headers and `<built-in>` before `<command line>`), and is not open; a
      name defined in both platform and user text is a user name.

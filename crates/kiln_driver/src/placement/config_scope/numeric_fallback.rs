@@ -615,7 +615,7 @@ fn is_audited_platform_stdint_macro(
     else {
         return false;
     };
-    if macro_state_changes(pp, index.syms, name) {
+    if live_macro_state_changes(pp, index.syms, name) {
         return false;
     }
     let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else {

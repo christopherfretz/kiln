@@ -12479,7 +12479,6 @@ fn find_conditional_ft_wrapper_guard(
         || e.has_undef
         || e.cmdline
         || table.pragma_pushed_or_popped.contains(&sym)
-        || skipped_cache.has_any_unread_include()
         || skipped_cache.files.values().any(|f| f.macro_ops.iter().any(|&(n, _)| n == sym))
     {
         return None;

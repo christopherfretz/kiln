@@ -1177,6 +1177,10 @@ fn wp5380_stdint_neutrality_a2_exemption_and_shadowing_undef_value_twins() {
 
     let ok_src = "\
 #include <stdint.h>
+#ifdef _AIX
+#undef INT64_MAX
+#undef INT64_MIN
+#endif
 #if !defined(UINT64_MAX)
 #define UINT64_MAX 0xffffffffffffffffULL
 #endif
@@ -1312,6 +1316,7 @@ fn wp5380_stdint_neutrality_a2_exemption_and_shadowing_undef_value_twins() {
 /// implicit `#else` arm in BOTH placement and neutrality; under A6 OFF, the
 /// operand remains open.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn wp5380_conditional_feature_test_wrapper_a6_charges_guard_arm() {
     let dir = scratch::scratch("wp5380-cond-ft-wrapper");
     let sys_dir = dir.join("sd");
@@ -1411,6 +1416,56 @@ namespace n { struct S { [[nodiscard]] bool empty() const { return false; } }; i
                         if condition_text == "implicit #else"
                 )),
                 "{compat} neutrality must charge #ifndef MY_HAS_CPP_ATTR implicit #else: {n_arms:?}"
+            );
+        });
+
+        // With an unread opaque skipped `#include` and the `#ifndef` wrapper
+        // both AFTER the cut in the main file (so neither Rule E nor any prior
+        // closed chain touches the opaque include), placement still certifies
+        // under A6 while charging BOTH the `#ifndef` guard arm AND the unread
+        // skipped include via the wrapper's guard deps.
+        let with_unread = "\
+namespace n { struct S { [[nodiscard]] bool empty() const { return false; } }; int moved(); }
+#ifndef MY_HAS_CPP_ATTR
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#define MY_HAS_CPP_ATTR(x) __has_cpp_attribute(x)
+#else
+#define MY_HAS_CPP_ATTR(x) 0
+#endif
+#endif
+#if MY_HAS_CPP_ATTR(nodiscard) >= 201907L
+#endif
+#ifdef ALT_HDR
+#include OPAQUE_HDR
+#endif
+";
+        with_resolved_front_end(&dir, compat, &isys, with_unread, |u| {
+            let cut = u32::try_from(before(with_unread, "int moved();")).unwrap();
+            let ev = placement_admissible_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                u.main,
+                cut,
+                &PlacementOptions::with_a6(),
+            )
+            .unwrap();
+            let p_arms = ev.assumed_observed_arms.known().unwrap();
+            assert!(
+                p_arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::ConditionalArm { condition_text, .. }
+                        if condition_text == "implicit #else"
+                )),
+                "{compat} unread twin must charge implicit #else: {p_arms:?}"
+            );
+            assert!(
+                p_arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include OPAQUE_HDR"
+                )),
+                "{compat} unread twin must charge unread skipped include: {p_arms:?}"
             );
         });
     }
