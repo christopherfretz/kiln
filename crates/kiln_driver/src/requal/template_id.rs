@@ -208,7 +208,7 @@ pub fn template_id_parse_admissible(
     }
 }
 
-fn check_observer_language_mode(
+pub(super) fn check_observer_language_mode(
     session: &RequalSession<'_, '_>,
     rec: &TemplateIdRecognition,
     observer: TemplateIdObserver,
@@ -268,7 +268,7 @@ const fn required_std_for_template_kind(kind: TemplateDeclKind) -> Std {
     }
 }
 
-fn required_std_for_decl(ast: &Ast, d: DeclId) -> Option<Std> {
+pub(super) fn required_std_for_decl(ast: &Ast, d: DeclId) -> Option<Std> {
     let d = ast.strip_shadow(d);
     match ast.decls.get(d).kind() {
         DeclKind::VarTemplate
@@ -371,7 +371,10 @@ fn is_template_entity_kind(ast: &Ast, d: DeclId) -> bool {
 /// `<::` not followed by `:` or `>` lexes as `<` followed by `::` (for
 /// example `X<::Y>`). Fails closed (`true`) if `range` cannot be mapped to
 /// editable file bytes.
-fn source_immediately_followed_by_langle(session: &RequalSession<'_, '_>, range: Span) -> bool {
+pub(super) fn source_immediately_followed_by_langle(
+    session: &RequalSession<'_, '_>,
+    range: Span,
+) -> bool {
     let Some((file, _lo, hi)) = session.sm.editable_file_range(range) else {
         return true;
     };
@@ -774,7 +777,7 @@ fn check_unqualified_found_after(
 }
 
 /// Checks projected lookup where P0846 never applies (qualified template-ids).
-fn check_non_assumed_found_after(
+pub(super) fn check_non_assumed_found_after(
     ast: &Ast,
     kind: TemplateDeclKind,
     after: &PositionedLookup,

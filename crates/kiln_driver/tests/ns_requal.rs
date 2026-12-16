@@ -3918,6 +3918,8 @@ mod wp5230;
 mod wp5250;
 #[path = "ns_requal/wp5379.rs"]
 mod wp5379;
+#[path = "ns_requal/wp5396.rs"]
+mod wp5396;
 
 #[path = "ns_requal/introductions.rs"]
 mod introductions;

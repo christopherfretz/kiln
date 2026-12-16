@@ -118,7 +118,7 @@ pub(super) fn check_default_argument_scope(
 /// The default-argument scopes of the declarations of function `entity`
 /// that qualified lookup of `name` in namespace `target` reaches, on the
 /// unit's own tables (the module doc's walk).
-fn reached_scopes(
+pub(super) fn reached_scopes(
     ast: &Ast,
     target: DeclId,
     name: DeclName,
@@ -215,7 +215,7 @@ fn declarations_in(
 /// The distinct default-argument scopes of the namespace-scope
 /// declarations of function `entity` (block-scope ones left out: qualified
 /// lookup never reaches them).
-fn namespace_scopes(ast: &Ast, entity: DeclId) -> Vec<DeclId> {
+pub(super) fn namespace_scopes(ast: &Ast, entity: DeclId) -> Vec<DeclId> {
     let mut scopes = Vec::new();
     for decl in ast.redecls_of(entity) {
         let scope = default_argument_scope(ast, decl);
@@ -228,7 +228,7 @@ fn namespace_scopes(ast: &Ast, entity: DeclId) -> Vec<DeclId> {
 
 /// The function `entity` (a first declaration) has declarations in more
 /// than one scope.
-fn has_scattered_declarations(ast: &Ast, entity: DeclId) -> bool {
+pub(super) fn has_scattered_declarations(ast: &Ast, entity: DeclId) -> bool {
     let mut scopes = ast.redecls_of(entity).map(|d| default_argument_scope(ast, d));
     let Some(first) = scopes.next() else { return false };
     scopes.any(|scope| scope != first)
@@ -239,7 +239,7 @@ fn has_scattered_declarations(ast: &Ast, entity: DeclId) -> bool {
 /// a block-scope declaration, the function whose body holds it; else the
 /// namespace the declaration targets (also for an out-of-line definition
 /// or a friend declaration), as a primary context.
-fn default_argument_scope(ast: &Ast, mut raw: DeclId) -> DeclId {
+pub(super) fn default_argument_scope(ast: &Ast, mut raw: DeclId) -> DeclId {
     for _ in 0..64 {
         if ast.decls.get(raw).kind() != DeclKind::UsingShadow {
             break;

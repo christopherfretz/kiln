@@ -7093,6 +7093,81 @@ whether a dependent unqualified call `f(t)`, dependent template-id call
   searched name, and unproved block-scope `using`-directives refuse
   `NoEvidence`.
 
+**Qualified respelling certification for dependent named calls (WP-5396).**
+Whereas `dependent_site_admissible` certifies an unqualified dependent site as
+written, `kiln_driver::dependent_site_respell_admissible(session, site,
+spelling, observer)` certifies a planned qualified respelling
+(`DependentRespellSpelling { qualifier, rooted }`, with helpers `new`,
+`rooted`, `unrooted`, and `is_qualified`) of an unqualified dependent named
+call `f(args)` or `f<...>(args)` (or a non-call dependent function reference
+with `AdlReach::None` such as `&f<T>`) under `session` in `observer`'s C++
+standard (`TemplateIdObserver`). It returns `Ok(DependentRespellCert)` or a
+closed `DependentRespellRefusal`:
+
+- **Eligible sites and spelling validation.** Only unqualified `RefRole::Expr`
+  dependent entries (without `REF_MEMBER`, `REF_INEXACT`, `REF_UNRESOLVED`, or
+  `REF_WOULD_BE_DEPENDENT`, and with a single identifier name token) whose
+  definition found set is valid namespace-scope functions/function templates
+  are eligible: either `REF_DEPENDENT_CALL` is set or `adl_reach() ==
+  Some(AdlReach::None)` with a non-empty definition set. Operators
+  (`RefRole::Operator`) and operator-function-ids (`operator+(a, b)`) are
+  never rewritten and refuse `NoEvidence(NotASite)`. Planned spellings must be
+  qualified (`rooted || !qualifier.is_empty()`) with valid identifier
+  components, must not hit an active macro at the edit point
+  (`QualifierIsMacro`), must not glue a leading `::` to the preceding token
+  (`QualifierGlues`), must not be shadowed by an enclosing parameter or
+  disagree across lookup scopes / group twins (`QualifierUnstable`), and must
+  not alter a site held by a mangled type or signature (`DependentName`), all
+  reported via `DependentRespellRefusal::InvalidSpelling(RequalReason)`.
+- **Evidence gates and qualified lookup.** The query applies the same
+  selection-group and coverage gates as `dependent_site_admissible`
+  (`ModulesActive`, `Coverage(KeysOff)` / `Coverage(CoverageGap)`,
+  `MacroSite`, `UnrecordedRequirement`, `RoutesIncomplete`), replays the
+  original definition lookup (`RecordMismatch`), and runs qualified lookup of
+  `spelling` at the written site under `session`'s exact edited lookup
+  (`NamespaceLookupAt::lookup_with_block_directives`). Non-function results,
+  ambiguities, unresolvable qualifiers, or new namespaces refuse
+  `ShapeChanged`. The certified sorted, deduplicated qualified lookup set is
+  returned in `DependentRespellCert::qualified` (`Vec<QualifiedCandidate>`,
+  each `{ decl, found }`), and any dropped original definition candidates are
+  recorded in `DependentRespellCert::lost_definition`.
+- **Template-id parse basis.** Because `[temp.names]/3` (P0846)
+  assumed-template-name parsing never applies to qualified template-ids in
+  C++17 or C++20+, any template-id member must pass qualified lookup template
+  recognition under `observer`: qualified lookup must find at least one
+  function template (and no incompatible template or non-function), certifying
+  `DependentTemplateIdBasis::QualifiedLookupFoundTemplate` (or
+  `DependentTemplateIdBasis::NotTemplateId` for non-template-ids) and refusing
+  `DependentRespellRefusal::TemplateIdBasis(TemplateIdParseRefusal)`
+  otherwise (for example `NoTemplateFound` when the qualified name finds no
+  template).
+- **Per-row selection, gains, and default arguments.** For every recorded
+  instantiation row in table order (`SpecRef` before `SubstRef`, returned in
+  `DependentRespellCert::verified_rows`), original routes are replayed
+  (`RecordMismatch`), the exact canonical selected declaration (`DeclId`) must
+  belong to the qualified lookup set (refusing `SelectedLost` for split
+  selections across move sides, class members, hidden friends, or same-named
+  functions in a different namespace), and every candidate in the qualified
+  set must belong to the row's original admissible candidate set (`Def` plus
+  associated-namespace declarations visible before the definition site,
+  refusing `GainedExisting` or `Gained` otherwise). Failed resolution rows
+  refuse any narrowing (`FailedResolutionNarrowed`). Scattered declarations
+  with distinct default-argument scopes (`[dcl.fct.default]/4`) and
+  `UsingShadow`-to-direct switches on functions or function templates with
+  default function or template arguments (`[dcl.fct.default]/9`) refuse
+  `InvalidSpelling(QualifierUnstable)`.
+- **Guarantee scope (`AdlScope`).** Because qualifying suppresses ADL
+  (`[basic.lookup.argdep]/1`), `DependentRespellCert::adl_scope` is
+  `AdlScope::AllInstantiations` only when every member's qualified set matches
+  its non-empty original definition set, no recorded row saw an ADL candidate,
+  and every member's ADL reach is either `AdlReach::None` or `AdlReach::Fixed`
+  with its pattern `CallExpr` arguments producing a complete `AssocSet` (no
+  incomplete or forward-declared-only classes) whose original end-of-unit
+  `adl_lookup_at_end` (including inline namespaces and hidden friends) returns
+  zero candidates. Otherwise, the guarantee is `AdlScope::RecordedRows`; if
+  such a site has no recorded instantiation rows, the query fails closed with
+  `DependentRespellRefusal::NoRecordedRows`.
+
 **Default arguments of a function declared in several scopes (WP-5135
 round 2).** A found set compared by entity does not tell which
 declaration a spelling reaches, and declarations of one function in

@@ -26,7 +26,7 @@ use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef, PositionedLookup};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, CoverageGap, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundSet,
-    OperSearch, QualLink, REF_DEPENDENT, REF_DEPENDENT_CALL, REF_INEXACT, REF_MEMBER,
+    OperSearch, PatternNode, QualLink, REF_DEPENDENT, REF_DEPENDENT_CALL, REF_INEXACT, REF_MEMBER,
     REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, RegionPart, Route, RouteKind, RouteState,
     SEARCH_ADL, SEARCH_UNQUALIFIED, SPEC_BUILTIN, SUBST_DEPENDENT, SelectionCoverage,
     SelectionCoverageIndex, SpecRefId, SubstKeyId, SubstRef, WrittenRefId, WrittenRefs,
@@ -232,13 +232,15 @@ type ProjectedAdlCache = HashMap<AdlSetId, Result<Vec<NsRef>, NoEvidenceReason>>
 type AdlPairCache = HashMap<(AdlSetId, DeclName), Result<AdlPair, NoEvidenceReason>>;
 type NeStabilityCache = HashMap<(DeclId, DeclId, NsRef), Result<bool, NoEvidenceReason>>;
 
-/// Per-session memoized state for [`dependent_site_admissible`], built lazily
-/// on first use to avoid per-site scans of the translation unit.
+/// Per-session memoized state for [`dependent_site_admissible`] and
+/// [`super::dependent_site_respell_admissible`], built lazily on first use to
+/// avoid per-site scans of the translation unit.
 #[derive(Default)]
 pub(super) struct DependentSiteState {
     selcov: OnceCell<SelectionCoverageIndex>,
     rows_by_entry: OnceCell<RowsByEntry>,
     requires_expr_spans: OnceCell<Vec<Span>>,
+    call_by_entry: OnceCell<HashMap<WrittenRefId, Option<ExprId>>>,
     projected_adl: RefCell<ProjectedAdlCache>,
     adl_pair: RefCell<AdlPairCache>,
     ne_stability: RefCell<NeStabilityCache>,
@@ -271,24 +273,24 @@ impl RowsByEntry {
 }
 
 #[derive(Clone)]
-struct AdlPair {
-    before_entries: Vec<NsLookupEntry>,
-    before_fns: Vec<DeclId>,
-    after_fns: Vec<DeclId>,
+pub(super) struct AdlPair {
+    pub(super) before_entries: Vec<NsLookupEntry>,
+    pub(super) before_fns: Vec<DeclId>,
+    pub(super) after_fns: Vec<DeclId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SiteKind {
+pub(super) enum SiteKind {
     NamedCall,
     Operator,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SearchedName {
-    name: DeclName,
-    search_unqual: bool,
-    search_adl: bool,
-    is_eq_rewrite_target: bool,
+pub(super) struct SearchedName {
+    pub(super) name: DeclName,
+    pub(super) search_unqual: bool,
+    pub(super) search_adl: bool,
+    pub(super) is_eq_rewrite_target: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,29 +304,66 @@ enum SiteAdlReach {
     Dependent,
 }
 
-struct RowData<'a> {
-    id: DependentRow,
-    entry: WrittenRefId,
-    entity: Option<DeclId>,
-    adl: Option<AdlSetId>,
-    routes: &'a [Route],
-    route_state: RouteState,
-    flags: u8,
-    how: RefLookup,
-    spec_search: Option<&'a OperSearch>,
+pub(super) struct RowData<'a> {
+    pub(super) id: DependentRow,
+    pub(super) entry: WrittenRefId,
+    pub(super) entity: Option<DeclId>,
+    pub(super) adl: Option<AdlSetId>,
+    pub(super) routes: &'a [Route],
+    pub(super) route_state: RouteState,
+    pub(super) flags: u8,
+    pub(super) how: RefLookup,
+    pub(super) spec_search: Option<&'a OperSearch>,
 }
 
-fn dep_state<'a>(session: &'a RequalSession<'_, '_>) -> &'a DependentSiteState {
+pub(super) fn dep_state<'a>(session: &'a RequalSession<'_, '_>) -> &'a DependentSiteState {
     session.dependent_site.get_or_init(Box::default)
 }
 
 impl DependentSiteState {
-    fn selcov_index(&self, ast: &Ast, sm: &kiln_source::SourceManager) -> &SelectionCoverageIndex {
+    pub(super) fn selcov_index(
+        &self,
+        ast: &Ast,
+        sm: &kiln_source::SourceManager,
+    ) -> &SelectionCoverageIndex {
         self.selcov.get_or_init(|| ast.written_refs.selection_coverage_index(ast, sm))
     }
 
     fn rows_index(&self, refs: &WrittenRefs) -> &RowsByEntry {
         self.rows_by_entry.get_or_init(|| RowsByEntry::build(refs))
+    }
+
+    pub(super) fn call_by_entry(&self, ast: &Ast) -> &HashMap<WrittenRefId, Option<ExprId>> {
+        self.call_by_entry.get_or_init(|| {
+            let mut map: HashMap<WrittenRefId, Option<ExprId>> = HashMap::new();
+            for i in 1..=ast.exprs.len() {
+                let call = ExprId::new(u32::try_from(i).unwrap_or(u32::MAX));
+                if ast.exprs.get(call).kind() != ExprKind::CallExpr {
+                    continue;
+                }
+                let mut callee = ast.exprs.callee(call);
+                for _ in 0..16 {
+                    match ast.exprs.get(callee).kind() {
+                        ExprKind::ImplicitCastExpr
+                        | ExprKind::ConstantExpr
+                        | ExprKind::ParenExpr => {
+                            callee = ast.exprs.operand(callee);
+                        }
+                        _ => break,
+                    }
+                }
+                if let Some(entry) = ast.written_refs.pattern_entry(PatternNode::Expr(callee)) {
+                    map.entry(entry)
+                        .and_modify(|slot| {
+                            if *slot != Some(call) {
+                                *slot = None;
+                            }
+                        })
+                        .or_insert(Some(call));
+                }
+            }
+            map
+        })
     }
 
     fn requires_expr_spans(&self, ast: &Ast) -> &[Span] {
@@ -353,7 +392,7 @@ impl DependentSiteState {
         })
     }
 
-    fn existing_destinations(
+    pub(super) fn existing_destinations(
         &self,
         session: &RequalSession<'_, '_>,
         edited_lookup: &NamespaceLookupAt<'_, '_>,
@@ -793,14 +832,14 @@ fn classify_site(ast: &Ast, site: WrittenRefId) -> Option<SiteKind> {
     }
 }
 
-fn found_set_is_valid_def(ast: &Ast, set: FoundSet<'_>) -> bool {
+pub(super) fn found_set_is_valid_def(ast: &Ast, set: FoundSet<'_>) -> bool {
     if set.flags & (FOUND_DEPENDENT_BASE | FOUND_UNRESOLVED_USING) != 0 {
         return false;
     }
     set.decls.iter().all(|e| is_ns_scope_function(ast, e.decl, e.found))
 }
 
-fn is_ns_scope_function(ast: &Ast, decl: DeclId, found: DeclId) -> bool {
+pub(super) fn is_ns_scope_function(ast: &Ast, decl: DeclId, found: DeclId) -> bool {
     let raw_target = ast.strip_shadow(found);
     let target = ast.strip_shadow(decl);
     let first = ast.first(target);
@@ -856,7 +895,7 @@ fn declaring_namespace(ast: &Ast, raw: DeclId) -> Option<DeclId> {
     None
 }
 
-fn check_member_macro_site(
+pub(super) fn check_member_macro_site(
     session: &RequalSession<'_, '_>,
     member: WrittenRefId,
 ) -> Result<(), DependentSiteRefusal> {
@@ -874,7 +913,7 @@ fn check_member_macro_site(
     check_source_site(session, row.range, base).map_err(|_| R::NoEvidence(N::MacroSite))
 }
 
-fn check_requirement_position(
+pub(super) fn check_requirement_position(
     session: &RequalSession<'_, '_>,
     ix: &SelectionCoverageIndex,
     member: WrittenRefId,
@@ -927,7 +966,7 @@ fn check_requirement_position(
     }
 }
 
-fn collect_group_rows<'a>(
+pub(super) fn collect_group_rows<'a>(
     session: &RequalSession<'a, '_>,
     members: &[WrittenRefId],
 ) -> Vec<RowData<'a>> {
@@ -1058,7 +1097,7 @@ fn collect_searched_names(
     }
 }
 
-fn recorded_def_keys(
+pub(super) fn recorded_def_keys(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
     kind: SiteKind,
@@ -1105,7 +1144,7 @@ fn run_def_lookup(
     }
 }
 
-fn replay_def_keys(
+pub(super) fn replay_def_keys(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
     pos: &PositionedLookup,
@@ -1212,7 +1251,7 @@ fn is_decl_moved_in_session(
     false
 }
 
-fn is_existing_destination_gain(
+pub(super) fn is_existing_destination_gain(
     session: &RequalSession<'_, '_>,
     edited_lookup: &NamespaceLookupAt<'_, '_>,
     existing_dests: &HashSet<DeclId>,
@@ -1423,7 +1462,7 @@ fn route_decl_name(
     }
 }
 
-fn verify_row_ordinary_replay(
+pub(super) fn verify_row_ordinary_replay(
     ast: &Ast,
     row: &RowData<'_>,
     kind: SiteKind,
@@ -1459,7 +1498,7 @@ fn verify_row_ordinary_replay(
     Ok(())
 }
 
-fn verify_row_adl_replay(
+pub(super) fn verify_row_adl_replay(
     ast: &Ast,
     refs: &WrittenRefs,
     row: &RowData<'_>,

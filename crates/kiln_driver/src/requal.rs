@@ -45,6 +45,7 @@ use crate::placement::{
 mod adl_call;
 mod default_args;
 mod dependent_site;
+mod dependent_site_respell;
 mod forwarder;
 mod in_place;
 mod introductions;
@@ -61,6 +62,10 @@ mod template_id;
 pub use dependent_site::{
     AdlScope, DependentLost, DependentRow, DependentSiteRefusal, LostAdl, LostDefinition,
     NoEvidenceReason, dependent_site_admissible,
+};
+pub use dependent_site_respell::{
+    DependentRespellCert, DependentRespellRefusal, DependentRespellSpelling,
+    DependentTemplateIdBasis, QualifiedCandidate, dependent_site_respell_admissible,
 };
 pub use forwarder::{
     ForwarderPlacement, ForwarderPreview, ForwarderReason, ForwarderRefusal, ForwarderUnproved,
