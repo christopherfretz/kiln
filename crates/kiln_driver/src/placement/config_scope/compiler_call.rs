@@ -1,6 +1,6 @@
 //! Closed compiler-call replacements and direct function specifiers for placement.
 
-use super::pieces::DefinedPieces as Pieces;
+use super::defined_pieces::Pieces;
 use kiln_lex::{Interner, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, Read, SkippedMacro};
 use kiln_source::Span;

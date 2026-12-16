@@ -159,7 +159,7 @@ pub enum PasteUnclosed {
     ProductReserved,
     /// Macro evidence for a product other than a fixed inert leaf.
     ProductHasEntry(MacroNamePresence),
-    /// A derived test could not be resolved.
+    /// A conditional paste can form this name or its reach proof is incomplete.
     DerivedTestTaint,
     /// A platform paste requires Rule P.
     PlatformPaste,

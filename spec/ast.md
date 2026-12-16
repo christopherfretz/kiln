@@ -3388,8 +3388,8 @@ The position must satisfy each step in order.
        receipt. This proves only per-command head-neutrality. It grants
        no annotation or placement waiver and leaves any independent
        unread-header and transitive paste obligations intact.
-       A skipped definition of the queried macro otherwise causes a refusal
-       unless the following A6 guarded-fallback proof applies (WP-5296,
+       Before trying the A6 observed table (WP-5319) for a skipped
+       definition of the queried macro, try the A6 guarded-fallback proof (WP-5296,
        WP-5301, WP-5317, WP-5325). The full record must show one object-like
        file definition and no live `#undef` or macro-stack (`push_macro` /
        `pop_macro`) change for the name. The live definition must precede
@@ -3422,7 +3422,7 @@ The position must satisfy each step in order.
        replacement (such as a floating literal or token paste), outer `#if 0`
        wrapper, or guard on a different name fails closed. The shipped
        resource `<stdint.h>` retains its separate inactive freestanding arm
-       check for `INT64_MAX`, `INT64_MIN`, and `UINT64_MAX` (requiring
+       check for `INT64_MAX`, `INT64_MIN`, `UINT64_MAX`, and `UINT32_MAX` (requiring
        matching live constant values and audited wrapper contents), reporting
        that arm as a separate dependency including when it is the only skipped
        alternative. Every skipped definition and skipped `#undef` must be
@@ -3747,7 +3747,7 @@ The position must satisfy each step in order.
      Every certified answer records `AssumedObservedArms` (`None`,
      `Known(BTreeSet<WaivedArmTarget>)`, or `Unknown`) alongside
      `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS` (set if and only if an
-     A6 waiver was relied upon). Each `WaivedArmTarget` is either:
+     A6 waiver was relied upon). Each `WaivedArmTarget` identifies one of these sites:
      - `WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, byte_range, condition_text }`:
        a non-live conditional arm identified by its source file name, 0-based
        file-local conditional chain index in physical source order, 0-based arm
@@ -3762,10 +3762,82 @@ The position must satisfy each step in order.
        the `#include` site's file, enclosing non-live `(chain_id, arm_index)`,
        byte range, and exact directive text.
 
-     If an A6-waived arm or skipped `#include` site cannot be stably identified
+     - `WaivedArmTarget::SkippedDefinition { arm_file, chain_id, arm_index, file, byte_range, macro_name, kind }`
+       identifies a credited macro directive (`SkippedDefinitionKind::Define`
+       or `Undef`). The half-open byte range starts at the hash and ends
+       before the terminating newline of the logical directive. The file
+       can differ from `arm_file` when a skipped header supplies the directive.
+       Each entry has a matching `ConditionalArm` in the same set.
+
+     If a waived arm, skipped include or credited directive cannot be stably identified
      (for example due to an unnamed / `<stdin>` buffer, non-file location, or
      incomplete conditional linkage), kiln returns
      `AssumedObservedArms::Unknown` rather than a partial set.
+
+     **Observed table and definition credit (WP-5319).** An A6 query first
+     checks the ordinary table. A blocked use can then be checked with the
+     same rules and configured A5 and A7 policies on the observed table.
+     In that table each non-guard conditional contributes its live group.
+     A skipped `#define` or `#undef` contributes a bare entry, including
+     when found through a skipped include. It contributes no replacement,
+     body references, instability or paste properties. A live definition
+     keeps its text and position but enclosing conditionals alone do not
+     make it unstable. All names keep their definedness tests (even inside
+     skipped arms), platform and command-line marks and macro-stack effects.
+     A7 still sees bare entries in absence checks. A1 still applies to the
+     whole unit. A preprocessing error anywhere in the command,
+     including an entered header, a forced prefix or text after the cut,
+     disables this retry and skipped-definition credit on either table.
+     This also applies to external neutrality queries. A terminated
+     chain alone does not establish that evaluation succeeded.
+
+     Credit records the directives reduced for the observed closure and
+     argument groups of the blocked mention or its controlling tests.
+     In a selected `#elif` or `#else`, these include every earlier test
+     of that chain up to and including the selected arm. Later alternatives
+     did not decide the selection. An unterminated chain cannot supply
+     credit, even when the last directive follows the cut. Each
+     credited directive lists the outermost non-live arm that contains it,
+     plus the include site for a skipped header. A live definition treated
+     as unconditional requires all non-live siblings of every enclosing
+     non-guard chain, including implicit alternatives and the includer
+     path. No credit is needed for an ordinary proof or an unaffected name.
+     A5 names and A7 products remain separate obligations. In a command
+     that takes none of the listed arms the credited directives do not
+     execute and the required live alternatives remain selected
+     (`[cpp.cond]`). A conflicting live arm in another instance therefore
+     invalidates this proof. External neutrality likewise examines a name
+     before asking for definition credit. An open live export annotation
+     still requires the declaration position and operand proof of WP-5309.
+     Excluding another definition cannot establish either property.
+     The retry cannot replace more specific checks. It gives no
+     definition credit for a directive spanning physical lines or
+     containing a potential trigraph (WP-5313), a skipped `#undef`
+     of a live object-like macro (WP-5325), or an independent fallback
+     for an open plain numeric literal (WP-5317). A sibling selected by
+     the same chain as the live definition is not an independent fallback.
+     A skipped definition of an enumerator alias still blocks neutrality
+     under WP-5318. A deprecation annotation in any alternative still
+     requires WP-5312's position and operand checks, even with an empty
+     live definition.
+
+     The nested GoogleTest `GTEST_API_` selector and the trailing
+     `#ifndef GTEST_API_` fallback require this proof and therefore
+     `PpRecordScope::Full`. At `Structure` they refuse. The flat
+     `_MSC_VER` selector without the fallback can still obtain credit
+     at either scope.
+
+     A one-parameter wrapper may put an export annotation immediately
+     before `extern` in a namespace definition and paste an identifier
+     prefix with the parameter to declare one variable. The type must
+     be a possibly qualified identifier and the paste must be the entire
+     declarator-id, followed by a semicolon and the namespace close.
+     The shared position proof checks the wrapper's boundary and argument
+     context, matches each expansion to its spelling, and requires the
+     resulting identifier to be the parsed variable name at that call.
+     A skipped call cannot supply this evidence. A paste in the type,
+     qualifier or a second declarator does not qualify. Placement still
+     checks the products at use under A7.
 
      **Live-arm, move-invariance, and A5-composition invariants:**
      - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
@@ -3823,6 +3895,36 @@ The position must satisfy each step in order.
        unknown names or standalone A6 with arm X (with no exact A5+A6 pair), and
        H2 admits only A6 with arm Y, combined discovery reports A5 `Unknown` and
        exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+     - **Hosted integer mentions (WP-5371).** A conditional test opens the
+       name even if its arm ends in `#error`. The error grants no waiver.
+       For R1 and R2, a bare mention of an open `UINT32_MAX` or `UINT64_MAX`
+       may discharge paste taint inherited through the audited alternative
+       above with **both** A5 for that name and A6 for every exclusion in
+       the integer proof. The full command record must have exactly one
+       live file definition, an object-like integer literal with optional
+       parentheses. No live helper call qualifies here. The live definition
+       and every skipped definition must be in the main file or reached
+       only through ordinary `#include` or `#include_next` directives.
+       A definition reached through `#import` can pass the per-command
+       query but cannot supply the placement proof. Every other read
+       definition must be the audited resource row or a guarded fallback
+       spelling an integer equal to the live value. This applies to every
+       definition in nested arms. A plain identifier can pass the per-command
+       query with an A6 receipt, but cannot establish the integer value for
+       placement. The name cannot have its own paste, a function-like
+       definition, a prefix or command-line definition, an operation in a
+       lexed but never-entered header, or macro-stack or pragma taint.
+       Placement refuses any `#undef` of the name, live or skipped, even
+       when the per-command query returns head-neutral with an A6 receipt
+       for the skipped arm (WP-5325). For qualifying mentions the query
+       supplies the same arm and skipped-include receipts. Unknown receipts
+       and an arm live in any instance refuse.
+       The proof excludes the freestanding arm, never a live provider's
+       include guard.
+       An argument can carry the pair only through stable, non-hot enclosing
+       macros without paste. This excludes platform wrappers even under A2'.
+       A replacement list referencing the name retains its ordinary closure.
+       Other hazards in the argument or enclosing arm still apply.
    - **Multi-hazard diagnostic mode (diagnostic-only, WP-5294).**
      The normal certification functions (`placement_admissible`,
      `placement_admissible_in`, and their `*_with_evidence` / `*_with_options`
@@ -4170,6 +4272,17 @@ The position must satisfy each step in order.
    A conditional definition stays unstable for H3. An open macro still
    needs A5. An unread skipped include anywhere in the unit precludes A7.
 
+   Static closure, A7 and the A6 observed table use the same conditional
+   reach and per-site paste pieces (WP-5333). An identifier that can be
+   formed at any one test site cannot be plain, even when it occurs only
+   as a paste product. Reducing skipped directives preserves all test
+   sites and their pieces. For example, `JOIN(HA,1) || JOIN(W,Z)` can
+   contribute `HA`, `1` and `Z` at one site, blocking `HA1Z` but leaving
+   `HA2Z` unrelated. Forwarding a literal or identifier in a test follows
+   the same rule. A forwarded numeric suffix does not by itself block
+   unrelated identifier products or grant permission to forward arguments
+   at a running-text paste site.
+
    A read user paste name is *regular* when it has no prefix definition or
    macro-stack operation, its definitions agree on object-like form or
    function-like arity, and each pasting definition is nonvariadic and
@@ -4225,9 +4338,11 @@ The position must satisfy each step in order.
    accepts precisely when the required set is a subset of the allowlist
    and preserves the receipt. The two full-record queries also have
    `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
-   a witness, or `Unknown` for incomplete evidence, unexamined headers, an
-   A1 `defined` refusal in the unit, or a name that some test site's paste
-   pieces can form (`DerivedTest`). A6 can cover never-entered skipped includes with
+   a witness, or `Unknown` for incomplete evidence, unexamined headers or
+   a possible derived test. In the absence of a stronger presence witness,
+   a name that can be formed by a test site's pieces, or an incomplete
+   conditional reach proof under A1, gives `Unknown(DerivedTest)`.
+   A6 can cover never-entered skipped includes with
    the same receipt as external neutrality. `paste_closure` reports every
    direct site in the command and its products or failure. Its product
    set is unavailable if any site fails. The options-aware external
