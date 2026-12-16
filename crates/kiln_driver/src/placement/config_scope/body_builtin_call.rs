@@ -68,7 +68,7 @@ fn builtin_call_body(
         || callee_str == name
         || params.contains(&callee)
         || index.all_macro_names.contains(callee_str)
-        || macro_state_changes(index.pp, index.syms, callee_str)
+        || macro_state_changes(index, index.pp, callee_str)
         || !untested(index, index.pp, callee_str)
     {
         return false;
@@ -342,7 +342,7 @@ fn check_definitions_and_receipts(
     arms: &CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    if macro_state_changes(pp, index.syms, name) {
+    if macro_state_changes(index, pp, name) {
         return None;
     }
     let definitions = index.defs_by_name.get(name)?;

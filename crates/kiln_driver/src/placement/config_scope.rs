@@ -15,15 +15,19 @@ mod defined_pieces;
 mod deprecated_annotation;
 mod enum_alias;
 mod export_annotation;
+mod general_attribute;
 mod include_operand;
 mod numeric_fallback;
 mod observed;
 mod pieces;
+mod pragma_ops;
 pub(super) mod provenance;
 mod skipped_definition;
 mod text_shape;
 #[cfg(test)]
 mod wp5319_headers;
+
+use pragma_ops::SkippedPragmaState;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1491,6 +1495,9 @@ enum DefinedInMacro {
 struct NameTable {
     /// After closure, only for direct uses in running text.
     numeric_mentions: FxHashMap<Symbol, A6Deps>,
+    /// A6 receipts for shipped resource `<stdint.h>` freestanding `#else`
+    /// definitions excluded during conditional reachability (WP-5393).
+    hosted_stdint_a6_deps: A6Deps,
     macro_sites: provenance::Sites,
     /// Second view of the same names, created only for A6 queries.
     observed: Option<Box<NameTable>>,
@@ -1533,6 +1540,7 @@ impl NameTable {
     fn new() -> Self {
         Self {
             numeric_mentions: FxHashMap::default(),
+            hosted_stdint_a6_deps: A6Deps::None,
             macro_sites: provenance::Sites::default(),
             observed: None,
             a7: None,
@@ -2317,7 +2325,7 @@ impl NameTable {
                 } else {
                     HazardCause::OpenByTest
                 });
-                e.hot_a5 = fails_hn || pragma_tainted;
+                e.hot_a5 = fails_hn || (pragma_tainted && e.annotation_deps.is_none());
                 e.a5_deps = if e.hot_a5 {
                     A5Deps::None
                 } else if e.has_alias_def {
@@ -2325,13 +2333,13 @@ impl NameTable {
                         ExternalMacroUnknown::MacroAlias,
                         vec![interner.as_str(sym).to_owned()],
                     )
+                } else if let Some(deps) = e.annotation_deps.as_deref() {
+                    deps.clone()
                 } else if e.has_undef {
                     A5Deps::Unknown(
                         ExternalMacroUnknown::UndefRedefChain,
                         vec![interner.as_str(sym).to_owned()],
                     )
-                } else if let Some(deps) = e.annotation_deps.take() {
-                    *deps
                 } else {
                     A5Deps::single(interner.as_str(sym))
                 };
@@ -2458,15 +2466,15 @@ impl NameTable {
                 if !e.hot_a5 && !add_a5_deps.is_none() {
                     let prev = e.a5_deps.clone();
                     e.a5_deps.merge(&add_a5_deps);
-                    if let Some(deps) = e.annotation_deps.take() {
-                        e.a5_deps.merge(&deps);
+                    if let Some(ann_deps) = e.annotation_deps.as_deref() {
+                        e.a5_deps.merge(ann_deps);
                     }
                     if e.has_alias_def {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::MacroAlias,
                             vec![interner.as_str(sym).to_owned()],
                         );
-                    } else if e.is_effective_open() && e.has_undef {
+                    } else if e.is_effective_open() && e.has_undef && e.annotation_deps.is_none() {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::UndefRedefChain,
                             vec![interner.as_str(sym).to_owned()],
@@ -4336,6 +4344,9 @@ pub(crate) struct ConfigScopeIndex {
     /// Lazily built R4 H3 numeric-fallback proofs, initialized via
     /// `NeutralityIndex::new` only on the first R4 H3 gap hit for a candidate.
     numeric_fallback_proofs: OnceLock<FxHashMap<String, A6Deps>>,
+    /// A6 receipts for shipped resource `<stdint.h>` freestanding `#else`
+    /// definitions excluded during Step 7 conditional reachability (WP-5393).
+    hosted_stdint_a6_deps: A6Deps,
     conditional_members: FxHashMap<String, conditional_last_member::ClosedChain>,
 }
 
@@ -6746,6 +6757,7 @@ impl ConfigScopeIndex {
                 numeric_fallback_candidates: FxHashSet::default(),
                 numeric_fallback_unread_inc_a6: A6Deps::None,
                 numeric_fallback_proofs: OnceLock::new(),
+                hosted_stdint_a6_deps: A6Deps::None,
                 conditional_members: FxHashMap::default(),
             };
         };
@@ -7072,6 +7084,8 @@ impl ConfigScopeIndex {
                     wrappers: &ft_wrappers,
                     systems: &tu_system_instances,
                     scratch: Some(&skipped_cache.scratch_sm),
+                    arms: &cond_arm_map,
+                    allow_hosted_stdint_a6: enable_observed,
                 },
             );
             ft_wrappers.retain(|id, _| !table.entries[id].is_open());
@@ -7726,6 +7740,7 @@ impl ConfigScopeIndex {
             numeric_fallback_candidates,
             numeric_fallback_unread_inc_a6,
             numeric_fallback_proofs: OnceLock::new(),
+            hosted_stdint_a6_deps: table.hosted_stdint_a6_deps,
             conditional_members,
         }
     }
@@ -8299,6 +8314,20 @@ fn check_index(
     };
 
     let mut evidence = Step7Evidence::default();
+    if !cs.hosted_stdint_a6_deps.is_none() {
+        if !options.a6_observed_configurations || !cs.hosted_stdint_a6_deps.is_admissible() {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(simple_hazard(
+                    PlacementReason::UnknownText,
+                    PlacementHazardRule::Step7Precheck,
+                    site_of_loc(sm, at),
+                ));
+                return Ok(Step7Evidence::default());
+            }
+            return Err((PlacementReason::UnknownText, HazardCause::Other));
+        }
+        evidence.record_a6(&cs.hosted_stdint_a6_deps);
+    }
 
     // R1 + R2 + R3 for `[floor.unwrap_or(base), at)` in the queried instance.
     evidence.merge(&check_instance_in_span_exempt(
@@ -8726,6 +8755,9 @@ fn evaluate_instance_hazard(
         if is_paired {
             waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
         }
+        if options.a6_observed_configurations && matches!(deps, A5Deps::Known(_, Some(_))) {
+            waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        }
     } else if options.a6_observed_configurations {
         if let Some(deps) = &h.waived_by_a6
             && deps.is_admissible()
@@ -8774,7 +8806,13 @@ fn evaluate_instance_hazard(
     let a6_deps_opt: Option<&A6Deps> = if used_a5_and_a6 {
         h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6)
     } else {
-        h.waived_by_a6.as_deref().or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6))
+        h.waived_by_a6
+            .as_deref()
+            .or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6))
+            .or_else(|| match a5_deps_opt {
+                Some(A5Deps::Known(_, Some(arms))) => Some(arms.as_ref()),
+                _ => None,
+            })
     };
     let a6_receipt = a6_deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public);
     let a6_is_unknown = matches!(a6_deps_opt, Some(A6Deps::Unknown));
@@ -10475,6 +10513,17 @@ fn check_gap_r4(
                     } else {
                         (raising_site.clone(), Vec::new())
                     };
+                    let a6_receipt = match deps.as_ref() {
+                        A5Deps::Known(_, Some(arms)) => arms.to_public(),
+                        _ => AssumedObservedArms::None,
+                    };
+                    let mut waived_by = PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                        .union(PlacementAssumptions::R1_PAIRED_CHAINS);
+                    if options.a6_observed_configurations
+                        && matches!(deps.as_ref(), A5Deps::Known(_, Some(_)))
+                    {
+                        waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+                    }
                     sink.push_hazard(PlacementHazard {
                         reason: reason_for(m.witness),
                         rule: PlacementHazardRule::R4H3GapMacro,
@@ -10486,9 +10535,8 @@ fn check_gap_r4(
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
                         a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
-                        a6_receipt: AssumedObservedArms::None,
-                        waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
-                            .union(PlacementAssumptions::R1_PAIRED_CHAINS),
+                        a6_receipt,
+                        waived_by,
                     });
                 }
                 continue;
@@ -18880,6 +18928,7 @@ struct NeutralityIndex<'a> {
     pp: &'a PpRecord,
     skipped_defines: FxHashMap<&'a str, Vec<&'a SkippedMacro>>,
     push_pop_names: FxHashSet<&'a str>,
+    skipped_pragmas: SkippedPragmaState,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
     enumerator_locs: OnceCell<FxHashMap<Symbol, Vec<Loc>>>,
@@ -18935,6 +18984,7 @@ impl<'a> NeutralityIndex<'a> {
             push_pop_names.insert(ename);
             literal_suffix_helpers.remove(ename);
         }
+        let skipped_pragmas = pragma_ops::collect(sm, syms, pp, opts, &all_macro_names);
         Self {
             ast,
             sm,
@@ -18944,6 +18994,7 @@ impl<'a> NeutralityIndex<'a> {
             pp,
             skipped_defines,
             push_pop_names,
+            skipped_pragmas,
             all_macro_names,
             literal_suffix_helpers,
             enumerator_locs: OnceCell::new(),
@@ -18952,6 +19003,14 @@ impl<'a> NeutralityIndex<'a> {
             a7: None,
             assumed_products: None,
         }
+    }
+
+    pub(super) fn has_live_push_pop(&self, name: &str) -> bool {
+        self.push_pop_names.contains(name)
+    }
+
+    pub(super) fn has_push_pop(&self, name: &str) -> bool {
+        self.push_pop_names.contains(name) || self.skipped_pragmas.has_any_for(name)
     }
 
     fn eval_local_root(&mut self, name: &'a str) -> ExternalMacroNeutrality {
@@ -19097,7 +19156,7 @@ impl<'a> NeutralityIndex<'a> {
             && !skipped_definition::prove(self, name, rows)
         {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
-        } else if self.push_pop_names.contains(name) {
+        } else if self.has_push_pop(name) {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro)
         } else {
             ExternalMacroNeutrality::HeadNeutral
@@ -19347,7 +19406,9 @@ pub(crate) fn external_macro_neutrality_with_options(
                 let no_credit = !options.a6_observed_configurations;
                 if !matches!(
                     reason,
-                    UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
+                    UnknownNeutralityReason::SkippedDefine
+                        | UnknownNeutralityReason::MacroAlias
+                        | UnknownNeutralityReason::PushPopMacro
                 ) || !macro_neutrality_record_complete(pp)
                     || no_credit && !deprecated_annotation::direct_candidate(&index, name)
                 {
@@ -19373,6 +19434,28 @@ pub(crate) fn external_macro_neutrality_with_options(
                         compiler_call::prove(&index, pp, &arms, name).or_else(visibility).or_else(
                             || body_builtin_call::prove(ast, &index, pp, &arms, name, None),
                         )
+                    }
+                    UnknownNeutralityReason::PushPopMacro => {
+                        if index.has_live_push_pop(name) {
+                            None
+                        } else {
+                            export_annotation::prove(
+                                ast,
+                                &index,
+                                pp,
+                                &arms,
+                                name,
+                                None,
+                                &mut external,
+                            )
+                            .or_else(|| {
+                                let mut deps = A6Deps::None;
+                                index
+                                    .skipped_pragmas
+                                    .receipt_for(&index, pp, &arms, name, &mut deps)?;
+                                matches!(deps, A6Deps::Known(_)).then_some(deps)
+                            })
+                        }
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
@@ -19871,6 +19954,7 @@ mod tests {
             numeric_fallback_candidates: FxHashSet::default(),
             numeric_fallback_unread_inc_a6: A6Deps::None,
             numeric_fallback_proofs: OnceLock::new(),
+            hosted_stdint_a6_deps: A6Deps::None,
             conditional_members: FxHashMap::default(),
         };
         let default_opts = PlacementOptions::off();
@@ -19953,6 +20037,26 @@ mod tests {
 
         // Before `early_at`, no hazard applies.
         assert!(scan.first_hazard_in(base, early_at).is_none());
+    }
+
+    #[test]
+    fn a5_deps_merge_preserves_arm_receipts_with_empty_names() {
+        let arm = WaivedArmTarget::ConditionalArm {
+            file: "unit.cpp".to_owned(),
+            chain_id: 0,
+            arm_index: 1,
+            byte_range: (10, 20),
+            condition_text: "#else".to_owned(),
+        };
+        let with_arm = A5Deps::Known(BTreeSet::new(), Some(Box::new(A6Deps::Known([arm].into()))));
+        let mut merged = A5Deps::None;
+        merged.merge(&with_arm);
+        assert_eq!(merged, with_arm);
+
+        let empty_without_arm = A5Deps::Known(BTreeSet::new(), None);
+        let mut merged_empty = A5Deps::None;
+        merged_empty.merge(&empty_without_arm);
+        assert_eq!(merged_empty, A5Deps::None);
     }
 
     #[test]
@@ -20199,6 +20303,7 @@ mod tests {
                 numeric_fallback_candidates: candidates,
                 numeric_fallback_unread_inc_a6: A6Deps::None,
                 numeric_fallback_proofs: proofs,
+                hosted_stdint_a6_deps: A6Deps::None,
                 conditional_members: FxHashMap::default(),
             }
         };
@@ -20420,6 +20525,7 @@ mod tests {
             numeric_fallback_candidates: FxHashSet::default(),
             numeric_fallback_unread_inc_a6: A6Deps::None,
             numeric_fallback_proofs: OnceLock::new(),
+            hosted_stdint_a6_deps: A6Deps::None,
             conditional_members: FxHashMap::default(),
         };
 
@@ -21129,6 +21235,7 @@ mod tests {
             );
             ConfigScopeIndex {
                 a7: a7::Index::default(),
+                hosted_stdint_a6_deps: A6Deps::None,
                 definition_credits: FxHashMap::default(),
                 macro_sites: provenance::Index::default(),
                 skipped_sources: None,

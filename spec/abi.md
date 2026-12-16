@@ -3020,6 +3020,43 @@ the bound. In both linkage modes, reject selections that split the
 chain before projection (§18.12.9 of spec/ast.md). A split could separate
 a C++ host from the declaration that supplies its C linkage.
 
+### Iterative declaration identity encoding and builtin templates (WP-5387)
+
+Cross-parse declaration identity keys (`decl_identity_key`,
+`DeclIdentityMove::declaration_key`, and overload-signature projection)
+use an explicit heap work stack with active-path cycle detection,
+byte-exact subtree span memoization for context-independent
+declarations and types, and fail-closed budgets of 32 KiB output bytes,
+16,384 work steps, and 2,048 queued work items (with immediate exit on
+output-byte overflow) rather than a fixed 48-level nesting depth
+cutoff, keeping the encoded key byte representation unchanged below
+those budgets. Deeply nested linear template instantiations (such as
+30-, 60-, or 200-level wrapper nests) therefore produce certified
+identities and exact attribution bounds rather than failing closed with
+`LinkageUnknown::Identity` and `DependencyBound::Uncertified`, while
+exponential-shape type or expression DAGs and cyclic declaration, type,
+argument list, qualifier, expression, or constant-value graphs fail
+closed with `None` in bounded linear work.
+
+Builtin templates declared at translation-unit scope
+(`__make_integer_seq`, `__type_pack_element`, `__builtin_common_type`)
+are admitted into cross-parse identity keys only while encoding the
+uninstantiated primary pattern of an instantiated member declaration
+whose own substituted signature (the signature emitted by the ABI
+mangler) is verified free of `DeclKind::BuiltinTemplate`. This allows
+instantiated member function templates whose enclosing-class return or
+parameter aliases expanded through `std::index_sequence_for<Args...>`
+(such as `zippy::begin_impl` and `zippy::end_impl`) to certify their
+identities and dependency bounds while keeping standalone builtin
+templates, dependent `__integer_pack(...)` expressions, and function
+templates whose emitted mangled signatures still reference a builtin
+template (such as `std::index_sequence_for<Rs...>` or
+`__type_pack_element<0, Ts...>`) refused (`LinkageUnknown::Identity`,
+`DependencyBound::Uncertified`) alongside genuinely unkeyable entities
+(local classes, internal linkage, unnamed non-linkage records) and
+unresolved traces. BMI instantiation keys (`entity_key`, `decl_key`,
+`value_bytes`, `subst_key`) retain their fixed BMI format limits.
+
 A known compatibility difference concerns a block declaration inside
 a lambda in an `extern "C++"` region nested in `extern "C"`. Kiln follows
 the innermost language linkage ([dcl.link]/4) at both levels. Clang 22
