@@ -14694,7 +14694,8 @@ including hidden friends, block-scope extern declarations targeting
 that namespace and declarations invisible under module lookup. Under
 [basic.link]/6 and [dcl.meaning.general], the block declaration targets
 the innermost namespace enclosing its host. Moving the host moves that
-declaration, including through a member function or a lambda. The plan
+declaration under the anchor and host rules of spec/abi.md,
+“Namespace identities (WP-5356)”. The plan
 checks its destination even though the declaration introduces no binding
 in namespace lookup. A plan that would separate two block declarations
 of one entity, or a block declaration from a namespace redeclaration,

@@ -2821,16 +2821,35 @@ Under [basic.link]/6, a block-scope function declaration or extern
 variable can designate a namespace entity. Its canonical declaration
 chain supplies the same verification identity and ABI name regardless
 of declaration order. A hidden declaration still has block visibility.
-For C++ linkage, the enclosing declaration determines the target namespace.
-The reverse index and dependency bounds include every movable host in
-the chain, even when a namespace declaration came first. A member
-follows its class. A closure follows the declaration containing its
-source, including a variable or variable template for an initializer and
-the enclosing function for a parameter default. This walk also covers
-closures without an ABI numbering context. It records each selectable
-specialization on the way to a namespace-level unit. If the walk cannot
-reach a unit, projection fails with `Unkeyable`, attribution reports
-`Identity` and the bound is uncertified. A host edge has no written
+For C++ linkage, the first namespace on the semantic context chain
+determines the name, as in the mangler. The anchor is the outermost
+declaration on that chain outside function bodies and lambdas. It is
+a function or, for a closure at namespace or class scope, the owner
+of the lambda-expression. The latter can be a variable, field, alias,
+concept, enumeration or class, the function for its signature, or the
+function of a parameter for a default argument.
+
+A block declaration moves exactly when its anchor moves under the
+ordinary placement rule (§18.12.9 of spec/ast.md). A specialization
+inside a lambda or function body cannot override that decision. A
+block declaration inside a retained specialization stays even if its
+namespace moves. The reverse index and dependency bounds include the
+selectable hosts of every block redeclaration, even if a namespace
+declaration came first. These hosts are the namespace-level unit,
+specializations and partial specializations on the anchor's placement
+chain, and a friend together with its defining class.
+
+Both walks must reach the mangler's namespace within one depth budget.
+After looking through linkage and export declarations, each context
+must be a function, class, closure or namespace. A nested closure's
+owner must lie within the enclosing function or closure. At namespace
+or class scope the owner must have a listed kind. Otherwise projection
+fails with `Unkeyable`, attribution reports `Identity` and the bound is
+uncertified. This includes a lambda in a default template argument,
+a namespace-scope static assertion, a closure of an alias template
+whose use and owner disagree, and chains past the depth limit. A block
+declaration targeting a namespace outside the moved prefix cannot
+affect the plan and does not prevent projection. A host edge has no written
 signature occurrence (`Incomplete(NotWritten)`).
 
 For C language linkage ([dcl.link]), the target namespace has no effect
@@ -2838,6 +2857,12 @@ on the symbol spelling. Omit the host edge from both attribution and
 the bound. In both linkage modes, reject selections that split the
 chain before projection (§18.12.9 of spec/ast.md). A split could separate
 a C++ host from the declaration that supplies its C linkage.
+
+A known compatibility difference concerns a block declaration inside
+a lambda in an `extern "C++"` region nested in `extern "C"`. Kiln follows
+the innermost language linkage ([dcl.link]/4) at both levels. Clang 22
+agrees. Clang 19 can instead emit the unqualified C name, losing the
+namespace distinction.
 
 The identity of a retained function includes its parameter types, so
 a selective move of a parameter type can change the projected key and
