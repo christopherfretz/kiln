@@ -753,13 +753,12 @@ fn detect_macro_opening(
         return None;
     }
     let def = ast.namespace_def(decl)?;
-    let head_tokens = [def.name.map(|s| s.lo), Some(def.namespace_kw), Some(def.lbrace)];
+    let all_tokens = [def.name.map(|s| s.lo), Some(def.namespace_kw), Some(def.lbrace), def.rbrace];
     let has_real_spelling = |tok: Loc| {
         let sp = sm.spelling_loc(tok);
         sp.is_file() && !sm.is_written_in_scratch_space(sp)
     };
-    let pick_from = |tokens: &[Option<Loc>], site: Option<Loc>| -> Option<Loc> {
-        let matches_site = |tok: Loc| site.is_none_or(|s| sm.expansion_loc(tok) == s);
+    let pick_from = |tokens: &[Option<Loc>], site: Loc| -> Option<Loc> {
         // Prefer a macro body token whose spelling lies in a real file (not
         // `<scratch space>`, e.g. falling back from a `##`-pasted namespace
         // name to `namespace` or `{`/`}`).
@@ -770,38 +769,28 @@ fn detect_macro_opening(
             .find(|&tok| {
                 tok.is_macro()
                     && is_macro_body_token(sm, tok)
-                    && matches_site(tok)
+                    && sm.expansion_loc(tok) == site
                     && has_real_spelling(tok)
             })
             .or_else(|| {
-                tokens
-                    .iter()
-                    .copied()
-                    .flatten()
-                    .find(|&tok| tok.is_macro() && matches_site(tok) && has_real_spelling(tok))
+                tokens.iter().copied().flatten().find(|&tok| {
+                    tok.is_macro() && sm.expansion_loc(tok) == site && has_real_spelling(tok)
+                })
             })
     };
 
     let chosen = if starts_in_macro {
         let boundary_site = sm.expansion_loc(full.lo);
-        pick_from(&head_tokens, Some(boundary_site))
-            .or_else(|| pick_from(&[def.rbrace], Some(boundary_site)))
-            .or_else(|| pick_from(&head_tokens, None))
-            .or_else(|| pick_from(&[def.rbrace], None))
-            .or_else(|| {
-                head_tokens
-                    .into_iter()
-                    .flatten()
-                    .find(|&tok| tok.is_macro() && sm.expansion_loc(tok) == boundary_site)
-            })
-            .or_else(|| head_tokens.into_iter().flatten().find(|tok| tok.is_macro()))
+        pick_from(&all_tokens, boundary_site).or_else(|| {
+            all_tokens
+                .into_iter()
+                .flatten()
+                .find(|&tok| tok.is_macro() && sm.expansion_loc(tok) == boundary_site)
+        })
     } else {
         // Only the closing boundary lies strictly inside an outermost invocation.
-        let rbrace = def.rbrace.filter(|rb| rb.is_macro())?;
-        let end_site = sm.expansion_loc(rbrace);
-        pick_from(&head_tokens, Some(end_site))
-            .or_else(|| has_real_spelling(rbrace).then_some(rbrace))
-            .or(Some(rbrace))
+        let end_site = sm.expansion_loc(full.hi);
+        def.rbrace.filter(|&rb| rb.is_macro() && sm.expansion_loc(rb) == end_site)
     }?;
 
     let (macro_name, site) = outermost_macro_invocation(sm, interner, chosen)?;

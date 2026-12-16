@@ -12,13 +12,18 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind, TemplLinkKind};
-use crate::expr::{ExprKind, TypeidOperand};
-use crate::ids::{ArgListId, DeclId, ExprId, NnsId, QualType, StmtId, TemplateNameId};
+use crate::decl::{CtorInitKind, DeclFlags, DeclKind, EnumData, FriendTarget, TemplLinkKind};
+use crate::expr::{CastKind, ExprKind, GenericControl, TypeidOperand};
+use crate::ids::{
+    ArgListId, DeclId, ExprId, NnsId, ProfileId, QualType, StmtId, TemplateNameId,
+    TemplateParamListId, TypeId,
+};
 use crate::ns_lookup::NsViewError;
 use crate::stmt::StmtKind;
-use crate::templates::SpecKind;
-use crate::types::{ArgView, Nns, TemplateName, TypeView};
+use crate::templates::{Requirement, SpecKind};
+use crate::types::{
+    ArgView, ExcSpec, ExprOperand, Nns, TemplateArg, TemplateName, TypeOfOperand, TypeView,
+};
 use crate::written_ref_coverage::{
     LocSource, TokenOrigin, TuLocOrder, WrittenRefCoverage, tripwire_canon,
 };
@@ -328,10 +333,12 @@ fn collect_reference_pins_and_verify_r7(
     }
 
     // R7 semantic coverage tripwire: fail closed (`MacroStateUnknown`) if
-    // any semantic reference inside `o` lacks a written-reference row.
+    // any semantic reference inside `o` lacks a written-reference row or if
+    // any declaration/statement/expression/type form is not covered by the
+    // exhaustive walk.
     let mut semantic_leaves: Vec<DeclId> = Vec::new();
     for &m in all_decls_in_o {
-        collect_decl_semantic_leaves(ast, m, &mut semantic_leaves);
+        collect_decl_semantic_leaves(ast, m, &mut semantic_leaves)?;
     }
     for leaf in semantic_leaves {
         let stripped = ast.strip_shadow(leaf);
@@ -341,7 +348,7 @@ fn collect_reference_pins_and_verify_r7(
         if is_local_or_param(ast, stripped) {
             continue;
         }
-        let canon = tripwire_canon(ast, stripped);
+        let canon = canon_r7_entity(ast, stripped);
         if !covered_entities.contains(&canon) {
             return Err(NsViewError::MacroStateUnknown);
         }
@@ -798,26 +805,139 @@ fn mark_qualifier_chain(ast: &Ast, mut id: WrittenRefId, out: &mut FxHashSet<Wri
     }
 }
 
+/// Canonicalizes a declaration for R7 coverage-tripwire matching:
+/// - strips using-shadows,
+/// - follows `NamespaceAlias` chains to the target primary namespace, and
+/// - delegates to [`tripwire_canon`] (which maps template specializations and
+///   partial specializations to their primary template and namespaces to their
+///   primary context).
+fn canon_r7_entity(ast: &Ast, d: DeclId) -> DeclId {
+    let mut cur = ast.strip_shadow(d);
+    for _ in 0..CHAIN_BOUND {
+        if ast.decls.get(cur).kind() == DeclKind::NamespaceAlias
+            && let Some(target) = ast.using_target(cur)
+        {
+            cur = ast.strip_shadow(target);
+            continue;
+        }
+        break;
+    }
+    tripwire_canon(ast, cur)
+}
+
+/// Unwraps a `Typedef` / `TypeAlias` / `TypeAliasTemplate` to its top-level
+/// referenced target declaration (following chained alias templates/typedefs
+/// up to `CHAIN_BOUND`) so canonicalized template-argument types (e.g.
+/// `AV<int>` -> `V<int>`) match the written alias's coverage row.
+fn record_alias_target_entities(ast: &Ast, start: DeclId, out: &mut FxHashSet<DeclId>) {
+    let mut cur = start;
+    for _ in 0..CHAIN_BOUND {
+        let underlying = match ast.decls.get(cur).kind() {
+            DeclKind::TypeAliasTemplate => ast
+                .template_info(cur)
+                .and_then(|i| i.pattern)
+                .and_then(|pat| ast.decls.typedef(pat))
+                .map(|t| t.underlying),
+            DeclKind::Typedef | DeclKind::TypeAlias => ast.decls.typedef(cur).map(|t| t.underlying),
+            _ => None,
+        };
+        let Some(mut ty) = underlying else { return };
+        let mut next_decl: Option<DeclId> = None;
+        for _ in 0..TYPE_DEPTH_BOUND {
+            match ast.types.view(ty.ty()) {
+                TypeView::Elaborated { named, .. }
+                | TypeView::Paren(named)
+                | TypeView::Pointer(named)
+                | TypeView::LValueRef(named)
+                | TypeView::RValueRef(named)
+                | TypeView::ExtQual { base: named, .. }
+                | TypeView::Using { underlying: named, .. }
+                | TypeView::Attributed { modified: named, .. }
+                | TypeView::Decayed { original: named, .. }
+                | TypeView::SubstTemplateTypeParm { replacement: named, .. } => ty = named,
+                TypeView::Record(d) | TypeView::Enum(d) | TypeView::Typedef { decl: d, .. } => {
+                    next_decl = Some(d);
+                    break;
+                }
+                TypeView::TemplateSpecialization { mut name, .. } => {
+                    for _ in 0..TYPE_DEPTH_BOUND {
+                        match ast.types.template_name_view(name) {
+                            TemplateName::Template(t) => {
+                                next_decl = Some(t);
+                                break;
+                            }
+                            TemplateName::Qualified { underlying, .. }
+                            | TemplateName::Using { underlying, .. }
+                            | TemplateName::SubstTemplateTemplateParm {
+                                replacement: underlying,
+                                ..
+                            } => name = underlying,
+                            _ => break,
+                        }
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        let Some(target) = next_decl else { return };
+        let stripped = ast.strip_shadow(target);
+        let canon = canon_r7_entity(ast, stripped);
+        if !out.insert(canon) {
+            return;
+        }
+        cur = stripped;
+    }
+}
+
 fn record_covered_entity(ast: &Ast, entity: DeclId, out: &mut FxHashSet<DeclId>) {
     let stripped = ast.strip_shadow(entity);
-    out.insert(tripwire_canon(ast, stripped));
+    out.insert(canon_r7_entity(ast, stripped));
     if let Some(tmpl) = ast.described_template(stripped) {
-        out.insert(tripwire_canon(ast, tmpl));
+        out.insert(canon_r7_entity(ast, tmpl));
     }
     if let Some(pat) = ast.template_info(stripped).and_then(|i| i.pattern) {
-        out.insert(tripwire_canon(ast, pat));
+        out.insert(canon_r7_entity(ast, pat));
     }
     if let Some((_, info)) = ast.spec_info(stripped) {
-        out.insert(tripwire_canon(ast, info.template));
+        out.insert(canon_r7_entity(ast, info.template));
     }
     if let Some((TemplLinkKind::PartialSpecialization, i)) = ast.templ_link(stripped).get()
         && let Some(p) = ast.templates.partial(i)
     {
-        out.insert(tripwire_canon(ast, p.template));
+        out.insert(canon_r7_entity(ast, p.template));
+    }
+    if matches!(
+        ast.decls.get(stripped).kind(),
+        DeclKind::TypeAliasTemplate | DeclKind::TypeAlias | DeclKind::Typedef
+    ) {
+        record_alias_target_entities(ast, stripped, out);
     }
 }
 
-fn collect_decl_template_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
+/// Finds the written template argument list recorded for explicit or partial
+/// specialization declaration `d`, if available.
+fn spec_written_args_for_decl(ast: &Ast, d: DeclId) -> Option<ArgListId> {
+    if let Some(w) = ast.templates.args_as_written(d) {
+        return Some(w);
+    }
+    let first = ast.first(d);
+    if first != d {
+        let loc = ast.decls.get(d).loc();
+        if let Some(extra) = ast.templates.spec_written_args_extra(first)
+            && let Some(&(_, w)) = extra.iter().find(|&&(l, _)| l == loc)
+        {
+            return Some(w);
+        }
+    }
+    None
+}
+
+fn collect_decl_template_leaves(
+    ast: &Ast,
+    d: DeclId,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
     let n = ast.decls.get(d);
     match ast.templ_link(d).get() {
         Some((TemplLinkKind::Specialization, i)) => {
@@ -830,28 +950,65 @@ fn collect_decl_template_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
                 ) || n.misc().expl_inst_directive())
             {
                 out.push(info.template);
-                scan_args(ast, info.args, info.defaulted, 0, out);
+                if let Some(written) = spec_written_args_for_decl(ast, d) {
+                    scan_args(ast, written, 0, 0, out)?;
+                } else {
+                    scan_args(ast, info.args, info.defaulted, 0, out)?;
+                }
             }
         }
         Some((TemplLinkKind::PartialSpecialization, i)) => {
             if let Some(info) = ast.templates.partial(i) {
                 out.push(info.template);
-                scan_args(ast, info.args, 0, 0, out);
+                scan_template_param_list(ast, info.params, out)?;
+                if let Some(written) = spec_written_args_for_decl(ast, d) {
+                    scan_args(ast, written, 0, 0, out)?;
+                } else {
+                    scan_args(ast, info.args, 0, 0, out)?;
+                }
             }
         }
-        _ => {}
+        Some((TemplLinkKind::MemberOfSpecialization | TemplLinkKind::Pattern, _)) | None => {}
     }
+    Ok(())
+}
+
+fn scan_template_param_list(
+    ast: &Ast,
+    list: TemplateParamListId,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
+    let pl = ast.templates.param_list(list);
+    for p in ast.lists.iter::<DeclId>(pl.params) {
+        collect_decl_semantic_leaves(ast, p, out)?;
+    }
+    if let Some(req) = pl.requires {
+        scan_expr(ast, req, 0, out)?;
+    }
+    Ok(())
 }
 
 /// R7 semantic coverage walk: collects referenced non-implicit entities from
 /// declarations lexically inside a macro opening so any missing
-/// written-reference row fails closed with [`NsViewError::MacroStateUnknown`].
-fn collect_decl_semantic_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
+/// written-reference row or unsupported AST node fails closed with
+/// [`NsViewError::MacroStateUnknown`].
+#[allow(clippy::too_many_lines, reason = "exhaustive fail-closed walk over all DeclKind variants")]
+fn collect_decl_semantic_leaves(
+    ast: &Ast,
+    d: DeclId,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
     let n = ast.decls.get(d);
-    if n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INVALID) {
-        return;
+    if n.has(DeclFlags::INVALID) {
+        return Err(NsViewError::MacroStateUnknown);
     }
-    collect_decl_template_leaves(ast, d, out);
+    if n.has(DeclFlags::IMPLICIT) {
+        return Ok(());
+    }
+    collect_decl_template_leaves(ast, d, out)?;
+    if let Some(&req) = ast.templates.trailing_requires.get(d) {
+        scan_expr(ast, req, 0, out)?;
+    }
 
     match n.kind() {
         DeclKind::CXXRecord
@@ -860,21 +1017,50 @@ fn collect_decl_semantic_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
             if let Some(rec) = ast.decls.record(d) {
                 for &idx in ast.lists.get(rec.bases) {
                     let b = ast.decls.base_spec(idx);
-                    scan_type(ast, b.ty, 0, out);
+                    scan_type(ast, b.ty, 0, out)?;
                 }
                 for mem in ast.members(d) {
-                    collect_decl_semantic_leaves(ast, mem, out);
+                    collect_decl_semantic_leaves(ast, mem, out)?;
                 }
             }
         }
-        DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate => {
-            if let Some(pat) = ast.template_info(d).and_then(|i| i.pattern) {
-                collect_decl_semantic_leaves(ast, pat, out);
+        DeclKind::ClassTemplate
+        | DeclKind::FunctionTemplate
+        | DeclKind::VarTemplate
+        | DeclKind::TypeAliasTemplate => {
+            if let Some(info) = ast.template_info(d) {
+                scan_template_param_list(ast, info.params, out)?;
+                if let Some(pat) = info.pattern {
+                    collect_decl_semantic_leaves(ast, pat, out)?;
+                }
             }
         }
-        DeclKind::TypeAliasTemplate => {
-            if let Some(pat) = ast.template_info(d).and_then(|i| i.pattern) {
-                collect_decl_semantic_leaves(ast, pat, out);
+        DeclKind::Concept => {
+            if let Some(info) = ast.template_info(d) {
+                scan_template_param_list(ast, info.params, out)?;
+                if let Some(c) = info.constraint {
+                    scan_expr(ast, c, 0, out)?;
+                }
+            }
+        }
+        DeclKind::TemplateTypeParm
+        | DeclKind::NonTypeTemplateParm
+        | DeclKind::TemplateTemplateParm => {
+            if n.kind() == DeclKind::NonTypeTemplateParm
+                && let Some(ty) = ast.decls.written_decl_type(d).or_else(|| n.ty())
+            {
+                scan_type(ast, ty, 0, out)?;
+            }
+            if let Some(info) = ast.template_parm(d) {
+                if let Some(c) = info.constraint {
+                    scan_expr(ast, c, 0, out)?;
+                }
+                if let Some(params) = info.params {
+                    scan_template_param_list(ast, params, out)?;
+                }
+            }
+            if let Some(&def) = ast.templates.defaults.get(d) {
+                scan_template_arg(ast, def, 0, out)?;
             }
         }
         DeclKind::Function
@@ -884,33 +1070,69 @@ fn collect_decl_semantic_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
         | DeclKind::CXXConversion
         | DeclKind::CXXDeductionGuide => {
             if let Some(ty) = ast.decls.written_decl_type(d).or_else(|| n.ty()) {
-                scan_type(ast, ty, 0, out);
+                scan_type(ast, ty, 0, out)?;
             }
             if let Some(f) = ast.decls.function(d) {
                 for p in ast.lists.iter::<DeclId>(f.params) {
                     if let Some(arg) = ast.decls.param(p).and_then(|pd| pd.default_arg) {
-                        scan_expr(ast, arg, 0, out);
+                        scan_expr(ast, arg, 0, out)?;
+                    }
+                }
+                if n.kind() == DeclKind::CXXConstructor {
+                    for ci in ast.decls.ctor_inits(d, &ast.lists) {
+                        if !ci.is_written() {
+                            continue;
+                        }
+                        match ci.kind {
+                            CtorInitKind::Base | CtorInitKind::VirtualBase => {
+                                if let Some(tid) = TypeId::try_new(ci.target) {
+                                    scan_type(ast, QualType::new(tid, 0), 0, out)?;
+                                }
+                            }
+                            CtorInitKind::Field | CtorInitKind::IndirectField => {
+                                if let Some(fd) = DeclId::try_new(ci.target) {
+                                    out.push(fd);
+                                }
+                            }
+                            CtorInitKind::Delegating => {}
+                        }
+                        scan_expr(ast, ci.init, 0, out)?;
                     }
                 }
                 if let Some(body) = f.body {
-                    scan_stmt(ast, body, 0, out);
+                    scan_stmt(ast, body, 0, out)?;
                 }
             }
         }
-        DeclKind::Var => {
+        DeclKind::Var
+        | DeclKind::VarTemplateSpecialization
+        | DeclKind::VarTemplatePartialSpecialization => {
             if let Some(ty) = ast.decls.written_decl_type(d).or_else(|| n.ty()) {
-                scan_type(ast, ty, 0, out);
+                scan_type(ast, ty, 0, out)?;
             }
             if let Some(init) = ast.decls.var(d).and_then(|v| v.init) {
-                scan_expr(ast, init, 0, out);
+                scan_expr(ast, init, 0, out)?;
+            }
+        }
+        DeclKind::ParmVar => {
+            if let Some(ty) = ast.decls.written_decl_type(d).or_else(|| n.ty()) {
+                scan_type(ast, ty, 0, out)?;
+            }
+            if let Some(arg) = ast.decls.param(d).and_then(|pd| pd.default_arg) {
+                scan_expr(ast, arg, 0, out)?;
             }
         }
         DeclKind::Field => {
             if let Some(ty) = ast.decls.written_decl_type(d).or_else(|| n.ty()) {
-                scan_type(ast, ty, 0, out);
+                scan_type(ast, ty, 0, out)?;
             }
-            if let Some(init) = ast.decls.field(d).and_then(|f| f.init) {
-                scan_expr(ast, init, 0, out);
+            if let Some(f) = ast.decls.field(d) {
+                if let Some(bw) = f.bit_width {
+                    scan_expr(ast, bw, 0, out)?;
+                }
+                if let Some(init) = f.init {
+                    scan_expr(ast, init, 0, out)?;
+                }
             }
         }
         DeclKind::Typedef | DeclKind::TypeAlias => {
@@ -919,7 +1141,24 @@ fn collect_decl_semantic_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
                 .written_decl_type(d)
                 .or_else(|| ast.decls.typedef(d).map(|t| t.underlying))
             {
-                scan_type(ast, ty, 0, out);
+                scan_type(ast, ty, 0, out)?;
+            }
+        }
+        DeclKind::Enum => {
+            if let Some(e) = ast.decls.enumeration(d) {
+                if (e.flags & EnumData::FIXED) != 0
+                    && let Some(ty) = ast.decls.written_decl_type(d).or(e.int_type)
+                {
+                    scan_type(ast, ty, 0, out)?;
+                }
+                for mem in ast.members(d) {
+                    collect_decl_semantic_leaves(ast, mem, out)?;
+                }
+            }
+        }
+        DeclKind::EnumConstant => {
+            if let Some(init) = ast.decls.enumerator(d).and_then(|e| e.init) {
+                scan_expr(ast, init, 0, out)?;
             }
         }
         DeclKind::Using => {
@@ -934,87 +1173,241 @@ fn collect_decl_semantic_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
                 out.push(t);
             }
         }
-        DeclKind::StaticAssert => {
+        DeclKind::StaticAssert | DeclKind::ConstevalBlock => {
             if let Some(sa) = ast.decls.static_assert(d) {
-                scan_expr(ast, sa.cond, 0, out);
+                scan_expr(ast, sa.cond, 0, out)?;
             }
         }
-        _ => {}
+        DeclKind::Friend => match ast.decls.friend_target(d) {
+            FriendTarget::Type { ty, .. } => scan_type(ast, ty, 0, out)?,
+            FriendTarget::Decl(td) => collect_decl_semantic_leaves(ast, td, out)?,
+        },
+        DeclKind::LinkageSpec | DeclKind::Export | DeclKind::Namespace => {
+            for mem in ast.members(d) {
+                collect_decl_semantic_leaves(ast, mem, out)?;
+            }
+        }
+        DeclKind::Empty
+        | DeclKind::AccessSpec
+        | DeclKind::FileScopeAsm
+        | DeclKind::Label
+        | DeclKind::UsingShadow
+        | DeclKind::ConstructorUsingShadow
+        | DeclKind::IndirectField
+        | DeclKind::Binding
+        | DeclKind::ImplicitParam
+        | DeclKind::ContractResultName => {}
+        DeclKind::TranslationUnit
+        | DeclKind::FriendTemplate
+        | DeclKind::UsingPack
+        | DeclKind::UnresolvedUsingValue
+        | DeclKind::UnresolvedUsingTypename
+        | DeclKind::UnresolvedUsingIfExists
+        | DeclKind::BuiltinTemplate
+        | DeclKind::ImplicitConceptSpecialization
+        | DeclKind::RequiresExprBody
+        | DeclKind::LifetimeExtendedTemporary
+        | DeclKind::TemplateParamObject => {
+            return Err(NsViewError::MacroStateUnknown);
+        }
+    }
+    Ok(())
+}
+
+fn scan_profile(ast: &Ast, prof: ProfileId, out: &mut Vec<DeclId>) -> Result<(), NsViewError> {
+    let Some(e) = ast.types.profile_expr(prof) else {
+        return Err(NsViewError::MacroStateUnknown);
+    };
+    scan_expr(ast, e, 0, out)
+}
+
+fn scan_expr_operand(ast: &Ast, op: ExprOperand, out: &mut Vec<DeclId>) -> Result<(), NsViewError> {
+    match op {
+        ExprOperand::Expr(e) => scan_expr(ast, e, 0, out),
+        ExprOperand::Profile(prof) => scan_profile(ast, prof, out),
     }
 }
 
-fn scan_type(ast: &Ast, q: QualType, depth: u32, out: &mut Vec<DeclId>) {
+#[allow(clippy::too_many_lines, reason = "exhaustive fail-closed walk over all TypeView variants")]
+fn scan_type(ast: &Ast, q: QualType, depth: u32, out: &mut Vec<DeclId>) -> Result<(), NsViewError> {
     if depth >= TYPE_DEPTH_BOUND {
-        return;
+        return Err(NsViewError::MacroStateUnknown);
     }
     let next = depth + 1;
     let types = &ast.types;
     match types.view(q.ty()) {
+        TypeView::Invalid => return Err(NsViewError::MacroStateUnknown),
+        TypeView::Builtin(_)
+        | TypeView::TemplateTypeParm(_)
+        | TypeView::CanonTemplateTypeParm { .. }
+        | TypeView::InjectedClassName { .. } => {}
         TypeView::Typedef { decl, .. } => out.push(decl),
-        TypeView::Record(d) | TypeView::Enum(d) => out.push(d),
+        TypeView::Record(d) | TypeView::Enum(d) | TypeView::UnresolvedUsing(d) => out.push(d),
         TypeView::Pointer(p)
         | TypeView::LValueRef(p)
         | TypeView::RValueRef(p)
         | TypeView::IncompleteArray(p)
         | TypeView::Paren(p)
+        | TypeView::Complex(p)
+        | TypeView::Atomic(p)
         | TypeView::ExtQual { base: p, .. }
         | TypeView::Using { underlying: p, .. }
         | TypeView::Attributed { modified: p, .. }
         | TypeView::Decayed { original: p, .. }
         | TypeView::SubstTemplateTypeParm { replacement: p, .. }
-        | TypeView::PackExpansion { pattern: p, .. } => scan_type(ast, p, next, out),
-        TypeView::ConstantArray(a) => scan_type(ast, a.elem, next, out),
+        | TypeView::PackExpansion { pattern: p, .. }
+        | TypeView::UnaryTransform { base: p, .. } => scan_type(ast, p, next, out)?,
+        TypeView::BitInt { width_expr, .. } => {
+            if let Some(e) = width_expr {
+                scan_expr(ast, e, 0, out)?;
+            }
+        }
+        TypeView::DependentBitInt { width, .. } => scan_expr_operand(ast, width, out)?,
+        TypeView::ConstantArray(a) => scan_type(ast, a.elem, next, out)?,
+        TypeView::VariableArray { elem, size } => {
+            scan_type(ast, elem, next, out)?;
+            scan_expr(ast, size, 0, out)?;
+        }
+        TypeView::DependentSizedArray { elem, size } => {
+            scan_type(ast, elem, next, out)?;
+            scan_expr_operand(ast, size, out)?;
+        }
+        TypeView::Vector { elem, size_expr, .. } => {
+            scan_type(ast, elem, next, out)?;
+            if let Some(e) = size_expr {
+                scan_expr(ast, e, 0, out)?;
+            }
+        }
+        TypeView::DependentVector { elem, size, .. } => {
+            scan_type(ast, elem, next, out)?;
+            scan_expr_operand(ast, size, out)?;
+        }
+        TypeView::DependentAddrSpace { pointee, space } => {
+            scan_type(ast, pointee, next, out)?;
+            scan_expr_operand(ast, space, out)?;
+        }
         TypeView::QualifiedArray { base, .. } => {
-            scan_type(ast, QualType::new(base, 0), next, out);
+            scan_type(ast, QualType::new(base, 0), next, out)?;
         }
         TypeView::MemberPointer { pointee, class } => {
-            scan_type(ast, pointee, next, out);
-            scan_type(ast, QualType::new(class, 0), next, out);
+            scan_type(ast, pointee, next, out)?;
+            scan_type(ast, QualType::new(class, 0), next, out)?;
         }
         TypeView::Function(p) => {
-            scan_type(ast, p.ret, next, out);
+            scan_type(ast, p.ret, next, out)?;
             for &param in types.params(&p) {
-                scan_type(ast, param, next, out);
+                scan_type(ast, param, next, out)?;
+            }
+            match types.exc_spec(&p) {
+                ExcSpec::None
+                | ExcSpec::Nothrow
+                | ExcSpec::DynamicNone
+                | ExcSpec::NothrowAttr
+                | ExcSpec::BasicNoexcept
+                | ExcSpec::Deferred(_) => {}
+                ExcSpec::NoexceptExpr { expr, .. } => scan_expr(ast, expr, 0, out)?,
+                ExcSpec::DependentNoexcept(prof) => scan_profile(ast, prof, out)?,
+                ExcSpec::Dynamic(list) => {
+                    for &ty in types.type_list_types(list) {
+                        scan_type(ast, ty, next, out)?;
+                    }
+                }
             }
         }
         TypeView::Elaborated { nns, named, .. } => {
-            scan_nns(ast, nns, next, out);
-            scan_type(ast, named, next, out);
+            scan_nns(ast, nns, next, out)?;
+            scan_type(ast, named, next, out)?;
         }
         TypeView::TemplateSpecialization { name, args, .. } => {
-            scan_template_name(ast, name, next, out);
-            scan_args(ast, args, 0, next, out);
+            scan_template_name(ast, name, next, out)?;
+            scan_args(ast, args, 0, next, out)?;
         }
-        _ => {}
+        TypeView::DependentName { nns, .. } => scan_nns(ast, Some(nns), next, out)?,
+        TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+            scan_nns(ast, Some(nns), next, out)?;
+            scan_args(ast, args, 0, next, out)?;
+        }
+        TypeView::Decltype { expr, .. } => scan_expr(ast, expr, 0, out)?,
+        TypeView::DependentDecltype(prof) => scan_profile(ast, prof, out)?,
+        TypeView::TypeOf { operand, .. } => match operand {
+            TypeOfOperand::Expr(e) => scan_expr(ast, e, 0, out)?,
+            TypeOfOperand::Type(t) => scan_type(ast, t, next, out)?,
+            TypeOfOperand::Profile(prof) => scan_profile(ast, prof, out)?,
+        },
+        TypeView::Auto { concept, args, .. } => {
+            if let Some(c) = concept {
+                out.push(c);
+            }
+            if let Some(a) = args {
+                scan_args(ast, a, 0, next, out)?;
+            }
+        }
+        TypeView::DeducedTemplateSpecialization { name, .. } => {
+            scan_template_name(ast, name, next, out)?;
+        }
+        TypeView::PackIndexing { pattern, index, .. } => {
+            scan_type(ast, pattern, next, out)?;
+            scan_expr_operand(ast, index, out)?;
+        }
+        TypeView::SubstTemplateTypeParmPack { pack, .. } => {
+            scan_args(ast, pack, 0, next, out)?;
+        }
+        TypeView::Splice { operand, .. } => scan_expr_operand(ast, operand, out)?,
     }
+    Ok(())
 }
 
-fn scan_template_name(ast: &Ast, mut name: TemplateNameId, depth: u32, out: &mut Vec<DeclId>) {
+fn scan_template_name(
+    ast: &Ast,
+    mut name: TemplateNameId,
+    depth: u32,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
     if depth >= TYPE_DEPTH_BOUND {
-        return;
+        return Err(NsViewError::MacroStateUnknown);
     }
     for _ in 0..TYPE_DEPTH_BOUND {
         match ast.types.template_name_view(name) {
             TemplateName::Template(t) => {
                 out.push(t);
-                return;
+                return Ok(());
             }
             TemplateName::Qualified { nns, underlying, .. } => {
-                scan_nns(ast, Some(nns), depth + 1, out);
+                scan_nns(ast, Some(nns), depth + 1, out)?;
                 name = underlying;
             }
-            TemplateName::Using { underlying, .. } => name = underlying,
-            _ => return,
+            TemplateName::Using { underlying, .. }
+            | TemplateName::SubstTemplateTemplateParm { replacement: underlying, .. } => {
+                name = underlying;
+            }
+            TemplateName::DependentIdentifier { nns, .. }
+            | TemplateName::DependentOperator { nns, .. } => {
+                return scan_nns(ast, Some(nns), depth + 1, out);
+            }
+            TemplateName::TemplateTemplateParm { .. }
+            | TemplateName::CanonTemplateTemplateParm { .. } => return Ok(()),
+            TemplateName::SubstTemplateTemplateParmPack { args, .. } => {
+                return scan_args(ast, args, 0, depth + 1, out);
+            }
+            TemplateName::Splice { expr, .. } => return scan_expr(ast, expr, 0, out),
+            TemplateName::SpliceProfile(prof) => return scan_profile(ast, prof, out),
+            TemplateName::Overloaded(_) => return Err(NsViewError::MacroStateUnknown),
         }
     }
+    Err(NsViewError::MacroStateUnknown)
 }
 
-fn scan_nns(ast: &Ast, mut nns: Option<NnsId>, depth: u32, out: &mut Vec<DeclId>) {
+fn scan_nns(
+    ast: &Ast,
+    mut nns: Option<NnsId>,
+    depth: u32,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
     if depth >= TYPE_DEPTH_BOUND {
-        return;
+        return Err(NsViewError::MacroStateUnknown);
     }
     for _ in 0..TYPE_DEPTH_BOUND {
-        let Some(id) = nns else { return };
+        let Some(id) = nns else { return Ok(()) };
         nns = match ast.types.nns_view(id) {
             Nns::Global => None,
             Nns::Namespace { ns, prefix } => {
@@ -1026,187 +1419,288 @@ fn scan_nns(ast: &Ast, mut nns: Option<NnsId>, depth: u32, out: &mut Vec<DeclId>
                 prefix
             }
             Nns::Type { prefix, ty, .. } => {
-                scan_type(ast, ty, depth + 1, out);
+                scan_type(ast, ty, depth + 1, out)?;
                 prefix
             }
-            Nns::Identifier { .. } | Nns::Splice(_) => return,
+            Nns::Identifier { prefix, .. } => prefix,
+            Nns::Splice(e) => {
+                scan_expr(ast, e, 0, out)?;
+                None
+            }
         };
+    }
+    Err(NsViewError::MacroStateUnknown)
+}
+
+fn scan_template_arg(
+    ast: &Ast,
+    a: TemplateArg,
+    depth: u32,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
+    if depth >= TYPE_DEPTH_BOUND {
+        return Err(NsViewError::MacroStateUnknown);
+    }
+    match a.view() {
+        ArgView::Null | ArgView::Value { .. } => Ok(()),
+        ArgView::Type(t) => scan_type(ast, t, depth + 1, out),
+        ArgView::Template(tn) | ArgView::TemplateExpansion { name: tn, .. } => {
+            scan_template_name(ast, tn, depth + 1, out)
+        }
+        ArgView::Expr { expr, .. } => scan_expr(ast, expr, 0, out),
+        ArgView::Profile(prof) => scan_profile(ast, prof, out),
+        ArgView::Pack(pack) => scan_args(ast, pack, 0, depth + 1, out),
     }
 }
 
-fn scan_args(ast: &Ast, list: ArgListId, defaulted: u64, depth: u32, out: &mut Vec<DeclId>) {
+fn scan_args(
+    ast: &Ast,
+    list: ArgListId,
+    defaulted: u64,
+    depth: u32,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
     if depth >= TYPE_DEPTH_BOUND {
-        return;
+        return Err(NsViewError::MacroStateUnknown);
     }
-    for (idx, a) in ast.types.args(list).iter().enumerate() {
+    for (idx, &a) in ast.types.args(list).iter().enumerate() {
         if idx < 64 && (defaulted & (1u64 << idx)) != 0 {
             continue;
         }
-        match a.view() {
-            ArgView::Type(t) => scan_type(ast, t, depth + 1, out),
-            ArgView::Template(tn) => scan_template_name(ast, tn, depth + 1, out),
-            ArgView::Expr { expr, .. } => scan_expr(ast, expr, 0, out),
-            _ => {}
-        }
+        scan_template_arg(ast, a, depth, out)?;
     }
+    Ok(())
 }
 
 #[allow(clippy::too_many_lines, reason = "exhaustive walk over all 26 StmtKind variants")]
-fn scan_stmt(ast: &Ast, stmt: StmtId, depth: u32, out: &mut Vec<DeclId>) {
+fn scan_stmt(
+    ast: &Ast,
+    stmt: StmtId,
+    depth: u32,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
     if depth >= EXPR_DEPTH_BOUND {
-        return;
+        return Err(NsViewError::MacroStateUnknown);
     }
     let next = depth + 1;
     match ast.stmts.get(stmt).kind() {
         StmtKind::CompoundStmt => {
             for child in ast.lists.iter::<StmtId>(ast.stmts.compound_body(stmt)) {
-                scan_stmt(ast, child, next, out);
+                scan_stmt(ast, child, next, out)?;
             }
         }
         StmtKind::DeclStmt => {
             for decl in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(stmt)) {
-                collect_decl_semantic_leaves(ast, decl, out);
+                collect_decl_semantic_leaves(ast, decl, out)?;
             }
         }
-        StmtKind::ExprStmt => scan_expr(ast, ast.stmts.expr_stmt_expr(stmt), next, out),
+        StmtKind::ExprStmt => scan_expr(ast, ast.stmts.expr_stmt_expr(stmt), next, out)?,
         StmtKind::IfStmt => {
             let i = ast.stmts.if_data(stmt);
             if let Some(init) = i.init {
-                scan_stmt(ast, init, next, out);
+                scan_stmt(ast, init, next, out)?;
             }
             if let Some(cv) = i.cond_var {
-                collect_decl_semantic_leaves(ast, cv, out);
+                collect_decl_semantic_leaves(ast, cv, out)?;
             }
             if let Some(cond) = i.cond {
-                scan_expr(ast, cond, next, out);
+                scan_expr(ast, cond, next, out)?;
             }
             if let Some(then) = i.then {
-                scan_stmt(ast, then, next, out);
+                scan_stmt(ast, then, next, out)?;
             }
             if let Some(el) = i.els {
-                scan_stmt(ast, el, next, out);
+                scan_stmt(ast, el, next, out)?;
             }
         }
         StmtKind::SwitchStmt => {
             let sw = ast.stmts.switch_data(stmt);
             if let Some(init) = sw.init {
-                scan_stmt(ast, init, next, out);
+                scan_stmt(ast, init, next, out)?;
             }
             if let Some(cv) = sw.cond_var {
-                collect_decl_semantic_leaves(ast, cv, out);
+                collect_decl_semantic_leaves(ast, cv, out)?;
             }
-            scan_expr(ast, sw.cond, next, out);
-            scan_stmt(ast, sw.body, next, out);
+            scan_expr(ast, sw.cond, next, out)?;
+            scan_stmt(ast, sw.body, next, out)?;
         }
         StmtKind::CaseStmt => {
             let c = ast.stmts.case_data(stmt);
-            scan_expr(ast, c.lhs, next, out);
+            scan_expr(ast, c.lhs, next, out)?;
             if let Some(rhs) = c.rhs {
-                scan_expr(ast, rhs, next, out);
+                scan_expr(ast, rhs, next, out)?;
             }
-            scan_stmt(ast, c.sub, next, out);
+            scan_stmt(ast, c.sub, next, out)?;
         }
-        StmtKind::DefaultStmt => scan_stmt(ast, ast.stmts.default_sub(stmt), next, out),
+        StmtKind::DefaultStmt => scan_stmt(ast, ast.stmts.default_sub(stmt), next, out)?,
         StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
             let lp = ast.stmts.loop_data(stmt);
             if let Some(init) = lp.init {
-                scan_stmt(ast, init, next, out);
+                scan_stmt(ast, init, next, out)?;
             }
             if let Some(cv) = lp.cond_var {
-                collect_decl_semantic_leaves(ast, cv, out);
+                collect_decl_semantic_leaves(ast, cv, out)?;
             }
             if let Some(cond) = lp.cond {
-                scan_expr(ast, cond, next, out);
+                scan_expr(ast, cond, next, out)?;
             }
             if let Some(inc) = lp.inc {
-                scan_expr(ast, inc, next, out);
+                scan_expr(ast, inc, next, out)?;
             }
             if let Some(body) = lp.body {
-                scan_stmt(ast, body, next, out);
+                scan_stmt(ast, body, next, out)?;
             }
         }
         StmtKind::ReturnStmt => {
             if let Some(v) = ast.stmts.return_value(stmt) {
-                scan_expr(ast, v, next, out);
+                scan_expr(ast, v, next, out)?;
             }
         }
         StmtKind::LabelStmt | StmtKind::AttributedStmt => {
-            scan_stmt(ast, ast.stmts.sub_stmt(stmt), next, out);
+            scan_stmt(ast, ast.stmts.sub_stmt(stmt), next, out)?;
         }
         StmtKind::IndirectGotoStmt => {
-            scan_expr(ast, ast.stmts.indirect_goto_target(stmt), next, out);
+            scan_expr(ast, ast.stmts.indirect_goto_target(stmt), next, out)?;
         }
         StmtKind::CXXForRangeStmt => {
             let rf = ast.stmts.range_for_data(stmt);
             if let Some(init) = rf.init {
-                scan_stmt(ast, init, next, out);
+                scan_stmt(ast, init, next, out)?;
             }
             if let Some(init) = ast.decls.var(rf.range).and_then(|v| v.init) {
-                scan_expr(ast, init, next, out);
+                scan_expr(ast, init, next, out)?;
             }
-            collect_decl_semantic_leaves(ast, rf.loop_var, out);
-            scan_stmt(ast, rf.body, next, out);
+            collect_decl_semantic_leaves(ast, rf.loop_var, out)?;
+            scan_stmt(ast, rf.body, next, out)?;
         }
         StmtKind::CXXExpansionStmt => {
             let ex = ast.stmts.expansion_data(stmt);
             if ast.stmts.expansion_expanded(stmt) {
                 for child in ast.lists.iter::<StmtId>(ex.prelude) {
-                    scan_stmt(ast, child, next, out);
+                    scan_stmt(ast, child, next, out)?;
                 }
                 for child in ast.lists.iter::<StmtId>(ex.expansions) {
-                    scan_stmt(ast, child, next, out);
+                    scan_stmt(ast, child, next, out)?;
                 }
             } else {
                 if let Some(init) = ex.init {
-                    scan_stmt(ast, init, next, out);
+                    scan_stmt(ast, init, next, out)?;
                 }
-                collect_decl_semantic_leaves(ast, ex.decl, out);
+                collect_decl_semantic_leaves(ast, ex.decl, out)?;
                 for expr in ast.lists.iter::<ExprId>(ex.exprs) {
-                    scan_expr(ast, expr, next, out);
+                    scan_expr(ast, expr, next, out)?;
                 }
                 if let Some(init) = ex.range_init {
-                    scan_expr(ast, init, next, out);
+                    scan_expr(ast, init, next, out)?;
                 }
-                scan_stmt(ast, ex.body, next, out);
+                scan_stmt(ast, ex.body, next, out)?;
             }
         }
         StmtKind::CXXTryStmt => {
-            scan_stmt(ast, ast.stmts.try_block(stmt), next, out);
+            scan_stmt(ast, ast.stmts.try_block(stmt), next, out)?;
             for h in ast.lists.iter::<StmtId>(ast.stmts.try_handlers(stmt)) {
-                scan_stmt(ast, h, next, out);
+                scan_stmt(ast, h, next, out)?;
             }
         }
         StmtKind::CXXCatchStmt => {
             if let Some(var) = ast.stmts.catch_var(stmt) {
-                collect_decl_semantic_leaves(ast, var, out);
+                collect_decl_semantic_leaves(ast, var, out)?;
             }
-            scan_stmt(ast, ast.stmts.catch_block(stmt), next, out);
+            scan_stmt(ast, ast.stmts.catch_block(stmt), next, out)?;
         }
         StmtKind::CoroutineBodyStmt => {
-            scan_stmt(ast, ast.stmts.coroutine_body(stmt).body, next, out);
+            scan_stmt(ast, ast.stmts.coroutine_body(stmt).body, next, out)?;
         }
         StmtKind::CoreturnStmt => {
             if !ast.stmts.coreturn_is_implicit(stmt)
                 && let Some(op) = ast.stmts.coreturn_operand(stmt)
             {
-                scan_expr(ast, op, next, out);
+                scan_expr(ast, op, next, out)?;
             }
         }
         StmtKind::GCCAsmStmt => {
             for op in ast.stmts.asm_operands(stmt) {
-                scan_expr(ast, op.expr, next, out);
+                scan_expr(ast, op.expr, next, out)?;
             }
         }
         StmtKind::ContractAssertStmt => {
-            scan_expr(ast, ast.stmts.contract_cond(stmt), next, out);
+            scan_expr(ast, ast.stmts.contract_cond(stmt), next, out)?;
         }
         StmtKind::NullStmt | StmtKind::BreakStmt | StmtKind::ContinueStmt | StmtKind::GotoStmt => {}
     }
+    Ok(())
 }
 
-fn scan_expr(ast: &Ast, expr: ExprId, depth: u32, out: &mut Vec<DeclId>) {
+/// Walks a `LambdaExpr`'s explicit captures, capture initializers, call
+/// operator signature (when explicitly written), requires-clause, and body.
+/// Does NOT skip on `DeclFlags::IMPLICIT`, since closure classes and call
+/// operators carry `IMPLICIT` even for user-written lambdas.
+fn scan_lambda(
+    ast: &Ast,
+    expr: ExprId,
+    next: u32,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
+    let lam = ast.exprs.lambda(expr);
+    for cap in &lam.captures {
+        if !cap.implicit
+            && !cap.init
+            && let Some(var) = cap.var
+        {
+            out.push(var);
+        }
+    }
+    if let Some(inits) = lam.inits {
+        for init in ast.lists.iter::<ExprId>(inits) {
+            scan_expr(ast, init, next, out)?;
+        }
+    }
+    if let Some(call_op) = lam.call_op {
+        if let Some(tmpl) = ast.described_template(call_op)
+            && let Some(info) = ast.template_info(tmpl)
+        {
+            scan_template_param_list(ast, info.params, out)?;
+        }
+        if let Some(&req) = ast.templates.trailing_requires.get(call_op) {
+            scan_expr(ast, req, next, out)?;
+        }
+        if let Some(f) = ast.decls.function(call_op) {
+            if lam.explicit_params {
+                for p in ast.lists.iter::<DeclId>(f.params) {
+                    if let Some(ty) =
+                        ast.decls.written_decl_type(p).or_else(|| ast.decls.get(p).ty())
+                    {
+                        scan_type(ast, ty, 0, out)?;
+                    }
+                    if let Some(arg) = ast.decls.param(p).and_then(|pd| pd.default_arg) {
+                        scan_expr(ast, arg, next, out)?;
+                    }
+                }
+            }
+            if lam.explicit_result
+                && let Some(fn_ty) =
+                    ast.decls.written_decl_type(call_op).or_else(|| ast.decls.get(call_op).ty())
+                && let TypeView::Function(proto) = ast.types.view(fn_ty.ty())
+            {
+                scan_type(ast, proto.ret, 0, out)?;
+            }
+        }
+    }
+    if let Some(body) = lam.body {
+        scan_stmt(ast, body, next, out)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines, reason = "exhaustive fail-closed walk over all ExprKind variants")]
+fn scan_expr(
+    ast: &Ast,
+    expr: ExprId,
+    depth: u32,
+    out: &mut Vec<DeclId>,
+) -> Result<(), NsViewError> {
     if depth >= EXPR_DEPTH_BOUND {
-        return;
+        return Err(NsViewError::MacroStateUnknown);
     }
     let next = depth + 1;
     let node = ast.exprs.get(expr);
@@ -1216,45 +1710,255 @@ fn scan_expr(ast: &Ast, expr: ExprId, depth: u32, out: &mut Vec<DeclId>) {
                 out.push(ast.exprs.decl(expr));
                 if let Some(extra) = ast.exprs.decl_ref_extra(expr) {
                     if let Some(q) = extra.qualifier {
-                        scan_nns(ast, Some(q), 0, out);
+                        scan_nns(ast, Some(q), 0, out)?;
                     }
                     if let Some(args) = extra.template_args {
-                        scan_args(ast, args, 0, 0, out);
+                        scan_args(ast, args, 0, 0, out)?;
                     }
                 }
             }
         }
-        ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => return,
+        ExprKind::MemberExpr => {
+            if node.loc().is_valid() {
+                let member = ast.exprs.decl(expr);
+                if !ast.decls.get(member).has(DeclFlags::IMPLICIT) {
+                    out.push(member);
+                }
+                if let Some(extra) = ast.exprs.decl_ref_extra(expr) {
+                    if let Some(q) = extra.qualifier {
+                        scan_nns(ast, Some(q), 0, out)?;
+                    }
+                    if let Some(args) = extra.template_args {
+                        scan_args(ast, args, 0, 0, out)?;
+                    }
+                }
+                if let Some(ov) = ast.exprs.member_overload(expr) {
+                    if let Some(q) = ov.qualifier {
+                        scan_nns(ast, Some(q), 0, out)?;
+                    }
+                    if let Some(args) = ov.template_args {
+                        scan_args(ast, args, 0, 0, out)?;
+                    }
+                }
+            }
+        }
+        ExprKind::UnresolvedLookupExpr => {
+            if let Some(&q) = ast.templates.expr_nns.get(expr) {
+                scan_nns(ast, Some(q), 0, out)?;
+            }
+            if let Some(&args) = ast.templates.expr_targs.get(expr) {
+                scan_args(ast, args, 0, 0, out)?;
+            }
+            for d in ast.unresolved_decls(expr) {
+                out.push(d);
+            }
+        }
+        ExprKind::DependentScopeDeclRefExpr => {
+            if let Some(q) = NnsId::try_new(node.a()) {
+                scan_nns(ast, Some(q), 0, out)?;
+            }
+            if let Some(&args) = ast.templates.expr_targs.get(expr) {
+                scan_args(ast, args, 0, 0, out)?;
+            }
+        }
+        ExprKind::CXXDependentScopeMemberExpr | ExprKind::UnresolvedMemberExpr => {
+            if let Some(&q) = ast.templates.expr_nns.get(expr) {
+                scan_nns(ast, Some(q), 0, out)?;
+            }
+            if let Some(&args) = ast.templates.expr_targs.get(expr) {
+                scan_args(ast, args, 0, 0, out)?;
+            }
+        }
+        ExprKind::ImplicitCastExpr => {
+            if ast.exprs.cast_kind(expr) == CastKind::UserDefinedConversion
+                && let Some(call) = ast.exprs.first_child(expr, &ast.lists)
+                && ast.exprs.get(call).kind() == ExprKind::CXXMemberCallExpr
+            {
+                return scan_expr(ast, ast.exprs.member_call_object(call), next, out);
+            }
+        }
+        ExprKind::CStyleCastExpr
+        | ExprKind::CXXFunctionalCastExpr
+        | ExprKind::CXXStaticCastExpr
+        | ExprKind::CXXConstCastExpr
+        | ExprKind::CXXReinterpretCastExpr
+        | ExprKind::CXXDynamicCastExpr
+        | ExprKind::BuiltinBitCastExpr => {
+            if let Some(ty) = ast.exprs.cast_written_type(expr) {
+                scan_type(ast, ty, 0, out)?;
+            } else {
+                scan_type(ast, node.ty(), 0, out)?;
+            }
+        }
+        ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => return Ok(()),
         ExprKind::StmtExpr => {
-            scan_stmt(ast, ast.exprs.stmt_expr_body(expr), next, out);
-            return;
+            return scan_stmt(ast, ast.exprs.stmt_expr_body(expr), next, out);
         }
         ExprKind::LambdaExpr => {
-            collect_decl_semantic_leaves(ast, ast.exprs.lambda(expr).closure, out);
+            return scan_lambda(ast, expr, next, out);
+        }
+        ExprKind::RequiresExpr => {
+            let req = ast.requires_of(expr).ok_or(NsViewError::MacroStateUnknown)?;
+            for p in ast.lists.iter::<DeclId>(req.params) {
+                collect_decl_semantic_leaves(ast, p, out)?;
+            }
+            for r in ast.templates.requirements(req) {
+                match *r {
+                    Requirement::Simple(e) | Requirement::Nested(e) => {
+                        scan_expr(ast, e, next, out)?;
+                    }
+                    Requirement::Type(ty, _) => scan_type(ast, ty, 0, out)?,
+                    Requirement::Compound { expr: e, constraint, .. } => {
+                        scan_expr(ast, e, next, out)?;
+                        if let Some(c) = constraint {
+                            scan_expr(ast, c, next, out)?;
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+        ExprKind::ConceptSpecializationExpr => {
+            let concept = DeclId::new(node.a());
+            out.push(concept);
+            if let Some(args) = ast.exprs.concept_spec_args(expr) {
+                scan_args(ast, args, 0, 0, out)?;
+            }
+            return Ok(());
         }
         ExprKind::CXXNewExpr => {
-            scan_type(ast, ast.exprs.new_extra(expr).allocated_ty, 0, out);
+            scan_type(ast, ast.exprs.new_extra(expr).allocated_ty, 0, out)?;
         }
         ExprKind::UnaryExprOrTypeTraitExpr => {
             if let Some(ty) = ast.exprs.trait_type_arg(expr) {
-                scan_type(ast, ty, 0, out);
+                scan_type(ast, ty, 0, out)?;
             }
         }
         ExprKind::CXXTypeidExpr => {
             if let TypeidOperand::Type(ty) = ast.exprs.typeid_operand(expr) {
-                scan_type(ast, ty, 0, out);
+                scan_type(ast, ty, 0, out)?;
             }
         }
-        k if k.is_cast() && k != ExprKind::ImplicitCastExpr => {
-            if let Some(ty) = ast.exprs.cast_written_type(expr) {
-                scan_type(ast, ty, 0, out);
+        ExprKind::TypeTraitExpr => {
+            for ty in ast.lists.iter::<QualType>(ast.exprs.type_trait_args(expr)) {
+                scan_type(ast, ty, 0, out)?;
             }
         }
-        _ => {}
+        ExprKind::ArrayTypeTraitExpr => {
+            scan_type(ast, ast.exprs.array_trait_type(expr), 0, out)?;
+        }
+        ExprKind::CXXTemporaryObjectExpr | ExprKind::CXXScalarValueInitExpr => {
+            if node.loc().is_valid() {
+                scan_type(ast, node.ty(), 0, out)?;
+            }
+        }
+        ExprKind::CXXUnresolvedConstructExpr => {
+            scan_type(ast, ast.exprs.unresolved_construct_type(expr), 0, out)?;
+        }
+        ExprKind::CXXPseudoDestructorExpr => {
+            let (_, _, ty) = ast.exprs.pseudo_destructor(expr);
+            scan_type(ast, ty, 0, out)?;
+        }
+        ExprKind::CompoundLiteralExpr => {
+            scan_type(ast, ast.exprs.compound_literal_written_type(expr), 0, out)?;
+        }
+        ExprKind::VAArgExpr => {
+            let (_, ty, _) = ast.exprs.va_arg(expr);
+            scan_type(ast, ty, 0, out)?;
+        }
+        ExprKind::ConvertVectorExpr => {
+            scan_type(ast, node.ty(), 0, out)?;
+        }
+        ExprKind::OffsetOfExpr => {
+            if let Some((ty, _)) = ast.exprs.offsetof_designator(expr) {
+                scan_type(ast, ty, 0, out)?;
+            } else if let Some((ty, _)) = ast.exprs.offsetof_pattern(expr) {
+                scan_type(ast, ty, 0, out)?;
+            }
+        }
+        ExprKind::GenericSelectionExpr => {
+            if let GenericControl::Type(ty, _) = ast.exprs.generic_control(expr, &ast.lists) {
+                scan_type(ast, ty, 0, out)?;
+            }
+            for assoc in ast.exprs.generic_assocs(expr, &ast.lists) {
+                if let Some(ty) = assoc.ty {
+                    scan_type(ast, ty, 0, out)?;
+                }
+            }
+        }
+        ExprKind::IntegerLiteral
+        | ExprKind::FloatingLiteral
+        | ExprKind::CharacterLiteral
+        | ExprKind::StringLiteral
+        | ExprKind::CXXBoolLiteralExpr
+        | ExprKind::CXXNullPtrLiteralExpr
+        | ExprKind::UserDefinedLiteral
+        | ExprKind::ImaginaryLiteral
+        | ExprKind::EmbedExpr
+        | ExprKind::GNUNullExpr
+        | ExprKind::CXXThisExpr
+        | ExprKind::PredefinedExpr
+        | ExprKind::SourceLocExpr
+        | ExprKind::SubstNonTypeTemplateParmExpr
+        | ExprKind::SubstNonTypeTemplateParmPackExpr
+        | ExprKind::FunctionParmPackExpr
+        | ExprKind::UnaryOperator
+        | ExprKind::BinaryOperator
+        | ExprKind::CompoundAssignOperator
+        | ExprKind::ConditionalOperator
+        | ExprKind::BinaryConditionalOperator
+        | ExprKind::ArraySubscriptExpr
+        | ExprKind::ParenExpr
+        | ExprKind::CallExpr
+        | ExprKind::CXXMemberCallExpr
+        | ExprKind::CXXOperatorCallExpr
+        | ExprKind::CXXRewrittenBinaryOperator
+        | ExprKind::ParenListExpr
+        | ExprKind::InitListExpr
+        | ExprKind::ImplicitValueInitExpr
+        | ExprKind::DesignatedInitExpr
+        | ExprKind::CXXConstructExpr
+        | ExprKind::CXXInheritedCtorInitExpr
+        | ExprKind::CXXParenListInitExpr
+        | ExprKind::ArrayInitLoopExpr
+        | ExprKind::ArrayInitIndexExpr
+        | ExprKind::CXXStdInitializerListExpr
+        | ExprKind::NoInitExpr
+        | ExprKind::DesignatedInitUpdateExpr
+        | ExprKind::MaterializeTemporaryExpr
+        | ExprKind::CXXBindTemporaryExpr
+        | ExprKind::ExprWithCleanups
+        | ExprKind::OpaqueValueExpr
+        | ExprKind::CXXDeleteExpr
+        | ExprKind::CXXThrowExpr
+        | ExprKind::CXXNoexceptExpr
+        | ExprKind::ExpressionTraitExpr
+        | ExprKind::SizeOfPackExpr
+        | ExprKind::PackExpansionExpr
+        | ExprKind::CXXFoldExpr
+        | ExprKind::PackIndexingExpr
+        | ExprKind::CoawaitExpr
+        | ExprKind::DependentCoawaitExpr
+        | ExprKind::CoyieldExpr
+        | ExprKind::ConstantExpr
+        | ExprKind::AddrLabelExpr
+        | ExprKind::ChooseExpr
+        | ExprKind::AtomicExpr
+        | ExprKind::ShuffleVectorExpr
+        | ExprKind::ExtVectorElementExpr
+        | ExprKind::PseudoObjectExpr
+        | ExprKind::IntegerPackExpr => {}
+        ExprKind::RecoveryExpr
+        | ExprKind::CXXReflectExpr
+        | ExprKind::CXXSpliceExpr
+        | ExprKind::CXXExpansionSelectExpr => {
+            return Err(NsViewError::MacroStateUnknown);
+        }
     }
     for child in ast.exprs.children(expr, &ast.lists) {
-        scan_expr(ast, child, next, out);
+        scan_expr(ast, child, next, out)?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2051,6 +2755,694 @@ REG
         assert_eq!(
             ns_macro_openings(&ast_missing, ns_missing),
             Err(NsViewError::MacroStateUnknown)
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn ns_macro_openings_r7_walks_all_stmt_expr_type_decl_arms() {
+        use crate::decl::{DeclMisc, FnSpec, NewDecl, Payload, TagKind, VarSpec};
+        use crate::expr::{
+            DeclRefExtra, ExprFlags, NewExtra, NewInitStyle, NonOdrUse, Radix, ValueCategory,
+        };
+        use crate::ids::{ListId, RawId};
+        use crate::lambda::LambdaData;
+        use crate::stmt::{CaseData, CoroutineBodyData, IfData, IfKind, RangeForData, SwitchData};
+        use crate::templates::{Requirement, SpecKind};
+        use crate::types::{ExcSpec, FuncInfo, TagKeyword, TemplateArg};
+
+        #[derive(Clone, Copy, Debug)]
+        enum Case {
+            SwitchBody,
+            CaseSub,
+            IfCondVar,
+            CatchBlock,
+            RangeForBody,
+            CoroutineBody,
+            LambdaBody,
+            StmtExprBody,
+            NewAllocatedType,
+            ExplicitCastType,
+            DeclRefQualifier,
+            UsingDirectiveAlias,
+            StaticAssertCond,
+            MemberExprTarget,
+            RequiresExprReq,
+            ConceptSpecExpr,
+            DecltypeOperand,
+            TemplateIdQualifier,
+            AliasTemplateSpecArg,
+            RecoveryExprFailsClosed,
+        }
+
+        let run_case = |case: Case,
+                        with_target_ref: bool|
+         -> Result<Vec<MacroOpening>, NsViewError> {
+            let interner = Arc::new(Interner::new());
+            let sm = SourceManager::new();
+            let src = "\
+namespace outer { namespace inner { extern int val; } }
+#define REG namespace outer { namespace inner { /* body placeholder padding for offsets */ } }
+REG
+";
+            let file = sm.add_virtual("r7_matrix.cpp", src.to_owned()).unwrap();
+            let at = |s: &str| sm.loc(file, u32::try_from(src.find(s).unwrap()).unwrap());
+            let rfind = |s: &str| sm.loc(file, u32::try_from(src.rfind(s).unwrap()).unwrap());
+            let reg_site = rfind("REG");
+            let reg_span = Span::new(reg_site, reg_site.with_offset(3));
+            let body = "namespace outer { namespace inner { /* body placeholder padding for offsets */ } }";
+            let body_sp = sm.loc(file, u32::try_from(src.rfind(body).unwrap()).unwrap());
+            let mac = sm
+                .add_expansion(
+                    body_sp,
+                    u32::try_from(body.len()).unwrap(),
+                    reg_span,
+                    ExpansionKind::Macro { name: reg_span },
+                )
+                .unwrap();
+
+            let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+            ast.written_refs.set_on(true);
+            ast.decl_extents.set_on(true);
+            let tu = ast.tu;
+            let sym = |s: &str| interner.intern(s);
+
+            let (inner_primary, inner_macro, member_decl, extra_refs, target_ref) = {
+                let mut b = AstBuilder::new(&mut ast);
+                let outer1 = b.namespace(
+                    DeclHead::new(tu, DeclName::ident(sym("outer")), at("outer")),
+                    false,
+                    None,
+                );
+                let inner1 = b.namespace(
+                    DeclHead::new(outer1, DeclName::ident(sym("inner")), at("inner")),
+                    false,
+                    None,
+                );
+                let detail = b.namespace(
+                    DeclHead::new(inner1, DeclName::ident(sym("detail")), at("inner")),
+                    false,
+                    None,
+                );
+                let pd_alias = b.namespace_alias(
+                    DeclHead::new(inner1, DeclName::ident(sym("pd")), at("inner")),
+                    detail,
+                    None,
+                );
+                let val = b.var(
+                    DeclHead::new(inner1, DeclName::ident(sym("val")), at("val")),
+                    QualType::INT,
+                    VarSpec::default(),
+                    None,
+                );
+                let target_rec = b.record(
+                    DeclHead::new(inner1, DeclName::ident(sym("Target")), at("val")),
+                    TagKind::Struct,
+                    None,
+                );
+                let target_ty = QualType::unqual(b.ast.types.record_type(target_rec));
+                let target_ptr = b.ast.types.pointer_to(target_ty);
+                let fld = b.field(
+                    DeclHead::new(target_rec, DeclName::ident(sym("fld")), at("val")),
+                    QualType::INT,
+                    None,
+                    0,
+                );
+                let obj = b.var(
+                    DeclHead::new(inner1, DeclName::ident(sym("obj")), at("val")),
+                    target_ty,
+                    VarSpec::default(),
+                    None,
+                );
+
+                let outer2 = b.namespace(
+                    DeclHead::new(tu, DeclName::ident(sym("outer")), mac.with_offset(10)),
+                    false,
+                    Some(outer1),
+                );
+                let inner2 = b.namespace(
+                    DeclHead::new(outer2, DeclName::ident(sym("inner")), mac.with_offset(28)),
+                    false,
+                    Some(inner1),
+                );
+
+                let zero = b.int_literal(QualType::INT, 0, Radix::Decimal, mac.with_offset(46));
+                let val_ref = b.decl_ref(
+                    val,
+                    QualType::INT,
+                    mac.with_offset(52),
+                    None,
+                    NonOdrUse::None,
+                    ExprFlags::NONE,
+                );
+                let val_stmt = b.expr_stmt(val_ref);
+                let fn_ty =
+                    b.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+
+                let make_fn_with = |b: &mut AstBuilder<'_>, stmt: StmtId| -> DeclId {
+                    let fn_d = b.function(
+                        DeclHead::new(inner2, DeclName::ident(sym("f")), mac.with_offset(40)),
+                        DeclKind::Function,
+                        fn_ty,
+                        FnSpec::default(),
+                        None,
+                    );
+                    let body_s = b.compound(&[stmt], mac.with_offset(42), mac.with_offset(70));
+                    b.set_body(fn_d, body_s).unwrap();
+                    fn_d
+                };
+
+                let mut extra_refs: Vec<(DeclId, RefRole, u32)> = Vec::new();
+                let (member_decl, target_ref) = match case {
+                    Case::SwitchBody => {
+                        let sw_body =
+                            b.compound(&[val_stmt], mac.with_offset(50), mac.with_offset(62));
+                        let sw = b.switch_stmt(
+                            SwitchData {
+                                init: None,
+                                cond_var: None,
+                                cond: zero,
+                                body: sw_body,
+                                cases: ListId::EMPTY,
+                            },
+                            mac.with_offset(44),
+                        );
+                        (make_fn_with(&mut b, sw), Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::CaseSub => {
+                        let cs = b.case_stmt(
+                            CaseData { lhs: zero, rhs: None, sub: val_stmt },
+                            mac.with_offset(48),
+                        );
+                        let sw_body = b.compound(&[cs], mac.with_offset(46), mac.with_offset(62));
+                        let sw = b.switch_stmt(
+                            SwitchData {
+                                init: None,
+                                cond_var: None,
+                                cond: zero,
+                                body: sw_body,
+                                cases: ListId::EMPTY,
+                            },
+                            mac.with_offset(44),
+                        );
+                        (make_fn_with(&mut b, sw), Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::IfCondVar => {
+                        let fn_d = b.function(
+                            DeclHead::new(inner2, DeclName::ident(sym("f")), mac.with_offset(40)),
+                            DeclKind::Function,
+                            fn_ty,
+                            FnSpec::default(),
+                            None,
+                        );
+                        let cv = b.var(
+                            DeclHead::new(fn_d, DeclName::ident(sym("cv")), mac.with_offset(50)),
+                            target_ty,
+                            VarSpec::default(),
+                            None,
+                        );
+                        let empty_then = b.compound(&[], mac.with_offset(56), mac.with_offset(58));
+                        let ifs = b.if_stmt(
+                            IfKind::Ordinary,
+                            IfData {
+                                init: None,
+                                cond_var: Some(cv),
+                                cond: None,
+                                then: Some(empty_then),
+                                els: None,
+                            },
+                            mac.with_offset(44),
+                        );
+                        let body_s = b.compound(&[ifs], mac.with_offset(42), mac.with_offset(70));
+                        b.set_body(fn_d, body_s).unwrap();
+                        (fn_d, Some((target_rec, RefRole::Type, 48)))
+                    }
+                    Case::CatchBlock => {
+                        let empty_try = b.compound(&[], mac.with_offset(46), mac.with_offset(48));
+                        let catch_blk =
+                            b.compound(&[val_stmt], mac.with_offset(50), mac.with_offset(62));
+                        let catch_s = b.catch_stmt(None, catch_blk, mac.with_offset(49));
+                        let try_s = b.try_stmt(empty_try, &[catch_s], mac.with_offset(44));
+                        (make_fn_with(&mut b, try_s), Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::RangeForBody => {
+                        let fn_d = b.function(
+                            DeclHead::new(inner2, DeclName::ident(sym("f")), mac.with_offset(40)),
+                            DeclKind::Function,
+                            fn_ty,
+                            FnSpec::default(),
+                            None,
+                        );
+                        let range_v = b.var(
+                            DeclHead::new(fn_d, DeclName::ident(sym("__r")), mac.with_offset(45)),
+                            QualType::INT,
+                            VarSpec::default(),
+                            None,
+                        );
+                        let loop_v = b.var(
+                            DeclHead::new(fn_d, DeclName::ident(sym("x")), mac.with_offset(48)),
+                            QualType::INT,
+                            VarSpec::default(),
+                            None,
+                        );
+                        let rf_body =
+                            b.compound(&[val_stmt], mac.with_offset(50), mac.with_offset(62));
+                        let rf = b.cxx_for_range_stmt(
+                            RangeForData {
+                                init: None,
+                                range: range_v,
+                                begin: None,
+                                end: None,
+                                cond: None,
+                                inc: None,
+                                loop_var: loop_v,
+                                body: rf_body,
+                                colon: mac.with_offset(49),
+                            },
+                            mac.with_offset(44),
+                        );
+                        let body_s = b.compound(&[rf], mac.with_offset(42), mac.with_offset(70));
+                        b.set_body(fn_d, body_s).unwrap();
+                        (fn_d, Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::CoroutineBody => {
+                        let fn_d = b.function(
+                            DeclHead::new(inner2, DeclName::ident(sym("f")), mac.with_offset(40)),
+                            DeclKind::Function,
+                            fn_ty,
+                            FnSpec::default(),
+                            None,
+                        );
+                        let prom = b.var(
+                            DeclHead::new(fn_d, DeclName::ident(sym("__p")), mac.with_offset(45)),
+                            QualType::INT,
+                            VarSpec::default(),
+                            None,
+                        );
+                        let prom_s = b.decl_stmt(&[prom], mac.with_offset(45));
+                        let user_body =
+                            b.compound(&[val_stmt], mac.with_offset(50), mac.with_offset(62));
+                        let coro = b.coroutine_body_stmt(
+                            CoroutineBodyData {
+                                body: user_body,
+                                promise: prom,
+                                promise_stmt: prom_s,
+                                init_suspend: zero,
+                                final_suspend: zero,
+                                on_exception: None,
+                                on_fallthrough: None,
+                                allocate: zero,
+                                deallocate: zero,
+                                return_value: zero,
+                                result_decl: None,
+                                return_stmt: None,
+                                return_on_alloc_failure: None,
+                                param_moves: ListId::EMPTY,
+                            },
+                            mac.with_offset(44),
+                        );
+                        b.set_body(fn_d, coro).unwrap();
+                        (fn_d, Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::LambdaBody => {
+                        let fn_d = b.function(
+                            DeclHead::new(inner2, DeclName::ident(sym("f")), mac.with_offset(40)),
+                            DeclKind::Function,
+                            fn_ty,
+                            FnSpec::default(),
+                            None,
+                        );
+                        let closure = b.closure_record(
+                            DeclHead::new(fn_d, DeclName::EMPTY, mac.with_offset(46))
+                                .flags(DeclFlags::IMPLICIT),
+                            false,
+                        );
+                        let closure_ty = QualType::unqual(b.ast.types.record_type(closure));
+                        let lam_body =
+                            b.compound(&[val_stmt], mac.with_offset(50), mac.with_offset(62));
+                        let mut lam_data = LambdaData::new(closure, mac.with_offset(46));
+                        lam_data.body = Some(lam_body);
+                        let lam_id = b.ast.exprs.lambdas.push(lam_data);
+                        let lam_e = b.lambda_expr(
+                            lam_id,
+                            closure_ty,
+                            false,
+                            mac.with_offset(46),
+                            mac.with_offset(62),
+                        );
+                        let es = b.expr_stmt(lam_e);
+                        let body_s = b.compound(&[es], mac.with_offset(42), mac.with_offset(70));
+                        b.set_body(fn_d, body_s).unwrap();
+                        (fn_d, Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::StmtExprBody => {
+                        let se_body =
+                            b.compound(&[val_stmt], mac.with_offset(50), mac.with_offset(62));
+                        let se = b.stmt_expr(
+                            se_body,
+                            QualType::VOID,
+                            None,
+                            false,
+                            mac.with_offset(46),
+                            mac.with_offset(63),
+                        );
+                        let es = b.expr_stmt(se);
+                        (make_fn_with(&mut b, es), Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::NewAllocatedType => {
+                        let ne = b.cxx_new(
+                            target_ptr,
+                            ExprFlags::NONE,
+                            NewInitStyle::None,
+                            NewExtra {
+                                allocated_ty: target_ty,
+                                array_size: None,
+                                init: None,
+                                placement: None,
+                                operator_new: None,
+                                operator_delete: None,
+                                type_loc: mac.with_offset(52),
+                            },
+                            mac.with_offset(46),
+                            mac.with_offset(58),
+                        );
+                        let es = b.expr_stmt(ne);
+                        (make_fn_with(&mut b, es), Some((target_rec, RefRole::Type, 52)))
+                    }
+                    Case::ExplicitCastType => {
+                        let ce = b.cast(
+                            ExprKind::CXXStaticCastExpr,
+                            CastKind::NullToPointer,
+                            zero,
+                            target_ptr,
+                            ValueCategory::PRValue,
+                            None,
+                            mac.with_offset(46),
+                            ExprFlags::NONE,
+                        );
+                        b.set_cast_written_type(ce, target_ptr);
+                        let es = b.expr_stmt(ce);
+                        (make_fn_with(&mut b, es), Some((target_rec, RefRole::Type, 52)))
+                    }
+                    Case::DeclRefQualifier => {
+                        let nns = b.ast.types.nns(Nns::Namespace { prefix: None, ns: detail });
+                        let qref = b.decl_ref(
+                            val,
+                            QualType::INT,
+                            mac.with_offset(54),
+                            Some(DeclRefExtra {
+                                qualifier: Some(nns),
+                                template_args: None,
+                                found_decl: None,
+                            }),
+                            NonOdrUse::None,
+                            ExprFlags::NONE,
+                        );
+                        let es = b.expr_stmt(qref);
+                        extra_refs.push((val, RefRole::Expr, 54));
+                        (make_fn_with(&mut b, es), Some((detail, RefRole::Nns, 48)))
+                    }
+                    Case::UsingDirectiveAlias => {
+                        let ud = b.ast.decls.push(
+                            NewDecl {
+                                kind: DeclKind::UsingDirective,
+                                flags: DeclFlags::empty(),
+                                misc: DeclMisc::default(),
+                                name: DeclName::EMPTY,
+                                ctx: Some(inner2),
+                                loc: mac.with_offset(44),
+                                ty: None,
+                            },
+                            Payload::None(detail.raw()),
+                        );
+                        b.ast.decls.append_member(inner2, ud);
+                        // Written ref names the namespace alias `pd` (`pd -> detail`).
+                        (ud, Some((pd_alias, RefRole::UsingDirective, 52)))
+                    }
+                    Case::StaticAssertCond => {
+                        let sa = b.static_assert(inner2, mac.with_offset(44), val_ref, None);
+                        (sa, Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::MemberExprTarget => {
+                        let obj_ref = b.decl_ref(
+                            obj,
+                            target_ty,
+                            mac.with_offset(46),
+                            None,
+                            NonOdrUse::None,
+                            ExprFlags::NONE,
+                        );
+                        let mem_e =
+                            b.member(obj_ref, fld, QualType::INT, false, mac.with_offset(52), None);
+                        let es = b.expr_stmt(mem_e);
+                        extra_refs.push((obj, RefRole::Expr, 46));
+                        (make_fn_with(&mut b, es), Some((fld, RefRole::Member, 52)))
+                    }
+                    Case::RequiresExprReq => {
+                        let fn_d = b.function(
+                            DeclHead::new(inner2, DeclName::ident(sym("f")), mac.with_offset(40)),
+                            DeclKind::Function,
+                            fn_ty,
+                            FnSpec::default(),
+                            None,
+                        );
+                        let req_body = b.requires_body(fn_d, mac.with_offset(46));
+                        let req_e = b.requires_expr(
+                            req_body,
+                            &[],
+                            &[Requirement::Simple(val_ref)],
+                            QualType::BOOL,
+                            mac.with_offset(46),
+                            mac.with_offset(60),
+                        );
+                        let es = b.expr_stmt(req_e);
+                        let body_s = b.compound(&[es], mac.with_offset(42), mac.with_offset(70));
+                        b.set_body(fn_d, body_s).unwrap();
+                        (fn_d, Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::ConceptSpecExpr => {
+                        let tpl =
+                            b.template_param_list(at("val"), at("val"), at("val"), 0, &[], None);
+                        let concept_d = b.concept(
+                            DeclHead::new(inner1, DeclName::ident(sym("MyConcept")), at("val")),
+                            tpl,
+                            zero,
+                        );
+                        let empty_args = b.ast.types.arg_list(&[]);
+                        let cse = b.concept_spec_expr(
+                            concept_d,
+                            empty_args,
+                            QualType::BOOL,
+                            mac.with_offset(48),
+                        );
+                        let es = b.expr_stmt(cse);
+                        (make_fn_with(&mut b, es), Some((concept_d, RefRole::Concept, 48)))
+                    }
+                    Case::DecltypeOperand => {
+                        let dt = b.ast.types.decltype_type(val_ref, QualType::INT, None);
+                        let v = b.var(
+                            DeclHead::new(inner2, DeclName::ident(sym("dv")), mac.with_offset(44)),
+                            dt,
+                            VarSpec::default(),
+                            None,
+                        );
+                        (v, Some((val, RefRole::Expr, 52)))
+                    }
+                    Case::TemplateIdQualifier => {
+                        let outer_t = b.record(
+                            DeclHead::new(inner1, DeclName::ident(sym("Outer")), at("val")),
+                            TagKind::Struct,
+                            None,
+                        );
+                        let in_t = b.record(
+                            DeclHead::new(outer_t, DeclName::ident(sym("In")), at("val")),
+                            TagKind::Struct,
+                            None,
+                        );
+                        let outer_ty = QualType::unqual(b.ast.types.record_type(outer_t));
+                        let in_ty = QualType::unqual(b.ast.types.record_type(in_t));
+                        let nns_outer = b.ast.types.nns(Nns::Type {
+                            prefix: None,
+                            ty: outer_ty,
+                            template_kw: false,
+                        });
+                        let elab = b.ast.types.elaborated(TagKeyword::None, Some(nns_outer), in_ty);
+                        let v = b.var(
+                            DeclHead::new(inner2, DeclName::ident(sym("qv")), mac.with_offset(44)),
+                            elab,
+                            VarSpec::default(),
+                            None,
+                        );
+                        extra_refs.push((in_t, RefRole::Type, 54));
+                        (v, Some((outer_t, RefRole::Type, 48)))
+                    }
+                    Case::AliasTemplateSpecArg => {
+                        let tpl =
+                            b.template_param_list(at("val"), at("val"), at("val"), 0, &[], None);
+                        let box_pat = b.record(
+                            DeclHead::new(inner1, DeclName::ident(sym("Box")), at("val")),
+                            TagKind::Struct,
+                            None,
+                        );
+                        let box_tmpl = b.template_decl(DeclKind::ClassTemplate, box_pat, tpl, None);
+                        let box_ty = QualType::unqual(b.ast.types.record_type(box_pat));
+                        let at_pat = b.typedef(
+                            DeclHead::new(inner1, DeclName::ident(sym("AT")), at("val")),
+                            DeclKind::TypeAlias,
+                            box_ty,
+                            None,
+                        );
+                        let at_tmpl =
+                            b.template_decl(DeclKind::TypeAliasTemplate, at_pat, tpl, None);
+                        let trait_pat = b.record(
+                            DeclHead::new(inner1, DeclName::ident(sym("Trait")), at("val")),
+                            TagKind::Struct,
+                            None,
+                        );
+                        let trait_tmpl =
+                            b.template_decl(DeclKind::ClassTemplate, trait_pat, tpl, None);
+                        let at_tn = b.ast.types.template_name(TemplateName::Template(at_tmpl));
+                        let empty_args = b.ast.types.arg_list(&[]);
+                        let at_spec_ty = b.ast.types.template_specialization(
+                            at_tn,
+                            empty_args,
+                            Some(box_ty),
+                            true,
+                        );
+                        let written_args = b.ast.types.arg_list(&[TemplateArg::ty(at_spec_ty)]);
+                        let canon_args = b.ast.types.arg_list(&[TemplateArg::ty(box_ty)]);
+                        let spec =
+                            b.class_spec(trait_tmpl, canon_args, canon_args, TagKind::Struct);
+                        if let Some((idx, _)) = b.ast.spec_info(spec) {
+                            b.ast
+                                .templates
+                                .update_spec(idx, |s| s.kind = SpecKind::ExplicitSpecialization);
+                        }
+                        b.ast.templates.set_args_as_written(spec, written_args, true);
+                        b.ast.decls.set_lexical_ctx(spec, inner2).unwrap();
+                        b.ast.decls.append_member(inner2, spec);
+                        // Keep both `Trait` and `Box` rows; dropping `AT` must still fail closed!
+                        extra_refs.push((trait_tmpl, RefRole::SpecTarget, 46));
+                        extra_refs.push((box_tmpl, RefRole::Type, 48));
+                        (spec, Some((at_tmpl, RefRole::Template, 52)))
+                    }
+                    Case::RecoveryExprFailsClosed => {
+                        let rec_e = b.recovery(
+                            Some(QualType::INT),
+                            ValueCategory::PRValue,
+                            &[],
+                            mac.with_offset(46),
+                        );
+                        let es = b.expr_stmt(rec_e);
+                        (make_fn_with(&mut b, es), None)
+                    }
+                };
+                (inner1, inner2, member_decl, extra_refs, target_ref)
+            };
+
+            ast.decl_extents.set(
+                inner_macro,
+                make_ns_ext(
+                    mac.with_offset(18),
+                    Span::new(mac.with_offset(28), mac.with_offset(33)),
+                    mac.with_offset(34),
+                    mac.with_offset(79),
+                ),
+            );
+            ast.decl_extents.set_namespace_head(
+                inner_macro,
+                NamespaceHead {
+                    namespace_kw: mac.with_offset(18),
+                    inline_kw: Loc::INVALID,
+                    rbrace: mac.with_offset(79),
+                    flags: 0,
+                },
+            );
+            ast.decl_extents.set(
+                member_decl,
+                DeclExtent {
+                    full: Span::new(mac.with_offset(36), mac.with_offset(76)),
+                    own: Span::new(mac.with_offset(36), mac.with_offset(76)),
+                    name: Span::new(mac.with_offset(40), mac.with_offset(41)),
+                    body: Span::new(mac.with_offset(42), mac.with_offset(70)),
+                    qual: Loc::INVALID,
+                    specs_end: Loc::INVALID,
+                    locus: mac.with_offset(41),
+                    end: DeclEnd::Brace,
+                    order_exempt: false,
+                },
+            );
+
+            for (ent, role, off) in extra_refs {
+                ast.written_refs
+                    .push(WrittenRef {
+                        range: Span::new(mac.with_offset(off), mac.with_offset(off + 3)),
+                        enclosing: Some(member_decl),
+                        entity: Some(ent),
+                        found: Some(ent),
+                        qualifier: RefQualifier::NONE,
+                        role,
+                        how: RefLookup::Unqualified,
+                        flags: 0,
+                        extra_flags: 0,
+                    })
+                    .unwrap();
+            }
+            if with_target_ref && let Some((ent, role, off)) = target_ref {
+                ast.written_refs
+                    .push(WrittenRef {
+                        range: Span::new(mac.with_offset(off), mac.with_offset(off + 3)),
+                        enclosing: Some(member_decl),
+                        entity: Some(ent),
+                        found: Some(ent),
+                        qualifier: RefQualifier::NONE,
+                        role,
+                        how: RefLookup::Unqualified,
+                        flags: 0,
+                        extra_flags: 0,
+                    })
+                    .unwrap();
+            }
+            ast.written_refs.begin_ns_layout();
+            ast.finish_ns_layout(&sm, &interner, kiln_lex::LexOptions::default(), Vec::new(), None);
+            ns_macro_openings(&ast, inner_primary)
+        };
+
+        for case in [
+            Case::SwitchBody,
+            Case::CaseSub,
+            Case::IfCondVar,
+            Case::CatchBlock,
+            Case::RangeForBody,
+            Case::CoroutineBody,
+            Case::LambdaBody,
+            Case::StmtExprBody,
+            Case::NewAllocatedType,
+            Case::ExplicitCastType,
+            Case::DeclRefQualifier,
+            Case::UsingDirectiveAlias,
+            Case::StaticAssertCond,
+            Case::MemberExprTarget,
+            Case::RequiresExprReq,
+            Case::ConceptSpecExpr,
+            Case::DecltypeOperand,
+            Case::TemplateIdQualifier,
+            Case::AliasTemplateSpecArg,
+        ] {
+            let ok = run_case(case, true);
+            assert!(ok.is_ok(), "{case:?}: expected Ok with row present, got {ok:?}");
+            let missing = run_case(case, false);
+            assert_eq!(
+                missing,
+                Err(NsViewError::MacroStateUnknown),
+                "{case:?}: expected MacroStateUnknown with row dropped"
+            );
+        }
+
+        assert_eq!(
+            run_case(Case::RecoveryExprFailsClosed, true),
+            Err(NsViewError::MacroStateUnknown),
+            "RecoveryExpr must fail closed with MacroStateUnknown"
         );
     }
 }

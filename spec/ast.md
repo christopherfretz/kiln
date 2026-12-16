@@ -1282,10 +1282,15 @@ pub enum MacroState { Undefined, Defined(u32) }
       computed by this query; every declaration of a pinned entity must
       stay retained (enforced by `SplitRedeclaration` in split sessions).
     - **R7:** fails closed with `MacroStateUnknown` when written-reference
-      recording or layout/expansion evidence is missing or incomplete, or
-      when a semantic reference inside `o` (including statements,
-      expressions, and template-id references canonicalized to their
-      primary template) lacks a covering written-reference row.
+      recording or layout/expansion evidence is missing or incomplete, when
+      the exhaustive declaration/statement/expression/type walk encounters an
+      unverified or recovery AST form (or depth bound), or when any semantic
+      reference inside `o` (including lambda bodies, member expressions,
+      requires-expressions and concept constraints, `decltype`/`typeof`
+      operands, explicit casts, template-id qualifiers, and written alias
+      templates; with namespace-alias chains and template specializations
+      canonicalized consistently on both sides) lacks a covering
+      written-reference row.
   - Every identifier subject to macro lookup in pasted text needs the same
     macro state as in the original extent at every placement (L-pp, PP2).
     This includes identifiers evaluated for expansion in the text, macro names

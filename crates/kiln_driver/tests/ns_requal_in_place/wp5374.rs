@@ -1044,3 +1044,247 @@ REG(int)
         }
     }
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5374_aliases_exhaustive_r7_shapes_and_closing_macro_twins() {
+    for compat in ["19", "22"] {
+        // Namespace aliases (direct, chained, and external) and alias templates
+        // (external and in-namespace) certify cleanly with exact pins.
+        {
+            let src = "\
+namespace ext {
+struct E {};
+template<class T> struct V {};
+template<class T> using AV = V<T>;
+}
+namespace xa = ext;
+namespace legacy { namespace sub {
+namespace detail { struct X {}; }
+namespace pd = detail;
+namespace pd2 = pd;
+template<class T> struct Box {};
+template<class T> using AT = Box<T>;
+template<class T> struct Trait {};
+} }
+#define REG_PD namespace legacy { namespace sub { using namespace pd; using namespace pd2; } }
+#define REG_XA namespace legacy { namespace sub { using namespace xa; } }
+#define REGA(T) namespace legacy { namespace sub { template<> struct Trait<T> {}; } }
+REG_PD
+REG_XA
+REGA(ext::AV<int>)
+REGA(legacy::sub::AT<long>)
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let pd = find_member(fe, sub, "pd");
+                let pd2 = find_member(fe, sub, "pd2");
+                let at_tmpl = find_member(fe, sub, "AT");
+                let trait_tmpl = find_member(fe, sub, "Trait");
+                let report = ns_macro_openings(fe.ast, sub).unwrap();
+                assert_eq!(report.len(), 4);
+
+                // 1. `REG_PD`: pins `pd` and `pd2` (`NamedByBody`).
+                assert!(
+                    report[0].pins.iter().any(|p| p.decl == pd && p.why == PinWhy::NamedByBody),
+                    "compat {compat} REG_PD: {:?}",
+                    report[0].pins
+                );
+                assert!(
+                    report[0].pins.iter().any(|p| p.decl == pd2 && p.why == PinWhy::NamedByBody),
+                    "compat {compat} REG_PD: {:?}",
+                    report[0].pins
+                );
+
+                // 2. `REG_XA`: external namespace alias -> no pins.
+                assert!(
+                    report[1].pins.is_empty(),
+                    "compat {compat} REG_XA: expected empty pins, got {:?}",
+                    report[1].pins
+                );
+
+                // 3. `REGA(ext::AV<int>)`: external alias template -> pins only `Trait`.
+                assert_eq!(report[2].pins.len(), 1, "compat {compat} AV: {:?}", report[2].pins);
+                assert_eq!(report[2].pins[0].decl, trait_tmpl);
+                assert_eq!(report[2].pins[0].why, PinWhy::Specializes);
+
+                // 4. `REGA(legacy::sub::AT<long>)`: pins `Trait` (`Specializes`) and `AT` (`NamedByArgument`).
+                let arg_at_loc = {
+                    let call = src.rfind("REGA(legacy::sub::AT<long>)").unwrap();
+                    let off = call + "REGA(legacy::sub::".len();
+                    fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap())
+                };
+                assert!(
+                    report[3]
+                        .pins
+                        .iter()
+                        .any(|p| p.decl == trait_tmpl && p.why == PinWhy::Specializes)
+                );
+                assert!(report[3].pins.contains(&MacroPin {
+                    decl: at_tmpl,
+                    why: PinWhy::NamedByArgument,
+                    at: arg_at_loc,
+                }));
+            });
+        }
+
+        // Exhaustive R7 walk shapes: lambda body, member access, requires-expression,
+        // concept constraint, decltype operand, explicit casts, and template-id
+        // qualifier in macro argument all certify cleanly with exact pins.
+        {
+            let src = "\
+namespace legacy { namespace sub {
+extern int g;
+struct Tag { int tag_id() const; };
+struct Holder { int val; int get() const; };
+template<class T> concept HasTagId = requires(T x) { { x.tag_id() }; };
+template<class T> struct Outer { template<class U> struct In {}; };
+template<class T> struct Trait {};
+} }
+#define BODY_SHAPES namespace legacy { namespace sub { \
+  int use_shapes(Holder h, void* p) { \
+    auto lam = [] { return g; }; \
+    decltype(g) copy = lam(); \
+    Tag* t1 = static_cast<Tag*>(p); \
+    Tag* t2 = reinterpret_cast<Tag*>(p); \
+    Tag* t3 = (Tag*)p; \
+    static_assert(HasTagId<Tag>); \
+    static_assert(requires(Holder x) { x.val; x.get(); }); \
+    return copy + h.val + h.get() + (t1 == t2 && t2 == t3 ? 1 : 0); \
+  } \
+} }
+#define REGA(T) namespace legacy { namespace sub { template<> struct Trait<T> {}; } }
+BODY_SHAPES
+REGA(legacy::sub::Outer<int>::In<char>)
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let g = find_member(fe, sub, "g");
+                let tag = find_member(fe, sub, "Tag");
+                let holder = find_member(fe, sub, "Holder");
+                let has_tag_id = find_member(fe, sub, "HasTagId");
+                let outer = find_member(fe, sub, "Outer");
+                let trait_tmpl = find_member(fe, sub, "Trait");
+                let report = ns_macro_openings(fe.ast, sub).unwrap();
+                assert_eq!(report.len(), 2);
+
+                let body_pins = &report[0].pins;
+                for (name, decl) in
+                    [("g", g), ("Tag", tag), ("Holder", holder), ("HasTagId", has_tag_id)]
+                {
+                    assert!(
+                        body_pins.iter().any(|p| p.decl == decl && p.why == PinWhy::NamedByBody),
+                        "compat {compat}: missing NamedByBody pin for {name} in {body_pins:?}"
+                    );
+                }
+
+                // `REGA(legacy::sub::Outer<int>::In<char>)`: pins `Trait` (`Specializes`)
+                // and `Outer` (`NamedByArgument` at both `Outer` and `In`).
+                let arg_outer_loc = {
+                    let call = src.rfind("REGA(legacy::sub::Outer<int>::In<char>)").unwrap();
+                    let off = call + "REGA(legacy::sub::".len();
+                    fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap())
+                };
+                assert!(
+                    report[1]
+                        .pins
+                        .iter()
+                        .any(|p| p.decl == trait_tmpl && p.why == PinWhy::Specializes)
+                );
+                assert!(report[1].pins.contains(&MacroPin {
+                    decl: outer,
+                    why: PinWhy::NamedByArgument,
+                    at: arg_outer_loc,
+                }));
+            });
+        }
+
+        // End-only macro closing: plain-opened namespace closed by a macro that
+        // closes two namespaces blames that closing macro and points `spelled` to
+        // its `}` inside `#define`.
+        {
+            let src = "\
+namespace legacy { namespace sub { struct Stay {}; } }
+#define CLOSE_BOTH } }
+namespace legacy { namespace sub { int x;
+CLOSE_BOTH
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let err = rehome_sub_to_acme(fe, sub).unwrap_err();
+                let expected_site = rfind_file_loc(fe, src, "CLOSE_BOTH\n");
+                let expected_spelled = rfind_file_loc(fe, src, "} }\nnamespace");
+                match err {
+                    NsViewError::MacroProducedOpening { opening, macro_name, site, spelled } => {
+                        assert_ne!(opening, sub);
+                        assert_eq!(fe.ast.symbols().as_str(macro_name), "CLOSE_BOTH");
+                        assert_eq!(site, expected_site);
+                        assert_eq!(spelled, expected_spelled);
+                    }
+                    other => panic!(
+                        "compat {compat} end-only: expected MacroProducedOpening, got {other:?}"
+                    ),
+                }
+                let report = ns_macro_openings(fe.ast, sub).unwrap();
+                assert_eq!(report.len(), 1);
+                assert_eq!(fe.ast.symbols().as_str(report[0].macro_name), "CLOSE_BOTH");
+                assert_eq!(report[0].spelled, expected_spelled);
+            });
+        }
+
+        // Complete opening head macro + partial closing macro: only the closing
+        // boundary lies strictly inside a macro, so blame picks the closing macro's
+        // `}` (not the complete opening macro).
+        {
+            let src = "\
+namespace legacy { namespace sub { struct Stay {}; } }
+#define OPEN_HEAD namespace sub
+#define CLOSE_BOTH } }
+namespace legacy { OPEN_HEAD { int x;
+CLOSE_BOTH
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let err = rehome_sub_to_acme(fe, sub).unwrap_err();
+                let expected_site = rfind_file_loc(fe, src, "CLOSE_BOTH\n");
+                let expected_spelled = rfind_file_loc(fe, src, "} }\nnamespace");
+                match err {
+                    NsViewError::MacroProducedOpening { macro_name, site, spelled, .. } => {
+                        assert_eq!(fe.ast.symbols().as_str(macro_name), "CLOSE_BOTH");
+                        assert_eq!(site, expected_site);
+                        assert_eq!(spelled, expected_spelled);
+                    }
+                    other => panic!("compat {compat} boundary-rbrace: expected MacroProducedOpening, got {other:?}"),
+                }
+            });
+        }
+
+        // Helper declared ONLY inside macro-produced openings and referenced from
+        // the same and another macro-produced opening is NOT pinned (stays retained
+        // with the macro openings).
+        {
+            let src = "\
+namespace legacy { namespace sub { struct Outside {}; } }
+#define DEF_LOCAL namespace legacy { namespace sub { struct OnlyInMacro {}; OnlyInMacro inst1; } }
+#define USE_LOCAL namespace legacy { namespace sub { OnlyInMacro inst2; } }
+DEF_LOCAL
+USE_LOCAL
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let report = ns_macro_openings(fe.ast, sub).unwrap();
+                assert_eq!(report.len(), 2);
+                assert!(
+                    report[0].pins.is_empty(),
+                    "compat {compat} DEF_LOCAL: OnlyInMacro must not be pinned, got {:?}",
+                    report[0].pins
+                );
+                assert!(
+                    report[1].pins.is_empty(),
+                    "compat {compat} USE_LOCAL: OnlyInMacro must not be pinned, got {:?}",
+                    report[1].pins
+                );
+            });
+        }
+    }
+}
