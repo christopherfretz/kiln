@@ -387,6 +387,43 @@ fn check_definitions_and_receipts(
     Some(deps)
 }
 
+/// Scans a resolved skipped user header in `scratch` and returns `true` if any
+/// lexing error occurs or any token (in code or in a directive) spells `operand`.
+fn scratch_header_mentions(
+    sm: &SourceManager,
+    syms: &Interner,
+    opts: kiln_lex::LexOptions,
+    file: kiln_source::FileId,
+    operand: TokKind,
+) -> bool {
+    let mut lexer = Lexer::new(sm, syms, file, sm.loc(file, 0), opts);
+    lexer.set_keep_comments(false);
+    lexer.set_record_comments(false);
+    loop {
+        let tok = lexer.next();
+        if tok.is_eof() {
+            return lexer.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error);
+        }
+        if tok.kind == TokKind::Punct(Punct::Hash) && tok.flags.contains(TokFlags::START_OF_LINE) {
+            lexer.set_in_directive(true);
+            loop {
+                let dt = lexer.next();
+                if dt.is_eof() || dt.kind == TokKind::Eod {
+                    break;
+                }
+                if dt.kind == operand {
+                    return true;
+                }
+            }
+            lexer.set_in_directive(false);
+            continue;
+        }
+        if tok.kind == operand {
+            return true;
+        }
+    }
+}
+
 /// Proves that `name` is a function-like `__builtin_*` call macro whose skipped
 /// definitions and selector alternatives carry A6 arm receipts and whose every
 /// live use sits strictly inside a parsed function body.
@@ -399,6 +436,7 @@ pub(super) fn prove(
     scratch: Option<&SourceManager>,
 ) -> Option<A6Deps> {
     let mut deps = check_definitions_and_receipts(index, pp, arms, name)?;
+    let in_placement = scratch.is_some();
 
     let sm = index.sm;
     let placement = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
@@ -416,23 +454,22 @@ pub(super) fn prove(
     }
     let shape = placement
         .text_shape(|| super::text_shape::TextShape::build(index, pp, closure, arms, scratch));
+    // Only paren balance, raw paste-argument pieces, and escaped-spelling flags
+    // matter here; file-exit declaration boundaries are never consulted.
     if !shape.allows(closure, name) {
-        return None;
-    }
-    deps.merge(&shape.exclusions);
-    if !matches!(deps, A6Deps::Known(_)) {
         return None;
     }
 
     let (direct, use_bases) = collect_and_verify_live_uses(ast, index, pp, name)?;
 
     let syms = Interner::new();
+    let operand = TokKind::Identifier(syms.intern(name));
     let mut scan = EnteredScan {
         index,
         pp,
         arms,
         syms: &syms,
-        operand: TokKind::Identifier(syms.intern(name)),
+        operand,
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         direct,
     };
@@ -441,7 +478,9 @@ pub(super) fn prove(
         kiln_pp::IncOutcome::Entered { base } => Some((inc.file?, base)),
         _ => None,
     });
+    let mut entered_files = FxHashSet::default();
     for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
+        entered_files.insert(file);
         let text = sm.text(file);
         if (use_bases.contains(&base) || shape.odd(file) || text.contains(name))
             && !scan.scan(&mut deps, Lexer::new(sm, &syms, file, base, index.opts))
@@ -452,20 +491,31 @@ pub(super) fn prove(
     if !scan.direct.is_empty() {
         return None;
     }
+    if in_placement && let Some(scratch_sm) = scratch {
+        for file in scratch_sm.file_ids() {
+            let scratch_text = scratch_sm.text(file);
+            if !(shape.odd_scratch(file) || scratch_text.contains(name)) {
+                continue;
+            }
+            let scratch_name = scratch_sm.file_name(file);
+            let already_entered = entered_files.iter().any(|&ef| {
+                (sm.file_name(ef) == scratch_name || sm.include_search_name(ef) == scratch_name)
+                    && sm.text(ef) == scratch_text
+            });
+            if !already_entered
+                && scratch_header_mentions(scratch_sm, &syms, index.opts, file, operand)
+            {
+                return None;
+            }
+        }
+    }
 
-    // Exclude every unentered skipped `#include` (and check live computed
-    // includes) using the shared neutrality helper so no unread header can
-    // introduce an unseen definition or non-body use of `name`.
-    let entered_files = super::collect_entered_files(pp);
-    let inc_deps = super::check_skipped_inclusions_for_neutrality(
-        || arms,
-        index,
-        pp,
-        &entered_files,
-        &super::PlacementOptions::with_a6(),
-    )
-    .ok()?;
-    deps.merge(&inc_deps);
+    // Check live computed `#include` operands so a conditional operand cannot
+    // enter an unseen header. Skipped `#include` sites are handled by placement's
+    // skipped-header evaluation (A2' / A1-A3' / scratch scan / unread A6) and
+    // by `external_macro_neutrality_with_options`'s own skipped-inclusion check.
+    let op_deps = super::include_operand::check(index, pp, || arms, true).ok()?;
+    deps.merge(&op_deps);
 
     matches!(deps, A6Deps::Known(_)).then_some(deps)
 }

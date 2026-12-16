@@ -23,7 +23,11 @@ enum Exit {
 pub(super) struct TextShape {
     pub(super) external: std::collections::BTreeSet<String>,
     pub(super) controls: Controls,
+    /// Whole-TU boundary-exit exclusions retained for the general-attribute
+    /// route, which does not narrow exclusions per declaration segment.
     pub(super) exclusions: super::A6Deps,
+    entry_exclusions: FxHashMap<FileId, super::A6Deps>,
+    site_exclusions: FxHashMap<Loc, super::A6Deps>,
     complete: bool,
     args: Pieces,
     escaped: bool,
@@ -61,12 +65,24 @@ impl TextShape {
         !self.dirty.contains(&file)
     }
 
+    pub(super) fn entry_exclusions(&self, file: FileId) -> Option<&super::A6Deps> {
+        self.entry_exclusions.get(&file)
+    }
+
     pub(super) fn after(&self, hash: Loc, before: bool) -> bool {
         match self.exits.get(&hash) {
             Some(Exit::Dirty) => false,
             Some(Exit::Clean) => true,
             _ => before,
         }
+    }
+
+    pub(super) fn exit_is_clean(&self, hash: Loc) -> bool {
+        self.exits.get(&hash) == Some(&Exit::Clean)
+    }
+
+    pub(super) fn site_exclusions(&self, hash: Loc) -> Option<&super::A6Deps> {
+        self.site_exclusions.get(&hash)
     }
 
     pub(super) fn build(
@@ -142,14 +158,7 @@ impl TextShape {
         }
         // A header beginning with another include passes on its own
         // incoming state. Resolve these edges after all sites are known.
-        let mut pending: Vec<_> = scan.text.dirty.iter().copied().collect();
-        while let Some(parent) = pending.pop() {
-            for &child in scan.inherited.get(&parent).into_iter().flatten() {
-                if scan.text.dirty.insert(child) {
-                    pending.push(child);
-                }
-            }
-        }
+        scan.propagate_inherited_entries();
         // Loc and FileId are local to a source manager. Never interpret
         // a skipped header's tokens as recorded expansions or includes.
         if let Some(sm) = scratch {
@@ -167,11 +176,12 @@ impl TextShape {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 struct State {
     depth: usize,
     brackets: usize,
     exit: Exit,
+    exit_deps: super::A6Deps,
     paste_run: bool,
     after_call: bool,
 }
@@ -183,13 +193,18 @@ struct Branch {
 }
 
 impl Branch {
-    fn add(&mut self, arm: State, text: &mut TextShape) -> Option<()> {
-        let joined = self.joined.get_or_insert(arm);
+    fn add(&mut self, arm: &State, text: &mut TextShape) -> Option<()> {
+        let joined = self.joined.get_or_insert_with(|| arm.clone());
         if joined.depth != arm.depth {
             return None;
         }
         text.unbalanced_brackets |= joined.brackets != arm.brackets;
         joined.exit = joined.exit.min(arm.exit);
+        if joined.exit == Exit::Dirty {
+            joined.exit_deps = super::A6Deps::None;
+        } else {
+            joined.exit_deps.merge(&arm.exit_deps);
+        }
         joined.paste_run |= arm.paste_run;
         joined.after_call |= arm.after_call;
         Some(())
@@ -200,6 +215,7 @@ impl Branch {
 /// Reject directives, nested expressions, and non-numeric arguments.
 struct Pending {
     before: Exit,
+    before_deps: super::A6Deps,
     end: Loc,
     numeric: bool,
     opened: bool,
@@ -219,13 +235,14 @@ struct Stream {
 }
 
 impl Stream {
-    fn control_exit(&mut self, tok: Token, controls: &Controls) -> Option<Exit> {
+    fn control_exit(&mut self, tok: Token, controls: &Controls) -> Option<(Exit, super::A6Deps)> {
         use TokKind::Punct as P;
         if self.state.depth == 0
             && let Some(&(end, numeric)) = controls.calls.get(&tok.span.lo)
         {
             self.control = Some(Pending {
                 before: self.state.exit,
+                before_deps: self.state.exit_deps.clone(),
                 end,
                 numeric,
                 opened: false,
@@ -238,7 +255,7 @@ impl Stream {
             P(Punct::LParen) if !c.opened => c.opened = true,
             TokKind::PpNumber if c.opened && c.numeric => c.number = true,
             P(Punct::RParen) if c.opened && c.numeric == c.number && c.end == tok.span.lo => {
-                return Some(c.before);
+                return Some((c.before, c.before_deps));
             }
             _ => return None,
         }
@@ -263,17 +280,18 @@ impl Stream {
             self.publish(text, syms);
         }
         if kind.is_opener() {
-            self.stack.push(Branch { entry: self.state, joined: None, has_else: false });
+            self.stack.push(Branch { entry: self.state.clone(), joined: None, has_else: false });
         } else {
             let mut branch = self.stack.pop()?;
-            branch.add(self.state, text)?;
+            branch.add(&self.state, text)?;
             if kind == CondKind::Endif {
                 if !branch.has_else {
-                    branch.add(branch.entry, text)?;
+                    let entry = branch.entry.clone();
+                    branch.add(&entry, text)?;
                 }
                 self.state = branch.joined?;
             } else {
-                self.state = branch.entry;
+                self.state = branch.entry.clone();
                 branch.has_else |= kind == CondKind::Else;
                 self.stack.push(branch);
             }
@@ -306,12 +324,46 @@ struct Scan<'a> {
     text: TextShape,
     conditions: FxHashMap<Loc, (CondKind, bool)>,
     sites: FxHashMap<Loc, (FileId, Option<Loc>)>,
-    prior: FxHashMap<FileId, Exit>,
+    prior: FxHashMap<FileId, (Exit, super::A6Deps)>,
     inherited: FxHashMap<FileId, Vec<FileId>>,
     seen: FxHashSet<Loc>,
 }
 
 impl Scan<'_> {
+    fn propagate_inherited_entries(&mut self) {
+        let mut pending: Vec<_> = self.text.dirty.iter().copied().collect();
+        while let Some(parent) = pending.pop() {
+            for &child in self.inherited.get(&parent).into_iter().flatten() {
+                if self.text.dirty.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
+        let mut dep_pending: Vec<_> = self.text.entry_exclusions.keys().copied().collect();
+        while let Some(parent) = dep_pending.pop() {
+            if self.text.dirty.contains(&parent) {
+                continue;
+            }
+            let Some(parent_deps) = self.text.entry_exclusions.get(&parent).cloned() else {
+                continue;
+            };
+            if parent_deps.is_none() {
+                continue;
+            }
+            for &child in self.inherited.get(&parent).into_iter().flatten() {
+                if self.text.dirty.contains(&child) {
+                    continue;
+                }
+                let entry = self.text.entry_exclusions.entry(child).or_default();
+                let before = entry.clone();
+                entry.merge(&parent_deps);
+                if *entry != before {
+                    dep_pending.push(child);
+                }
+            }
+        }
+    }
+
     fn odd(&mut self, file: FileId) {
         if self.scratch {
             self.text.scratch_odd.insert(file);
@@ -340,6 +392,7 @@ impl Scan<'_> {
                         id,
                         at: tok.span.lo,
                         before: state.exit,
+                        before_deps: state.exit_deps.clone(),
                         skipped: flow.skipped.last().copied().unwrap_or(false),
                     });
                 }
@@ -372,8 +425,10 @@ impl Scan<'_> {
         } else {
             Exit::Dirty
         };
-        if let Some(before) = prior {
+        state.exit_deps = super::A6Deps::None;
+        if let Some((before, before_deps)) = prior {
             state.exit = before;
+            state.exit_deps = before_deps;
         }
         let finish = state.depth == 0 && tok.kind == P(Punct::RParen);
         state.after_call = finish && flow.fed;
@@ -393,37 +448,71 @@ impl Scan<'_> {
         }
         let Some(&(target, base)) = self.sites.get(&hash) else { return Some(()) };
         // A skipped-arm include cannot change this boundary if its exact
-        // site is excluded. A guard/once skip in live text has no such
-        // arm. Preserve its weakest prior exit, even on a recursive edge.
+        // site is excluded. Scope that receipt to this site's exit and to
+        // `target`'s entry (when entered from a non-clean state) rather than
+        // charging unrelated files in the TU.
         if self.skipped.contains(&hash)
             && let lookup @ super::ArmTargetLookup::Target(_) =
                 super::skipped_inclusion_lookup(self.sm, self.pp, self.arms, hash)
         {
-            self.text.exclusions.insert_lookup(lookup);
+            let mut site_dep = super::A6Deps::None;
+            site_dep.insert_lookup(lookup);
+            self.text.exclusions.merge(&site_dep);
+            self.text.site_exclusions.entry(hash).or_default().merge(&site_dep);
+            if state.exit != Exit::Dirty {
+                state.exit_deps.merge(&site_dep);
+            }
+            if state.exit != Exit::Clean {
+                self.text.entry_exclusions.entry(target).or_default().merge(&site_dep);
+            }
             return Some(());
         }
         match state.exit {
             Exit::Dirty => {
                 self.text.dirty.insert(target);
             }
-            Exit::Inherit => self.inherited.entry(file).or_default().push(target),
-            Exit::Clean => {}
+            Exit::Inherit => {
+                self.inherited.entry(file).or_default().push(target);
+                if !state.exit_deps.is_none() {
+                    self.text.entry_exclusions.entry(target).or_default().merge(&state.exit_deps);
+                }
+            }
+            Exit::Clean => {
+                if !state.exit_deps.is_none() {
+                    self.text.entry_exclusions.entry(target).or_default().merge(&state.exit_deps);
+                }
+            }
         }
-        let exit = if let Some(base) = base {
+        let (exit, child_deps) = if let Some(base) = base {
             self.file(target, base)?
         } else {
-            self.prior.get(&target).copied().unwrap_or(Exit::Dirty)
+            self.prior.get(&target).cloned().unwrap_or((Exit::Dirty, super::A6Deps::None))
         };
         self.text.exits.insert(hash, exit);
-        if exit != Exit::Inherit {
-            state.exit = exit;
+        if exit != Exit::Dirty && !child_deps.is_none() {
+            self.text.site_exclusions.entry(hash).or_default().merge(&child_deps);
+        }
+        match exit {
+            Exit::Clean => {
+                state.exit = Exit::Clean;
+                state.exit_deps = child_deps;
+            }
+            Exit::Dirty => {
+                state.exit = Exit::Dirty;
+                state.exit_deps = super::A6Deps::None;
+            }
+            Exit::Inherit => {
+                if state.exit != Exit::Dirty {
+                    state.exit_deps.merge(&child_deps);
+                }
+            }
         }
         Some(())
     }
 
     fn endpoint(&mut self, flow: &mut Stream) {
         if let Some(tail) = flow.tail.take() {
-            flow.state.exit = self.objects.apply(
+            let (exit, deps) = self.objects.apply(
                 &mut self.text,
                 self.graph,
                 self.pp,
@@ -431,6 +520,8 @@ impl Scan<'_> {
                 self.syms.as_str(tail.id),
                 tail,
             );
+            flow.state.exit = exit;
+            flow.state.exit_deps = deps;
         }
     }
 
@@ -490,7 +581,7 @@ impl Scan<'_> {
         (operand.state.depth == 0).then_some(())
     }
 
-    fn file(&mut self, file: FileId, base: Loc) -> Option<Exit> {
+    fn file(&mut self, file: FileId, base: Loc) -> Option<(Exit, super::A6Deps)> {
         if !self.seen.insert(base) {
             return None;
         }
@@ -522,8 +613,19 @@ impl Scan<'_> {
         self.endpoint(&mut flow);
         self.text.unbalanced_brackets |= flow.state.brackets != 0;
         let exit = flow.state.exit;
-        self.prior.entry(file).and_modify(|old| *old = (*old).min(exit)).or_insert(exit);
-        Some(exit)
+        let deps = if exit == Exit::Dirty { super::A6Deps::None } else { flow.state.exit_deps };
+        self.prior
+            .entry(file)
+            .and_modify(|(old_exit, old_deps)| {
+                *old_exit = (*old_exit).min(exit);
+                if *old_exit == Exit::Dirty {
+                    *old_deps = super::A6Deps::None;
+                } else {
+                    old_deps.merge(&deps);
+                }
+            })
+            .or_insert_with(|| (exit, deps.clone()));
+        Some((exit, deps))
     }
 }
 

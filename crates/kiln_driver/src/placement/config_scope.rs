@@ -1194,6 +1194,44 @@ impl MacroA6Provenance<'_> {
     }
 }
 
+/// Classification of a user macro's read definitions as either pure
+/// feature-test wrappers of matching arity or constant `0` of matching arity
+/// (used under A6 for conditional `#ifndef`-guarded feature-test wrappers).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FtOrZeroState {
+    #[default]
+    Unseen,
+    Valid {
+        arity: usize,
+        saw_ft: bool,
+    },
+    Invalid,
+}
+
+impl FtOrZeroState {
+    fn observe(&mut self, interner: &Interner, canon: &CanonDef) {
+        if *self == Self::Invalid {
+            return;
+        }
+        let next = if let Some(a) = pure_feature_test_wrapper_arity(interner, canon) {
+            Some((a, true))
+        } else {
+            zero_wrapper_arity(canon).map(|a| (a, false))
+        };
+        let Some((a, is_ft)) = next else {
+            *self = Self::Invalid;
+            return;
+        };
+        *self = match *self {
+            Self::Unseen => Self::Valid { arity: a, saw_ft: is_ft },
+            Self::Valid { arity, saw_ft } if arity == a => {
+                Self::Valid { arity, saw_ft: saw_ft || is_ft }
+            }
+            _ => Self::Invalid,
+        };
+    }
+}
+
 /// Whole-unit properties of a macro name `n` across all read files.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
@@ -1349,6 +1387,13 @@ struct NameEntry {
     /// True iff this name or any identifier in its transitive `body_refs`
     /// closure was exempted from `tested` by Rule 2 (`A3_FEATURE_TEST_OPERAND`).
     uses_ft_exempted: bool,
+    /// Guard-arm A6 deps required when this name or a transitive `body_refs`
+    /// identifier was exempted from `E` by an observed conditional
+    /// `#ifndef`-guarded feature-test/0 wrapper (WP-5380).
+    observed_ft_a6: A6Deps,
+    /// Tracks whether every read user definition of this macro is a matching
+    /// pure feature-test wrapper or constant `0` (WP-5380).
+    ft_or_zero_state: FtOrZeroState,
     /// Exact `(delta, min_prefix)` for fixed, non-paste, object-like user macros.
     fixed_braces: Option<(i32, i32)>,
     /// Declaration-boundary effect for fixed, non-paste user macros.
@@ -1498,7 +1543,7 @@ enum DefinedInMacro {
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
     /// After closure, only for direct uses in running text.
-    numeric_mentions: FxHashMap<Symbol, A6Deps>,
+    numeric_mentions: FxHashMap<Symbol, (A6Deps, PlacementAssumptions)>,
     /// A6 receipts for shipped resource `<stdint.h>` freestanding `#else`
     /// definitions excluded during conditional reachability (WP-5393).
     hosted_stdint_a6_deps: A6Deps,
@@ -1529,6 +1574,9 @@ struct NameTable {
     /// Identifiers exempted from A3' definedness tests because they appeared
     /// inside a feature-test operator or certified wrapper operand (WP-5274).
     feature_test_exempted: FxHashSet<Symbol>,
+    /// Per-operand A6 guard-arm receipts for identifiers exempted by an
+    /// observed conditional `#ifndef`-guarded feature-test/0 wrapper (WP-5380).
+    observed_ft_arms: FxHashMap<Symbol, A6Deps>,
     /// Conditional chains testing compiler support for attributes or features.
     specifier_chains: FxHashSet<CondIx>,
     /// A platform definition of `__attribute__` may do more than erase its argument.
@@ -1559,6 +1607,7 @@ impl NameTable {
             used_in_body_or_running: FxHashSet::default(),
             pragma_pushed_or_popped: FxHashSet::default(),
             feature_test_exempted: FxHashSet::default(),
+            observed_ft_arms: FxHashMap::default(),
             specifier_chains: FxHashSet::default(),
             opaque_platform_attribute: false,
         }
@@ -1826,6 +1875,7 @@ impl NameTable {
             );
         }
         let e = self.entries.entry(name).or_default();
+        e.ft_or_zero_state.observe(interner, &canon);
         e.deprecation_candidate |= deprecation;
         e.non_specifier_def |= !compiler_call::specifier_body(interner, &canon);
         if !e.user_def || e.conditional_member_defs.is_some() {
@@ -2256,10 +2306,20 @@ impl NameTable {
                     .body_refs
                     .iter()
                     .any(|r| self.feature_test_exempted.contains(r));
+            let mut obs_ft_a6 = A6Deps::None;
+            if let Some(deps) = self.observed_ft_arms.get(&sym) {
+                obs_ft_a6.merge(deps);
+            }
+            for r in &self.entries[&sym].body_refs {
+                if let Some(deps) = self.observed_ft_arms.get(r) {
+                    obs_ft_a6.merge(deps);
+                }
+            }
 
             let e = self.entries.get_mut(&sym).expect("key exists");
             e.breaks_b3 |= b3;
             e.uses_ft_exempted = ft_hit;
+            e.observed_ft_a6 = obs_ft_a6;
             let mixed_kind = e.any_obj_like && e.any_func_like;
             e.local_bracket_closed = e.local_bracket_candidate
                 && !e.breaks_b()
@@ -2388,6 +2448,7 @@ impl NameTable {
                 let mut add_unstable = false;
                 let mut add_witness = None;
                 let mut add_ft = false;
+                let mut add_obs_ft_a6 = A6Deps::None;
                 let mut add_scope_kw = false;
                 let mut add_type_kw = false;
                 for r in refs {
@@ -2418,6 +2479,9 @@ impl NameTable {
                         }
                         if re.uses_ft_exempted {
                             add_ft = true;
+                        }
+                        if !re.observed_ft_a6.is_none() {
+                            add_obs_ft_a6.merge(&re.observed_ft_a6);
                         }
                         if re.has_scope_keyword {
                             add_scope_kw = true;
@@ -2491,6 +2555,13 @@ impl NameTable {
                 if add_ft && !e.uses_ft_exempted {
                     e.uses_ft_exempted = true;
                     changed = true;
+                }
+                if !add_obs_ft_a6.is_none() {
+                    let prev = e.observed_ft_a6.clone();
+                    e.observed_ft_a6.merge(&add_obs_ft_a6);
+                    if e.observed_ft_a6 != prev {
+                        changed = true;
+                    }
                 }
             }
             if !changed {
@@ -3920,6 +3991,11 @@ struct InstanceScan {
     /// Union of all certification assumptions relied upon anywhere in this
     /// instance and its entered children (WP-5271, WP-5274).
     all_assumptions: PlacementAssumptions,
+    /// Guard-arm A6 receipts for observed conditional feature-test/0 wrappers
+    /// relied upon at conditional or mention sites in source order (WP-5380).
+    observed_ft_a6: Vec<(Loc, A6Deps)>,
+    /// Union of `observed_ft_a6` across this instance (for guard-skipped re-entry).
+    all_observed_ft_a6: A6Deps,
 }
 
 impl InstanceScan {
@@ -4192,6 +4268,18 @@ impl InstanceScan {
         out
     }
 
+    fn observed_ft_a6_in(&self, lo: Loc, at: Loc) -> A6Deps {
+        let start = self.observed_ft_a6.partition_point(|(loc, _)| *loc < lo);
+        let mut out = A6Deps::None;
+        for (loc, deps) in &self.observed_ft_a6[start..] {
+            if *loc >= at {
+                break;
+            }
+            out.merge(deps);
+        }
+        out
+    }
+
     fn is_inside_closed_chain_in(&self, loc: Loc, g_lo: Loc, g_hi: Loc) -> bool {
         self.closed_chains.iter().any(|c| {
             g_lo <= c.opener_hash
@@ -4312,6 +4400,15 @@ pub(crate) struct ConfigScopeIndex {
     skipped_sources: Option<Box<SourceManager>>,
     a7: a7::Index,
     definition_credits: FxHashMap<String, A6Deps>,
+    /// Canonical set of open macro names (`NameEntry::is_open()`, i.e. named by
+    /// `-D`/`-U` or in `E` across live and skipped read definitions), or `None`
+    /// when the table fell closed (`all_unstable`, incomplete reach, BMI image,
+    /// or `defined` in macro). Reused by A2' neutrality eligibility (WP-5380).
+    open_names: Option<FxHashSet<String>>,
+    /// Per-operand A6 guard-arm receipts for identifiers kept out of
+    /// `open_names` by an observed conditional `#ifndef`-guarded feature-test/0
+    /// wrapper (WP-5380).
+    observed_ft_wrapper_arms: FxHashMap<String, A6Deps>,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -4351,6 +4448,9 @@ pub(crate) struct ConfigScopeIndex {
     file_live_boundary_a6_deps: FxHashMap<FileId, A6Deps>,
     /// Union of skipped-include assumptions across entered instances of `FileId`.
     file_assumptions: FxHashMap<FileId, PlacementAssumptions>,
+    /// Union of observed conditional feature-test wrapper A6 guard arms across
+    /// entered instances of `FileId` (for guard-skipped re-entry, WP-5380).
+    file_observed_ft_a6: FxHashMap<FileId, A6Deps>,
     /// Non-prefix live entered user instances of `FileId` that establish a
     /// strict A4 guard shield or unconditional `#pragma once`: `(base, sigma)`.
     file_live_shielded_instances: FxHashMap<FileId, Vec<(Loc, Loc)>>,
@@ -4629,50 +4729,40 @@ impl SkippedHeaderCache {
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    fn lex_transitive(
+    fn lex_single_file(
         &mut self,
-        sm: &SourceManager,
-        lookup: &dyn SkippedIncludeLookup,
         interner: &Interner,
         opts: LexOptions,
-        hdr: ResolvedSkippedHeader,
+        hdr: &ResolvedSkippedHeader,
         witness: Option<CondWitness>,
         outer_non_live: Option<CondWitness>,
         site_hash: Loc,
         file_guard_sites: &FxHashMap<FileId, (u32, u32)>,
         table: &mut NameTable,
         deferred: &mut Pass1Deferred,
-        depth: usize,
-    ) -> bool {
-        if self.files.contains_key(&hdr.key) {
-            let mut seen = FxHashSet::default();
-            self.record_cached_macro_ops_a6(&hdr.key, outer_non_live, site_hash, table, &mut seen);
-            return true;
-        }
-        if self.visiting.contains(&hdr.key) {
-            return true;
-        }
-        if depth >= MAX_SKIPPED_DEPTH
-            || self.files_lexed >= MAX_SKIPPED_FILES
+    ) -> Option<(SkippedFileRaw, Vec<PendingSkippedChild>)> {
+        // Cost-bounding fail-closed limits: exceeding the file, byte, or token
+        // budget conservatively aborts lexing so callers refuse exemptions and
+        // retain their `SkippedInclude` receipts.
+        if self.files_lexed >= MAX_SKIPPED_FILES
             || self.bytes_lexed.saturating_add(hdr.text.len()) > MAX_SKIPPED_BYTES
             || self.tokens_lexed >= MAX_SKIPPED_TOKENS
         {
             self.any_budget_exceeded = true;
-            return false;
+            return None;
         }
         let Ok(sfid) = self.scratch_sm.add_virtual(&hdr.search_name, hdr.text.to_string()) else {
             self.any_budget_exceeded = true;
-            return false;
+            return None;
         };
         let Some(len) = self.scratch_sm.file_len(sfid) else {
             self.any_budget_exceeded = true;
-            return false;
+            return None;
         };
         let sbase = self.scratch_sm.loc(sfid, 0);
         let own_guard = hdr.sm_file.and_then(|fid| file_guard_sites.get(&fid).copied());
         self.files_lexed += 1;
         self.bytes_lexed += hdr.text.len();
-        self.visiting.insert(hdr.key.clone());
 
         let mut events = Vec::new();
         let mut cond_kinds = Vec::new();
@@ -4995,7 +5085,66 @@ impl SkippedHeaderCache {
             }
         }
 
-        if !budget_exceeded {
+        Some((
+            SkippedFileRaw {
+                sm_file: hdr.sm_file,
+                budget_exceeded,
+                has_lex_error,
+                events,
+                cond_kinds,
+                cond_norms,
+                child_edges,
+                expressions,
+                macro_ops,
+            },
+            pending_children,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lex_transitive(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        interner: &Interner,
+        opts: LexOptions,
+        hdr: ResolvedSkippedHeader,
+        witness: Option<CondWitness>,
+        outer_non_live: Option<CondWitness>,
+        site_hash: Loc,
+        file_guard_sites: &FxHashMap<FileId, (u32, u32)>,
+        table: &mut NameTable,
+        deferred: &mut Pass1Deferred,
+        depth: usize,
+    ) -> bool {
+        if self.files.contains_key(&hdr.key) {
+            let mut seen = FxHashSet::default();
+            self.record_cached_macro_ops_a6(&hdr.key, outer_non_live, site_hash, table, &mut seen);
+            return true;
+        }
+        if self.visiting.contains(&hdr.key) {
+            return true;
+        }
+        if depth >= MAX_SKIPPED_DEPTH {
+            self.any_budget_exceeded = true;
+            return false;
+        }
+        let Some((mut raw, pending_children)) = self.lex_single_file(
+            interner,
+            opts,
+            &hdr,
+            witness,
+            outer_non_live,
+            site_hash,
+            file_guard_sites,
+            table,
+            deferred,
+        ) else {
+            return false;
+        };
+        self.visiting.insert(hdr.key.clone());
+
+        if !raw.budget_exceeded {
             for (edge_idx, cname, cangled) in pending_children {
                 let edge = match lookup.resolve_skipped(sm, &cname, cangled, Some(&hdr.search_name))
                 {
@@ -5026,26 +5175,14 @@ impl SkippedHeaderCache {
                         }
                     }
                 };
-                child_edges[edge_idx] = edge;
+                raw.child_edges[edge_idx] = edge;
             }
         }
 
         self.visiting.remove(&hdr.key);
-        self.files.insert(
-            hdr.key,
-            SkippedFileRaw {
-                sm_file: hdr.sm_file,
-                budget_exceeded,
-                has_lex_error,
-                events,
-                cond_kinds,
-                cond_norms,
-                child_edges,
-                expressions,
-                macro_ops,
-            },
-        );
-        !budget_exceeded
+        let ok = !raw.budget_exceeded;
+        self.files.insert(hdr.key, raw);
+        ok
     }
 
     /// True iff any skipped `#include` site (or transitive child edge) could
@@ -6385,6 +6522,15 @@ fn eval_skipped_file_local(
 
                 let Some(entry) = table.entries.get(&sym).filter(|e| e.has_def() || e.is_open())
                 else {
+                    if table.observed_ft_arms.contains_key(&sym) {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.arm_non_inert = true;
+                            frame.arm_non_inert_a5 = true;
+                        } else {
+                            top_non_inert = true;
+                            top_non_inert_a5 = true;
+                        }
+                    }
                     if table.feature_test_exempted.contains(&sym) {
                         if let Some(frame) = stack.last_mut() {
                             frame
@@ -6414,8 +6560,8 @@ fn eval_skipped_file_local(
                     frame.arm_has_non_block_head_kw = true;
                 }
 
-                let mut is_hot = entry.hot;
-                let mut is_hot_a5 = entry.hot_a5;
+                let mut is_hot = entry.hot || !entry.observed_ft_a6.is_none();
+                let mut is_hot_a5 = entry.hot_a5 || !entry.observed_ft_a6.is_none();
                 let mut mention_a5_deps =
                     if entry.hot && !entry.hot_a5 { entry.a5_deps.clone() } else { A5Deps::None };
                 let mut is_unstable = entry.unstable || table.all_unstable;
@@ -6772,6 +6918,8 @@ impl ConfigScopeIndex {
                 skipped_sources: None,
                 a7: a7::Index::default(),
                 definition_credits: FxHashMap::default(),
+                open_names: None,
+                observed_ft_wrapper_arms: FxHashMap::default(),
                 has_bmi_image: true,
                 any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
@@ -6788,6 +6936,7 @@ impl ConfigScopeIndex {
                 file_live_ends_at_boundary: FxHashMap::default(),
                 file_live_boundary_a6_deps: FxHashMap::default(),
                 file_assumptions: FxHashMap::default(),
+                file_observed_ft_a6: FxHashMap::default(),
                 file_live_shielded_instances: FxHashMap::default(),
                 rule_e_skipped_assumptions: Vec::new(),
                 rule_e_a5_skipped_sites: Vec::new(),
@@ -7090,6 +7239,7 @@ impl ConfigScopeIndex {
         // / `#elif` expressions) once all read `#define`s and include guards
         // have been settled, before `table.finalize()`.
         let mut ft_wrappers: FxHashMap<Symbol, usize> = FxHashMap::default();
+        let mut observed_ft_wrappers: FxHashMap<Symbol, (usize, A6Deps)> = FxHashMap::default();
         if !table.all_unstable {
             for (&sym, e) in &table.entries {
                 if e.user_def
@@ -7103,6 +7253,26 @@ impl ConfigScopeIndex {
                     && let Some(arity) = pure_feature_test_wrapper_arity(&interner, canon)
                 {
                     ft_wrappers.insert(sym, arity);
+                } else if enable_observed
+                    && !has_bmi_image
+                    && table.defined_in_macro == DefinedInMacro::Absent
+                    && let Some((arity, guard_deps)) = find_conditional_ft_wrapper_guard(
+                        ast,
+                        sm,
+                        pp,
+                        &interner,
+                        opts,
+                        sym,
+                        e,
+                        &confirmed_guards,
+                        &cond_arm_map,
+                        &skipped_cache,
+                        &deferred,
+                        &table,
+                    )
+                {
+                    ft_wrappers.insert(sym, arity);
+                    observed_ft_wrappers.insert(sym, (arity, guard_deps));
                 }
             }
         }
@@ -7129,21 +7299,35 @@ impl ConfigScopeIndex {
                     allow_hosted_stdint_a6: enable_observed,
                 },
             );
-            ft_wrappers.retain(|id, _| !table.entries[id].is_open());
+            ft_wrappers.retain(|id, _| {
+                !table.entries[id].is_open() || observed_ft_wrappers.contains_key(id)
+            });
             if !complete || previous == ft_wrappers.len() {
                 break complete;
             }
         };
         drop(reach);
         let mut ft_assumption_sites: FxHashMap<Loc, Vec<Loc>> = FxHashMap::default();
+        let mut observed_ft_wrapper_arms: FxHashMap<String, A6Deps> = FxHashMap::default();
         for &(base, hash) in &deferred.direct_ft_sites {
             ft_assumption_sites.entry(base).or_default().push(hash);
         }
         for call in &deferred.wrapper_calls {
             let exempted = ft_wrappers.get(&call.wrapper) == Some(&call.arity);
             if exempted && !call.arg_idents.is_empty() {
+                let obs_guard = observed_ft_wrappers
+                    .get(&call.wrapper)
+                    .filter(|(arity, _)| *arity == call.arity)
+                    .map(|(_, deps)| deps);
                 for &sym in &call.arg_idents {
                     table.feature_test_exempted.insert(sym);
+                    if let Some(guard_deps) = obs_guard {
+                        table.observed_ft_arms.entry(sym).or_default().merge(guard_deps);
+                        observed_ft_wrapper_arms
+                            .entry(interner.as_str(sym).to_owned())
+                            .or_default()
+                            .merge(guard_deps);
+                    }
                 }
                 if let Some((base, hash)) = call.live_site {
                     ft_assumption_sites.entry(base).or_default().push(hash);
@@ -7494,6 +7678,8 @@ impl ConfigScopeIndex {
                     has_opaque_macro_effect: false,
                     assumptions: Vec::new(),
                     all_assumptions: PlacementAssumptions::NONE,
+                    observed_ft_a6: Vec::new(),
+                    all_observed_ft_a6: A6Deps::None,
                 },
             );
         }
@@ -7648,6 +7834,7 @@ impl ConfigScopeIndex {
         let mut file_live_ends_at_boundary: FxHashMap<FileId, bool> = FxHashMap::default();
         let mut file_live_boundary_a6_deps: FxHashMap<FileId, A6Deps> = FxHashMap::default();
         let mut file_assumptions: FxHashMap<FileId, PlacementAssumptions> = FxHashMap::default();
+        let mut file_observed_ft_a6: FxHashMap<FileId, A6Deps> = FxHashMap::default();
         let mut file_live_shielded_instances: FxHashMap<FileId, Vec<(Loc, Loc)>> =
             FxHashMap::default();
         for &(file, _) in &sys_files {
@@ -7668,6 +7855,9 @@ impl ConfigScopeIndex {
                     .entry(f)
                     .or_insert(PlacementAssumptions::NONE)
                     .insert(scan.all_assumptions);
+                if !scan.all_observed_ft_a6.is_none() {
+                    file_observed_ft_a6.entry(f).or_default().merge(&scan.all_observed_ft_a6);
+                }
                 if !prefix_bases.contains(&base)
                     && !scan.row_mismatch
                     && let Some(sigma) = scan.shield_at
@@ -7732,6 +7922,18 @@ impl ConfigScopeIndex {
         }
 
         let definition_credits = table.definition_credits(sm, pp, &interner, &cond_arm_map);
+        let table_closed_ok = !table.all_unstable
+            && complete
+            && !has_bmi_image
+            && table.defined_in_macro == DefinedInMacro::Absent;
+        let open_names = table_closed_ok.then(|| {
+            table
+                .entries
+                .iter()
+                .filter(|(_, e)| e.is_open())
+                .map(|(&sym, _)| interner.as_str(sym).to_owned())
+                .collect()
+        });
         let conditional_members = conditional_last_member::closed_chains(
             pp,
             &interner,
@@ -7754,6 +7956,8 @@ impl ConfigScopeIndex {
                 .then(|| Box::new(skipped_cache.scratch_sm)),
             a7,
             definition_credits,
+            open_names,
+            observed_ft_wrapper_arms,
             has_bmi_image,
             any_unread_skipped_include,
             macro_sites: table.macro_sites.finish(&interner),
@@ -7771,6 +7975,7 @@ impl ConfigScopeIndex {
             file_live_ends_at_boundary,
             file_live_boundary_a6_deps,
             file_assumptions,
+            file_observed_ft_a6,
             file_live_shielded_instances,
             rule_e_skipped_assumptions,
             rule_e_a5_skipped_sites,
@@ -10023,6 +10228,10 @@ fn check_instance_in_span_exempt(
             }
         };
         extra.insert_assumptions(inst.assumptions_in(lo, at));
+        let ft_a6 = inst.observed_ft_a6_in(lo, at);
+        if !ft_a6.is_none() {
+            extra.record_a6(&ft_a6);
+        }
         cs.a7.record(base, lo..at, options, &mut extra, None, None)?;
         return Ok(extra);
     };
@@ -10207,6 +10416,10 @@ fn check_instance_in_span_exempt(
     }
 
     extra.insert_assumptions(inst.assumptions_in(lo, at));
+    let ft_a6 = inst.observed_ft_a6_in(lo, at);
+    if !ft_a6.is_none() {
+        extra.record_a6(&ft_a6);
+    }
     cs.a7.record(base, lo..at, options, &mut extra, Some(sink), cs.skipped_sources.as_deref())?;
     Ok(extra)
 }
@@ -10991,19 +11204,14 @@ fn check_gap_r4(
         }
         let boundary_ok =
             opt_file.and_then(|f| cs.file_ends_at_boundary.get(&f).copied()).unwrap_or(false);
+        let mut admitted_file: Option<FileId> = None;
         if boundary_ok {
-            if let Some(f) = opt_file
-                && let Some(&a) = cs.file_assumptions.get(&f)
-            {
-                evidence.insert_assumptions(a);
-            }
+            admitted_file = opt_file;
         } else if let Some(f) = opt_file
             && is_guard_reentry_guaranteed_skipped(sm, pp, index, cs, base, hash, f)
         {
             evidence.insert_assumptions(PlacementAssumptions::A4_GUARD_REENTRY);
-            if let Some(&a) = cs.file_assumptions.get(&f) {
-                evidence.insert_assumptions(a);
-            }
+            admitted_file = Some(f);
         } else if options.a6_observed_configurations
             && let Some(f) = opt_file
             && cs.file_live_ends_at_boundary.get(&f).copied().unwrap_or(false)
@@ -11013,9 +11221,7 @@ fn check_gap_r4(
             if let Some(deps) = deps_opt {
                 evidence.record_a6(deps);
             }
-            if let Some(&a) = cs.file_assumptions.get(&f) {
-                evidence.insert_assumptions(a);
-            }
+            admitted_file = Some(f);
             if let Some(sink) = sink.as_deref_mut() {
                 let site = site_of_directive_line(sm, hash);
                 sink.push_hazard(PlacementHazard {
@@ -11058,6 +11264,14 @@ fn check_gap_r4(
             });
         } else {
             return Err((PlacementReason::UnknownText, HazardCause::Other));
+        }
+        if let Some(f) = admitted_file {
+            if let Some(&a) = cs.file_assumptions.get(&f) {
+                evidence.insert_assumptions(a);
+            }
+            if let Some(ft_a6) = cs.file_observed_ft_a6.get(&f) {
+                evidence.record_a6(ft_a6);
+            }
         }
     }
 
@@ -12432,6 +12646,265 @@ fn pure_feature_test_wrapper_arity(interner: &Interner, canon: &CanonDef) -> Opt
     }
     (paren_depth == 0 && ft_depth == 0 && saw_ft_op && saw_param_in_ft)
         .then_some(canon.params.len())
+}
+
+/// Returns `Some(arity)` iff `canon` is a non-variadic function-like macro
+/// taking `arity >= 1` parameters whose body (ignoring balanced outer
+/// parentheses) is the constant integer `0` (WP-5380).
+fn zero_wrapper_arity(canon: &CanonDef) -> Option<usize> {
+    if !canon.func_like || canon.variadic || canon.params.is_empty() {
+        return None;
+    }
+    let mut toks = canon.tokens.as_slice();
+    while let [CanonTok::Punct(Punct::LParen), mid @ .., CanonTok::Punct(Punct::RParen)] = toks {
+        toks = mid;
+    }
+    matches!(toks, [CanonTok::PpNumber(s)] if s == "0").then_some(canon.params.len())
+}
+
+/// Returns `true` iff `cond` is a `Taken` `#ifndef name` / `#if !defined(name)`
+/// / `#if !defined name` directive.
+/// Extracts the guard macro name `M` from a taken `#ifndef M`, `#if !defined M`,
+/// or `#if !defined(M)` directive.
+fn taken_ifndef_guard_name(
+    sm: &SourceManager,
+    opts: LexOptions,
+    cond: &kiln_pp::Conditional,
+) -> Option<String> {
+    if cond.outcome() != CondOutcome::Taken {
+        return None;
+    }
+    let syms = Interner::new();
+    let toks = short_range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
+    let defined = TokKind::Identifier(syms.intern("defined"));
+    let kinds: Vec<_> = toks.iter().map(|t| t.kind).collect();
+    let id = match (cond.kind(), kinds.as_slice()) {
+        (CondKind::Ifndef, [TokKind::Identifier(id)]) => *id,
+        (CondKind::If, [TokKind::Punct(Punct::Exclaim), d, TokKind::Identifier(id)])
+            if *d == defined =>
+        {
+            *id
+        }
+        (
+            CondKind::If,
+            [
+                TokKind::Punct(Punct::Exclaim),
+                d,
+                TokKind::Punct(Punct::LParen),
+                TokKind::Identifier(id),
+                TokKind::Punct(Punct::RParen),
+            ],
+        ) if *d == defined => *id,
+        _ => return None,
+    };
+    Some(syms.as_str(id).to_owned())
+}
+
+fn is_taken_ifndef_guard_for(
+    sm: &SourceManager,
+    opts: LexOptions,
+    cond: &kiln_pp::Conditional,
+    name: &str,
+) -> bool {
+    taken_ifndef_guard_name(sm, opts, cond).as_deref() == Some(name)
+}
+
+/// Under A6 (`observed == true`), checks whether `sym` is a conditional
+/// `#ifndef`-guarded feature-test/0 wrapper (such as `LLVM_HAS_CPP_ATTRIBUTE`)
+/// whose operands may be kept out of `E` by charging the `#ifndef` guard's
+/// untaken arm(s) (WP-5380).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn find_conditional_ft_wrapper_guard(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    interner: &Interner,
+    opts: LexOptions,
+    sym: Symbol,
+    e: &NameEntry,
+    confirmed_guards: &FxHashSet<CondIx>,
+    cond_arm_map: &CondArmMap,
+    skipped_cache: &SkippedHeaderCache,
+    deferred: &Pass1Deferred,
+    table: &NameTable,
+) -> Option<(usize, A6Deps)> {
+    let FtOrZeroState::Valid { arity, saw_ft: true } = e.ft_or_zero_state else {
+        return None;
+    };
+    // `-DW` makes `#ifndef W` untaken (rejected by `DefSource::File` and
+    // `live_count == 0` below); `-UW` leaves `#ifndef W` taken and charging its
+    // untaken arm excludes any `-DW` configuration.
+    if !e.user_def
+        || e.platform_def
+        || e.defined_in_prefix
+        || e.has_undef
+        || table.pragma_pushed_or_popped.contains(&sym)
+    {
+        return None;
+    }
+    let name = interner.as_str(sym);
+    let ast_syms = ast.symbols();
+
+    // Collect every live and skipped `#define` of `name` and verify they all
+    // sit inside the same single `Taken` `#ifndef name` guard arm.
+    let mut guard_opener: Option<CondIx> = None;
+    let mut def_arms: FxHashSet<CondIx> = FxHashSet::default();
+    let mut live_def_conds: Vec<CondIx> = Vec::new();
+    let mut live_count = 0usize;
+
+    let find_guard_for = |start_cond: CondIx| -> Option<(CondIx, Vec<CondIx>)> {
+        let chain: Vec<CondIx> =
+            std::iter::successors(Some(start_cond), |&c| pp.enclosing(c)).collect();
+        let pos =
+            chain.iter().rposition(|&c| is_taken_ifndef_guard_for(sm, opts, pp.cond(c), name))?;
+        let opener = chain[pos];
+        if !chain[pos + 1..].iter().all(|c| confirmed_guards.contains(c)) {
+            return None;
+        }
+        Some((opener, chain[..pos].to_vec()))
+    };
+
+    for d in pp.defs() {
+        if ast_syms.as_str(d.def.name()) != name {
+            continue;
+        }
+        if d.source != DefSource::File
+            || d.def.is_builtin()
+            || sm.is_in_system_header(d.hash)
+            || !d.def.is_function_like()
+            || d.def.is_variadic()
+            || d.def.params().len() != arity
+        {
+            return None;
+        }
+        let c = pp.cond_at(sm, d.hash)?;
+        let (opener, inner) = find_guard_for(c)?;
+        if let Some(prev) = guard_opener {
+            if prev != opener {
+                return None;
+            }
+        } else {
+            guard_opener = Some(opener);
+        }
+        for &ic in &inner {
+            def_arms.insert(ic);
+        }
+        live_def_conds.push(c);
+        live_count += 1;
+    }
+    if live_count == 0 {
+        return None;
+    }
+
+    for row in pp.skipped_macros() {
+        if row.name() != Some(name) {
+            continue;
+        }
+        if !row.is_define() || !row.function_like || sm.is_in_system_header(row.hash) {
+            return None;
+        }
+        let c = row.cond()?;
+        let (opener, inner) = find_guard_for(c)?;
+        if guard_opener != Some(opener) {
+            return None;
+        }
+        for &ic in &inner {
+            def_arms.insert(ic);
+        }
+    }
+
+    let guard_opener = guard_opener?;
+    let (guard_file, _) = sm.offset_of(pp.cond(guard_opener).hash)?;
+    // Reject any OTHER skipped user header that defines or undefs `sym`; a
+    // skipped transitive re-inclusion of `guard_file` itself (e.g. a skipped
+    // platform header that also `#include`s `Compiler.h`) is the same already-
+    // verified file.
+    if skipped_cache
+        .files
+        .values()
+        .any(|f| f.sm_file != Some(guard_file) && f.macro_ops.iter().any(|&(n, _)| n == sym))
+    {
+        return None;
+    }
+    // Locate the guard's closing `#endif`.
+    let mut cur = guard_opener;
+    let guard_endif = loop {
+        let next = pp.cond(cur).next()?;
+        if pp.cond(next).kind() == CondKind::Endif {
+            if pp.cond(next).outcome() != CondOutcome::Closes {
+                return None;
+            }
+            break next;
+        }
+        cur = next;
+    };
+
+    // Every inner conditional chain strictly inside `guard_opener` enclosing a
+    // live `#define` must have an explicit `#else` arm and every arm of that
+    // chain must contain a verified `#define` of `name`.
+    for start_c in live_def_conds {
+        for c in std::iter::successors(Some(start_c), |&x| pp.enclosing(x)) {
+            if c == guard_opener {
+                break;
+            }
+            let inner_opener = pp.cond(c).opener().unwrap_or(c);
+            let mut saw_else = false;
+            let mut arm = inner_opener;
+            loop {
+                let kind = pp.cond(arm).kind();
+                if kind == CondKind::Endif {
+                    if pp.cond(arm).outcome() != CondOutcome::Closes {
+                        return None;
+                    }
+                    break;
+                }
+                if kind == CondKind::Else {
+                    saw_else = true;
+                }
+                if !def_arms.contains(&arm) {
+                    return None;
+                }
+                arm = pp.cond(arm).next()?;
+            }
+            if !saw_else {
+                return None;
+            }
+        }
+    }
+
+    // Verify all calls to `sym` occur in live files strictly after
+    // `guard_endif` (or in a skipped re-inclusion of `guard_file` itself).
+    // Mismatched-arity calls are never exempted by `cond_reach` or the
+    // `wrapper_calls` exemption loop (both require exact `arity`), matching
+    // unconditional Rule 2 wrappers; checking position on all calls is
+    // conservative.
+    let guard_end_hash = pp.cond(guard_endif).hash;
+    let mut saw_call = false;
+    for call in &deferred.wrapper_calls {
+        if call.wrapper != sym {
+            continue;
+        }
+        if let Some(ref key) = call.skipped_key {
+            if skipped_cache.files.get(key).is_none_or(|f| f.sm_file != Some(guard_file)) {
+                return None;
+            }
+            continue;
+        }
+        let (_, call_hash) = call.live_site?;
+        if kiln_ast::decl_order::tu_cmp(sm, guard_end_hash, call_hash) != std::cmp::Ordering::Less {
+            return None;
+        }
+        saw_call = true;
+    }
+    if !saw_call {
+        return None;
+    }
+
+    let guard_deps = cond_arm_map.non_live_arms_of_chain(sm, pp, guard_opener);
+    match &guard_deps {
+        A6Deps::Known(arms) if !arms.is_empty() => Some((arity, guard_deps)),
+        _ => None,
+    }
 }
 
 /// Returns true iff `canon` contains a `_Pragma` token that is not an
@@ -14800,6 +15273,8 @@ fn analyze_instance(
             has_opaque_macro_effect: true,
             assumptions: Vec::new(),
             all_assumptions: PlacementAssumptions::NONE,
+            observed_ft_a6: Vec::new(),
+            all_observed_ft_a6: A6Deps::None,
         };
     }
     let cxx_sym = interner.intern("__cplusplus");
@@ -14829,6 +15304,8 @@ fn analyze_instance(
     let mut skipped_guard_children: Vec<(Loc, Option<FileId>)> = Vec::new();
     let mut assumptions: Vec<(Loc, PlacementAssumptions)> = Vec::new();
     let mut all_assumptions = PlacementAssumptions::NONE;
+    let mut observed_ft_a6: Vec<(Loc, A6Deps)> = Vec::new();
+    let mut all_observed_ft_a6 = A6Deps::None;
     for &loc in ft_assumption_sites {
         assumptions.push((loc, PlacementAssumptions::A3_FEATURE_TEST_OPERAND));
         all_assumptions.insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
@@ -15681,6 +16158,10 @@ fn analyze_instance(
                                 assumptions.push((tok_hash, child.all_assumptions));
                                 all_assumptions.insert(child.all_assumptions);
                             }
+                            if !child.all_observed_ft_a6.is_none() {
+                                observed_ft_a6.push((tok_hash, child.all_observed_ft_a6.clone()));
+                                all_observed_ft_a6.merge(&child.all_observed_ft_a6);
+                            }
                             all_macro_ops.extend(child.all_macro_ops.iter().copied());
                             has_opaque_macro_effect |= child.has_opaque_macro_effect;
                             for f in &mut cond_stack {
@@ -16253,6 +16734,10 @@ fn analyze_instance(
                         assumptions.push((span.lo, PlacementAssumptions::A3_FEATURE_TEST_OPERAND));
                         all_assumptions.insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
                     }
+                    if let Some(deps) = table.observed_ft_arms.get(&sym) {
+                        observed_ft_a6.push((span.lo, deps.clone()));
+                        all_observed_ft_a6.merge(deps);
+                    }
                     at_boundary = false;
                     if all_live {
                         live_at_boundary = false;
@@ -16405,9 +16890,13 @@ fn analyze_instance(
                         )
                     });
                 if num_groups == 0
-                    && let Some(arms) = table.numeric_mentions.get(&sym)
+                    && let Some((arms, extra_a)) = table.numeric_mentions.get(&sym)
                 {
                     numeric_arms.merge(arms);
+                    if !extra_a.is_empty() {
+                        assumptions.push((span.lo, *extra_a));
+                        all_assumptions.insert(*extra_a);
+                    }
                     is_hot_a5 = false;
                     mention_a5_deps = A5Deps::single(interner.as_str(sym));
                 } else if static_paste_closed {
@@ -16715,6 +17204,10 @@ fn analyze_instance(
                 } else if !is_hot && entry.uses_ft_exempted {
                     assumptions.push((span.lo, PlacementAssumptions::A3_FEATURE_TEST_OPERAND));
                     all_assumptions.insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
+                }
+                if !entry.observed_ft_a6.is_none() {
+                    observed_ft_a6.push((span.lo, entry.observed_ft_a6.clone()));
+                    all_observed_ft_a6.merge(&entry.observed_ft_a6);
                 }
 
                 // Locally-Fixed or closed-bracket, non-hot, Rule-B-clean user
@@ -17039,6 +17532,7 @@ fn analyze_instance(
     unterminated.sort_unstable_by_key(|h| h.at);
     macro_ops.sort_by_key(|op| op.hash);
     assumptions.sort_by_key(|&(loc, _)| loc);
+    observed_ft_a6.sort_by_key(|(loc, _)| *loc);
 
     InstanceScan {
         row_mismatch: false,
@@ -17068,6 +17562,8 @@ fn analyze_instance(
         has_opaque_macro_effect,
         assumptions,
         all_assumptions,
+        observed_ft_a6,
+        all_observed_ft_a6,
     }
 }
 
@@ -18084,7 +18580,7 @@ fn scan_macro_group(
                         .filter(|_| !followed_by_group && blocked_depth.is_none())
                         .and_then(|arms| Some((arms, table.numeric_mentions.get(&sym)?)));
                     let credited = numeric.is_some();
-                    if let Some((arms, proof)) = numeric {
+                    if let Some((arms, (proof, _))) = numeric {
                         arms.merge(proof);
                         set_hot(ae.hot_cause.unwrap_or(HazardCause::Other), false);
                         a5_deps.merge(&A5Deps::single(sym_str));
@@ -19323,6 +19819,689 @@ fn short_range_tokens(
     }
 }
 
+/// Controls whether `check_skipped_inclusions_for_neutrality` may exempt
+/// unentered angled `PlatformSystem` skipped includes (WP-5380).
+#[derive(Clone, Copy)]
+pub(super) enum A2NeutralityMode<'a> {
+    /// Never exempt skipped includes.
+    None,
+    /// Exempt `PlatformSystem` angled skipped includes iff `root` passes
+    /// [`macro_is_non_system`] (A2'(i) or A2'(iii)), merging any observed
+    /// conditional feature-test wrapper guard arms into the returned A6 deps.
+    NonSystem(&'a str),
+    /// Exempt `PlatformSystem` angled skipped includes under A2'(i) or A2'(ii)
+    /// for an audited `<stdint.h>` integer-limit macro already verified by
+    /// `numeric_fallback::is_audited_platform_stdint_macro`.
+    AuditedStdint,
+    /// Exempt `PlatformSystem` angled `Found` skipped includes only when their
+    /// full transitive include closure in `SkippedHeaderCache` is proved inert
+    /// for every macro name in `watched` (no A2' assumption).
+    StdintClosure(&'a [&'a str]),
+}
+
+/// Returns `Some(extra_a6)` iff `root` is eligible for the A2' platform-system
+/// skipped include exemption (`spec/ast.md` §4.3.1), reusing the observed
+/// `ConfigScopeIndex::open_names` classification (named by `-D`/`-U`, or in `E`
+/// across all live and skipped read definitions, with observed conditional
+/// `#ifndef`-guarded feature-test/0 wrappers charging their guard arms in
+/// `extra_a6`):
+/// - **A2'(i) (live user macro):** `root` has at least one live definition, and
+///   `root` plus every macro transitively referenced in its live replacement
+///   lists has only non-system file definitions, no system-header skipped
+///   definitions or `#undef`s, and no open undefined body identifier; OR
+/// - **A2'(iii) (absent non-open name):** `root` has no live definition, no
+///   skipped definition or `#undef`, no live `#undef`, no macro-stack event,
+///   and is not open in `ConfigScopeIndex::open_names`.
+fn macro_is_non_system(
+    ast: &Ast,
+    sm: &SourceManager,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    root: &str,
+) -> Option<A6Deps> {
+    let cs_cell: OnceCell<Option<&ConfigScopeIndex>> = OnceCell::new();
+    let get_cs = || {
+        *cs_cell.get_or_init(|| {
+            let pindex = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
+                super::source_instances(sm, pp)
+            })?;
+            Some(a7::any_observed_or_build(ast, sm, pp, pindex))
+        })
+    };
+
+    let root_has_live_def = index.defs_by_name.get(root).is_some_and(|defs| !defs.is_empty());
+    if !root_has_live_def {
+        // `eval_local_root` has already returned `Unknown(PushPopMacro)` or
+        // `Unknown(SkippedDefine)` for any live stack event or skipped
+        // `#define` on an undefined root. Still reject skipped `#undef`, live
+        // `#undef`, and any name open in `ConfigScopeIndex::open_names`.
+        if pp.skipped_macros().iter().any(|row| row.name() == Some(root))
+            || pp.undefs().iter().any(|u| index.syms.as_str(u.name) == root)
+        {
+            return None;
+        }
+        let cs = get_cs()?;
+        let open = cs.open_names.as_ref()?;
+        if open.contains(root) {
+            return None;
+        }
+        let extra = cs.observed_ft_wrapper_arms.get(root).cloned().unwrap_or(A6Deps::None);
+        return Some(extra);
+    }
+
+    let mut extra = A6Deps::None;
+    let mut stack: Vec<&str> = vec![root];
+    let mut seen: FxHashSet<&str> = FxHashSet::default();
+    while let Some(name) = stack.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        if let Some(defs) = index.defs_by_name.get(name) {
+            for d in defs {
+                if d.source != DefSource::File
+                    || d.def.is_builtin()
+                    || sm.is_in_system_header(d.hash)
+                {
+                    return None;
+                }
+                for tok in d.def.body() {
+                    if let TokKind::Identifier(id) = tok.kind
+                        && !d.def.params().contains(&id)
+                    {
+                        let callee = index.syms.as_str(id);
+                        if index.all_macro_names.contains(callee) {
+                            stack.push(callee);
+                        } else {
+                            let cs = get_cs()?;
+                            let open = cs.open_names.as_ref()?;
+                            if open.contains(callee) {
+                                return None;
+                            }
+                            if let Some(ft_a6) = cs.observed_ft_wrapper_arms.get(callee) {
+                                extra.merge(ft_a6);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(rows) = index.skipped_defines.get(name)
+            && rows.iter().any(|row| sm.is_in_system_header(row.hash))
+        {
+            return None;
+        }
+        if pp
+            .undefs()
+            .iter()
+            .any(|u| index.syms.as_str(u.name) == name && sm.is_in_system_header(u.hash))
+        {
+            return None;
+        }
+    }
+    Some(extra)
+}
+
+/// Returns `true` iff `sinc` is a resolved angled `#include <...>`
+/// (`SkippedIncResolution::Found(_)`) whose `SkippedIncludeLookup` classifies
+/// the target as `SkippedLookupResult::PlatformSystem`.
+///
+/// Always resolves through `SkippedIncludeLookup::resolve_skipped` — never
+/// short-circuits on `sm.is_in_system_header(sinc.hash)` — so a `-I` user
+/// directory shadowing `<cfg.h>` inside a `-isystem` header is never dropped.
+fn skipped_include_is_a2_platform(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    sinc: &kiln_pp::SkippedInclusion,
+) -> bool {
+    if sinc.kind != IncKind::Include
+        || sinc.operand_kind != SkippedIncOperandKind::HeaderName
+        || !matches!(sinc.resolution, SkippedIncResolution::Found(_))
+    {
+        return false;
+    }
+    let Some(inner) = sinc.written.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    let Some(lookup) = pp.skipped_include_lookup() else {
+        return false;
+    };
+    let includer = sm.offset_of(sinc.hash).map(|(fid, _)| sm.include_search_name(fid));
+    matches!(
+        lookup.resolve_skipped(sm, inner, true, includer),
+        SkippedLookupResult::PlatformSystem { .. }
+    )
+}
+
+type PendingSkippedChild = (usize, String, bool);
+
+/// Per-file entry in [`NoopFileTable`] recording when an already-entered file
+/// becomes a provable no-op on re-inclusion.
+#[derive(Default)]
+struct NoopFileEntry {
+    /// Earliest valid `#pragma once` location in this file (by `tu_cmp`).
+    once_loc: Option<Loc>,
+    /// Earliest confirmed file-wide include guard `(live_def_hash, guard_name)`
+    /// whose guard macro is untainted in the live TU.
+    guard: Option<(Loc, String)>,
+}
+
+/// Per-TU table of already-entered files whose re-inclusion at a skipped
+/// `#include` site `sinc_hash` is provably a no-op:
+/// - `Some(None)` when the file executed an unconditional (or guard-only)
+///   `#pragma once` strictly before `sinc_hash`; OR
+/// - `Some(Some(guard_name))` when the file has a confirmed single-arm include
+///   guard (`cond.is_guard()`) whose guard macro `guard_name` has its sole live
+///   `DefSource::File` `#define` directly under that guard strictly before
+///   `sinc_hash`, with no live `#undef`, `-U`, `push_macro`/`pop_macro`, or
+///   skipped `#define`/`#undef` touching `guard_name`.
+///
+/// Built once lazily per `PlacementIndex`; `epoch(sm, sinc_hash)` partitions
+/// all threshold locations in `tu_cmp` order so any two sites with the same
+/// epoch observe the exact same `lookup` result for every `FileId`.
+struct NoopFileTable {
+    by_file: FxHashMap<FileId, NoopFileEntry>,
+    sorted_thresholds: Vec<Loc>,
+}
+
+enum NoopReason<'a> {
+    PragmaOnce,
+    Guard(&'a str),
+}
+
+impl NoopFileTable {
+    fn build(sm: &SourceManager, pp: &PpRecord, index: &NeutralityIndex<'_>) -> Self {
+        let mut by_file: FxHashMap<FileId, NoopFileEntry> = FxHashMap::default();
+        for &once_loc in pp.onces() {
+            let Some((fid, _)) = sm.offset_of(once_loc) else {
+                continue;
+            };
+            if !pp.cond_at(sm, once_loc).is_none_or(|c| pp.cond(c).is_guard()) {
+                continue;
+            }
+            let slot = &mut by_file.entry(fid).or_default().once_loc;
+            if slot.is_none_or(|prev| {
+                kiln_ast::decl_order::tu_cmp(sm, once_loc, prev) == std::cmp::Ordering::Less
+            }) {
+                *slot = Some(once_loc);
+            }
+        }
+        let mut tainted: FxHashSet<&str> = FxHashSet::default();
+        for u in pp.undefs() {
+            tainted.insert(index.syms.as_str(u.name));
+        }
+        for s in pp.stack_events() {
+            tainted.insert(index.syms.as_str(s.name));
+        }
+        for r in pp.skipped_macros() {
+            if let Some(name) = r.name() {
+                tainted.insert(name);
+            }
+        }
+        for (idx, cond) in pp.conds().iter().enumerate() {
+            // `cond.is_guard()` (set by the preprocessor's multiple-include
+            // optimizer) guarantees a single-arm file-wide guard closing at EOF.
+            if !cond.is_guard() || cond.outcome() != CondOutcome::Taken {
+                continue;
+            }
+            let Some((fid, _)) = sm.offset_of(cond.hash) else {
+                continue;
+            };
+            let Some(guard_name) = taken_ifndef_guard_name(sm, index.opts, cond) else {
+                continue;
+            };
+            let cix = CondIx::from_index(idx);
+            let Some([live_def]) = index.defs_by_name.get(guard_name.as_str()).map(Vec::as_slice)
+            else {
+                continue;
+            };
+            // `pp.cond_at(sm, live_def.hash) == Some(cix)` guarantees `live_def` is
+            // a `DefSource::File` `#define` inside `fid` directly under `cix`.
+            if pp.cond_at(sm, live_def.hash) != Some(cix) || tainted.contains(guard_name.as_str()) {
+                continue;
+            }
+            let slot = &mut by_file.entry(fid).or_default().guard;
+            if slot.as_ref().is_none_or(|(prev, _)| {
+                kiln_ast::decl_order::tu_cmp(sm, live_def.hash, *prev) == std::cmp::Ordering::Less
+            }) {
+                *slot = Some((live_def.hash, guard_name));
+            }
+        }
+        let mut sorted_thresholds = Vec::with_capacity(by_file.len());
+        for entry in by_file.values() {
+            if let Some(loc) = entry.once_loc {
+                sorted_thresholds.push(loc);
+            }
+            if let Some((loc, _)) = &entry.guard {
+                sorted_thresholds.push(*loc);
+            }
+        }
+        sorted_thresholds.sort_by(|&a, &b| kiln_ast::decl_order::tu_cmp(sm, a, b));
+        Self { by_file, sorted_thresholds }
+    }
+
+    fn epoch(&self, sm: &SourceManager, sinc_hash: Loc) -> usize {
+        self.sorted_thresholds.partition_point(|&loc| {
+            kiln_ast::decl_order::tu_cmp(sm, loc, sinc_hash) == std::cmp::Ordering::Less
+        })
+    }
+
+    fn lookup(&self, sm: &SourceManager, fid: FileId, sinc_hash: Loc) -> Option<NoopReason<'_>> {
+        let entry = self.by_file.get(&fid)?;
+        if entry.once_loc.is_some_and(|loc| {
+            kiln_ast::decl_order::tu_cmp(sm, loc, sinc_hash) == std::cmp::Ordering::Less
+        }) {
+            return Some(NoopReason::PragmaOnce);
+        }
+        if let Some((loc, ref name)) = entry.guard
+            && kiln_ast::decl_order::tu_cmp(sm, loc, sinc_hash) == std::cmp::Ordering::Less
+        {
+            return Some(NoopReason::Guard(name.as_str()));
+        }
+        None
+    }
+}
+
+/// Site-independent summary of a single header lexed via
+/// [`SkippedHeaderCache::lex_single_file`] for `StdintClosure` proofs.
+struct ClosureFileSummary {
+    search_name: String,
+    bytes: usize,
+    tokens: usize,
+    locally_bad: bool,
+    /// `name -> (has_define, has_undef)` observed anywhere in this file.
+    macro_ops: FxHashMap<String, (bool, bool)>,
+    pragma_pushed_or_popped: FxHashSet<String>,
+    pending_children: Vec<(String, bool)>,
+}
+
+/// Lazy readable-header load state for a resolved [`CachedEdge::Target`].
+#[derive(Clone)]
+enum EdgeLoadState {
+    Unloaded,
+    Loaded(SkippedTargetKey),
+    Failed,
+}
+
+/// Cached resolution of one literal `#include` directive inside a closure file.
+enum CachedEdge {
+    /// Unresolvable (`NotFound` or `Opaque`) — always fails closed.
+    Bad,
+    /// Resolved target: `sm_file` allows skipping as an already-entered no-op
+    /// without reading disk; `loaded` caches the readable summary key once
+    /// traversed (`Failed` means `resolve_skipped_readable` could not read it
+    /// and fails closed whenever traversed).
+    Target { sm_file: Option<FileId>, loaded: EdgeLoadState },
+}
+
+/// Lazy per-unit cache backing `StdintClosure` transitive-closure proofs
+/// (stored on `PlacementIndex` via [`a7::stdint_closure`]).
+///
+/// Separates site-independent per-file lexing ([`ClosureFileSummary`]) from
+/// site-dependent already-entered no-op checks ([`NoopFileTable`]) and memoizes
+/// verdicts by `(root_fid, watched_names, noop_epoch)`.
+struct StdintClosureCache {
+    noop: NoopFileTable,
+    roots: FxHashMap<FileId, Option<SkippedTargetKey>>,
+    summaries: FxHashMap<SkippedTargetKey, ClosureFileSummary>,
+    resolved_edges: FxHashMap<(String, String, bool), CachedEdge>,
+    verdicts: FxHashMap<(FileId, Vec<String>, usize), bool>,
+}
+
+impl StdintClosureCache {
+    fn new(sm: &SourceManager, pp: &PpRecord, index: &NeutralityIndex<'_>) -> Self {
+        Self {
+            noop: NoopFileTable::build(sm, pp, index),
+            roots: FxHashMap::default(),
+            summaries: FxHashMap::default(),
+            resolved_edges: FxHashMap::default(),
+            verdicts: FxHashMap::default(),
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn load_summary(&mut self, opts: LexOptions, hdr: &ResolvedSkippedHeader) -> SkippedTargetKey {
+        let key = hdr.key.clone();
+        if self.summaries.contains_key(&key) {
+            return key;
+        }
+        let interner = Interner::new();
+        let pragma_op_sym = interner.intern("_Pragma");
+        let ms_pragma_sym = interner.intern("__pragma");
+        let mut cache = SkippedHeaderCache::new();
+        let mut table = NameTable::new();
+        let mut deferred = Pass1Deferred::default();
+        let empty_guards = FxHashMap::default();
+        let Some((raw, pending_children)) = cache.lex_single_file(
+            &interner,
+            opts,
+            hdr,
+            None,
+            None,
+            Loc::INVALID,
+            &empty_guards,
+            &mut table,
+            &mut deferred,
+        ) else {
+            self.summaries.insert(
+                key.clone(),
+                ClosureFileSummary {
+                    search_name: hdr.search_name.clone(),
+                    bytes: hdr.text.len(),
+                    tokens: cache.tokens_lexed,
+                    locally_bad: true,
+                    macro_ops: FxHashMap::default(),
+                    pragma_pushed_or_popped: FxHashSet::default(),
+                    pending_children: Vec::new(),
+                },
+            );
+            return key;
+        };
+
+        // Defensive fail-closed invariant: `cache.any_budget_exceeded` tracks
+        // `raw.budget_exceeded` for this single-file lex; checking both ensures
+        // any future budget failure path rejects the summary.
+        let mut locally_bad = cache.any_budget_exceeded
+            || raw.budget_exceeded
+            || raw.has_lex_error
+            || table.all_unstable
+            || raw.child_edges.len() != pending_children.len()
+            || table
+                .entries
+                .values()
+                .any(|e| e.has_non_inert_pragma || e.body_refs.contains(&ms_pragma_sym));
+
+        if !locally_bad {
+            for (idx, ev) in raw.events.iter().enumerate() {
+                match *ev {
+                    ScanEvent::NonInertDir { .. } => {
+                        locally_bad = true;
+                        break;
+                    }
+                    ScanEvent::Ident { sym, .. } if sym == ms_pragma_sym => {
+                        locally_bad = true;
+                        break;
+                    }
+                    ScanEvent::Ident { sym, .. } if sym == pragma_op_sym => {
+                        let plain_lit = matches!(
+                            raw.events.get(idx + 1..idx + 4),
+                            Some([
+                                ScanEvent::Punct { punct: Punct::LParen, .. },
+                                ScanEvent::StringTok { .. },
+                                ScanEvent::Punct { punct: Punct::RParen, .. },
+                            ])
+                        );
+                        if !plain_lit {
+                            locally_bad = true;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut macro_ops: FxHashMap<String, (bool, bool)> = FxHashMap::default();
+        for &(sym, is_def) in &raw.macro_ops {
+            let entry = macro_ops.entry(interner.as_str(sym).to_owned()).or_insert((false, false));
+            if is_def {
+                entry.0 = true;
+            } else {
+                entry.1 = true;
+            }
+        }
+        let pragma_pushed_or_popped: FxHashSet<String> = table
+            .pragma_pushed_or_popped
+            .into_iter()
+            .map(|sym| interner.as_str(sym).to_owned())
+            .collect();
+        let pending_children: Vec<(String, bool)> =
+            pending_children.into_iter().map(|(_, cname, cangled)| (cname, cangled)).collect();
+
+        self.summaries.insert(
+            key.clone(),
+            ClosureFileSummary {
+                search_name: hdr.search_name.clone(),
+                bytes: hdr.text.len(),
+                tokens: cache.tokens_lexed,
+                locally_bad,
+                macro_ops,
+                pragma_pushed_or_popped,
+                pending_children,
+            },
+        );
+        key
+    }
+
+    fn resolve_root(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        opts: LexOptions,
+        fid: FileId,
+    ) -> Option<SkippedTargetKey> {
+        if let Some(cached) = self.roots.get(&fid) {
+            return cached.clone();
+        }
+        let path = sm.include_search_name(fid);
+        let resolved = match lookup.resolve_skipped_readable(sm, path, path.starts_with('/'), None)
+        {
+            // Defensive fail-closed invariant: `resolve_skipped_readable` on a
+            // loaded `FileId`'s search name normally maps back to `Some(fid)`;
+            // verifying `hdr.sm_file == Some(fid)` guards against path aliasing
+            // or shadowing in custom lookup implementations.
+            SkippedLookupResult::Found(hdr) if hdr.sm_file == Some(fid) => {
+                Some(self.load_summary(opts, &hdr))
+            }
+            _ => None,
+        };
+        self.roots.insert(fid, resolved.clone());
+        resolved
+    }
+
+    /// Proves without relying on A2' that a resolved skipped `Found(fid)`
+    /// header's full transitive include closure (recursing through both user
+    /// and `PlatformSystem` children, skipping only already-entered children
+    /// whose re-inclusion at `sinc_hash` is provably a no-op) cannot define,
+    /// `#undef`, or `push_macro`/`pop_macro` any macro in `watched_names`, nor
+    /// `#undef` / push-pop any relied-upon include guard.
+    #[allow(clippy::too_many_lines)]
+    fn is_inert_for(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        opts: LexOptions,
+        sinc_hash: Loc,
+        fid: FileId,
+        watched_names: &[&str],
+    ) -> bool {
+        let noop_epoch = self.noop.epoch(sm, sinc_hash);
+        let mut watched_key: Vec<String> = watched_names.iter().map(|s| (*s).to_owned()).collect();
+        if watched_key.len() > 1 {
+            watched_key.sort();
+            watched_key.dedup();
+        }
+        let verdict_key = (fid, watched_key, noop_epoch);
+        if let Some(&cached) = self.verdicts.get(&verdict_key) {
+            return cached;
+        }
+        let verdict = self.eval_closure(sm, lookup, opts, sinc_hash, fid, watched_names);
+        self.verdicts.insert(verdict_key, verdict);
+        verdict
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn eval_closure(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        opts: LexOptions,
+        sinc_hash: Loc,
+        fid: FileId,
+        watched_names: &[&str],
+    ) -> bool {
+        let Some(root_key) = self.resolve_root(sm, lookup, opts, fid) else {
+            return false;
+        };
+        let mut stack: Vec<(SkippedTargetKey, usize)> = vec![(root_key, 0)];
+        let mut visited: FxHashSet<SkippedTargetKey> = FxHashSet::default();
+        let mut visited_order: Vec<SkippedTargetKey> = Vec::new();
+        let mut relied_guards: FxHashSet<String> = FxHashSet::default();
+        let mut files_visited: usize = 0;
+        let mut bytes_visited: usize = 0;
+        let mut tokens_visited: usize = 0;
+
+        while let Some((key, depth)) = stack.pop() {
+            if !visited.insert(key.clone()) {
+                continue;
+            }
+            // Cost-bounding fail-closed limits: exceeding the closure depth,
+            // file, byte, or token cap conservatively refuses the closure
+            // exemption and keeps the `SkippedInclude` receipt.
+            if depth >= MAX_SKIPPED_DEPTH || files_visited >= MAX_SKIPPED_FILES {
+                return false;
+            }
+            let Some(summary) = self.summaries.get(&key) else {
+                return false;
+            };
+            if summary.locally_bad
+                || bytes_visited.saturating_add(summary.bytes) > MAX_SKIPPED_BYTES
+                || tokens_visited.saturating_add(summary.tokens) > MAX_SKIPPED_TOKENS
+            {
+                return false;
+            }
+            if watched_names.iter().any(|&w| {
+                summary.macro_ops.contains_key(w) || summary.pragma_pushed_or_popped.contains(w)
+            }) {
+                return false;
+            }
+            files_visited += 1;
+            bytes_visited += summary.bytes;
+            tokens_visited += summary.tokens;
+            let includer = summary.search_name.clone();
+            let children = summary.pending_children.clone();
+            visited_order.push(key);
+
+            for (cname, cangled) in children {
+                // Angled `#include <...>` lookup ignores the includer directory
+                // ([cpp.include]/2), so share its cached edge across all files.
+                let edge_key = (
+                    if cangled { String::new() } else { includer.clone() },
+                    cname.clone(),
+                    cangled,
+                );
+                let inc_arg = if cangled { None } else { Some(includer.as_str()) };
+                if !self.resolved_edges.contains_key(&edge_key) {
+                    let edge = match lookup.resolve_skipped(sm, &cname, cangled, inc_arg) {
+                        SkippedLookupResult::NotFound | SkippedLookupResult::Opaque => {
+                            CachedEdge::Bad
+                        }
+                        SkippedLookupResult::PlatformSystem { sm_file } => {
+                            CachedEdge::Target { sm_file, loaded: EdgeLoadState::Unloaded }
+                        }
+                        SkippedLookupResult::Found(chdr) => {
+                            if chdr
+                                .sm_file
+                                .is_some_and(|cfid| self.noop.lookup(sm, cfid, sinc_hash).is_some())
+                            {
+                                CachedEdge::Target {
+                                    sm_file: chdr.sm_file,
+                                    loaded: EdgeLoadState::Unloaded,
+                                }
+                            } else {
+                                let ckey = self.load_summary(opts, &chdr);
+                                CachedEdge::Target {
+                                    sm_file: chdr.sm_file,
+                                    loaded: EdgeLoadState::Loaded(ckey),
+                                }
+                            }
+                        }
+                    };
+                    self.resolved_edges.insert(edge_key.clone(), edge);
+                }
+
+                let (sm_file, loaded) = match self.resolved_edges.get(&edge_key) {
+                    Some(CachedEdge::Target { sm_file, loaded }) => (*sm_file, loaded.clone()),
+                    _ => return false,
+                };
+                if let Some(cfid) = sm_file
+                    && let Some(reason) = self.noop.lookup(sm, cfid, sinc_hash)
+                {
+                    if let NoopReason::Guard(guard_name) = reason {
+                        relied_guards.insert(guard_name.to_owned());
+                    }
+                    continue;
+                }
+                let child_key = match loaded {
+                    EdgeLoadState::Loaded(ckey) => ckey,
+                    EdgeLoadState::Failed => return false,
+                    EdgeLoadState::Unloaded => {
+                        if let SkippedLookupResult::Found(chdr) =
+                            lookup.resolve_skipped_readable(sm, &cname, cangled, inc_arg)
+                        {
+                            let ckey = self.load_summary(opts, &chdr);
+                            self.resolved_edges.insert(
+                                edge_key,
+                                CachedEdge::Target {
+                                    sm_file: chdr.sm_file,
+                                    loaded: EdgeLoadState::Loaded(ckey.clone()),
+                                },
+                            );
+                            ckey
+                        } else {
+                            self.resolved_edges.insert(
+                                edge_key,
+                                CachedEdge::Target { sm_file, loaded: EdgeLoadState::Failed },
+                            );
+                            return false;
+                        }
+                    }
+                };
+                stack.push((child_key, depth + 1));
+            }
+        }
+
+        if !relied_guards.is_empty() {
+            for key in &visited_order {
+                let Some(summary) = self.summaries.get(key) else {
+                    return false;
+                };
+                if relied_guards.iter().any(|g| {
+                    summary.macro_ops.get(g).is_some_and(|&(_, has_undef)| has_undef)
+                        || summary.pragma_pushed_or_popped.contains(g)
+                }) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+enum ClosureCacheGuard<'a> {
+    Cached(std::sync::MutexGuard<'a, StdintClosureCache>),
+    Local(StdintClosureCache),
+}
+
+impl std::ops::Deref for ClosureCacheGuard<'_> {
+    type Target = StdintClosureCache;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Cached(g) => g,
+            Self::Local(c) => c,
+        }
+    }
+}
+
+impl std::ops::DerefMut for ClosureCacheGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Cached(g) => g,
+            Self::Local(c) => c,
+        }
+    }
+}
+
 /// Checks the alternatives of live computed includes as well as
 /// never-entered skipped `#include` directives in
 /// `pp.skipped_inclusions()` (skipped conditional arms and false
@@ -19331,24 +20510,85 @@ fn short_range_tokens(
 /// - When `options.a6_observed_configurations` is `false`, returns `Err(())`
 ///   if any skipped inclusion's target was not entered elsewhere in this
 ///   command (preserving `Unknown(NeverEnteredHeader)` with A6 OFF).
-/// - When `options.a6_observed_configurations` is `true`, returns `Ok(deps)`
-///   listing every waived `WaivedArmTarget::SkippedInclude` site (or
-///   `A6Deps::Unknown` if any waived site lacks stable provenance), or
-///   `Err(())` if any candidate skipped `#include` site was actually live in
-///   another inclusion instance of this command (fail closed).
+/// - When `options.a6_observed_configurations` is `true`, returns
+///   `Ok((deps, assumptions))` listing every waived
+///   `WaivedArmTarget::SkippedInclude` site (or `A6Deps::Unknown` if any
+///   waived site lacks stable provenance), or `Err(())` if any candidate
+///   skipped `#include` site was actually live in another inclusion instance
+///   of this command (fail closed). When `a2_root` is `Some(root)` and `root`
+///   is eligible under A2' (`macro_is_non_system`), a skipped angled
+///   platform-system include is exempted under A2' and explicitly records
+///   `PlacementAssumptions::A2_PLATFORM` in `assumptions`.
+#[allow(clippy::too_many_lines)]
 fn check_skipped_inclusions_for_neutrality<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     entered_files: &FxHashSet<FileId>,
     options: &PlacementOptions,
-) -> Result<A6Deps, ()> {
+    a2_mode: A2NeutralityMode<'_>,
+) -> Result<(A6Deps, PlacementAssumptions), ()> {
     let sm = index.sm;
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
+    let mut assumptions = PlacementAssumptions::NONE;
+    let mut extra_a6 = A6Deps::None;
+    let allow_a2: OnceCell<Option<A6Deps>> = OnceCell::new();
+    let mut closure_cache: Option<ClosureCacheGuard<'_>> = None;
     for sinc in pp.skipped_inclusions() {
         if skipped_unentered(sinc, entered_files) {
             if !options.a6_observed_configurations {
                 return Err(());
+            }
+            match a2_mode {
+                A2NeutralityMode::None => {}
+                A2NeutralityMode::AuditedStdint => {
+                    if skipped_include_is_a2_platform(sm, pp, sinc) {
+                        assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+                        continue;
+                    }
+                }
+                A2NeutralityMode::StdintClosure(watched) => {
+                    if skipped_include_is_a2_platform(sm, pp, sinc)
+                        && let SkippedIncResolution::Found(fid) = sinc.resolution
+                        && let Some(lookup) = pp.skipped_include_lookup()
+                    {
+                        let cache = closure_cache.get_or_insert_with(|| {
+                            if let Some(pindex) =
+                                index.ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
+                                    super::source_instances(sm, pp)
+                                })
+                            {
+                                ClosureCacheGuard::Cached(
+                                    a7::stdint_closure(sm, pp, index, pindex)
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                                )
+                            } else {
+                                ClosureCacheGuard::Local(StdintClosureCache::new(sm, pp, index))
+                            }
+                        });
+                        if cache.is_inert_for(
+                            sm,
+                            lookup.as_ref(),
+                            index.opts,
+                            sinc.hash,
+                            fid,
+                            watched,
+                        ) {
+                            continue;
+                        }
+                    }
+                }
+                A2NeutralityMode::NonSystem(root) => {
+                    if skipped_include_is_a2_platform(sm, pp, sinc)
+                        && let Some(ft_a6) = allow_a2
+                            .get_or_init(|| macro_is_non_system(index.ast, sm, index, pp, root))
+                    {
+                        assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+                        extra_a6.merge(ft_a6);
+                        continue;
+                    }
+                }
             }
             unentered.push(sinc);
         }
@@ -19373,8 +20613,9 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     }
     let map = std::cell::LazyCell::new(arms);
     let mut deps = include_operand::check(index, pp, || *map, options.a6_observed_configurations)?;
+    deps.merge(&extra_a6);
     if unentered.is_empty() {
-        return Ok(deps);
+        return Ok((deps, assumptions));
     }
 
     let cond_arm_map = *map;
@@ -19385,9 +20626,9 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     if deps.has_conflict() {
         Err(())
     } else if deps.is_none() {
-        Ok(A6Deps::Unknown)
+        Ok((A6Deps::Unknown, assumptions))
     } else {
-        Ok(deps)
+        Ok((deps, assumptions))
     }
 }
 
@@ -19441,6 +20682,20 @@ pub(crate) fn external_macro_neutrality(
     external_macro_neutrality_with_options(ast, sm, pp, name, &PlacementOptions::off()).verdict
 }
 
+enum MaybeCachedArms<'a> {
+    Cached(&'a CondArmMap),
+    Owned(Box<CondArmMap>),
+}
+
+impl MaybeCachedArms<'_> {
+    fn as_ref(&self) -> &CondArmMap {
+        match self {
+            Self::Cached(m) => m,
+            Self::Owned(m) => m,
+        }
+    }
+}
+
 /// Per-command external-macro head-neutrality query accepting caller opt-in
 /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
 /// (spec/ast.md §4.3.1, WP-5282).
@@ -19463,9 +20718,21 @@ pub(crate) fn external_macro_neutrality_with_options(
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     // The same command supplies both the fallback and skipped-include
-    // receipts. Index its arms only after the cheap checks succeed.
-    let arms =
-        std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
+    // receipts. Index its arms only after the cheap checks succeed, reusing
+    // the per-unit `PlacementIndex` cache when available.
+    let arms = std::cell::LazyCell::new(|| {
+        if let Some(pindex) = ast
+            .placement_index(sm, std::ptr::from_ref(pp).addr(), || super::source_instances(sm, pp))
+        {
+            MaybeCachedArms::Cached(a7::cond_arms(sm, pp, pindex))
+        } else {
+            MaybeCachedArms::Owned(Box::new(CondArmMap::build(
+                sm,
+                pp,
+                &cond_rows_by_instance(sm, pp),
+            )))
+        }
+    });
     let mut index = NeutralityIndex::new(ast, sm, pp);
     index.a7 = a7::enabled(ast, sm, pp, options).map(|proofs| (proofs, &options.a7));
     let mut fallback = None;
@@ -19487,16 +20754,29 @@ pub(crate) fn external_macro_neutrality_with_options(
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
-                let mut visibility =
-                    || export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external);
+                let mut visibility = || {
+                    export_annotation::prove(
+                        ast,
+                        &index,
+                        pp,
+                        arms.as_ref(),
+                        name,
+                        None,
+                        &mut external,
+                    )
+                };
                 let proof = match reason {
                     _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
-                        if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
+                        if let Some((deps, extra_assumptions)) =
+                            numeric_fallback::prove(&index, pp, || arms.as_ref(), name)
+                        {
+                            let mut assumptions = PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS;
+                            assumptions.insert(extra_assumptions);
                             return ExternalMacroNeutralityEvidence {
                                 unknown_provenance: Vec::new(),
                                 verdict: ExternalMacroNeutrality::HeadNeutral,
-                                assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                                assumptions,
                                 assumed_observed_arms: deps.to_public(),
                                 assumed_paste_products: AssumedPasteProducts::None,
                             };
@@ -19504,9 +20784,11 @@ pub(crate) fn external_macro_neutrality_with_options(
                         visibility().or_else(|| observed::neutrality(ast, &index, name, options))
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name).or_else(visibility).or_else(
-                            || body_builtin_call::prove(ast, &index, pp, &arms, name, None),
-                        )
+                        compiler_call::prove(&index, pp, arms.as_ref(), name)
+                            .or_else(visibility)
+                            .or_else(|| {
+                                body_builtin_call::prove(ast, &index, pp, arms.as_ref(), name, None)
+                            })
                     }
                     UnknownNeutralityReason::PushPopMacro => {
                         if index.has_live_push_pop(name) {
@@ -19516,16 +20798,20 @@ pub(crate) fn external_macro_neutrality_with_options(
                                 ast,
                                 &index,
                                 pp,
-                                &arms,
+                                arms.as_ref(),
                                 name,
                                 None,
                                 &mut external,
                             )
                             .or_else(|| {
                                 let mut deps = A6Deps::None;
-                                index
-                                    .skipped_pragmas
-                                    .receipt_for(&index, pp, &arms, name, &mut deps)?;
+                                index.skipped_pragmas.receipt_for(
+                                    &index,
+                                    pp,
+                                    arms.as_ref(),
+                                    name,
+                                    &mut deps,
+                                )?;
                                 matches!(deps, A6Deps::Known(_)).then_some(deps)
                             })
                         }
@@ -19533,7 +20819,15 @@ pub(crate) fn external_macro_neutrality_with_options(
                     _ => unreachable!("checked fallback reason"),
                 };
                 let Some(deps) = proof.or_else(|| {
-                    deprecated_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
+                    deprecated_annotation::prove(
+                        ast,
+                        &index,
+                        pp,
+                        arms.as_ref(),
+                        name,
+                        None,
+                        &mut external,
+                    )
                 }) else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
@@ -19558,18 +20852,25 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
-    match check_skipped_inclusions_for_neutrality(|| &arms, &index, pp, &entered_files, options) {
+    match check_skipped_inclusions_for_neutrality(
+        || arms.as_ref(),
+        &index,
+        pp,
+        &entered_files,
+        options,
+        A2NeutralityMode::NonSystem(name),
+    ) {
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
-        Ok(mut deps) => {
+        Ok((mut deps, inc_assumptions)) => {
             if let Some((reason, fallback_deps)) = fallback {
                 deps.merge(&fallback_deps);
                 if matches!(deps, A6Deps::Unknown | A6Deps::Conflict) {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            let mut result = neutral_evidence(&external, &deps);
+            let mut result = neutral_evidence(&external, &deps, inc_assumptions);
             if let Some(names) = index.assumed_products {
                 result.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
                 if !names.is_empty() {
@@ -19581,8 +20882,12 @@ pub(crate) fn external_macro_neutrality_with_options(
     }
 }
 
-fn neutral_evidence(external: &A5Deps, deps: &A6Deps) -> ExternalMacroNeutralityEvidence {
-    let mut assumptions = PlacementAssumptions::NONE;
+fn neutral_evidence(
+    external: &A5Deps,
+    deps: &A6Deps,
+    extra_assumptions: PlacementAssumptions,
+) -> ExternalMacroNeutralityEvidence {
+    let mut assumptions = extra_assumptions;
     if !external.is_none() {
         assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
     }
@@ -20045,6 +21350,8 @@ mod tests {
                 has_opaque_macro_effect: false,
                 assumptions: Vec::new(),
                 all_assumptions: PlacementAssumptions::NONE,
+                observed_ft_a6: Vec::new(),
+                all_observed_ft_a6: A6Deps::None,
             },
         );
         let cs = ConfigScopeIndex {
@@ -20052,6 +21359,8 @@ mod tests {
             skipped_sources: None,
             a7: a7::Index::default(),
             definition_credits: FxHashMap::default(),
+            open_names: None,
+            observed_ft_wrapper_arms: FxHashMap::default(),
             has_bmi_image: false,
             any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
@@ -20068,6 +21377,7 @@ mod tests {
             file_live_ends_at_boundary: FxHashMap::default(),
             file_live_boundary_a6_deps: FxHashMap::default(),
             file_assumptions: FxHashMap::default(),
+            file_observed_ft_a6: FxHashMap::default(),
             file_live_shielded_instances: FxHashMap::default(),
             rule_e_skipped_assumptions: Vec::new(),
             rule_e_a5_skipped_sites: Vec::new(),
@@ -20140,6 +21450,8 @@ mod tests {
             has_opaque_macro_effect: false,
             assumptions: Vec::new(),
             all_assumptions: PlacementAssumptions::NONE,
+            observed_ft_a6: Vec::new(),
+            all_observed_ft_a6: A6Deps::None,
         };
 
         // At TU scope (`lo == base`), the earlier ordinary hazard wins over a
@@ -20385,6 +21697,8 @@ mod tests {
                 has_opaque_macro_effect: false,
                 assumptions: Vec::new(),
                 all_assumptions: PlacementAssumptions::NONE,
+                observed_ft_a6: Vec::new(),
+                all_observed_ft_a6: A6Deps::None,
             };
             let mut instances = FxHashMap::default();
             instances.insert(base, scan);
@@ -20399,6 +21713,8 @@ mod tests {
             ConfigScopeIndex {
                 a7: a7::Index::default(),
                 definition_credits: FxHashMap::default(),
+                open_names: None,
+                observed_ft_wrapper_arms: FxHashMap::default(),
                 macro_sites: provenance::Index::default(),
                 skipped_sources: None,
                 has_bmi_image: false,
@@ -20417,6 +21733,7 @@ mod tests {
                 file_live_ends_at_boundary: FxHashMap::default(),
                 file_live_boundary_a6_deps: FxHashMap::default(),
                 file_assumptions: FxHashMap::default(),
+                file_observed_ft_a6: FxHashMap::default(),
                 file_live_shielded_instances: FxHashMap::default(),
                 rule_e_skipped_assumptions: Vec::new(),
                 rule_e_a5_skipped_sites: Vec::new(),
@@ -20621,6 +21938,8 @@ mod tests {
         let cs = ConfigScopeIndex {
             a7: a7::Index::default(),
             definition_credits: FxHashMap::default(),
+            open_names: None,
+            observed_ft_wrapper_arms: FxHashMap::default(),
             macro_sites: provenance::Index::default(),
             skipped_sources: None,
             has_bmi_image: false,
@@ -20639,6 +21958,7 @@ mod tests {
             file_live_ends_at_boundary: FxHashMap::default(),
             file_live_boundary_a6_deps: FxHashMap::default(),
             file_assumptions: FxHashMap::default(),
+            file_observed_ft_a6: FxHashMap::default(),
             file_live_shielded_instances: FxHashMap::default(),
             rule_e_skipped_assumptions: Vec::new(),
             rule_e_a5_skipped_sites: Vec::new(),
@@ -20928,6 +22248,8 @@ mod tests {
             has_opaque_macro_effect: false,
             assumptions: Vec::new(),
             all_assumptions: PlacementAssumptions::NONE,
+            observed_ft_a6: Vec::new(),
+            all_observed_ft_a6: A6Deps::None,
         };
 
         let inexact_pairs = [
@@ -21032,6 +22354,8 @@ mod tests {
             has_opaque_macro_effect: false,
             assumptions: Vec::new(),
             all_assumptions: PlacementAssumptions::NONE,
+            observed_ft_a6: Vec::new(),
+            all_observed_ft_a6: A6Deps::None,
         };
 
         // 1. Known A5 + exact A6 coexisting with Unknown A5 + exact A6:
@@ -21612,6 +22936,8 @@ mod tests {
                     has_opaque_macro_effect: false,
                     assumptions: Vec::new(),
                     all_assumptions: PlacementAssumptions::NONE,
+                    observed_ft_a6: Vec::new(),
+                    all_observed_ft_a6: A6Deps::None,
                 },
             );
             ConfigScopeIndex {
@@ -21633,6 +22959,7 @@ mod tests {
                 file_live_ends_at_boundary: FxHashMap::default(),
                 file_live_boundary_a6_deps: FxHashMap::default(),
                 file_assumptions: FxHashMap::default(),
+                file_observed_ft_a6: FxHashMap::default(),
                 file_live_shielded_instances: FxHashMap::default(),
                 known_entered_bases: FxHashSet::default(),
                 inc_sites: vec![IncSite {
@@ -21643,6 +22970,8 @@ mod tests {
                     skipped_in_non_live_a6: None,
                 }],
                 open_operands: FxHashMap::default(),
+                open_names: None,
+                observed_ft_wrapper_arms: FxHashMap::default(),
                 rule_e_skipped_assumptions: Vec::new(),
                 rule_e_a5_skipped_sites: Vec::new(),
                 pure_split_openers: FxHashMap::default(),

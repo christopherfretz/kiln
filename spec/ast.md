@@ -3263,13 +3263,33 @@ The position must satisfy each step in order.
      skipped headers read by placement before retaining that name.
      A function-like `__builtin_*` call macro whose live definitions expand
      directly to an unbound, untested `__builtin_*` call on its parameters
-     (WP-5362) can likewise clear its `MacroAlias` block under A6 when every
-     skipped definition, selector alternative, and skipped `#include` carries
-     an exact A6 receipt and every live use sits strictly inside an explicit
-     non-lambda function body. Placement attaches those A6 arm receipts to the
-     macro's A5 dependency set (requiring A6 to admit), while uses at namespace
-     scope, in a declarator, or in a template argument of a namespace-scope
-     declaration stay `Unknown`.
+     (WP-5362, WP-5380) can likewise clear its `MacroAlias` block under A6 when
+     every skipped definition, selector alternative, and live computed include
+     operand carries an exact A6 receipt, no unentered skipped user header
+     read by placement mentions the macro, and every live use sits strictly
+     inside an explicit non-lambda function body. Because this proof relies
+     only on raw parenthesis balance, paste-argument pieces, and parsed
+     function-body containment—never on header file-exit declaration
+     boundaries—it does not charge unrelated header-exit exclusions (such as
+     `__END_DECLS` definition paths) or A2'-covered platform-system skipped
+     includes. Placement attaches those A6 arm receipts to the macro's A5
+     dependency set (requiring A6 to admit), while uses at namespace scope, in
+     a declarator, or in a template argument of a namespace-scope declaration
+     stay `Unknown`. Similarly, export and deprecation annotation site proofs
+     (WP-5309, WP-5312, WP-5380) propagate header boundary-exit exclusions
+     (object-endpoint definition paths and skipped-include site exclusions)
+     strictly along the declaration-boundary dataflow feeding each scanned use
+     site, clearing them on any intervening `;`, `{`, or `}` boundary so
+     unrelated headers in the translation unit cannot decide or taint the
+     macro's A6 set.
+
+     For cross-command verification, a client closes two distinct obligations:
+     the cut's own `PlacementEvidence::assumed_observed_arms` closes placement's
+     A6 obligations for that cut, while per-command
+     `external_macro_neutrality_with_options(name, options)` closes each
+     external macro `name` in `PlacementEvidence::assumed_external_macros`
+     together with that neutrality answer's own recorded `PlacementAssumptions`
+     and `assumed_observed_arms`.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3801,11 +3821,21 @@ The position must satisfy each step in order.
           numbers, and non-macro non-alias C++ keywords.
        2. Every skipped definition of the macro, every untaken alternative of
           each live defining chain (plus skipped definitions of selector
-          helper macros), and every skipped `#include` carries an exact
-          non-conflicting A6 receipt, producing a non-empty A6 receipt set.
+          helper macros), and every live computed `#include` operand carries
+          an exact non-conflicting A6 receipt, producing a non-empty A6
+          receipt set. During placement, every unentered skipped user header
+          loaded into placement's skipped-header cache is scanned so any
+          mention or definition of the macro rejects the proof, while unread
+          skipped includes remain governed by placement's own unread-include
+          A6 receipts and platform-system skipped includes remain governed by
+          A2'. During standalone neutrality queries, skipped inclusions are
+          checked by `external_macro_neutrality_with_options` as described
+          below.
        3. No wrapper macro or non-file definition spells the macro, the shared
           text-shape summary admits the macro (balanced parentheses, no paste
-          forming the name), no live expansion is passed inside another
+          forming the name; header file-exit boundary exclusions are not
+          consulted because this proof never uses declaration-boundary exit
+          state), no live expansion is passed inside another
           macro's arguments, and every live expansion lies strictly inside the
           compound-statement body (or function-try-block / catch body) of an
           explicit non-lambda function, member function, constructor,
@@ -3872,13 +3902,97 @@ The position must satisfy each step in order.
        `pp.skipped_inclusions()` (skipped conditional arms or false
        `#if __has_include(...)` groups) none of which were live in another
        inclusion instance of this command, `external_macro_neutrality_with_options`
-       waives them under A6, returns `HeadNeutral`, sets
-       `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`, and lists every waived
-       site as `WaivedArmTarget::SkippedInclude` in `assumed_observed_arms` (or
-       `AssumedObservedArms::Unknown` if any waived site lacks stable
-       provenance). Live unentered inclusions in `pp.incs()` and skipped
-       `#include` sites that were live in another inclusion instance of the same
-       command still return `Unknown(NeverEnteredHeader)` even with A6 ON.
+       discharges them as follows:
+       - **Explicit A2' platform-system exemption (WP-5380):** When the queried
+         name is covered by A2'(i) or A2'(iii)—reusing the unit's cached
+         configuration-scope open-name classification (`-D`/`-U` and `E` closed
+         across all live and skipped read definitions, failing closed if the
+         table fell closed): either it has a live user definition and it (plus
+         every macro transitively referenced in its live replacement lists) has
+         only non-system file definitions, no system-header skipped definitions
+         or `#undef`s, and no open undefined body identifier, or it has no live
+         definition, no skipped definition or `#undef`, no live `#undef`, no
+         macro-stack event, and is not open—a resolved skipped angled
+         `#include <...>` (`SkippedIncResolution::Found(_)`) classified as
+         `PlatformSystem` by `SkippedIncludeLookup::resolve_skipped` is exempt
+         under A2' (which assumes platform system headers leave user macros
+         alone and do not define absent non-open names). The same A2' exemption
+         applies under A6 for the audited `<stdint.h>` integer-limit macros
+         (`INT64_MAX`, `INT64_MIN`, `UINT32_MAX`, `UINT64_MAX`) in numeric
+         fallback proofs (both neutrality and placement direct-mention proofs)
+         when: (i) the sole live definition (already verified by numeric
+         fallback to be `DefSource::File`, non-function-like, non-builtin, with
+         no live `#undef`, `-U`, or macro-stack event) has the matching standard
+         integer constant value in an entered system `<stdint.h>` (or its system
+         sub-headers, never shadowed by `-I`), (ii) every skipped alternative or
+         skipped `#undef` passes numeric fallback verification (charging its
+         conditional arm; in placement, no read skipped user header touches the
+         macro, and any non-platform or opaque skipped `#include` remains
+         charged directly by the shared skipped-inclusion check), and
+         (iii) either **A2'(i)** the macro has a non-system user read `#define`
+         (e.g. a user `#if !defined(UINT64_MAX)` fallback header, classifying it
+         as a user macro left alone by platform headers) or **A2'(ii)** the
+         macro is not open in the unit's cached open-name set (failing closed if
+         the open-name set fell closed).
+       - **Transitive-closure proof fallback for numeric fallback (WP-5380):**
+         When a numeric-fallback proof (placement direct mention or neutrality)
+         does not qualify for A2' above (for example, an open platform-only
+         `UINT32_MAX` or `UINT64_MAX` with no user `#define`), an angled
+         `PlatformSystem` skipped `Found` `#include` is still exempt **without**
+         recording `A2_PLATFORM` only when its full transitive include closure
+         in the skipped-header cache—resolved via
+         `kiln_pp::SkippedIncludeLookup::resolve_skipped_readable` (defaulted to
+         `resolve_skipped`, so external implementors relying on the default fail
+         closed on non-leaf closures), recursing through both user and
+         `PlatformSystem` child `#include` edges (with cycle tracking and lazy
+         per-unit caching of site-independent file summaries, entered-no-op
+         thresholds, and `(root, watched, noop_epoch)` verdicts on
+         `PlacementIndex`) and skipping an already-entered child only when its
+         re-inclusion at the skipped site is provably a no-op (either an
+         unconditional/guard-only `#pragma once` before the site, or a confirmed
+         single-arm include guard whose guard macro has its sole live
+         `DefSource::File` `#define` directly under that guard before the site,
+         with no live/skipped `#undef`, `-U`, skipped `#define`, or
+         `push_macro`/`pop_macro` in the unit or inside the closure itself)—lexes cleanly within budget with
+         every reached `#include` resolved (rejecting `NotFound`, `Opaque`,
+         `#include_next`, `#import`, and computed `#include`), contains no
+         `#define`, `#undef`, or `push_macro`/`pop_macro` naming the queried
+         macro or any identifier in its live constant body, contains no
+         non-inert directive, contains no `__pragma` (in running text or
+         `#define` bodies), and contains no `_Pragma` whose operand is not a
+         plain string literal (including non-inert `_Pragma` inside `#define`
+         bodies).
+         The lookup is always
+         consulted without short-circuiting on whether the includer is a system
+         header, so a `-I` user directory shadowing `<cfg.h>` or `<stdint.h>`
+         inside a `-isystem` header is never dropped. This exemption is **never
+         silent**: A2' applies
+         only when `options.a6_observed_configurations` is `true` (so plain
+         `external_macro_neutrality` with A6 off never silently assumes A2')
+         and always records `PlacementAssumptions::A2_PLATFORM` in the returned
+         evidence. When the exemption relied on an A6 conditional
+         `#ifndef`-guarded feature-test wrapper to keep a name or body operand
+         out of **E**, the guard's untaken arm(s) are charged into
+         `assumed_observed_arms` alongside `A2_PLATFORM`. Open names with no
+         read definition (e.g. `#ifdef ERROR`,
+         `-UERROR`, or an identifier reached through a live or skipped `#if`
+         definition chain), open platform-only `<stdint.h>` macros without a
+         user `#define` (such as `#ifdef UINT64_MAX` with a skipped header
+         redefining `UINT64_MAX`), live user macros referencing an open
+         undefined body identifier (e.g. `-UMYTRAP`), system-defined macros
+         outside the audited `<stdint.h>` integer limits (and user macros
+         transitively referencing them), `#include_next` directives, `NotFound`
+         headers, and non-platform user headers never take the A2' exemption and
+         retain their A6 `SkippedInclude` receipts.
+       - All remaining unentered skipped `#include` sites are waived under A6,
+         returning `HeadNeutral`, setting
+         `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`, and listing every
+         waived site as `WaivedArmTarget::SkippedInclude` in
+         `assumed_observed_arms` (or `AssumedObservedArms::Unknown` if any
+         waived site lacks stable provenance). Live unentered inclusions in
+         `pp.incs()` and skipped `#include` sites that were live in another
+         inclusion instance of the same command still return
+         `Unknown(NeverEnteredHeader)` even with A6 ON.
      `non_neutral_external_macros(ast, sm, pp)` (and
      `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
      the command proven `NonNeutral` (including transitive macro-reference
@@ -4385,7 +4499,34 @@ The position must satisfy each step in order.
      by `-D`/`-U`. For a single-definition unconditional wrapper macro, every
      configuration `C'` expands the wrapper identically to the underlying
      feature-test operator, preserving the same guarantee; if the wrapper
-     itself is `#ifndef`-tested (open), the exemption does not apply without A5.
+     itself is `#ifndef`-tested (open), the exemption does not apply without A5
+     or A6. Under **A6 (`a6_observed_configurations == true`, WP-5380)**, a
+     conditional non-variadic user wrapper macro `W` whose read definitions
+     (live and skipped) all sit inside one taken `#ifndef W` / `#if !defined(W)`
+     guard (outside any non-guard conditional), cover every arm of every inner
+     conditional chain with an explicit `#else`, and are each either a pure
+     feature-test wrapper of matching arity (at least one) or constant `0` of
+     the same arity—with no live or skipped `#undef` (note `-DW` already leaves
+     `#ifndef W` untaken and fails `DefSource::File`, while `-UW` leaves
+     `#ifndef W` taken and charging its untaken arm excludes any `-DW`
+     configuration), no `push_macro`/`pop_macro`, no distinct read skipped user
+     header touching `W` (a skipped transitive re-inclusion of `W`'s own
+     verified header is ignored), and all recorded calls occurring in
+     entered files strictly after the guard's `#endif` (or in a skipped
+     re-inclusion of `W`'s own header; mismatched-arity calls are never exempted
+     by conditional reachability or the wrapper-call loop, which both match
+     exact arity as in unconditional Rule 2 wrappers)—
+     likewise keeps its operands out of **E**, while consistently charging the
+     `#ifndef W` guard's untaken arm(s) into `assumed_observed_arms` in both
+     placement (at mentions of the operand or macros referencing it, including
+     guard-skipped re-entry of headers carrying those mentions, while skipped
+     user headers mentioning them fail closed as non-inert; any unread opaque or
+     budget-exceeded skipped user `#include` remains charged by placement's own
+     skipped-include receipts) and neutrality (when the A2' platform exemption
+     relies on the operand staying out of **E**, both for the operand itself and
+     for live user macros referencing it in their bodies, where non-platform and
+     opaque skipped `#include` sites remain charged directly). With A6 off, the
+     operand remains open.
    - *platform*: has a read definition, all in platform text (TU-scope system
      headers and `<built-in>` before `<command line>`), and is not open; a
      name defined in both platform and user text is a user name.
