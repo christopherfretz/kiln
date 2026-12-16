@@ -341,3 +341,112 @@ struct Deleted {{ B b; Deleted& operator=(const Deleted&) = delete; }};
         assert_eq!(s.provider_unit, tu.main_file);
     });
 }
+
+fn comparison_records(src: &str, check: impl Fn(&TuLinkage, bool) + Sync) {
+    let dir = scratch::scratch("abi-defaulted-comparison");
+    let path = dir.join("unit.cpp");
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, None, &[], |fe| {
+            check(&linkage_names(fe, None), false);
+            check(&attributed_linkage_names(fe, None), true);
+        });
+    }
+}
+
+/// [class.compare.default]/2. The union can change which constrained
+/// overload is viable. No spelling from this definition is certified.
+#[test]
+fn defaulted_comparison_through_anonymous_struct_has_no_provider() {
+    let src = "namespace legacy {
+        struct S { struct { union { int a; float f; }; int y; };
+                   bool operator==(const S&) const = default; };
+        template<class T> int eq(const T& a, const T& b) requires requires { a == b; }
+            { return a == b ? 1 : 2; }
+        template<class T> int eq(const T&, const T&) { return 3; }
+        int use(const S& x, const S& y) { return eq(x, y); }
+    }";
+    comparison_records(src, |tu, traced| {
+        no_provider(tu, row(tu, "legacy::S::operator=="), traced);
+    });
+    let direct = src.replace(
+        "struct { union { int a; float f; }; int y; };",
+        "union { int a; float f; }; int y;",
+    );
+    comparison_records(&direct, |tu, _| deleted(row(tu, "legacy::S::operator==")));
+}
+
+/// [class.eq], [class.compare.default]. A missing definition is also
+/// observable with no union at all. Follow bases and array elements.
+#[test]
+fn comparison_reaches_anonymous_fields_through_named_subobjects() {
+    let src = "namespace legacy {
+        struct S { struct { int a; int y; }; bool operator==(const S&) const = default; };
+        struct D : S { bool operator==(const D&) const = default; };
+        struct H { S s[2]; bool operator==(const H&) const = default; };
+        struct F { struct { int a; }; friend bool operator==(const F&, const F&) = default; };
+        bool use(const S& x, const S& y) { return x == y; }
+    }";
+    let check = |tu: &TuLinkage, traced| {
+        for name in [
+            "legacy::S::operator==",
+            "legacy::D::operator==",
+            "legacy::H::operator==",
+            "legacy::operator==",
+        ] {
+            no_provider(tu, row(tu, name), traced);
+        }
+    };
+    comparison_records(src, check);
+    let nested = src
+        .replace(
+            "struct { int a; int y; };",
+            "struct { struct { union { int a; float f; }; }; int y; };",
+        )
+        .replace("return x == y;", "return false;");
+    comparison_records(&nested, check);
+}
+
+/// [class.spaceship], [class.compare.secondary]. Include the implicitly
+/// declared equality operator and each explicitly defaulted rewrite.
+#[test]
+fn three_way_and_secondary_comparisons_have_no_anonymous_provider() {
+    let src = "#include <compare>
+        namespace legacy {
+        struct S { struct { union { int a; float f; }; int y; };
+            auto operator<=>(const S&) const = default;
+            bool operator!=(const S&) const = default;
+            bool operator<(const S&) const = default;
+            bool operator<=(const S&) const = default;
+            bool operator>(const S&) const = default;
+            bool operator>=(const S&) const = default;
+        }; }";
+    comparison_records(src, |tu, traced| {
+        for op in ["<=>", "==", "!=", "<", "<=", ">", ">="] {
+            no_provider(tu, row(tu, &format!("legacy::S::operator{op}")), traced);
+        }
+    });
+}
+
+/// [class.eq], [dcl.fct.def.default]. A named subobject with a known
+/// comparison, and a handwritten body on an anonymous owner, still emit.
+#[test]
+fn comparison_provider_controls_match_the_object() {
+    super::with_bindings(
+        "namespace legacy {
+        struct A { int a; int y; bool operator==(const A&) const = default; };
+        struct S { A a; bool operator==(const S&) const = default; };
+        struct U { struct { int a; }; bool operator==(const U& o) const { return a == o.a; } };
+        bool use(const S& x, const S& y, const U& u, const U& v) { return x == y && u == v; }
+    }",
+        |tu, bindings| {
+            for name in ["legacy::S::operator==", "legacy::U::operator=="] {
+                let e = row(tu, name);
+                assert_eq!(e.provider_kind, Some(super::Pattern));
+                assert!(e.defined_here && e.provider.is_some());
+                assert_eq!(e.provider_unit, tu.main_file);
+                assert_eq!(bindings.get(e.symbols.as_ref().unwrap()[0].name.as_ref()), Some(&'W'));
+            }
+        },
+    );
+}

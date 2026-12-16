@@ -2847,6 +2847,14 @@ own locations. A named sibling's non-triviality alone does not trigger
 the rule. User-provided operations and explicit deletions on the owner
 retain their own emission and provider rules.
 
+A comparison defaulted on its first declaration, including an implicit
+equality operator or a defaulted friend, uses the same walk with a
+separate cache entry for each comparison operator ([class.compare.default],
+[class.compare.secondary]). Any reachable anonymous struct or union makes
+its provider uncertain, even if all fields are scalar. A direct variant
+member that already causes deletion retains `NoSymbol(Deleted)`. A named
+subobject with no anonymous descendants does not trigger this rule.
+
 An uncertain operation has `Emission::Unknown(AnonymousSubobject)`,
 `defined_here = false`, and no provider, unit or provider kind. Its symbol
 set has `Err(LinkageUnknown::Emission(AnonymousSubobject))`. An anonymous
