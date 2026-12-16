@@ -2616,7 +2616,9 @@ its declaration IDs. Read its definition-time candidates with
 introducer with the plan. Compare the opaque keys to keys from the
 revised parse using the same compiler, language and target configuration.
 A preparation error reports a conflicting or ambiguous destination or
-missing placement evidence.
+missing placement evidence. To inspect every selected specialization
+whose placement owner stays behind without failing on the first one,
+call `DeclIdentityMove::specializations_without_template` (WP-5390).
 
 ### Working directory (WP-2121)
 

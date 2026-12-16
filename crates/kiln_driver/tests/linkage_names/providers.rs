@@ -72,7 +72,20 @@ fn with_bindings(source: &str, test: impl Fn(&TuLinkage, &BTreeMap<String, char>
                 let buf = row(&traced, "legacy::Buf").decl;
                 let mv = DeclIdentityMove::new(fe.ast, fe.sm, super::RENAME, &[buf], &[]).unwrap();
                 let projected = attributed_linkage_names_after_move(fe, &mv);
-                assert_eq!(row(&projected, "legacy::S").symbols, row(&traced, "legacy::S").symbols);
+                let proj_syms = row(&projected, "legacy::S").symbols.as_deref().unwrap();
+                let orig_syms = row(&traced, "legacy::S").symbols.as_deref().unwrap();
+                assert_eq!(proj_syms.len(), orig_syms.len());
+                for (p, o) in proj_syms.iter().zip(orig_syms) {
+                    assert!(p.member_key.is_some() && o.member_key.is_some());
+                    assert_eq!(p.name, o.name);
+                    assert_eq!(p.variant, o.variant);
+                    assert_eq!(p.attribution, o.attribution);
+                    assert_eq!(p.defined_here, o.defined_here);
+                    assert_eq!(p.provider, o.provider);
+                    assert_eq!(p.provider_unit, o.provider_unit);
+                    assert_eq!(p.provider_kind, o.provider_kind);
+                    assert_eq!(p.emission, o.emission);
+                }
             }
             (linkage_names(fe, None), traced)
         });

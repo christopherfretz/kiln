@@ -26,6 +26,7 @@ pub use attribution::{
 };
 use attribution::{Attributor, ReverseIndex};
 mod bounds;
+mod member_key;
 mod modules;
 mod nested;
 mod objects;
@@ -150,6 +151,10 @@ pub struct LinkageSymbol {
     pub name: Box<str>,
     /// ABI entry point or auxiliary object.
     pub variant: LinkageVariant,
+    /// Opaque per-member identity within the enclosing entity, normalized for
+    /// the requested move (`None` for the entity's own direct symbols;
+    /// `Some(...)` for nested declarations and distinct auxiliary members).
+    pub member_key: Option<Box<[u8]>>,
     /// Unprojected input identities and the source spellings which enter this name.
     pub attribution: Result<Box<[LinkageDependency]>, AttributionUnknown>,
     /// Whether a concrete definition is present here. On-use emission
@@ -266,10 +271,21 @@ fn symbol(
     emission: Emission,
     anon: &mut AnonIds,
 ) -> PendingSymbol {
+    symbol_with_key(variant, None, name, emission, anon)
+}
+
+fn symbol_with_key(
+    variant: LinkageVariant,
+    member_key: Option<Box<[u8]>>,
+    name: String,
+    emission: Emission,
+    anon: &mut AnonIds,
+) -> PendingSymbol {
     PendingSymbol {
         symbol: LinkageSymbol {
             name: name.into(),
             variant,
+            member_key,
             emission,
             attribution: Err(AttributionUnknown::NotRequested),
             defined_here: false,
@@ -286,6 +302,8 @@ struct Record<'a> {
     sm: &'a SourceManager,
     emit: Emit<'a>,
     anon: AnonIds,
+    tags: member_key::TagNumbers,
+    key_of: &'a dyn Fn(DeclId) -> Option<Box<[u8]>>,
     subobjects: anonymous::Checks,
     tables: VTableSession<'a>,
     rtti: bool,
@@ -300,6 +318,7 @@ struct Record<'a> {
     evidence: bounds::EvidenceMap,
 }
 
+#[allow(clippy::too_many_lines)]
 fn collect(
     fe: &FrontEnd<'_, '_>,
     trace: bool,
@@ -321,6 +340,8 @@ fn collect(
         ),
         tables: VTableSession::new(ast, fe.target),
         anon: AnonIds::new().with_clang_compat(opts.clang_compat),
+        tags: member_key::TagNumbers::default(),
+        key_of: &key,
         subobjects: anonymous::Checks::default(),
         rtti: opts.rtti,
         descriptors: rtti::Demands::default(),
@@ -477,6 +498,24 @@ impl Record<'_> {
             return Emission::Unknown(Unknown::AnonymousSubobject);
         }
         let usual = self.emit.function(d);
+        // [class.local]/2: a member function of a local class cannot be
+        // defined outside its class definition. A bodiless local-class member
+        // therefore has no definition anywhere: if never odr-used, not
+        // virtual (referenced by the vtable), and not retained, it produces
+        // no symbol; otherwise the program lacks a definition (ill-formed).
+        if usual == Emission::Elsewhere(Elsewhere::NoDefinition)
+            && member_key::is_local_class_member(ast, d)
+        {
+            let obligated = ast.redecls_of(d).any(|r| {
+                ast.decls.get(r).has(DeclFlags::USED)
+                    || ast.decls.function(r).is_none_or(|f| f.spec.is_virtual())
+            }) || self.emit.retained(d);
+            return if obligated {
+                Emission::Unknown(Unknown::Invalid)
+            } else {
+                Emission::NoSymbol(NoSymbol::DeclarationOnly)
+            };
+        }
         if def.is_some()
             || !matches!(
                 usual,
@@ -573,10 +612,12 @@ impl Record<'_> {
         // A proven empty set needs no spelling. A separate descriptor
         // obligation can still invalidate that proof.
         let mut anon_subobject = false;
+        let mut missing_member_key = false;
         let mut symbols = match self.group_names(d, kind, def, emission, &provider) {
-            Ok((rows, saw_anon)) => {
-                anon_subobject = saw_anon;
-                Ok(rows)
+            Ok(group) => {
+                anon_subobject = group.anon_subobject;
+                missing_member_key = group.missing_member_key;
+                Ok(group.rows)
             }
             Err(why) => Err(why),
         };
@@ -596,12 +637,12 @@ impl Record<'_> {
                 self.evidence.insert((d, None), bounds::Evidence::group(rows));
             }
             symbols = Err(LinkageUnknown::Emission(Unknown::AnonymousSubobject));
-        } else if key.is_none()
+        } else if (key.is_none() || missing_member_key)
             && let Ok(rows) = &symbols
             && !rows.is_empty()
         {
-            // A complete group can have an unknown comparison key. Retain
-            // its actual names as evidence, never as an identified match.
+            // A complete group can have an unknown comparison or member key.
+            // Retain its actual names as evidence, never as an identified match.
             self.evidence.insert((d, None), bounds::Evidence::group(rows));
             symbols = Err(LinkageUnknown::Identity);
         }
@@ -716,19 +757,32 @@ impl Record<'_> {
         } else {
             &[Structor::Complete]
         };
+        let mut seen = FxHashSet::default();
         for &(method, th) in &layout.method_thunks {
-            if ast.first(method) != d {
+            if ast.first(method) != d || !seen.insert((th.this, th.ret)) {
                 continue;
             }
             for &v in variants {
                 let name = mangle::mangle_thunk(ast, &mut self.anon, d, v, th.this, th.ret);
-                out.push(symbol(LinkageVariant::Thunk, name, emission, &mut self.anon));
+                out.push(symbol_with_key(
+                    LinkageVariant::Thunk,
+                    Some(member_key::thunk_key(v, th.this, th.ret)),
+                    name,
+                    emission,
+                    &mut self.anon,
+                ));
             }
         }
         Ok(())
     }
 
-    fn class_names(&mut self, d: DeclId, emission: Emission) -> Symbols {
+    fn class_names(
+        &mut self,
+        owner: DeclId,
+        d: DeclId,
+        emission: Emission,
+        missing_member_key: &mut bool,
+    ) -> Symbols {
         use LinkageVariant as V;
         let ast = self.ast;
         let mut out = Vec::new();
@@ -768,20 +822,54 @@ impl Record<'_> {
                 let &(so, off) = subs.list.get(usize::from(sub.0)).ok_or(LinkageUnknown::Layout)?;
                 let off = i64::try_from(off).map_err(|_| LinkageUnknown::Layout)?;
                 let name = mangle::mangle_ctor_vtable(ast, &mut self.anon, d, off, so.class);
-                out.push(symbol(V::ConstructionVTable, name, emission, &mut self.anon));
+                let mkey = member_key::ctor_vtable_key(
+                    ast,
+                    &mut self.tags,
+                    owner,
+                    off,
+                    so.class,
+                    self.key_of,
+                );
+                if mkey.is_none() {
+                    *missing_member_key = true;
+                }
+                out.push(symbol_with_key(
+                    V::ConstructionVTable,
+                    mkey,
+                    name,
+                    emission,
+                    &mut self.anon,
+                ));
             }
         }
 
         if let Some(types) = self.descriptors.descriptors.get(&d) {
             for &q in types {
-                let pair = if ast.types.as_enum(q).is_some() {
+                let is_enum = ast.types.as_enum(q).is_some();
+                let pair = if is_enum {
                     [V::TypeInfo, V::TypeInfoName]
                 } else {
                     [V::PointerTypeInfo, V::PointerTypeInfoName]
                 };
+                let mkey = if is_enum {
+                    None
+                } else {
+                    let k =
+                        member_key::pointer_rtti_key(ast, &mut self.tags, owner, q, self.key_of);
+                    if k.is_none() {
+                        *missing_member_key = true;
+                    }
+                    k
+                };
                 for (kind, prefix) in pair.into_iter().zip(["_ZTI", "_ZTS"]) {
                     let name = mangle::mangle_rtti(ast, &mut self.anon, q, prefix);
-                    out.push(symbol(kind, name, Emission::OnUse(OnUse::Inline), &mut self.anon));
+                    out.push(symbol_with_key(
+                        kind,
+                        mkey.clone(),
+                        name,
+                        Emission::OnUse(OnUse::Inline),
+                        &mut self.anon,
+                    ));
                 }
             }
         }

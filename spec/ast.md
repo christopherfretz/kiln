@@ -4587,8 +4587,17 @@ The position must satisfy each step in order.
        the unit, and every `#define` strictly preceding the use site in TU
        order) cancel in LIFO nesting order when matched in the same enclosing
        conditional context across brace-balanced, hazard-free intervening text
-       for every query `at` strictly after `C_END` (still refusing any `at`
-       between `C_BEGIN` and `C_END`). Every nested helper macro must satisfy
+       (with no intervening live or skipped `#include` macro operation on the
+       opener or any matching closer) for every query `at` strictly after
+       `C_END` (still refusing any `at` between `C_BEGIN` and `C_END`). When a
+       skipped `#include` transitively rescans a header already entered live
+       (WP-5386), a non-command-line, non-prefix `#define` at the exact same
+       physical `(FileId, byte_offset)` as an already-recorded live paired
+       definition with identical `(brace_count, helpers, trailing_helpers)`
+       deduplicates against that live definition rather than invalidating the
+       table; any other skipped, command-line, prefix, differing-offset, or
+       differing-shape definition still clears the table fail-closed. Every
+       nested helper macro must satisfy
        Rule 1 head-neutrality in every read definition (and have no `#undef`
        or `push_macro`/`pop_macro` taint); if a helper is open and certified
        only under A5, the pair cancels only when A5 is enabled and records
@@ -4598,11 +4607,13 @@ The position must satisfy each step in order.
        produces zero C++ tokens (empty or allowlisted diagnostic `_Pragma`),
        R4 H3 admits it as a boundary-preserving closer. *Soundness:* Because
        `C_BEGIN` and `C_END` are defined 1-to-1 in the same conditional chain
-       with equal brace counts before use and never `#undef`'d, every `C'`
-       expands the matching arm of both macros; the allowlisted diagnostic
-       `_Pragma`s and head-neutral helpers contribute net brace delta 0 and
-       cannot open or alter any scope, so every brace opened by `C_BEGIN` is
-       closed by `C_END` strictly before `at`.
+       with equal brace counts before use, never `#undef`'d, and never touched
+       by any intervening macro operation (live or via a skipped `#include`)
+       between `C_BEGIN` and `C_END`, every `C'` expands the matching arm of
+       both macros; the allowlisted diagnostic `_Pragma`s and head-neutral
+       helpers contribute net brace delta 0 and cannot open or alter any scope,
+       so every brace opened by `C_BEGIN` is closed by `C_END` strictly before
+       `at`.
      - **Equal-delta chains (`R1-equal-delta-chain`, WP-5275):** A non-guard
        conditional chain with an explicit `#else` (at least 2 arms) whose
        *every* arm has the exact same positive net brace delta `d > 0` with
@@ -4717,15 +4728,44 @@ The position must satisfy each step in order.
      different configuration could replace the handler head with a
      declarator and turn its body into a braced initializer.
      For every kind of declaration supplying an edge, no raw identifier
-     from its start up to the opening brace may be Unstable, with one
-     exception. The WP-5312 proof can establish that a function-like
-     deprecation annotation preserves the declaration head. Every read
-     definition must be empty or an accepted deprecation attribute, and
-     the proof must cover all uses and arguments. The mention still
-     carries the A5 name and any required A6 arms. General A5
-     head-neutrality would still allow a parameter list to disappear,
-     or a namespace name or linkage string to expand to a declaration
-     followed by the start of a braced initializer.
+     from its start up to the opening brace may be Unstable, with three
+     narrow exemptions (**WP-5312**, **WP-5394**):
+     1. The WP-5312 proof can establish that a function-like deprecation
+        annotation preserves the declaration head. Every read definition
+        must be empty or an accepted deprecation attribute, and the proof
+        must cover all uses and arguments. The mention still carries the
+        A5 name and any required A6 arms.
+     2. An object-like specifier/attribute macro proved across all
+        configurations (`proved_specifier_macro`, no A6 required): every
+        read definition in the unit satisfies the closed specifier/attribute
+        grammar (`specifier_body`, empty or at most one `inline`/`__forceinline`
+        plus at most one argument-free `__attribute__((id))`, `__declspec(id)`,
+        `[[id]]`, or `[[id::id]]`) with every body identifier closed (or a
+        stable platform-only single-argument `__attribute__` eraser), a live
+        user file definition, no external opening (`-D`/`-U` or conditional
+        test), no platform or prefix definition, no `#undef`, no conflicting
+        live definitions, no `push_macro`/`pop_macro` or `all_unstable` taint,
+        and no unread skipped `#include`.
+     3. Under opt-in A6 only (`options.a6_observed_configurations`), when
+        `[start, through)` contains no directives or uncertified unstable
+        identifiers and every remaining unstable identifier is a guarded
+        numeric fallback proved by `numeric_fallback::prove_definitions`
+        (single live `DefSource::File` object-like non-builtin integer literal
+        or signed-minimum definition, every entered-file skipped `#define`
+        inside an audited `#if !defined(N)` / `#ifndef N` fallback guard or
+        audited resource `<stdint.h>` alternative, complete `PpRecordScope::Full`
+        record with no live never-entered header or skipped-header budget
+        overflow, no `#undef`, no `push_macro`/`pop_macro` or `all_unstable`
+        taint, and no macro operation on `N` in any skipped user header), the
+        declaration's opening and closing edges are recorded as A6-conditional
+        boundaries (`a6_opens` / `a6_closes`) charging the exact non-empty
+        conflict-free `A6Deps` (all fallback arms, any non-live sibling arms of
+        a live non-guard conditional enclosing the `#define`, and any unread
+        skipped `#include` receipts) into `cond_boundary_a6` and
+        `assumed_observed_arms`. Without A6 the edge remains non-boundary.
+     General A5 head-neutrality would still allow a parameter list to
+     disappear, or a namespace name or linkage string to expand to a
+     declaration followed by the start of a braced initializer.
      Class and enum bodies supply an opening edge only. Their
      declarations, like those with braced initializers and lambda
      expressions, still need the terminating `;`.
@@ -4874,6 +4914,22 @@ The position must satisfy each step in order.
        outside every conditional (except that `#pragma once` in the main file
        is not a shield unless the main file is compiled as a header, mirroring
        the preprocessor's `main_is_header` rule).
+       When **A6 (`A6-observed-configurations`)** is enabled (WP-5391) and a
+       confirmed empty, unused whole-file guard whose opener is `Taken` and
+       whose `#define G` stands directly in the guard group fails strict A4
+       stability *solely* because its live `#define G` sits inside one or more
+       enclosing non-guard conditionals on the include stack—with no second
+       `#define` site (including malformed `#define`s), no `#undef` (live,
+       skipped arm, or skipped header), no command-line `-D`/`-U`, no other
+       definedness test, no prefix or platform definition, no `push_macro`/
+       `pop_macro` or `all_unstable` taint, no other live instability, and no
+       unmapped skipped-arm provenance—and the non-taken sibling arms of those
+       enclosing non-guard conditionals yield admissible, conflict-free A6
+       waiver dependencies, Rule E may use that guard's `#define G` as `σ`
+       (and E1's A6 path-entry waiver recognizes its opener as a parent guard),
+       charging those enclosing conditional arms into `assumed_observed_arms`
+       and `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`. When A6 is off,
+       Rule E uses only strict sound guards and unconditional `#pragma once`.
        **E3 (order):** every member of `K(f)` comes after `σ` in this run's
        translation-unit order.
      - A file that fails refuses with `ConditionalEntry { file: f }`.
@@ -4920,7 +4976,14 @@ The position must satisfy each step in order.
       1-to-1 bijection by `(instance_base, cond_arm_path)` (at most one
       `#define` of each per enclosing conditional-arm nesting path within each
       file instance) with equal brace counts (`opener_braces == closer_braces`)
-      in every arm.
+      in every arm. A skipped `#include` rescan of a non-command-line,
+      non-prefix `#define` at the exact same physical `(FileId, byte_offset)`
+      and identical `brace_count` as an already-recorded live site deduplicates
+      against that live site only when the live site's enclosing instance has a
+      sound include-guard or `#pragma once` shield (`shield_at`, WP-5386),
+      preventing unguarded re-inclusion between `opener_loc` and the closer;
+      any other skipped, command-line, prefix, differing-offset,
+      differing-brace-count, or unshielded rescan clears the table fail-closed.
 
    **Soundness argument.** All user text `C'` reads before `at` is scanned
    (R1, R3); in `C'`, a user name has a definition from its read set or none
@@ -15207,6 +15270,27 @@ A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
 also requires its primary or originating partial specialization to move.
+`DeclIdentityMove::new` keeps its single-error
+`DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
+when a selected specialization's placement owner stays behind. To
+inspect every such specialization together with its staying placement
+owner in one pass (WP-5390), call
+`DeclIdentityMove::specializations_without_template(ast, rename, moved, retained_specializations)`.
+The query is input-order-independent: it deduplicates the selection and
+walks every selected specialization in `DeclId` order, returning canonical
+`(specialization, owner)` pairs where `owner` is the canonical selection
+of `placement_parent` (the primary template for a partial specialization,
+the originating partial specialization for an instance of a partial
+specialization, or the primary template otherwise). Its per-specialization
+owners and selection-validation errors (`InvalidNamespacePath`,
+`InvalidSelection`, `InvalidRetainedSpecialization`,
+`ConflictingSelection`) match `DeclIdentityMove::new` one-to-one. However,
+if any selected specialization's placement walk exhausts the depth budget,
+`specializations_without_template` returns
+`Err(DeclIdentityMoveError::Unkeyable(..))` (discarding any pairs found),
+even when `DeclIdentityMove::new` would first report
+`SpecializationWithoutTemplate` for an earlier failing specialization in
+input order.
 
 The prefix substitution applies at the selected entity's namespace
 ownership edge. Entities independently encoded in types, signatures,
