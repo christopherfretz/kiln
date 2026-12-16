@@ -40,6 +40,13 @@ mod help;
 pub mod hod;
 mod host_test;
 pub mod link;
+pub mod linkage_names;
+pub use linkage_names::{
+    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, LinkageEntity,
+    LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant, SiteCause,
+    TuLinkage, Undetermined, attributed_linkage_names, attributed_linkage_names_after_move,
+    linkage_names, linkage_names_after_move,
+};
 pub mod llvm;
 mod mason_meta;
 pub mod module_cache;
@@ -52,17 +59,20 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{
-    A5ExternalMacroPolicy, A7PasteProductPolicy, AssumedExternalMacros, AssumedObservedArms,
-    AssumedPasteProducts, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
-    MacroNamePresence, MacroNamePresenceKind, MacroNameStatus, MacroNameStatusEvidence,
-    NonNeutralMacroProvenance, NonNeutralMacroReason, PasteClosure, PasteProduct,
-    PasteProductClass, PasteSite, PasteSiteKind, PasteUnclosed, Placement, PlacementAssumptions,
-    PlacementEvidence, PlacementOptions, PlacementReason, SkippedDefinitionKind,
-    UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
-    external_macro_neutrality_with_options, macro_name_status, non_neutral_external_macros,
-    paste_closure, placement_admissible, placement_admissible_in,
-    placement_admissible_in_with_evidence, placement_admissible_in_with_options,
-    placement_admissible_with_evidence, placement_admissible_with_options,
+    A5ExternalMacroPolicy, A5UnknownContributor, A7PasteProductPolicy, ArmLiveness,
+    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, ExternalMacroNeutrality,
+    ExternalMacroNeutralityEvidence, ExternalMacroUnknown, MacroCommandOrigin, MacroDirectiveKind,
+    MacroDirectiveSite, MacroNamePresence, MacroNamePresenceKind, MacroNameStatus,
+    MacroNameStatusEvidence, MacroUnknownCause, MacroUnknownProvenance, NonNeutralMacroProvenance,
+    NonNeutralMacroReason, PasteClosure, PasteProduct, PasteProductClass, PasteSite, PasteSiteKind,
+    PasteUnclosed, Placement, PlacementAssumptions, PlacementEvidence, PlacementHazard,
+    PlacementHazardArm, PlacementHazardReport, PlacementHazardRule, PlacementOptions,
+    PlacementReason, PlacementSite, SkippedDefinitionKind, UnknownNeutralityReason,
+    WaivedArmTarget, external_macro_neutrality, external_macro_neutrality_with_options,
+    macro_name_status, non_neutral_external_macros, paste_closure, placement_admissible,
+    placement_admissible_in, placement_admissible_in_with_evidence,
+    placement_admissible_in_with_options, placement_admissible_with_evidence,
+    placement_admissible_with_options, placement_hazards, placement_hazards_in,
 };
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};

@@ -180,11 +180,18 @@ pub(super) struct Builder<'a> {
     nodes: BTreeMap<Box<str>, Node>,
     vocab: Vocabulary,
     complete: bool,
+    unbalanced_brackets: bool,
 }
 
 impl<'a> Builder<'a> {
     pub(super) fn new(syms: &'a Interner) -> Self {
-        Self { syms, nodes: BTreeMap::new(), vocab: Vocabulary::default(), complete: true }
+        Self {
+            syms,
+            nodes: BTreeMap::new(),
+            vocab: Vocabulary::default(),
+            complete: true,
+            unbalanced_brackets: false,
+        }
     }
 
     pub(super) fn state_change(&mut self, name: &str) {
@@ -218,6 +225,7 @@ impl<'a> Builder<'a> {
             *flags |= Flags::TAIL_IDENT;
         }
         let mut depth = 0usize;
+        let mut brackets = 0usize;
         for (i, &atom) in body.iter().enumerate() {
             match atom {
                 Atom::Ident(id, clean) => {
@@ -242,6 +250,9 @@ impl<'a> Builder<'a> {
                 Atom::EscapedNumber => *flags |= Flags::ESCAPED,
                 Atom::Punct(Punct::HashHash) => *flags |= Flags::PASTE,
                 Atom::Punct(Punct::Hash) => *flags |= Flags::STRINGIFY,
+                Atom::Punct(Punct::LSquare) => brackets += 1,
+                Atom::Punct(Punct::RSquare) if brackets == 0 => self.unbalanced_brackets = true,
+                Atom::Punct(Punct::RSquare) => brackets -= 1,
                 Atom::Punct(Punct::LParen) => {
                     depth += 1;
                     if matches!(&body[..i], [.., Atom::Ident(id, _)] if params.contains(id))
@@ -255,6 +266,7 @@ impl<'a> Builder<'a> {
                 _ => {}
             }
         }
+        self.unbalanced_brackets |= brackets != 0;
         if depth != 0 {
             *flags |= Flags::OPENS_PAREN;
         }
@@ -312,6 +324,7 @@ impl<'a> Builder<'a> {
             all_flags,
             all_pieces,
             complete: self.complete,
+            unbalanced_brackets: self.unbalanced_brackets,
             substrings: OnceLock::new(),
         }
     }
@@ -384,10 +397,15 @@ pub(super) struct MacroClosure {
     all_flags: Flags,
     all_pieces: PieceSet,
     complete: bool,
+    unbalanced_brackets: bool,
     substrings: OnceLock<Vec<Vec<MacroId>>>,
 }
 
 impl MacroClosure {
+    pub(super) fn brackets_balanced(&self) -> bool {
+        !self.unbalanced_brackets
+    }
+
     pub(super) fn complete(&self) -> bool {
         self.complete
     }

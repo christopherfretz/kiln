@@ -2248,7 +2248,13 @@ namespace consumer {
                 .collect();
         let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
             let main = fe.main_file.unwrap();
-            fe.placement_admissible(main, before_off)
+            let adm = fe.placement_admissible(main, before_off);
+            let rep = fe.placement_hazards(main, before_off, &kiln_driver::PlacementOptions::off());
+            assert_eq!(rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), adm);
+            if let Err(r) = adm {
+                assert_eq!(rep.blocking_hazards().next().unwrap().reason, r);
+            }
+            adm
         })
         .unwrap();
         assert_eq!(res.errors, 0, "{compat}");
@@ -2276,7 +2282,17 @@ namespace consumer {
                 .collect();
         let res_m = kiln_driver::front_end::run_front_end("kiln++", &argv_m, opts_m, |fe| {
             let main = fe.main_file.unwrap();
-            (fe.placement_admissible(main, before_m), fe.placement_admissible(main, after_m))
+            let off_opts = kiln_driver::PlacementOptions::off();
+            let b = fe.placement_admissible(main, before_m);
+            let b_rep = fe.placement_hazards(main, before_m, &off_opts);
+            assert_eq!(b_rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), b);
+            let a = fe.placement_admissible(main, after_m);
+            let a_rep = fe.placement_hazards(main, after_m, &off_opts);
+            assert_eq!(a_rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), a);
+            if let Err(r) = a {
+                assert_eq!(a_rep.blocking_hazards().next().unwrap().reason, r);
+            }
+            (b, a)
         })
         .unwrap();
         assert_eq!(res_m.errors, 0, "{compat} macro");
@@ -2306,7 +2322,20 @@ namespace consumer {
                 .collect();
         let res_p = kiln_driver::front_end::run_front_end("kiln++", &argv_p, opts_p, |fe| {
             let main = fe.main_file.unwrap();
-            (fe.placement_admissible(main, before_p), fe.placement_admissible(main, after_p))
+            let off_opts = kiln_driver::PlacementOptions::off();
+            let b = fe.placement_admissible(main, before_p);
+            let b_rep = fe.placement_hazards(main, before_p, &off_opts);
+            assert_eq!(b_rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), b);
+            if let Err(r) = b {
+                assert_eq!(b_rep.blocking_hazards().next().unwrap().reason, r);
+            }
+            let a = fe.placement_admissible(main, after_p);
+            let a_rep = fe.placement_hazards(main, after_p, &off_opts);
+            assert_eq!(a_rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), a);
+            if let Err(r) = a {
+                assert_eq!(a_rep.blocking_hazards().next().unwrap().reason, r);
+            }
+            (b, a)
         })
         .unwrap();
         assert_eq!(res_p.errors, 0, "{compat} paste");

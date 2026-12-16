@@ -6,6 +6,8 @@ pub(super) mod counts;
 mod memo;
 mod platform;
 mod project;
+#[cfg(test)]
+mod wp5364;
 pub(super) use super::macro_closure::Atom;
 use super::macro_closure::{Builder, DefOrigin, Flags, MacroClosure, PieceSet, Seen};
 use super::pieces::Pieces;
@@ -89,7 +91,7 @@ impl Site {
 enum Origin {
     User(Loc),
     Platform(Platform),
-    // Prefix and skipped headers contribute replacements but never bind.
+    // Command-line, prefix and skipped definitions contribute tokens but never bind.
     Other,
 }
 
@@ -120,6 +122,8 @@ pub(super) struct Context<'a> {
     pub prefix: &'a [Loc],
     pub wrappers: &'a FxHashMap<Symbol, usize>,
     pub systems: &'a FxHashSet<Loc>,
+    /// Skipped headers read for the shared macro graph (WP-5312).
+    pub scratch: Option<&'a SourceManager>,
 }
 
 struct Position {
@@ -239,6 +243,14 @@ impl Definition {
 }
 
 impl Inputs {
+    // A binding that cannot stop the ordinary reach walk cannot justify
+    // omitting the replacement of a written argument either.
+    fn stable(&self, sym: Symbol, table: &NameTable) -> bool {
+        !self.invalid.contains(&sym)
+            && !table.pragma_pushed_or_popped.contains(&sym)
+            && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline)
+    }
+
     // A sequence of identifiers before a written defined operand can
     // supply a callee without a paste. Only inspect the reachable lists
     // for the two relevant flags, without constructing the product graph.
@@ -459,7 +471,7 @@ impl Inputs {
             return done;
         }
         cx.graph = Some(if cx.pp.scope() == super::PpRecordScope::Full {
-            super::macro_record::get(cx.index, cx.ast, cx.sm, cx.pp)
+            super::macro_record::get(cx.index, cx.ast, cx.sm, cx.pp, cx.scratch)
         } else {
             cx.index.macro_closure(|| self.structure_graph(cx.syms, cx.sm, cx.pp, table))
         });
@@ -487,7 +499,8 @@ impl Inputs {
             let mut required = 0;
             let mut reach = Reach::default();
 
-            let written = Summary::read(cx, &site.expression, &[], None);
+            let mut written = Summary::read(cx, &site.expression, &[], None);
+            lists.exclude_raw_argument(site, &at, cx, table, &mut written);
             reach.include(cx, &written);
             let defined = match site.written_defined(cx, self) {
                 WrittenDefined::Absent => false,
@@ -579,6 +592,51 @@ impl<'a> Lists<'a> {
         }
     }
 
+    // Preserve a direct raw operand even when -D gives it a replacement.
+    // Require a complete single invocation, a dominating callee and a
+    // non-disappearing neighbour at every parameter occurrence. A nested
+    // invocation might itself be rescanned by an enclosing macro.
+    fn exclude_raw_argument(
+        &mut self,
+        site: &Site,
+        at: &Position,
+        cx: &Context<'_>,
+        table: &NameTable,
+        written: &mut Summary,
+    ) {
+        let [
+            Atom::Ident(id, _),
+            Atom::Punct(Punct::LParen),
+            Atom::Ident(arg, _),
+            Atom::Punct(Punct::RParen),
+        ] = site.expression.as_slice()
+        else {
+            return;
+        };
+        let Some(defs) = self.inputs.defs.get(id) else { return };
+        // A command-line argument cannot equal the stable callee.
+        if !table.entries.get(arg).is_some_and(|e| e.cmdline)
+            || !self.inputs.stable(*id, table)
+            || !defs.iter().all(|d| {
+                let [param] = d.params.as_slice() else { return false };
+                d.func_like
+                    && d.body.iter().enumerate().all(|(i, atom)| {
+                        !matches!(atom, Atom::Ident(x, _) if x == param)
+                            || consumed(cx.syms, &d.body, i, &d.params, None)
+                    })
+            })
+        {
+            return;
+        }
+        let bindings = self
+            .bindings
+            .entry(*id)
+            .or_insert_with(|| self.inputs.bindings(cx, *id, defs, &self.instances, &self.errors));
+        if bindings.iter().any(|b| b.user_depth(cx, at).is_some()) {
+            written.edges.retain(|&(name, _)| name != *arg);
+        }
+    }
+
     // Some(n) means reuse is sound under the first n enclosing arms.
     // Projected, mutable and platform-dependent lists must be revisited.
     fn follow(
@@ -595,9 +653,7 @@ impl<'a> Lists<'a> {
             .bindings
             .entry(sym)
             .or_insert_with(|| self.inputs.bindings(cx, sym, defs, &self.instances, &self.errors));
-        let stable = !self.inputs.invalid.contains(&sym)
-            && !table.pragma_pushed_or_popped.contains(&sym)
-            && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);
+        let stable = self.inputs.stable(sym, table);
         let depth = origins.iter().filter_map(|b| b.user_depth(cx, at)).min();
         let user = stable && depth.is_some();
         let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, at));
@@ -606,6 +662,14 @@ impl<'a> Lists<'a> {
         }
         if defs.is_empty() {
             return Some(0);
+        }
+        // A bare function-like -D is tested, but there is no following
+        // token that could supply an invocation, even after rescan.
+        if matches!(site.expression.as_slice(), [Atom::Ident(id, _)] if *id == sym)
+            && table.entries.get(&sym).is_some_and(|e| e.cmdline)
+            && defs.iter().all(|d| d.func_like)
+        {
+            return None;
         }
         if self.project.as_ref().is_some_and(|p| p.include(cx, reach, sym)) {
             return depth.filter(|_| stable);
@@ -883,8 +947,8 @@ impl Reach {
         let reads = cx.pp.reads(cix);
         let symbol = |sym| cx.syms.intern(cx.ast.symbols().as_str(sym));
         // The expansion trace is an independent oracle. Only a pasted
-        // spelling, an external replacement or an exempt operand can
-        // introduce additional reads. Carry these exemptions through
+        // spelling or an exempt operand can introduce additional reads.
+        // Carry these exemptions through
         // the recorded replacements, including argument rescans.
         for read in reads {
             if cx.sm.is_written_in_scratch_space(cx.sm.spelling_loc(read.at)) {
@@ -898,9 +962,7 @@ impl Reach {
                     continue;
                 };
                 let def = cx.pp.def(def);
-                if def.source == kiln_pp::DefSource::CommandLine
-                    || exempt.contains(&symbol(read.name))
-                {
+                if exempt.contains(&symbol(read.name)) {
                     for token in def.def.body() {
                         if let TokKind::Identifier(id) = token.kind {
                             exempt.insert(symbol(id));

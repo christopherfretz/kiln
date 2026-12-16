@@ -30,6 +30,8 @@ pub(super) struct TextShape {
     exits: FxHashMap<Loc, Exit>,
     dirty: FxHashSet<FileId>,
     odd: FxHashSet<FileId>,
+    scratch_odd: FxHashSet<FileId>,
+    unbalanced_brackets: bool,
 }
 
 impl TextShape {
@@ -41,6 +43,14 @@ impl TextShape {
             && !self.escaped
             && (!flags.contains(Flags::PASTE)
                 || !graph.can_form(name, graph.all_pieces(), &self.args))
+    }
+
+    pub(super) fn odd_scratch(&self, file: FileId) -> bool {
+        self.scratch_odd.contains(&file)
+    }
+
+    pub(super) fn brackets_balanced(&self, graph: &MacroClosure) -> bool {
+        !self.unbalanced_brackets && graph.brackets_balanced()
     }
 
     pub(super) fn odd(&self, file: FileId) -> bool {
@@ -64,12 +74,14 @@ impl TextShape {
         pp: &PpRecord,
         graph: &MacroClosure,
         arms: &super::CondArmMap,
+        scratch: Option<&SourceManager>,
     ) -> Self {
         #[cfg(test)]
         cost::SHAPES.with(|n| n.set(n.get() + 1));
         let syms = Interner::new();
         let sm = index.sm;
         let mut scan = Scan {
+            scratch: false,
             sm,
             opts: index.opts,
             objects: object_endpoint::Objects::new(index, pp),
@@ -138,6 +150,18 @@ impl TextShape {
                 }
             }
         }
+        // Loc and FileId are local to a source manager. Never interpret
+        // a skipped header's tokens as recorded expansions or includes.
+        if let Some(sm) = scratch {
+            scan.scratch = true;
+            scan.sm = sm;
+            scan.seen.clear();
+            for file in sm.file_ids() {
+                if scan.file(file, sm.loc(file, 0)).is_none() {
+                    return scan.text;
+                }
+            }
+        }
         scan.text.complete = true;
         scan.text
     }
@@ -146,6 +170,7 @@ impl TextShape {
 #[derive(Default, Clone, Copy)]
 struct State {
     depth: usize,
+    brackets: usize,
     exit: Exit,
     paste_run: bool,
     after_call: bool,
@@ -158,11 +183,12 @@ struct Branch {
 }
 
 impl Branch {
-    fn add(&mut self, arm: State) -> Option<()> {
+    fn add(&mut self, arm: State, text: &mut TextShape) -> Option<()> {
         let joined = self.joined.get_or_insert(arm);
         if joined.depth != arm.depth {
             return None;
         }
+        text.unbalanced_brackets |= joined.brackets != arm.brackets;
         joined.exit = joined.exit.min(arm.exit);
         joined.paste_run |= arm.paste_run;
         joined.after_call |= arm.after_call;
@@ -240,10 +266,10 @@ impl Stream {
             self.stack.push(Branch { entry: self.state, joined: None, has_else: false });
         } else {
             let mut branch = self.stack.pop()?;
-            branch.add(self.state)?;
+            branch.add(self.state, text)?;
             if kind == CondKind::Endif {
                 if !branch.has_else {
-                    branch.add(branch.entry)?;
+                    branch.add(branch.entry, text)?;
                 }
                 self.state = branch.joined?;
             } else {
@@ -257,7 +283,18 @@ impl Stream {
     }
 }
 
+pub(super) fn conditional(name: &str) -> Option<CondKind> {
+    match name {
+        "if" | "ifdef" | "ifndef" => Some(CondKind::If),
+        "elif" | "elifdef" | "elifndef" => Some(CondKind::Elif),
+        "else" => Some(CondKind::Else),
+        "endif" => Some(CondKind::Endif),
+        _ => None,
+    }
+}
+
 struct Scan<'a> {
+    scratch: bool,
     objects: object_endpoint::Objects<'a>,
     pp: &'a PpRecord,
     arms: &'a super::CondArmMap,
@@ -275,9 +312,17 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
+    fn odd(&mut self, file: FileId) {
+        if self.scratch {
+            self.text.scratch_odd.insert(file);
+        } else {
+            self.text.odd.insert(file);
+        }
+    }
+
     fn token(&mut self, file: FileId, flow: &mut Stream, tok: Token) -> Option<()> {
         use TokKind::Punct as P;
-        let prior = flow.control_exit(tok, &self.text.controls);
+        let prior = if self.scratch { None } else { flow.control_exit(tok, &self.text.controls) };
         let state = &mut flow.state;
         flow.tail = None;
         let mut paste = false;
@@ -288,9 +333,9 @@ impl Scan<'_> {
                     self.graph.id(name).is_some_and(|m| self.graph.reach(m).contains(Flags::PASTE));
                 let odd = self.sm.span_text(tok.span) != Some(name);
                 if odd {
-                    self.text.odd.insert(file);
+                    self.odd(file);
                 }
-                if state.depth == 0 && !odd && !paste {
+                if !self.scratch && state.depth == 0 && !odd && !paste {
                     flow.tail = Some(object_endpoint::Tail {
                         id,
                         at: tok.span.lo,
@@ -315,6 +360,9 @@ impl Scan<'_> {
                 }
                 state.depth += 1;
             }
+            P(Punct::LSquare) => state.brackets += 1,
+            P(Punct::RSquare) if state.brackets == 0 => self.text.unbalanced_brackets = true,
+            P(Punct::RSquare) => state.brackets -= 1,
             P(Punct::RParen) => state.depth = state.depth.checked_sub(1)?,
             _ => {}
         }
@@ -338,6 +386,10 @@ impl Scan<'_> {
     fn include(&mut self, file: FileId, state: &mut State, hash: Loc) -> Option<()> {
         if state.depth != 0 || state.paste_run {
             return None;
+        }
+        self.text.unbalanced_brackets |= state.brackets != 0;
+        if self.scratch {
+            return Some(());
         }
         let Some(&(target, base)) = self.sites.get(&hash) else { return Some(()) };
         // A skipped-arm include cannot change this boundary if its exact
@@ -403,12 +455,10 @@ impl Scan<'_> {
         };
         let is_define = name == "define";
         let is_include = matches!(name, "include" | "include_next" | "import" | "embed");
-        let cond = matches!(
-            name,
-            "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
-        );
-        if cond {
-            let &(kind, skipped) = self.conditions.get(&hash)?;
+        let cond = conditional(name);
+        if let Some(raw) = cond {
+            let (kind, skipped) =
+                if self.scratch { (raw, true) } else { *self.conditions.get(&hash)? };
             if !kind.is_opener() {
                 flow.skipped.pop()?;
             }
@@ -430,9 +480,9 @@ impl Scan<'_> {
                 if let TokKind::Identifier(id) = token.kind
                     && self.sm.span_text(token.span) != Some(self.syms.as_str(id))
                 {
-                    self.text.odd.insert(file);
+                    self.odd(file);
                 }
-            } else if is_include || cond {
+            } else if is_include || cond.is_some() || matches!(name, "line" | "pragma") {
                 self.token(file, &mut operand, token)?;
             }
         }
@@ -470,6 +520,7 @@ impl Scan<'_> {
             return None;
         }
         self.endpoint(&mut flow);
+        self.text.unbalanced_brackets |= flow.state.brackets != 0;
         let exit = flow.state.exit;
         self.prior.entry(file).and_modify(|old| *old = (*old).min(exit)).or_insert(exit);
         Some(exit)

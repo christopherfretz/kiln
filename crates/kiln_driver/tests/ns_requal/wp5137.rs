@@ -6,7 +6,7 @@
 //! invocation or whose last token ends one ([cpp.replace], [cpp.rescan],
 //! [namespace.def], [dcl.attr.grammar]).
 
-use kiln_driver::{Before, Placement, PlacementReason, placement_certificate};
+use kiln_driver::{Before, Placement, PlacementOptions, PlacementReason, placement_certificate};
 use kiln_lex::{Punct, TokKind};
 use kiln_pp::{Carried, DefIx, Fate};
 use kiln_source::Loc;
@@ -143,8 +143,17 @@ fn k7_pastes_and_certificates_next_to_member_edge_macros() {
             parse_at_compat(&path, src, compat, |fe, _, _| {
                 let ast = fe.ast;
                 let main = fe.main_file.unwrap();
-                let at =
-                    |offset: usize| fe.placement_admissible(main, u32::try_from(offset).unwrap());
+                let at = |offset: usize| {
+                    let off = u32::try_from(offset).unwrap();
+                    let res = fe.placement_admissible(main, off);
+                    let rep = fe.placement_hazards(main, off, &PlacementOptions::off());
+                    assert_eq!(rep.verdict.as_ref().map(|e| e.placement).map_err(|&r| r), res);
+                    match res {
+                        Ok(_) => assert_eq!(rep.blocking_hazards().count(), 0),
+                        Err(r) => assert_eq!(rep.blocking_hazards().next().unwrap().reason, r),
+                    }
+                    res
+                };
                 let names = |p: Placement| {
                     (p.prev.map(|d| decl_name(ast, d)), p.next.map(|d| decl_name(ast, d)))
                 };

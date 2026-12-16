@@ -18,7 +18,6 @@ use kiln_abi::mangle::{self, Structor};
 use kiln_ast::attr::{AttrKind as AstAttr, AttrNode};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
-use kiln_ast::modules::UnitKind;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_llvm::{
     Attr, AttrKind, BinOp, CallOpts, ComdatKind, Flags, FuncId, GlobalId, IntPredicate, Linkage,
@@ -154,62 +153,7 @@ impl Cg<'_> {
 
     /// clang `Expr::HasSideEffects(Ctx, /*IncludePossibleEffects=*/true)`.
     pub(crate) fn may_have_side_effects(&self, e: ExprId) -> bool {
-        let ast = self.ast;
-        let exprs = &ast.exprs;
-        let mut stack = vec![e];
-        while let Some(x) = stack.pop() {
-            match exprs.get(x).kind() {
-                ExprKind::UnaryOperator if exprs.unary_op(x).is_inc_dec() => return true,
-                ExprKind::BinaryOperator | ExprKind::CompoundAssignOperator
-                    if exprs.binary_op(x).is_assignment() =>
-                {
-                    return true;
-                }
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                | ExprKind::CXXNewExpr
-                | ExprKind::CXXDeleteExpr
-                | ExprKind::AtomicExpr
-                | ExprKind::CXXThrowExpr
-                | ExprKind::CoawaitExpr
-                | ExprKind::CoyieldExpr => return true,
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
-                    let ctor = exprs.constructor(x);
-                    if ast.decls.function(ctor).is_none_or(|f| !f.spec.is_trivial()) {
-                        return true;
-                    }
-                    exprs.children_into(x, &ast.lists, &mut stack);
-                }
-                ExprKind::ExprWithCleanups if exprs.cleanups_have_side_effects(x) => return true,
-                ExprKind::CXXTypeidExpr if exprs.typeid_potentially_evaluated(x) => return true,
-                // A volatile read is a side effect ([intro.execution]/7):
-                // `static int d = src;` with `extern volatile int src;`
-                // is emitted (LLVM's anchor idiom pulls in an archive
-                // member through it).
-                ExprKind::ImplicitCastExpr
-                | ExprKind::CStyleCastExpr
-                | ExprKind::CXXFunctionalCastExpr
-                | ExprKind::CXXStaticCastExpr
-                | ExprKind::CXXConstCastExpr
-                | ExprKind::CXXReinterpretCastExpr
-                    if exprs.cast_kind(x) == CastKind::LValueToRValue
-                        && ast
-                            .types
-                            .effective_quals(exprs.get(exprs.operand(x)).ty())
-                            .is_volatile() =>
-                {
-                    return true;
-                }
-                ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::CXXNoexceptExpr
-                | ExprKind::LambdaExpr
-                | ExprKind::RequiresExpr => {}
-                _ => exprs.children_into(x, &ast.lists, &mut stack),
-            }
-        }
-        false
+        self.em().may_have_side_effects(e)
     }
 
     // ---- EmitCXXGlobalVarDeclInitFunc ---------------------------------
@@ -914,7 +858,8 @@ impl Cg<'_> {
         // An imported unit's object defines the temporary; here it is a
         // declaration, its constant value `available_externally` (clang
         // 22), so `&r` is one address in every unit.
-        let shared = self.module_shared_temporary(vfirst);
+        let shared =
+            self.em().module_shared_temporary(vfirst, self.static_locals.contains_key(&vfirst));
         let lin = if let Some(imported) = shared {
             if imported && init.is_some() {
                 Linkage::AvailableExternally
@@ -988,40 +933,6 @@ impl Cg<'_> {
             !matches!(lin, Linkage::Internal | Linkage::Private | Linkage::AvailableExternally)
                 && init.is_some();
         Ok(g)
-    }
-
-    /// For the extending variable `vfirst` of a lifetime-extended
-    /// temporary: `Some(true)` when an imported named-module unit defines
-    /// it, `Some(false)` when this unit, a module unit other units can
-    /// import, does; then the temporary is one external symbol rather than
-    /// a copy per unit (clang 22 makes it `internal` in the module unit and
-    /// `available_externally` in an importer, which then fails to link;
-    /// WP-1653). `None` otherwise, and for an internal, inline, templated
-    /// or `thread_local` variable.
-    fn module_shared_temporary(&self, vfirst: DeclId) -> Option<bool> {
-        let ast = self.ast;
-        let mt = &ast.modules;
-        if !mt.active {
-            return None;
-        }
-        let owner = mt.owner(vfirst);
-        if !owner.purview
-            || self.static_locals.contains_key(&vfirst)
-            || mangle::is_internal_symbol(ast, vfirst)
-            || self.var_is_inline(vfirst)
-            || self.var_instantiation_linkage(vfirst).is_some()
-            || self.var_is_tls(vfirst)
-        {
-            return None;
-        }
-        if mt.is_imported_named_unit(owner.unit) {
-            return Some(true);
-        }
-        let importable = owner.unit == 0
-            && mt.units.first().is_some_and(|u| {
-                u.kind.is_interface() || u.kind == UnitKind::PartitionImplementation
-            });
-        importable.then_some(false)
     }
 
     /// clang `GetAddrOfGlobalTemporary`'s `MaterializedType` for

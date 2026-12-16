@@ -533,8 +533,40 @@ impl Mangler<'_, '_> {
             // No specialization type has any other canonical name: an
             // operator template or an overload set names functions. The
             // splice forms are reflection mangling.
-            _ => self.out.push_str("u7unknown"),
+            _ => self.unknown_type(),
         }
+    }
+
+    // An identifier after a dependent *type* qualifier is a member of
+    // that type, not an independently movable namespace declaration.
+    // A concrete specialization encodes the identifier literally from
+    // its primary signature. Its actual arguments and the qualifier are
+    // still walked normally and every visited key must be available.
+    fn bound_member(&self, nns: NnsId) -> bool {
+        self.in_bound_signature() && matches!(self.ast.types.nns_view(nns), Nns::Type { .. })
+    }
+
+    fn in_bound_signature(&self) -> bool {
+        self.bound_signature.is_some()
+            && self.bound_signature == self.encoding_stack.last().copied()
+    }
+
+    // A template-id with dependent arguments uses an UnresolvedLookupExpr
+    // even if ordinary lookup gives exactly one template. Do not guess
+    // which candidate provides an overload or an ADL-dependent call.
+    fn bound_lookup(&self, e: ExprId, name: DeclName) -> Option<DeclId> {
+        let ast = self.ast;
+        let n = ast.exprs.get(e);
+        if !self.in_bound_signature() || n.aux() != 0 {
+            return None;
+        }
+        let mut found = ast.lists.iter::<DeclId>(kiln_ast::ids::ListId::try_new(n.b())?);
+        let d = found.next()?;
+        let decl = ast.decls.get(d);
+        (found.next().is_none()
+            && decl.name() == name
+            && matches!(decl.kind(), DeclKind::VarTemplate | DeclKind::FunctionTemplate))
+        .then_some(d)
     }
 
     /// A `DependentName` type: `[Ts|Tu|Te] N <prefix> <source-name> E`.
@@ -549,13 +581,18 @@ impl Mangler<'_, '_> {
         }
         self.out.push('N');
         self.nns_prefix(nns);
-        self.symbol(name);
+        if self.bound_member(nns) {
+            self.source_name(self.ast.symbols().as_str(name));
+        } else {
+            self.symbol(name);
+        }
         self.out.push('E');
     }
 
     /// A `DependentTemplateSpecialization` type:
     /// `N <dependent template prefix> <template-args> E`.
     pub(super) fn dependent_template_spec(&mut self, nns: NnsId, name: Symbol, args: ArgListId) {
+        self.anon.unresolved();
         self.out.push('N');
         self.dependent_template_prefix(nns, name);
         self.template_args(args);
@@ -595,7 +632,7 @@ impl Mangler<'_, '_> {
                 self.symbol(name);
                 self.subs.push(key);
             }
-            Nns::Splice { .. } => self.out.push_str("u7unknown"),
+            Nns::Splice { .. } => self.unknown_type(),
         }
     }
 
@@ -642,7 +679,7 @@ impl Mangler<'_, '_> {
                         self.dependent_template_prefix(nns, name);
                     }
                     // Unreachable, as in `dependent_tst`.
-                    _ => self.out.push_str("u7unknown"),
+                    _ => self.unknown_type(),
                 }
                 self.template_args(args);
                 self.subs.push(key);
@@ -720,7 +757,13 @@ impl Mangler<'_, '_> {
         }
     }
 
+    fn declared_symbol(&mut self, d: DeclId, s: Symbol) {
+        self.anon.visit(d);
+        self.source_name(self.ast.symbols().as_str(s));
+    }
+
     pub(super) fn symbol(&mut self, s: Symbol) {
+        self.anon.unresolved();
         let name = self.ast.symbols().as_str(s);
         self.source_name(name);
     }
@@ -754,7 +797,7 @@ impl Mangler<'_, '_> {
         }
         self.out.truncate(len);
         self.subs.truncate(subs);
-        self.out.push_str("u7unknown");
+        self.unknown_type();
     }
 
     /// The `<tag> <expression>` part of a type encoding, such as a
@@ -781,7 +824,7 @@ impl Mangler<'_, '_> {
         self.out.truncate(len);
         self.subs.truncate(subs);
         self.out.push_str(tag);
-        self.out.push_str("u7unknown");
+        self.unknown_type();
     }
 
     /// `DB <expression> _` (`_BitInt(N)`) or `DU <expression> _`
@@ -799,7 +842,7 @@ impl Mangler<'_, '_> {
         } else {
             // A profile always keeps its first expression; never reached.
             self.out.push_str(tag);
-            self.out.push_str("u7unknown");
+            self.unknown_type();
         }
         self.out.push('_');
     }
@@ -1347,6 +1390,7 @@ impl Mangler<'_, '_> {
     }
 
     fn unresolved_decl_ref_expression(&mut self, e: ExprId, arity: usize) -> bool {
+        self.anon.unresolved();
         let ast = self.ast;
         let extra = ast.exprs.decl_ref_extra(e);
         if let Some(nns) = extra.and_then(|x| x.qualifier)
@@ -1575,7 +1619,17 @@ impl Mangler<'_, '_> {
                     return false;
                 }
                 let args = ast.templates.expr_targs.get(e).copied();
-                return self.base_unresolved_name(ast.dependent_scope_ref_name(e), args, arity);
+                let name = ast.dependent_scope_ref_name(e);
+                if self.bound_member(nns)
+                    && let Some(s) = name.as_ident()
+                {
+                    self.source_name(ast.symbols().as_str(s));
+                    if let Some(args) = args {
+                        self.template_args(args);
+                    }
+                    return true;
+                }
+                return self.base_unresolved_name(name, args, arity);
             }
             ExprKind::UnresolvedLookupExpr => {
                 let name = DeclName::from_raw(n.a()).unwrap_or_default();
@@ -1585,6 +1639,15 @@ impl Mangler<'_, '_> {
                     return false;
                 }
                 let args = ast.templates.expr_targs.get(e).copied();
+                if let Some(s) = name.as_ident()
+                    && let Some(d) = self.bound_lookup(e, name)
+                {
+                    self.declared_symbol(d, s);
+                    if let Some(args) = args {
+                        self.template_args(args);
+                    }
+                    return true;
+                }
                 return self.base_unresolved_name(name, args, arity);
             }
             ExprKind::CXXThisExpr => self.out.push_str("fpT"),
@@ -2510,7 +2573,7 @@ impl Mangler<'_, '_> {
                 let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(ns).name()) else {
                     return false;
                 };
-                self.symbol(s);
+                self.declared_symbol(ns, s);
             }
             Nns::Type { prefix, ty, .. } => {
                 if !lead(self, prefix) {
@@ -2563,7 +2626,7 @@ impl Mangler<'_, '_> {
             let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(t).name()) else {
                 return None;
             };
-            self.symbol(s);
+            self.declared_symbol(t, s);
             self.template_args(args);
             return Some(false);
         }
@@ -2584,7 +2647,7 @@ impl Mangler<'_, '_> {
                 let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(decl).name()) else {
                     return None;
                 };
-                self.symbol(s);
+                self.declared_symbol(decl, s);
                 return Some(false);
             }
             // A bare injected-class-name qualifier (`C::` inside `C<T>`,
@@ -2601,7 +2664,7 @@ impl Mangler<'_, '_> {
                 else {
                     return None;
                 };
-                self.symbol(s);
+                self.declared_symbol(pattern, s);
                 self.write_abi_tags(pattern);
                 return Some(false);
             }
@@ -2671,7 +2734,7 @@ impl Mangler<'_, '_> {
                 let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(t).name()) else {
                     return None;
                 };
-                self.symbol(s);
+                self.declared_symbol(t, s);
                 let origin = ast.types.arg_origin(q.ty());
                 self.template_args(self.written_args(ty).or(origin).unwrap_or(args));
                 Some(false)
@@ -2685,7 +2748,7 @@ impl Mangler<'_, '_> {
                 let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(d).name()) else {
                     return None;
                 };
-                self.symbol(s);
+                self.declared_symbol(d, s);
                 // A specialization written as a template-id keeps it:
                 // `sr1BIiEE1f`. One the qualifier names without its
                 // arguments (the current instantiation, `C::f` or
@@ -3184,6 +3247,7 @@ impl Mangler<'_, '_> {
     /// `Elaborated` type) with clang's dependent-name encoding and
     /// substitutions.
     pub(super) fn dep_base_ty(&mut self, mut q: QualType) {
+        self.anon.unresolved();
         let ast = self.ast;
         for _ in 0..32 {
             let quals = ast.types.effective_quals(q);
