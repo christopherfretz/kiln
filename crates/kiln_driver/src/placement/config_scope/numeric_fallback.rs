@@ -163,6 +163,19 @@ pub(super) fn range_tokens(
     }
 }
 
+enum FallbackPolicy {
+    HeadNeutral,
+    EqualValue,
+}
+
+// Each audit applies to one live value under one policy. Never reuse an arm
+// certified by a command or H3 query to prove a direct numeric mention.
+struct FallbackAudit {
+    expected: LiveConstant,
+    policy: FallbackPolicy,
+    arms: FxHashSet<CondIx>,
+}
+
 enum FallbackAtom {
     Integer(u128),
     PlainIdent,
@@ -195,20 +208,20 @@ fn is_guarded_fallback_replacement(
     syms: &Interner,
     opts: LexOptions,
     replacement: &[Token],
-    expected: LiveConstant,
+    audit: &FallbackAudit,
 ) -> bool {
     let inner = unparenthesized(replacement);
     if let Some(atom) = classify_guarded_fallback_atom(sm, syms, opts, inner) {
-        return match (expected, atom) {
+        return match (audit.expected, atom) {
             (LiveConstant::Integer(v), FallbackAtom::Integer(n)) => n == v,
             (LiveConstant::Integer(_) | LiveConstant::SignedMin(_), FallbackAtom::PlainIdent) => {
-                true
+                matches!(audit.policy, FallbackPolicy::HeadNeutral)
             }
             (LiveConstant::SignedMin(_), FallbackAtom::Integer(_)) => false,
         };
     }
     // Signed-minimum idiom such as `((-INT64_MAX)-1)` or `(-9223372036854775807LL - 1)`.
-    let LiveConstant::SignedMin(expected_mag) = expected else { return false };
+    let LiveConstant::SignedMin(expected_mag) = audit.expected else { return false };
     let [lhs @ .., minus, one] = inner else { return false };
     if minus.kind != TokKind::Punct(Punct::Minus) || integer(sm, opts, *one, "") != Some(1) {
         return false;
@@ -219,7 +232,7 @@ fn is_guarded_fallback_replacement(
     }
     match classify_guarded_fallback_atom(sm, syms, opts, atom) {
         Some(FallbackAtom::Integer(n)) => n == expected_mag,
-        Some(FallbackAtom::PlainIdent) => true,
+        Some(FallbackAtom::PlainIdent) => matches!(audit.policy, FallbackPolicy::HeadNeutral),
         None => false,
     }
 }
@@ -239,7 +252,7 @@ fn audit_guarded_fallback_body(
     lo: Loc,
     hi: Loc,
     name: &str,
-    expected: LiveConstant,
+    audit: &FallbackAudit,
 ) -> bool {
     const MAX_BODY_TOKENS: usize = 512;
     const MAX_NESTING_DEPTH: u32 = 64;
@@ -342,7 +355,7 @@ fn audit_guarded_fallback_body(
                         });
                         complete
                             && !func_like
-                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl, expected)
+                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl, audit)
                     } else {
                         false
                     }
@@ -364,8 +377,7 @@ fn guarded_fallback_arm(
     opts: LexOptions,
     row: &SkippedMacro,
     name: &str,
-    expected: LiveConstant,
-    audited_arms: &mut FxHashSet<CondIx>,
+    audit: &mut FallbackAudit,
 ) -> Option<CondIx> {
     match (row.parent(), pp.inclusion_of(sm, row.hash)) {
         (None, IncContext::Main) => {}
@@ -382,7 +394,7 @@ fn guarded_fallback_arm(
     let arm = std::iter::successors(row.cond(), |&c| pp.enclosing(c))
         .filter(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
         .last()?;
-    if audited_arms.contains(&arm) {
+    if audit.arms.contains(&arm) {
         return Some(arm);
     }
     let cond = pp.cond(arm);
@@ -414,10 +426,10 @@ fn guarded_fallback_arm(
         ) if *d == defined && *id == name_kind => {}
         _ => return None,
     }
-    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name, expected) {
+    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name, audit) {
         return None;
     }
-    audited_arms.insert(arm);
+    audit.arms.insert(arm);
     Some(arm)
 }
 
@@ -449,10 +461,42 @@ fn skipped_undef_arm(
     Some((chain, arm))
 }
 
-/// The shipped resource wrapper has its own alternative `INT64_MAX`,
-/// `INT64_MIN`, and `UINT64_MAX` definitions. Bind this exception to the
-/// audited header contents and the inactive hosted dispatch arm. A system
-/// search path or basename alone cannot establish it.
+/// Shipped clang resource `<stdint.h>` wrapper contents audited for hosted
+/// `#include_next <stdint.h>` dispatch vs freestanding `#else` fallback.
+pub(super) const RESOURCE_STDINT_TEXT: &str =
+    include_str!("../../../../../resource/include/stdint.h");
+
+const RESOURCE_STDINT_HOSTED_COND: &str = "__STDC_HOSTED__ && __has_include_next(<stdint.h>)";
+
+/// Audited freestanding `#else` fallback definitions inside the shipped
+/// resource `<stdint.h>` wrapper: `(macro_name, expected_value, verbatim_directive_line)`.
+const RESOURCE_STDINT_ALTERNATIVES: &[(&str, LiveConstant, &str)] = &[
+    (
+        "INT64_MAX",
+        LiveConstant::Integer(9_223_372_036_854_775_807),
+        "# define INT64_MAX           INT64_C( 9223372036854775807)",
+    ),
+    (
+        "INT64_MIN",
+        LiveConstant::SignedMin(9_223_372_036_854_775_807),
+        "# define INT64_MIN         (-INT64_C( 9223372036854775807)-1)",
+    ),
+    (
+        "UINT32_MAX",
+        LiveConstant::Integer(4_294_967_295),
+        "# define UINT32_MAX         UINT32_C(4294967295)",
+    ),
+    (
+        "UINT64_MAX",
+        LiveConstant::Integer(18_446_744_073_709_551_615),
+        "# define UINT64_MAX         UINT64_C(18446744073709551615)",
+    ),
+];
+
+/// The shipped resource wrapper has its own alternative limit definitions in
+/// its freestanding `#else` arm. Bind each exception to the audited header
+/// contents, verbatim directive spelling, and inactive hosted dispatch arm. A
+/// system search path or basename alone cannot establish it.
 fn resource_stdint_alternative(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -460,25 +504,17 @@ fn resource_stdint_alternative(
     name: &str,
     value: LiveConstant,
 ) -> Option<(CondIx, CondIx)> {
-    let i64_max = u128::from(i64::MAX.cast_unsigned());
-    let expected: &[&str] = match (name, value) {
-        ("UINT64_MAX", LiveConstant::Integer(v)) if v == u128::from(u64::MAX) => {
-            &["#", "define", "UINT64_MAX", "UINT64_C(18446744073709551615)"]
-        }
-        ("INT64_MAX", LiveConstant::Integer(v)) if v == i64_max => {
-            &["#", "define", "INT64_MAX", "INT64_C(", "9223372036854775807)"]
-        }
-        ("INT64_MIN", LiveConstant::SignedMin(v)) if v == i64_max => {
-            &["#", "define", "INT64_MIN", "(-INT64_C(", "9223372036854775807)-1)"]
-        }
-        _ => return None,
-    };
+    let &(_, expected_value, expected_directive) =
+        RESOURCE_STDINT_ALTERNATIVES.iter().find(|&&(n, _, _)| n == name)?;
+    if value != expected_value {
+        return None;
+    }
     let inc = pp.inc(row.parent()?);
     let file = inc.file?;
     if !inc.resolved_system
         || file != sm.offset_of(row.hash)?.0
-        || sm.text(file) != include_str!("../../../../../resource/include/stdint.h")
-        || !sm.span_text(row.directive())?.split_whitespace().eq(expected.iter().copied())
+        || sm.text(file) != RESOURCE_STDINT_TEXT
+        || sm.span_text(row.directive())?.trim_end() != expected_directive
     {
         return None;
     }
@@ -491,8 +527,7 @@ fn resource_stdint_alternative(
     let hosted = pp.cond(chain);
     if alt.kind() != CondKind::Else
         || hosted.outcome() != CondOutcome::Taken
-        || sm.span_text(hosted.condition())?.trim()
-            != "__STDC_HOSTED__ && __has_include_next(<stdint.h>)"
+        || sm.span_text(hosted.condition())?.trim() != RESOURCE_STDINT_HOSTED_COND
     {
         return None;
     }
@@ -505,9 +540,10 @@ fn collect_definition_targets(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     name: &str,
+    policy: FallbackPolicy,
 ) -> Option<Vec<(CondIx, CondIx)>> {
     let sm = index.sm;
-    if live_macro_state_changes(index, pp, name) || index.skipped_pragmas.has_any_for(name) {
+    if live_macro_state_changes(index, pp, name) {
         return None;
     }
     let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };
@@ -517,7 +553,7 @@ fn collect_definition_targets(
     let body: Vec<_> = live.def.body().collect();
     let value = live_constant(index, pp, &body)?;
     let mut targets = Vec::new();
-    let mut audited_arms = FxHashSet::default();
+    let mut audit = FallbackAudit { expected: value, policy, arms: FxHashSet::default() };
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         let target = if row.is_undef() {
             let (chain, arm) = skipped_undef_arm(sm, pp, row)?;
@@ -528,9 +564,7 @@ fn collect_definition_targets(
             }
             (chain, arm)
         } else if row.is_define() && !row.function_like {
-            if let Some(arm) =
-                guarded_fallback_arm(sm, pp, index.opts, row, name, value, &mut audited_arms)
-            {
+            if let Some(arm) = guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audit) {
                 if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                     != std::cmp::Ordering::Less
                 {
@@ -558,7 +592,7 @@ pub(super) fn prove_definitions(
     arms: &CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    let targets = collect_definition_targets(index, pp, name)?;
+    let targets = collect_definition_targets(index, pp, name, FallbackPolicy::HeadNeutral)?;
     let mut deps = A6Deps::None;
     for (chain, arm) in targets {
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(index.sm, pp, chain, arm) else {
@@ -575,7 +609,21 @@ pub(super) fn prove<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    let targets = collect_definition_targets(index, pp, name)?;
+    prove_with_policy(index, pp, arms, name, FallbackPolicy::HeadNeutral)
+}
+
+fn prove_with_policy<'a>(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: impl FnOnce() -> &'a CondArmMap,
+    name: &str,
+    policy: FallbackPolicy,
+) -> Option<A6Deps> {
+    // A matching fallback may be in the main file or an entered
+    // header. The audited resource stdint.h alternative can also be the
+    // sole target. None of these cases bypasses the shared checks below
+    // for computed operands, their definition paths and skipped includes.
+    let targets = collect_definition_targets(index, pp, name, policy)?;
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
@@ -598,4 +646,142 @@ pub(super) fn prove<'a>(
         deps.insert_lookup(target);
     }
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
+}
+
+/// A direct mention can ignore the paste reached through the resource arm
+/// only after accounting for every definition. Keep this evidence out of
+/// the name closure: a caller or alias of the macro has no such proof.
+pub(super) fn index_mentions(
+    ast: &super::Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    interner: &Interner,
+    skipped: &super::SkippedHeaderCache,
+    table: &mut super::NameTable,
+) {
+    if table.all_unstable
+        || pp.scope() != kiln_pp::PpRecordScope::Full
+        || !super::macro_neutrality_record_complete(pp)
+    {
+        return;
+    }
+    let index = std::cell::LazyCell::new(|| NeutralityIndex::new(ast, sm, pp));
+    for name in ["UINT64_MAX", "UINT32_MAX"] {
+        let sym = interner.intern(name);
+        let Some(entry) = table.entries.get(&sym) else { continue };
+        if !entry.is_effective_open()
+            || !entry.hot_a5
+            || !entry.paste_star
+            // DEFENSIVE fast rejects for properties also checked on the rows.
+            // prove rejects live and skipped function-like definitions. The
+            // literal check below and the skipped-body checks in prove exclude
+            // a local ## or _Pragma. Stack operations are checked separately
+            // by pragma_pushed_or_popped and live_macro_state_changes.
+            || entry.any_func_like
+            || entry.has_paste
+            || entry.has_non_inert_pragma
+            // DEFENSIVE. ordinary_file checks prefix ancestry below.
+            || entry.defined_in_prefix
+            // Only this check bars a skipped #undef from placement. The
+            // command query can instead return the inactive arm's receipt.
+            || entry.has_undef
+            // DEFENSIVE. DefSource::File excludes -D, and
+            // live_macro_state_changes catches -U.
+            || entry.cmdline
+            || table.pragma_pushed_or_popped.contains(&sym)
+            || skipped.files.values().any(|file| file.macro_ops.iter().any(|&(n, _)| n == sym))
+        {
+            continue;
+        }
+        let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else { continue };
+        // The command query also admits suffix helpers. Here the live body
+        // must be a literal, and no prefix may supply even a system row.
+        let body: Vec<_> = live.def.body().collect();
+        let [number] = unparenthesized(&body) else { continue };
+        if integer(sm, index.opts, *number, "").is_none()
+            // This is the only check that excludes a live #import. Its
+            // definition can pass the command proof as DefSource::File.
+            || !ordinary_file(sm, pp, live.hash)
+            // Skipped resource rows have no DefSource, so they need their
+            // own ancestry check even when the live definition is ordinary.
+            || pp
+                .skipped_macros()
+                .iter()
+                .any(|row| row.name() == Some(name) && !ordinary_file(sm, pp, row.hash))
+        {
+            continue;
+        }
+        // An excluded identifier can be head-neutral without demonstrating
+        // that every nested definition spells the same integer.
+        if let Some(arms) = prove_with_policy(&index, pp, || arms, name, FallbackPolicy::EqualValue)
+        {
+            table.numeric_mentions.insert(sym, arms);
+        }
+    }
+}
+
+fn ordinary_file(sm: &SourceManager, pp: &PpRecord, at: Loc) -> bool {
+    match pp.inclusion_of(sm, at) {
+        IncContext::Main => true,
+        IncContext::Inclusion(i) => std::iter::successors(Some(i), |&j| pp.inc(j).parent())
+            .all(|j| matches!(pp.inc(j).kind, IncKind::Include | IncKind::IncludeNext)),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RESOURCE_STDINT_ALTERNATIVES, RESOURCE_STDINT_HOSTED_COND, RESOURCE_STDINT_TEXT};
+
+    #[test]
+    fn resource_stdint_alternatives_appear_verbatim_under_else_arm() {
+        let mut depth: Option<usize> = None;
+        let mut in_else = false;
+        let mut else_lines: Vec<&str> = Vec::new();
+        for line in RESOURCE_STDINT_TEXT.lines() {
+            let trimmed = line.trim();
+            let dir = trimmed.strip_prefix('#').map(str::trim_start);
+            if let Some(d) = depth {
+                if let Some(rest) = dir {
+                    if rest.starts_with("if") {
+                        depth = Some(d + 1);
+                    } else if rest.starts_with("endif") {
+                        if d == 0 {
+                            break;
+                        }
+                        depth = Some(d - 1);
+                    } else if d == 0 && rest.starts_with("else") {
+                        in_else = true;
+                        continue;
+                    }
+                }
+                if in_else {
+                    else_lines.push(line.trim_end());
+                }
+            } else if let Some(rest) = dir
+                && let Some(cond) = rest.strip_prefix("if")
+                && cond.trim() == RESOURCE_STDINT_HOSTED_COND
+            {
+                depth = Some(0);
+            }
+        }
+        assert!(in_else, "expected hosted dispatch #else arm in resource/include/stdint.h");
+        assert!(!RESOURCE_STDINT_ALTERNATIVES.is_empty());
+        for &(name, value, expected_directive) in RESOURCE_STDINT_ALTERNATIVES {
+            assert!(
+                else_lines.contains(&expected_directive),
+                "audited resource <stdint.h> alternative for `{name}` not found verbatim under `#else`: {expected_directive:?}"
+            );
+            let i64_max = u128::from(i64::MAX.cast_unsigned());
+            let expected = match name {
+                "INT64_MAX" => super::LiveConstant::Integer(i64_max),
+                "INT64_MIN" => super::LiveConstant::SignedMin(i64_max),
+                "UINT32_MAX" => super::LiveConstant::Integer(u128::from(u32::MAX)),
+                "UINT64_MAX" => super::LiveConstant::Integer(u128::from(u64::MAX)),
+                _ => panic!("unaudited alternative {name}"),
+            };
+            assert_eq!(value, expected);
+        }
+    }
 }

@@ -94,7 +94,8 @@ pub(super) fn prove(index: &NeutralityIndex<'_>, name: &str, rows: &[&SkippedMac
         }) {
             return false;
         }
-        let (bad, unknown, refs) = analyze_replacement(index, &syms, name, &params, None, body);
+        let (bad, unknown, refs) =
+            analyze_replacement(index, &syms, name, &params, None, body, || false);
         bad.is_none() && unknown.is_none() && refs.is_empty()
     })
 }

@@ -694,10 +694,7 @@ fn positions_inner(
         if pp.skipped_inclusions().is_empty() {
             return None;
         }
-        placement
-            .config_scope(|| super::ConfigScopeIndex::build(ast, sm, pp, placement))
-            .skipped_sources
-            .as_deref()
+        super::a7::scope(ast, sm, pp, placement, false).skipped_sources.as_deref()
     });
     let closure = super::macro_record::get(placement, ast, sm, pp, scratch);
     let Some(uses) = Uses::read(
@@ -910,12 +907,25 @@ fn is_strict_include_guard(
         && !index.has_push_pop(guard_name)
 }
 
+/// Definitions alone do not cover a selection in which no arm defines
+/// the name. Charge the untaken alternatives of the live provider too.
+pub(super) fn selector_receipts(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+    at: Loc,
+    deps: &mut A6Deps,
+) -> Option<()> {
+    selector_receipts_inner(index, pp, arms, name, at, deps, true, true)
+}
+
 /// Definitions alone do not cover a selection in which no arm defines the
 /// name, or in which an enclosing conditional around an `#include` on the
 /// path from the main file drops the defining file. Charge every non-live arm
 /// of every non-exempt conditional along the full defining path (Rule 2).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn selector_receipts(
+fn selector_receipts_inner(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -1073,7 +1083,7 @@ fn close_general_binding_closure(
                         wrapper_body_idents.insert(index.syms.as_str(id).to_owned());
                     }
                 }
-                selector_receipts(index, pp, arms, w, wd.hash, deps, false, false)?;
+                selector_receipts_inner(index, pp, arms, w, wd.hash, deps, false, false)?;
             }
         }
         for row in pp.skipped_macros().iter().filter(|r| r.name() == Some(w.as_str())) {
@@ -1120,7 +1130,7 @@ fn close_general_binding_closure(
         if let Some(edefs) = index.defs_by_name.get(extra.as_str()) {
             for ed in edefs {
                 if ed.source == DefSource::File {
-                    selector_receipts(index, pp, arms, extra, ed.hash, deps, false, false)?;
+                    selector_receipts_inner(index, pp, arms, extra, ed.hash, deps, false, false)?;
                 }
             }
         }
@@ -1212,7 +1222,16 @@ pub(super) fn prove(
         return None;
     }
     for d in definitions {
-        selector_receipts(index, pp, arms, name, d.hash, &mut deps, true, mode == Mode::Export)?;
+        selector_receipts_inner(
+            index,
+            pp,
+            arms,
+            name,
+            d.hash,
+            &mut deps,
+            true,
+            mode == Mode::Export,
+        )?;
     }
     if mode == Mode::GeneralAttribute {
         close_general_binding_closure(index, pp, arms, name, &parts, &wrappers, &mut deps)?;
@@ -1296,52 +1315,51 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
-        if !entry.non_annotation_def
-            && !entry.platform_def
-            && !entry.cmdline
-            && !entry.defined_in_prefix
-            && let Some(live) = &entry.live_first_canon
-        {
-            let name = syms.as_str(sym);
-            let mut external = super::A5Deps::None;
-            let proof = if live.func_like {
-                (entry.has_alias_def
-                    && !entry.has_undef
-                    && !table.pragma_pushed_or_popped.contains(&sym)
-                    && entry.is_open())
-                .then(|| {
-                    let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
-                    deprecated_annotation::prove(
-                        ast,
-                        scope,
-                        pp,
-                        arms,
-                        name,
-                        Some(scratch),
-                        &mut external,
-                    )
-                })
-                .flatten()
-            } else if (entry.has_alias_def
+        if entry.platform_def || entry.cmdline || entry.defined_in_prefix {
+            continue;
+        }
+        let Some(live) = &entry.live_first_canon else { continue };
+        let clean_state = !entry.has_undef && !table.pragma_pushed_or_popped.contains(&sym);
+        let deprecated_eligible =
+            entry.has_alias_def && clean_state && entry.is_open() && !entry.non_annotation_def;
+        let general_attr_eligible = !live.func_like
+            && !entry.non_annotation_def
+            && (entry.has_alias_def
                 || entry.has_undef
                 || table.pragma_pushed_or_popped.contains(&sym))
-                && general_attribute::annotation(syms, &live.tokens).is_some()
-            {
-                let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
-                prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
-            } else {
-                None
-            };
-            if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
-                entry.has_alias_def = false;
-                let mut evidence = if entry.is_open() {
-                    super::A5Deps::Known([name.to_owned()].into(), deps.into_waiver().map(Box::new))
-                } else {
-                    super::A5Deps::Known(BTreeSet::new(), deps.into_waiver().map(Box::new))
-                };
-                evidence.merge(&external);
-                entry.annotation_deps = Some(Box::new(evidence));
-            }
+            && general_attribute::annotation(syms, &live.tokens).is_some();
+        let body_builtin_eligible = entry.has_alias_def
+            && clean_state
+            && live.func_like
+            && super::body_builtin_call::canon_candidate(syms, live);
+        if !deprecated_eligible && !general_attr_eligible && !body_builtin_eligible {
+            continue;
+        }
+        let name = syms.as_str(sym);
+        let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+        let mut external = super::A5Deps::None;
+        let proof = if deprecated_eligible && live.func_like {
+            deprecated_annotation::prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
+        } else if general_attr_eligible {
+            prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
+        } else {
+            None
+        };
+        // Only the deprecation proof can certify an annotation in a function head.
+        let proved_deprecation = live.func_like && proof.is_some();
+        let proof = proof.or_else(|| {
+            body_builtin_eligible
+                .then(|| super::body_builtin_call::prove(ast, scope, pp, arms, name, Some(scratch)))
+                .flatten()
+        });
+        if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
+            entry.has_alias_def = false;
+            let names: BTreeSet<String> =
+                entry.is_open().then(|| name.to_owned()).into_iter().collect();
+            let mut evidence = super::A5Deps::Known(names, deps.into_waiver().map(Box::new));
+            evidence.merge(&external);
+            entry.proved_deprecation = proved_deprecation;
+            entry.annotation_deps = Some(Box::new(evidence));
         }
     }
 }
