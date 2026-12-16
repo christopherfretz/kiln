@@ -2,13 +2,13 @@
 //! definitions and skipped-arm `#undef NAME` directives under A6.
 
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
-use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
+use kiln_lex::{Interner, LexOptions, Lexer, Punct, Symbol, TokFlags, TokKind, Token};
 use kiln_pp::{
     CondIx, CondKind, CondOutcome, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
     SkippedMacro,
 };
 use kiln_source::fx::FxHashSet;
-use kiln_source::{Loc, SourceManager};
+use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     A2NeutralityMode, A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementAssumptions,
@@ -48,14 +48,19 @@ fn unparenthesized(mut tokens: &[Token]) -> &[Token] {
     tokens
 }
 
-pub(super) fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
-    live_macro_state_changes(pp, syms, name)
-        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
+pub(super) fn live_macro_state_changes(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
+    pp.undefs().iter().any(|row| index.syms.as_str(row.name) == name)
+        || index.has_live_push_pop(name)
 }
 
-fn live_macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
-    pp.undefs().iter().any(|row| syms.as_str(row.name) == name)
-        || pp.stack_events().iter().any(|row| syms.as_str(row.name) == name)
+pub(super) fn macro_state_changes(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    live_macro_state_changes(index, pp, name)
+        || index.skipped_pragmas.has_any_for(name)
+        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,8 +102,7 @@ fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) ->
         {
             let TokKind::Identifier(sym) = name.kind else { return None };
             let name = index.syms.as_str(sym);
-            if !index.literal_suffix_helpers.contains(name)
-                || macro_state_changes(pp, index.syms, name)
+            if !index.literal_suffix_helpers.contains(name) || macro_state_changes(index, pp, name)
             {
                 return None;
             }
@@ -462,7 +466,8 @@ fn skipped_undef_arm(
 pub(super) const RESOURCE_STDINT_TEXT: &str =
     include_str!("../../../../../resource/include/stdint.h");
 
-const RESOURCE_STDINT_HOSTED_COND: &str = "__STDC_HOSTED__ && __has_include_next(<stdint.h>)";
+pub(super) const RESOURCE_STDINT_HOSTED_COND: &str =
+    "__STDC_HOSTED__ && __has_include_next(<stdint.h>)";
 
 /// Audited freestanding `#else` fallback definitions inside the shipped
 /// resource `<stdint.h>` wrapper: `(macro_name, expected_value, verbatim_directive_line)`.
@@ -546,7 +551,7 @@ fn collect_definition_targets(
     policy: FallbackPolicy,
 ) -> Option<DefinitionTargets> {
     let sm = index.sm;
-    if live_macro_state_changes(pp, index.syms, name) {
+    if live_macro_state_changes(index, pp, name) {
         return None;
     }
     let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };
@@ -774,7 +779,6 @@ pub(super) fn index_mentions(
             // live_macro_state_changes catches -U.
             || entry.cmdline
             || table.pragma_pushed_or_popped.contains(&sym)
-            || skipped.files.values().any(|file| file.macro_ops.iter().any(|&(n, _)| n == sym))
         {
             continue;
         }
@@ -793,6 +797,20 @@ pub(super) fn index_mentions(
                 .skipped_macros()
                 .iter()
                 .any(|row| row.name() == Some(name) && !ordinary_file(sm, pp, row.hash))
+            // A skipped-include rescan may touch `name` only when every op
+            // deduplicates against an already-observed ordinary-file
+            // object-like `#define` at the exact same physical
+            // `(FileId, byte_offset)` with identical directive shape and body.
+            || has_unmatched_skipped_macro_op(
+                sm,
+                pp,
+                index.opts,
+                skipped,
+                sym,
+                name,
+                live.source == DefSource::File,
+                live.hash,
+            )
         {
             continue;
         }
@@ -812,6 +830,158 @@ pub(super) fn index_mentions(
             table.numeric_mentions.insert(sym, proof);
         }
     }
+}
+
+/// Returns `true` if any macro operation on `sym` in `skipped.files` cannot be
+/// deduplicated against an already-observed ordinary-file object-like `#define`
+/// of `name` at the exact same physical `(FileId, byte_offset)` with identical
+/// directive shape and replacement tokens (WP-5393).
+#[allow(clippy::too_many_arguments)]
+fn has_unmatched_skipped_macro_op(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    opts: LexOptions,
+    skipped: &super::SkippedHeaderCache,
+    sym: Symbol,
+    name: &str,
+    live_is_file: bool,
+    live_hash: Loc,
+) -> bool {
+    let mut observed: Option<Vec<(FileId, u32, Loc)>> = None;
+    for file in skipped.files.values() {
+        let expected_ops = file.macro_ops.iter().filter(|&&(n, _)| n == sym).count();
+        if expected_ops == 0 {
+            continue;
+        }
+        if file.has_lex_error || file.budget_exceeded {
+            return true;
+        }
+        let Some(fid) = file.sm_file else {
+            return true;
+        };
+        let obs = observed.get_or_insert_with(|| {
+            let mut sites = Vec::new();
+            if live_is_file
+                && ordinary_file(sm, pp, live_hash)
+                && let Some((f, off)) = sm.offset_of(live_hash)
+            {
+                sites.push((f, off, live_hash));
+            }
+            for row in pp.skipped_macros() {
+                if row.name() == Some(name)
+                    && row.is_define()
+                    && !row.function_like
+                    && ordinary_file(sm, pp, row.hash)
+                    && let Some((f, off)) = sm.offset_of(row.hash)
+                {
+                    sites.push((f, off, row.hash));
+                }
+            }
+            sites
+        });
+        let mut matched_events = 0usize;
+        for ev in &file.events {
+            let super::ScanEvent::MacroOp { hash, sym: op_sym, is_define } = *ev else {
+                continue;
+            };
+            if op_sym != sym {
+                continue;
+            }
+            if !is_define {
+                return true;
+            }
+            let Some((_, off)) = skipped.scratch_sm.offset_of(hash) else {
+                return true;
+            };
+            let Some(&(_, _, obs_hash)) = obs.iter().find(|&&(f, o, _)| f == fid && o == off)
+            else {
+                return true;
+            };
+            if !object_like_define_matches(&skipped.scratch_sm, hash, sm, obs_hash, opts, name) {
+                return true;
+            }
+            matched_events += 1;
+        }
+        if matched_events != expected_ops {
+            return true;
+        }
+    }
+    false
+}
+
+fn lex_object_like_define_body(
+    sm: &SourceManager,
+    syms: &Interner,
+    opts: LexOptions,
+    hash: Loc,
+    expected_name: &str,
+) -> Option<Vec<(TokKind, String)>> {
+    let (file, start) = sm.offset_of(hash)?;
+    let (base, _) = sm.entry_bounds(hash)?;
+    let len = sm.file_len(file)?;
+    if sm.is_macro_loc(hash) || start >= len {
+        return None;
+    }
+    let mut lexer = Lexer::new_in_range(sm, syms, file, start..len, base, opts);
+    lexer.set_start_of_line(true);
+    lexer.set_keep_comments(false);
+    lexer.set_record_comments(false);
+    let hash_tok = lexer.next();
+    if hash_tok.kind != TokKind::Punct(Punct::Hash)
+        || !hash_tok.flags.contains(TokFlags::START_OF_LINE)
+    {
+        return None;
+    }
+    lexer.set_in_directive(true);
+    let dir_tok = lexer.next();
+    let TokKind::Identifier(dir_id) = dir_tok.kind else { return None };
+    if syms.as_str(dir_id) != "define" {
+        return None;
+    }
+    let name_tok = lexer.next();
+    let TokKind::Identifier(name_id) = name_tok.kind else { return None };
+    if syms.as_str(name_id) != expected_name {
+        return None;
+    }
+    let mut body = Vec::new();
+    loop {
+        let tok = lexer.next();
+        if tok.kind == TokKind::Eod || tok.is_eof() {
+            return lexer.diagnostics().is_empty().then_some(body);
+        }
+        if body.is_empty()
+            && tok.kind == TokKind::Punct(Punct::LParen)
+            && !tok.flags.contains(TokFlags::LEADING_SPACE)
+        {
+            return None;
+        }
+        if body.len() == 32 {
+            return None;
+        }
+        let spelling = sm.span_text(tok.span)?;
+        let cleaned = kiln_lex::clean(spelling, tok.kind, opts.trigraphs);
+        body.push((tok.kind, cleaned));
+    }
+}
+
+fn object_like_define_matches(
+    scratch_sm: &SourceManager,
+    scratch_hash: Loc,
+    sm: &SourceManager,
+    obs_hash: Loc,
+    opts: LexOptions,
+    expected_name: &str,
+) -> bool {
+    let syms = Interner::new();
+    let Some(lhs) =
+        lex_object_like_define_body(scratch_sm, &syms, opts, scratch_hash, expected_name)
+    else {
+        return false;
+    };
+    let Some(rhs) = lex_object_like_define_body(sm, &syms, opts, obs_hash, expected_name) else {
+        return false;
+    };
+    lhs == rhs
 }
 
 fn ordinary_file(sm: &SourceManager, pp: &PpRecord, at: Loc) -> bool {
@@ -875,6 +1045,151 @@ mod tests {
                 _ => panic!("unaudited alternative {name}"),
             };
             assert_eq!(value, expected);
+        }
+    }
+
+    struct RescanCase<'a> {
+        label: &'a str,
+        sm_file: Option<kiln_source::FileId>,
+        text: &'a str,
+        hash_off: u32,
+        is_define: bool,
+        lex_error: bool,
+        budget_exceeded: bool,
+        extra_ops: usize,
+    }
+
+    fn make_rescan_cache(
+        key_fid: kiln_source::FileId,
+        sym: kiln_lex::Symbol,
+        case: &RescanCase<'_>,
+    ) -> super::super::SkippedHeaderCache {
+        let mut cache = super::super::SkippedHeaderCache::new();
+        let sfid = cache.scratch_sm.add_virtual("fallback.h", case.text.to_owned()).unwrap();
+        let hash = cache.scratch_sm.loc(sfid, case.hash_off);
+        let mut macro_ops = vec![(sym, case.is_define)];
+        macro_ops.extend(std::iter::repeat_n((sym, true), case.extra_ops));
+        cache.files.insert(
+            kiln_pp::SkippedTargetKey::File(key_fid),
+            super::super::SkippedFileRaw {
+                sm_file: case.sm_file,
+                budget_exceeded: case.budget_exceeded,
+                has_lex_error: case.lex_error,
+                events: vec![super::super::ScanEvent::MacroOp {
+                    hash,
+                    sym,
+                    is_define: case.is_define,
+                }],
+                cond_kinds: Vec::new(),
+                cond_norms: Vec::new(),
+                child_edges: Vec::new(),
+                expressions: Vec::new(),
+                macro_ops,
+            },
+        );
+        cache
+    }
+
+    #[test]
+    fn wp5393_skipped_rescan_dedup_guards() {
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Interner, LexOptions, Std};
+        use kiln_pp::{MemoryResolver, PpOptions, PpRecordScope, Preprocessor};
+        use kiln_source::SourceManager;
+
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "unit.cpp",
+                "#define UINT64_MAX (18446744073709551615UL)\n#include \"fallback.h\"\n".to_owned(),
+            )
+            .unwrap();
+        let fallback_text =
+            "#if !defined(UINT64_MAX)\n#define UINT64_MAX 0xffffffffffffffffULL\n#endif\n";
+        let resolver = MemoryResolver::new().with_header("fallback.h", fallback_text);
+        let syms = Interner::new();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let mut po = PpOptions::new(Std::Cxx20);
+        po.pp_record = true;
+        po.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &syms, po);
+        pp.set_include_resolver(Box::new(resolver));
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let record = pp.record().expect("full pp record");
+
+        let fallback_fid =
+            sm.file_ids().find(|&f| sm.file_name(f) == "fallback.h").expect("fallback.h loaded");
+        let other_fid = sm.add_virtual("other.h", fallback_text.to_owned()).unwrap();
+        let live_hash = record
+            .defs()
+            .iter()
+            .find(|d| syms.as_str(d.def.name()) == "UINT64_MAX")
+            .expect("live UINT64_MAX")
+            .hash;
+        let off = u32::try_from(fallback_text.find("#define UINT64_MAX").unwrap()).unwrap();
+        let sym = syms.intern("UINT64_MAX");
+        let opts = LexOptions::default();
+
+        let base = RescanCase {
+            label: "exact",
+            sm_file: Some(fallback_fid),
+            text: fallback_text,
+            hash_off: off,
+            is_define: true,
+            lex_error: false,
+            budget_exceeded: false,
+            extra_ops: 0,
+        };
+        let exact = make_rescan_cache(fallback_fid, sym, &base);
+        assert!(
+            !super::has_unmatched_skipped_macro_op(
+                &sm,
+                record,
+                opts,
+                &exact,
+                sym,
+                "UINT64_MAX",
+                true,
+                live_hash,
+            ),
+            "exact physical-site rescan must deduplicate"
+        );
+
+        let shifted = format!(" {fallback_text}");
+        let func_like =
+            "#if !defined(UINT64_MAX)\n#define UINT64_MAX(x) 0xffffffffffffffffULL\n#endif\n";
+        let diff_body = "#if !defined(UINT64_MAX)\n#define UINT64_MAX 0\n#endif\n";
+        let undef = "#if !defined(UINT64_MAX)\n#undef UINT64_MAX\n#endif\n";
+        let controls = [
+            RescanCase { label: "lex_error", lex_error: true, ..base },
+            RescanCase { label: "budget_exceeded", budget_exceeded: true, ..base },
+            RescanCase { label: "never_entered_file", sm_file: None, ..base },
+            RescanCase { label: "skipped_undef", text: undef, is_define: false, ..base },
+            RescanCase { label: "skipped_undef_flag", is_define: false, ..base },
+            RescanCase { label: "different_offset", text: &shifted, hash_off: off + 1, ..base },
+            RescanCase { label: "different_file_id", sm_file: Some(other_fid), ..base },
+            RescanCase { label: "function_like_shape", text: func_like, ..base },
+            RescanCase { label: "different_body", text: diff_body, ..base },
+            RescanCase { label: "op_count_mismatch", extra_ops: 1, ..base },
+        ];
+        for case in &controls {
+            let cache = make_rescan_cache(fallback_fid, sym, case);
+            assert!(
+                super::has_unmatched_skipped_macro_op(
+                    &sm,
+                    record,
+                    opts,
+                    &cache,
+                    sym,
+                    "UINT64_MAX",
+                    true,
+                    live_hash,
+                ),
+                "{}: must fail closed",
+                case.label
+            );
         }
     }
 }

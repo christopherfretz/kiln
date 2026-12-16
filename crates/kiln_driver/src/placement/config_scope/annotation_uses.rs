@@ -23,6 +23,7 @@ pub(super) struct Uses {
 }
 
 impl Uses {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn read(
         index: &NeutralityIndex<'_>,
         pp: &PpRecord,
@@ -31,6 +32,7 @@ impl Uses {
         arms: &CondArmMap,
         deps: &mut A6Deps,
         closure: &MacroClosure,
+        allow_skipped_undef: bool,
     ) -> Option<Self> {
         let sm = index.sm;
         let mut result = Self::default();
@@ -39,8 +41,12 @@ impl Uses {
         // would leave no direct call spelling for this proof to inspect.
         for &id in closure.spellers(name) {
             let outer = closure.name(id);
-            if !closure.spellers(outer).is_empty() || closure.own(id).contains(Flags::STATE_CHANGE)
-            {
+            let bad_state = if allow_skipped_undef {
+                super::numeric_fallback::live_macro_state_changes(index, pp, outer)
+            } else {
+                closure.own(id).contains(Flags::STATE_CHANGE)
+            };
+            if !closure.spellers(outer).is_empty() || bad_state {
                 return None;
             }
             result.wrappers.insert(TokKind::Identifier(syms.intern(outer)));
