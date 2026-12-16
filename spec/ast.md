@@ -4728,15 +4728,44 @@ The position must satisfy each step in order.
      different configuration could replace the handler head with a
      declarator and turn its body into a braced initializer.
      For every kind of declaration supplying an edge, no raw identifier
-     from its start up to the opening brace may be Unstable, with one
-     exception. The WP-5312 proof can establish that a function-like
-     deprecation annotation preserves the declaration head. Every read
-     definition must be empty or an accepted deprecation attribute, and
-     the proof must cover all uses and arguments. The mention still
-     carries the A5 name and any required A6 arms. General A5
-     head-neutrality would still allow a parameter list to disappear,
-     or a namespace name or linkage string to expand to a declaration
-     followed by the start of a braced initializer.
+     from its start up to the opening brace may be Unstable, with three
+     narrow exemptions (**WP-5312**, **WP-5394**):
+     1. The WP-5312 proof can establish that a function-like deprecation
+        annotation preserves the declaration head. Every read definition
+        must be empty or an accepted deprecation attribute, and the proof
+        must cover all uses and arguments. The mention still carries the
+        A5 name and any required A6 arms.
+     2. An object-like specifier/attribute macro proved across all
+        configurations (`proved_specifier_macro`, no A6 required): every
+        read definition in the unit satisfies the closed specifier/attribute
+        grammar (`specifier_body`, empty or at most one `inline`/`__forceinline`
+        plus at most one argument-free `__attribute__((id))`, `__declspec(id)`,
+        `[[id]]`, or `[[id::id]]`) with every body identifier closed (or a
+        stable platform-only single-argument `__attribute__` eraser), a live
+        user file definition, no external opening (`-D`/`-U` or conditional
+        test), no platform or prefix definition, no `#undef`, no conflicting
+        live definitions, no `push_macro`/`pop_macro` or `all_unstable` taint,
+        and no unread skipped `#include`.
+     3. Under opt-in A6 only (`options.a6_observed_configurations`), when
+        `[start, through)` contains no directives or uncertified unstable
+        identifiers and every remaining unstable identifier is a guarded
+        numeric fallback proved by `numeric_fallback::prove_definitions`
+        (single live `DefSource::File` object-like non-builtin integer literal
+        or signed-minimum definition, every entered-file skipped `#define`
+        inside an audited `#if !defined(N)` / `#ifndef N` fallback guard or
+        audited resource `<stdint.h>` alternative, complete `PpRecordScope::Full`
+        record with no live never-entered header or skipped-header budget
+        overflow, no `#undef`, no `push_macro`/`pop_macro` or `all_unstable`
+        taint, and no macro operation on `N` in any skipped user header), the
+        declaration's opening and closing edges are recorded as A6-conditional
+        boundaries (`a6_opens` / `a6_closes`) charging the exact non-empty
+        conflict-free `A6Deps` (all fallback arms, any non-live sibling arms of
+        a live non-guard conditional enclosing the `#define`, and any unread
+        skipped `#include` receipts) into `cond_boundary_a6` and
+        `assumed_observed_arms`. Without A6 the edge remains non-boundary.
+     General A5 head-neutrality would still allow a parameter list to
+     disappear, or a namespace name or linkage string to expand to a
+     declaration followed by the start of a braced initializer.
      Class and enum bodies supply an opening edge only. Their
      declarations, like those with braced initializers and lambda
      expressions, still need the terminating `;`.
@@ -4885,6 +4914,22 @@ The position must satisfy each step in order.
        outside every conditional (except that `#pragma once` in the main file
        is not a shield unless the main file is compiled as a header, mirroring
        the preprocessor's `main_is_header` rule).
+       When **A6 (`A6-observed-configurations`)** is enabled (WP-5391) and a
+       confirmed empty, unused whole-file guard whose opener is `Taken` and
+       whose `#define G` stands directly in the guard group fails strict A4
+       stability *solely* because its live `#define G` sits inside one or more
+       enclosing non-guard conditionals on the include stack—with no second
+       `#define` site (including malformed `#define`s), no `#undef` (live,
+       skipped arm, or skipped header), no command-line `-D`/`-U`, no other
+       definedness test, no prefix or platform definition, no `push_macro`/
+       `pop_macro` or `all_unstable` taint, no other live instability, and no
+       unmapped skipped-arm provenance—and the non-taken sibling arms of those
+       enclosing non-guard conditionals yield admissible, conflict-free A6
+       waiver dependencies, Rule E may use that guard's `#define G` as `σ`
+       (and E1's A6 path-entry waiver recognizes its opener as a parent guard),
+       charging those enclosing conditional arms into `assumed_observed_arms`
+       and `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`. When A6 is off,
+       Rule E uses only strict sound guards and unconditional `#pragma once`.
        **E3 (order):** every member of `K(f)` comes after `σ` in this run's
        translation-unit order.
      - A file that fails refuses with `ConditionalEntry { file: f }`.

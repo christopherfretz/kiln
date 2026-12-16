@@ -3809,6 +3809,9 @@ struct RawInstance {
     /// standing directly inside the guard's opening group (not nested inside
     /// any inner conditional).
     direct_guard_define_hash: Option<Loc>,
+    /// Enclosing live non-guard conditional chain openers on this instance's
+    /// include stack.
+    enclosing_non_guard_chains: Vec<CondIx>,
     /// Hash location of the first `#pragma once` outside every conditional in
     /// this file.
     unconditional_pragma_once_hash: Option<Loc>,
@@ -3820,6 +3823,17 @@ struct RawInstance {
     /// Normalized arm conditions aligned 1-to-1 with `ScanEvent::Cond` in `events`.
     cond_norms: Vec<Option<NormArmCond>>,
     events: Vec<ScanEvent>,
+}
+
+/// Confirmed empty, unused include guard whose controlling macro fails strict
+/// A4 stability solely because its direct `#define` stands inside live
+/// enclosing non-guard conditional(s) whose non-taken sibling arms carry
+/// admissible, conflict-free `A6Deps` (Rule E under A6, WP-5391).
+#[derive(Clone, Debug)]
+struct A6SoundGuard {
+    opener: CondIx,
+    define_hash: Loc,
+    deps: A6Deps,
 }
 
 /// Finalized query-time facts for one user file instance.
@@ -3874,6 +3888,9 @@ struct InstanceScan {
     /// Earliest shield point `σ` in this instance: `#define G` of a sound
     /// guard, or `#pragma once` outside every conditional (Rule E2/E3).
     shield_at: Option<Loc>,
+    /// A6-observed fallback include guard when strict `sound_guard_opener` is
+    /// absent solely due to live enclosing non-guard conditional(s) (WP-5391).
+    a6_sound_guard: Option<A6SoundGuard>,
     /// Controlling macro `G` if this entire instance is a `NotTaken` whole-file
     /// `#ifndef G` / `#if !defined(G)` group (Rule E provably-dead exclusion).
     dead_ifndef_guard: Option<Symbol>,
@@ -7415,6 +7432,7 @@ impl ConfigScopeIndex {
                     has_opaque_top_hot: false,
                     sound_guard_opener: None,
                     shield_at: None,
+                    a6_sound_guard: None,
                     dead_ifndef_guard: None,
                     macro_ops: Vec::new(),
                     all_macro_ops: FxHashSet::default(),
@@ -7427,17 +7445,20 @@ impl ConfigScopeIndex {
         let mut numeric_fallback_candidate_syms: FxHashSet<Symbol> = FxHashSet::default();
         let mut numeric_fallback_candidates: FxHashSet<String> = FxHashSet::default();
         let mut numeric_fallback_unread_inc_a6 = A6Deps::None;
-        if !table.all_unstable
+        let unread_inc_a6_opt = (!table.all_unstable
             && pp.scope() == PpRecordScope::Full
-            && macro_neutrality_record_complete(pp)
-            && let Some(unread_inc_a6) = collect_unread_skipped_include_receipts(
+            && macro_neutrality_record_complete(pp))
+        .then(|| {
+            collect_unread_skipped_include_receipts(
                 sm,
                 pp,
                 &skipped_cache,
                 &deferred.skipped_inc_sites,
                 &cond_arm_map,
             )
-        {
+        })
+        .flatten();
+        if let Some(unread_inc_a6) = &unread_inc_a6_opt {
             for row in pp.skipped_macros() {
                 if row.is_define()
                     && !row.function_like
@@ -7457,18 +7478,18 @@ impl ConfigScopeIndex {
                 }
             }
             if !numeric_fallback_candidates.is_empty() {
-                numeric_fallback_unread_inc_a6 = unread_inc_a6;
+                numeric_fallback_unread_inc_a6 = unread_inc_a6.clone();
             }
         }
         // Build A5+A6 closure proofs for macros whose only A5-Unknown alias
         // definitions or `#undef`s lie inside audited non-taken conditional
         // guards (WP-5317, WP-5325).
         let mut guarded_alias_proofs: FxHashMap<Symbol, (A5Deps, A6Deps)> = FxHashMap::default();
+        let mut neutrality_index = None;
         if !table.all_unstable
             && pp.scope() == PpRecordScope::Full
             && macro_neutrality_record_complete(pp)
         {
-            let mut neutrality_index = None;
             let mut seen: FxHashSet<&str> = FxHashSet::default();
             for row in pp.skipped_macros() {
                 if !row.is_define() && !row.is_undef() {
@@ -7516,7 +7537,19 @@ impl ConfigScopeIndex {
 
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
-        let declaration_braces = DeclarationBraces::collect(ast, sm, pp, &raw_instances, &table);
+        let declaration_braces = DeclarationBraces::collect(
+            ast,
+            sm,
+            pp,
+            &interner,
+            &raw_instances,
+            &table,
+            &skipped_cache,
+            any_unread_skipped_include,
+            unread_inc_a6_opt.as_ref(),
+            &cond_arm_map,
+            &mut neutrality_index,
+        );
         let empty_ft_sites: Vec<Loc> = Vec::new();
         for raw in &raw_instances {
             let base = raw.base;
@@ -9314,10 +9347,18 @@ fn path_entry_a6_waiver(
         if from_builtin || cs.prefix_bases.contains(&p_base) {
             return None;
         }
-        let parent_guard = cs.instances.get(&p_base).and_then(|ins| ins.sound_guard_opener);
+        let p_inst = cs.instances.get(&p_base);
+        let parent_guard = p_inst.and_then(|ins| ins.sound_guard_opener);
+        let parent_a6_guard = p_inst.and_then(|ins| ins.a6_sound_guard.as_ref());
         for c in condition_stack(sm, pp, p_base, s_hash) {
             let opener = pp.cond(c).opener().unwrap_or(c);
             if parent_guard == Some(opener) {
+                continue;
+            }
+            if let Some(a6_guard) = parent_a6_guard
+                && c == a6_guard.opener
+            {
+                deps.merge(&a6_guard.deps);
                 continue;
             }
             if pp.cond(c).outcome() != CondOutcome::Taken {
@@ -9652,14 +9693,37 @@ fn check_rule_e_on_includer_path(
             continue;
         }
         // Live sites remain in `K(f)`: require E1 (optionally waiving live
-        // enclosing non-guard conditionals' non-live sibling arms), E2, and E3
-        // for all live sites; waive any `a6_k_sites` that lie `<= sigma_path`.
+        // enclosing non-guard conditionals' non-live sibling arms), E2 (strict
+        // shield or A6-observed sound guard fallback, WP-5391), and E3 for all
+        // live sites; waive any `a6_k_sites` that lie `<= sigma_path`.
         let e1_a6 = if certain_no_a6 {
             Some(A6Deps::None)
         } else {
             path_entry_a6_waiver(sm, pp, cs, &path, idx)
         };
-        let (Some(e1_deps), Some(sigma_loc)) = (e1_a6, sigma_loc_opt) else {
+        let a6_guard_opt = cs.instances.get(&step.base).and_then(|ins| ins.a6_sound_guard.as_ref());
+        let chosen_shield = e1_a6.and_then(|e1_deps| {
+            if let Some(sigma_loc) = sigma_loc_opt {
+                let sigma_path = tu_path(sm, index, step.base, sigma_loc);
+                if live_k_paths
+                    .iter()
+                    .all(|sp| tu_cmp_paths(cs, sp, &sigma_path) == std::cmp::Ordering::Greater)
+                {
+                    return Some((e1_deps, sigma_path, None));
+                }
+            }
+            if let Some(a6_guard) = a6_guard_opt {
+                let sigma_path = tu_path(sm, index, step.base, a6_guard.define_hash);
+                if live_k_paths
+                    .iter()
+                    .all(|sp| tu_cmp_paths(cs, sp, &sigma_path) == std::cmp::Ordering::Greater)
+                {
+                    return Some((e1_deps, sigma_path, Some(&a6_guard.deps)));
+                }
+            }
+            None
+        });
+        let Some((e1_deps, sigma_path, guard_a6_deps)) = chosen_shield else {
             if let Some(sink) = sink.as_deref_mut() {
                 let rule = if any_live_conflict {
                     PlacementHazardRule::A6LiveConflict
@@ -9687,40 +9751,14 @@ fn check_rule_e_on_includer_path(
                 HazardCause::ConditionalEntry,
             ));
         };
-        let sigma_path = tu_path(sm, index, step.base, sigma_loc);
-        if !live_k_paths
-            .iter()
-            .all(|sp| tu_cmp_paths(cs, sp, &sigma_path) == std::cmp::Ordering::Greater)
-        {
-            if let Some(sink) = sink.as_deref_mut() {
-                let rule = if any_live_conflict {
-                    PlacementHazardRule::A6LiveConflict
-                } else {
-                    PlacementHazardRule::RuleEConditionalEntry
-                };
-                sink.push_blocking(PlacementHazard {
-                    reason: PlacementReason::ConditionalEntry { file: step.file },
-                    rule,
-                    chain_opener: step_site,
-                    raising_site,
-                    arms: Vec::new(),
-                    a5_macros: AssumedExternalMacros::None,
-                    include_operand: first_operand.and_then(|op| op.name.clone()),
-                    a5_unknown_reason: None,
-                    a5_unknown_macro: None,
-                    a5_unknown_provenance: Vec::new(),
-                    a6_receipt: AssumedObservedArms::None,
-                    waived_by: PlacementAssumptions::NONE,
-                });
-                continue;
-            }
-            return Err((
-                PlacementReason::ConditionalEntry { file: step.file },
-                HazardCause::ConditionalEntry,
-            ));
-        }
         evidence.record_a6(&e1_deps);
         let mut used_a6 = if sink.is_some() { e1_deps } else { A6Deps::None };
+        if let Some(deps) = guard_a6_deps {
+            evidence.record_a6(deps);
+            if sink.is_some() {
+                used_a6.merge(deps);
+            }
+        }
         for (sp, deps) in &a6_k_sites {
             if tu_cmp_paths(cs, sp, &sigma_path) != std::cmp::Ordering::Greater {
                 evidence.record_a6(deps);
@@ -11088,11 +11126,9 @@ fn lex_builtin_buffer(
                                 table.mark_cmdline_undef(sym);
                             } else {
                                 table.mark_unstable(sym, None);
-                                table
-                                    .entries
-                                    .entry(sym)
-                                    .or_default()
-                                    .disqualified_for_local_bracket = true;
+                                let entry = table.entries.entry(sym).or_default();
+                                entry.disqualified_for_local_bracket = true;
+                                entry.live_unstable_evidence = true;
                             }
                         }
                         consume_to_eod(&mut lexer, target.kind);
@@ -11237,6 +11273,7 @@ fn lex_user_instance(
             row_mismatch: true,
             top_guard_candidate: None,
             direct_guard_define_hash: None,
+            enclosing_non_guard_chains: Vec::new(),
             unconditional_pragma_once_hash: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
@@ -11658,6 +11695,7 @@ fn lex_user_instance(
         row_mismatch,
         top_guard_candidate,
         direct_guard_define_hash,
+        enclosing_non_guard_chains: enclosing_non_guard_chains.to_vec(),
         unconditional_pragma_once_hash,
         dead_ifndef_guard,
         macro_ops,
@@ -13495,7 +13533,10 @@ fn parse_user_define_into_table(
     };
     let Some(pparams) = parse_define_params(lexer, interner) else {
         table.mark_unstable(name, witness);
-        table.entries.entry(name).or_default().disqualified_for_local_bracket = true;
+        let entry = table.entries.entry(name).or_default();
+        entry.disqualified_for_local_bracket = true;
+        entry.multiple_def_sites = true;
+        entry.single_def_site = None;
         return None;
     };
 
@@ -14219,6 +14260,8 @@ fn all_defs_precede_use(
 struct DeclarationBraces {
     opens: FxHashSet<Loc>,
     closes: FxHashSet<Loc>,
+    a6_opens: FxHashMap<Loc, A6Deps>,
+    a6_closes: FxHashMap<Loc, A6Deps>,
 }
 
 impl DeclarationBraces {
@@ -14249,12 +14292,61 @@ impl DeclarationBraces {
         }
     }
 
-    fn collect(
-        ast: &Ast,
-        sm: &SourceManager,
-        pp: &PpRecord,
+    #[allow(clippy::too_many_arguments)]
+    fn a6_decl_head_macro_deps<'a>(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        interner: &Interner,
+        table: &NameTable,
+        skipped_cache: &SkippedHeaderCache,
+        unread_inc_a6: Option<&A6Deps>,
+        cond_arm_map: &CondArmMap,
+        neutrality_index: &mut Option<NeutralityIndex<'a>>,
+        sym: Symbol,
+    ) -> Option<A6Deps> {
+        let unread_a6 = unread_inc_a6?;
+        let entry = table.entries.get(&sym)?;
+        if table.pragma_pushed_or_popped.contains(&sym)
+            || entry.has_undef
+            || skipped_cache
+                .files
+                .values()
+                .any(|file| file.macro_ops.iter().any(|&(n, _)| n == sym))
+        {
+            return None;
+        }
+        // `prove_definitions` rejects `-D` and `-include` prefix definitions
+        // (`DefSource::File` and `IncKind::Include | IncludeNext`), `-U` / live
+        // `#undef` / live stack ops (`live_macro_state_changes`), function-like
+        // definitions, and any live or skipped body outside the audited
+        // numeric/identifier fallback grammar (excluding `{`, `}`, `;`, and
+        // unbalanced parens/brackets).
+        let name = interner.as_str(sym);
+        let nidx = neutrality_index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+        let mut deps = numeric_fallback::prove_definitions(nidx, pp, cond_arm_map, name)?;
+        for &(chain, arm) in &entry.a6_macro_arms {
+            if arm.is_none() {
+                deps.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, chain));
+            }
+        }
+        deps.merge(unread_a6);
+        Some(deps)
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn collect<'a>(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        interner: &Interner,
         instances: &[RawInstance],
         table: &NameTable,
+        skipped_cache: &SkippedHeaderCache,
+        any_unread_skipped_include: bool,
+        unread_inc_a6: Option<&A6Deps>,
+        cond_arm_map: &CondArmMap,
+        neutrality_index: &mut Option<NeutralityIndex<'a>>,
     ) -> Self {
         use kiln_ast::decl::{DeclKind, PayloadClass};
         // Only user instances are scanned by analyze_instance. Avoid
@@ -14270,33 +14362,45 @@ impl DeclarationBraces {
         };
         // Use raw events: an identifier absent from the current expansion
         // can still make a declarator out of an alternative head.
-        let mut changes = Vec::new();
+        let mut hard_changes = Vec::new();
+        let mut ident_changes: Vec<(Loc, Symbol)> = Vec::new();
         for instance in instances {
             for event in &instance.events {
                 match event {
                     ScanEvent::Cond { hash, .. } | ScanEvent::Include { hash, .. } => {
-                        changes.push(*hash);
+                        hard_changes.push(*hash);
                     }
                     ScanEvent::Ident { span, sym } if table.is_unstable(*sym) => {
-                        // The WP-5312 proof preserves the declaration head.
-                        // Only disregard the spelling here. The normal Hot
-                        // mention still requires its A5 name and A6 arms.
+                        // Unconditionally head-preserving macros:
+                        // - WP-5312 proved function-like deprecation annotations
+                        //   (their normal Hot mention still requires A5/A6),
+                        // - Proved object-like specifier/attribute macros whose
+                        //   every read definition is closed and brace-/semicolon-free.
                         let proved = !table.all_unstable
                             && table.entries.get(sym).is_some_and(|e| {
-                                e.proved_deprecation
+                                (e.proved_deprecation
                                     && e.hot
                                     && !e.hot_a5
-                                    && matches!(e.a5_deps, A5Deps::Known(..))
+                                    && matches!(e.a5_deps, A5Deps::Known(..)))
+                                    || compiler_call::proved_specifier_macro(
+                                        interner,
+                                        table,
+                                        *sym,
+                                        e,
+                                        any_unread_skipped_include,
+                                    )
                             });
                         if !proved {
-                            changes.push(span.lo);
+                            ident_changes.push((span.lo, *sym));
                         }
                     }
                     _ => {}
                 }
             }
         }
-        changes.sort_unstable();
+        hard_changes.sort_unstable();
+        ident_changes.sort_unstable_by_key(|&(at, _)| at);
+        let mut a6_ident_cache: FxHashMap<Symbol, Option<A6Deps>> = FxHashMap::default();
         let mut result = Self::default();
         for (d, extent) in ast.decl_extents.iter() {
             let body = extent.body;
@@ -14322,12 +14426,12 @@ impl DeclarationBraces {
             };
             let open = sm.expansion_loc(edge);
             let through = sm.expansion_loc(through);
-            let next = changes.partition_point(|&at| at < start);
+            let next_hard = hard_changes.partition_point(|&at| at < start);
             // Even a namespace name or linkage string can expand to the
             // end of a head followed by an initializer in a sibling arm.
             if sm.same_entry_distance(start, open).is_none()
                 || (through != open && sm.same_entry_distance(open, through).is_none())
-                || changes.get(next).is_some_and(|&at| at < through)
+                || hard_changes.get(next_hard).is_some_and(|&at| at < through)
             {
                 continue;
             }
@@ -14339,15 +14443,57 @@ impl DeclarationBraces {
                     continue;
                 }
             }
-            if edge.is_file() {
-                result.opens.insert(edge);
+            let next_ident = ident_changes.partition_point(|&(at, _)| at < start);
+            let mut head_a6 = A6Deps::None;
+            let mut a6_blocked = false;
+            for &(at, sym) in &ident_changes[next_ident..] {
+                if at >= through {
+                    break;
+                }
+                let deps = a6_ident_cache.entry(sym).or_insert_with(|| {
+                    Self::a6_decl_head_macro_deps(
+                        ast,
+                        sm,
+                        pp,
+                        interner,
+                        table,
+                        skipped_cache,
+                        unread_inc_a6,
+                        cond_arm_map,
+                        neutrality_index,
+                        sym,
+                    )
+                });
+                if let Some(d6) = deps {
+                    head_a6.merge(d6);
+                } else {
+                    a6_blocked = true;
+                    break;
+                }
             }
-            // The tag specifier can be followed by a declarator. The
-            // declaration itself still needs its terminating semicolon.
-            if body.hi.is_file()
-                && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
-            {
-                result.closes.insert(body.hi);
+            if a6_blocked {
+                continue;
+            }
+            if head_a6.is_none() {
+                if edge.is_file() {
+                    result.opens.insert(edge);
+                }
+                // The tag specifier can be followed by a declarator. The
+                // declaration itself still needs its terminating semicolon.
+                if body.hi.is_file()
+                    && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
+                {
+                    result.closes.insert(body.hi);
+                }
+            } else if matches!(&head_a6, A6Deps::Known(set) if !set.is_empty()) {
+                if edge.is_file() {
+                    result.a6_opens.insert(edge, head_a6.clone());
+                }
+                if body.hi.is_file()
+                    && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
+                {
+                    result.a6_closes.insert(body.hi, head_a6);
+                }
             }
         }
         result
@@ -14394,6 +14540,50 @@ fn skipped_scope_close(stack: &mut [CondFrame], top: &mut Vec<PendingPair>) -> b
         && arm.cond == frame.cur_cond)
 }
 
+/// Computes the A6-observed fallback include guard (WP-5391) for a user
+/// instance whose strict `sound_guard` failed solely because its direct
+/// `#define` stands inside live enclosing non-guard conditional(s) whose
+/// non-taken sibling arms have admissible, conflict-free `A6Deps`.
+#[allow(clippy::too_many_arguments)]
+fn compute_a6_sound_guard(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    table: &NameTable,
+    confirmed_guards: &FxHashSet<CondIx>,
+    cond_arm_map: &CondArmMap,
+    top_guard_candidate: Option<(CondIx, Symbol)>,
+    direct_guard_define_hash: Option<Loc>,
+    enclosing_non_guard_chains: &[CondIx],
+) -> Option<A6SoundGuard> {
+    let (opener, gsym) = top_guard_candidate?;
+    let define_hash = direct_guard_define_hash?;
+    if !confirmed_guards.contains(&opener)
+        || pp.cond(opener).outcome() != CondOutcome::Taken
+        || table.all_unstable
+        || table.pragma_pushed_or_popped.contains(&gsym)
+    {
+        return None;
+    }
+    let e = table.entries.get(&gsym)?;
+    if !e.user_def
+        || e.multiple_def_sites
+        || e.has_undef
+        || e.cmdline
+        || e.tested
+        || e.defined_in_prefix
+        || e.platform_def
+        || e.live_unstable_evidence
+        || e.a6_macro_arm_unknown
+    {
+        return None;
+    }
+    let mut deps = A6Deps::None;
+    for &chain in enclosing_non_guard_chains {
+        deps.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, chain));
+    }
+    deps.into_waiver().map(|deps| A6SoundGuard { opener, define_hash, deps })
+}
+
 /// Pass 2: analyze one user instance (after all its entered children have been
 /// finalized) to produce hazards, H1–H4 tables, and top-level balance.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -14437,6 +14627,20 @@ fn analyze_instance(
                 .is_some_and(|e| e.user_def && !e.unstable && !e.multiple_def_sites)
     });
     let sound_guard_opener = sound_guard.map(|(opener, _)| opener);
+    let a6_sound_guard = if sound_guard.is_some() {
+        None
+    } else {
+        compute_a6_sound_guard(
+            sm,
+            pp,
+            table,
+            confirmed_guards,
+            cond_arm_map,
+            raw.top_guard_candidate,
+            raw.direct_guard_define_hash,
+            &raw.enclosing_non_guard_chains,
+        )
+    };
     let guard_shield = sound_guard.and(raw.direct_guard_define_hash);
     // `#pragma once` in the main file is ignored unless the main file is
     // compiled as a header (`opts.main_is_header`); `pp.onces()` records only
@@ -14468,6 +14672,7 @@ fn analyze_instance(
             has_opaque_top_hot: false,
             sound_guard_opener: None,
             shield_at: None,
+            a6_sound_guard: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
             all_macro_ops: FxHashSet::default(),
@@ -15696,8 +15901,16 @@ fn analyze_instance(
                             scope
                         };
                         if all_live {
-                            live_at_boundary = at_boundary;
-                            live_boundary_a6_deps = A6Deps::None;
+                            if at_boundary {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = A6Deps::None;
+                            } else if let Some(deps) = declaration_braces.a6_opens.get(&lo) {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = deps.clone();
+                            } else {
+                                live_at_boundary = false;
+                                live_boundary_a6_deps = A6Deps::None;
+                            }
                         }
                     }
                     Punct::RBrace => {
@@ -15748,8 +15961,16 @@ fn analyze_instance(
                             skipped_scope_close(&mut cond_stack, &mut top_pending_pairs)
                         };
                         if all_live {
-                            live_at_boundary = at_boundary;
-                            live_boundary_a6_deps = A6Deps::None;
+                            if at_boundary {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = A6Deps::None;
+                            } else if let Some(deps) = declaration_braces.a6_closes.get(&hi) {
+                                live_at_boundary = true;
+                                live_boundary_a6_deps = deps.clone();
+                            } else {
+                                live_at_boundary = false;
+                                live_boundary_a6_deps = A6Deps::None;
+                            }
                         }
                     }
                     Punct::Semi => {
@@ -16719,6 +16940,7 @@ fn analyze_instance(
         has_opaque_top_hot,
         sound_guard_opener,
         shield_at,
+        a6_sound_guard,
         dead_ifndef_guard: raw.dead_ifndef_guard,
         macro_ops,
         all_macro_ops,
@@ -19609,6 +19831,7 @@ mod tests {
                 has_opaque_top_hot: false,
                 sound_guard_opener: None,
                 shield_at: None,
+                a6_sound_guard: None,
                 dead_ifndef_guard: None,
                 macro_ops: Vec::new(),
                 all_macro_ops: FxHashSet::default(),
@@ -19702,6 +19925,7 @@ mod tests {
             has_opaque_top_hot: false,
             sound_guard_opener: None,
             shield_at: None,
+            a6_sound_guard: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
             all_macro_ops: FxHashSet::default(),
@@ -19926,6 +20150,7 @@ mod tests {
                 has_opaque_top_hot: false,
                 sound_guard_opener: None,
                 shield_at: None,
+                a6_sound_guard: None,
                 dead_ifndef_guard: None,
                 macro_ops: Vec::new(),
                 all_macro_ops: FxHashSet::default(),
@@ -20426,6 +20651,7 @@ mod tests {
             has_opaque_top_hot: false,
             sound_guard_opener: None,
             shield_at: None,
+            a6_sound_guard: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
             all_macro_ops: FxHashSet::default(),
@@ -20655,6 +20881,374 @@ mod tests {
                 &mut defs,
             );
             assert!(non_pure && defs.is_empty(), "{label}: must clear table fail-closed");
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn wp5391_compute_a6_sound_guard_guards() {
+        type GuardMutator = fn(&mut NameTable, &mut FxHashSet<CondIx>, Symbol);
+        let src = "#if 1\n#ifndef GUARD_A\n#define GUARD_A\n#endif\n#endif\n#if 0\n#endif\n";
+        let sm = SourceManager::new();
+        let interner = Interner::new();
+        let main = sm.add_virtual("guard_unit.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp_opts = PpOptions::new(Std::Cxx20);
+        pp_opts.pp_record = true;
+        pp_opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+
+        let conds_by_base = cond_rows_by_instance(&sm, &rec);
+        let cond_arm_map = CondArmMap::build(&sm, &rec, &conds_by_base);
+        let base = sm.loc(main, 0);
+        let conds = &conds_by_base[&base];
+        // conds: [0]=#if 1, [1]=#ifndef GUARD_A (Taken), [2]=#endif, [3]=#endif, [4]=#if 0 (NotTaken), [5]=#endif
+        let outer_chain = conds[0];
+        let guard_opener = conds[1];
+        let not_taken_opener = conds[4];
+        assert_eq!(rec.cond(guard_opener).outcome(), CondOutcome::Taken);
+        assert_eq!(rec.cond(not_taken_opener).outcome(), CondOutcome::NotTaken);
+
+        let gsym = interner.intern("GUARD_A");
+        let define_hash = sm.loc(main, u32::try_from(src.find("#define").unwrap()).unwrap());
+
+        let clean_env = || {
+            let mut table = NameTable::new();
+            let e = table.entries.entry(gsym).or_default();
+            e.user_def = true;
+            let mut confirmed = FxHashSet::default();
+            confirmed.insert(guard_opener);
+            confirmed.insert(not_taken_opener);
+            (table, confirmed)
+        };
+
+        // Positive baseline succeeds with admissible enclosing arm deps.
+        {
+            let (table, confirmed) = clean_env();
+            let got = compute_a6_sound_guard(
+                &sm,
+                &rec,
+                &table,
+                &confirmed,
+                &cond_arm_map,
+                Some((guard_opener, gsym)),
+                Some(define_hash),
+                &[outer_chain],
+            );
+            let guard = got.expect("clean conditional guard must qualify");
+            assert_eq!(guard.opener, guard_opener);
+            assert_eq!(guard.define_hash, define_hash);
+            assert!(guard.deps.is_admissible());
+        }
+
+        // Single-guard refusals: each flag independently returns None.
+        let single_refusals: [(&str, GuardMutator); 12] = [
+            ("unconfirmed", |_, c, _| c.clear()),
+            ("all_unstable", |t, _, _| t.all_unstable = true),
+            ("pragma_pushed", |t, _, s| {
+                t.pragma_pushed_or_popped.insert(s);
+            }),
+            ("not_user_def", |t, _, s| t.entries.get_mut(&s).unwrap().user_def = false),
+            ("multiple_def_sites", |t, _, s| {
+                t.entries.get_mut(&s).unwrap().multiple_def_sites = true;
+            }),
+            ("has_undef", |t, _, s| t.entries.get_mut(&s).unwrap().has_undef = true),
+            ("cmdline", |t, _, s| t.entries.get_mut(&s).unwrap().cmdline = true),
+            ("tested", |t, _, s| t.entries.get_mut(&s).unwrap().tested = true),
+            ("defined_in_prefix", |t, _, s| {
+                t.entries.get_mut(&s).unwrap().defined_in_prefix = true;
+            }),
+            ("platform_def", |t, _, s| t.entries.get_mut(&s).unwrap().platform_def = true),
+            ("live_unstable_evidence", |t, _, s| {
+                t.entries.get_mut(&s).unwrap().live_unstable_evidence = true;
+            }),
+            ("a6_macro_arm_unknown", |t, _, s| {
+                t.entries.get_mut(&s).unwrap().a6_macro_arm_unknown = true;
+            }),
+        ];
+        for (label, mutate) in single_refusals {
+            let (mut table, mut confirmed) = clean_env();
+            mutate(&mut table, &mut confirmed, gsym);
+            assert!(
+                compute_a6_sound_guard(
+                    &sm,
+                    &rec,
+                    &table,
+                    &confirmed,
+                    &cond_arm_map,
+                    Some((guard_opener, gsym)),
+                    Some(define_hash),
+                    &[outer_chain],
+                )
+                .is_none(),
+                "{label}: must refuse"
+            );
+        }
+
+        // NotTaken opener refuses.
+        {
+            let (table, confirmed) = clean_env();
+            assert!(
+                compute_a6_sound_guard(
+                    &sm,
+                    &rec,
+                    &table,
+                    &confirmed,
+                    &cond_arm_map,
+                    Some((not_taken_opener, gsym)),
+                    Some(define_hash),
+                    &[outer_chain],
+                )
+                .is_none(),
+                "NotTaken opener must refuse"
+            );
+        }
+
+        // Empty enclosing chains (A6Deps::None) refuses via into_waiver().
+        {
+            let (table, confirmed) = clean_env();
+            assert!(
+                compute_a6_sound_guard(
+                    &sm,
+                    &rec,
+                    &table,
+                    &confirmed,
+                    &cond_arm_map,
+                    Some((guard_opener, gsym)),
+                    Some(define_hash),
+                    &[],
+                )
+                .is_none(),
+                "empty enclosing chains must refuse"
+            );
+        }
+
+        // Conflicting enclosing chain (A6Deps::Conflict) refuses via into_waiver().
+        {
+            let (table, confirmed) = clean_env();
+            let mut conflict_map = cond_arm_map.clone();
+            if let Some(list) = conflict_map.chain_arms.get_mut(&outer_chain) {
+                list.endif = None;
+            }
+            assert!(
+                compute_a6_sound_guard(
+                    &sm,
+                    &rec,
+                    &table,
+                    &confirmed,
+                    &conflict_map,
+                    Some((guard_opener, gsym)),
+                    Some(define_hash),
+                    &[outer_chain],
+                )
+                .is_none(),
+                "conflicting enclosing chain must refuse"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn wp5391_rule_e_a6_sound_guard_deps_charging() {
+        let src = "#ifndef PARENT_G\n#define PARENT_G\nint x;\n#endif\n";
+        let sm = SourceManager::new();
+        let interner = std::sync::Arc::new(Interner::new());
+        let main = sm.add_virtual("rule_e_charge.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp_opts = PpOptions::new(Std::Cxx20);
+        pp_opts.pp_record = true;
+        pp_opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+
+        let mut ast =
+            Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+        ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
+        let index = ast
+            .placement_index(&sm, std::ptr::from_ref(&rec).addr(), || {
+                crate::placement::source_instances(&sm, &rec)
+            })
+            .unwrap();
+
+        let base = sm.loc(main, 0);
+        let conds_by_base = cond_rows_by_instance(&sm, &rec);
+        let cond_arm_map = CondArmMap::build(&sm, &rec, &conds_by_base);
+        let opener = conds_by_base[&base][0];
+        let def_hash = sm.loc(main, u32::try_from(src.find("#define").unwrap()).unwrap());
+        let int_loc = sm.loc(main, u32::try_from(src.find("int x").unwrap()).unwrap());
+
+        let distinct_arm = WaivedArmTarget::ConditionalArm {
+            file: "synthetic_enclosing.cpp".to_owned(),
+            chain_id: 7,
+            arm_index: 1,
+            byte_range: (10, 16),
+            condition_text: "implicit #else".to_owned(),
+        };
+        let mut arm_set = BTreeSet::new();
+        arm_set.insert(distinct_arm.clone());
+        let distinct_deps = A6Deps::Known(arm_set);
+
+        let build_cs = |a6_guard: Option<A6SoundGuard>| {
+            let mut instances = FxHashMap::default();
+            instances.insert(
+                base,
+                InstanceScan {
+                    row_mismatch: false,
+                    hazards: Vec::new(),
+                    unterminated: Vec::new(),
+                    dirs: Vec::new(),
+                    cond_rows: Vec::new(),
+                    cond_boundary: FxHashMap::default(),
+                    cond_boundary_a6: FxHashMap::default(),
+                    closed_chains: Vec::new(),
+                    mentions: Vec::new(),
+                    entered_children: Vec::new(),
+                    entered_sys_children: Vec::new(),
+                    skipped_guard_children: Vec::new(),
+                    ends_at_boundary: true,
+                    live_ends_at_boundary: true,
+                    live_boundary_a6_deps: A6Deps::None,
+                    top_brace_depth: 0,
+                    top_brace_min: 0,
+                    has_opaque_top_hot: false,
+                    sound_guard_opener: None,
+                    shield_at: None,
+                    a6_sound_guard: a6_guard,
+                    dead_ifndef_guard: None,
+                    macro_ops: Vec::new(),
+                    all_macro_ops: FxHashSet::default(),
+                    has_opaque_macro_effect: false,
+                    assumptions: Vec::new(),
+                    all_assumptions: PlacementAssumptions::NONE,
+                },
+            );
+            ConfigScopeIndex {
+                a7: a7::Index::default(),
+                definition_credits: FxHashMap::default(),
+                macro_sites: provenance::Index::default(),
+                skipped_sources: None,
+                has_bmi_image: false,
+                defined_in_macro: DefinedInMacro::Absent,
+                all_unstable: false,
+                pragma_pushed_or_popped: FxHashSet::default(),
+                tu_system_instances: FxHashSet::default(),
+                system_includes_user: FxHashSet::default(),
+                prefix_bases: FxHashSet::default(),
+                prefix_order: Vec::new(),
+                instances,
+                file_ends_at_boundary: FxHashMap::default(),
+                file_live_ends_at_boundary: FxHashMap::default(),
+                file_live_boundary_a6_deps: FxHashMap::default(),
+                file_assumptions: FxHashMap::default(),
+                file_live_shielded_instances: FxHashMap::default(),
+                known_entered_bases: FxHashSet::default(),
+                inc_sites: vec![IncSite {
+                    parent_base: base,
+                    hash: int_loc,
+                    entered_base: None,
+                    kind: SiteKind::Known(main),
+                    skipped_in_non_live_a6: None,
+                }],
+                open_operands: FxHashMap::default(),
+                rule_e_skipped_assumptions: Vec::new(),
+                rule_e_a5_skipped_sites: Vec::new(),
+                pure_split_openers: FxHashMap::default(),
+                pure_split_closers: FxHashMap::default(),
+                cond_arm_map: cond_arm_map.clone(),
+                any_unread_skipped_include: false,
+                numeric_fallback_candidates: FxHashSet::default(),
+                numeric_fallback_unread_inc_a6: A6Deps::None,
+                numeric_fallback_proofs: OnceLock::new(),
+                conditional_members: FxHashMap::default(),
+            }
+        };
+
+        // 1. `path_entry_a6_waiver` merges `parent_a6_guard.deps` and refuses Conflict.
+        {
+            let cs = build_cs(Some(A6SoundGuard {
+                opener,
+                define_hash: def_hash,
+                deps: distinct_deps.clone(),
+            }));
+            let child_step = PathStep {
+                base: base.with_offset(1),
+                file: main,
+                entry: Some((base, int_loc, false)),
+            };
+            let root_step = PathStep { base, file: main, entry: None };
+            let got = path_entry_a6_waiver(&sm, &rec, &cs, &[child_step, root_step], 0)
+                .expect("parent a6_sound_guard must yield its deps");
+            assert_eq!(got, distinct_deps);
+
+            let cs_conflict = build_cs(Some(A6SoundGuard {
+                opener,
+                define_hash: def_hash,
+                deps: A6Deps::Conflict,
+            }));
+            let child_step2 = PathStep {
+                base: base.with_offset(1),
+                file: main,
+                entry: Some((base, int_loc, false)),
+            };
+            let root_step2 = PathStep { base, file: main, entry: None };
+            assert!(
+                path_entry_a6_waiver(&sm, &rec, &cs_conflict, &[child_step2, root_step2], 0)
+                    .is_none(),
+                "parent a6_sound_guard Conflict must fail closed"
+            );
+        }
+
+        // 2. `check_rule_e_on_includer_path` charges `guard_a6_deps` into BOTH
+        //    `evidence` and `HazardSink` when A6 is ON, and refuses when A6 is OFF.
+        {
+            let cs = build_cs(Some(A6SoundGuard {
+                opener,
+                define_hash: def_hash,
+                deps: distinct_deps.clone(),
+            }));
+            let opts_off = PlacementOptions::off();
+            assert!(
+                check_rule_e_on_includer_path(&sm, &rec, index, &cs, base, &opts_off, None)
+                    .is_err(),
+                "A6 OFF must not use a6_sound_guard"
+            );
+
+            let opts_on = PlacementOptions::off().with_a6_observed_configurations(true);
+            let ev = check_rule_e_on_includer_path(&sm, &rec, index, &cs, base, &opts_on, None)
+                .expect("A6 ON must admit via a6_sound_guard");
+            assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+            assert_eq!(ev.assumed_observed_arms, distinct_deps.to_public());
+
+            let mut sink = HazardSink::new(&sm, &rec);
+            let _ = check_rule_e_on_includer_path(
+                &sm,
+                &rec,
+                index,
+                &cs,
+                base,
+                &opts_on,
+                Some(&mut sink),
+            )
+            .expect("sink path must admit via a6_sound_guard");
+            assert!(sink.first_refusal.is_none());
+            assert_eq!(sink.hazards.len(), 1);
+            assert_eq!(sink.hazards[0].a6_receipt, distinct_deps.to_public());
+
+            // E3 order check: a live site strictly BEFORE `a6_sound_guard.define_hash`
+            // must stay refused even with A6 enabled.
+            let mut cs_before =
+                build_cs(Some(A6SoundGuard { opener, define_hash: def_hash, deps: distinct_deps }));
+            cs_before.inc_sites[0].hash = base;
+            assert!(
+                check_rule_e_on_includer_path(&sm, &rec, index, &cs_before, base, &opts_on, None)
+                    .is_err(),
+                "live site before a6_sound_guard shield must fail E3"
+            );
         }
     }
 }

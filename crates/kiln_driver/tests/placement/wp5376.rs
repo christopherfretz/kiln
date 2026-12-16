@@ -12,7 +12,10 @@ use kiln_pp::PpRecordScope;
 
 const LEVELS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
 const MAIN: &str = "#ifdef ON_UNIX\n#include \"Signals.inc\"\n#endif\n";
-const DEMANGLE: &str = "#ifndef DEMANGLE_H\n#define DEMANGLE_H\nnamespace legacy {\nenum E { A };\nint held();\nint other();\n}\n#endif\n";
+// Unguarded so Rule E cannot shield `Demangle.h` from a later open computed
+// `#include` via WP-5391's A6-observed include-guard fallback, keeping every
+// refusal below exercising the computed-operand proof itself.
+const DEMANGLE: &str = "namespace legacy {\nenum E { A };\nint held();\nint other();\n}\n";
 const DEF: &str = "#define HAVE_BACKTRACE 1\n#define BACKTRACE_HEADER <extra.h>\n";
 const INC: &str = "#include \"config.h\"\n#include \"Demangle.h\"\n#ifdef HAVE_BACKTRACE\n#include BACKTRACE_HEADER\n#endif\n";
 const BEFORE: &str = "#include \"config.h\"\n#include BACKTRACE_HEADER\n#include \"Demangle.h\"\n";
@@ -72,9 +75,10 @@ fn inspect_result(
 
 fn report(u: &super::Unit<'_>, opts: &PlacementOptions) -> PlacementHazardReport {
     let file = u.file("Demangle.h");
-    assert!(u.sm.text(file)[71..].starts_with("int held();"));
-    let normal = placement_admissible_with_options(u.ast, u.sm, u.pp, file, 71, opts);
-    let result = placement_hazards(u.ast, u.sm, u.pp, file, 71, opts);
+    let offset = u32::try_from(DEMANGLE.find("int held();").unwrap()).unwrap();
+    assert!(u.sm.text(file)[offset as usize..].starts_with("int held();"));
+    let normal = placement_admissible_with_options(u.ast, u.sm, u.pp, file, offset, opts);
+    let result = placement_hazards(u.ast, u.sm, u.pp, file, offset, opts);
     super::assert_hazards_verdict_equal("WP-5376", normal, &result);
     result
 }
