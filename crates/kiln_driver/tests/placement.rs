@@ -19626,18 +19626,9 @@ fn wp5324_attribute_annotation_fail_closed_twins() {
         ("defined-declspec", "#define CHK defined(__declspec)\n"),
         ("defined-noinline", "#define CHK defined(noinline)\n"),
         ("live-undef-self", "#undef LLVM_ATTRIBUTE_NOINLINE\n"),
-        ("skipped-undef-self", "#if 0\n#undef LLVM_ATTRIBUTE_NOINLINE\n#endif\n"),
-        ("skipped-undef-arg", "#if 0\n#undef noinline\n#endif\n"),
     ] {
         refused_variants.push((label, format!("{base}{extra}")));
     }
-    refused_variants.push((
-        "arm-with-undef",
-        base.replace(
-            "#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)",
-            "#undef LLVM_ATTRIBUTE_NOINLINE\n#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)",
-        ),
-    ));
     refused_variants.push((
         "macro-arg-in-declspec",
         format!(
@@ -19646,7 +19637,70 @@ fn wp5324_attribute_annotation_fail_closed_twins() {
         ),
     ));
 
+    // Under Binding Closure Rule 1, skipped `#undef` in a fixed non-live arm
+    // receipts that arm instead of refusing.
+    let receipted_undef_variants = [
+        (
+            "skipped-undef-self",
+            format!("{base}#if 0\n#undef LLVM_ATTRIBUTE_NOINLINE\n#endif\n"),
+            3,
+            "#if 0",
+            true,
+        ),
+        (
+            "skipped-undef-arg",
+            format!("{base}#if 0\n#undef noinline\n#endif\n"),
+            3,
+            "#if 0",
+            false,
+        ),
+        (
+            "arm-with-undef",
+            base.replace(
+                "#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)",
+                "#undef LLVM_ATTRIBUTE_NOINLINE\n#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)",
+            ),
+            2,
+            "#elif defined(_MSC_VER)",
+            true,
+        ),
+    ];
+
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (label, src, expected_arms, expected_cond, expect_placement_ok) in
+            &receipted_undef_variants
+        {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat}: {ev:?}"
+                );
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), *expected_arms, "{label} {compat}: {arms:?}");
+                assert!(
+                    arms.iter().any(|a| matches!(
+                        a,
+                        WaivedArmTarget::ConditionalArm { condition_text, .. }
+                            if condition_text == expected_cond
+                    )),
+                    "{label} {compat}: missing {expected_cond} in {arms:?}"
+                );
+                if *expect_placement_ok {
+                    assert!(
+                        u.at_opts(before(src, "int moved()"), &allow_noinline_a6).is_ok(),
+                        "{label} {compat} allowlist placement must certify with receipt"
+                    );
+                }
+            });
+        }
         for (label, src) in &refused_variants {
             with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
                 let ev = external_macro_neutrality_with_options(
@@ -20195,12 +20249,16 @@ int moved();
                     &a6_on,
                 );
                 assert_eq!(ev_noinline.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
-                assert_eq!(ev_noinline.assumed_observed_arms.known().unwrap().len(), 2, "{compat}");
+                // `DUMP_NOINLINE` expands to `GEN_NOINLINE GEN_UNUSED`, so
+                // binding closure `N` charges 2 non-live arms on the queried
+                // macro plus 3 on the sibling (its `#elif`/`#else` and its
+                // outer `#ifndef` implicit `#else` = 5 arms total).
+                assert_eq!(ev_noinline.assumed_observed_arms.known().unwrap().len(), 5, "{compat}");
 
                 let ev_unused =
                     external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "GEN_UNUSED", &a6_on);
                 assert_eq!(ev_unused.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
-                assert_eq!(ev_unused.assumed_observed_arms.known().unwrap().len(), 2, "{compat}");
+                assert_eq!(ev_unused.assumed_observed_arms.known().unwrap().len(), 5, "{compat}");
 
                 let found = u.at_opts(pcut, &discover_a6).unwrap();
                 assert_eq!(
@@ -20566,5 +20624,786 @@ namespace legacy { int moved(); }
 
             assert!(u.at_opts(scut, &discover_a6).is_ok(), "{compat}");
         });
+    }
+}
+
+/// WP-5324: General-attribute binding closure (Rules 1, 2, 3) and Rule S
+/// parenthesis-head inheritance and conditional-join invariants at compat 19
+/// and 22 (C++17 and C17).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_binding_closure_and_rule_s_audit_twins() {
+    let dir = scratch::scratch("wp5324-binding-closure-rule-s");
+    let a6_on = PlacementOptions::with_a6();
+    let noinline_chain = "\
+#if __has_attribute(noinline)
+#define LLVM_ATTRIBUTE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)
+#else
+#define LLVM_ATTRIBUTE_NOINLINE
+#endif
+";
+    let assert_has_arm = |arms: &AssumedObservedArms, file_suffix: &str, cond: &str, ctx: &str| {
+        let set =
+            arms.known().unwrap_or_else(|| panic!("{ctx}: expected Known arms, got {arms:?}"));
+        assert!(
+            set.iter().any(|t| matches!(
+                t,
+                WaivedArmTarget::ConditionalArm { file, condition_text, .. }
+                    if file.ends_with(file_suffix) && condition_text == cond
+            )),
+            "{ctx}: missing ({file_suffix}, {cond:?}) in {set:?}"
+        );
+    };
+
+    // --- 1. Rule 1: Skipped push/pop forms (receipted when in a fixed non-live
+    //        arm; refused when live or from a live replacement list). ---
+
+    // 1a. Skipped `#pragma push_macro`/`pop_macro` around chain in `dep.h` -> receipts both `#ifdef FOO`.
+    let dep_pragma = format!(
+        "\
+#ifdef FOO
+#pragma push_macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#endif
+{noinline_chain}#ifdef FOO
+#pragma pop_macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+"
+    );
+    std::fs::write(dir.join("dep_pragma.h"), &dep_pragma).unwrap();
+    let main_pragma = "#include \"dep_pragma.h\"\nnamespace legacy { int moved(); }\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            main_pragma,
+            PpRecordScope::Full,
+            |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}: {ev:?}");
+                assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 4, "{compat}: {ev:?}");
+                assert_has_arm(&ev.assumed_observed_arms, "dep_pragma.h", "#ifdef FOO", compat);
+            },
+        );
+    }
+
+    // 1b. Wrapper skipped `#pragma push_macro("W")`, skipped `_Pragma("push_macro(\"M\")")`,
+    //     skipped `#define PUSHM _Pragma(...)` inside `#ifdef FOO`, non-literal
+    //     `#pragma push_macro(NAME)`, spliced `push_\<nl>macro`, and digraph `%:pragma pop_macro`:
+    //     all receipt `#ifdef FOO` (3 arms total: `#elif`, `#else`, and `#ifdef FOO`).
+    let receipted_foo_cases: [(&str, String); 6] = [
+        (
+            "wrapper-skipped-push-macro",
+            format!(
+                "\
+{noinline_chain}#define W LLVM_ATTRIBUTE_NOINLINE
+#ifdef FOO
+#pragma push_macro(\"W\")
+#endif
+W void g();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "skipped-u-pragma-running",
+            format!(
+                "\
+{noinline_chain}#ifdef FOO
+_Pragma(\"push_macro(\\\"LLVM_ATTRIBUTE_NOINLINE\\\")\")
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "skipped-define-pushm-inside-foo",
+            format!(
+                "\
+{noinline_chain}#ifdef FOO
+#define PUSHM _Pragma(\"push_macro(\\\"LLVM_ATTRIBUTE_NOINLINE\\\")\")
+PUSHM
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "skipped-non-literal-pragma-operand",
+            format!(
+                "\
+#define NAME \"LLVM_ATTRIBUTE_NOINLINE\"
+{noinline_chain}#ifdef FOO
+#pragma push_macro(NAME)
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "skipped-spliced-push-macro",
+            format!(
+                "\
+{noinline_chain}#ifdef FOO
+#pragma push_\\
+macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "skipped-digraph-pop-macro",
+            format!(
+                "\
+{noinline_chain}#ifdef FOO
+%:pragma pop_macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+    ];
+    for (label, src) in &receipted_foo_cases {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat}: {ev:?}"
+                );
+                assert_eq!(
+                    ev.assumed_observed_arms.known().unwrap().len(),
+                    3,
+                    "{label} {compat}: {ev:?}"
+                );
+                assert_has_arm(&ev.assumed_observed_arms, "unit.cpp", "#ifdef FOO", label);
+            });
+        }
+    }
+
+    // 1c. `-include` prefix file: live push refuses (Rule 2); skipped push receipts
+    //     both the `-include` `#ifdef FOO` arm and `dep.h`'s `#ifdef FOO` arm (Rule 1).
+    let inc_live = dir.join("pre_live.h");
+    std::fs::write(&inc_live, "#pragma push_macro(\"LLVM_ATTRIBUTE_NOINLINE\")\n").unwrap();
+    let inc_skip = dir.join("pre_skip.h");
+    std::fs::write(
+        &inc_skip,
+        "#ifdef FOO\n#pragma push_macro(\"LLVM_ATTRIBUTE_NOINLINE\")\n#endif\n",
+    )
+    .unwrap();
+    let dep_pop = format!(
+        "{noinline_chain}#ifdef FOO\n#pragma pop_macro(\"LLVM_ATTRIBUTE_NOINLINE\")\n#endif\nint LLVM_ATTRIBUTE_NOINLINE;\n"
+    );
+    std::fs::write(dir.join("dep_pop.h"), &dep_pop).unwrap();
+    let main_pop = "#include \"dep_pop.h\"\nnamespace legacy { int moved(); }\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-include", inc_live.to_str().unwrap()],
+            main_pop,
+            PpRecordScope::Full,
+            |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} live -include push must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-include", inc_skip.to_str().unwrap()],
+            main_pop,
+            PpRecordScope::Full,
+            |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}: {ev:?}");
+                assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 4, "{compat}: {ev:?}");
+                assert_has_arm(&ev.assumed_observed_arms, "pre_skip.h", "#ifdef FOO", compat);
+                assert_has_arm(&ev.assumed_observed_arms, "dep_pop.h", "#ifdef FOO", compat);
+            },
+        );
+    }
+
+    // 1d. C17 (`-x c`) skipped push/pop twin (receipts both `#ifdef FOO` arms).
+    let c17_src = format!(
+        "\
+#ifdef FOO
+#pragma push_macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#endif
+{noinline_chain}#ifdef FOO
+#pragma pop_macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+int moved(void);
+"
+    );
+    let c17_path = dir.join("c17_push_pop.c");
+    std::fs::write(&c17_path, &c17_src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        opts.decl_extents = true;
+        let args = vec![
+            "-x".into(),
+            "c".into(),
+            "-std=c17".into(),
+            compat.into(),
+            "-fsyntax-only".into(),
+            c17_path.to_str().unwrap().to_owned(),
+        ];
+        let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            let pp = fe.pp.record().unwrap();
+            let ev = external_macro_neutrality_with_options(
+                fe.ast,
+                fe.sm,
+                pp,
+                "LLVM_ATTRIBUTE_NOINLINE",
+                &a6_on,
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "C17 {compat}: {ev:?}");
+            assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 4, "C17 {compat}: {ev:?}");
+            assert_has_arm(&ev.assumed_observed_arms, "c17_push_pop.c", "#ifdef FOO", compat);
+        });
+        assert!(res.is_ok(), "C17 {compat} failed: {res:?}");
+    }
+
+    // --- 2. Rule 3: Skipped use before live definition receipts `#ifdef FOO`
+    //        (for both `M` and wrapper `W`); skipped use after definition does not. ---
+    let dep_clean = format!("#ifndef DEP_CLEAN_H\n#define DEP_CLEAN_H\n{noinline_chain}#endif\n");
+    std::fs::write(dir.join("dep_clean.h"), &dep_clean).unwrap();
+    for (label, src, expect_arms) in [
+        (
+            "skipped-use-M-before-def",
+            "#ifdef FOO\nint LLVM_ATTRIBUTE_NOINLINE;\n#endif\n#include \"dep_clean.h\"\nLLVM_ATTRIBUTE_NOINLINE void f();\nnamespace legacy { int moved(); }\n",
+            3usize,
+        ),
+        (
+            "skipped-use-W-before-def",
+            "#ifdef FOO\nint W;\n#endif\n#include \"dep_clean.h\"\n#define W LLVM_ATTRIBUTE_NOINLINE\nW void f();\nnamespace legacy { int moved(); }\n",
+            3usize,
+        ),
+        (
+            "control-if0-use-before-def",
+            "#if 0\nint LLVM_ATTRIBUTE_NOINLINE;\n#endif\n#include \"dep_clean.h\"\nLLVM_ATTRIBUTE_NOINLINE void f();\nnamespace legacy { int moved(); }\n",
+            3usize,
+        ),
+        (
+            "control-skipped-use-after-def-unreceipted",
+            "#include \"dep_clean.h\"\n#ifdef UNRELATED\nint LLVM_ATTRIBUTE_NOINLINE;\n#endif\nLLVM_ATTRIBUTE_NOINLINE void f();\nnamespace legacy { int moved(); }\n",
+            2usize,
+        ),
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat}: {ev:?}"
+                );
+                assert_eq!(
+                    ev.assumed_observed_arms.known().unwrap().len(),
+                    expect_arms,
+                    "{label} {compat}: {ev:?}"
+                );
+            });
+        }
+    }
+
+    // --- 3. Rule 2: Defining path & strict include-guard exemption (direct,
+    //        `mid.h`, non-exempt `DEP_H`/`MID_H` guards, kill-switch `#ifndef SKIP_DEP`,
+    //        and wrapper defining chains/paths). ---
+    std::fs::write(
+        dir.join("mid_clean.h"),
+        "#ifndef MID_CLEAN_H\n#define MID_CLEAN_H 1\n#include \"dep_clean.h\"\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("dep_killswitch.h"),
+        format!("#ifndef SKIP_DEP\n{noinline_chain}#endif\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("w_def.h"), "#define W LLVM_ATTRIBUTE_NOINLINE\n").unwrap();
+
+    let path_cases: [(&str, String, &str, &str, usize); 8] = [
+        (
+            "ifndef-no-dep-direct",
+            "#ifndef NO_DEP\n#include \"dep_clean.h\"\n#endif\nint LLVM_ATTRIBUTE_NOINLINE;\nnamespace legacy { int moved(); }\n".to_owned(),
+            "unit.cpp",
+            "implicit #else",
+            3,
+        ),
+        (
+            "ifndef-no-dep-via-mid",
+            "#ifndef NO_DEP\n#include \"mid_clean.h\"\n#endif\nint LLVM_ATTRIBUTE_NOINLINE;\nnamespace legacy { int moved(); }\n".to_owned(),
+            "unit.cpp",
+            "implicit #else",
+            3,
+        ),
+        (
+            "dep-h-guard-tainted-by-skipped-def",
+            "#ifdef FOO\n#define DEP_CLEAN_H\n#endif\n#include \"dep_clean.h\"\nint LLVM_ATTRIBUTE_NOINLINE;\nnamespace legacy { int moved(); }\n".to_owned(),
+            "dep_clean.h",
+            "implicit #else",
+            3,
+        ),
+        (
+            "mid-h-guard-tainted-by-skipped-def",
+            "#ifdef FOO\n#define MID_CLEAN_H 1\n#endif\n#include \"mid_clean.h\"\nint LLVM_ATTRIBUTE_NOINLINE;\nnamespace legacy { int moved(); }\n".to_owned(),
+            "mid_clean.h",
+            "implicit #else",
+            3,
+        ),
+        (
+            "killswitch-ifndef-skip-dep",
+            "#include \"dep_killswitch.h\"\nint LLVM_ATTRIBUTE_NOINLINE;\nnamespace legacy { int moved(); }\n".to_owned(),
+            "dep_killswitch.h",
+            "implicit #else",
+            3,
+        ),
+        (
+            "wrapper-ifndef-bar",
+            format!("{noinline_chain}#ifndef BAR\n#define W LLVM_ATTRIBUTE_NOINLINE\n#endif\nint W;\nnamespace legacy {{ int moved(); }}\n"),
+            "unit.cpp",
+            "implicit #else",
+            3,
+        ),
+        (
+            "wrapper-if-bar-elif-1",
+            format!("{noinline_chain}#if defined(BAR)\n#elif 1\n#define W LLVM_ATTRIBUTE_NOINLINE\n#endif\nint W;\nnamespace legacy {{ int moved(); }}\n"),
+            "unit.cpp",
+            "#if defined(BAR)",
+            4,
+        ),
+        (
+            "wrapper-ifndef-no-w-header",
+            format!("{noinline_chain}#ifndef NO_W\n#include \"w_def.h\"\n#endif\nint W;\nnamespace legacy {{ int moved(); }}\n"),
+            "unit.cpp",
+            "implicit #else",
+            3,
+        ),
+    ];
+    for (label, src, file_suffix, cond_text, expect_arms) in &path_cases {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat}: {ev:?}"
+                );
+                assert_eq!(
+                    ev.assumed_observed_arms.known().unwrap().len(),
+                    *expect_arms,
+                    "{label} {compat}: {ev:?}"
+                );
+                assert_has_arm(&ev.assumed_observed_arms, file_suffix, cond_text, label);
+            });
+        }
+    }
+
+    // --- 4. Refused twins (Rule 1 live replacement-list `_Pragma`, Rule 2 live
+    //        wrapper `#undef`, Rule S `APPLY()(M)` & slot-diff `#endif`, plus
+    //        remaining guard-killing twins). ---
+    let refused_cases: [(&str, String); 13] = [
+        (
+            "live-define-pushm-invoked-in-skipped",
+            format!(
+                "\
+#define PUSHM _Pragma(\"push_macro(\\\"LLVM_ATTRIBUTE_NOINLINE\\\")\")
+{noinline_chain}#ifdef FOO
+PUSHM
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "live-define-pragma-wrapper-skipped-arg",
+            format!(
+                "\
+#define PRAGMA(x) _Pragma(#x)
+{noinline_chain}#ifdef FOO
+PRAGMA(push_macro(\"LLVM_ATTRIBUTE_NOINLINE\"))
+#endif
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "wrapper-live-undef",
+            format!(
+                "\
+{noinline_chain}#define W LLVM_ATTRIBUTE_NOINLINE
+W void g();
+#undef W
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "rule-s-apply-chained-parens",
+            format!(
+                "\
+{noinline_chain}#define F(x) int x##_v;
+#define APPLY() F
+#ifdef FOO
+APPLY()(LLVM_ATTRIBUTE_NOINLINE)
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "rule-s-endif-slot-diff-same-depth",
+            format!(
+                "\
+{noinline_chain}#define F(x) sizeof(#x)
+#ifdef OUTER
+int y = F(
+#ifdef FOO
+1) + (
+#endif
+3 + LLVM_ATTRIBUTE_NOINLINE 2);
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "eod-paren-head-unknown",
+            format!(
+                "\
+{noinline_chain}#define ID(x) x
+#ifdef FOO
+ID
+#ifdef BAR
+#endif
+(LLVM_ATTRIBUTE_NOINLINE int x;)
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "skipped-func-like-wrapper",
+            format!(
+                "\
+{noinline_chain}#ifdef FOO
+#define W(x) LLVM_ATTRIBUTE_NOINLINE
+#endif
+LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "wrapper-define-parens-nonzero",
+            format!(
+                "\
+{noinline_chain}#define W (LLVM_ATTRIBUTE_NOINLINE)
+LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "skipped-state-changed-head",
+            format!(
+                "\
+{noinline_chain}#undef H
+#if 0
+H(LLVM_ATTRIBUTE_NOINLINE int x;)
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "endif-fills-new-heads-unknown",
+            format!(
+                "\
+{noinline_chain}#define CAT(a, b) a##b
+#ifdef FOO
+#ifdef BAR
+CAT(a,
+#else
+f(
+#endif
+LLVM_ATTRIBUTE_NOINLINE int x;)
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "opener-snapshots-outer-paren-heads",
+            format!(
+                "\
+{noinline_chain}#define CAT(a, b) a##b
+#ifdef FOO
+CAT(a,
+#ifdef BAR
+1
+#else
+LLVM_ATTRIBUTE_NOINLINE int x;
+#endif
+)
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "wrapper-in-skipped-if-directive",
+            format!(
+                "\
+{noinline_chain}#define W LLVM_ATTRIBUTE_NOINLINE
+W void g();
+#if 0
+#if defined(W)
+#endif
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "endif-diff-from-incoming-head",
+            format!(
+                "\
+{noinline_chain}#if 0
+void g() {{
+  foo(
+#if 0
+  ); bar(
+#else
+  ); bar(
+#endif
+  1, LLVM_ATTRIBUTE_NOINLINE);
+}}
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+    ];
+    for (label, src) in &refused_cases {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{label} {compat} must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+            });
+        }
+    }
+
+    // --- 5. Positive controls:
+    //        (a) `_MSC_VER` arm with `push_macro` / `#undef` / `pop_macro` stays
+    //            answerable (receipts `#elif defined(_MSC_VER)` and `#else`, 2 arms).
+    //        (b) Unrelated skipped `#pragma push_macro("UNRELATED")` stays unreceipted (2 arms).
+    //        (c) `#else` restores `paren_heads` (`HeadNeutral`, 2 arms).
+    //        (d) Unconditional `#define SOLO` under skipped `__attribute__(x)` shim (1 arm).
+    //        (e) Single open `#ifndef SOLO_OPEN` certifies placement with A5 only (A6 off). ---
+    let positive_2_arms = [
+        (
+            "msc-ver-arm-push-undef-pop",
+            "\
+#if __has_attribute(noinline)
+#define LLVM_ATTRIBUTE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#pragma push_macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#undef LLVM_ATTRIBUTE_NOINLINE
+#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)
+#pragma pop_macro(\"LLVM_ATTRIBUTE_NOINLINE\")
+#else
+#define LLVM_ATTRIBUTE_NOINLINE
+#endif
+LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy { int moved(); }
+"
+            .to_owned(),
+        ),
+        (
+            "unrelated-skipped-push-pop",
+            format!(
+                "\
+#ifdef FOO
+#pragma push_macro(\"UNRELATED\")
+#endif
+{noinline_chain}#ifdef FOO
+#pragma pop_macro(\"UNRELATED\")
+#endif
+LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "else-restores-paren-heads",
+            format!(
+                "\
+{noinline_chain}#define CAT(a, b) a##b
+#ifdef FOO
+#ifdef BAR
+CAT(a,
+#else
+LLVM_ATTRIBUTE_NOINLINE int y; (
+#endif
+)
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+    ];
+    for (label, src) in &positive_2_arms {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat} must certify: {ev:?}"
+                );
+                assert_eq!(
+                    ev.assumed_observed_arms.known().unwrap().len(),
+                    2,
+                    "{label} {compat}: {ev:?}"
+                );
+            });
+        }
+    }
+
+    let uncond_shim = "\
+#if 0
+#define __attribute__(x)
+#endif
+#define SOLO __attribute__((noinline))
+SOLO void f();
+namespace legacy { int moved(); }
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            uncond_shim,
+            PpRecordScope::Full,
+            |u| {
+                let main_file = u.sm.file_name(u.main).to_owned();
+                let expected = AssumedObservedArms::Known(
+                    [WaivedArmTarget::ConditionalArm {
+                        file: main_file,
+                        chain_id: 0,
+                        arm_index: 0,
+                        byte_range: wp5296_directive_range(uncond_shim, "#if 0"),
+                        condition_text: "#if 0".to_owned(),
+                    }]
+                    .into(),
+                );
+                let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "SOLO", &a6_on);
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}: {ev:?}");
+                assert_eq!(ev.assumed_observed_arms, expected, "{compat}");
+            },
+        );
+    }
+
+    let solo_open = "\
+#ifndef SOLO_OPEN
+#define SOLO_OPEN __attribute__((noinline))
+#endif
+SOLO_OPEN void f();
+namespace legacy { int moved(); }
+";
+    let ocut = before(solo_open, "int moved()");
+    let allow_solo_only = PlacementOptions::with_a5_allowlist(["SOLO_OPEN"]);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            solo_open,
+            PpRecordScope::Full,
+            |u| {
+                let found = u.at_opts(ocut, &allow_solo_only).unwrap();
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(["SOLO_OPEN".to_owned()].into()),
+                    "{compat}"
+                );
+                assert_eq!(found.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            },
+        );
     }
 }

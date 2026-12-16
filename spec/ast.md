@@ -3400,12 +3400,13 @@ The position must satisfy each step in order.
        between. A later fallback after an intervening use cannot do so.
        Charge skipped and non-live definitions of helpers called by the
        selector as well (such as a wrapped `__has_attribute` macro's `0` or
-       implicit fallback arm). Changes to the macro or any identifier appearing
-       in its live or skipped replacements, replacements manufacturing a
-       definedness test, conditional-directive mentions of `__declspec` or
-       `__attribute__`, and missing or conflicting arm evidence block this
-       proof. The only accepted helper definition is a skipped empty
-       one-argument `__attribute__` shim with its own exact exclusion receipt.
+       implicit fallback arm). For export annotations, changes to the macro or
+       any identifier appearing in its live or skipped replacements,
+       replacements manufacturing a definedness test, conditional-directive
+       mentions of `__declspec` or `__attribute__`, and missing or conflicting
+       arm evidence block this proof. The only accepted helper definition is a
+       skipped empty one-argument `__attribute__` shim with its own exact
+       exclusion receipt.
        Verify all of the following conditions on user and system text.
        Summarize each translation unit once, including all entered file
        instances, forced includes and skipped arms.
@@ -3490,22 +3491,66 @@ The position must satisfy each step in order.
        For general non-DLL attribute annotations (WP-5324), apply the same
        translation-unit summaries, paste-formation checks, and directive checks
        (including object-like attribute wrapper macros without `#`/`##` whose
-       skipped alternatives are receipted), with two use-site rules across
-       entered files instead of syntactic slot matching:
+       skipped alternatives are receipted), together with binding closure and
+       two use-site rules across entered files instead of syntactic slot
+       matching:
+       - **Binding closure:** let `N` be the macro `M`, every wrapper `W` in
+         its closure, and every identifier in a read replacement list of
+         either. A binding event for a name in `N` is `#define`, `#undef`,
+         `push_macro` or `pop_macro` (as `#pragma`, `_Pragma`, or `__pragma`,
+         handling digraphs and line splices across main, included, and forced
+         `-include` files), or an inclusion directive whose target this run did
+         not enter (`SkippedInclude`). A pragma operand that is not strictly
+         one ordinary string literal names every name in `N`.
+         - *Rule 1 (No skipped event is unlisted):* every binding event for `N`
+           in skipped text lies in a fixed non-live arm, and the answer lists
+           the outermost such arm (or the `SkippedInclude` site for an
+           unentered inclusion), preferring receipts over refusals so skipped
+           platform blocks such as `_MSC_VER` `push_macro`/`#undef`/`pop_macro`
+           arms and `#if 0` blocks remain answerable. An event with no fixed
+           arm — including `_Pragma`/`__pragma` in a live read replacement list
+           or a macro-argument pragma wrapper that can spell `push_macro` or
+           `pop_macro`, or an unidentifiable or live-elsewhere arm — refuses.
+         - *Rule 2 (No live event can drop out):* any live `#undef` or live
+           `push_macro`/`pop_macro` stack event on a name in `N` refuses. For
+           each live `#define` of a name in `N`, walk the full defining path up
+           to the main file (the file itself and every enclosing `#include`
+           site) and list every non-live arm (including implicit final arms) of
+           every conditional chain on that path. An include guard on that path
+           is exempt only when the opener is a recorded include guard whose
+           macro's sole definition in the record is that guard's `#define`
+           inside the guarded region, with no other live or skipped `#define`,
+           `#undef`, or `push_macro`/`pop_macro` event on the guard macro.
+         - *Rule 3 (Every use follows its binding):* every live use requires
+           its recorded expansion (Rule L below). Every skipped-text spelling
+           of `M` or a wrapper `W` requires a live definition of that name
+           strictly preceding it in translation order; otherwise the answer
+           lists the spelling's outermost non-live arm (refusing if
+           unidentifiable or live elsewhere).
        - **Live uses (Rule L):** every live spelling of the macro or a wrapper
          must match one recorded file-level expansion, must not appear inside a
          collected macro argument (including discarded or stringified
          arguments), and must not sit immediately after a directive whose arms
-         did not all exit at depth zero at a boundary.
+         did not all exit at depth zero at a boundary. A live use inside a
+         parenthesis group headed by a skipped-defined or open name is outside
+         this rule's scope (Rule L relies on the recorded live expansion and
+         binding closure rather than re-proving skipped call-site shapes).
        - **Skipped uses (Rule S):** a skipped-text spelling of the macro or a
-         wrapper refuses if parentheses underflowed, if it sits immediately
-         after an unclosed directive boundary, or if any enclosing raw
-         parenthesis group at any depth is headed by an unknown directive
-         boundary or an identifier that is a macro name (read, skipped, pushed,
-         or state-changed) or open (mentioned in a conditional directive);
-         otherwise it is accepted.
-       Non-definition directives (other than definedness tests), function-like
-       or pasting wrapper definitions, and paste-formed uses refuse.
+         wrapper refuses if it sits immediately after an unclosed directive
+         boundary, or if any enclosing raw parenthesis group at any depth is
+         headed by an unknown directive boundary or an identifier that is a
+         macro name in entered files (read, skipped, pushed, or state-changed)
+         or open (mentioned in a conditional directive); otherwise it is
+         accepted. A group that directly follows a closed group takes that
+         group's head. A head that differs between the arms of a conditional,
+         or from the entering state, is unknown. Parenthesis underflow is
+         already ruled out by step 1's `TextShape` check, and skipped-header-only
+         macro definitions are already excluded by the skipped-include receipt.
+       Non-definition directives (other than definedness tests), replacements
+       manufacturing a definedness test, conditional-directive mentions of
+       `__declspec` or `__attribute__`, function-like, parenthesized, or
+       pasting wrapper definitions, missing or conflicting arm evidence, and
+       paste-formed uses refuse.
 
        For a function-like deprecation annotation (WP-5312), every
        definition must have exactly one named nonvariadic parameter

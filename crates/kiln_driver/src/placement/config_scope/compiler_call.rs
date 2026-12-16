@@ -66,7 +66,7 @@ fn fixed_builtin_test(index: &NeutralityIndex<'_>, pp: &PpRecord) -> bool {
     let zero = |token: &Token| {
         token.kind == TokKind::PpNumber && index.sm.span_text(token.span) == Some("0")
     };
-    if macro_state_changes(pp, index.syms, name)
+    if macro_state_changes(index, pp, name)
         || index.defs_by_name.get(name).is_some_and(|definitions| {
             definitions.iter().any(|d| {
                 if d.def.is_builtin() {
@@ -419,10 +419,10 @@ pub(super) fn prove(
     let live_definitions = index.defs_by_name.get(name)?;
     let available = |spelling: &str| {
         !index.all_macro_names.contains(spelling)
-            && !macro_state_changes(pp, index.syms, spelling)
+            && !macro_state_changes(index, pp, spelling)
             && untested(index, pp, spelling)
     };
-    if macro_state_changes(pp, index.syms, name)
+    if macro_state_changes(index, pp, name)
         || live_definitions.iter().any(|d| {
             d.source != DefSource::File
                 || d.def.is_function_like()

@@ -165,7 +165,7 @@ pub(super) fn prove(
     scratch: Option<&SourceManager>,
     external: &mut super::A5Deps,
 ) -> Option<A6Deps> {
-    if macro_state_changes(pp, index.syms, name) {
+    if macro_state_changes(index, pp, name) {
         return None;
     }
     let mut nonempty = false;

@@ -46,9 +46,18 @@ fn unparenthesized(mut tokens: &[Token]) -> &[Token] {
     tokens
 }
 
-pub(super) fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
-    pp.undefs().iter().any(|row| syms.as_str(row.name) == name)
-        || pp.stack_events().iter().any(|row| syms.as_str(row.name) == name)
+pub(super) fn live_macro_state_changes(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
+    pp.undefs().iter().any(|row| index.syms.as_str(row.name) == name)
+        || index.has_live_push_pop(name)
+}
+
+pub(super) fn macro_state_changes(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    live_macro_state_changes(index, pp, name)
+        || index.skipped_pragmas.has_any_for(name)
         || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
 }
 
@@ -61,8 +70,7 @@ fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) ->
         {
             let TokKind::Identifier(sym) = name.kind else { return None };
             let name = index.syms.as_str(sym);
-            if !index.literal_suffix_helpers.contains(name)
-                || macro_state_changes(pp, index.syms, name)
+            if !index.literal_suffix_helpers.contains(name) || macro_state_changes(index, pp, name)
             {
                 return None;
             }
@@ -252,7 +260,7 @@ pub(super) fn prove<'a>(
     name: &str,
 ) -> Option<A6Deps> {
     let sm = index.sm;
-    if macro_state_changes(pp, index.syms, name) {
+    if macro_state_changes(index, pp, name) {
         return None;
     }
     let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };

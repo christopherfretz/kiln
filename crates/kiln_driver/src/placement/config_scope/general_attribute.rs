@@ -13,7 +13,6 @@ use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
 use super::compiler_call::may_spell;
-use super::macro_closure::MacroClosure;
 use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{CanonTok, NeutralityIndex};
 
@@ -28,7 +27,7 @@ pub(super) enum Annotation {
 
 /// Immediately preceding token of an enclosing raw `(` group while scanning
 /// skipped text for general attribute uses.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ParenHead {
     None,
     Ident(Symbol),
@@ -182,38 +181,31 @@ pub(super) fn cond_mentions(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &s
 }
 
 /// Rule S for skipped-text mentions of a general attribute macro or wrapper:
-/// refuse iff parentheses underflowed or some enclosing raw parenthesis group,
-/// at any depth, is headed by an unknown directive boundary or an identifier
-/// that is a macro name (read, skipped, pushed, or state-changed) or open
-/// (mentioned in a conditional directive).
+/// refuse iff some enclosing raw parenthesis group, at any depth, is headed by
+/// an unknown directive boundary or an identifier that is a macro name (read,
+/// skipped, pushed, or state-changed) or open (mentioned in a conditional
+/// directive). Parenthesis underflow is already ruled out by `TextShape`, and
+/// skipped-header-only macro definitions are already excluded by the skipped-
+/// include receipt.
 pub(super) fn skipped_parens_ok(
     syms: &Interner,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    closure: &MacroClosure,
-    parens: Option<usize>,
     paren_heads: &[ParenHead],
 ) -> bool {
-    if parens.is_none() {
-        return false;
-    }
     paren_heads.iter().all(|&head| match head {
         ParenHead::None => true,
         ParenHead::Unknown => false,
         ParenHead::Ident(id) => {
             let name = syms.as_str(id);
             !index.all_macro_names.contains(name)
-                && closure.id(name).is_none()
-                && !macro_state_changes(pp, index.syms, name)
+                && !macro_state_changes(index, pp, name)
                 && !cond_mentions(index, pp, name)
         }
     })
 }
 
 fn is_object_like_wrapper(index: &NeutralityIndex<'_>, pp: &PpRecord, wrapper: &str) -> bool {
-    if macro_state_changes(pp, index.syms, wrapper) {
-        return false;
-    }
     if let Some(defs) = index.defs_by_name.get(wrapper)
         && defs.iter().any(|d| d.source != DefSource::File || d.def.is_function_like())
     {
@@ -232,6 +224,7 @@ pub(super) fn directive_ok(
     directive: &[TokKind],
     operand: TokKind,
     wrappers: &FxHashSet<TokKind>,
+    skipped: bool,
 ) -> bool {
     use TokKind::{Identifier as Id, Punct as P};
     let mut parens = Some(0usize);
@@ -244,6 +237,7 @@ pub(super) fn directive_ok(
                             syms.as_str(*d),
                             "ifdef" | "ifndef" | "elifdef" | "elifndef"
                         ) => {}
+                [Id(d), _] if i == 1 && skipped && syms.as_str(*d) == "undef" => {}
                 [Id(d), ..]
                     if matches!(syms.as_str(*d), "if" | "elif")
                         && (matches!(
@@ -272,6 +266,7 @@ pub(super) fn directive_ok(
                             syms.as_str(*d),
                             "ifdef" | "ifndef" | "elifdef" | "elifndef"
                         ) => {}
+                [Id(d), _] if i == 1 && skipped && syms.as_str(*d) == "undef" => {}
                 [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
                 _ => return false,
             }

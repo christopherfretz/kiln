@@ -15,10 +15,10 @@ use super::annotation_uses::Uses;
 use super::compiler_call::{definition_tests_operand, skipped_define_tokens};
 use super::deprecated_annotation;
 use super::general_attribute::{self, Annotation};
-use super::numeric_fallback::{macro_state_changes, range_tokens};
+use super::numeric_fallback::{live_macro_state_changes, macro_state_changes, range_tokens};
 use super::{
-    A6Deps, ArmTargetLookup, CanonDef, CondArmMap, NameTable, NeutralityIndex, condition_stack,
-    macro_neutrality_record_complete,
+    A6Deps, ArmTargetLookup, CanonDef, ChainDirList, CondArmMap, NameTable, NeutralityIndex,
+    condition_stack, macro_neutrality_record_complete,
 };
 
 pub(super) fn recognized(syms: &Interner, def: &CanonDef) -> bool {
@@ -112,9 +112,30 @@ impl Context {
 struct Branch {
     incoming: Context,
     incoming_paren_heads: Vec<general_attribute::ParenHead>,
+    joined_paren_heads: Option<Vec<general_attribute::ParenHead>>,
     active: bool,
     all_boundaries: bool,
     has_else: bool,
+}
+
+fn merge_paren_heads(
+    joined: &mut Option<Vec<general_attribute::ParenHead>>,
+    arm: &[general_attribute::ParenHead],
+) {
+    match joined {
+        None => *joined = Some(arm.to_vec()),
+        Some(acc) => {
+            let common = acc.len().min(arm.len());
+            for i in 0..common {
+                if acc[i] != arm[i] {
+                    acc[i] = general_attribute::ParenHead::Unknown;
+                }
+            }
+            if arm.len() > acc.len() {
+                acc.resize(arm.len(), general_attribute::ParenHead::Unknown);
+            }
+        }
+    }
 }
 
 fn switch_arm(
@@ -131,6 +152,7 @@ fn switch_arm(
         stack.push(Branch {
             incoming: *context,
             incoming_paren_heads,
+            joined_paren_heads: None,
             active,
             all_boundaries: true,
             has_else: false,
@@ -142,16 +164,25 @@ fn switch_arm(
             context.boundary = branch.all_boundaries
                 && (branch.has_else
                     || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
-            if mode == Mode::GeneralAttribute
-                && paren_heads.len() > branch.incoming_paren_heads.len()
-            {
-                paren_heads[branch.incoming_paren_heads.len()..]
-                    .fill(general_attribute::ParenHead::Unknown);
+            if mode == Mode::GeneralAttribute {
+                merge_paren_heads(&mut branch.joined_paren_heads, paren_heads);
+                if !branch.has_else {
+                    merge_paren_heads(&mut branch.joined_paren_heads, &branch.incoming_paren_heads);
+                }
+                if let Some(mut merged) = branch.joined_paren_heads.take() {
+                    for (i, slot) in merged.iter_mut().enumerate() {
+                        if branch.incoming_paren_heads.get(i) != Some(slot) {
+                            *slot = general_attribute::ParenHead::Unknown;
+                        }
+                    }
+                    *paren_heads = merged;
+                }
             }
             stack.pop();
         } else {
             *context = branch.incoming;
             if mode == Mode::GeneralAttribute {
+                merge_paren_heads(&mut branch.joined_paren_heads, paren_heads);
                 paren_heads.clone_from(&branch.incoming_paren_heads);
             }
             branch.has_else = kind == CondKind::Else;
@@ -259,11 +290,13 @@ struct Sites<'a, 'b> {
     scratch: bool,
     index: &'a NeutralityIndex<'b>,
     pp: &'a PpRecord,
-    closure: &'a super::macro_closure::MacroClosure,
+    arms: &'a CondArmMap,
+    deps: &'a mut A6Deps,
     shape: &'a super::text_shape::TextShape,
     syms: &'a Interner,
     sm: &'a SourceManager,
     operand: TokKind,
+    earliest_def: FxHashMap<TokKind, Loc>,
     prefixes: FxHashSet<Loc>,
     conditions: FxHashMap<Loc, &'a Conditional>,
     uses: Uses,
@@ -355,6 +388,7 @@ impl Sites<'_, '_> {
                 }
             }
             Mode::GeneralAttribute => {
+                let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
                 if !general_attribute::directive_ok(
                     self.syms,
                     self.index,
@@ -362,6 +396,7 @@ impl Sites<'_, '_> {
                     directive,
                     self.operand,
                     &self.uses.wrappers,
+                    skipped,
                 ) {
                     return false;
                 }
@@ -422,11 +457,11 @@ impl Sites<'_, '_> {
 
     fn check_general_attr_use(
         &mut self,
+        tok_kind: TokKind,
         loc: Loc,
         is_wrapper: bool,
         skipped: bool,
         code: &[TokKind],
-        context: Context,
         paren_heads: &[general_attribute::ParenHead],
     ) -> bool {
         if !skipped
@@ -441,17 +476,19 @@ impl Sites<'_, '_> {
         if code == [TokKind::Eod] {
             return false;
         }
-        if skipped
-            && !general_attribute::skipped_parens_ok(
-                self.syms,
-                self.index,
-                self.pp,
-                self.closure,
-                context.parens,
-                paren_heads,
-            )
-        {
-            return false;
+        if skipped {
+            if !general_attribute::skipped_parens_ok(self.syms, self.index, self.pp, paren_heads) {
+                return false;
+            }
+            // Binding Closure Rule 3: a skipped spelling needs a live
+            // definition of that name strictly before it in translation order;
+            // otherwise list its outermost non-live arm.
+            let has_prior_def = self.earliest_def.get(&tok_kind).is_some_and(|&def_loc| {
+                kiln_ast::decl_order::tu_cmp(self.sm, def_loc, loc).is_lt()
+            });
+            if !has_prior_def && receipt(self.index, self.pp, self.arms, loc, self.deps).is_none() {
+                return false;
+            }
         }
         self.used = true;
         true
@@ -462,20 +499,30 @@ impl Sites<'_, '_> {
         kind: TokKind,
         code: &[TokKind],
         paren_heads: &mut Vec<general_attribute::ParenHead>,
+        last_closed: &mut Option<general_attribute::ParenHead>,
     ) {
         if self.mode != Mode::GeneralAttribute {
             return;
         }
         match kind {
-            TokKind::Punct(Punct::LParen) => paren_heads.push(match code.last() {
-                Some(TokKind::Identifier(id)) => general_attribute::ParenHead::Ident(*id),
-                Some(TokKind::Eod) => general_attribute::ParenHead::Unknown,
-                _ => general_attribute::ParenHead::None,
-            }),
-            TokKind::Punct(Punct::RParen) => {
-                paren_heads.pop();
+            TokKind::Punct(Punct::LParen) => {
+                let head = match code.last() {
+                    Some(TokKind::Identifier(id)) => general_attribute::ParenHead::Ident(*id),
+                    Some(TokKind::Punct(Punct::RParen)) => {
+                        last_closed.unwrap_or(general_attribute::ParenHead::Unknown)
+                    }
+                    Some(TokKind::Eod) => general_attribute::ParenHead::Unknown,
+                    _ => general_attribute::ParenHead::None,
+                };
+                paren_heads.push(head);
+                *last_closed = None;
             }
-            _ => {}
+            TokKind::Punct(Punct::RParen) => {
+                *last_closed = paren_heads.pop();
+            }
+            _ => {
+                *last_closed = None;
+            }
         }
     }
 
@@ -492,11 +539,11 @@ impl Sites<'_, '_> {
             if self.mode == Mode::GeneralAttribute {
                 let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
                 if !self.check_general_attr_use(
+                    tok.kind,
                     tok.span.lo,
                     true,
                     skipped,
                     code,
-                    context,
                     paren_heads,
                 ) {
                     return false;
@@ -512,11 +559,11 @@ impl Sites<'_, '_> {
             if self.mode == Mode::GeneralAttribute {
                 let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
                 if !self.check_general_attr_use(
+                    tok.kind,
                     tok.span.lo,
                     false,
                     skipped,
                     code,
-                    context,
                     paren_heads,
                 ) {
                     return false;
@@ -549,6 +596,7 @@ impl Sites<'_, '_> {
         let mut context = Context { parens: Some(0), brackets: 0, boundary: entry };
         let mut stack: Vec<Branch> = Vec::new();
         let mut paren_heads: Vec<general_attribute::ParenHead> = Vec::new();
+        let mut last_closed: Option<general_attribute::ParenHead> = None;
         let mut code = Vec::new();
         if !entry {
             code.push(TokKind::Eod);
@@ -562,7 +610,7 @@ impl Sites<'_, '_> {
                 if !self.check_token(tok, &stack, &code, context, &paren_heads, &mut candidates) {
                     return false;
                 }
-                self.note_paren_head(tok.kind, &code, &mut paren_heads);
+                self.note_paren_head(tok.kind, &code, &mut paren_heads, &mut last_closed);
                 context.token(tok.kind);
                 code.push(self.literal_kind(tok));
                 if !self.scratch && tok.kind == P(Punct::RParen) && context.parens == Some(0) {
@@ -599,12 +647,30 @@ impl Sites<'_, '_> {
             {
                 return false;
             }
+            last_closed = None;
             code.clear();
             if !context.boundary {
                 code.push(TokKind::Eod);
             }
         }
     }
+}
+
+fn earliest_live_def(index: &NeutralityIndex<'_>, name: &str) -> Option<Loc> {
+    let sm = index.sm;
+    let defs = index.defs_by_name.get(name)?;
+    let mut best: Option<Loc> = None;
+    for d in defs {
+        if d.source != DefSource::File {
+            continue;
+        }
+        best = Some(match best {
+            None => d.hash,
+            Some(prev) if kiln_ast::decl_order::tu_cmp(sm, d.hash, prev).is_lt() => d.hash,
+            Some(prev) => prev,
+        });
+    }
+    best
 }
 
 pub(super) fn positions(
@@ -615,6 +681,20 @@ pub(super) fn positions(
     arms: &CondArmMap,
     deps: &mut A6Deps,
     request: &mut Request<'_>,
+) -> bool {
+    positions_inner(ast, index, pp, name, arms, deps, request, None)
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn positions_inner(
+    ast: &Ast,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+    request: &mut Request<'_>,
+    wrappers_out: Option<&mut Vec<String>>,
 ) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
@@ -635,7 +715,18 @@ pub(super) fn positions(
             .as_deref()
     });
     let closure = super::macro_record::get(placement, ast, sm, pp, scratch);
-    let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps, closure) else { return false };
+    let Some(uses) = Uses::read(
+        index,
+        pp,
+        name,
+        &syms,
+        arms,
+        deps,
+        closure,
+        request.mode == Mode::GeneralAttribute,
+    ) else {
+        return false;
+    };
     let shape = placement
         .text_shape(|| super::text_shape::TextShape::build(index, pp, closure, arms, scratch));
     let wrappers = closure.spellers(name);
@@ -646,25 +737,43 @@ pub(super) fn positions(
     {
         return false;
     }
+    if let Some(out) = wrappers_out {
+        out.extend(wrappers.iter().map(|&m| closure.name(m).to_owned()));
+    }
+    let operand = TokKind::Identifier(syms.intern(name));
+    let mut earliest_def = FxHashMap::default();
+    if request.mode == Mode::GeneralAttribute {
+        if let Some(loc) = earliest_live_def(index, name) {
+            earliest_def.insert(operand, loc);
+        }
+        for &m in wrappers {
+            let wname = closure.name(m);
+            if let Some(loc) = earliest_live_def(index, wname) {
+                earliest_def.insert(TokKind::Identifier(syms.intern(wname)), loc);
+            }
+        }
+    }
+    deps.merge(&shape.exclusions);
+    for ext_name in &shape.external {
+        request.external.merge(&super::A5Deps::single(ext_name));
+    }
     let mut sites = Sites {
         mode: request.mode,
         scratch: false,
         index,
         pp,
-        closure,
+        arms,
+        deps,
         shape,
         uses,
         syms: &syms,
         sm,
-        operand: TokKind::Identifier(syms.intern(name)),
+        operand,
+        earliest_def,
         prefixes: FxHashSet::default(),
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
     };
-    deps.merge(&shape.exclusions);
-    for name in &shape.external {
-        request.external.merge(&super::A5Deps::single(name));
-    }
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
         if kind.is_function() || kind == DeclKind::Var {
@@ -753,64 +862,165 @@ fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end
     })
 }
 
-/// Definitions alone do not cover a selection in which no arm defines
-/// the name. Charge the untaken alternatives of the live provider too.
+/// An include guard on a defining path is exempt ONLY IF its macro's sole
+/// definition in the record is the guard's own `#define` inside the guarded
+/// region, with no other live or skipped `#define`, `#undef`, or stack/pragma
+/// event (Binding Closure Rule 2).
+fn is_strict_include_guard(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    syms: &Interner,
+    opener: &Conditional,
+    list: &ChainDirList,
+) -> bool {
+    if !opener.is_guard() || list.explicit_arms.len() != 1 || list.has_else {
+        return false;
+    }
+    let Some(tokens) = range_tokens(index.sm, syms, index.opts, opener.cond, opener.end, true)
+    else {
+        return false;
+    };
+    let guard_name = match (opener.kind(), tokens.as_slice()) {
+        (CondKind::Ifndef, [t]) => match t.kind {
+            TokKind::Identifier(id) => syms.as_str(id),
+            _ => return false,
+        },
+        (CondKind::If, [bang, def_kw, name_tok])
+            if bang.kind == TokKind::Punct(Punct::Exclaim)
+                && matches!(def_kw.kind, TokKind::Identifier(d) if syms.as_str(d) == "defined") =>
+        {
+            match name_tok.kind {
+                TokKind::Identifier(id) => syms.as_str(id),
+                _ => return false,
+            }
+        }
+        (CondKind::If, [bang, def_kw, open, name_tok, close])
+            if bang.kind == TokKind::Punct(Punct::Exclaim)
+                && matches!(def_kw.kind, TokKind::Identifier(d) if syms.as_str(d) == "defined")
+                && open.kind == TokKind::Punct(Punct::LParen)
+                && close.kind == TokKind::Punct(Punct::RParen) =>
+        {
+            match name_tok.kind {
+                TokKind::Identifier(id) => syms.as_str(id),
+                _ => return false,
+            }
+        }
+        _ => return false,
+    };
+    let Some([sole_def]) = index.defs_by_name.get(guard_name).map(Vec::as_slice) else {
+        return false;
+    };
+    let Some((guard_base, _)) = index.sm.entry_bounds(opener.hash) else {
+        return false;
+    };
+    let Some((def_base, _)) = index.sm.entry_bounds(sole_def.hash) else {
+        return false;
+    };
+    let Some(endif) = list.endif.map(|ix| pp.cond(ix)) else {
+        return false;
+    };
+    sole_def.source == DefSource::File
+        && def_base == guard_base
+        && sole_def.hash > opener.end
+        && sole_def.hash < endif.hash
+        && !index.skipped_define_names.contains(guard_name)
+        && !pp.undefs().iter().any(|r| index.syms.as_str(r.name) == guard_name)
+        && !pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name))
+        && !index.has_push_pop(guard_name)
+}
+
+/// Definitions alone do not cover a selection in which no arm defines the
+/// name, or in which an enclosing conditional around an `#include` on the
+/// path from the main file drops the defining file. Charge every non-live arm
+/// of every non-exempt conditional along the full defining path (Rule 2).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn selector_receipts(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
     name: &str,
-    hash: Loc,
+    mut at: Loc,
     deps: &mut A6Deps,
+    allow_self_ifndef: bool,
     require_known: bool,
 ) -> Option<()> {
     let sm = index.sm;
-    let (base, _) = sm.entry_bounds(hash)?;
     let syms = Interner::new();
     let mut helpers = FxHashSet::default();
-    for active in condition_stack(sm, pp, base, hash) {
-        let chain = pp.cond(active).opener()?;
-        let opener = pp.cond(chain);
-        let list = arms.chain_arms.get(&chain)?;
-        let end = pp.cond(list.endif?);
-        // The export name itself remains in A5. A guarded override
-        // of that name is not a separate platform choice.
-        if opener.is_guard()
-            || (opener.kind() == CondKind::Ifndef
-                && list.explicit_arms.len() == 1
-                && matches!(range_tokens(sm, &syms, index.opts, opener.cond, opener.end, true)?.as_slice(),
-                    [t] if t.kind == TokKind::Identifier(syms.intern(name))))
-        {
-            continue;
-        }
-        if !list.has_else && adjacent_fallback(index, pp, name, end.end) {
-            for &arm in &list.explicit_arms {
-                if arm != active {
-                    deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
-                }
+    let mut visited_chains = FxHashSet::default();
+    loop {
+        let (base, _) = sm.entry_bounds(at)?;
+        for active in condition_stack(sm, pp, base, at) {
+            let active_row = pp.cond(active);
+            if active_row.outcome() != CondOutcome::Taken {
+                return None;
             }
-        } else {
-            deps.merge(&arms.non_live_arms_of_chain(sm, pp, chain));
-        }
-        for &ix in &list.explicit_arms {
-            let row = pp.cond(ix);
-            if !matches!(row.kind(), CondKind::If | CondKind::Elif) {
+            let chain = active_row.opener()?;
+            if !visited_chains.insert(chain) {
                 continue;
             }
-            let tokens = range_tokens(sm, &syms, index.opts, row.cond, row.end, true)?;
-            for pair in tokens.windows(2) {
-                if let TokKind::Identifier(id) = pair[0].kind
-                    && pair[1].kind == TokKind::Punct(Punct::LParen)
-                    && syms.as_str(id) != "defined"
-                {
-                    helpers.insert(syms.as_str(id));
+            let opener = pp.cond(chain);
+            let list = arms.chain_arms.get(&chain)?;
+            let end = pp.cond(list.endif?);
+            if is_strict_include_guard(index, pp, &syms, opener, list) {
+                continue;
+            }
+            // The export/attribute name itself remains in A5. A guarded
+            // override of that name is not a separate platform choice.
+            if allow_self_ifndef
+                && opener.kind() == CondKind::Ifndef
+                && list.explicit_arms.len() == 1
+                && matches!(
+                    range_tokens(sm, &syms, index.opts, opener.cond, opener.end, true)?.as_slice(),
+                    [t] if t.kind == TokKind::Identifier(syms.intern(name))
+                )
+            {
+                continue;
+            }
+            if allow_self_ifndef && !list.has_else && adjacent_fallback(index, pp, name, end.end) {
+                for &arm in &list.explicit_arms {
+                    if arm != active {
+                        deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
+                    }
+                }
+            } else {
+                let targets = arms.non_live_arms_of_chain(sm, pp, chain);
+                if matches!(targets, A6Deps::Unknown | A6Deps::LiveConflict) {
+                    return None;
+                }
+                deps.merge(&targets);
+            }
+            for &ix in &list.explicit_arms {
+                let row = pp.cond(ix);
+                if !matches!(row.kind(), CondKind::If | CondKind::Elif) {
+                    continue;
+                }
+                let tokens = range_tokens(sm, &syms, index.opts, row.cond, row.end, true)?;
+                for pair in tokens.windows(2) {
+                    if let TokKind::Identifier(id) = pair[0].kind
+                        && pair[1].kind == TokKind::Punct(Punct::LParen)
+                        && syms.as_str(id) != "defined"
+                    {
+                        helpers.insert(syms.as_str(id));
+                    }
                 }
             }
+        }
+        at = sm.include_loc(base);
+        if !at.is_valid() {
+            break;
         }
     }
     for helper in helpers {
-        if macro_state_changes(pp, index.syms, helper) {
-            return None;
+        if require_known {
+            if macro_state_changes(index, pp, helper) {
+                return None;
+            }
+        } else {
+            if live_macro_state_changes(index, pp, helper) {
+                return None;
+            }
+            index.skipped_pragmas.receipt_for(index, pp, arms, helper, deps)?;
         }
         for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(helper)) {
             receipt(index, pp, arms, row.hash, deps)?;
@@ -820,11 +1030,28 @@ fn selector_receipts(
                 if hd.source != DefSource::File {
                     continue;
                 }
-                let (hbase, _) = sm.entry_bounds(hd.hash)?;
-                for hactive in condition_stack(sm, pp, hbase, hd.hash) {
-                    let hchain = pp.cond(hactive).opener()?;
-                    if !pp.cond(hchain).is_guard() {
-                        deps.merge(&arms.non_live_arms_of_chain(sm, pp, hchain));
+                let mut hat = hd.hash;
+                loop {
+                    let (hbase, _) = sm.entry_bounds(hat)?;
+                    for hactive in condition_stack(sm, pp, hbase, hat) {
+                        let hrow = pp.cond(hactive);
+                        if hrow.outcome() != CondOutcome::Taken {
+                            return None;
+                        }
+                        let hchain = hrow.opener()?;
+                        let hopener = pp.cond(hchain);
+                        let hlist = arms.chain_arms.get(&hchain)?;
+                        if !is_strict_include_guard(index, pp, &syms, hopener, hlist) {
+                            let targets = arms.non_live_arms_of_chain(sm, pp, hchain);
+                            if matches!(targets, A6Deps::Unknown | A6Deps::LiveConflict) {
+                                return None;
+                            }
+                            deps.merge(&targets);
+                        }
+                    }
+                    hat = sm.include_loc(hbase);
+                    if !hat.is_valid() {
+                        break;
                     }
                 }
             }
@@ -837,6 +1064,89 @@ fn selector_receipts(
     }
 }
 
+fn close_general_binding_closure(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+    parts: &BTreeSet<String>,
+    wrappers: &[String],
+    deps: &mut A6Deps,
+) -> Option<()> {
+    let syms = Interner::new();
+    let mut closure_names: BTreeSet<String> = BTreeSet::new();
+    closure_names.insert(name.to_owned());
+    closure_names.extend(parts.iter().cloned());
+    let mut wrapper_body_idents: BTreeSet<String> = BTreeSet::new();
+    for w in wrappers {
+        closure_names.insert(w.clone());
+        if let Some(wdefs) = index.defs_by_name.get(w.as_str()) {
+            for wd in wdefs {
+                if wd.source != DefSource::File {
+                    return None;
+                }
+                for tok in wd.def.body() {
+                    if let TokKind::Identifier(id) = tok.kind
+                        && !wd.def.params().contains(&id)
+                    {
+                        wrapper_body_idents.insert(index.syms.as_str(id).to_owned());
+                    }
+                }
+                selector_receipts(index, pp, arms, w, wd.hash, deps, false, false)?;
+            }
+        }
+        for row in pp.skipped_macros().iter().filter(|r| r.name() == Some(w.as_str())) {
+            if row.is_define() {
+                let tokens = skipped_define_tokens(index, &syms, row, w)?;
+                for tok in tokens.into_iter().skip(3) {
+                    if let TokKind::Identifier(id) = tok.kind {
+                        wrapper_body_idents.insert(syms.as_str(id).to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let extra_idents: Vec<String> =
+        wrapper_body_idents.iter().filter(|id| !closure_names.contains(*id)).cloned().collect();
+    closure_names.extend(wrapper_body_idents);
+
+    // Rules 1 & 2 over the entire binding closure `N`: live `#undef` / stack
+    // events refuse; skipped `#undef` and skipped `#pragma`/`_Pragma`/`__pragma`
+    // events receipt their outermost non-live arm (or refuse if no fixed arm).
+    for sym_name in &closure_names {
+        if live_macro_state_changes(index, pp, sym_name) {
+            return None;
+        }
+        for row in pp
+            .skipped_macros()
+            .iter()
+            .filter(|r| r.is_undef() && r.name() == Some(sym_name.as_str()))
+        {
+            receipt(index, pp, arms, row.hash, deps)?;
+        }
+        index.skipped_pragmas.receipt_for(index, pp, arms, sym_name, deps)?;
+    }
+
+    // Extra identifiers in wrapper replacement lists (e.g. sibling attribute
+    // macros in an attribute combiner): receipt their skipped `#define`s and
+    // defining paths as well.
+    for extra in &extra_idents {
+        for row in
+            pp.skipped_macros().iter().filter(|r| r.is_define() && r.name() == Some(extra.as_str()))
+        {
+            receipt(index, pp, arms, row.hash, deps)?;
+        }
+        if let Some(edefs) = index.defs_by_name.get(extra.as_str()) {
+            for ed in edefs {
+                if ed.source == DefSource::File {
+                    selector_receipts(index, pp, arms, extra, ed.hash, deps, false, false)?;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 pub(super) fn prove(
     ast: &Ast,
     index: &NeutralityIndex<'_>,
@@ -847,7 +1157,7 @@ pub(super) fn prove(
     external: &mut super::A5Deps,
 ) -> Option<A6Deps> {
     let definitions = index.defs_by_name.get(name)?;
-    if macro_state_changes(pp, index.syms, name) {
+    if live_macro_state_changes(index, pp, name) {
         return None;
     }
     let mut parts = BTreeSet::new();
@@ -870,8 +1180,14 @@ pub(super) fn prove(
     }
     let mut deps = A6Deps::None;
     let mut has_skipped = false;
+    let mut has_skipped_undef = false;
     let syms = Interner::new();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
+        if row.is_undef() {
+            has_skipped_undef = true;
+            receipt(index, pp, arms, row.hash, &mut deps)?;
+            continue;
+        }
         if row.is_function_like() {
             return None;
         }
@@ -887,11 +1203,11 @@ pub(super) fn prove(
         has_skipped = true;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !has_non_empty || (has_dll && !has_skipped) {
+    if !has_non_empty || (has_dll && (!has_skipped || has_skipped_undef)) {
         return None;
     }
     let mode = if has_dll {
-        if !all_live_visibility {
+        if !all_live_visibility || macro_state_changes(index, pp, name) {
             return None;
         }
         for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
@@ -901,14 +1217,27 @@ pub(super) fn prove(
     } else {
         Mode::GeneralAttribute
     };
-    if !positions(ast, index, pp, name, arms, &mut deps, &mut Request { scratch, external, mode }) {
+    let mut wrappers = Vec::new();
+    if !positions_inner(
+        ast,
+        index,
+        pp,
+        name,
+        arms,
+        &mut deps,
+        &mut Request { scratch, external, mode },
+        Some(&mut wrappers),
+    ) {
         return None;
     }
     for d in definitions {
-        selector_receipts(index, pp, arms, name, d.hash, &mut deps, mode == Mode::Export)?;
+        selector_receipts(index, pp, arms, name, d.hash, &mut deps, true, mode == Mode::Export)?;
+    }
+    if mode == Mode::GeneralAttribute {
+        close_general_binding_closure(index, pp, arms, name, &parts, &wrappers, &mut deps)?;
     }
     let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
-    helpers(index, pp, arms, &mut deps, &part_refs)?;
+    helpers_inner(index, pp, arms, &mut deps, &part_refs, mode == Mode::GeneralAttribute)?;
     match deps {
         A6Deps::Known(_) => Some(deps),
         A6Deps::None if mode == Mode::GeneralAttribute => Some(deps),
@@ -923,10 +1252,26 @@ pub(super) fn helpers(
     deps: &mut A6Deps,
     parts: &[&str],
 ) -> Option<()> {
+    helpers_inner(index, pp, arms, deps, parts, false)
+}
+
+fn helpers_inner(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+    parts: &[&str],
+    allow_skipped_state_changes: bool,
+) -> Option<()> {
     let syms = Interner::new();
     for &part in parts {
+        let state_blocked = if allow_skipped_state_changes {
+            live_macro_state_changes(index, pp, part)
+        } else {
+            macro_state_changes(index, pp, part)
+        };
         if index.defs_by_name.contains_key(part)
-            || macro_state_changes(pp, index.syms, part)
+            || state_blocked
             || definition_tests_operand(index, pp, part)
             || (matches!(part, "__declspec" | "__attribute__")
                 && general_attribute::cond_mentions(index, pp, part))
@@ -936,6 +1281,13 @@ pub(super) fn helpers(
         // System headers may carry a legacy empty __attribute__(x) shim.
         // Its exact skipped arm must stay excluded, too.
         for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(part)) {
+            if row.is_undef() {
+                if allow_skipped_state_changes {
+                    receipt(index, pp, arms, row.hash, deps)?;
+                    continue;
+                }
+                return None;
+            }
             let tokens = skipped_define_tokens(index, &syms, row, part)?;
             if part != "__attribute__"
                 || !row.is_function_like()
@@ -967,34 +1319,38 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
-        if entry.has_alias_def
-            && !entry.non_annotation_def
+        if !entry.non_annotation_def
             && !entry.platform_def
-            && !entry.has_undef
             && !entry.cmdline
             && !entry.defined_in_prefix
-            && !table.pragma_pushed_or_popped.contains(&sym)
             && let Some(live) = &entry.live_first_canon
         {
             let name = syms.as_str(sym);
-            let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
             let mut external = super::A5Deps::None;
             let proof = if live.func_like {
-                entry
-                    .is_open()
-                    .then(|| {
-                        deprecated_annotation::prove(
-                            ast,
-                            scope,
-                            pp,
-                            arms,
-                            name,
-                            Some(scratch),
-                            &mut external,
-                        )
-                    })
-                    .flatten()
-            } else if general_attribute::annotation(syms, &live.tokens).is_some() {
+                (entry.has_alias_def
+                    && !entry.has_undef
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && entry.is_open())
+                .then(|| {
+                    let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+                    deprecated_annotation::prove(
+                        ast,
+                        scope,
+                        pp,
+                        arms,
+                        name,
+                        Some(scratch),
+                        &mut external,
+                    )
+                })
+                .flatten()
+            } else if (entry.has_alias_def
+                || entry.has_undef
+                || table.pragma_pushed_or_popped.contains(&sym))
+                && general_attribute::annotation(syms, &live.tokens).is_some()
+            {
+                let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
                 prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
             } else {
                 None
