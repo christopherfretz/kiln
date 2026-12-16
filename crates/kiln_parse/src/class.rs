@@ -2257,6 +2257,7 @@ impl Parser<'_, '_> {
             // `ParseStructDeclaration`: a later member-declarator may
             // begin with GNU attributes.
             d.attr_mark.0 = self.s.ast.clause_extents.attr_mark();
+            let before_attrs = self.attr_serial;
             if !first {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
@@ -2292,6 +2293,7 @@ impl Parser<'_, '_> {
                 decl_locus = self.prev_end();
             }
             d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
+            d.had_attr_syntax = self.attr_serial != before_attrs;
             // [dcl.contract.func]/1: after the virt-specifiers; a
             // complete-class context ([class.mem.general]/7).
             parts.contracts = if is_fn { self.capture_member_contract_specs() } else { None };

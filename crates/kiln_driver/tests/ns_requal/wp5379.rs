@@ -19,6 +19,7 @@ enum Want {
     Decays(usize),
     Refuse,
     Unknown,
+    LengthObserved,
 }
 
 fn program(decls: &str, body: &str, use_site: &str) -> String {
@@ -131,6 +132,13 @@ fn check(src: &str, want: Want) {
                 );
                 assert_eq!(answer.unwrap_err(), detail.admissible().unwrap_err());
                 assert!(kinds.iter().any(|k| *k != StringizedKind::Decays), "{src}");
+                if want == Want::LengthObserved {
+                    assert_eq!(kinds, [StringizedKind::LengthObserved], "{src}");
+                    assert_eq!(
+                        detail.admissible(),
+                        Err(RequalReason::Landing(LandingReason::LengthObserved))
+                    );
+                }
                 if want == Want::Unknown {
                     assert_eq!(kinds, [StringizedKind::Unknown], "{src}");
                 }
@@ -557,3 +565,60 @@ mod stream;
 
 #[path = "wp5379/guards.rs"]
 mod guards;
+
+#[test]
+fn d1_diagnose_if_after_definition_still_observes_the_string() {
+    // Clang diagnoses the respelled length (20 > 18) even when sema
+    // discards the attribute on the declaration after the definition.
+    for severity in ["warning", "error"] {
+        let late = format!(
+            r#"int check(int v, const char* p) __attribute__((diagnose_if(__builtin_strlen(p) > 18, "long", "{severity}")));"#
+        );
+        check(&program(&format!("{CHECK}\n{late}"), ORDINARY, RUN), Want::Unknown);
+        check(&program(&format!("{late}\n{CHECK}"), ORDINARY, RUN), Want::Unknown);
+    }
+}
+
+#[test]
+fn d1_attribute_exceptions_require_a_single_declaration() {
+    let vis = r#"__attribute__((visibility("default"))) int check(int, const char*);"#;
+    for decls in [format!("{vis}\n{CHECK}"), format!("{CHECK}\n{vis}")] {
+        check(&program(&decls, ORDINARY, RUN), Want::Unknown);
+    }
+    check(
+        &program(&format!("int check(int, const char*);\n{CHECK}"), ORDINARY, RUN),
+        Want::Decays(1),
+    );
+}
+
+#[test]
+fn d1_ignored_attribute_syntax_also_blocks_a_chain() {
+    // These spellings need not produce any AttrId in the kept lists.
+    for decl in [
+        "struct Friend { friend int check(int, const char*) __attribute__((unknown_sink)); };",
+        "__attribute__((unknown_sink)) int check(int, const char*);",
+        "int check(int, const char*) __attribute__((unknown_sink));",
+        "int check(int, const char* __attribute__((unknown_sink)));",
+        "[[vendor::unknown_sink]] int check(int, const char*);",
+        "#define ATTR __attribute__((unknown_sink))\nint check(int, const char*) ATTR;",
+    ] {
+        check(&program(&format!("{CHECK}\n{decl}"), ORDINARY, RUN), Want::Unknown);
+    }
+}
+
+#[test]
+fn d3_constructor_chain_checks_attributes_on_the_definition() {
+    for attr in ["__attribute__((visibility(\"default\")))", "__attribute__((unknown_sink))"] {
+        let decls = format!(
+            "struct Message {{ explicit Message(const char*); }};\n{attr} Message::Message(const char*) {{}}"
+        );
+        check(&program(&decls, "(Message(#expr), (expr))", RUN), Want::Unknown);
+    }
+}
+
+#[test]
+fn d1_format_on_a_redeclaration_refuses() {
+    let decls = r#"int report(const char*, ...);
+        __attribute__((format(printf, 1, 2))) int report(const char*, ...) { return 1; }"#;
+    check(&program(decls, "(report(\"%s\", #expr), (expr))", RUN), Want::Unknown);
+}

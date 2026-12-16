@@ -666,6 +666,8 @@ struct FunctionData {               // 24 bytes
                                     //   computed, not written; LATE, set on every redeclaration when
                                     //   sema resolves `ExcSpec::Deferred` (implicit or defaulted
                                     //   special member, defaulted comparison); WP-2505, below)
+                                    //   written_attrs(1, bit 26: attributes on this declaration
+                                    //   or its parameters before filtering, WP-5379)
                                     //   (`virtual` is semantic: written or overriding; `virtual_written`
                                     //   is the specifier, which the dump prints. LATE bits, set after
                                     //   the body or at `}`: trivial, has_contracts, is_coroutine,
@@ -5705,9 +5707,12 @@ and braced initialization. The only qualifying uses are the following.
   explicit template arguments and competing free functions throughout
   the translation unit. For an unqualified call, arguments must exclude
   class and enumeration associations for argument-dependent lookup.
-  No parameter may have attributes. Only visibility and format attributes
-  on the function are accepted, including implicit format checking on
-  printf. Compiler builtins and object-size parameters do not qualify.
+  No parameter may have attributes. A function with more than one
+  declaration must have no attributes on any spelling, even those
+  discarded after the definition. The check uses both the pre-filter
+  flag and the retained lists. A sole declaration may have visibility
+  and format attributes, including implicit format checking on printf.
+  Compiler builtins and object-size parameters do not qualify.
 - **D2**. Insertion with `<<` into a narrow standard stream or a derived
   stream selects the standard non-member template taking
   `std::basic_ostream<char, std::char_traits<char>>&` and `const char*`

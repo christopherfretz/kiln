@@ -1362,6 +1362,7 @@ impl Parser<'_, '_> {
         let mut ds = DeclSpec::new(self.name_begin());
         ds.from_parser = true;
         let ds_amark = self.s.ast.clause_extents.attr_mark();
+        let before_attrs = self.attr_serial;
         ds.tag_site = self.next_tag_site.take().unwrap_or_default();
         ds.friend = friend_loc;
         ds.attrs = std::mem::take(&mut self.lead_decl_attrs);
@@ -1854,6 +1855,7 @@ impl Parser<'_, '_> {
             self.reject_type_name_specifiers(&mut ds, false);
         }
         ds.attr_mark = (ds_amark, self.s.ast.clause_extents.attr_mark());
+        ds.had_attr_syntax = self.attr_serial != before_attrs || ds.lead_cxx11.is_some();
         ds.after = self.loc();
         ds
     }
@@ -6752,6 +6754,7 @@ impl Parser<'_, '_> {
             // with GNU attributes, which belong to it alone
             // (`int a, __attribute__((unused)) b;`).
             d.attr_mark.0 = self.s.ast.clause_extents.attr_mark();
+            let before_attrs = self.attr_serial;
             if declarators > 0 {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
@@ -6780,6 +6783,7 @@ impl Parser<'_, '_> {
                 break;
             }
             d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
+            d.had_attr_syntax = self.attr_serial != before_attrs;
             if !d.has_name() {
                 if !d.invalid {
                     self.error_here(self.expected_declarator_name_id());

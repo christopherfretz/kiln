@@ -62,11 +62,12 @@ impl Index {
     fn new(ast: &Ast) -> Self {
         let mut uses = HashMap::new();
         let mut work = Vec::new();
+        // constexpr_kind also excludes consteval. Escalating templates
+        // and lambdas are outside the ordinary-function walk.
         for d in ast.decls.ids() {
             let Some(f) = ast.decls.function(d) else { continue };
             if let Some(body) = f.body
                 && f.spec.constexpr_kind() == ConstexprKind::None
-                && !f.spec.is_immediate()
                 && f.templ.is_none()
                 && ordinary_context(ast, d)
             {
@@ -82,17 +83,21 @@ impl Index {
 
         // Require a unique AST literal at a delivered location. In particular
         // never credit one instantiation on behalf of a template pattern.
-        let mut sites = HashMap::new();
+        let mut index = Self { sites: HashMap::new() };
         for idx in 1..=ast.exprs.len() {
             let Ok(raw) = u32::try_from(idx) else { break };
             let lit = ExprId::new(raw);
             if ast.exprs.get(lit).kind() == E::StringLiteral {
                 for loc in ast.string_token_locs(lit).filter(|l| !l.is_file()) {
-                    sites.entry(loc).and_modify(|v| *v = None).or_insert(uses.get(&lit).copied());
+                    index.record(loc, uses.get(&lit).copied());
                 }
             }
         }
-        Self { sites }
+        index
+    }
+
+    fn record(&mut self, loc: Loc, site: Option<Use>) {
+        self.sites.entry(loc).and_modify(|v| *v = None).or_insert(site);
     }
 }
 
@@ -236,10 +241,9 @@ fn direct_function(ast: &Ast, call: ExprId) -> Option<ExprId> {
         return None;
     }
     let d = x.decl(target);
-    (ast.decls.builtin_id(d).is_none()
-        && ast.builtin_alias(d).is_none()
-        && !ast.decls.function(d)?.spec.is_immediate())
-    .then_some(target)
+    // BuiltinFnToFnPtr normally fails the decay check above. Keep the
+    // identity check for aliases that look like ordinary function calls.
+    (ast.decls.builtin_id(d).is_none() && ast.builtin_alias(d).is_none()).then_some(target)
 }
 
 // [basic.lookup.unqual], [basic.lookup.argdep]. Rather than reconstruct
@@ -328,14 +332,18 @@ fn constructor(ast: &Ast, call: ExprId) -> Option<DeclId> {
 
 fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
     use kiln_ast::{attr::AttrKind, ids::AttrId};
+    // An after-definition attribute can affect the call even when sema
+    // discarded it. Only a sole declaration gets the two exceptions.
+    let single = ast.first(d) == ast.latest(d);
     ast.redecls_of(d).all(|r| {
         let Some(f) = ast.decls.function(r) else { return false };
         if !f.templ.is_none()
             || f.spec.constexpr_kind() != ConstexprKind::None
-            || f.spec.is_immediate()
             || ast.decls.get(r).has(DeclFlags::INVALID)
+            || (!single && f.spec.has_written_attrs())
             || ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)).any(|id| {
-                !matches!(ast.attrs.get(id).kind, AttrKind::VISIBILITY | AttrKind::FORMAT)
+                !single
+                    || !matches!(ast.attrs.get(id).kind, AttrKind::VISIBILITY | AttrKind::FORMAT)
             })
             || ast
                 .lists
@@ -355,4 +363,19 @@ fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
                     && ast.types.effective_quals(t) == kiln_ast::types::Quals::CONST
             })
     })
+}
+
+#[test]
+fn duplicate_delivery_never_inherits_the_first_literals_proof() {
+    // Template substitution normally shares a literal node. Exercise the
+    // collision directly, including a third delivery at the same location.
+    let at = Loc::from_raw(1 << 31);
+    let mut index = Index { sites: HashMap::new() };
+    let arg = Some(Use::Argument(ExprId::new(1), 0));
+    index.record(at, arg);
+    assert!(index.sites[&at].is_some());
+    index.record(at, None);
+    assert!(index.sites[&at].is_none());
+    index.record(at, arg);
+    assert!(index.sites[&at].is_none());
 }

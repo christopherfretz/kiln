@@ -6717,7 +6717,7 @@ impl Sema<'_, '_> {
         // B<T>::f() const;`: a member of a dependent class, matched (and
         // its qualifiers and operator arity checked) at instantiation.
         let dep_member_friend = friend && d.qualifier.is_some() && self.is_dependent_ctx(ctx);
-        let mut spec = FnSpec::new();
+        let mut spec = FnSpec::new().with_written_attrs(d.written_attrs(ds));
         let block = self.in_local_scope();
         let mut invalid_decl = invalid;
         match ds.storage {

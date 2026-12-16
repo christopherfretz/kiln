@@ -1063,6 +1063,7 @@ impl Parser<'_, '_> {
             // `err_ms_attributes_not_enabled` at the keyword, and the
             // parenthesized list is skipped.
             let first = self.loc();
+            self.attr_serial += 1;
             self.error_here(DiagId::parse_ms_attributes_not_enabled);
             self.bump();
             if self.eat(Punct::LParen).is_some() {
@@ -1258,6 +1259,7 @@ impl Parser<'_, '_> {
         reason = "one arm per attribute argument grammar, as clang's ParseCXX11AttributeArgs"
     )]
     fn parse_cxx11_attributes_in(&mut self, mut sink: AttrSink<'_>, on_asm: bool) {
+        self.attr_serial += 1;
         if self.at_sme_attr() {
             self.parse_sme_attr(sink);
             return;
@@ -1603,6 +1605,7 @@ impl Parser<'_, '_> {
         defer_after_close: bool,
     ) {
         let record_clauses = self.s.ast.clause_extents.is_on();
+        self.attr_serial += 1;
         let check_count = matches!(sink, AttrSink::Sema(_));
         let kw_loc = self.bump().span.lo;
         if self.expect(Punct::LParen).is_none() {
@@ -2162,6 +2165,7 @@ impl Parser<'_, '_> {
     }
 
     fn parse_alignas_in(&mut self, mut sink: AttrSink<'_>) {
+        self.attr_serial += 1;
         self.c_keyword_extension();
         let kw_tok = self.bump();
         let loc = kw_tok.span.lo;

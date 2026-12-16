@@ -842,7 +842,7 @@ pub enum Defaulted {
 /// deleted(1) explicit(1) trivial(1) immediate_escalating(1)
 /// has_contracts(1) is_coroutine(1) escalated(1) variadic(1) override(1)
 /// final(1) explicit_object(1) virtual_written(1) storage_inherited(1)
-/// not_selected(1) return_deduced(1) exc_spec_computed(1)`.
+/// not_selected(1) return_deduced(1) exc_spec_computed(1) written_attrs(1)`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct FnSpec(u32);
 
@@ -1014,6 +1014,9 @@ bit_accessors!(FnSpec:
     /// a defaulted function (`S() noexcept(false) = default;`), never
     /// sets it. [`crate::Ast::exception_spec_computed`] (WP-2505).
     exc_spec_computed / with_exc_spec_computed = 25;
+    /// This declaration or its parameters carried attributes before sema
+    /// filtered them. Local to one spelling, never inherited (WP-5379).
+    has_written_attrs / with_written_attrs = 26;
 );
 
 /// Hot payload of function kinds (24 bytes, spec/ast.md §4.2).

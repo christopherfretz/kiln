@@ -362,6 +362,10 @@ pub struct Parser<'a, 'sm> {
     /// (spec/ast.md §19.2; WP-2541). Cleared at every explicit
     /// instantiation's end, so it holds one declaration's attributes only.
     pub(crate) attr_ends: Vec<(AttrId, Loc)>,
+    /// Count attribute specifiers even if parsing drops every item and
+    /// clause extents are disabled. Only differences within a declaration
+    /// matter, so tentative parsing can only make the proof conservative.
+    pub(crate) attr_serial: u64,
     /// The leading attribute-specifier-seq of a statement, parsed before
     /// it is known to be a declaration: the declaration's decl-specifiers
     /// take it ([dcl.pre]/5, [dcl.attr.grammar]/5).
@@ -642,6 +646,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             template_delay_level: None,
             template_decl_kind: None,
             attr_ends: Vec::new(),
+            attr_serial: 0,
             stmt_attrs: Vec::new(),
             lead_decl_attrs: Vec::new(),
             stmt_attrs_loc: None,
@@ -969,6 +974,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
     /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
     /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
+    /// | `attr_serial` | transient | compared only within a declaration |
     /// | `trace` | transient | test-only parse trace |
     ///
     /// No field is state: the late-parse lists end with their class, and
@@ -1071,6 +1077,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             fp_intrin: _,
             decl_order_exempt_depth,
             attr_ends,
+            attr_serial: _,
         } = self;
         let open = [
             ("replay", !replay.is_empty()),

@@ -368,6 +368,8 @@ pub struct DeclSpec {
     /// Range `[from, to)` of attribute specifiers parsed inside this
     /// decl-specifier-seq (`ClauseExtents::attr_mark`, WP-3703).
     pub attr_mark: (u32, u32),
+    /// An attribute specifier was parsed, including ignored attributes.
+    pub had_attr_syntax: bool,
 }
 
 impl DeclSpec {
@@ -1028,6 +1030,8 @@ pub struct Declarator {
     /// Range `[from, to)` of attribute specifiers parsed inside this
     /// declarator (`ClauseExtents::attr_mark`, WP-3703).
     pub attr_mark: (u32, u32),
+    /// Attribute syntax on this declarator, including its parameters.
+    pub had_attr_syntax: bool,
     /// The declarator was diagnosed and declares nothing (a function
     /// template partial specialization, or a specialization form that is
     /// WP-070a's; [`Sema::act_on_specialization_declarator_id`]).
@@ -1276,6 +1280,7 @@ impl Declarator {
             conversion_type_refs: None,
             spec_langle: Loc::INVALID,
             attr_mark: (u32::MAX, 0),
+            had_attr_syntax: false,
             dropped: false,
             spec_id: None,
             missing_spec_header: false,
@@ -1331,6 +1336,12 @@ impl Declarator {
     /// declarator of unknown bound (`d[]`; clang `isArrayOfUnknownBound`).
     pub fn is_array_of_unknown_bound(&self) -> bool {
         matches!(self.chunks.first(), Some(Chunk::Array { size: None, .. }))
+    }
+
+    /// Check the spelling before sema filters attributes. In particular,
+    /// check_new_attrs_after_def can drop an attribute Clang still honors.
+    pub(crate) fn written_attrs(&self, ds: &DeclSpec) -> bool {
+        ds.had_attr_syntax || self.had_attr_syntax || !ds.attrs.is_empty() || !self.attrs.is_empty()
     }
 
     /// The parameters of a function declarator.
