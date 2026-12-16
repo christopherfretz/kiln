@@ -373,6 +373,22 @@ impl OpeningSplit {
         pairs: &[SplitDirectivePair<'a>],
         allow_root_and_empty_dest: bool,
     ) -> Result<Vec<SplitDirectivePair<'a>>, NsViewError> {
+        if pairs.is_empty() {
+            return Err(NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty));
+        }
+        if pairs.len() == 1 {
+            let mut seen_nominees = Vec::with_capacity(1);
+            self.install_pair(
+                ast,
+                sm,
+                directives,
+                pairs[0],
+                allow_root_and_empty_dest,
+                false,
+                &mut seen_nominees,
+            )?;
+            return Ok(vec![pairs[0]]);
+        }
         let canonical = Self::canonicalize_pair_openings(ast, sm, pairs)?;
         let mut seen_nominees: Vec<DeclId> = Vec::with_capacity(canonical.len());
         for pair in &canonical {
@@ -382,6 +398,7 @@ impl OpeningSplit {
                 directives,
                 *pair,
                 allow_root_and_empty_dest,
+                true,
                 &mut seen_nominees,
             )?;
         }
@@ -465,6 +482,7 @@ impl OpeningSplit {
         Ok(canonical)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn install_pair(
         &mut self,
         ast: &Ast,
@@ -472,6 +490,7 @@ impl OpeningSplit {
         directives: &[SplitUsingDirective<'_>],
         pair: SplitDirectivePair<'_>,
         allow_root_and_empty_dest: bool,
+        check_added_overlap: bool,
         seen_nominees: &mut Vec<DeclId>,
     ) -> Result<(), NsViewError> {
         use SplitDirectivePairConflict as C;
@@ -527,7 +546,9 @@ impl OpeningSplit {
             self.record_start(ns, NsStart::Stub { tu: ast.tu, at: guard.at });
             parent = ns;
         }
-        if directives.iter().any(|d| d.opening == ast.tu && d.target == guard.target) {
+        if check_added_overlap
+            && directives.iter().any(|d| d.opening == ast.tu && d.target == guard.target)
+        {
             return Err(NsViewError::InvalidDirectivePairs(C::OverlappingNominee(directive)));
         }
         self.pair_guards.push((guard.at, guard.target.to_vec(), guard.id));

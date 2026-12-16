@@ -1014,7 +1014,8 @@ fn multi_pair_validation_refuses_conflicts_by_name() {
         namespace other { struct O {}; }\n\
         namespace alias_d = detail;\n\
       }\n\
-      using namespace legacy;\n";
+      using namespace legacy;\n\
+      using namespace legacy::other;\n";
     const SRC: &str = "#include \"lookup.h\"\n\
         #include \"inc.h\"\n\
         #include \"inc.h\"\n\
@@ -1071,7 +1072,7 @@ fn multi_pair_validation_refuses_conflicts_by_name() {
                     })
                     .collect()
             };
-            let [udir_hdr_legacy] = udir_in_file("lookup.h").try_into().unwrap();
+            let [udir_hdr_legacy, udir_hdr_other] = udir_in_file("lookup.h").try_into().unwrap();
             let [udir_inc_1, udir_inc_2] = udir_in_file("inc.h").try_into().unwrap();
 
             let ret_legacy = [legacy_sym];
@@ -1210,13 +1211,18 @@ fn multi_pair_validation_refuses_conflicts_by_name() {
                 "c{compat}, two box openings"
             );
 
-            // 4e. Guard located in a different file (`main.cpp`) than directive (`lookup.h`) -> DifferentOpening.
+            // 4e. Guard located in a different file (`main.cpp`) than multi-pair directives (`lookup.h`) -> DifferentOpening.
             let p_hdr_guard_main = SplitDirectivePair {
                 retained_directive: udir_hdr_legacy,
                 retained: &ret_legacy,
                 guard: Some(SplitGuardedImport { at: marker_loc, target: &g_mason, id: GUARD_1 }),
             };
-            let err = build(&[], &[p_hdr_guard_main]).unwrap_err();
+            let p_hdr_other = SplitDirectivePair {
+                retained_directive: udir_hdr_other,
+                retained: &ret_other,
+                guard: None,
+            };
+            let err = build(&[], &[p_hdr_guard_main, p_hdr_other]).unwrap_err();
             assert_eq!(
                 err.reason,
                 R::DirectivePairs(C::DifferentOpening(udir_hdr_legacy)),
@@ -1305,7 +1311,7 @@ fn multi_pair_validation_refuses_conflicts_by_name() {
                     target: &g_mason,
                     at_boundary: None,
                 }],
-                &[p_g1],
+                &[p_g1, p_other_guard],
             )
             .unwrap_err();
             assert_eq!(
@@ -1617,5 +1623,282 @@ fn same_location_guards_are_order_independent() {
             assert!(matches!(fa.outcome, RetainedLookupOutcome::Ambiguous(_)));
             assert!(matches!(fb.outcome, RetainedLookupOutcome::Ambiguous(_)));
         });
+    }
+}
+
+/// Single-pair regression: a header using-directive paired with a main-file
+/// guard preserves the single-pair contract unchanged (succeeds, replays `X`
+/// as `Same(legacy::detail)`, and proves independence).
+#[test]
+fn single_pair_header_directive_with_main_file_guard_preserves_single_pair_contract() {
+    const HDR: &str = "namespace legacy { namespace detail { struct X {}; } }\n\
+        using namespace legacy::detail;\n";
+    const SRC: &str = "#include \"lookup.h\"\n\
+        namespace legacy { struct M {}; }\n\
+        X *p;\n\
+        int main() { return p != nullptr; }\n";
+
+    for compat in ["19", "22"] {
+        Sources::new(HDR, SRC).check(compat, |fe| {
+            let sym = |s| fe.ast.symbols().intern(s);
+            let op = opening(fe, "main.cpp", "legacy");
+            let detail_ns = NsRef::Real(fe.ast.primary_context(opening(fe, "lookup.h", "detail")));
+            let hdr_udir = fe
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(_, r)| {
+                    (r.role == RefRole::UsingDirective).then(|| r.enclosing.unwrap())
+                })
+                .unwrap();
+            let ret = [sym("legacy"), sym("detail")];
+            let guard_target = [sym("mason"), sym("detail")];
+            let session = RequalSession::with_split_directive_pair(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                (&[op], &[moved(op)]),
+                sym("mason"),
+                &[],
+                SplitDirectivePair {
+                    retained_directive: hdr_udir,
+                    retained: &ret,
+                    guard: Some(SplitGuardedImport {
+                        at: loc_main(fe, SRC, "X *p;", ""),
+                        target: &guard_target,
+                        id: 9,
+                    }),
+                },
+            )
+            .unwrap_or_else(|e| panic!("c{compat}: single-pair cross-file guard refused: {e:?}"));
+
+            let x_row = row_main(fe, SRC, "X *p;", "X", RefRole::Type);
+            let ans = session.retained_namespace_lookup(x_row).unwrap();
+            assert_eq!(ans.outcome, RetainedLookupOutcome::Same(detail_ns), "c{compat}");
+            assert_eq!(ans.components.len(), 1, "c{compat}");
+            assert!(!ans.components[0].ambiguous, "c{compat}");
+            assert_eq!(ans.components[0].nominees, [detail_ns], "c{compat}");
+            assert_eq!(
+                session.split_directive_pair_independence(&[], &[]),
+                SplitOpeningIndependence::Independent,
+                "c{compat}"
+            );
+        });
+    }
+}
+
+/// Single-pair regression: an unguarded block-scope using-directive succeeds
+/// at session construction and fails closed on retained lookup (`NoEvidence`)
+/// and independence (`Unknown`), matching single-pair behavior unchanged.
+#[test]
+fn single_pair_block_scope_unguarded_directive_preserves_single_pair_contract() {
+    const HDR: &str = "namespace legacy { namespace detail { struct X {}; } }\n";
+    const SRC: &str = "#include \"lookup.h\"\n\
+        namespace legacy { struct M {}; }\n\
+        int main() { using namespace legacy::detail; X *p = nullptr; return p != nullptr; }\n";
+
+    for compat in ["19", "22"] {
+        Sources::new(HDR, SRC).check(compat, |fe| {
+            let sym = |s| fe.ast.symbols().intern(s);
+            let op = opening(fe, "main.cpp", "legacy");
+            let block_udir = directive_main(fe, SRC, "using namespace legacy::detail;", "detail");
+            let ret = [sym("legacy"), sym("detail")];
+            let session = RequalSession::with_split_directive_pair(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                (&[op], &[moved(op)]),
+                sym("mason"),
+                &[],
+                SplitDirectivePair { retained_directive: block_udir, retained: &ret, guard: None },
+            )
+            .unwrap_or_else(|e| panic!("c{compat}: single-pair block directive refused: {e:?}"));
+
+            let x_row = row_main(fe, SRC, "X *p = nullptr;", "X", RefRole::Type);
+            assert_eq!(
+                session.retained_namespace_lookup(x_row),
+                Err(RequalReason::NoEvidence),
+                "c{compat}"
+            );
+            assert_eq!(
+                session.split_directive_pair_independence(&[], &[]),
+                SplitOpeningIndependence::Unknown,
+                "c{compat}"
+            );
+        });
+    }
+}
+
+/// Non-ambiguous cross-namespace overload sets (`[namespace.udir]/6`,
+/// `[over.match]`):
+/// 1) Preserved overload set (`legacy::f(int)` + `mason::f(long)`) reports
+///    `Same` with `ambiguous == false` (never `Ambiguous`).
+/// 2) Dropping `mason::f(long)` (`guard: None`) reports `DifferentOverloadSet`
+///    (never `Same`, never `Ambiguous`).
+/// 3) Adding `mason::sub::f(short)` via a hoisted second guard reports
+///    `DifferentOverloadSet` (never `Same`, never `Ambiguous`), matching
+///    clang 19 & 22 execution parity.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn cross_namespace_overload_set_preserved_dropped_and_added() {
+    const HDR_BASE: &str = "namespace legacy { inline int f(int) { return 0; } }\n";
+    const SRC_BASE: &str = "#include \"lookup.h\"\n\
+        namespace legacy { inline int f(long) { return 1; } }\n\
+        using namespace legacy;\n\
+        int x = f(1);\n\
+        int main() { return x; }\n";
+
+    const HDR_ADDED: &str = "namespace legacy {\n\
+        inline int f(int) { return 0; }\n\
+        namespace sub { inline int g() { return 0; } }\n\
+      }\n";
+    const SRC_ADDED: &str = "#include \"lookup.h\"\n\
+        namespace legacy {\n\
+          inline int f(long) { return 1; }\n\
+          namespace sub { inline int f(short) { return 2; } }\n\
+        }\n\
+        using namespace legacy;\n\
+        int x = f(short(1));\n\
+        using namespace sub;\n\
+        int main() { return x; }\n";
+
+    for compat in ["19", "22"] {
+        // 1. Preserved cross-namespace overload set & 2. Dropped overload control.
+        let s_base = Sources::new(HDR_BASE, SRC_BASE);
+        s_base.check(compat, |fe| {
+            let sym = |s| fe.ast.symbols().intern(s);
+            let pp = fe.pp.record().unwrap();
+            let op = opening(fe, "main.cpp", "legacy");
+            let udir_legacy = directive_main(fe, SRC_BASE, "using namespace legacy;", "legacy");
+            let legacy_ns = NsRef::Real(fe.ast.primary_context(op));
+            let ret = [sym("legacy")];
+            let guard_target = [sym("mason")];
+            let f_row = row_main(fe, SRC_BASE, "int x = f(1);", "f", RefRole::Expr);
+
+            // Preserved: both `legacy::f(int)` and `mason::f(long)` remain in the overload set.
+            let preserved = RequalSession::with_split_directive_pairs(
+                fe.ast,
+                fe.sm,
+                pp,
+                (&[op], &[moved(op)]),
+                sym("mason"),
+                &[],
+                &[SplitDirectivePair {
+                    retained_directive: udir_legacy,
+                    retained: &ret,
+                    guard: Some(SplitGuardedImport {
+                        at: loc_main(fe, SRC_BASE, "int x = f(1);", ""),
+                        target: &guard_target,
+                        id: 5,
+                    }),
+                }],
+            )
+            .unwrap();
+            let ans = preserved.retained_namespace_lookup(f_row).unwrap();
+            assert_eq!(ans.components.len(), 1, "c{compat}, preserved");
+            assert!(!ans.components[0].ambiguous, "c{compat}, preserved must not be ambiguous");
+            assert_eq!(ans.components[0].nominees.len(), 2, "c{compat}, two owner namespaces");
+            assert_eq!(ans.components[0].nominees[0], legacy_ns, "c{compat}");
+            assert!(matches!(ans.components[0].nominees[1], NsRef::New(_)), "c{compat}");
+            assert_eq!(
+                ans.outcome,
+                RetainedLookupOutcome::Same(legacy_ns),
+                "c{compat}, preserved overload set must certify Same"
+            );
+
+            // Dropped: omitting the guard drops `mason::f(long)` from the overload set.
+            let dropped = RequalSession::with_split_directive_pairs(
+                fe.ast,
+                fe.sm,
+                pp,
+                (&[op], &[moved(op)]),
+                sym("mason"),
+                &[],
+                &[SplitDirectivePair {
+                    retained_directive: udir_legacy,
+                    retained: &ret,
+                    guard: None,
+                }],
+            )
+            .unwrap();
+            let drop_ans = dropped.retained_namespace_lookup(f_row).unwrap();
+            assert_eq!(drop_ans.components.len(), 1, "c{compat}, dropped");
+            assert!(!drop_ans.components[0].ambiguous, "c{compat}, dropped not ambiguous");
+            assert_eq!(
+                drop_ans.outcome,
+                RetainedLookupOutcome::DifferentOverloadSet(vec![legacy_ns]),
+                "c{compat}, dropped overload must fail closed without reporting Same or Ambiguous"
+            );
+        });
+        let rewritten_preserved =
+            SRC_BASE.replacen("namespace legacy {", "namespace mason {", 1).replace(
+                "using namespace legacy;",
+                "using namespace ::legacy;\nnamespace mason {}\nusing namespace ::mason;",
+            );
+        clang(&s_base, compat, SRC_BASE, None);
+        clang(&s_base, compat, &rewritten_preserved, None);
+
+        // 3. Added overload control: hoisting Pair 2's guard introduces `mason::sub::f(short)`.
+        let s_added = Sources::new(HDR_ADDED, SRC_ADDED);
+        s_added.check(compat, |fe| {
+            let sym = |s| fe.ast.symbols().intern(s);
+            let pp = fe.pp.record().unwrap();
+            let op = opening(fe, "main.cpp", "legacy");
+            let udir_legacy = directive_main(fe, SRC_ADDED, "using namespace legacy;", "legacy");
+            let udir_sub = directive_main(fe, SRC_ADDED, "using namespace sub;", "sub");
+            let f_row = row_main(fe, SRC_ADDED, "int x = f(short(1));", "f", RefRole::Expr);
+            let call_loc = loc_main(fe, SRC_ADDED, "int x = f(short(1));", "");
+            let ret1 = [sym("legacy")];
+            let g1 = [sym("mason")];
+            let ret2 = [sym("legacy"), sym("sub")];
+            let g2 = [sym("mason"), sym("sub")];
+            let added_sess = RequalSession::with_split_directive_pairs(
+                fe.ast,
+                fe.sm,
+                pp,
+                (&[op], &[moved(op)]),
+                sym("mason"),
+                &[],
+                &[
+                    SplitDirectivePair {
+                        retained_directive: udir_legacy,
+                        retained: &ret1,
+                        guard: Some(SplitGuardedImport { at: call_loc, target: &g1, id: GUARD_1 }),
+                    },
+                    SplitDirectivePair {
+                        retained_directive: udir_sub,
+                        retained: &ret2,
+                        guard: Some(SplitGuardedImport { at: call_loc, target: &g2, id: GUARD_2 }),
+                    },
+                ],
+            )
+            .unwrap();
+            let add_ans = added_sess.retained_namespace_lookup(f_row).unwrap();
+            assert_eq!(add_ans.components.len(), 1, "c{compat}, added");
+            assert!(!add_ans.components[0].ambiguous, "c{compat}, added not ambiguous");
+            let RetainedLookupOutcome::DifferentOverloadSet(ref owners) = add_ans.outcome else {
+                panic!(
+                    "c{compat}, added overload must report DifferentOverloadSet, got {:?}",
+                    add_ans.outcome
+                );
+            };
+            assert_eq!(owners.len(), 3, "c{compat}, expected 3 owner namespaces: {owners:?}");
+        });
+        clang(&s_added, compat, SRC_ADDED, None);
+        // Rewritten hoists `using namespace ::mason::sub;` before `f(short(1))`, silently changing
+        // the selected overload from `legacy::f(int)` (0) to `mason::sub::f(short)` (2).
+        let rewritten_added = SRC_ADDED
+            .replacen("namespace legacy {", "namespace mason {", 1)
+            .replace(
+                "using namespace legacy;",
+                "using namespace ::legacy;\n\
+                 namespace mason {}\n\
+                 using namespace ::mason;\n\
+                 namespace mason { namespace sub {} }\n\
+                 using namespace ::mason::sub;",
+            )
+            .replace("using namespace sub;", "using namespace ::legacy::sub;")
+            .replace("return x;", "return x != 2;");
+        clang(&s_added, compat, &rewritten_added, None);
     }
 }

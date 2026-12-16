@@ -7847,11 +7847,13 @@ this model so one `RequalSession` carries all of a file's rewritten
 `SplitDirectivePair` entries simultaneously — including both the split root
 itself and nested namespaces under it, and both units with local moved
 segments and reader units whose openings in the translation unit are all
-retained. Validation refuses by name with `RequalReason::DirectivePairs`
-(`NsViewError::InvalidDirectivePairs`) carrying a
-`SplitDirectivePairConflict` when:
+retained. An empty slice refuses with
+`RequalReason::DirectivePairs(SplitDirectivePairConflict::Empty)`
+(`NsViewError::InvalidDirectivePairs`). For multi-pair sessions
+(`pairs.len() > 1`), validation refuses by name with
+`RequalReason::DirectivePairs` (`NsViewError::InvalidDirectivePairs`)
+carrying a `SplitDirectivePairConflict` when:
 
-- `Empty`: `pairs` is empty;
 - `DuplicateDirective(decl)`: the same written `using`-directive appears more
   than once;
 - `DuplicateGuardId(decl)`: two guarded pairs share a caller-supplied
@@ -7866,12 +7868,15 @@ retained. Validation refuses by name with `RequalReason::DirectivePairs`
   and a nested child namespace under it) are distinct nominees and are
   accepted so interactions between their stubs and imports are observed.
 
-Pairs are canonicalized by translation-unit order and declaration ID before
-validation and projection, and same-location guards break ties by guard ID,
-so destination numbering, validation diagnostics, and lookup verdicts are
-invariant to the caller's slice order. The single-pair entry points
-`with_split_directive_pair` and `with_split_directive_pair_options` remain
-thin wrappers preserving their single-pair contract unchanged.
+Multi-pair sets (`pairs.len() > 1`) are canonicalized by translation-unit
+order and declaration ID before validation and projection, and same-location
+guards break ties by guard ID, so destination numbering, validation
+diagnostics, and lookup verdicts are invariant to the caller's slice order.
+Single-pair sessions (`pairs.len() == 1`, including
+`with_split_directive_pair` and `with_split_directive_pair_options`) skip
+the multi-pair same-opening, lexical-context, guard-file, and overlap checks
+and preserve the existing single-pair contract unchanged (including
+cross-file guards and unguarded block-scope directives).
 
 The caller can construct either alternative from the same split and
 ordinary inserted directives. Both alternatives keep every opening and
@@ -7904,15 +7909,29 @@ and unqualified lookup uses the normal nomination ancestor rule. Directive
 IDs identify a declaration in this unit, an ordinary insertion's ordinal in
 the supplied plan, or the caller's stable identifier for each guarded
 import. `RetainedNamespaceLookup::outcome` classifies the replay relative
-to the pre-edit target as `RetainedLookupOutcome::Same(ns)`,
-`RetainedLookupOutcome::Ambiguous(candidates)`,
-`RetainedLookupOutcome::Different { expected, actual }`, or
-`RetainedLookupOutcome::NotFound`. The answer also checks the rooted
+to the pre-edit target as:
+
+- `RetainedLookupOutcome::Same(ns)` when post-edit lookup is unambiguous and
+  resolves to the pre-edit target — and, for an unqualified member lookup,
+  finds the exact same pre-edit declaration set (including non-ambiguous
+  overload sets spread across several namespaces per `[namespace.udir]/6`
+  and `[over.match]`);
+- `RetainedLookupOutcome::Ambiguous(candidates)` only when exact lookup
+  itself reports `ambiguous == true`;
+- `RetainedLookupOutcome::Different { expected, actual }` when post-edit
+  lookup unambiguously resolves to a different single namespace;
+- `RetainedLookupOutcome::DifferentOverloadSet(candidates)` when post-edit
+  unqualified member lookup is unambiguous (`ambiguous == false`) but its
+  found declaration set differs from pre-edit lookup (an overload was added
+  or dropped);
+- `RetainedLookupOutcome::NotFound` when post-edit lookup finds no match.
+
+The answer also checks the rooted
 retained qualifier independently at the same token boundary. A missing or
 ambiguous component ends replay of that spelling. Evidence that cannot
-establish the site or binding refuses (fails closed). Clients use the
-declarator form queries to check the other requirements of a complete
-declarator edit.
+establish the site, binding, or pre/post declaration set refuses (fails
+closed). Clients use the declarator form queries to check the other
+requirements of a complete declarator edit.
 
 ###### Unresolved-opening independence for guarded directive pairs (WP-5254, WP-5398)
 

@@ -36,10 +36,11 @@ use super::member::check_macro;
 pub use super::split_reopen::{SplitReopenChain, SplitReopenComponent, SplitReopenGroup};
 use super::split_reopen::{opening_body_bounds, validate_reopen_chain};
 use super::{
-    AddedUsingDirective, DEFAULT_PLACEMENT_OPTIONS, RequalPlacementState, RequalReason,
-    RequalSession, check_namespace_token, check_root_boundary, check_source_site,
-    has_redirected_namespace_opening, lex_written_name, lookup_kind, lookup_refusal,
-    respell_admissible, scope_set, spelling_path, written_macro, written_name,
+    AddedUsingDirective, DEFAULT_PLACEMENT_OPTIONS, FoundKey, RequalPlacementState, RequalReason,
+    RequalSession, ScopeSet, check_namespace_token, check_root_boundary, check_source_site,
+    forwarded_found_set, has_redirected_namespace_opening, lex_written_name, lookup_kind,
+    lookup_refusal, positioned_found_set, respell_admissible, scope_set, spelling_path,
+    written_macro, written_name,
 };
 
 /// One contiguous half-open wrap segment `[start, end)` within a physical
@@ -126,19 +127,24 @@ pub(super) fn locate_refusal(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetainedLookupOutcome {
     /// Post-edit lookup unambiguously resolves to the same expected namespace
-    /// (or projected owner for an unqualified member).
+    /// (and, for an unqualified member, yields the exact same pre-edit found
+    /// declaration set, including cross-namespace overload sets).
     Same(NsRef),
     /// Post-edit lookup is ambiguous, naming the matched candidate namespaces
     /// at the failing component.
     Ambiguous(Vec<NsRef>),
-    /// Post-edit lookup unambiguously resolves to a different namespace than
-    /// the pre-edit target.
+    /// Post-edit lookup unambiguously resolves to a different single namespace
+    /// than the pre-edit target.
     Different {
         /// Pre-edit expected namespace (or projected owner).
         expected: NsRef,
         /// Post-edit resolved namespace.
         actual: NsRef,
     },
+    /// Post-edit unqualified member lookup is unambiguous, but its found
+    /// declaration set differs from pre-edit lookup (for example, an overload
+    /// was added or dropped across the listed candidate namespaces).
+    DifferentOverloadSet(Vec<NsRef>),
     /// Post-edit lookup found no matching candidate at the failing component.
     NotFound,
 }
@@ -155,26 +161,78 @@ pub struct RetainedNamespaceLookup {
     pub rooted_retained: Result<Vec<Symbol>, RequalReason>,
 }
 
-fn classify_retained_outcome(
+fn classify_namespace_outcome(
     components: &[SplitNamespaceBinding],
     expected_components: usize,
     expected: NsRef,
-) -> RetainedLookupOutcome {
+) -> Result<RetainedLookupOutcome, RequalReason> {
     let Some(last) = components.last() else {
-        return RetainedLookupOutcome::NotFound;
+        return Ok(RetainedLookupOutcome::NotFound);
     };
-    if last.ambiguous || last.nominees.len() > 1 {
-        return RetainedLookupOutcome::Ambiguous(last.nominees.clone());
+    if last.ambiguous {
+        return Ok(RetainedLookupOutcome::Ambiguous(last.nominees.clone()));
     }
     if components.len() < expected_components {
-        return RetainedLookupOutcome::NotFound;
+        return Ok(RetainedLookupOutcome::NotFound);
     }
     match last.nominees.as_slice() {
-        [] => RetainedLookupOutcome::NotFound,
-        [actual] if *actual == expected => RetainedLookupOutcome::Same(*actual),
-        [actual] => RetainedLookupOutcome::Different { expected, actual: *actual },
-        _ => RetainedLookupOutcome::Ambiguous(last.nominees.clone()),
+        [] => Ok(RetainedLookupOutcome::NotFound),
+        [actual] if *actual == expected => Ok(RetainedLookupOutcome::Same(*actual)),
+        [actual] => Ok(RetainedLookupOutcome::Different { expected, actual: *actual }),
+        _ => Err(RequalReason::NoEvidence),
     }
+}
+
+fn classify_unqualified_member_outcome(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (site_at, scopes): (Loc, &ScopeSet),
+    (name, kind, role): (DeclName, kiln_ast::lookup::LookupKind, RefRole),
+    binding: &SplitNamespaceBinding,
+    expected: NsRef,
+) -> Result<RetainedLookupOutcome, RequalReason> {
+    use RequalReason as R;
+    if binding.ambiguous {
+        return Ok(RetainedLookupOutcome::Ambiguous(binding.nominees.clone()));
+    }
+    if binding.nominees.is_empty() {
+        return Ok(RetainedLookupOutcome::NotFound);
+    }
+    let ast = session.ast;
+    let orig_lookup = session.original_lookup()?;
+    let decl_sets_at = |enclosing| -> Result<(Vec<FoundKey>, Vec<FoundKey>), RequalReason> {
+        let before = orig_lookup
+            .lookup(site_at, enclosing, &[], false, name, kind)
+            .map_err(lookup_refusal)?
+            .ok_or(R::NoEvidence)?;
+        let pre = positioned_found_set(ast, orig_lookup, kind, &before).ok_or(R::NoEvidence)?;
+        let after = lookup
+            .lookup(site_at, enclosing, &[], false, name, kind)
+            .map_err(lookup_refusal)?
+            .ok_or(R::NoEvidence)?;
+        let post = positioned_found_set(ast, lookup, kind, &after)
+            .and_then(|keys| forwarded_found_set(keys, role, false))
+            .ok_or(R::NoEvidence)?;
+        Ok((pre, post))
+    };
+    let (pre, post) = decl_sets_at(scopes.first)?;
+    for enclosing in scopes.iter().skip(1) {
+        let (other_pre, other_post) = decl_sets_at(enclosing)?;
+        if other_pre != pre || other_post != post {
+            return Err(R::NoEvidence);
+        }
+    }
+    if post == pre {
+        return Ok(RetainedLookupOutcome::Same(expected));
+    }
+    if pre.len() == 1
+        && post.len() == 1
+        && let [actual] = binding.nominees.as_slice()
+        && *actual != expected
+    {
+        return Ok(RetainedLookupOutcome::Different { expected, actual: *actual });
+    }
+    Ok(RetainedLookupOutcome::DifferentOverloadSet(binding.nominees.clone()))
 }
 
 fn written_namespace_prefix(ast: &Ast, mut link: QualLink) -> Result<WrittenRefId, RequalReason> {
@@ -240,9 +298,10 @@ pub(super) fn retained_namespace_lookup(
     if !original.rooted && has_redirected_namespace_opening(session, original.start)? {
         return Err(R::NoEvidence);
     }
+    let member_kind =
+        if unqualified_member { Some(lookup_kind(ast, id, row, false)?.0) } else { None };
     let replay = |enclosing| {
-        if unqualified_member {
-            let (kind, _) = lookup_kind(ast, id, row, false)?;
+        if let Some(kind) = member_kind {
             lookup
                 .split_unqualified_member_binding_at((site.0, enclosing), original.name, kind)
                 .map(|binding| vec![binding])
@@ -264,30 +323,58 @@ pub(super) fn retained_namespace_lookup(
             return Err(R::NoEvidence);
         }
     }
-    let expected_components = if unqualified_member { 1 } else { path.len() };
-    let outcome = classify_retained_outcome(&components, expected_components, expected);
-    let rooted_retained = (|| {
-        if unqualified_member {
-            if !matches!(expected, NsRef::Real(_)) {
-                return Err(R::QualifierUnstable);
-            }
-            return respell_admissible(session, id, 0, expected, true);
-        }
-        let rooted = lookup.path(expected).map_err(lookup_refusal)?.ok_or(R::NotNamespaceMember)?;
-        if !original.rooted {
-            check_root_boundary(session, original.start, original.start, true)?;
-        }
-        for &part in &rooted {
-            check_macro(session, part, original.start)?;
-        }
-        if lookup.lookup_namespace_at(site.0, site.1, &rooted, true).map_err(lookup_refusal)?
-            != Some(expected)
-        {
+    let outcome = if let Some(kind) = member_kind {
+        let [binding] = components.as_slice() else { return Err(R::NoEvidence) };
+        classify_unqualified_member_outcome(
+            session,
+            lookup,
+            (site.0, &scopes),
+            (original.name, kind, row.role),
+            binding,
+            expected,
+        )?
+    } else {
+        classify_namespace_outcome(&components, path.len(), expected)?
+    };
+    let rooted_retained = rooted_retained_spelling(
+        session,
+        lookup,
+        id,
+        unqualified_member,
+        expected,
+        (original.start, original.rooted, site),
+    );
+    Ok(RetainedNamespaceLookup { components, outcome, rooted_retained })
+}
+
+fn rooted_retained_spelling(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    id: WrittenRefId,
+    unqualified_member: bool,
+    expected: NsRef,
+    (start, original_rooted, site): (Loc, bool, (Loc, DeclId)),
+) -> Result<Vec<Symbol>, RequalReason> {
+    use RequalReason as R;
+    if unqualified_member {
+        if !matches!(expected, NsRef::Real(_)) {
             return Err(R::QualifierUnstable);
         }
-        Ok(rooted)
-    })();
-    Ok(RetainedNamespaceLookup { components, outcome, rooted_retained })
+        return respell_admissible(session, id, 0, expected, true);
+    }
+    let rooted = lookup.path(expected).map_err(lookup_refusal)?.ok_or(R::NotNamespaceMember)?;
+    if !original_rooted {
+        check_root_boundary(session, start, start, true)?;
+    }
+    for &part in &rooted {
+        check_macro(session, part, start)?;
+    }
+    if lookup.lookup_namespace_at(site.0, site.1, &rooted, true).map_err(lookup_refusal)?
+        != Some(expected)
+    {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(rooted)
 }
 
 pub(super) fn split_directive_pair_independence(
@@ -924,6 +1011,9 @@ fn validate_directive_pairs(
     use SplitDirectivePairConflict as C;
     if pairs.is_empty() {
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::DirectivePairs(C::Empty)));
+    }
+    if pairs.len() == 1 {
+        return validate_directive_pair(session, pairs[0], effective, meta);
     }
     let ast = session.ast;
     let sm = session.sm;
