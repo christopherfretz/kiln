@@ -27845,3 +27845,152 @@ namespace legacy { int moved(); }
         assert!(res.is_ok(), "C17 builtin _Pragma check {compat} failed: {res:?}");
     }
 }
+
+/// Non-live directive-line unapplied/dangling pragma wrappers, skipped
+/// `#define` bodies holding unapplied `_Pragma` or feeding the transitive
+/// pragma-reference closure, function-like macros naming a pragma wrapper
+/// without `(`, and pending dangling wrappers flushed at a following `#`
+/// directive (compat 19 and 22).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_pragma_backstop_directive_and_closure_twins() {
+    let dir = scratch::scratch("wp5324-pragma-backstop-directive-closure");
+    let a6_on = PlacementOptions::with_a6();
+    let unit_src = "#include \"dep.h\"\nnamespace legacy { int moved(); }\n";
+    let noinline_chain = "\
+#if __has_attribute(noinline)
+#define LLVM_ATTRIBUTE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)
+#else
+#define LLVM_ATTRIBUTE_NOINLINE
+#endif
+LLVM_ATTRIBUTE_NOINLINE void f();
+";
+
+    let cases: [(&str, String, &[&str]); 6] = [
+        (
+            "directive_unapplied_pragma_macro_receipted",
+            format!(
+                "\
+#define XA _Pragma
+#ifdef FOO
+#if XA
+#endif
+#endif
+{noinline_chain}"
+            ),
+            &["#ifdef FOO", "#elif defined(_MSC_VER)", "#else"],
+        ),
+        (
+            "directive_dangling_fn_pragma_wrapper_receipted",
+            format!(
+                "\
+#define PRAG(x) _Pragma(x)
+#ifdef FOO
+#line 10 PRAG
+#endif
+{noinline_chain}"
+            ),
+            &["#ifdef FOO", "#elif defined(_MSC_VER)", "#else"],
+        ),
+        (
+            "skipped_define_unapplied_pragma_body_receipted",
+            format!(
+                "\
+#ifdef FOO
+#define XA _Pragma
+#endif
+{noinline_chain}"
+            ),
+            &["#ifdef FOO", "#elif defined(_MSC_VER)", "#else"],
+        ),
+        (
+            "fn_macro_naming_pragma_wrapper_without_lparen_receipted",
+            format!(
+                "\
+#define PRAG(x) _Pragma(x)
+#define GETP() PRAG
+#ifdef FOO
+void p_foo() {{ GETP()(\"message(\\\"x\\\")\"); }}
+#endif
+{noinline_chain}"
+            ),
+            &["#ifdef FOO", "#elif defined(_MSC_VER)", "#else"],
+        ),
+        (
+            "pending_dangling_wrapper_flushed_at_directive",
+            format!(
+                "\
+#define PRAG(x) _Pragma(x)
+{noinline_chain}#ifdef FOO
+int k = 1; PRAG
+#endif
+"
+            ),
+            &["#ifdef FOO", "#elif defined(_MSC_VER)", "#else"],
+        ),
+        (
+            "skipped_define_feeds_transitive_pragma_closure",
+            format!(
+                "\
+#define YB _Pragma
+#ifdef FOO
+#define XA YB
+#endif
+#if defined(BAR)
+void p_bar() {{ XA; }}
+#endif
+{noinline_chain}"
+            ),
+            &["#ifdef FOO", "#if defined(BAR)", "#elif defined(_MSC_VER)", "#else"],
+        ),
+    ];
+
+    for (label, dep_src, expected_arms) in &cases {
+        std::fs::write(dir.join("dep.h"), dep_src).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17"],
+                unit_src,
+                PpRecordScope::Full,
+                |u| {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast,
+                        u.sm,
+                        u.pp,
+                        "LLVM_ATTRIBUTE_NOINLINE",
+                        &a6_on,
+                    );
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::HeadNeutral,
+                        "{label} {compat}: {ev:?}"
+                    );
+                    let set = ev
+                        .assumed_observed_arms
+                        .known()
+                        .unwrap_or_else(|| panic!("{label} {compat}: expected Known, got {ev:?}"));
+                    assert_eq!(
+                        set.len(),
+                        expected_arms.len(),
+                        "{label} {compat}: expected {} arms ({expected_arms:?}), got {set:?}",
+                        expected_arms.len()
+                    );
+                    for &cond in *expected_arms {
+                        assert!(
+                            set.iter().any(|a| matches!(
+                                a,
+                                WaivedArmTarget::ConditionalArm { file, condition_text, .. }
+                                    if file.ends_with("dep.h") && condition_text == cond
+                            )),
+                            "{label} {compat}: missing (dep.h, {cond}) in {set:?}"
+                        );
+                    }
+                },
+            );
+        }
+    }
+}

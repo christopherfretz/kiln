@@ -3666,7 +3666,10 @@ The position must satisfy each step in order.
            `W` *is* immediately followed by `(` inside the non-live arm,
            `W(...)` is already evaluated as an expansion site by the
            spelled/formed operation rules, and any `W(` cut by
-           `#else`/`#elif`/`#endif` is already receipted by (d) below);
+           `#else`/`#elif`/`#endif` is already receipted by (d) below; a
+           pending dangling wrapper at EOF can only occur inside an unclosed
+           non-live arm, which the open-arm EOF rule already refuses
+           unconditionally);
            (d) any expansion site opened inside a non-live arm and cut by
            `#else`/`#elif`/`#endif` receipts that arm (while a live arm-cut
            site flushes its accumulated tokens at `#else`/`#elif`); and

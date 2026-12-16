@@ -838,9 +838,9 @@ impl ScanCtx<'_> {
             }
             let tok = lex.next();
             if tok.is_eof() {
-                if let Some(arm) = pending_fn_wrapper.take() {
-                    self.state.record_skipped(arm, SkippedPragmaTarget::All);
-                }
+                // Any pending dangling wrapper can only be set inside an open
+                // non-live arm, which the open-arm EOF check below already
+                // refuses unconditionally.
                 let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
                 self.flush_skipped_run(cur_arm, &mut skipped_run_toks);
                 self.flush_cross_arm_live(&mut cross_arm_live_toks);
