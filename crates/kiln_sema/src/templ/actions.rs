@@ -2279,7 +2279,7 @@ impl Sema<'_, '_> {
         } else if self.check_constraint_expression(e) {
             // The definition holds its constraint's non-dependent reads
             // (spec/ast.md §18.14.11, WP-5125).
-            self.hold_concept_constraint(e);
+            self.hold_constraint_expr(e);
             e
         } else {
             let at = self.ast.exprs.get(e).loc();
@@ -2426,6 +2426,7 @@ impl Sema<'_, '_> {
             if let Some(&s) = self.inst.concepts.expr_sat.get(&x) {
                 self.inst.concepts.expr_sat.insert(e, s);
             }
+            self.stamp_requires_holder(e);
         }
         e
     }

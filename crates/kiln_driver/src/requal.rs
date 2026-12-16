@@ -43,6 +43,7 @@ use crate::placement::{
 
 mod adl_call;
 mod default_args;
+mod dependent_site;
 mod forwarder;
 mod in_place;
 mod introductions;
@@ -56,6 +57,10 @@ mod signature;
 mod split;
 mod split_reopen;
 mod template_id;
+pub use dependent_site::{
+    AdlScope, DependentLost, DependentRow, DependentSiteRefusal, LostAdl, LostDefinition,
+    NoEvidenceReason, dependent_site_admissible,
+};
 pub use forwarder::{
     ForwarderPlacement, ForwarderPreview, ForwarderReason, ForwarderRefusal, ForwarderUnproved,
     InstalledForwarder, forwarder_admissible,
@@ -93,6 +98,8 @@ pub use template_id::{
 };
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
+type OriginalLookupCell<'a> = OnceCell<Result<Box<NamespaceLookupAt<'a, 'static>>, NsViewError>>;
+type EditedLookupCell<'a, 'c> = OnceCell<Result<Box<NamespaceLookupAt<'a, 'c>>, NsViewError>>;
 
 #[derive(Default)]
 struct BoundaryCache {
@@ -136,8 +143,8 @@ pub struct RequalSession<'a, 'c> {
     unplaced_members: Box<[UnplacedMember]>,
     split_reopen_chains: Box<[SplitReopenChain]>,
     placements: Vec<(DeclId, Loc)>,
-    original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
-    edited: OnceCell<Result<Box<NamespaceLookupAt<'a, 'c>>, NsViewError>>,
+    original: OriginalLookupCell<'a>,
+    edited: EditedLookupCell<'a, 'c>,
     installed_forwarders: OnceCell<Vec<InstalledForwarder>>,
     forwarder_failure: OnceCell<ForwarderRefusal>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
@@ -154,6 +161,7 @@ pub struct RequalSession<'a, 'c> {
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
+    dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
     #[cfg(test)]
     retained_use_scans: Cell<usize>,
 }
@@ -207,6 +215,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             direct_call_callee_locs: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
+            dependent_site: OnceCell::new(),
             #[cfg(test)]
             retained_use_scans: Cell::new(0),
         }
@@ -324,6 +333,46 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         self.placement_state
             .as_deref()
             .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
+    }
+
+    /// Diagnostic-only multi-hazard query for a TU-wide placement cut using
+    /// this session's configured [`PlacementOptions`] (spec/ast.md §4.3.1,
+    /// WP-5294).
+    #[must_use]
+    pub fn placement_hazards(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> crate::placement::PlacementHazardReport {
+        crate::placement::placement_hazards(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            offset,
+            self.placement_options(),
+        )
+    }
+
+    /// Diagnostic-only multi-hazard query for a scoped placement cut relative
+    /// to `outer` using this session's configured [`PlacementOptions`]
+    /// (spec/ast.md §4.3.1, WP-5294).
+    #[must_use]
+    pub fn placement_hazards_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> crate::placement::PlacementHazardReport {
+        crate::placement::placement_hazards_in(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            offset,
+            outer,
+            self.placement_options(),
+        )
     }
 
     /// Uses the actual, independently admissible paste offsets for added
@@ -1302,8 +1351,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     fn original_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'static>, RequalReason> {
         self.original
-            .get_or_init(|| NamespaceLookupAt::new(self.ast, self.sm, &NsCounterfactual::NONE))
-            .as_ref()
+            .get_or_init(|| {
+                NamespaceLookupAt::new(self.ast, self.sm, &NsCounterfactual::NONE).map(Box::new)
+            })
+            .as_deref()
             .map_err(|_| RequalReason::NoEvidence)
     }
 
@@ -3053,15 +3104,17 @@ fn check_split_member_class_placement(
         .projected_owner(record.declaration)
         .map_err(lookup_refusal)?
         .ok_or(R::QualifierUnstable)?;
-    if let Some((_, spec)) = ast.spec_info(record.declaration) {
-        if namespace != NsRef::Real(record.namespace) {
-            return Err(R::MemberSpecialization);
-        }
-        member::check_retained_specialized_owner(
+    // Split projection checks every written specialization against the
+    // primary's projected owner. Separately prove that the untouched class
+    // suffix still selects this particular specialization.
+    if ast.spec_info(record.declaration).is_some()
+        || ast.partial_spec_info(record.declaration).is_some()
+    {
+        member::check_specialized_owner(
             session,
             member_and_class,
             record.declaration,
-            spec,
+            namespace != NsRef::Real(record.namespace),
         )?;
     }
     for &d in &record.definitions {

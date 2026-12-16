@@ -643,6 +643,7 @@ keys  key=base-clause:UseClassTypedef@175:8<int> place=unplaced reason=class-def
 keys  key=base-clause:UseClassTypedef@175:8<int> root[0]=IC<bool, HasClassTypedef<int>::value>
 keys  key=base-clause:UseClassTypedef@175:8<int> unaccounted-misses=1
 keys  key=base-clause:UseClassTypedef@175:8<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:UseClassTypedef@175:8<long> delegation=deduce:HasClassTypedef<long>::test(int) -> char template<type-parameter-0-0><long>#deduce/e1
 keys  key=base-clause:UseClassTypedef@175:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseClassTypedef@175:8<long> root[0]=IC<bool, HasClassTypedef<long>::value>
 keys  key=base-clause:UseClassTypedef@175:8<long> unaccounted-misses=1
@@ -743,6 +744,10 @@ keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 place=spec:expr@262:36 in=HasCandDefTarg<long>@257:8
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 discarded-only=candidate:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1>@259:15 for=spec:expr@262:36 in=HasCandDefTarg<long>@257:8@262:36
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 unaccounted-misses=1
+keys  key=deduce:HasClassTypedef<long>::test(int) -> char template<type-parameter-0-0><long>#deduce/e1 rows=0 unaccounted=1 rejected cert=0
+keys  key=deduce:HasClassTypedef<long>::test(int) -> char template<type-parameter-0-0><long>#deduce/e1 place=spec:expr@172:36 in=HasClassTypedef<long>@166:8
+keys  key=deduce:HasClassTypedef<long>::test(int) -> char template<type-parameter-0-0><long>#deduce/e1 discarded-only=candidate:HasClassTypedef<long>::test(int) -> char template<type-parameter-0-0>@169:15 for=spec:expr@172:36 in=HasClassTypedef<long>@166:8@172:36
+keys  key=deduce:HasClassTypedef<long>::test(int) -> char template<type-parameter-0-0><long>#deduce/e1 unaccounted-misses=1
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=90:48
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 place=spec:expr@93:36 in=HasCtorValRead<long>@88:8
