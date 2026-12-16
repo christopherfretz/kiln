@@ -820,6 +820,39 @@ int main() { return !(other::OtherTrait<legacy::yaml::Hex64>::flow == 1); }
     }
 
     // --- Refused control 6: opening not wholly inside one outermost invocation ---
+    // Single-level half-macro root opening (closing `}` in file text) directly
+    // exercises `!whole_in_exp(ns_def)` with zero ancestor iterations.
+    let half_macro_root_src = "\
+#define OPEN_ROOT_SPEC(T) namespace legacy { template <> struct RootTrait<T> { static constexpr int flow = 1; };
+namespace legacy {
+template <class T> struct RootTrait { static constexpr int flow = 0; };
+namespace yaml {
+struct Keep { int v; };
+struct Hex64 { int v; };
+}
+}
+OPEN_ROOT_SPEC(legacy::yaml::Hex64)
+}
+int main() { return !(legacy::RootTrait<legacy::yaml::Hex64>::flow == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", half_macro_root_src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, half_macro_root_src, "struct Hex64")
+                .unwrap_or_else(|e| panic!("compat={compat}: {e:?}"));
+            let id = row_at(
+                fe,
+                half_macro_root_src,
+                "OPEN_ROOT_SPEC(legacy::yaml::^Hex64)",
+                RefRole::Type,
+            );
+            assert_eq!(
+                ask(fe, &session, id, 2, "mason::yaml"),
+                format!("{:?}", RequalReason::Landing(LandingReason::EarlierInExpansion)),
+                "c{compat} single-level half-macro opening must refuse EarlierInExpansion"
+            );
+        });
+    }
+
     let half_macro_src = "\
 #define OPEN_AND_SPEC(T) namespace legacy { namespace yaml { template <> struct Trait<T> { static constexpr int flow = 1; };
 namespace legacy {
@@ -868,6 +901,221 @@ int main() { return !(legacy::yaml::Trait<legacy::yaml::Hex64>::flow == 1); }
                 format!("{:?}", RequalReason::Landing(LandingReason::EarlierInExpansion)),
                 "c{compat} unrooted leader colliding with nested opening must refuse EarlierInExpansion"
             );
+        });
+    }
+
+    // --- Refused control 8: ancestor opening outside the macro invocation ---
+    let ancestor_outside_src = "\
+#define REG_YAML(T) namespace yaml { template <> struct Trait<T> { static constexpr int flow = 1; }; }
+namespace legacy {
+namespace yaml {
+template <class T> struct Trait { static constexpr int flow = 0; };
+struct Hex64 { int v; };
+}
+}
+namespace legacy {
+REG_YAML(legacy::yaml::Hex64)
+}
+int main() { return !(legacy::yaml::Trait<legacy::yaml::Hex64>::flow == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", ancestor_outside_src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, ancestor_outside_src, "struct Hex64")
+                .unwrap_or_else(|e| panic!("compat={compat}: {e:?}"));
+            let id =
+                row_at(fe, ancestor_outside_src, "REG_YAML(legacy::yaml::^Hex64)", RefRole::Type);
+            assert_eq!(
+                ask(fe, &session, id, 2, "mason::yaml"),
+                format!("{:?}", RequalReason::Landing(LandingReason::EarlierInExpansion)),
+                "c{compat} ancestor outside macro invocation must refuse EarlierInExpansion"
+            );
+        });
+    }
+
+    // --- Refused control 9: inline ancestor namespace inside the macro invocation ---
+    let inline_anc_src = "\
+#define REG_INLINE_ANC(T) namespace legacy { inline namespace v1 { namespace yaml { template <> struct Trait<T> { static constexpr int flow = 1; }; } } }
+namespace legacy {
+inline namespace v1 {
+namespace yaml {
+template <class T> struct Trait { static constexpr int flow = 0; };
+struct Hex64 { int v; };
+}
+}
+}
+REG_INLINE_ANC(legacy::yaml::Hex64)
+int main() { return !(legacy::yaml::Trait<legacy::yaml::Hex64>::flow == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", inline_anc_src).check(compat, |fe| {
+            let ast = fe.ast;
+            let root = namespace(fe, &["legacy"]);
+            let legacy_op = plain_opening(fe, &["legacy"]);
+            let v1_op = plain_opening(fe, &["legacy", "v1"]);
+            let yaml_op = plain_opening(fe, &["legacy", "v1", "yaml"]);
+            let cut = at(fe, inline_anc_src, "struct Hex64", 0);
+            let seg = |opening, start, end, side| OpeningWrapSegment { opening, start, end, side };
+            let session = RequalSession::with_nested_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                root,
+                &[legacy_op, v1_op, yaml_op],
+                &[
+                    seg(legacy_op, None, Some(cut), SplitSide::Retained),
+                    seg(legacy_op, Some(cut), None, SplitSide::Moved),
+                    seg(v1_op, None, Some(cut), SplitSide::Retained),
+                    seg(v1_op, Some(cut), None, SplitSide::Moved),
+                    seg(yaml_op, None, Some(cut), SplitSide::Retained),
+                    seg(yaml_op, Some(cut), None, SplitSide::Moved),
+                ],
+                ast.symbols().intern("mason"),
+                &[],
+            )
+            .unwrap_or_else(|e| panic!("compat={compat}: {e:?}"));
+            let id =
+                row_at(fe, inline_anc_src, "REG_INLINE_ANC(legacy::yaml::^Hex64)", RefRole::Type);
+            assert_eq!(
+                ask(fe, &session, id, 2, "mason::yaml"),
+                format!("{:?}", RequalReason::Landing(LandingReason::EarlierInExpansion)),
+                "c{compat} inline ancestor inside macro invocation must refuse EarlierInExpansion"
+            );
+        });
+    }
+
+    // --- Refused control 10: unnamed ancestor namespace inside the macro invocation ---
+    let anon_anc_src = "\
+#define REG_ANON_ANC(T) namespace legacy { namespace { namespace yaml { template <> struct AnonTrait<T> { static constexpr int flow = 1; }; } } }
+namespace legacy {
+namespace yaml {
+struct Keep { int v; };
+struct Hex64 { int v; };
+}
+namespace {
+namespace yaml {
+template <class T> struct AnonTrait { static constexpr int flow = 0; };
+}
+}
+}
+REG_ANON_ANC(legacy::yaml::Hex64)
+int main() { return !(legacy::yaml::Hex64{1}.v == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", anon_anc_src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, anon_anc_src, "struct Hex64")
+                .unwrap_or_else(|e| panic!("compat={compat}: {e:?}"));
+            let id = row_at(fe, anon_anc_src, "REG_ANON_ANC(legacy::yaml::^Hex64)", RefRole::Type);
+            assert_eq!(
+                ask(fe, &session, id, 2, "mason::yaml"),
+                format!("{:?}", RequalReason::Landing(LandingReason::EarlierInExpansion)),
+                "c{compat} unnamed ancestor inside macro invocation must refuse EarlierInExpansion"
+            );
+        });
+    }
+}
+
+/// Function-template explicit specialization (`[temp.expl.spec]`),
+/// variable-template explicit specialization (`[temp.expl.spec]`), and
+/// explicit instantiation (`[temp.explicit]`) moved to the opposite side from
+/// their retained primary must all refuse kept direct lookup (`=`) with
+/// `QualifierUnstable`.
+#[test]
+fn wp5378_split_function_var_and_explicit_instantiation_refuse() {
+    let fn_spec_src = "\
+namespace legacy { namespace yaml {
+  template <class T> int f() { return 0; }
+  struct Keep { int v; };
+  template <> int f<int>() { return 1; }
+} }
+int main() { return !(legacy::yaml::f<int>() == 1); }
+";
+    let var_spec_src = "\
+namespace legacy { namespace yaml {
+  template <class T> constexpr int v = 0;
+  struct Keep { int v; };
+  template <> constexpr int v<int> = 1;
+} }
+int main() { return !(legacy::yaml::v<int> == 1); }
+";
+    let expl_inst_src = "\
+namespace legacy { namespace yaml {
+  template <class T> struct Trait { static constexpr int flow = 1; };
+  struct Keep { int v; };
+  template struct Trait<long>;
+} }
+int main() { return !(legacy::yaml::Trait<long>::flow == 1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", fn_spec_src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, fn_spec_src, "struct Keep")
+                .unwrap_or_else(|e| panic!("c{compat} fn_spec: {e:?}"));
+            let id = row_at(fe, fn_spec_src, "legacy::yaml::^f<int>()", RefRole::Expr);
+            assert_eq!(
+                ask(fe, &session, id, 2, "="),
+                "QualifierUnstable",
+                "c{compat} split function-template explicit specialization must refuse"
+            );
+        });
+        Sources::new("", var_spec_src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, var_spec_src, "struct Keep")
+                .unwrap_or_else(|e| panic!("c{compat} var_spec: {e:?}"));
+            let id = row_at(fe, var_spec_src, "legacy::yaml::^v<int>", RefRole::Expr);
+            assert_eq!(
+                ask(fe, &session, id, 2, "="),
+                "QualifierUnstable",
+                "c{compat} split variable-template explicit specialization must refuse"
+            );
+        });
+        Sources::new("", expl_inst_src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, expl_inst_src, "struct Keep")
+                .unwrap_or_else(|e| panic!("c{compat} expl_inst: {e:?}"));
+            let id = row_at(fe, expl_inst_src, "legacy::yaml::^Trait<long>::flow", RefRole::Nns);
+            assert_eq!(
+                ask(fe, &session, id, 2, "="),
+                "QualifierUnstable",
+                "c{compat} split explicit instantiation must refuse"
+            );
+        });
+    }
+}
+
+/// Many retained explicit specializations queried repeatedly through the
+/// memoized template-specialization owner check (`OpeningSplit`) all certify
+/// unchanged (`=`).
+#[test]
+fn wp5378_many_retained_specializations_certify_same() {
+    use std::fmt::Write as _;
+    let n = 16usize;
+    let mut src = String::from(
+        "namespace legacy { namespace yaml {\n  template <class T> struct Trait { static constexpr int flow = 0; };\n",
+    );
+    for i in 0..n {
+        let _ = writeln!(src, "  struct S{i} {{ int v; }};");
+        let _ = writeln!(
+            src,
+            "  template <> struct Trait<S{i}> {{ static constexpr int flow = {i}; }};"
+        );
+    }
+    src.push_str("  struct Keep { int v; };\n} }\nint main() {\n  int s = 0;\n");
+    for i in 0..n {
+        let _ = writeln!(src, "  s += legacy::yaml::Trait<legacy::yaml::S{i}>::flow;");
+    }
+    src.push_str("  return !(s == 120);\n}\n");
+
+    for compat in ["19", "22"] {
+        Sources::new("", &src).check(compat, |fe| {
+            let session = split_legacy_yaml_at(fe, &src, "struct Keep")
+                .unwrap_or_else(|e| panic!("c{compat}: {e:?}"));
+            let mut checked = 0usize;
+            for (id, row) in fe.ast.written_refs.iter() {
+                if row.role == RefRole::Nns
+                    && fe.ast.written_refs.get(id).range.lo.is_file()
+                    && ask(fe, &session, id, 0, "=") == "ok "
+                {
+                    checked += 1;
+                }
+            }
+            assert!(checked >= n, "c{compat}: expected >= {n} certified Nns rows, got {checked}");
         });
     }
 }

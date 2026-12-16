@@ -6898,12 +6898,12 @@ redeclaration in the chain individually carries C language linkage
 (`Ast::all_redecls_c_language_linkage`, `[dcl.link]/6-7`, WP-4731) and no
 redeclaration of the entity in the translation unit carries a default argument
 (`Ast::c_language_linkage_entity_has_default_arg`, `[dcl.fct.default]/4`), in
-which case both sides continue to name the same C-linkage entity. Direct lookup
-of a class, function, variable, or alias template primary on one side also
-refuses with `SplitRedeclaration` when any explicit specialization, partial
-specialization, or explicit instantiation of that template lands on the
+which case both sides continue to name the same C-linkage entity. Direct lookup of a class, function, or variable template primary on one side
+also refuses with `SplitRedeclaration` when any explicit specialization,
+partial specialization, or explicit instantiation of that template lands on the
 opposite side (`[temp.expl.spec]/2`, `[temp.class.spec]/5`, `[temp.explicit]`,
-WP-5378). A projected namespace
+WP-5378; alias templates cannot be specialized or explicitly instantiated,
+`[temp.alias]`). A projected namespace
 exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit

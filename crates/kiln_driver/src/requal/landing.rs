@@ -787,14 +787,16 @@ pub(super) fn check_expansion_order(
 
 /// Exempts an untouched (`Retained`) enclosing namespace opening produced
 /// wholly inside the same outermost macro invocation when:
-/// 1. The opening (and every ancestor up to the split root) is untouched by
-///    the split plan (`!plan.touches(...)`), non-inline, and named.
+/// 1. The opening is untouched by the split plan (`!plan.touches(...)`),
+///    non-inline, and named (checked on each enclosing namespace in `decls`).
 /// 2. Its root opening opens the split's old root namespace
 ///    (`plan.old_root_primary()`).
 /// 3. That root opening sits directly at translation-unit scope
 ///    (`root.parent == ast.tu`).
-/// 4. The opening (and every ancestor up to the root) starts and closes within
-///    the same outermost invocation `exp_loc`, with `written < rbrace`.
+/// 4. The opening and every ancestor up to that root start and close within
+///    the same outermost invocation `exp_loc`, with `written < rbrace` (which
+///    ensures every ancestor is itself visited in `decls` and independently
+///    checked for non-inline, named, `!plan.touches`, and `non_shadowing`).
 /// 5. Every token in `written_span` is a macro argument token (`Place::Arg`),
 ///    never a replacement-list body token.
 fn harmless_retained_enclosing_ns(
@@ -821,19 +823,12 @@ fn harmless_retained_enclosing_ns(
     let mut root = ns_def;
     while ast.primary_context(root.decl) != plan.old_root_primary() {
         let Some(parent_def) = ast.namespace_def(root.parent) else { return false };
-        if ast
-            .decls
-            .namespace(ast.primary_context(parent_def.decl))
-            .is_some_and(NamespaceData::is_inline)
-            || ast.decls.get(parent_def.decl).name().as_ident().is_none()
-            || !whole_in_exp(parent_def)
-            || plan.touches(parent_def.decl)
-        {
+        if !whole_in_exp(parent_def) {
             return false;
         }
         root = parent_def;
     }
-    if root.parent != ast.tu || plan.touches(root.decl) {
+    if root.parent != ast.tu {
         return false;
     }
     let arg_only = *is_arg_span.get_or_init(|| {
