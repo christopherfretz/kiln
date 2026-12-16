@@ -13092,7 +13092,7 @@ fn tok_to_body_tok(kind: TokKind) -> BodyTok {
 
 /// Parses a `#define` line in user text (or `<command line>`) into `NameTable`.
 /// Returns `Some(name)` on a well-formed directive, `None` otherwise.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn parse_user_define_into_table(
     sm: &SourceManager,
     interner: &Interner,
