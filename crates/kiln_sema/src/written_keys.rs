@@ -6423,6 +6423,19 @@ impl Sema<'_, '_> {
         {
             self.watch_trait_init_target(target, ReaderCharge::Event(event));
         }
+        if let Ok(needle) = std::env::var("KILN_TRACE_RULE_T_PRECISION") {
+            let name = match target.holder {
+                ExtentHolder::Extent => self.key_scopes.extents.get(target.index)
+                    .map(|e| self.qualified_decl_name(e.entity)),
+                ExtentHolder::Key(id) => self.key_scopes.scopes.get(id.0 as usize)
+                    .map(|scope| self.qualified_decl_name(scope.template)),
+                _ => None,
+            };
+            if name.as_ref().is_some_and(|n| needle.split(',').any(|pattern| n.contains(pattern))) {
+                eprintln!("RULE T charge {name:?} on {:?}: {event:?}", target.holder);
+                eprintln!("{}", std::backtrace::Backtrace::force_capture());
+            }
+        }
         let charged = match target.holder {
             ExtentHolder::Key(id) => {
                 let s = &mut self.key_scopes.scopes[id.0 as usize];
@@ -6689,6 +6702,13 @@ impl Sema<'_, '_> {
     /// entry of its own, enters the set; that drops every `Clean` entry
     /// (`Missed` entries stay true, the set only grows).
     pub(crate) fn insert_extent_miss(&mut self, target: DeclId) -> bool {
+        if let Ok(needle) = std::env::var("KILN_TRACE_RULE_T_PRECISION") {
+            let name = self.qualified_decl_name(target);
+            if needle.split(',').any(|pattern| name.contains(pattern)) {
+                eprintln!("RULE T extent bit {name}");
+                eprintln!("{}", std::backtrace::Backtrace::force_capture());
+            }
+        }
         let new = self.templ.extent_miss.insert(target);
         if new {
             self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
@@ -9788,6 +9808,13 @@ impl Sema<'_, '_> {
             && (!self.key_scopes.extents.last().is_some_and(|extent| extent.body)
                 || self.body_missed(function))
         {
+            if let Ok(needle) = std::env::var("KILN_TRACE_RULE_T_PRECISION") {
+                let name = self.qualified_decl_name(function);
+                if needle.split(',').any(|pattern| name.contains(pattern)) {
+                    eprintln!("RULE T bound call {name}");
+                    eprintln!("{}", std::backtrace::Backtrace::force_capture());
+                }
+            }
             self.reach_part(OnDemandPart::Body, function);
         }
     }
