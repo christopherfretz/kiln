@@ -3703,8 +3703,11 @@ The position must satisfy each step in order.
        only through ordinary `#include` or `#include_next` directives.
        A definition reached through `#import` can pass the per-command
        query but cannot supply the placement proof. Every other read
-       definition must be an equal-value guarded fallback or the audited
-       resource row. The name cannot have its own paste, a function-like
+       definition must be the audited resource row or a guarded fallback
+       spelling an integer equal to the live value. This applies to every
+       definition in nested arms. A plain identifier can pass the per-command
+       query with an A6 receipt, but cannot establish the integer value for
+       placement. The name cannot have its own paste, a function-like
        definition, a prefix or command-line definition, an operation in a
        lexed but never-entered header, or macro-stack or pragma taint.
        Placement refuses any `#undef` of the name, live or skipped, even

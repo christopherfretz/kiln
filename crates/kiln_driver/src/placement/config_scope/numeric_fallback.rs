@@ -159,6 +159,19 @@ pub(super) fn range_tokens(
     }
 }
 
+enum FallbackPolicy {
+    HeadNeutral,
+    EqualValue,
+}
+
+// Each audit applies to one live value under one policy. Never reuse an arm
+// certified by a command or H3 query to prove a direct numeric mention.
+struct FallbackAudit {
+    expected: LiveConstant,
+    policy: FallbackPolicy,
+    arms: FxHashSet<CondIx>,
+}
+
 enum FallbackAtom {
     Integer(u128),
     PlainIdent,
@@ -191,20 +204,20 @@ fn is_guarded_fallback_replacement(
     syms: &Interner,
     opts: LexOptions,
     replacement: &[Token],
-    expected: LiveConstant,
+    audit: &FallbackAudit,
 ) -> bool {
     let inner = unparenthesized(replacement);
     if let Some(atom) = classify_guarded_fallback_atom(sm, syms, opts, inner) {
-        return match (expected, atom) {
+        return match (audit.expected, atom) {
             (LiveConstant::Integer(v), FallbackAtom::Integer(n)) => n == v,
             (LiveConstant::Integer(_) | LiveConstant::SignedMin(_), FallbackAtom::PlainIdent) => {
-                true
+                matches!(audit.policy, FallbackPolicy::HeadNeutral)
             }
             (LiveConstant::SignedMin(_), FallbackAtom::Integer(_)) => false,
         };
     }
     // Signed-minimum idiom such as `((-INT64_MAX)-1)` or `(-9223372036854775807LL - 1)`.
-    let LiveConstant::SignedMin(expected_mag) = expected else { return false };
+    let LiveConstant::SignedMin(expected_mag) = audit.expected else { return false };
     let [lhs @ .., minus, one] = inner else { return false };
     if minus.kind != TokKind::Punct(Punct::Minus) || integer(sm, opts, *one, "") != Some(1) {
         return false;
@@ -215,7 +228,7 @@ fn is_guarded_fallback_replacement(
     }
     match classify_guarded_fallback_atom(sm, syms, opts, atom) {
         Some(FallbackAtom::Integer(n)) => n == expected_mag,
-        Some(FallbackAtom::PlainIdent) => true,
+        Some(FallbackAtom::PlainIdent) => matches!(audit.policy, FallbackPolicy::HeadNeutral),
         None => false,
     }
 }
@@ -235,7 +248,7 @@ fn audit_guarded_fallback_body(
     lo: Loc,
     hi: Loc,
     name: &str,
-    expected: LiveConstant,
+    audit: &FallbackAudit,
 ) -> bool {
     const MAX_BODY_TOKENS: usize = 512;
     const MAX_NESTING_DEPTH: u32 = 64;
@@ -338,7 +351,7 @@ fn audit_guarded_fallback_body(
                         });
                         complete
                             && !func_like
-                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl, expected)
+                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl, audit)
                     } else {
                         false
                     }
@@ -360,8 +373,7 @@ fn guarded_fallback_arm(
     opts: LexOptions,
     row: &SkippedMacro,
     name: &str,
-    expected: LiveConstant,
-    audited_arms: &mut FxHashSet<CondIx>,
+    audit: &mut FallbackAudit,
 ) -> Option<CondIx> {
     match (row.parent(), pp.inclusion_of(sm, row.hash)) {
         (None, IncContext::Main) => {}
@@ -378,7 +390,7 @@ fn guarded_fallback_arm(
     let arm = std::iter::successors(row.cond(), |&c| pp.enclosing(c))
         .filter(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
         .last()?;
-    if audited_arms.contains(&arm) {
+    if audit.arms.contains(&arm) {
         return Some(arm);
     }
     let cond = pp.cond(arm);
@@ -410,10 +422,10 @@ fn guarded_fallback_arm(
         ) if *d == defined && *id == name_kind => {}
         _ => return None,
     }
-    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name, expected) {
+    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name, audit) {
         return None;
     }
-    audited_arms.insert(arm);
+    audit.arms.insert(arm);
     Some(arm)
 }
 
@@ -524,6 +536,7 @@ fn collect_definition_targets(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     name: &str,
+    policy: FallbackPolicy,
 ) -> Option<Vec<(CondIx, CondIx)>> {
     let sm = index.sm;
     if live_macro_state_changes(pp, index.syms, name) {
@@ -536,7 +549,7 @@ fn collect_definition_targets(
     let body: Vec<_> = live.def.body().collect();
     let value = live_constant(index, pp, &body)?;
     let mut targets = Vec::new();
-    let mut audited_arms = FxHashSet::default();
+    let mut audit = FallbackAudit { expected: value, policy, arms: FxHashSet::default() };
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         let target = if row.is_undef() {
             let (chain, arm) = skipped_undef_arm(sm, pp, row)?;
@@ -547,9 +560,7 @@ fn collect_definition_targets(
             }
             (chain, arm)
         } else if row.is_define() && !row.function_like {
-            if let Some(arm) =
-                guarded_fallback_arm(sm, pp, index.opts, row, name, value, &mut audited_arms)
-            {
+            if let Some(arm) = guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audit) {
                 if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                     != std::cmp::Ordering::Less
                 {
@@ -577,7 +588,7 @@ pub(super) fn prove_definitions(
     arms: &CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    let targets = collect_definition_targets(index, pp, name)?;
+    let targets = collect_definition_targets(index, pp, name, FallbackPolicy::HeadNeutral)?;
     let mut deps = A6Deps::None;
     for (chain, arm) in targets {
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(index.sm, pp, chain, arm) else {
@@ -594,11 +605,21 @@ pub(super) fn prove<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    // A matching literal fallback may be in the main file or an entered
+    prove_with_policy(index, pp, arms, name, FallbackPolicy::HeadNeutral)
+}
+
+fn prove_with_policy<'a>(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: impl FnOnce() -> &'a CondArmMap,
+    name: &str,
+    policy: FallbackPolicy,
+) -> Option<A6Deps> {
+    // A matching fallback may be in the main file or an entered
     // header. The audited resource stdint.h alternative can also be the
     // sole target. None of these cases bypasses the shared checks below
     // for computed operands, their definition paths and skipped includes.
-    let targets = collect_definition_targets(index, pp, name)?;
+    let targets = collect_definition_targets(index, pp, name, policy)?;
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
@@ -687,7 +708,10 @@ pub(super) fn index_mentions(
         {
             continue;
         }
-        if let Some(arms) = prove(&index, pp, || arms, name) {
+        // An excluded identifier can be head-neutral without demonstrating
+        // that every nested definition spells the same integer.
+        if let Some(arms) = prove_with_policy(&index, pp, || arms, name, FallbackPolicy::EqualValue)
+        {
             table.numeric_mentions.insert(sym, arms);
         }
     }

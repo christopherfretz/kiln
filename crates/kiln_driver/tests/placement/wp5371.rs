@@ -484,3 +484,86 @@ fn live_missing_header_prevents_numeric_neutrality() {
         refused(u, at);
     });
 }
+
+enum Credit {
+    Neither,
+    QueryOnly,
+    Both,
+}
+
+// [cpp.cond], [cpp.rescan]. Without the system definition, ROGUE can move
+// stay() into shifted. A command receipt alone establishes no integer value.
+fn guarded_fallback(dir: &Path, definitions: &str, after: bool, credit: Credit) {
+    const PREFIX: &str =
+        "#define ROGUE 0; } namespace shifted { unsigned m = 0\n#include <stdint.h>\n";
+    const CONDITION: &str = "#ifndef UINT32_MAX";
+    let fallback = format!("{CONDITION}\n{definitions}\n#endif\n");
+    let src = if after {
+        format!("{PREFIX}{GUARD}{HELPER_GUARD}{BARE}{fallback}")
+    } else {
+        format!("{PREFIX}{fallback}{GUARD}{HELPER_GUARD}{BARE}")
+    };
+    hosted_source(dir, RESOURCE, LITERAL, &[], Source::unit(&src), |u, at| {
+        if matches!(credit, Credit::Neither) {
+            refused(u, at);
+            return;
+        }
+        let mut expected = receipt(u).known().unwrap().clone();
+        let start = u32::try_from(before(&src, CONDITION)).unwrap();
+        expected.insert(WaivedArmTarget::ConditionalArm {
+            file: u.sm.file_name(u.main).to_owned(),
+            chain_id: if after { 2 } else { 0 },
+            arm_index: 0,
+            byte_range: (start, start + u32::try_from(CONDITION.len()).unwrap()),
+            condition_text: CONDITION.to_owned(),
+        });
+        let expected = AssumedObservedArms::Known(expected);
+        for options in [PlacementOptions::with_a6(), discover()] {
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, NAME, &options);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{src} {ev:?}");
+            assert_eq!(ev.assumed_observed_arms, expected);
+            assert_eq!(ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        }
+        check_query_off(u);
+        let allow =
+            PlacementOptions::with_a5_allowlist([NAME]).with_a6_observed_configurations(true);
+        let placed = u.at_opts(at, &discover());
+        if matches!(credit, Credit::Both) {
+            let ev = placed.unwrap_or_else(|err| panic!("{src} {err:?}"));
+            assert_eq!(ev.assumed_observed_arms, expected);
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Known([NAME.to_owned()].into())
+            );
+            assert_eq!(u.at_opts(at, &allow), Ok(ev));
+        } else {
+            assert!(placed.is_err(), "identifier fallback admitted: {placed:?} {src}");
+            assert!(u.at_opts(at, &allow).is_err(), "{src}");
+        }
+    });
+}
+
+#[test]
+fn guarded_fallback_requires_the_live_integer_for_placement() {
+    let dir = scratch::scratch("wp5371-guarded");
+    for (atom, after, credit) in [
+        ("ROGUE", false, Credit::QueryOnly),
+        ("ROGUE", true, Credit::QueryOnly),
+        ("OTHER_LIMIT", false, Credit::QueryOnly),
+        ("7", false, Credit::Neither),
+        ("0xFFFFFFFFU", false, Credit::Both),
+    ] {
+        guarded_fallback(&dir, &format!("#define UINT32_MAX {atom}"), after, credit);
+    }
+}
+
+#[test]
+fn guarded_fallback_audits_every_nested_definition_before_caching() {
+    let dir = scratch::scratch("wp5371-guarded-nested");
+    for (atom, credit) in [("ROGUE", Credit::QueryOnly), ("0xFFFFFFFFU", Credit::Both)] {
+        let definitions = format!(
+            "#if SELECT\n#define UINT32_MAX (4294967295U)\n#else\n#define UINT32_MAX {atom}\n#endif"
+        );
+        guarded_fallback(&dir, &definitions, false, credit);
+    }
+}
