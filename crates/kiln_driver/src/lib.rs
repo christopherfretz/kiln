@@ -94,15 +94,15 @@ pub use requal::{
     RequalSession, RetainedNamespaceLookup, SplitDirectiveId, SplitDirectivePair,
     SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
     SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitReopenChain,
-    SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, SplitSide, TemplateIdObserver,
-    TemplateIdParseRefusal, TemplateIdSite, UnchangedDeclarator, UnplacedMember,
-    dependent_site_admissible, forwarder_admissible, namespace_introductions,
+    SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, SplitSide, StringizedKind,
+    TemplateIdObserver, TemplateIdParseRefusal, TemplateIdSite, UnchangedDeclarator,
+    UnplacedMember, dependent_site_admissible, forwarder_admissible, namespace_introductions,
     placement_certificate, projected_respell_target, rename_rule_plan, requal_admissible,
     respell_admissible, respell_admissible_projected, respell_admissible_written,
     respell_member_declarator_admissible, respell_member_declarator_in_place,
     respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
     respell_out_of_line_in_place, respell_stringized_argument_admissible,
-    template_id_parse_admissible,
+    stringized_argument_certificate, stringized_literal_kind, template_id_parse_admissible,
 };
 pub mod rsp;
 pub mod sanitize;
