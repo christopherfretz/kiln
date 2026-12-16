@@ -247,7 +247,7 @@ pub(super) type CertKey =
 /// Per-session KM-3 state.
 #[derive(Default)]
 pub(super) struct LandingState {
-    literals: std::cell::OnceCell<decay::Index>,
+    literals: OnceCell<decay::Index>,
     /// Nesting depth of certified queries: inside one, a row written in a
     /// macro is read from its rows, not refused.
     depth: Cell<u32>,

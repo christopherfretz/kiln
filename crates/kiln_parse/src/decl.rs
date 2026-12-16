@@ -1866,6 +1866,10 @@ impl Parser<'_, '_> {
             self.reject_type_name_specifiers(&mut ds, false);
         }
         ds.attr_mark = (ds_amark, self.s.ast.clause_extents.attr_mark());
+        // `lead_had_attrs` is layered behind `!ds.attrs.is_empty()` (kept
+        // attributes from `lead_decl_attrs`) and `lead_other_attrs` (dropped
+        // or ignored items); it independently covers empty leading syntax such
+        // as `__attribute__(()) extern "C"`.
         ds.had_attr_syntax =
             self.attr_serial != before_attrs || lead_had_attrs || ds.lead_cxx11.is_some();
         ds.had_other_attr_syntax = self.other_attr_serial != before_other_attrs || lead_other_attrs;

@@ -178,6 +178,26 @@ struct Message : Base { using Base::Base; Message(const char*); };";
     check(&program(decl, "(Message(#expr), (expr))", RUN), Want::Unknown);
 }
 
+// Discarded or unknown attributes parsed on a leading `extern "C"`, free
+// decl-specifier, trailing free declarator, member decl-specifier (`[[...]]`),
+// or trailing member declarator must set `other_written_attrs` (bit 27) and
+// refuse certification at both compat levels.
+#[test]
+fn d1_d3_parser_discarded_other_attrs_refuse() {
+    for (decl, body) in [
+        (
+            r#"__attribute__((no_such_attr)) extern "C" int check(int v, const char*);"#,
+            "check((expr), #expr)",
+        ),
+        ("int check(int v, const char*) __attribute__((no_such_attr));", "check((expr), #expr)"),
+        ("struct M { M(const char*) __attribute__((no_such_attr)); };", "(M(#expr), (expr))"),
+        ("__attribute__((no_such_attr)) int check(int v, const char*);", "check((expr), #expr)"),
+        ("struct M { [[vendor::thing]] M(const char*); };", "(M(#expr), (expr))"),
+    ] {
+        check(&program(decl, body, RUN), Want::Unknown);
+    }
+}
+
 // A `clang_builtin_alias` outer call is not an ordinary function edge on the
 // path to a nested stringized argument. Pin with an explicit aarch64+sve target
 // so the alias attribute attaches portably on any host architecture.
