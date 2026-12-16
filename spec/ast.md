@@ -16005,6 +16005,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   walks its body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
   lambda in a template-head default argument and a generic lambda's body charge the key that
   evaluates the call, conservatively.
+
+  The extent census (WP-5093) counts events at the extent-miss entry point whose holder walk
+  ends at `none`, `blocked` or `repeat`. Each cell groups the holder outcome with the active
+  instantiation's declaration kind, the declaration being initialized, or the lexical declaration
+  context. The cell uses `unknown` when there is only a file or namespace scope. Shadow alias
+  replays and image construction follow the existing exclusion from extent-charge statistics.
+  Drop counts are parse-local and collected only when the census is requested.
+  The debug name-probe audit checks concrete targets at the written, specialized and token-less
+  row funnels while an extent holder is open. A declaration with an extent bit, including a
+  specialization whose template supplies the bit, needs a semantic naming probe in that holder.
+  A probe can follow its row in the same holder, as for a typedef in a nested-name-specifier.
+  The conformance keys sweep requires zero unprobed extent-name rows. The audit changes no
+  account and its state is local to the parse.
+
   **Pattern bits** (WP-5089, the pilot of the mechanism for template patterns). A lambda's body is
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or

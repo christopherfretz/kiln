@@ -6277,6 +6277,10 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
+        #[cfg(debug_assertions)]
+        if !matches!(role, RefRole::Redecl | RefRole::SpecTarget) {
+            self.audit_extent_name_row(entity, range.lo, role.spelling());
+        }
         if self.has_open_declared_performer() {
             self.ast.written_refs.note_written_row_under_declared_performer();
         }

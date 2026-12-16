@@ -3269,6 +3269,12 @@ impl Sema<'_, '_> {
         if key.is_none() && (entity.is_some() || builtin) {
             self.note_skip_uncovered_binding(w, entity, found, builtin);
         }
+        #[cfg(debug_assertions)]
+        if (key.is_some() || keys.spec.is_some())
+            && !matches!(r.role, RefRole::Redecl | RefRole::SpecTarget)
+        {
+            self.audit_extent_name_row(entity, r.range.lo, "spec");
+        }
         let spec = keys.spec.map(|_| {
             // A `Skip` repeat records no key: a row it adds (one a
             // redeclaration since the first run makes visible) keeps its

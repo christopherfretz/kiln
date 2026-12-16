@@ -9,7 +9,7 @@
 //! overloaded name once, and declarations narrow `enclosing` by claims
 //! (§18.3).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
@@ -2041,6 +2041,11 @@ struct SubstTable {
     /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
     /// counter, WP-5026).
     extent_charges: [u64; ExtentChargeEvent::ALL.len()],
+    /// Parse-local census of drops, keyed by holder and active declaration kind.
+    extent_drop_census: bool,
+    extent_drops: BTreeMap<(&'static str, &'static str), u64>,
+    #[cfg(debug_assertions)]
+    unprobed_extent_names: u64,
     /// The identities of the keys some extent conserved as certified (rule
     /// K, §18.14.11; parse-local, never carried), and how many of them were
     /// marked `diverged` afterwards: a late charge the extent's settled bit

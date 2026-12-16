@@ -393,6 +393,8 @@ impl Sema<'_, '_> {
             how,
             flags,
         })?;
+        #[cfg(debug_assertions)]
+        self.audit_extent_name_row(entity, loc, "token-less");
         // A row held by a template-keyed substitution's template is a
         // made-by row (§18.14.12).
         if let Some(s) = spec

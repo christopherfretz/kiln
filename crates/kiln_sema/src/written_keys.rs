@@ -47,6 +47,8 @@ use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
 mod late;
+#[cfg(debug_assertions)]
+mod name_audit;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
 
 fn accounts_for_dependent_values(kind: SubstKind) -> bool {
@@ -1586,6 +1588,8 @@ fn bump_inst_event_work() {
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    #[cfg(debug_assertions)]
+    name_audit: name_audit::NameAudit,
     /// Prototype (WP-5127): the discarded-candidate use graph.
     pub(crate) dm: crate::discard_marks::UseGraph,
     /// Whether a completed instantiation's caller events reach a `Miss`,
@@ -6373,7 +6377,37 @@ impl Sema<'_, '_> {
         let target = self.charge_target_for(holder);
         let counted =
             self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
+        if counted && self.ast.written_refs.extent_drop_census_on() {
+            self.count_extent_drop(holder);
+        }
         self.apply_extent_charge(target, counted, expr, event);
+    }
+
+    /// Counts the missed destination of this event. The active declaration
+    /// comes from the instantiation, initializer or lexical context.
+    fn count_extent_drop(&mut self, holder: ExtentHolder) {
+        let holder = match holder {
+            ExtentHolder::None => "none",
+            ExtentHolder::Blocked => "blocked",
+            ExtentHolder::Repeat => "repeat",
+            _ => return,
+        };
+        let declaration = self
+            .inst
+            .stack
+            .frames
+            .last()
+            .map(|f| f.entity)
+            .or(self.initializing)
+            .unwrap_or_else(|| self.written_holder_ctx());
+        let kind = match self.kind_of(declaration) {
+            DeclKind::Namespace
+            | DeclKind::TranslationUnit
+            | DeclKind::LinkageSpec
+            | DeclKind::Export => "unknown",
+            kind => kind.name(),
+        };
+        self.ast.written_refs.note_extent_drop(holder, kind);
     }
 
     /// The innermost holder [`Self::note_extent_miss`] charges now, with
@@ -6876,6 +6910,8 @@ impl Sema<'_, '_> {
         if self.no_extent_bits() || !self.extent_events_recorded() {
             return;
         }
+        #[cfg(debug_assertions)]
+        self.note_extent_name_probe(f);
         let first = self.ast.first(f);
         if self.templ.extent_miss.contains(&first) {
             if self.key_scopes.extents.iter().any(|e| e.entity == first) {
@@ -19950,6 +19986,8 @@ impl Sema<'_, '_> {
         ) {
             return;
         }
+        #[cfg(debug_assertions)]
+        self.note_extent_name_probe(d);
         let first = self.ast.first(d);
         let mut missed = self.named_extent_missed(first);
         if !missed && k == DeclKind::EnumConstant {
@@ -20071,6 +20109,44 @@ mod tests {
         sema.ast.written_refs.set_on(true);
         sema.ast.written_refs.set_keys_on(true);
         f(&mut sema, &sink);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn nns_extent_name_requires_a_probe_in_its_own_holder() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::DeclKind;
+        use kiln_ast::names::DeclName;
+        use kiln_ast::types::Nns;
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let record = test_class(s, &[], &[]);
+            let ty = s.ast.decls.get(record).ty().expect("class type");
+            let name = DeclName::ident(s.ast.symbols().intern("GT"));
+            let alias = s.builder().typedef(
+                DeclHead::new(tu, name, Loc::INVALID),
+                DeclKind::TypeAlias,
+                ty,
+                None,
+            );
+            assert!(s.insert_extent_miss(alias));
+            let ty = s.ast.decls.get(alias).ty().expect("written alias type");
+            let nns = s.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
+
+            let first = s.begin_extent(tu);
+            s.audit_extent_name_row(Some(alias), Loc::INVALID, "nns");
+            s.end_extent(first, None);
+
+            let second = s.begin_extent(tu);
+            s.audit_extent_name_row(Some(alias), Loc::INVALID, "nns");
+            s.act_on_nns_component_use(nns, Loc::INVALID);
+            s.end_extent(second, None);
+
+            s.finish_extent_name_audit();
+            let census = s.ast.written_refs.dump_census(&s.ast);
+            assert!(census.contains("census-unprobed-extent-names 1\n"), "{census}");
+        });
     }
 
     /// WP-5058 r3: in a variable's initialization only the pure list reads

@@ -493,6 +493,7 @@ impl CodegenJob<'_> {
             image_census: a.bmi_image_census,
             verify_subst_failed: a.verify_subst_failed || crate::args::verify_subst_failed_env(),
             verify_written_refs: a.dump_written_refs || crate::env::verify_written_refs(&a.env),
+            extent_drop_census: a.dump_written_ref_census,
             verify_odr_uses: a.verify_odr_uses(),
             gnu89_inline: a.predef.gnu89_inline_for(&job.std),
             ..job.std.parse_options()

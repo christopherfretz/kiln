@@ -259,6 +259,8 @@ pub struct ParseOptions {
     /// `KILN_VERIFY_WRITTEN_REFS=1`, `-fkiln-dump-written-refs`) and
     /// report each fault as an error. Effective only with `written_refs`.
     pub verify_written_refs: bool,
+    /// Collect the parse-local dropped-extent-event census.
+    pub extent_drop_census: bool,
     /// At the end of the unit, check the odr-use records against every
     /// definition of the unit (V1 of `KILN_VERIFY_ODR_USES`, spec/ast.md
     /// §29.6.10; `-fkiln-dump-odr-uses`) and report each fault as an
@@ -284,6 +286,7 @@ impl Default for ParseOptions {
             image_census: false,
             verify_subst_failed: false,
             verify_written_refs: false,
+            extent_drop_census: false,
             verify_odr_uses: false,
             prefix: false,
             exceptions: true,
@@ -574,6 +577,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.cfg_dump = opts.cfg_dump;
     s.ast.written_refs.set_on(opts.written_refs);
     s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    s.ast.written_refs.set_extent_drop_census(opts.extent_drop_census);
     s.set_verify_written_refs(opts.verify_written_refs);
     s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     s.set_fault_no_boundary(opts.fault_no_boundary);
@@ -804,6 +808,8 @@ fn finish_tu<'a, 'sm>(
     // No instantiation follows: the discarded-only marks are decided
     // (spec/ast.md §18.14.14), before the verifier reads them.
     s.finalize_discard_marks();
+    #[cfg(debug_assertions)]
+    s.finish_extent_name_audit();
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
     }
@@ -1003,6 +1009,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     // continues the prefix's (spec/ast.md §18.10.1).
     p.s.ast.written_refs.set_on(opts.written_refs);
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    p.s.ast.written_refs.set_extent_drop_census(opts.extent_drop_census);
     p.s.set_verify_written_refs(opts.verify_written_refs);
     p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     p.s.set_fault_no_boundary(opts.fault_no_boundary);

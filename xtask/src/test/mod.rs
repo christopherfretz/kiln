@@ -922,6 +922,15 @@ fn keys_sweep_ratchet(
     }
     let is_under_conf =
         opts.paths.is_empty() || opts.paths.iter().all(|p| resolve(p).starts_with(&conf_canon));
+    if is_under_conf {
+        let n = rep.unprobed_extent_names;
+        let _ = writeln!(text, "written-ref-keys-sweep census: unprobed-extent-names={n}");
+        if n != 0 {
+            errs.push(format!(
+                "written-ref-keys-sweep: observed {n} row(s) naming an unprobed extent (must be 0)"
+            ));
+        }
+    }
     let has_failures = results.iter().any(|r| {
         matches!(r.status, runner::Status::Fail | runner::Status::Error | runner::Status::Killed)
     });

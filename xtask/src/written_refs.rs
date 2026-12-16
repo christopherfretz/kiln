@@ -144,6 +144,10 @@ pub(crate) struct CensusReport {
     pub written_rows_under_declared_performer: u64,
     /// Extent-accounting charge counts for events (a)–(h) (spec/ast.md §18.14.11, WP-5026).
     pub extent_charges: [u64; 10],
+    /// Dropped extent events grouped by `holder/declaration-kind` (WP-5093).
+    pub extent_drops: BTreeMap<String, u64>,
+    /// Debug row-funnel audit misses. The conformance sweep requires zero.
+    pub unprobed_extent_names: u64,
     /// Keys marked `diverged` after an extent conserved them as certified
     /// (spec/ast.md §18.14.11, WP-5107): a late charge the extent's bit
     /// does not see. Expected 0; printed only when not.
@@ -922,6 +926,17 @@ impl CensusReport {
                 }
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("census-extent-drop ")
+                && let Some((kind, count)) = rest.split_once('=')
+                && let Ok(n) = count.parse::<u64>()
+            {
+                *self.extent_drops.entry(kind.to_owned()).or_default() += n;
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-unprobed-extent-names ") {
+                self.unprobed_extent_names += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
             if let Some(count) = line.strip_prefix("census-late-charges ") {
                 self.late_charges += count.parse::<u64>().unwrap_or(0);
                 continue;
@@ -1106,6 +1121,16 @@ impl CensusReport {
                 "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
                 ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
             );
+        }
+        if !self.extent_drops.is_empty() {
+            let _ = write!(out, "extent-drops:");
+            for (kind, n) in &self.extent_drops {
+                let _ = write!(out, " {kind}={n}");
+            }
+            let _ = writeln!(out);
+        }
+        if self.unprobed_extent_names != 0 {
+            let _ = writeln!(out, "unprobed-extent-names={}", self.unprobed_extent_names);
         }
         if self.late_charges != 0 {
             let _ = writeln!(out, "late-charges={}", self.late_charges);
@@ -1404,6 +1429,20 @@ impl CensusReport {
                             .map_err(|e| format!("bad extent-charges `{k}` count `{v}`: {e}"))?;
                     }
                 }
+            } else if let Some(rest) = line.strip_prefix("extent-drops:") {
+                for cell in rest.split_whitespace() {
+                    let (kind, count) = cell
+                        .split_once('=')
+                        .ok_or_else(|| format!("bad extent-drops cell `{cell}`"))?;
+                    let n = count
+                        .parse()
+                        .map_err(|e| format!("bad extent-drops `{kind}` count `{count}`: {e}"))?;
+                    rep.extent_drops.insert(kind.to_owned(), n);
+                }
+            } else if let Some(rest) = line.strip_prefix("unprobed-extent-names=") {
+                rep.unprobed_extent_names = rest
+                    .parse()
+                    .map_err(|e| format!("bad unprobed-extent-names count `{rest}`: {e}"))?;
             } else if let Some(v) = line.strip_prefix("late-charges=") {
                 rep.late_charges =
                     v.parse().map_err(|e| format!("bad late-charges count `{v}`: {e}"))?;
@@ -3549,6 +3588,19 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let parsed = CensusReport::parse_text(&formatted).expect("parse");
         assert_eq!(parsed.extent_charges, rep.extent_charges);
         assert_eq!(parsed.format_text(), formatted);
+    }
+
+    #[test]
+    fn extent_drop_and_name_audit_counts_sum_and_round_trip() {
+        let mut rep = CensusReport::default();
+        rep.ingest("census-extent-drop blocked/Function=2\ncensus-extent-drop repeat/Var=1\n");
+        rep.ingest("census-extent-drop blocked/Function=4\ncensus-unprobed-extent-names 3\n");
+        let text = rep.format_text();
+        assert!(text.contains("extent-drops: blocked/Function=6 repeat/Var=1\n"), "{text}");
+        assert!(text.contains("unprobed-extent-names=3\n"), "{text}");
+        let parsed = CensusReport::parse_text(&text).expect("parse census");
+        assert_eq!(parsed.extent_drops, rep.extent_drops);
+        assert_eq!(parsed.unprobed_extent_names, 3);
     }
 
     #[test]

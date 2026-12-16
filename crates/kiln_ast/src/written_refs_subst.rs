@@ -2560,6 +2560,28 @@ impl WrittenRefs {
         }
     }
 
+    /// Enables drop counting for this parse's census.
+    pub fn set_extent_drop_census(&mut self, enabled: bool) {
+        self.subst.extent_drop_census = enabled;
+    }
+
+    /// Whether dropped extent events are being counted.
+    pub fn extent_drop_census_on(&self) -> bool {
+        self.subst.extent_drop_census
+    }
+
+    /// Counts an event for which the holder walk returned no recording holder.
+    pub fn note_extent_drop(&mut self, holder: &'static str, declaration: &'static str) {
+        let count = self.subst.extent_drops.entry((holder, declaration)).or_default();
+        *count = count.saturating_add(1);
+    }
+
+    /// Publishes the debug-only name-probe audit's total for this parse.
+    #[cfg(debug_assertions)]
+    pub fn set_unprobed_extent_names(&mut self, rows: u64) {
+        self.subst.unprobed_extent_names = rows;
+    }
+
     /// Counts attempts withheld after hitting the attempt-key table limit.
     pub fn subst_attempt_limit_hits(&self) -> u32 {
         self.subst.attempt_limit_hits
@@ -3339,6 +3361,11 @@ impl WrittenRefs {
             "census-extent-charges a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
             ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
         );
+        for (&(holder, declaration), &count) in &self.subst.extent_drops {
+            let _ = writeln!(out, "census-extent-drop {holder}/{declaration}={count}");
+        }
+        #[cfg(debug_assertions)]
+        let _ = writeln!(out, "census-unprobed-extent-names {}", self.subst.unprobed_extent_names);
         let _ = writeln!(out, "census-late-charges {}", self.subst_late_charges());
         out
     }

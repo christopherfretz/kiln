@@ -664,10 +664,13 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A dump without its parse-local extent-charge event counts (not carried
-/// by a PCH or module image).
-fn without_extent_charge_counts(dump: &str) -> Vec<&str> {
-    dump.lines().filter(|l| !l.starts_with("census-extent-charges ")).collect()
+/// A dump without its parse-local extent event counts.
+fn without_extent_event_counts(dump: &str) -> Vec<&str> {
+    dump.lines()
+        .filter(|l| {
+            !l.starts_with("census-extent-charges ") && !l.starts_with("census-extent-drop ")
+        })
+        .collect()
 }
 
 /// A dump's key header without its certified verdict (` cert=N`, WP-5068).
@@ -5578,11 +5581,10 @@ fn partial_satisfaction_delegations_survive_pch() {
     let textual = [common.as_slice(), &["-include", "h.h", "use.cpp"]].concat();
     let replay = kiln(&dir, &textual);
     assert_eq!(replay.code, 0, "{}", replay.stderr);
-    // The extent-charge events are the parse's own counts, not carried: the
-    // prefix's charges happened while the PCH was built.
+    // The prefix's extent events happened while the PCH was built.
     assert_eq!(
-        without_extent_charge_counts(&out.stdout),
-        without_extent_charge_counts(&replay.stdout),
+        without_extent_event_counts(&out.stdout),
+        without_extent_event_counts(&replay.stdout),
         "PCH dump differs from textual include"
     );
 
