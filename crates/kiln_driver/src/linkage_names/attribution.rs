@@ -14,7 +14,7 @@ use super::{
     SourceManager, TuLinkage, decl_identity_key,
 };
 
-/// A declaration named in one ABI spelling. Multiple substitutions or
+/// A declaration contributing to one ABI spelling. Multiple substitutions or
 /// redeclarations contribute one key and all available spelling sites.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkageDependency {
@@ -438,6 +438,31 @@ impl Attributor {
             if !matched && dep.sites == DependencySites::Exact {
                 dep.sites =
                     DependencySites::Incomplete(missing_site(ast, owner, position, collapsed));
+            }
+        }
+        // The mangler sees the target namespace, not the host whose
+        // placement selects that namespace. This is an implicit edge,
+        // never a written occurrence of the host in the signature.
+        for host in super::DeclIdentityMove::block_extern_hosts(ast, owner)
+            .ok_or(AttributionUnknown::Identity)?
+        {
+            let key = self
+                .keys
+                .entry(host)
+                .or_insert_with(|| decl_identity_key(ast, sm, host, None).map(Arc::from))
+                .as_ref()
+                .ok_or(AttributionUnknown::Identity)?
+                .clone();
+            if let Some(dep) = out.iter_mut().find(|dep| dep.key == key) {
+                dep.tag_conditional = false;
+                dep.sites = DependencySites::Incomplete(SiteCause::NotWritten);
+            } else {
+                out.push(LinkageDependency {
+                    key,
+                    tag_conditional: false,
+                    occurrences: Arc::default(),
+                    sites: DependencySites::Incomplete(SiteCause::NotWritten),
+                });
             }
         }
         Ok(out.into_boxed_slice())

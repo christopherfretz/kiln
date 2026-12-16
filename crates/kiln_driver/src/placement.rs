@@ -2,6 +2,9 @@
 //! (spec/ast.md §4.3.1, WP-4046).
 
 mod config_scope;
+pub use config_scope::{macro_name_status, paste_closure};
+mod paste;
+pub use paste::*;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -87,6 +90,9 @@ impl PlacementAssumptions {
     /// declaration at the preceding member's macro invocation (WP-5277).
     pub const R4_CONDITIONAL_LAST_MEMBER: Self = Self(1 << 10);
 
+    /// Caller closed user token pastes and verified the plain names.
+    pub const A7_PASTE_PRODUCTS: Self = Self(1 << 11);
+
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -146,6 +152,9 @@ impl PlacementAssumptions {
         }
         if self.contains(Self::R4_CONDITIONAL_LAST_MEMBER) {
             out.push("R4-conditional-last-member");
+        }
+        if self.contains(Self::A7_PASTE_PRODUCTS) {
+            out.push("A7-paste-products");
         }
         out
     }
@@ -233,6 +242,15 @@ pub enum A5ExternalMacroPolicy {
     DiscoverAll,
 }
 
+/// Kind of an unexecuted macro directive credited under A6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SkippedDefinitionKind {
+    /// A `#define` directive.
+    Define,
+    /// A `#undef` directive.
+    Undef,
+}
+
 /// One non-live conditional arm or skipped `#include` site waived under A6
 /// (`A6-observed-configurations`, spec/ast.md §4.3.1, WP-5282).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -257,7 +275,8 @@ pub enum WaivedArmTarget {
         condition_text: String,
     },
     /// A skipped `#include` (or `#include_next` / `#import`) directive inside a
-    /// non-live conditional arm whose target header was never entered.
+    /// non-live conditional arm. This also covers excluding an alternate
+    /// entry or exit at a header read through a different site.
     SkippedInclude {
         /// Source file name containing the skipped `#include` directive.
         file: String,
@@ -270,6 +289,24 @@ pub enum WaivedArmTarget {
         byte_range: (u32, u32),
         /// Exact trimmed source slice of the skipped `#include ...` directive.
         include_text: String,
+    },
+    /// A macro directive reduced to a bare name on the observed table.
+    /// The same set contains the corresponding `ConditionalArm`.
+    SkippedDefinition {
+        /// File of the outermost non-live conditional arm.
+        arm_file: String,
+        /// File-local chain of the enclosing arm.
+        chain_id: u32,
+        /// Index of the enclosing arm in that chain.
+        arm_index: u32,
+        /// Physical file of the directive, possibly a skipped header.
+        file: String,
+        /// Half-open byte range from the hash through the directive line.
+        byte_range: (u32, u32),
+        /// Spelling of the name that the directive would change.
+        macro_name: String,
+        /// Whether the directive defines or undefines that name.
+        kind: SkippedDefinitionKind,
     },
 }
 
@@ -342,6 +379,9 @@ impl AssumedObservedArms {
 /// (spec/ast.md §4.3.1, WP-5274, WP-5278, WP-5282).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PlacementOptions {
+    /// Opaque caller identity for the command in diagnostic provenance.
+    /// For example, a zero-based database entry and configuration index.
+    pub command_tag: Option<String>,
     /// **A5 (`A5-external-defs-neutral`, [`A5ExternalMacroPolicy::Off`] by
     /// default):** controls which open external macros may be assumed
     /// head-neutral in unseen configurations `C'`. Every certified answer that
@@ -349,6 +389,8 @@ pub struct PlacementOptions {
     /// together with the complete relied-upon set in
     /// [`PlacementEvidence::assumed_external_macros`].
     pub a5: A5ExternalMacroPolicy,
+    /// User token-paste closure. Defaults to off.
+    pub a7: A7PasteProductPolicy,
     /// **A6 (`A6-observed-configurations`, `false` by default; WP-5282):**
     /// when `true`, waives step-7 scope-neutrality hazards arising solely from
     /// conditional arms that were NOT live in this compile command, leaving
@@ -361,10 +403,33 @@ pub struct PlacementOptions {
 }
 
 impl PlacementOptions {
-    /// Default options with A5 and A6 disabled.
+    /// Discover plain identifiers that require a build-wide absence check.
+    #[must_use]
+    pub fn with_a7_discover_all(mut self) -> Self {
+        self.a7 = A7PasteProductPolicy::DiscoverAll;
+        self
+    }
+
+    /// Replay with the verified plain names.
+    #[must_use]
+    pub fn with_a7_allowlist<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.a7 = A7PasteProductPolicy::Allowlist(names.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Default options with A5, A6 and A7 disabled.
     #[must_use]
     pub const fn off() -> Self {
-        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: false }
+        Self {
+            a7: A7PasteProductPolicy::Off,
+            command_tag: None,
+            a5: A5ExternalMacroPolicy::Off,
+            a6_observed_configurations: false,
+        }
     }
 
     /// Enables A5 ONLY for the named external macros (with A6 off).
@@ -375,6 +440,8 @@ impl PlacementOptions {
         S: Into<String>,
     {
         Self {
+            a7: A7PasteProductPolicy::Off,
+            command_tag: None,
             a5: A5ExternalMacroPolicy::Allowlist(names.into_iter().map(Into::into).collect()),
             a6_observed_configurations: false,
         }
@@ -386,13 +453,23 @@ impl PlacementOptions {
     /// externally and replay with [`Self::with_a5_allowlist`].
     #[must_use]
     pub const fn with_a5_discover_all() -> Self {
-        Self { a5: A5ExternalMacroPolicy::DiscoverAll, a6_observed_configurations: false }
+        Self {
+            a7: A7PasteProductPolicy::Off,
+            command_tag: None,
+            a5: A5ExternalMacroPolicy::DiscoverAll,
+            a6_observed_configurations: false,
+        }
     }
 
     /// Enables A6 (`A6-observed-configurations`) with A5 off (WP-5282).
     #[must_use]
     pub const fn with_a6() -> Self {
-        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: true }
+        Self {
+            command_tag: None,
+            a7: A7PasteProductPolicy::Off,
+            a5: A5ExternalMacroPolicy::Off,
+            a6_observed_configurations: true,
+        }
     }
 
     /// Sets A6 (`A6-observed-configurations`) on `self` (WP-5282).
@@ -420,6 +497,8 @@ pub struct PlacementEvidence {
     /// Complete set of non-live conditional arms and skipped `#include` sites
     /// assumed not taken under A6 for this answer (WP-5282).
     pub assumed_observed_arms: AssumedObservedArms,
+    /// Complete plain paste-product receipt (A7).
+    pub assumed_paste_products: AssumedPasteProducts,
 }
 
 /// Why a macro definition is proven non-head-neutral across a compile command
@@ -461,7 +540,7 @@ pub struct NonNeutralMacroProvenance {
 
 /// Why neutrality of a macro name could not be proven across a compile command
 /// (spec/ast.md §4.3.1, WP-5278).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UnknownNeutralityReason {
     /// The preprocessing record is missing, `Structure`-only, truncated,
     /// location-space-exhausted, or loaded from a precompiled module/PCH image.
@@ -471,8 +550,8 @@ pub enum UnknownNeutralityReason {
     MacroAlias,
     /// A definition of the macro or a referenced macro uses an unproved token paste.
     TokenPaste,
-    /// A `#define` of the macro occurred inside a skipped conditional group
-    /// (`PpRecord::skipped_macros`), which carries no replacement list.
+    /// A skipped `#define` could not be proved head-neutral from its written
+    /// replacement list or discharged by a supported fallback proof.
     SkippedDefine,
     /// A `#pragma push_macro` / `pop_macro` (or `_Pragma` equivalent) touched
     /// this macro.
@@ -482,6 +561,8 @@ pub enum UnknownNeutralityReason {
     NeverEnteredHeader,
     /// A builtin or opaque definition lacked a readable replacement list.
     OpaqueDefinition,
+    /// A conditional test may have manufactured the queried name.
+    DerivedTest,
 }
 
 /// Per-command head-neutrality verdict for one queried external macro name
@@ -500,22 +581,87 @@ pub enum ExternalMacroNeutrality {
     Unknown(UnknownNeutralityReason),
 }
 
+/// Identifies the command where the uncertainty arose, even after its
+/// evidence has been imported into the answer for a different command.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MacroCommandOrigin {
+    /// Recorded main input, or `None` if the record has no main file.
+    pub main_file: Option<String>,
+    /// Effective working directory, when available.
+    pub working_directory: Option<std::path::PathBuf>,
+    /// Opaque command identifier supplied by the caller.
+    pub command_tag: Option<String>,
+}
+
+/// Operation on a macro at a diagnostic site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MacroDirectiveKind {
+    /// A macro definition.
+    Define,
+    /// A macro undefinition.
+    Undef,
+    /// An inclusion whose target or operand needs a neutrality proof.
+    Include,
+    /// A `push_macro` or `pop_macro` pragma for this name.
+    PushPopMacro,
+}
+
+/// One physical directive contributing to a macro's diagnostic history.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MacroDirectiveSite {
+    /// Directive line, beginning at the hash token.
+    pub site: PlacementSite,
+    /// Macro operated on, or the queried macro for an inclusion.
+    pub name: String,
+    /// Operation contributing to the diagnostic.
+    pub kind: MacroDirectiveKind,
+    /// True for a directive in text skipped by this command.
+    pub skipped: bool,
+}
+
+/// Local reason attached to an owned macro diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MacroUnknownCause {
+    /// An unclosed A5 assumption during placement.
+    Placement(ExternalMacroUnknown),
+    /// An inconclusive per-command macro neutrality query.
+    Neutrality(UnknownNeutralityReason),
+}
+
+/// Evidence for one origin of an unresolved macro. Contains no session-local IDs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MacroUnknownProvenance {
+    /// Command in which the unresolved dependency was observed.
+    pub origin_tu: MacroCommandOrigin,
+    /// Relevant directives, sorted by physical site and deduplicated.
+    pub directives: Vec<MacroDirectiveSite>,
+    /// Unresolved names, or the opener's tested names when unresolved.
+    pub names: BTreeSet<String>,
+    /// The original command's reason.
+    pub cause: MacroUnknownCause,
+}
+
 /// Result of [`external_macro_neutrality_with_options`]: the per-command
 /// head-neutrality verdict paired with any certification assumptions and
 /// waived non-live skipped `#include` sites relied upon under A6
 /// (spec/ast.md §4.3.1, WP-5282).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalMacroNeutralityEvidence {
+    /// All known origins of an inconclusive answer, in stable order.
+    pub unknown_provenance: Vec<MacroUnknownProvenance>,
     /// Per-command head-neutrality verdict for the queried macro name.
     pub verdict: ExternalMacroNeutrality,
     /// Certification assumptions relied upon. Contains
-    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] if and only if one
-    /// or more never-entered skipped `#include` sites were waived under A6.
+    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] for waived arms
+    /// or includes and [`PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`]
+    /// when a boundary requires an explicitly allowed open name.
     pub assumptions: PlacementAssumptions,
     /// Complete set of waived non-live skipped `#include` sites (or
     /// [`AssumedObservedArms::Unknown`] if any waived site could not be stably
     /// identified) relied upon under A6.
     pub assumed_observed_arms: AssumedObservedArms,
+    /// Complete plain paste-product receipt (A7).
+    pub assumed_paste_products: AssumedPasteProducts,
 }
 
 /// Physical file location (file name, decoded byte range, and 1-based line)
@@ -529,6 +675,30 @@ pub struct PlacementSite {
     pub byte_range: (u32, u32),
     /// 1-based physical line number of `byte_range.0` (`0` when unavailable).
     pub line: u32,
+}
+
+impl ExternalMacroNeutralityEvidence {
+    /// Import the inconclusive result of another command for the same name.
+    /// The caller selects the commands in the closure. A concrete non-neutral
+    /// witness retains priority. An imported unknown cannot certify a waiver.
+    #[must_use]
+    pub fn with_imported_unknown(mut self, other: &Self) -> Self {
+        let ExternalMacroNeutrality::Unknown(reason) = other.verdict else {
+            return self;
+        };
+        if matches!(self.verdict, ExternalMacroNeutrality::NonNeutral(_)) {
+            return self;
+        }
+        if matches!(self.verdict, ExternalMacroNeutrality::HeadNeutral) {
+            self.verdict = ExternalMacroNeutrality::Unknown(reason);
+        }
+        self.assumptions = PlacementAssumptions::NONE;
+        self.assumed_observed_arms = AssumedObservedArms::None;
+        self.unknown_provenance.extend_from_slice(&other.unknown_provenance);
+        self.unknown_provenance.sort_unstable();
+        self.unknown_provenance.dedup();
+        self
+    }
 }
 
 impl fmt::Display for PlacementSite {
@@ -749,6 +919,8 @@ pub struct PlacementHazard {
     /// All arms of the associated conditional chain (when applicable), each
     /// with its canonical coordinates and liveness in the raising instance.
     pub arms: Vec<PlacementHazardArm>,
+    /// Macro at a computed include site, independent of A5 dependency closure.
+    pub include_operand: Option<String>,
     /// External macro names needed to waive this hazard under A5 (or
     /// [`AssumedExternalMacros::Unknown`] when unclosable; `None` when not A5).
     pub a5_macros: AssumedExternalMacros,
@@ -757,6 +929,8 @@ pub struct PlacementHazard {
     /// Originating macro name when `a5_macros` is
     /// [`AssumedExternalMacros::Unknown`], if known.
     pub a5_unknown_macro: Option<String>,
+    /// Command and directive evidence for unresolved A5 names.
+    pub a5_unknown_provenance: Vec<MacroUnknownProvenance>,
     /// A6 waived-arm receipt(s) this hazard needs or already relies upon
     /// (`ConditionalArm` / `SkippedInclude` / `Unknown` / `None`).
     pub a6_receipt: AssumedObservedArms,
@@ -776,8 +950,10 @@ impl PlacementHazard {
             raising_site: site,
             arms: Vec::new(),
             a5_macros: AssumedExternalMacros::None,
+            include_operand: None,
             a5_unknown_reason: None,
             a5_unknown_macro: None,
+            a5_unknown_provenance: Vec::new(),
             a6_receipt: AssumedObservedArms::None,
             waived_by: PlacementAssumptions::NONE,
         }
@@ -801,6 +977,9 @@ impl PlacementHazard {
         if !self.waived_by.is_empty() {
             write!(f, " waived_by={:?}", self.waived_by.tags())?;
         }
+        if let Some(name) = &self.include_operand {
+            write!(f, " include_operand={name}")?;
+        }
         match &self.a5_macros {
             AssumedExternalMacros::None => {}
             AssumedExternalMacros::Known(names) => {
@@ -814,6 +993,13 @@ impl PlacementHazard {
                     (None, None) => f.write_str(" a5=Unknown")?,
                 }
             }
+        }
+        for evidence in &self.a5_unknown_provenance {
+            write!(
+                f,
+                " origin={:?} names={:?} directives={:?}",
+                evidence.origin_tu, evidence.names, evidence.directives
+            )?;
         }
         match &self.a6_receipt {
             AssumedObservedArms::None => {}
@@ -1262,6 +1448,7 @@ fn placement_admissible_in_with_evidence_and_base(
             assumptions: step7.assumptions,
             assumed_external_macros: step7.assumed_external_macros,
             assumed_observed_arms: step7.assumed_observed_arms,
+            assumed_paste_products: step7.assumed_paste_products,
         },
         base,
     ))
@@ -1362,7 +1549,10 @@ pub(crate) fn check_placement_config_scope_exempt(
     at: Loc,
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
-) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms), PlacementReason> {
+) -> Result<
+    (PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts),
+    PlacementReason,
+> {
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
@@ -1379,7 +1569,14 @@ pub(crate) fn check_placement_config_scope_exempt(
         exempt_pairs,
         options,
     )
-    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms))
+    .map(|ev| {
+        (
+            ev.assumptions,
+            ev.assumed_external_macros,
+            ev.assumed_observed_arms,
+            ev.assumed_paste_products,
+        )
+    })
     .map_err(|(reason, _)| reason)
 }
 
@@ -1627,14 +1824,51 @@ impl crate::front_end::FrontEnd<'_, '_> {
     ) -> ExternalMacroNeutralityEvidence {
         let Some(pp) = self.pp.record() else {
             return ExternalMacroNeutralityEvidence {
+                unknown_provenance: config_scope::provenance::neutrality(
+                    self.ast,
+                    self.sm,
+                    None,
+                    name,
+                    options,
+                    &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord),
+                ),
                 verdict: ExternalMacroNeutrality::Unknown(
                     UnknownNeutralityReason::IncompleteRecord,
                 ),
                 assumptions: PlacementAssumptions::NONE,
                 assumed_observed_arms: AssumedObservedArms::None,
+                assumed_paste_products: AssumedPasteProducts::None,
             };
         };
         external_macro_neutrality_with_options(self.ast, self.sm, pp, name, options)
+    }
+
+    /// Query command-local macro evidence in the requested order.
+    #[must_use]
+    pub fn macro_name_status(
+        &self,
+        names: &[&str],
+        options: &PlacementOptions,
+    ) -> Vec<MacroNameStatusEvidence> {
+        let Some(pp) = self.pp.record() else {
+            return vec![
+                MacroNameStatusEvidence {
+                    verdict: MacroNameStatus::Unknown(UnknownNeutralityReason::IncompleteRecord),
+                    assumptions: PlacementAssumptions::NONE,
+                    assumed_observed_arms: AssumedObservedArms::None
+                };
+                names.len()
+            ];
+        };
+        macro_name_status(self.ast, self.sm, pp, names, options)
+    }
+
+    /// Query all sites of a paste name in the current command.
+    #[must_use]
+    pub fn paste_closure(&self, name: &str) -> PasteClosure {
+        self.pp
+            .record()
+            .map_or_else(PasteClosure::default, |pp| paste_closure(self.ast, self.sm, pp, name))
     }
 
     /// Returns every macro name observed in this compile command that is proven

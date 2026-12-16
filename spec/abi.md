@@ -2684,9 +2684,11 @@ external or module linkage, inline/ODR flag, source sites, provider and
 module information. Physical locations pair a file spelling with a
 zero-based byte offset, following macro expansion to the caller. Nested
 symbol rows inherit the group's metadata, with their own ABI variant,
-spelling and emission state. Internal and no-linkage declarations have
-no independent group. The ABI can still give an enclosing inline or
-instantiated entity externally visible names. Collect those names using
+spelling and emission state. Internal declarations have no independent
+group. Declarations without linkage normally belong to their enclosing
+ABI group, with the template-default exception below. The ABI can give
+an enclosing inline or instantiated entity externally visible names.
+Collect those names using
 the object generator's visibility rules and the semantic owner chain.
 This includes closure call operators in inline variable initializers,
 local class members, structors, virtual tables, RTTI, static locals and
@@ -2821,12 +2823,90 @@ constraint alone does not prove a failed substitution.
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
 
+A specialization taking a numbered closure from a function's default
+argument has its own group when externally visible (WP-5353,
+spec/ast.md §29.4). This includes member functions, in-class friend
+definitions and lambda call operators. The local name includes the
+enclosing function and the default-argument discriminator. A reverse
+query on the function or its enclosing class therefore includes the
+specialization. An unavailable identity, including an unsupported
+constraint expression, keeps the group explicitly undetermined.
+
+A closure in a default template argument can have externally visible
+members even when the template is an alias or its class emits no
+symbols. A template parameter has no ABI group. This also applies to
+a parameter of a template template parameter. Use the instantiated
+closure's semantic context, which can be a namespace, a class
+specialization or the function that instantiated an alias. A member
+visible outside the object file gets its own group with that context's
+external or module linkage ([basic.link], [temp.param]).
+
+When following a closure's written owners yields no attributable group,
+each externally visible member still needs a record. This includes an
+instantiated lambda in the defining type of an alias template, even
+without a default argument. A dependent pattern omitted from the record
+cannot stand in for an emitted member. Give the member an explicit
+`Identity` unknown so a reverse query cannot report a complete result
+that silently omits it. This also applies when the template parameter
+prevents identity encoding.
+
+The code generator's visibility test excludes internal members. For
+closure members recorded separately, an implicit member emitted only on
+use contributes no group if every redeclaration lacks both a use and a
+body. Apply that rule to each nested closure, including one in a call
+operator's default argument. A direct call needs no conversion or static
+invoker. A function-pointer conversion can require both helpers along
+with the call operator ([expr.prim.lambda.closure]).
+
 ### Namespace identities (WP-5356)
 
 Under [basic.link]/6, a block-scope function declaration or extern
 variable can designate a namespace entity. Its canonical declaration
 chain supplies the same verification identity and ABI name regardless
 of declaration order. A hidden declaration still has block visibility.
+For C++ linkage, the first namespace on the semantic context chain
+determines the name, as in the mangler. The anchor is the outermost
+declaration on that chain outside function bodies and lambdas. It is
+a function or, for a closure at namespace or class scope, the owner
+of the lambda-expression. The latter can be a variable, field, alias,
+concept, enumeration or class, the function for its signature, or the
+function of a parameter for a default argument.
+
+A block declaration moves exactly when its anchor moves under the
+ordinary placement rule (§18.12.9 of spec/ast.md). A specialization
+inside a lambda or function body cannot override that decision. A
+block declaration inside a retained specialization stays even if its
+namespace moves. The reverse index and dependency bounds include the
+selectable hosts of every block redeclaration, even if a namespace
+declaration came first. These hosts are the namespace-level unit,
+specializations and partial specializations on the anchor's placement
+chain, and a friend together with its defining class.
+
+Both walks must reach the mangler's namespace within one depth budget.
+After looking through linkage and export declarations, each context
+must be a function, class, closure or namespace. A nested closure's
+owner must lie within the enclosing function or closure. At namespace
+or class scope the owner must have a listed kind. Otherwise projection
+fails with `Unkeyable`, attribution reports `Identity` and the bound is
+uncertified. This includes a lambda in a default template argument,
+a namespace-scope static assertion, a closure of an alias template
+whose use and owner disagree, and chains past the depth limit. A block
+declaration targeting a namespace outside the moved prefix cannot
+affect the plan and does not prevent projection. A host edge has no written
+signature occurrence (`Incomplete(NotWritten)`).
+
+For C language linkage ([dcl.link]), the target namespace has no effect
+on the symbol spelling. Omit the host edge from both attribution and
+the bound. In both linkage modes, reject selections that split the
+chain before projection (§18.12.9 of spec/ast.md). A split could separate
+a C++ host from the declaration that supplies its C linkage.
+
+A known compatibility difference concerns a block declaration inside
+a lambda in an `extern "C++"` region nested in `extern "C"`. Kiln follows
+the innermost language linkage ([dcl.link]/4) at both levels. Clang 22
+agrees. Clang 19 can instead emit the unqualified C name, losing the
+namespace distinction.
+
 The identity of a retained function includes its parameter types, so
 a selective move of a parameter type can change the projected key and
 the spelling observed in the edited translation unit.

@@ -7394,3 +7394,20 @@ fn wp5217_prefix_main_files_survive_snapshot_and_structure_narrowing() {
         assert_eq!(rec.prefix_main_files(), &[pre_f], "{prod_scope:?}->{cons_scope:?}");
     }
 }
+
+#[test]
+fn preprocessing_error_status_is_independent_of_record_coverage() {
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        for (src, error) in [
+            ("#if 0\n#error skipped\n#endif\n", false),
+            ("#warning recoverable\n", false),
+            ("#error failed\n", true),
+            ("#if 1 +\n#endif\n", true),
+        ] {
+            with_record_scope(src, MemoryResolver::new(), scope, |_, _, rec, _| {
+                assert_eq!(rec.has_preprocessing_error(), error, "{scope:?} {src}");
+                assert!(rec.is_complete(), "{scope:?} {src}");
+            });
+        }
+    }
+}
