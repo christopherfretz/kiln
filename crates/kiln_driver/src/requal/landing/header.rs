@@ -22,9 +22,14 @@ pub struct RenamedHeader {
 
 pub(in crate::requal) struct HeaderPlan {
     pub(in crate::requal) edits: Vec<RenamedHeader>,
+    old_root_primary: DeclId,
     old_root: Symbol,
     new_root: Symbol,
     moved: HashSet<DeclId>,
+    /// All lexical namespace openings explicitly edited by the split plan
+    /// (renamed or segmented). Any opening not in this set is untouched and
+    /// wholly `Retained`.
+    edited: HashSet<DeclId>,
     /// Delivered namespace name locations, including openings that stay.
     openings: OnceCell<HashMap<Loc, Option<DeclId>>>,
     checked: RefCell<HashMap<Loc, usize>>,
@@ -46,23 +51,35 @@ impl From<R> for HeaderRefusal {
 
 impl HeaderPlan {
     pub(in crate::requal) fn new(
+        old_root_primary: DeclId,
         old_root: Symbol,
         new_root: Symbol,
         moved: impl IntoIterator<Item = DeclId>,
+        edited: impl IntoIterator<Item = DeclId>,
     ) -> Self {
         Self {
             edits: Vec::new(),
+            old_root_primary,
             old_root,
             new_root,
             moved: moved.into_iter().collect(),
+            edited: edited.into_iter().collect(),
             openings: OnceCell::new(),
             checked: RefCell::new(HashMap::new()),
             macro_changes: OnceCell::new(),
         }
     }
 
+    pub(in crate::requal) fn old_root_primary(&self) -> DeclId {
+        self.old_root_primary
+    }
+
     pub(in crate::requal) fn renames(&self, opening: DeclId) -> bool {
         self.moved.contains(&opening)
+    }
+
+    pub(in crate::requal) fn touches(&self, opening: DeclId) -> bool {
+        self.edited.contains(&opening)
     }
 
     /// The name of a moving root was delivered here. Check the closed edit at

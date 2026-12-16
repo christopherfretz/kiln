@@ -1618,7 +1618,13 @@ fn certify_header_renames(
                 .then_some((def, first.input_idx))
         })
         .collect();
-    let mut headers = HeaderPlan::new(old_root, new_root, renamed.iter().map(|(def, _)| def.decl));
+    let mut headers = HeaderPlan::new(
+        old_root_primary,
+        old_root,
+        new_root,
+        renamed.iter().map(|(def, _)| def.decl),
+        order.iter().copied(),
+    );
     for (def, idx) in renamed {
         let site = validate_renamed_root_header(session, def, old_root, new_root, &headers, idx)?;
         headers.edits.push(RenamedHeader { opening: def.decl, site });

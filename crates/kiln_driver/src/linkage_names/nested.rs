@@ -129,16 +129,36 @@ impl Record<'_> {
         kind: K,
         def: Option<DeclId>,
         emission: Emission,
+        provider: &super::providers::Provider,
     ) -> Symbols {
         let mut out = self.single_names(d, kind, def, emission)?;
+        self.assign_providers(&mut out, d, kind, def, emission, provider);
         for (child, k) in self.nested.remove(&d).unwrap_or_default() {
             // The child has its own emission state. Failure invalidates
             // the entire group, including any names already collected.
             let child_def = self.definition(child, k);
             let child_emission = self.emission(child, k, child_def);
+            let start = out.len();
             out.extend(self.single_names(child, k, child_def, child_emission)?);
+            if out.len() > start {
+                let body = (k == K::Class)
+                    .then(|| self.emit.key_function(child))
+                    .flatten()
+                    .and_then(|(_, body)| body);
+                let child_provider = self.provider(child, k, child_def, child_emission, body);
+                self.assign_providers(
+                    &mut out[start..],
+                    child,
+                    k,
+                    child_def,
+                    child_emission,
+                    &child_provider,
+                );
+            }
         }
+        let start = out.len();
         self.parameter_objects(d, &mut out);
+        self.assign_providers(&mut out[start..], d, kind, def, emission, provider);
         Ok(out)
     }
 
