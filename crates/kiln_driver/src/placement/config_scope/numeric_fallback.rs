@@ -532,12 +532,19 @@ fn resource_stdint_alternative(
 
 /// Collects the non-live `(chain, arm)` targets proving every skipped `#define`
 /// and skipped `#undef` of `name` is unreachable under those arms.
+struct DefinitionTargets {
+    live_hash: Loc,
+    live_value: LiveConstant,
+    watched_names: Vec<String>,
+    targets: Vec<(CondIx, CondIx)>,
+}
+
 fn collect_definition_targets(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     name: &str,
     policy: FallbackPolicy,
-) -> Option<Vec<(CondIx, CondIx)>> {
+) -> Option<DefinitionTargets> {
     let sm = index.sm;
     if live_macro_state_changes(pp, index.syms, name) {
         return None;
@@ -548,6 +555,15 @@ fn collect_definition_targets(
     }
     let body: Vec<_> = live.def.body().collect();
     let value = live_constant(index, pp, &body)?;
+    let mut watched_names = vec![name.to_owned()];
+    for tok in &body {
+        if let TokKind::Identifier(id) = tok.kind {
+            let s = index.syms.as_str(id);
+            if !watched_names.iter().any(|w| w == s) {
+                watched_names.push(s.to_owned());
+            }
+        }
+    }
     let mut targets = Vec::new();
     let mut audit = FallbackAudit { expected: value, policy, arms: FxHashSet::default() };
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
@@ -575,7 +591,12 @@ fn collect_definition_targets(
         };
         targets.push(target);
     }
-    (!targets.is_empty()).then_some(targets)
+    (!targets.is_empty()).then_some(DefinitionTargets {
+        live_hash: live.hash,
+        live_value: value,
+        watched_names,
+        targets,
+    })
 }
 
 /// Proves that every skipped `#define` and skipped `#undef` of `name` is
@@ -588,9 +609,9 @@ pub(super) fn prove_definitions(
     arms: &CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    let targets = collect_definition_targets(index, pp, name, FallbackPolicy::HeadNeutral)?;
+    let dt = collect_definition_targets(index, pp, name, FallbackPolicy::HeadNeutral)?;
     let mut deps = A6Deps::None;
-    for (chain, arm) in targets {
+    for (chain, arm) in dt.targets {
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(index.sm, pp, chain, arm) else {
             return None;
         };
@@ -600,38 +621,34 @@ pub(super) fn prove_definitions(
 }
 
 /// Returns `true` iff `name` is one of the audited `<stdint.h>` integer-limit
-/// macros in [`RESOURCE_STDINT_ALTERNATIVES`] whose sole live definition is a
-/// matching integer constant in an entered `PlatformSystem` `<stdint.h>` (not
-/// shadowed by a `-I` user directory and not named by `-D`/`-U`).
+/// macros in [`RESOURCE_STDINT_ALTERNATIVES`] eligible for the A2' platform
+/// skipped-include exemption:
+/// - its sole live definition (already checked by `collect_definition_targets`
+///   for `DefSource::File`, non-function-like, non-builtin, and no live `#undef`
+///   / `-U` / macro-stack event) has the expected standard integer constant
+///   value in an entered system `<stdint.h>` (never shadowed by `-I`), AND
+/// - either **A2'(i)** `name` has a non-system user read `#define` (e.g. a
+///   user `#if !defined(UINT64_MAX)` fallback header, making `name` a user
+///   macro left alone by platform headers), OR **A2'(ii)** `name` is not open
+///   in the unit's cached `open_names` (failing closed if `open_names` fell
+///   closed).
 fn is_audited_platform_stdint_macro(
-    index: &NeutralityIndex<'_>,
+    sm: &SourceManager,
     pp: &PpRecord,
     name: &str,
-    is_cmdline: impl FnOnce() -> Option<bool>,
+    live_hash: Loc,
+    live_value: LiveConstant,
+    is_open: impl FnOnce() -> Option<bool>,
 ) -> bool {
-    let sm = index.sm;
     let Some(&(_, expected_value, _)) =
         RESOURCE_STDINT_ALTERNATIVES.iter().find(|&&(n, _, _)| n == name)
     else {
         return false;
     };
-    if live_macro_state_changes(pp, index.syms, name) {
+    if live_value != expected_value || !ordinary_file(sm, pp, live_hash) {
         return false;
     }
-    let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else {
-        return false;
-    };
-    if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
-        return false;
-    }
-    let body: Vec<_> = live.def.body().collect();
-    if live_constant(index, pp, &body) != Some(expected_value) || !ordinary_file(sm, pp, live.hash)
-    {
-        return false;
-    }
-    // Live definition must come from an entered system `<stdint.h>` (or its
-    // system sub-headers), never shadowed by a `-I` user directory.
-    let IncContext::Inclusion(live_inc_ix) = pp.inclusion_of(sm, live.hash) else {
+    let IncContext::Inclusion(live_inc_ix) = pp.inclusion_of(sm, live_hash) else {
         return false;
     };
     let in_stdint = std::iter::successors(Some(live_inc_ix), |&ix| pp.inc(ix).parent())
@@ -640,7 +657,10 @@ fn is_audited_platform_stdint_macro(
     if !in_stdint {
         return false;
     }
-    is_cmdline() == Some(false)
+    let has_user_read_def = pp.skipped_macros().iter().any(|row| {
+        row.is_define() && row.name() == Some(name) && !sm.is_in_system_header(row.hash)
+    });
+    has_user_read_def || is_open() == Some(false)
 }
 
 pub(super) fn prove<'a>(
@@ -654,7 +674,7 @@ pub(super) fn prove<'a>(
             super::super::source_instances(index.sm, pp)
         })?;
         let cs = super::a7::any_observed_or_build(index.ast, index.sm, pp, pindex);
-        cs.cmdline_names.as_ref().map(|c| c.contains(name))
+        cs.open_names.as_ref().map(|o| o.contains(name))
     })
 }
 
@@ -664,21 +684,29 @@ fn prove_with_policy<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
     policy: FallbackPolicy,
-    is_cmdline: impl FnOnce() -> Option<bool>,
+    is_open: impl FnOnce() -> Option<bool>,
 ) -> Option<(A6Deps, PlacementAssumptions)> {
     // A matching fallback may be in the main file or an entered
     // header. The audited resource stdint.h alternative can also be the
     // sole target. None of these cases bypasses the shared checks below
     // for computed operands, their definition paths and skipped includes.
-    let targets = collect_definition_targets(index, pp, name, policy)?;
+    let dt = collect_definition_targets(index, pp, name, policy)?;
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
-    let a2_mode = if is_audited_platform_stdint_macro(index, pp, name, is_cmdline) {
+    let watched_refs: Vec<&str> = dt.watched_names.iter().map(String::as_str).collect();
+    let a2_mode = if is_audited_platform_stdint_macro(
+        index.sm,
+        pp,
+        name,
+        dt.live_hash,
+        dt.live_value,
+        is_open,
+    ) {
         A2NeutralityMode::AuditedStdint
     } else {
-        A2NeutralityMode::None
+        A2NeutralityMode::StdintClosure(&watched_refs)
     };
     // Keep the map lazy until both the fallback shape and the cheap
     // inclusion conflicts have been checked, even for a resource-only row.
@@ -692,7 +720,7 @@ fn prove_with_policy<'a>(
         a2_mode,
     )
     .ok()?;
-    for (chain, arm) in targets {
+    for (chain, arm) in dt.targets {
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(index.sm, pp, chain, arm) else {
             return None;
         };
@@ -713,10 +741,12 @@ pub(super) fn index_mentions(
     skipped: &super::SkippedHeaderCache,
     table: &mut super::NameTable,
 ) {
+    // `prove_with_policy` runs `check_skipped_inclusions_for_neutrality`, which
+    // already charges every non-platform or opaque skipped `#include` directly
+    // into `numeric_mentions` and fails closed on live-elsewhere conflicts.
     if table.all_unstable
         || pp.scope() != kiln_pp::PpRecordScope::Full
         || !super::macro_neutrality_record_complete(pp)
-        || skipped.has_any_unread_include()
     {
         return;
     }
@@ -768,11 +798,17 @@ pub(super) fn index_mentions(
         }
         // An excluded identifier can be head-neutral without demonstrating
         // that every nested definition spells the same integer.
-        // `!entry.cmdline` was already checked above, so avoid re-entering
+        // Pass `entry.is_open()` directly to avoid re-entering
         // `ConfigScopeIndex::build`'s `OnceLock`.
-        if let Some(proof) =
-            prove_with_policy(&index, pp, || arms, name, FallbackPolicy::EqualValue, || Some(false))
-        {
+        let is_open = entry.is_open();
+        if let Some(proof) = prove_with_policy(
+            &index,
+            pp,
+            || arms,
+            name,
+            FallbackPolicy::EqualValue,
+            || Some(is_open),
+        ) {
             table.numeric_mentions.insert(sym, proof);
         }
     }
