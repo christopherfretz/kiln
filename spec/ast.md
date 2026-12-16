@@ -3584,32 +3584,77 @@ The position must satisfy each step in order.
        - **Binding closure:** let `N` be the macro `M`, every wrapper `W` in
          its closure, and every identifier in a read replacement list of
          either. A binding event for a name in `N` is `#define`, `#undef`,
-         `push_macro` or `pop_macro` (as `#pragma`, `_Pragma`, or `__pragma`,
-         handling digraphs and line splices across main, included, and forced
-         `-include` files), or an inclusion directive whose target this run did
-         not enter (`SkippedInclude`). A pragma operand that is not strictly
-         one ordinary string literal names every name in `N`.
+         `push_macro` or `pop_macro` (across main, included, and forced
+         `-include` files, `<built-in>`, and command-line definitions, with
+         digraphs and physical line splices handled), or an inclusion directive
+         whose target this run did not enter (`SkippedInclude`). Push/pop
+         pragma hazards are keyed directly to the operation names `push_macro`
+         and `pop_macro` rather than to `_Pragma` wrappers:
+         - *Spelled operations:* a token spells an operation when it is (a) an
+           identifier equal to `push_macro` or `pop_macro`; (b) a string or
+           raw-string literal whose phase-2 splice-cleaned (and, for raw
+           strings, payload-splice-cleaned) pragma text begins with an
+           operation followed by `(` or an escape/UCN spelling one; or (c) an
+           identifier containing a universal character name or a stray `\`
+           token. A spelling is strict for `n` when it reads `op("n")` with one
+           ordinary string literal free of backslashes (as a `#pragma` line,
+           the destringized payload of one ordinary string literal, or a token
+           run); a strict spelling names `n`, and any other names every name in
+           `N`. Inside a non-live arm (running text, any directive line, or any
+           definition body), a spelled operation receipts the outermost
+           non-live arm under A6 (or refuses with `PushPopMacro` when A6 is
+           off). In a live replacement list, on the command line, in an
+           unevaluated directive expression (such as `#elif`) outside any
+           non-live arm, or inside a live expansion site, it refuses
+           unconditionally. In live running text outside expansion sites, a
+           `#pragma` line or executed `_Pragma` is handled by its recorded
+           stack event (Rule 2 below), and any other live spelling (such as an
+           ordinary variable named `push_macro`) is no event.
+         - *Formed operations:* an operation piece is a non-parameter
+           identifier token that is a proper non-empty substring of
+           `push_macro` or `pop_macro`, and `forms(S)` holds when an operation
+           is the concatenation of two or more pieces in `S`. Let `B` be the
+           pieces in live replacement lists, `B_A` the pieces in skipped
+           `#define` bodies inside outermost non-live arm `A`, `B*` their
+           union, and `P_S` the pieces in an expansion site `S`. If `forms(B)`
+           holds, refuse unconditionally (`PushPopMacro`). If `S` lies wholly
+           inside a non-live arm and `forms(B* ∪ P_S)` holds, receipt that
+           outermost non-live arm. If `S` is live and `forms(B ∪ P_S)` holds,
+           refuse unconditionally. If `S` is live and `forms(B* ∪ P_S)` holds,
+           or `forms(B*)` holds with no site, receipt every arm `A` whose `B_A`
+           contributes a piece absent from `B`.
+         - *Expansion sites:* a read replacement list is balanced when its
+           parentheses never close below zero and end at zero. When all live
+           and command-line definitions are balanced, an expansion site is
+           either (i) a raw parenthesis group not inside another site whose
+           head (as Rule S computes it) is an unknown directive boundary or an
+           identifier that is a macro name in read text (defined live or
+           skipped, pushed, or undef'd) or open (mentioned in a conditional
+           directive), together with every `)(` group directly following it and
+           all tokens from its first `(` to its last `)` (including tokens of
+           conditional arms inside it; live iff it starts in live text), or
+           (ii) the token line of any macro-expanded directive (every directive
+           other than `#define`, `#undef`, `#ifdef`, `#ifndef`, `#elifdef`,
+           `#elifndef`, `#else`, `#endif`, `#error`, `#warning`, and
+           non-computed `#include`/`#include_next`/`#import`/`#embed`). An
+           unbalanced `#define` in a non-live arm receipts that arm; a live or
+           command-line unbalanced `#define` falls back to treating each file's
+           whole text as one live site.
+         - *Accepted boundaries:* an external definition this run did not read
+           under A3' contributes no token to a `push_macro`/`pop_macro` pragma
+           (no `_Pragma`, `__pragma`, operation name, operation piece, or
+           target string); no file's presumed name begins with an operation
+           name (`_Pragma(__FILE__)`); and `__pragma` outside Microsoft mode,
+           `include_alias`, and module text remain out of scope.
          - *Rule 1 (No skipped event is unlisted):* every binding event for `N`
-           in skipped text lies in a fixed non-live arm, and the answer lists
-           the outermost such arm (or the `SkippedInclude` site for an
-           unentered inclusion), preferring receipts over refusals so skipped
+           in skipped text (`#define`, `#undef`, spelled or formed push/pop
+           hazard, unbalanced skipped `#define`, or unentered inclusion) lies
+           in a fixed non-live arm, and the answer lists the outermost such arm
+           (or `SkippedInclude`), preferring receipts over refusals so skipped
            platform blocks such as `_MSC_VER` `push_macro`/`#undef`/`pop_macro`
-           arms and `#if 0` blocks remain answerable. Skipped `#define`
-           directives whose bodies contain a `push_macro`/`pop_macro` pragma
-           target are recorded unconditionally without a referenced-name filter
-           so paste-formed invocations cannot bypass receipting; a skipped
-           `#define` with an unparsed `_Pragma("push_macro")` therefore also
-           requires an A6 receipt of its enclosing skipped arm for sibling
-           macros in the same translation unit. An event with no fixed arm —
-           including `_Pragma`/`__pragma` in a live read replacement list, an
-           unidentifiable or live-elsewhere arm, or any live or skipped
-           invocation (across main, included, or `-include` files) of a
-           **transitive pragma wrapper** (any macro whose replacement list
-           transitively reaches `_Pragma` with a non-literal operand or
-           `__pragma` with a dynamic/macro/parameterized operand) whose
-           argument is not provably free of `#`/`##`, `push_macro`/`pop_macro`,
-           pragma push/pop string targets, known macro names, and function-like
-           calls `ident(...)` — refuses unconditionally.
+           arms and `#if 0` blocks remain answerable; an event with no fixed
+           arm or an unidentifiable or live-elsewhere arm refuses
+           unconditionally.
          - *Rule 2 (No live event can drop out):* any live `#undef` or live
            `push_macro`/`pop_macro` stack event on a name in `N` refuses. For
            each live `#define` of a name in `N`, walk the full defining path up
