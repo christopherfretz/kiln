@@ -374,34 +374,34 @@ fn collect(
             k if k.is_function() && k != DeclKind::CXXDeductionGuide => LinkageKind::Function,
             _ => continue,
         };
-        if ast.first(d) != d
-            || decl.has(DeclFlags::DEPENDENT_CTX)
-            || record.emit.is_templated(d)
-            || ast.decls.builtin_id(d).is_some()
-        {
+        if ast.first(d) != d || !record.group_candidate(d) {
             continue;
         }
-        let linkage = ast.linkage(d);
-        if matches!(linkage, Linkage::External | Linkage::Module) {
-            decls.push((d, kind, linkage));
-        } else if let Some(owner) = record.nested_owner(d, kind) {
-            record.nested.entry(owner).or_default().push((d, kind));
-        } else {
-            continue;
+        match record.symbol_group(d, kind) {
+            Some(nested::Group::Standalone(linkage)) => decls.push((d, kind, linkage, true)),
+            Some(nested::Group::Unattributed(linkage)) => decls.push((d, kind, linkage, false)),
+            Some(nested::Group::Nested(owner)) => {
+                record.nested.entry(owner).or_default().push((d, kind));
+            }
+            None => continue,
         }
         if kind == LinkageKind::Class {
             classes.push(d);
         }
     }
     record.descriptors = rtti::demands(ast, opts.rtti, classes.into_iter());
-    decls.retain(|&(d, k, _)| {
+    decls.retain(|&(d, k, _, _)| {
         k != LinkageKind::Enum
             || record.descriptors.descriptors.contains_key(&d)
             || record.descriptors.unsupported.contains(&d)
     });
     let main_file = fe.main_file.map(|f| record.path(f));
-    let mut entities: Vec<_> =
-        decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    let mut entities: Vec<_> = decls
+        .into_iter()
+        .map(|(d, k, l, attributable)| {
+            record.entity(d, k, l, if attributable { key(d) } else { None })
+        })
+        .collect();
     coalesce_failed_attempts(&mut entities);
     record.module_units(&mut entities);
     let reverse = ReverseIndex::new(&entities, fe, record.evidence, &key, normalized);

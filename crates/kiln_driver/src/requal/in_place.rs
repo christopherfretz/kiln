@@ -463,19 +463,22 @@ pub(super) struct MemberOwner {
 /// Follow a concrete class instantiation back to its primary. The edit
 /// needs each enclosing class definition to stay in the selected text,
 /// including an enclosing class defined out of line. A split query can request
-/// the exact namespace-scope explicit specialization for its retained-owner proof.
+/// the exact namespace-scope specialization for its qualifier proof.
 pub(super) fn owning_class(
     session: &RequalSession<'_, '_>,
     mut record: DeclId,
     at: Loc,
-    retained_explicit: bool,
+    split_specialization: bool,
 ) -> Result<MemberOwner, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let mut definitions = Vec::new();
     loop {
         let pattern = match ast.spec_info(record) {
-            None if retained_explicit && ast.partial_spec_info(record).is_some() => {
+            None if split_specialization
+                && ast.partial_spec_info(record).is_some()
+                && namespace_parent(ast, record, false).is_none() =>
+            {
                 return Err(R::MemberSpecialization);
             }
             None => record,
@@ -488,7 +491,7 @@ pub(super) fn owning_class(
                     .ok_or(R::MemberSpecialization)?
             }
             Some((_, s))
-                if retained_explicit
+                if split_specialization
                     && s.kind == SpecKind::ExplicitSpecialization
                     && namespace_parent(ast, record, false).is_some() =>
             {

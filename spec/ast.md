@@ -4349,8 +4349,40 @@ The position must satisfy each step in order.
      (**H3**) Every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
-     platform and open names), subject to the boundary proofs below; and
-     (**H4**) every entered user `#include` in
+     platform and open names), subject to the boundary proofs below and the
+     following numeric-fallback admission: a bare (`num_groups == 0`),
+     head-neutral mention strictly inside `G` (`m.lo >= g_lo`, never a
+     mention supplying the previous sibling's final token) is admitted under
+     A6 when all of the following hold: (i) `options.a6_observed_configurations`
+     is enabled and the unit has a full, complete `PpRecord` with no live
+     never-entered header; (ii) the mention has closed, non-empty
+     `A5Deps::Known` external-macro dependencies (rejecting both `A5Deps::None`
+     and `A5Deps::Unknown`) that `options.a5` admits; (iii) the macro passes
+     the whole-unit `NameTable` candidate filter (`!hot_a5`, `!any_func_like`,
+     `!unclosable_paste`, no `push_macro`/`pop_macro` or `all_unstable` taint)
+     and evaluates locally to `Unknown(SkippedDefine)` in `NeutralityIndex`;
+     (iv) within the live definition's own file instance, its only
+     enclosing conditionals are `Taken` include guards that do not mention
+     `N`. H3 does not check conditionals enclosing the provider's
+     `#include` in the main file or an intervening header. If the include
+     is omitted, the identical-value fallback supplies `N`. This local
+     check is independent of per-command neutrality's guarded-provider
+     proof. In addition, `numeric_fallback::prove_definitions` certifies
+     every skipped `#define` row of that macro in `pp.skipped_macros`
+     (entered files) as an
+     identical-value fallback guard (`#ifndef N` / `#if !defined(N)` after that
+     single file integer definition with no `#undef`/`push_macro`/`pop_macro`)
+     or a table-audited freestanding `#else` alternative in the shipped
+     resource `<stdint.h>` wrapper, while
+     definitions in lexed never-entered user headers are judged only via the
+     `NameTable` candidate-filter flags and closed `A5Deps::Known` above; and
+     (v) every unread skipped user `#include` site (direct `Opaque`, skipped
+     `#include_next`/`#import`, or skipped user header transitively reaching an
+     `Opaque` edge) yields an exact `WaivedArmTarget::SkippedInclude` receipt
+     with no `LiveConflict` (failing closed on any skipped-header lexing budget
+     overflow, unidentifiable site/arm, or unrepresented unread site),
+     recording both the admitted A5 name(s) and the complete admissible A6
+     receipts (WP-5304); and (**H4**) every entered user `#include` in
      `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
      is empty, and every guard- or once-skipped `#include` of file `f` in `G`
      either has every entered instance of `f` ending at a declaration
@@ -4925,19 +4957,30 @@ as separately editable when the class comes from the moved primary.
 A kept class redeclaration, class specialization, or explicit instantiation
 still blocks the class move. Member friend declarations require separate
 evidence.
-In a split session a retained static data member or member function of a
-namespace-scope explicit class specialization can respell the namespace
-components of its out-of-line declarator (`[temp.expl.spec]`,
-`[basic.lookup.qual]`, WP-5273). The written template-id and any nested
-class components stay intact. The original qualifier type must identify
-the concrete specialization, projected lookup must find its same primary
-template, and both the member's template arguments and the specialization's
-definition head must keep their bindings. The specialization and its primary
-must stay in their original namespace. The parenthesized rooted form leaves
-plain pointer or reference operators before the new parentheses.
-An unrooted ambiguity still gives `QualifierUnstable`. An alias or
-dependent class qualifier and an owner instantiated from a partial
-specialization cannot supply this proof.
+In a split session, an out-of-line member function or static data member
+of a namespace-scope explicit class specialization can respell the namespace
+prefix of its declarator. The specialization and primary template must
+project to the same namespace. They may both stay or both move
+(`[temp.expl.spec]`, `[basic.lookup.qual]`, WP-5273, WP-5366). The
+parenthesized rooted form leaves plain pointer or reference operators
+before the new parentheses. A nested class definition of a moved explicit
+specialization can use the unrooted form (`[class.nest]`).
+
+The written template-id and any nested class components stay intact.
+The qualifier type must identify the semantic owner and projected lookup
+must find the same primary. The specialization definition head and the
+template arguments in both spellings must keep their bindings. When the
+owner moves, recheck unqualified names in the out-of-line body in the
+projected scope. Splitting a specialization from its primary or creating
+an unrooted ambiguity gives `QualifierUnstable`.
+
+A moved partial specialization with an unconstrained, non-pack type
+parameter list can also supply the owner of an out-of-line member
+(`[temp.spec.partial.member]`). The declaration must belong to the
+partial itself and the written template-id must match its canonical
+arguments. Its type parameters bind in the template-head. An alias,
+an arbitrary dependent qualifier or an instantiation selected from a
+partial specialization cannot supply this proof.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 
@@ -14614,7 +14657,11 @@ closures use their semantic owner, call-operator template head and
 signature without a deduced result, and the discriminator among equal
 signatures. The template head records whether each parameter was
 written or invented for an `auto` parameter, distinguishing `[](auto) {}`
-from `[]<class T>(T) {}`. An unnumbered closure has no such identity.
+from `[]<class T>(T) {}`. A numbered closure in a function's default
+argument uses the function's identity and the zero-based parameter slot
+as its owner (WP-5353). Equal signatures can restart numbering in each
+parameter. Renaming that parameter leaves the key unchanged. An
+unnumbered closure has no such identity.
 
 Expression-dependent signatures (WP-5357, [temp.over.link]) retain the
 structure of the return type and associated constraints. A new-expression
@@ -25252,6 +25299,13 @@ of `Ast::linkage`, returning `None` when undecidable (cycles, unpopulated
 `DataMemberSpec`, or dependent arguments). Both walks use cycle-safe
 memoization that never permanently caches cycle-tainted intermediate
 results.
+
+For a numbered closure in a default argument, the linkage walk takes
+the linkage of the parameter's function (WP-5353, Itanium §5.1.8).
+This applies even when a member function is defined out of line.
+The parameter itself has no linkage. An internal function still limits
+the specialization to its translation unit, as does an unnumbered
+closure. The closure type's formal linkage remains unchanged.
 
 ### 29.5 Tests
 
