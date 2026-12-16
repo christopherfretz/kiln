@@ -3,7 +3,7 @@
 //! depends on the interval examined, and admission on the caller's policy.
 use std::cell::RefCell;
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use super::super::paste::{
     A7PasteProductPolicy, AssumedPasteProducts, MacroNamePresence, MacroNamePresenceKind,
@@ -30,6 +30,7 @@ struct Caches {
     observed: OnceLock<ConfigScopeIndex>,
     observed_paste: OnceLock<ConfigScopeIndex>,
     cond_arms: OnceLock<super::CondArmMap>,
+    stdint_closure: OnceLock<Mutex<super::StdintClosureCache>>,
 }
 
 pub(super) fn scope<'a>(
@@ -76,6 +77,18 @@ pub(super) fn cond_arms<'a>(
     cache
         .cond_arms
         .get_or_init(|| super::CondArmMap::build(sm, pp, &super::cond_rows_by_instance(sm, pp)))
+}
+
+/// Returns the lazy per-unit transitive-closure cache used by numeric-fallback
+/// `StdintClosure` proofs, building its entered-noop table once on demand.
+pub(super) fn stdint_closure<'a>(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    nindex: &super::NeutralityIndex<'_>,
+    index: &'a PlacementIndex,
+) -> &'a Mutex<super::StdintClosureCache> {
+    let cache = index.config_scope(Caches::default);
+    cache.stdint_closure.get_or_init(|| Mutex::new(super::StdintClosureCache::new(sm, pp, nindex)))
 }
 
 fn query<'a>(ast: &'a Ast, sm: &SourceManager, pp: &PpRecord) -> Option<&'a Index> {

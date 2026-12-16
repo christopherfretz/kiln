@@ -4442,14 +4442,8 @@ enum SkippedIncSiteResolution {
 enum SkippedChildEdge {
     Opaque,
     NotFound,
-    PlatformSystem {
-        sm_file: Option<FileId>,
-    },
+    PlatformSystem { sm_file: Option<FileId> },
     UserHeader(SkippedTargetKey),
-    /// Already-entered child whose re-inclusion at the skipped site is
-    /// provably a no-op (`#pragma once` or confirmed include guard whose guard
-    /// macro is live-defined and untouched before the site; closure proofs only).
-    GuardedNoop,
 }
 
 /// Pass-1 raw lex output for one unique skipped non-platform header (memoized
@@ -4599,8 +4593,6 @@ impl SkippedHeaderCache {
                     table,
                     deferred,
                     0,
-                    None,
-                    None,
                 ) {
                     self.record_skipped_sites(&root, site_hash, witness, table);
                     SkippedIncSiteResolution::UserHeader { root }
@@ -4668,52 +4660,37 @@ impl SkippedHeaderCache {
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    fn lex_transitive(
+    fn lex_single_file(
         &mut self,
-        sm: &SourceManager,
-        lookup: &dyn SkippedIncludeLookup,
         interner: &Interner,
         opts: LexOptions,
-        hdr: ResolvedSkippedHeader,
+        hdr: &ResolvedSkippedHeader,
         witness: Option<CondWitness>,
         outer_non_live: Option<CondWitness>,
         site_hash: Loc,
         file_guard_sites: &FxHashMap<FileId, (u32, u32)>,
         table: &mut NameTable,
         deferred: &mut Pass1Deferred,
-        depth: usize,
-        closure_noop_files: Option<&FxHashMap<FileId, Option<String>>>,
-        mut relied_guards: Option<&mut FxHashSet<String>>,
-    ) -> bool {
-        if self.files.contains_key(&hdr.key) {
-            let mut seen = FxHashSet::default();
-            self.record_cached_macro_ops_a6(&hdr.key, outer_non_live, site_hash, table, &mut seen);
-            return true;
-        }
-        if self.visiting.contains(&hdr.key) {
-            return true;
-        }
-        if depth >= MAX_SKIPPED_DEPTH
-            || self.files_lexed >= MAX_SKIPPED_FILES
+    ) -> Option<(SkippedFileRaw, Vec<PendingSkippedChild>)> {
+        if self.files_lexed >= MAX_SKIPPED_FILES
             || self.bytes_lexed.saturating_add(hdr.text.len()) > MAX_SKIPPED_BYTES
             || self.tokens_lexed >= MAX_SKIPPED_TOKENS
         {
             self.any_budget_exceeded = true;
-            return false;
+            return None;
         }
         let Ok(sfid) = self.scratch_sm.add_virtual(&hdr.search_name, hdr.text.to_string()) else {
             self.any_budget_exceeded = true;
-            return false;
+            return None;
         };
         let Some(len) = self.scratch_sm.file_len(sfid) else {
             self.any_budget_exceeded = true;
-            return false;
+            return None;
         };
         let sbase = self.scratch_sm.loc(sfid, 0);
         let own_guard = hdr.sm_file.and_then(|fid| file_guard_sites.get(&fid).copied());
         self.files_lexed += 1;
         self.bytes_lexed += hdr.text.len();
-        self.visiting.insert(hdr.key.clone());
 
         let mut events = Vec::new();
         let mut cond_kinds = Vec::new();
@@ -5036,62 +5013,7 @@ impl SkippedHeaderCache {
             }
         }
 
-        if !budget_exceeded {
-            for (edge_idx, cname, cangled) in pending_children {
-                let lookup_res = if closure_noop_files.is_some() {
-                    lookup.resolve_skipped_readable(sm, &cname, cangled, Some(&hdr.search_name))
-                } else {
-                    lookup.resolve_skipped(sm, &cname, cangled, Some(&hdr.search_name))
-                };
-                let edge = match lookup_res {
-                    SkippedLookupResult::NotFound => SkippedChildEdge::NotFound,
-                    SkippedLookupResult::PlatformSystem { sm_file } => {
-                        SkippedChildEdge::PlatformSystem { sm_file }
-                    }
-                    SkippedLookupResult::Opaque => SkippedChildEdge::Opaque,
-                    SkippedLookupResult::Found(chdr) => {
-                        if let Some(noop_map) = closure_noop_files
-                            && let Some(cfid) = chdr.sm_file
-                            && let Some(guard_opt) = noop_map.get(&cfid)
-                        {
-                            if let (Some(guard_name), Some(out_guards)) =
-                                (guard_opt, relied_guards.as_deref_mut())
-                            {
-                                out_guards.insert(guard_name.clone());
-                            }
-                            SkippedChildEdge::GuardedNoop
-                        } else {
-                            let ckey = chdr.key.clone();
-                            if self.lex_transitive(
-                                sm,
-                                lookup,
-                                interner,
-                                opts,
-                                chdr,
-                                witness,
-                                outer_non_live,
-                                site_hash,
-                                file_guard_sites,
-                                table,
-                                deferred,
-                                depth + 1,
-                                closure_noop_files,
-                                relied_guards.as_deref_mut(),
-                            ) {
-                                SkippedChildEdge::UserHeader(ckey)
-                            } else {
-                                SkippedChildEdge::Opaque
-                            }
-                        }
-                    }
-                };
-                child_edges[edge_idx] = edge;
-            }
-        }
-
-        self.visiting.remove(&hdr.key);
-        self.files.insert(
-            hdr.key,
+        Some((
             SkippedFileRaw {
                 sm_file: hdr.sm_file,
                 budget_exceeded,
@@ -5103,8 +5025,92 @@ impl SkippedHeaderCache {
                 expressions,
                 macro_ops,
             },
-        );
-        !budget_exceeded
+            pending_children,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lex_transitive(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        interner: &Interner,
+        opts: LexOptions,
+        hdr: ResolvedSkippedHeader,
+        witness: Option<CondWitness>,
+        outer_non_live: Option<CondWitness>,
+        site_hash: Loc,
+        file_guard_sites: &FxHashMap<FileId, (u32, u32)>,
+        table: &mut NameTable,
+        deferred: &mut Pass1Deferred,
+        depth: usize,
+    ) -> bool {
+        if self.files.contains_key(&hdr.key) {
+            let mut seen = FxHashSet::default();
+            self.record_cached_macro_ops_a6(&hdr.key, outer_non_live, site_hash, table, &mut seen);
+            return true;
+        }
+        if self.visiting.contains(&hdr.key) {
+            return true;
+        }
+        if depth >= MAX_SKIPPED_DEPTH {
+            self.any_budget_exceeded = true;
+            return false;
+        }
+        let Some((mut raw, pending_children)) = self.lex_single_file(
+            interner,
+            opts,
+            &hdr,
+            witness,
+            outer_non_live,
+            site_hash,
+            file_guard_sites,
+            table,
+            deferred,
+        ) else {
+            return false;
+        };
+        self.visiting.insert(hdr.key.clone());
+
+        if !raw.budget_exceeded {
+            for (edge_idx, cname, cangled) in pending_children {
+                let edge = match lookup.resolve_skipped(sm, &cname, cangled, Some(&hdr.search_name))
+                {
+                    SkippedLookupResult::NotFound => SkippedChildEdge::NotFound,
+                    SkippedLookupResult::PlatformSystem { sm_file } => {
+                        SkippedChildEdge::PlatformSystem { sm_file }
+                    }
+                    SkippedLookupResult::Opaque => SkippedChildEdge::Opaque,
+                    SkippedLookupResult::Found(chdr) => {
+                        let ckey = chdr.key.clone();
+                        if self.lex_transitive(
+                            sm,
+                            lookup,
+                            interner,
+                            opts,
+                            chdr,
+                            witness,
+                            outer_non_live,
+                            site_hash,
+                            file_guard_sites,
+                            table,
+                            deferred,
+                            depth + 1,
+                        ) {
+                            SkippedChildEdge::UserHeader(ckey)
+                        } else {
+                            SkippedChildEdge::Opaque
+                        }
+                    }
+                };
+                raw.child_edges[edge_idx] = edge;
+            }
+        }
+
+        self.visiting.remove(&hdr.key);
+        let ok = !raw.budget_exceeded;
+        self.files.insert(hdr.key, raw);
+        ok
     }
 
     /// True iff any skipped `#include` site (or transitive child edge) could
@@ -5144,9 +5150,7 @@ impl SkippedHeaderCache {
         raw.child_edges.iter().any(|edge| match edge {
             SkippedChildEdge::Opaque => true,
             SkippedChildEdge::UserHeader(ckey) => self.file_reaches_unread(ckey, seen),
-            SkippedChildEdge::NotFound
-            | SkippedChildEdge::PlatformSystem { .. }
-            | SkippedChildEdge::GuardedNoop => false,
+            SkippedChildEdge::NotFound | SkippedChildEdge::PlatformSystem { .. } => false,
         })
     }
 
@@ -5233,8 +5237,7 @@ impl SkippedHeaderCache {
                                 SkippedChildEdge::NotFound => direct_not_found = true,
                                 SkippedChildEdge::UserHeader(ck) => top_children.push(ck),
                                 SkippedChildEdge::Opaque
-                                | SkippedChildEdge::PlatformSystem { .. }
-                                | SkippedChildEdge::GuardedNoop => {}
+                                | SkippedChildEdge::PlatformSystem { .. } => {}
                             }
                         }
                     }
@@ -6113,7 +6116,6 @@ fn eval_skipped_file_local(
                             }
                         }
                     }
-                    SkippedChildEdge::GuardedNoop => {}
                     SkippedChildEdge::UserHeader(ck) => {
                         let child_imp = impossible_map.get(ck).copied().unwrap_or(false);
                         if child_imp {
@@ -19613,190 +19615,531 @@ fn skipped_include_is_a2_platform(
     )
 }
 
-/// Returns the map of already-entered files whose re-inclusion at `sinc_hash`
-/// is provably a no-op:
-/// - `fid -> None` when `fid` executed an unconditional (or guard-only)
+type PendingSkippedChild = (usize, String, bool);
+
+/// Per-file entry in [`NoopFileTable`] recording when an already-entered file
+/// becomes a provable no-op on re-inclusion.
+#[derive(Default)]
+struct NoopFileEntry {
+    /// Earliest valid `#pragma once` location in this file (by `tu_cmp`).
+    once_loc: Option<Loc>,
+    /// Earliest confirmed file-wide include guard `(live_def_hash, guard_name)`
+    /// whose guard macro is untainted in the live TU.
+    guard: Option<(Loc, String)>,
+}
+
+/// Per-TU table of already-entered files whose re-inclusion at a skipped
+/// `#include` site `sinc_hash` is provably a no-op:
+/// - `Some(None)` when the file executed an unconditional (or guard-only)
 ///   `#pragma once` strictly before `sinc_hash`; OR
-/// - `fid -> Some(guard_name)` when `fid` has a confirmed single-arm include
+/// - `Some(Some(guard_name))` when the file has a confirmed single-arm include
 ///   guard (`cond.is_guard()`) whose guard macro `guard_name` has its sole live
 ///   `DefSource::File` `#define` directly under that guard strictly before
 ///   `sinc_hash`, with no live `#undef`, `-U`, `push_macro`/`pop_macro`, or
 ///   skipped `#define`/`#undef` touching `guard_name`.
-fn already_entered_noop_files(
-    sm: &SourceManager,
-    pp: &PpRecord,
-    index: &NeutralityIndex<'_>,
-    sinc_hash: Loc,
-) -> FxHashMap<FileId, Option<String>> {
-    let mut noop: FxHashMap<FileId, Option<String>> = FxHashMap::default();
-    for &once_loc in pp.onces() {
-        let Some((fid, _)) = sm.offset_of(once_loc) else {
-            continue;
-        };
-        if kiln_ast::decl_order::tu_cmp(sm, once_loc, sinc_hash) != std::cmp::Ordering::Less {
-            continue;
-        }
-        if !pp.cond_at(sm, once_loc).is_none_or(|c| pp.cond(c).is_guard()) {
-            continue;
-        }
-        noop.insert(fid, None);
-    }
-    for (idx, cond) in pp.conds().iter().enumerate() {
-        // `cond.is_guard()` (set by the preprocessor's multiple-include
-        // optimizer) guarantees a single-arm file-wide guard closing at EOF.
-        if !cond.is_guard() || cond.outcome() != CondOutcome::Taken {
-            continue;
-        }
-        let Some((fid, _)) = sm.offset_of(cond.hash) else {
-            continue;
-        };
-        if noop.contains_key(&fid) {
-            continue;
-        }
-        let Some(guard_name) = taken_ifndef_guard_name(sm, index.opts, cond) else {
-            continue;
-        };
-        let cix = CondIx::from_index(idx);
-        let Some([live_def]) = index.defs_by_name.get(guard_name.as_str()).map(Vec::as_slice)
-        else {
-            continue;
-        };
-        // `pp.cond_at(sm, live_def.hash) == Some(cix)` guarantees `live_def` is
-        // a `DefSource::File` `#define` inside `fid` directly under `cix`.
-        if pp.cond_at(sm, live_def.hash) != Some(cix)
-            || kiln_ast::decl_order::tu_cmp(sm, live_def.hash, sinc_hash)
-                != std::cmp::Ordering::Less
-        {
-            continue;
-        }
-        if pp.undefs().iter().any(|u| index.syms.as_str(u.name) == guard_name)
-            || pp.stack_events().iter().any(|s| index.syms.as_str(s.name) == guard_name)
-            || pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name.as_str()))
-        {
-            continue;
-        }
-        noop.insert(fid, Some(guard_name));
-    }
-    noop
+///
+/// Built once lazily per `PlacementIndex`; `epoch(sm, sinc_hash)` partitions
+/// all threshold locations in `tu_cmp` order so any two sites with the same
+/// epoch observe the exact same `lookup` result for every `FileId`.
+struct NoopFileTable {
+    by_file: FxHashMap<FileId, NoopFileEntry>,
+    sorted_thresholds: Vec<Loc>,
 }
 
-/// Proves without relying on A2' that a resolved skipped `Found(fid)` header's
-/// full transitive include closure (recursing through both user and
-/// `PlatformSystem` children via [`SkippedHeaderCache`], skipping only
-/// already-entered children whose re-inclusion at `sinc_hash` is provably a
-/// no-op) cannot define, `#undef`, or `push_macro`/`pop_macro` any macro in
-/// `watched_names`, nor `#undef` / push-pop any relied-upon include guard.
-#[allow(clippy::too_many_lines)]
-fn skipped_include_closure_is_inert_for(
-    index: &NeutralityIndex<'_>,
-    pp: &PpRecord,
-    sinc_hash: Loc,
-    fid: FileId,
-    watched_names: &[&str],
-) -> bool {
-    let sm = index.sm;
-    let Some(lookup) = pp.skipped_include_lookup() else {
-        return false;
-    };
-    let path = sm.include_search_name(fid);
-    let SkippedLookupResult::Found(hdr) =
-        lookup.resolve_skipped_readable(sm, path, path.starts_with('/'), None)
-    else {
-        return false;
-    };
-    if hdr.sm_file != Some(fid) {
-        return false;
-    }
-    let noop_files = already_entered_noop_files(sm, pp, index, sinc_hash);
-    let mut relied_guards: FxHashSet<String> = FxHashSet::default();
-    let interner = Interner::new();
-    let watched: FxHashSet<Symbol> = watched_names.iter().map(|n| interner.intern(n)).collect();
-    let pragma_op_sym = interner.intern("_Pragma");
-    let ms_pragma_sym = interner.intern("__pragma");
-    let mut cache = SkippedHeaderCache::new();
-    let mut table = NameTable::new();
-    let mut deferred = Pass1Deferred::default();
-    let empty_guards = FxHashMap::default();
-    let root_key = hdr.key.clone();
-    if !cache.lex_transitive(
-        sm,
-        lookup.as_ref(),
-        &interner,
-        index.opts,
-        hdr,
-        None,
-        None,
-        Loc::INVALID,
-        &empty_guards,
-        &mut table,
-        &mut deferred,
-        0,
-        Some(&noop_files),
-        Some(&mut relied_guards),
-    ) {
-        return false;
-    }
-    let relied_guard_syms: FxHashSet<Symbol> =
-        relied_guards.iter().map(|n| interner.intern(n)).collect();
-    if cache.any_budget_exceeded
-        || table.all_unstable
-        || watched.iter().any(|s| table.pragma_pushed_or_popped.contains(s))
-        || relied_guard_syms.iter().any(|s| table.pragma_pushed_or_popped.contains(s))
-        || table
-            .entries
-            .values()
-            .any(|e| e.has_non_inert_pragma || e.body_refs.contains(&ms_pragma_sym))
-    {
-        return false;
-    }
-    let mut stack = vec![root_key];
-    let mut visited = FxHashSet::default();
-    while let Some(key) = stack.pop() {
-        if !visited.insert(key.clone()) {
-            continue;
+enum NoopReason<'a> {
+    PragmaOnce,
+    Guard(&'a str),
+}
+
+impl NoopFileTable {
+    fn build(sm: &SourceManager, pp: &PpRecord, index: &NeutralityIndex<'_>) -> Self {
+        let mut by_file: FxHashMap<FileId, NoopFileEntry> = FxHashMap::default();
+        for &once_loc in pp.onces() {
+            let Some((fid, _)) = sm.offset_of(once_loc) else {
+                continue;
+            };
+            if !pp.cond_at(sm, once_loc).is_none_or(|c| pp.cond(c).is_guard()) {
+                continue;
+            }
+            let slot = &mut by_file.entry(fid).or_default().once_loc;
+            if slot.is_none_or(|prev| {
+                kiln_ast::decl_order::tu_cmp(sm, once_loc, prev) == std::cmp::Ordering::Less
+            }) {
+                *slot = Some(once_loc);
+            }
         }
-        let Some(raw) = cache.files.get(&key) else {
+        let mut tainted: FxHashSet<&str> = FxHashSet::default();
+        for u in pp.undefs() {
+            tainted.insert(index.syms.as_str(u.name));
+        }
+        for s in pp.stack_events() {
+            tainted.insert(index.syms.as_str(s.name));
+        }
+        for r in pp.skipped_macros() {
+            if let Some(name) = r.name() {
+                tainted.insert(name);
+            }
+        }
+        for (idx, cond) in pp.conds().iter().enumerate() {
+            // `cond.is_guard()` (set by the preprocessor's multiple-include
+            // optimizer) guarantees a single-arm file-wide guard closing at EOF.
+            if !cond.is_guard() || cond.outcome() != CondOutcome::Taken {
+                continue;
+            }
+            let Some((fid, _)) = sm.offset_of(cond.hash) else {
+                continue;
+            };
+            let Some(guard_name) = taken_ifndef_guard_name(sm, index.opts, cond) else {
+                continue;
+            };
+            let cix = CondIx::from_index(idx);
+            let Some([live_def]) = index.defs_by_name.get(guard_name.as_str()).map(Vec::as_slice)
+            else {
+                continue;
+            };
+            // `pp.cond_at(sm, live_def.hash) == Some(cix)` guarantees `live_def` is
+            // a `DefSource::File` `#define` inside `fid` directly under `cix`.
+            if pp.cond_at(sm, live_def.hash) != Some(cix) || tainted.contains(guard_name.as_str()) {
+                continue;
+            }
+            let slot = &mut by_file.entry(fid).or_default().guard;
+            if slot.as_ref().is_none_or(|(prev, _)| {
+                kiln_ast::decl_order::tu_cmp(sm, live_def.hash, *prev) == std::cmp::Ordering::Less
+            }) {
+                *slot = Some((live_def.hash, guard_name));
+            }
+        }
+        let mut sorted_thresholds = Vec::with_capacity(by_file.len());
+        for entry in by_file.values() {
+            if let Some(loc) = entry.once_loc {
+                sorted_thresholds.push(loc);
+            }
+            if let Some((loc, _)) = &entry.guard {
+                sorted_thresholds.push(*loc);
+            }
+        }
+        sorted_thresholds.sort_by(|&a, &b| kiln_ast::decl_order::tu_cmp(sm, a, b));
+        Self { by_file, sorted_thresholds }
+    }
+
+    fn epoch(&self, sm: &SourceManager, sinc_hash: Loc) -> usize {
+        self.sorted_thresholds.partition_point(|&loc| {
+            kiln_ast::decl_order::tu_cmp(sm, loc, sinc_hash) == std::cmp::Ordering::Less
+        })
+    }
+
+    fn lookup(&self, sm: &SourceManager, fid: FileId, sinc_hash: Loc) -> Option<NoopReason<'_>> {
+        let entry = self.by_file.get(&fid)?;
+        if entry.once_loc.is_some_and(|loc| {
+            kiln_ast::decl_order::tu_cmp(sm, loc, sinc_hash) == std::cmp::Ordering::Less
+        }) {
+            return Some(NoopReason::PragmaOnce);
+        }
+        if let Some((loc, ref name)) = entry.guard
+            && kiln_ast::decl_order::tu_cmp(sm, loc, sinc_hash) == std::cmp::Ordering::Less
+        {
+            return Some(NoopReason::Guard(name.as_str()));
+        }
+        None
+    }
+}
+
+/// Site-independent summary of a single header lexed via
+/// [`SkippedHeaderCache::lex_single_file`] for `StdintClosure` proofs.
+struct ClosureFileSummary {
+    search_name: String,
+    bytes: usize,
+    tokens: usize,
+    locally_bad: bool,
+    /// `name -> (has_define, has_undef)` observed anywhere in this file.
+    macro_ops: FxHashMap<String, (bool, bool)>,
+    pragma_pushed_or_popped: FxHashSet<String>,
+    pending_children: Vec<(String, bool)>,
+}
+
+/// Lazy readable-header load state for a resolved [`CachedEdge::Target`].
+#[derive(Clone)]
+enum EdgeLoadState {
+    Unloaded,
+    Loaded(SkippedTargetKey),
+    Failed,
+}
+
+/// Cached resolution of one literal `#include` directive inside a closure file.
+enum CachedEdge {
+    /// Unresolvable (`NotFound` or `Opaque`) — always fails closed.
+    Bad,
+    /// Resolved target: `sm_file` allows skipping as an already-entered no-op
+    /// without reading disk; `loaded` caches the readable summary key once
+    /// traversed (`Failed` means `resolve_skipped_readable` could not read it
+    /// and fails closed whenever traversed).
+    Target { sm_file: Option<FileId>, loaded: EdgeLoadState },
+}
+
+/// Lazy per-unit cache backing `StdintClosure` transitive-closure proofs
+/// (stored on `PlacementIndex` via [`a7::stdint_closure`]).
+///
+/// Separates site-independent per-file lexing ([`ClosureFileSummary`]) from
+/// site-dependent already-entered no-op checks ([`NoopFileTable`]) and memoizes
+/// verdicts by `(root_fid, watched_names, noop_epoch)`.
+struct StdintClosureCache {
+    noop: NoopFileTable,
+    roots: FxHashMap<FileId, Option<SkippedTargetKey>>,
+    summaries: FxHashMap<SkippedTargetKey, ClosureFileSummary>,
+    resolved_edges: FxHashMap<(String, String, bool), CachedEdge>,
+    verdicts: FxHashMap<(FileId, Vec<String>, usize), bool>,
+}
+
+impl StdintClosureCache {
+    fn new(sm: &SourceManager, pp: &PpRecord, index: &NeutralityIndex<'_>) -> Self {
+        Self {
+            noop: NoopFileTable::build(sm, pp, index),
+            roots: FxHashMap::default(),
+            summaries: FxHashMap::default(),
+            resolved_edges: FxHashMap::default(),
+            verdicts: FxHashMap::default(),
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn load_summary(&mut self, opts: LexOptions, hdr: &ResolvedSkippedHeader) -> SkippedTargetKey {
+        let key = hdr.key.clone();
+        if self.summaries.contains_key(&key) {
+            return key;
+        }
+        let interner = Interner::new();
+        let pragma_op_sym = interner.intern("_Pragma");
+        let ms_pragma_sym = interner.intern("__pragma");
+        let mut cache = SkippedHeaderCache::new();
+        let mut table = NameTable::new();
+        let mut deferred = Pass1Deferred::default();
+        let empty_guards = FxHashMap::default();
+        let Some((raw, pending_children)) = cache.lex_single_file(
+            &interner,
+            opts,
+            hdr,
+            None,
+            None,
+            Loc::INVALID,
+            &empty_guards,
+            &mut table,
+            &mut deferred,
+        ) else {
+            self.summaries.insert(
+                key.clone(),
+                ClosureFileSummary {
+                    search_name: hdr.search_name.clone(),
+                    bytes: hdr.text.len(),
+                    tokens: cache.tokens_lexed,
+                    locally_bad: true,
+                    macro_ops: FxHashMap::default(),
+                    pragma_pushed_or_popped: FxHashSet::default(),
+                    pending_children: Vec::new(),
+                },
+            );
+            return key;
+        };
+
+        // Defensive fail-closed invariant: `cache.any_budget_exceeded` tracks
+        // `raw.budget_exceeded` for this single-file lex; checking both ensures
+        // any future budget failure path rejects the summary.
+        let mut locally_bad = cache.any_budget_exceeded
+            || raw.budget_exceeded
+            || raw.has_lex_error
+            || table.all_unstable
+            || raw.child_edges.len() != pending_children.len()
+            || table
+                .entries
+                .values()
+                .any(|e| e.has_non_inert_pragma || e.body_refs.contains(&ms_pragma_sym));
+
+        if !locally_bad {
+            for (idx, ev) in raw.events.iter().enumerate() {
+                match *ev {
+                    ScanEvent::NonInertDir { .. } => {
+                        locally_bad = true;
+                        break;
+                    }
+                    ScanEvent::Ident { sym, .. } if sym == ms_pragma_sym => {
+                        locally_bad = true;
+                        break;
+                    }
+                    ScanEvent::Ident { sym, .. } if sym == pragma_op_sym => {
+                        let plain_lit = matches!(
+                            raw.events.get(idx + 1..idx + 4),
+                            Some([
+                                ScanEvent::Punct { punct: Punct::LParen, .. },
+                                ScanEvent::StringTok { .. },
+                                ScanEvent::Punct { punct: Punct::RParen, .. },
+                            ])
+                        );
+                        if !plain_lit {
+                            locally_bad = true;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut macro_ops: FxHashMap<String, (bool, bool)> = FxHashMap::default();
+        for &(sym, is_def) in &raw.macro_ops {
+            let entry = macro_ops.entry(interner.as_str(sym).to_owned()).or_insert((false, false));
+            if is_def {
+                entry.0 = true;
+            } else {
+                entry.1 = true;
+            }
+        }
+        let pragma_pushed_or_popped: FxHashSet<String> = table
+            .pragma_pushed_or_popped
+            .into_iter()
+            .map(|sym| interner.as_str(sym).to_owned())
+            .collect();
+        let pending_children: Vec<(String, bool)> =
+            pending_children.into_iter().map(|(_, cname, cangled)| (cname, cangled)).collect();
+
+        self.summaries.insert(
+            key.clone(),
+            ClosureFileSummary {
+                search_name: hdr.search_name.clone(),
+                bytes: hdr.text.len(),
+                tokens: cache.tokens_lexed,
+                locally_bad,
+                macro_ops,
+                pragma_pushed_or_popped,
+                pending_children,
+            },
+        );
+        key
+    }
+
+    fn resolve_root(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        opts: LexOptions,
+        fid: FileId,
+    ) -> Option<SkippedTargetKey> {
+        if let Some(cached) = self.roots.get(&fid) {
+            return cached.clone();
+        }
+        let path = sm.include_search_name(fid);
+        let resolved = match lookup.resolve_skipped_readable(sm, path, path.starts_with('/'), None)
+        {
+            // Defensive fail-closed invariant: `resolve_skipped_readable` on a
+            // loaded `FileId`'s search name normally maps back to `Some(fid)`;
+            // verifying `hdr.sm_file == Some(fid)` guards against path aliasing
+            // or shadowing in custom lookup implementations.
+            SkippedLookupResult::Found(hdr) if hdr.sm_file == Some(fid) => {
+                Some(self.load_summary(opts, &hdr))
+            }
+            _ => None,
+        };
+        self.roots.insert(fid, resolved.clone());
+        resolved
+    }
+
+    /// Proves without relying on A2' that a resolved skipped `Found(fid)`
+    /// header's full transitive include closure (recursing through both user
+    /// and `PlatformSystem` children, skipping only already-entered children
+    /// whose re-inclusion at `sinc_hash` is provably a no-op) cannot define,
+    /// `#undef`, or `push_macro`/`pop_macro` any macro in `watched_names`, nor
+    /// `#undef` / push-pop any relied-upon include guard.
+    #[allow(clippy::too_many_lines)]
+    fn is_inert_for(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        opts: LexOptions,
+        sinc_hash: Loc,
+        fid: FileId,
+        watched_names: &[&str],
+    ) -> bool {
+        let noop_epoch = self.noop.epoch(sm, sinc_hash);
+        let mut watched_key: Vec<String> = watched_names.iter().map(|s| (*s).to_owned()).collect();
+        if watched_key.len() > 1 {
+            watched_key.sort();
+            watched_key.dedup();
+        }
+        let verdict_key = (fid, watched_key, noop_epoch);
+        if let Some(&cached) = self.verdicts.get(&verdict_key) {
+            return cached;
+        }
+        let verdict = self.eval_closure(sm, lookup, opts, sinc_hash, fid, watched_names);
+        self.verdicts.insert(verdict_key, verdict);
+        verdict
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn eval_closure(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        opts: LexOptions,
+        sinc_hash: Loc,
+        fid: FileId,
+        watched_names: &[&str],
+    ) -> bool {
+        let Some(root_key) = self.resolve_root(sm, lookup, opts, fid) else {
             return false;
         };
-        if raw.has_lex_error {
-            return false;
-        }
-        if raw.macro_ops.iter().any(|&(sym, is_def)| {
-            watched.contains(&sym) || (!is_def && relied_guard_syms.contains(&sym))
-        }) {
-            return false;
-        }
-        for (idx, ev) in raw.events.iter().enumerate() {
-            match *ev {
-                ScanEvent::NonInertDir { .. } => return false,
-                ScanEvent::Ident { sym, .. } if sym == ms_pragma_sym => return false,
-                ScanEvent::Ident { sym, .. } if sym == pragma_op_sym => {
-                    let plain_lit = matches!(
-                        raw.events.get(idx + 1..idx + 4),
-                        Some([
-                            ScanEvent::Punct { punct: Punct::LParen, .. },
-                            ScanEvent::StringTok { .. },
-                            ScanEvent::Punct { punct: Punct::RParen, .. },
-                        ])
-                    );
-                    if !plain_lit {
-                        return false;
-                    }
+        let mut stack: Vec<(SkippedTargetKey, usize)> = vec![(root_key, 0)];
+        let mut visited: FxHashSet<SkippedTargetKey> = FxHashSet::default();
+        let mut visited_order: Vec<SkippedTargetKey> = Vec::new();
+        let mut relied_guards: FxHashSet<String> = FxHashSet::default();
+        let mut files_visited: usize = 0;
+        let mut bytes_visited: usize = 0;
+        let mut tokens_visited: usize = 0;
+
+        while let Some((key, depth)) = stack.pop() {
+            if !visited.insert(key.clone()) {
+                continue;
+            }
+            if depth >= MAX_SKIPPED_DEPTH || files_visited >= MAX_SKIPPED_FILES {
+                return false;
+            }
+            let Some(summary) = self.summaries.get(&key) else {
+                return false;
+            };
+            if summary.locally_bad
+                || bytes_visited.saturating_add(summary.bytes) > MAX_SKIPPED_BYTES
+                || tokens_visited.saturating_add(summary.tokens) > MAX_SKIPPED_TOKENS
+            {
+                return false;
+            }
+            if watched_names.iter().any(|&w| {
+                summary.macro_ops.contains_key(w) || summary.pragma_pushed_or_popped.contains(w)
+            }) {
+                return false;
+            }
+            files_visited += 1;
+            bytes_visited += summary.bytes;
+            tokens_visited += summary.tokens;
+            let includer = summary.search_name.clone();
+            let children = summary.pending_children.clone();
+            visited_order.push(key);
+
+            for (cname, cangled) in children {
+                // Angled `#include <...>` lookup ignores the includer directory
+                // ([cpp.include]/2), so share its cached edge across all files.
+                let edge_key = (
+                    if cangled { String::new() } else { includer.clone() },
+                    cname.clone(),
+                    cangled,
+                );
+                let inc_arg = if cangled { None } else { Some(includer.as_str()) };
+                if !self.resolved_edges.contains_key(&edge_key) {
+                    let edge = match lookup.resolve_skipped(sm, &cname, cangled, inc_arg) {
+                        SkippedLookupResult::NotFound | SkippedLookupResult::Opaque => {
+                            CachedEdge::Bad
+                        }
+                        SkippedLookupResult::PlatformSystem { sm_file } => {
+                            CachedEdge::Target { sm_file, loaded: EdgeLoadState::Unloaded }
+                        }
+                        SkippedLookupResult::Found(chdr) => {
+                            if chdr
+                                .sm_file
+                                .is_some_and(|cfid| self.noop.lookup(sm, cfid, sinc_hash).is_some())
+                            {
+                                CachedEdge::Target {
+                                    sm_file: chdr.sm_file,
+                                    loaded: EdgeLoadState::Unloaded,
+                                }
+                            } else {
+                                let ckey = self.load_summary(opts, &chdr);
+                                CachedEdge::Target {
+                                    sm_file: chdr.sm_file,
+                                    loaded: EdgeLoadState::Loaded(ckey),
+                                }
+                            }
+                        }
+                    };
+                    self.resolved_edges.insert(edge_key.clone(), edge);
                 }
-                _ => {}
+
+                let (sm_file, loaded) = match self.resolved_edges.get(&edge_key) {
+                    Some(CachedEdge::Target { sm_file, loaded }) => (*sm_file, loaded.clone()),
+                    _ => return false,
+                };
+                if let Some(cfid) = sm_file
+                    && let Some(reason) = self.noop.lookup(sm, cfid, sinc_hash)
+                {
+                    if let NoopReason::Guard(guard_name) = reason {
+                        relied_guards.insert(guard_name.to_owned());
+                    }
+                    continue;
+                }
+                let child_key = match loaded {
+                    EdgeLoadState::Loaded(ckey) => ckey,
+                    EdgeLoadState::Failed => return false,
+                    EdgeLoadState::Unloaded => {
+                        if let SkippedLookupResult::Found(chdr) =
+                            lookup.resolve_skipped_readable(sm, &cname, cangled, inc_arg)
+                        {
+                            let ckey = self.load_summary(opts, &chdr);
+                            self.resolved_edges.insert(
+                                edge_key,
+                                CachedEdge::Target {
+                                    sm_file: chdr.sm_file,
+                                    loaded: EdgeLoadState::Loaded(ckey.clone()),
+                                },
+                            );
+                            ckey
+                        } else {
+                            self.resolved_edges.insert(
+                                edge_key,
+                                CachedEdge::Target { sm_file, loaded: EdgeLoadState::Failed },
+                            );
+                            return false;
+                        }
+                    }
+                };
+                stack.push((child_key, depth + 1));
             }
         }
-        for edge in &raw.child_edges {
-            match edge {
-                SkippedChildEdge::UserHeader(ckey) => stack.push(ckey.clone()),
-                SkippedChildEdge::GuardedNoop => {}
-                SkippedChildEdge::Opaque
-                | SkippedChildEdge::NotFound
-                | SkippedChildEdge::PlatformSystem { .. } => return false,
+
+        if !relied_guards.is_empty() {
+            for key in &visited_order {
+                let Some(summary) = self.summaries.get(key) else {
+                    return false;
+                };
+                if relied_guards.iter().any(|g| {
+                    summary.macro_ops.get(g).is_some_and(|&(_, has_undef)| has_undef)
+                        || summary.pragma_pushed_or_popped.contains(g)
+                }) {
+                    return false;
+                }
             }
+        }
+        true
+    }
+}
+
+enum ClosureCacheGuard<'a> {
+    Cached(std::sync::MutexGuard<'a, StdintClosureCache>),
+    Local(StdintClosureCache),
+}
+
+impl std::ops::Deref for ClosureCacheGuard<'_> {
+    type Target = StdintClosureCache;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Cached(g) => g,
+            Self::Local(c) => c,
         }
     }
-    true
+}
+
+impl std::ops::DerefMut for ClosureCacheGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Cached(g) => g,
+            Self::Local(c) => c,
+        }
+    }
 }
 
 /// Checks the alternatives of live computed includes as well as
@@ -19816,6 +20159,7 @@ fn skipped_include_closure_is_inert_for(
 ///   is eligible under A2' (`macro_is_non_system`), a skipped angled
 ///   platform-system include is exempted under A2' and explicitly records
 ///   `PlacementAssumptions::A2_PLATFORM` in `assumptions`.
+#[allow(clippy::too_many_lines)]
 fn check_skipped_inclusions_for_neutrality<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     index: &NeutralityIndex<'_>,
@@ -19829,6 +20173,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     let mut assumptions = PlacementAssumptions::NONE;
     let mut extra_a6 = A6Deps::None;
     let allow_a2: OnceCell<Option<A6Deps>> = OnceCell::new();
+    let mut closure_cache: Option<ClosureCacheGuard<'_>> = None;
     for sinc in pp.skipped_inclusions() {
         if skipped_unentered(sinc, entered_files) {
             if !options.a6_observed_configurations {
@@ -19845,9 +20190,33 @@ fn check_skipped_inclusions_for_neutrality<'a>(
                 A2NeutralityMode::StdintClosure(watched) => {
                     if skipped_include_is_a2_platform(sm, pp, sinc)
                         && let SkippedIncResolution::Found(fid) = sinc.resolution
-                        && skipped_include_closure_is_inert_for(index, pp, sinc.hash, fid, watched)
+                        && let Some(lookup) = pp.skipped_include_lookup()
                     {
-                        continue;
+                        let cache = closure_cache.get_or_insert_with(|| {
+                            if let Some(pindex) =
+                                index.ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
+                                    super::source_instances(sm, pp)
+                                })
+                            {
+                                ClosureCacheGuard::Cached(
+                                    a7::stdint_closure(sm, pp, index, pindex)
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                                )
+                            } else {
+                                ClosureCacheGuard::Local(StdintClosureCache::new(sm, pp, index))
+                            }
+                        });
+                        if cache.is_inert_for(
+                            sm,
+                            lookup.as_ref(),
+                            index.opts,
+                            sinc.hash,
+                            fid,
+                            watched,
+                        ) {
+                            continue;
+                        }
                     }
                 }
                 A2NeutralityMode::NonSystem(root) => {

@@ -3736,15 +3736,20 @@ The position must satisfy each step in order.
          `UINT32_MAX` or `UINT64_MAX` with no user `#define`), an angled
          `PlatformSystem` skipped `Found` `#include` is still exempt **without**
          recording `A2_PLATFORM` only when its full transitive include closure
-         in the skipped-header cache—recursing through both user and
-         `PlatformSystem` child `#include` edges (with cycle tracking) and
-         skipping an already-entered child only when its re-inclusion at the
-         skipped site is provably a no-op (either an unconditional/guard-only
-         `#pragma once` before the site, or a confirmed single-arm include guard
-         whose guard macro has its sole live `DefSource::File` `#define`
-         directly under that guard before the site, with no live/skipped
-         `#undef`, `-U`, skipped `#define`, or `push_macro`/`pop_macro` in the
-         unit or inside the closure itself)—lexes cleanly within budget with
+         in the skipped-header cache—resolved via
+         `kiln_pp::SkippedIncludeLookup::resolve_skipped_readable` (defaulted to
+         `resolve_skipped`, so external implementors relying on the default fail
+         closed on non-leaf closures), recursing through both user and
+         `PlatformSystem` child `#include` edges (with cycle tracking and lazy
+         per-unit caching of site-independent file summaries, entered-no-op
+         thresholds, and `(root, watched, noop_epoch)` verdicts on
+         `PlacementIndex`) and skipping an already-entered child only when its
+         re-inclusion at the skipped site is provably a no-op (either an
+         unconditional/guard-only `#pragma once` before the site, or a confirmed
+         single-arm include guard whose guard macro has its sole live
+         `DefSource::File` `#define` directly under that guard before the site,
+         with no live/skipped `#undef`, `-U`, skipped `#define`, or
+         `push_macro`/`pop_macro` in the unit or inside the closure itself)—lexes cleanly within budget with
          every reached `#include` resolved (rejecting `NotFound`, `Opaque`,
          `#include_next`, `#import`, and computed `#include`), contains no
          `#define`, `#undef`, or `push_macro`/`pop_macro` naming the queried

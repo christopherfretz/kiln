@@ -2727,3 +2727,225 @@ fn wp5380_live_vs_skipped_stdarg_and_sys_stat_pairs() {
         });
     }
 }
+
+/// When the unit's configuration-scope open-name set falls closed (`None`, e.g.
+/// because of `#define HASX defined(SOMETHING)` used in `#if HASX`), A2'(ii)
+/// must fail closed (`is_open() == Some(false)`) and keep a skipped platform
+/// header that redefines `UINT64_MAX` charged with no `A2_PLATFORM`.
+#[test]
+fn wp5380_stdint_fail_closed_open_names_keeps_skipped_platform_include() {
+    let dir = scratch::scratch("wp5380-stdint-fail-closed-open");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(
+        sys_dir.join("winstuff.h"),
+        "#undef UINT64_MAX\n#define UINT64_MAX extern \"C\" {\n",
+    )
+    .unwrap();
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let isys = ["-isystem", sys_arg.as_str()];
+    let isys_win = ["-isystem", sys_arg.as_str(), "-D_WIN32"];
+    let src = "\
+#include <stdint.h>
+#define HASX defined(SOMETHING)
+#if HASX
+int x;
+#endif
+#ifdef UINT64_MAX
+int has64;
+#endif
+#ifdef _WIN32
+#include <winstuff.h>
+#endif
+namespace n { int moved(); }
+";
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &isys, src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert!(
+                !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat} fail-closed open_names must not assume A2_PLATFORM: {nev:?}"
+            );
+            assert_eq!(
+                nev.assumptions,
+                PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                "{compat}"
+            );
+            let arms = nev.assumed_observed_arms.known().unwrap();
+            assert!(
+                arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include <winstuff.h>"
+                )),
+                "{compat} fail-closed open_names must keep <winstuff.h> charged: {arms:?}"
+            );
+        });
+
+        // Soundness witness: with `-D_WIN32`, `<winstuff.h>` is live and makes
+        // `UINT64_MAX` NonNeutral.
+        with_resolved_front_end(&dir, compat, &isys_win, src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert!(
+                matches!(nev.verdict, ExternalMacroNeutrality::NonNeutral(_)),
+                "{compat} -D_WIN32 must be NonNeutral: {nev:?}"
+            );
+        });
+    }
+}
+
+/// When `<stdint.h>` is pulled in through `#import` rather than an ordinary
+/// `#include` chain, `is_audited_platform_stdint_macro` must reject it via
+/// `!ordinary_file` and fall back to the transitive-closure check rather than
+/// granting A2'.
+#[test]
+fn wp5380_stdint_import_included_keeps_skipped_platform_include() {
+    let dir = scratch::scratch("wp5380-stdint-import-inc");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(sys_dir.join("stdint.h"), "#define UINT64_MAX 18446744073709551615ULL\n")
+        .unwrap();
+    std::fs::write(sys_dir.join("plat_missing_child.h"), "#include <no_such_child.h>\n").unwrap();
+
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let args = ["-isystem", sys_arg.as_str()];
+    let src = "\
+#import <stdint.h>
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#ifdef _WIN32
+#include <plat_missing_child.h>
+#endif
+namespace n { int moved(); }
+";
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &args, src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert!(
+                !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat} #import <stdint.h> must not assume A2_PLATFORM: {nev:?}"
+            );
+            let arms = nev.assumed_observed_arms.known().unwrap();
+            assert!(
+                arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include <plat_missing_child.h>"
+                )),
+                "{compat} #import <stdint.h> must keep <plat_missing_child.h> charged: {arms:?}"
+            );
+        });
+    }
+}
+
+/// Two skipped `#include <plat_stat.h>` sites straddling the live entry of
+/// guarded `<plat_features.h>` must get distinct closure verdicts: the earlier
+/// site cannot treat `<plat_features.h>` as an already-entered no-op and stays
+/// charged, while the later site exempts `<plat_stat.h>`. Repeated queries in
+/// the same unit must return identical evidence from the cached closure state.
+#[test]
+fn wp5380_stdint_closure_noop_epoch_straddling_and_repeat_stability() {
+    let dir = scratch::scratch("wp5380-stdint-closure-epoch");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(
+        sys_dir.join("plat_features.h"),
+        "\
+#ifndef _PLAT_FEAT_H
+#define _PLAT_FEAT_H 1
+#ifdef NEVER_SET
+#include <no_such_feature_child.h>
+#endif
+#endif
+",
+    )
+    .unwrap();
+    std::fs::write(sys_dir.join("plat_stat.h"), "#include <plat_features.h>\n").unwrap();
+
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let isys = ["-isystem", sys_arg.as_str()];
+    let src = "\
+#include <stdint.h>
+#ifdef UINT32_MAX
+int has32;
+#endif
+#ifdef SITE_BEFORE
+#include <plat_stat.h>
+#endif
+#include <plat_features.h>
+#ifdef SITE_AFTER
+#include <plat_stat.h>
+#endif
+namespace n { int moved(); }
+";
+    let feat_inc_off = u32::try_from(before(src, "#include <plat_features.h>")).unwrap();
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &isys, src, |u| {
+            let first = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT32_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            let second = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT32_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(first, second, "{compat} repeated cached query must match exactly");
+            assert_eq!(first.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert!(
+                !first.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat} closure must not assume A2_PLATFORM: {first:?}"
+            );
+            let arms = first.assumed_observed_arms.known().unwrap();
+            let stat_sites: Vec<(u32, u32)> = arms
+                .iter()
+                .filter_map(|a| match a {
+                    WaivedArmTarget::SkippedInclude { include_text, byte_range, .. }
+                        if include_text == "#include <plat_stat.h>" =>
+                    {
+                        Some(*byte_range)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                stat_sites.len(),
+                1,
+                "{compat} expected only SITE_BEFORE charged and SITE_AFTER exempt: {arms:?}"
+            );
+            assert!(
+                stat_sites[0].0 < feat_inc_off,
+                "{compat} charged <plat_stat.h> site must be before <plat_features.h>: {stat_sites:?}"
+            );
+        });
+    }
+}
