@@ -56,25 +56,37 @@ use super::{
     PlacementReason, PlacementSite, UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct PragmaOpsCacheKey {
-    sm_id: u64,
-    sm_files: usize,
-    sm_expansions: u32,
-    syms_id: u64,
-    opts: LexOptions,
-    record_shape: (Option<FileId>, usize, usize, usize, usize, usize, usize, usize),
+// Both indexes follow the same PpRecord mutation and restore lifetime.
+// Building diagnostic evidence must not trigger conditional reach (or vice versa).
+#[derive(Default)]
+struct RecordFacts {
+    reach: OnceLock<compiler_call::ResultForUnit>,
+    directives: OnceLock<provenance::RecordSites>,
 }
 
-impl PragmaOpsCacheKey {
-    fn of(sm: &SourceManager, syms: &Interner, pp: &PpRecord, opts: LexOptions) -> Self {
-        Self {
-            sm_id: sm.instance_id(),
-            sm_files: sm.file_count(),
-            sm_expansions: sm.expansion_count(),
-            syms_id: syms.instance_id(),
+fn record_facts(pp: &PpRecord) -> Option<&RecordFacts> {
+    pp.cached_condition_reach(|| Box::<RecordFacts>::default()).downcast_ref()
+}
+
+type PragmaOpsKey =
+    (LexOptions, usize, (Option<FileId>, usize, usize, usize, usize, usize, usize, usize));
+
+/// Lazily computed `SkippedPragmaState` stored on `PlacementIndex` `Caches`.
+/// Keyed by `(LexOptions, sm.file_count(), PpRecord structural counts)` in
+/// addition to `PlacementIndex`'s own `(decl_extents, sm, pp, expansions)`
+/// stamp so callers with toggled `LexOptions` or newly-added buffers fall back
+/// cleanly instead of observing stale pragma state.
+struct CachedSkippedPragmas {
+    key: PragmaOpsKey,
+    state: SkippedPragmaState,
+}
+
+impl CachedSkippedPragmas {
+    fn key(sm: &SourceManager, pp: &PpRecord, opts: LexOptions) -> PragmaOpsKey {
+        (
             opts,
-            record_shape: (
+            sm.file_count(),
+            (
                 pp.main_file(),
                 pp.prefix_main_files().len(),
                 pp.defs().len(),
@@ -84,82 +96,24 @@ impl PragmaOpsCacheKey {
                 pp.incs().len(),
                 pp.conds().len(),
             ),
-        }
+        )
     }
-}
 
-struct CachedSkippedPragmas {
-    key: PragmaOpsCacheKey,
-    state: SkippedPragmaState,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CondArmMapCacheKey {
-    sm_id: u64,
-    sm_files: usize,
-    sm_expansions: u32,
-    incs_len: usize,
-    conds_len: usize,
-}
-
-impl CondArmMapCacheKey {
-    fn of(sm: &SourceManager, pp: &PpRecord) -> Self {
+    fn build(
+        sm: &SourceManager,
+        syms: &Interner,
+        pp: &PpRecord,
+        opts: LexOptions,
+        all_macro_names: &FxHashSet<&str>,
+    ) -> Self {
         Self {
-            sm_id: sm.instance_id(),
-            sm_files: sm.file_count(),
-            sm_expansions: sm.expansion_count(),
-            incs_len: pp.incs().len(),
-            conds_len: pp.conds().len(),
+            key: Self::key(sm, pp, opts),
+            state: pragma_ops::collect(sm, syms, pp, opts, all_macro_names),
         }
     }
-}
 
-struct CachedCondArmMap {
-    key: CondArmMapCacheKey,
-    map: CondArmMap,
-}
-
-// Per-PpRecord derived summaries that follow the same PpRecord mutation and
-// restore lifetime. Building one summary must not trigger another.
-#[derive(Default)]
-struct RecordFacts {
-    reach: OnceLock<compiler_call::ResultForUnit>,
-    directives: OnceLock<provenance::RecordSites>,
-    skipped_pragmas: OnceLock<CachedSkippedPragmas>,
-    cond_arms: OnceLock<CachedCondArmMap>,
-}
-
-fn record_facts(pp: &PpRecord) -> Option<&RecordFacts> {
-    pp.cached_condition_reach(|| Box::<RecordFacts>::default()).downcast_ref()
-}
-
-/// Lazily borrows the cached per-record [`CondArmMap`], falling back to a
-/// local build if the cache key mismatches.
-struct LazyCondArmMap<'a> {
-    sm: &'a SourceManager,
-    pp: &'a PpRecord,
-    fallback: OnceCell<CondArmMap>,
-}
-
-impl<'a> LazyCondArmMap<'a> {
-    fn new(sm: &'a SourceManager, pp: &'a PpRecord) -> Self {
-        Self { sm, pp, fallback: OnceCell::new() }
-    }
-
-    fn get(&self) -> &CondArmMap {
-        let key = CondArmMapCacheKey::of(self.sm, self.pp);
-        if let Some(facts) = record_facts(self.pp) {
-            let entry = facts.cond_arms.get_or_init(|| CachedCondArmMap {
-                key,
-                map: CondArmMap::build(self.sm, self.pp, &cond_rows_by_instance(self.sm, self.pp)),
-            });
-            if entry.key == key {
-                return &entry.map;
-            }
-        }
-        self.fallback.get_or_init(|| {
-            CondArmMap::build(self.sm, self.pp, &cond_rows_by_instance(self.sm, self.pp))
-        })
+    fn matches(&self, key: PragmaOpsKey) -> Option<&SkippedPragmaState> {
+        (self.key == key).then_some(&self.state)
     }
 }
 
@@ -19682,21 +19636,20 @@ impl<'a> NeutralityIndex<'a> {
     }
 
     pub(super) fn skipped_pragmas(&self) -> &SkippedPragmaState {
-        let key = PragmaOpsCacheKey::of(self.sm, self.syms, self.pp, self.opts);
-        if let Some(facts) = record_facts(self.pp) {
-            let entry = facts.skipped_pragmas.get_or_init(|| CachedSkippedPragmas {
-                key,
-                state: pragma_ops::collect(
-                    self.sm,
-                    self.syms,
-                    self.pp,
-                    self.opts,
-                    &self.all_macro_names,
-                ),
-            });
-            if entry.key == key {
-                return &entry.state;
-            }
+        if let Some(pindex) =
+            self.ast.placement_index(self.sm, std::ptr::from_ref(self.pp).addr(), || {
+                super::source_instances(self.sm, self.pp)
+            })
+            && let Some(state) = a7::skipped_pragmas(
+                self.sm,
+                self.syms,
+                self.pp,
+                self.opts,
+                &self.all_macro_names,
+                pindex,
+            )
+        {
+            return state;
         }
         self.skipped_pragmas_fallback.get_or_init(|| {
             pragma_ops::collect(self.sm, self.syms, self.pp, self.opts, &self.all_macro_names)
@@ -23196,8 +23149,10 @@ mod tests {
         }
     }
 
-    /// WP-5397: `pragma_ops::collect` is lazy and cached on `PpRecord`, and
-    /// `CondArmMap::build` is cached on `PpRecord` across neutrality queries.
+    /// WP-5397: `pragma_ops::collect` is lazy and cached on `PlacementIndex`
+    /// `Caches` alongside `CondArmMap`, and both are reused across neutrality
+    /// queries (`external_macro_neutrality_with_options`,
+    /// `non_neutral_external_macros`, and `macro_name_status`).
     #[test]
     #[allow(clippy::too_many_lines)]
     fn wp5397_neutrality_lazy_and_cached_work_counts() {
@@ -23218,6 +23173,7 @@ mod tests {
 #endif
 #if 0
 #pragma push_macro("PUSHED_M")
+#include "missing_opt.h"
 #endif
 int sentinel = UINT32_MAX;
 "#;
@@ -23298,7 +23254,8 @@ int sentinel = UINT32_MAX;
         assert_eq!(take_cond_arm_map_build_calls(), 0, "UINT64_MAX must reuse cached CondArmMap");
 
         // 4. Subsequent queries for direct neutral macro, skipped push_macro
-        //    macro, and `non_neutral_external_macros` all hit the caches.
+        //    macro, `non_neutral_external_macros`, and `macro_name_status` all
+        //    hit the unified `PlacementIndex` `Caches` (0 additional builds).
         for _ in 0..5 {
             let ev = external_macro_neutrality_with_options(&ast, &sm, &rec, "PLAIN_CONST", &a6_on);
             assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
@@ -23320,11 +23277,31 @@ int sentinel = UINT32_MAX;
             0,
             "follow-up neutrality queries must reuse cached CondArmMap"
         );
+
+        // `macro_name_status` also shares `a7::cond_arms` via `MaybeCachedArms::for_unit`
+        // (note: building `a7` builds `ConfigScopeIndex` once, which owns its own
+        // `CondArmMap`; repeated `macro_name_status` calls must not rebuild either).
+        let _ = macro_name_status(&ast, &sm, &rec, &["ABSENT_NAME"], &a6_on);
+        let _ = take_cond_arm_map_build_calls();
+        let _ = pragma_ops::take_collect_calls();
+        for _ in 0..3 {
+            let _ = macro_name_status(&ast, &sm, &rec, &["ABSENT_NAME"], &a6_on);
+        }
+        assert_eq!(
+            take_cond_arm_map_build_calls(),
+            0,
+            "repeated macro_name_status calls must reuse cached CondArmMap"
+        );
+        assert_eq!(
+            pragma_ops::take_collect_calls(),
+            0,
+            "repeated macro_name_status calls must reuse cached SkippedPragmaState"
+        );
     }
 
-    /// WP-5397: mismatching any key component (`opts`, `sm_id`, `sm_files`,
-    /// `sm_expansions`, `syms_id`) bypasses the `RecordFacts` cache and
-    /// recomputes exact results.
+    /// WP-5397: mismatching any key component (`opts`, `sm_files`,
+    /// `sm_expansions`, distinct `SourceManager`, or missing `PlacementIndex`)
+    /// bypasses `PlacementIndex` `Caches` and recomputes exact results.
     #[test]
     #[allow(clippy::too_many_lines)]
     fn wp5397_cache_key_mismatch_bypasses_and_recomputes() {
@@ -23363,17 +23340,18 @@ int sentinel = UINT32_MAX;
             external_macro_neutrality_with_options(&ast, &sm, &rec, "M", &PlacementOptions::off());
         assert_eq!(ev_no_tri.verdict, ExternalMacroNeutrality::HeadNeutral);
         assert_eq!(pragma_ops::take_collect_calls(), 1);
-        let _ = LazyCondArmMap::new(&sm, &rec).get();
+        let _ = MaybeCachedArms::for_unit(&ast, &sm, &rec);
         assert_eq!(take_cond_arm_map_build_calls(), 1);
         // Same key hits both caches.
-        let _ = LazyCondArmMap::new(&sm, &rec).get();
+        let _ = MaybeCachedArms::for_unit(&ast, &sm, &rec);
         assert_eq!(take_cond_arm_map_build_calls(), 0);
         let ev_hit =
             external_macro_neutrality_with_options(&ast, &sm, &rec, "M", &PlacementOptions::off());
         assert_eq!(ev_hit.verdict, ExternalMacroNeutrality::HeadNeutral);
         assert_eq!(pragma_ops::take_collect_calls(), 0);
 
-        // 1. `opts` mismatch (trigraphs toggled) must bypass cache AND change verdict.
+        // 1. `opts` mismatch (trigraphs toggled on the same `Ast`/`PlacementIndex`)
+        //    must bypass cache AND flip the verdict.
         ast.placement_lex_options = Some(opts_tri);
         let ev_tri =
             external_macro_neutrality_with_options(&ast, &sm, &rec, "M", &PlacementOptions::off());
@@ -23382,50 +23360,36 @@ int sentinel = UINT32_MAX;
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro)
         );
         assert_eq!(pragma_ops::take_collect_calls(), 1, "opts mismatch must recompute pragma_ops");
+
+        // 2. Missing `PlacementIndex` (`placement_lex_options = None`) falls back
+        //    cleanly to local `OnceCell` / owned `CondArmMap`.
+        ast.placement_lex_options = None;
+        let ev_none =
+            external_macro_neutrality_with_options(&ast, &sm, &rec, "M", &PlacementOptions::off());
+        assert_eq!(ev_none.verdict, ExternalMacroNeutrality::HeadNeutral);
+        assert_eq!(pragma_ops::take_collect_calls(), 1, "no PlacementIndex must use fallback");
+        let _ = MaybeCachedArms::for_unit(&ast, &sm, &rec);
+        assert_eq!(take_cond_arm_map_build_calls(), 1, "no PlacementIndex must build owned arms");
         ast.placement_lex_options = Some(opts_no_tri);
 
-        // 2. `sm_id` mismatch (distinct SourceManager with matching file_count/expansion_count).
+        // 3. Distinct `SourceManager` (`PlacementIndex` stamp mismatch) bypasses both caches.
         let sm_other = SourceManager::new();
         let main_other = sm_other.add_virtual("tri.cpp", src.to_owned()).unwrap();
         let engine_other = DiagEngine::new(&sm_other, &DiagOptions::default(), MemorySink::new());
         let mut pp_other = Preprocessor::new(&sm_other, &engine_other, &interner, pp_opts.clone());
         pp_other.enter_main_file(main_other);
         while !pp_other.next().is_eof() {}
-        assert_ne!(sm_other.instance_id(), sm.instance_id());
         assert_eq!(sm_other.file_count(), sm.file_count());
         assert_eq!(sm_other.expansion_count(), sm.expansion_count());
-        let _ = LazyCondArmMap::new(&sm_other, &rec).get();
-        assert_eq!(take_cond_arm_map_build_calls(), 1, "sm_id mismatch must recompute CondArmMap");
+        let _ = MaybeCachedArms::for_unit(&ast, &sm_other, &rec);
+        assert_eq!(take_cond_arm_map_build_calls(), 1, "distinct sm must recompute CondArmMap");
         let idx_other_sm = NeutralityIndex::new(&ast, &sm_other, &rec);
         let _ = idx_other_sm.skipped_pragmas();
-        assert_eq!(pragma_ops::take_collect_calls(), 1, "sm_id mismatch must recompute pragma_ops");
+        assert_eq!(pragma_ops::take_collect_calls(), 1, "distinct sm must recompute pragma_ops");
 
-        // 3. `syms_id` mismatch (distinct Interner with identical symbols in identical order).
-        let interner2 = std::sync::Arc::new(Interner::new());
-        for i in 0..u32::try_from(interner.len()).unwrap() {
-            let sym = Symbol::from_index(i);
-            let sym2 = interner2.intern(interner.as_str(sym));
-            assert_eq!(sym2, sym);
-        }
-        assert_ne!(interner2.instance_id(), interner.instance_id());
-        let mut ast2 = Ast::new(interner2, kiln_ast::types::TypeContext::default());
-        ast2.placement_lex_options = Some(opts_no_tri);
-        let idx_other_syms = NeutralityIndex::new(&ast2, &sm, &rec);
-        let _ = idx_other_syms.skipped_pragmas();
-        assert_eq!(
-            pragma_ops::take_collect_calls(),
-            1,
-            "syms_id mismatch must recompute pragma_ops"
-        );
-
-        // 4. `sm_files` mismatch (adding a file to the same SourceManager).
+        // 4. `sm_files` mismatch (adding a file to the same SourceManager) bypasses
+        //    `CachedSkippedPragmas`.
         let _ = sm.add_virtual("extra.h", "int e;\n".to_owned()).unwrap();
-        let _ = LazyCondArmMap::new(&sm, &rec).get();
-        assert_eq!(
-            take_cond_arm_map_build_calls(),
-            1,
-            "sm_files mismatch must recompute CondArmMap"
-        );
         let idx_extra_file = NeutralityIndex::new(&ast, &sm, &rec);
         let _ = idx_extra_file.skipped_pragmas();
         assert_eq!(
@@ -23434,7 +23398,8 @@ int sentinel = UINT32_MAX;
             "sm_files mismatch must recompute pragma_ops"
         );
 
-        // 5. `sm_expansions` mismatch (adding an expansion to the same SourceManager).
+        // 5. `sm_expansions` mismatch (adding an expansion to the same SourceManager)
+        //    mismatches `PlacementIndex` stamp and bypasses both caches.
         let sm_exp = SourceManager::new();
         let f_exp = sm_exp.add_virtual("exp.cpp", "#define K 1\n#if 0\n#endif\n".into()).unwrap();
         let engine_exp = DiagEngine::new(&sm_exp, &DiagOptions::default(), MemorySink::new());
@@ -23442,23 +23407,26 @@ int sentinel = UINT32_MAX;
         pp_exp.enter_main_file(f_exp);
         while !pp_exp.next().is_eof() {}
         let rec_exp = pp_exp.take_record().expect("full pp record");
+        let mut ast_exp =
+            Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+        ast_exp.placement_lex_options = Some(opts_no_tri);
         let _ = pragma_ops::take_collect_calls();
         let _ = take_cond_arm_map_build_calls();
-        let _ = LazyCondArmMap::new(&sm_exp, &rec_exp).get();
-        let _ = NeutralityIndex::new(&ast, &sm_exp, &rec_exp).skipped_pragmas();
+        let _ = MaybeCachedArms::for_unit(&ast_exp, &sm_exp, &rec_exp);
+        let _ = NeutralityIndex::new(&ast_exp, &sm_exp, &rec_exp).skipped_pragmas();
         assert_eq!(take_cond_arm_map_build_calls(), 1);
         assert_eq!(pragma_ops::take_collect_calls(), 1);
         let loc0 = sm_exp.loc(f_exp, 0);
         sm_exp
             .add_expansion(loc0, 1, Span::new(loc0, loc0.with_offset(1)), ExpansionKind::MacroArg)
             .unwrap();
-        let _ = LazyCondArmMap::new(&sm_exp, &rec_exp).get();
+        let _ = MaybeCachedArms::for_unit(&ast_exp, &sm_exp, &rec_exp);
         assert_eq!(
             take_cond_arm_map_build_calls(),
             1,
             "sm_expansions mismatch must recompute CondArmMap"
         );
-        let _ = NeutralityIndex::new(&ast, &sm_exp, &rec_exp).skipped_pragmas();
+        let _ = NeutralityIndex::new(&ast_exp, &sm_exp, &rec_exp).skipped_pragmas();
         assert_eq!(
             pragma_ops::take_collect_calls(),
             1,

@@ -11,7 +11,6 @@
 //!
 //! | field | class | how |
 //! |---|---|---|
-//! | `id` | transient | fresh monotonic instance id on restore |
 //! | `files` | state | [`FileEntry`] below |
 //! | `ranges` | state | as data (buffer ranges and inclusions, in order) |
 //! | `expansions` | state | as data (24-byte entries, bulk) |
@@ -244,7 +243,6 @@ impl Snap for FileEntry {
 impl Snap for SourceManager {
     fn put(&self, w: &mut Writer) {
         let SourceManager {
-            id: _,
             files,
             ranges,
             expansions,
@@ -301,7 +299,6 @@ impl Snap for SourceManager {
         let restored_file_end =
             alloc.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next_file;
         let sm = SourceManager {
-            id: super::next_source_manager_id(),
             files,
             ranges,
             expansions,
