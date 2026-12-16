@@ -3,6 +3,7 @@
 use std::fmt;
 
 use kiln_ast::decl::{DeclKind, PayloadClass};
+use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
 use kiln_ast::{Ast, DeclId};
@@ -146,30 +147,56 @@ impl<'a> DeclIdentityMove<'a> {
     /// Selectable owners containing block declarations of this entity.
     /// Returns `None` for missing context or an exhausted owner walk.
     /// The enclosing function, lambda or method does not enter the ABI
-    /// spelling. Its placement does determine the target namespace
-    /// ([basic.link]/6). Walk past local contexts to the movable unit.
+    /// spelling. Its placement determines the target namespace for C++
+    /// names ([basic.link]/6). C language linkage has no host edge.
     pub fn block_extern_hosts(ast: &Ast, d: DeclId) -> Option<Vec<DeclId>> {
         let mut hosts = Vec::new();
-        'declarations: for r in ast.redecls_of(d).filter(|&r| ast.is_block_scope_extern(r)) {
-            let mut current = ast.semantic_parent(r)?;
-            for _ in 0..MAX_DEPTH {
-                let owner = canonical_selection(ast, current);
-                let parent = placement_parent(ast, owner)?;
-                if matches!(
-                    ast.decls.get(parent).kind(),
-                    DeclKind::Namespace | DeclKind::TranslationUnit
-                ) {
-                    hosts.push(owner);
-                    continue 'declarations;
-                }
-                if ast.spec_info(owner).is_some() || ast.partial_spec_info(owner).is_some() {
-                    hosts.push(owner);
-                }
-                current = parent;
+        // [dcl.link]: the target namespace does not enter a C name.
+        // Still check that all declarations move together in place_block_externs:
+        // a block declaration can inherit C linkage from a visible redeclaration.
+        for r in ast.redecls_of(d).filter(|&r| ast.is_block_scope_extern(r)) {
+            if ast.language_linkage(d) == LanguageLinkage::C {
+                break;
             }
-            return None;
+            Self::block_host_path(ast, r, &mut hosts)?;
         }
         Some(hosts)
+    }
+
+    // Record the selectable path from the innermost specialization to
+    // the enclosing namespace-level unit. Validate the entire path even
+    // when an inner selection already decides the move.
+    fn block_host_path(ast: &Ast, r: DeclId, hosts: &mut Vec<DeclId>) -> Option<()> {
+        let mut current = ast.semantic_parent(r)?;
+        for _ in 0..MAX_DEPTH {
+            let owner = canonical_selection(ast, current);
+            if matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                return None;
+            }
+            // A closure's semantic context can be the namespace itself.
+            // Its written owner also covers unnumbered lambdas. A default
+            // argument belongs to a parameter and through it to the function.
+            if let Some(source) = ast.closure_owner(owner) {
+                current = source;
+                continue;
+            }
+            let parent = placement_parent(ast, owner)?;
+            if matches!(
+                ast.decls.get(parent).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                hosts.push(owner);
+                return Some(());
+            }
+            if ast.spec_info(owner).is_some() || ast.partial_spec_info(owner).is_some() {
+                hosts.push(owner);
+            }
+            current = parent;
+        }
+        None
     }
 
     // A single projected key cannot describe a chain split by the edit.
@@ -181,11 +208,12 @@ impl<'a> DeclIdentityMove<'a> {
         }
         let ast = self.ast;
         let mut placements = FxHashMap::default();
+        let mut hosts = Vec::new();
         for d in ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)) {
             let id = canonical_selection(ast, d);
-            let moving = ast
-                .semantic_parent(d)
-                .and_then(|host| self.is_moved(host))
+            hosts.clear();
+            let moving = Self::block_host_path(ast, d, &mut hosts)
+                .and_then(|()| self.is_moved(*hosts.first()?))
                 .ok_or(DeclIdentityMoveError::Unkeyable(d))?;
             if let Some(previous) = placements.insert(id, moving) {
                 if previous != moving {

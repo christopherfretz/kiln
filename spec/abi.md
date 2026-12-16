@@ -2821,14 +2821,24 @@ Under [basic.link]/6, a block-scope function declaration or extern
 variable can designate a namespace entity. Its canonical declaration
 chain supplies the same verification identity and ABI name regardless
 of declaration order. A hidden declaration still has block visibility.
-The containing function does not enter the key. Its placement determines
-the namespace of the block declaration. The reverse index therefore
-includes the movable host of each such declaration in the chain, even
-when a namespace declaration came first. A member follows its class and
-a local lambda follows its enclosing unit. This implicit dependency has
-no written signature occurrence (`Incomplete(NotWritten)`). A selection
-that would split the chain is rejected before projection (§18.12.9 of
-spec/ast.md).
+For C++ linkage, the enclosing declaration determines the target namespace.
+The reverse index and dependency bounds include every movable host in
+the chain, even when a namespace declaration came first. A member
+follows its class. A closure follows the declaration containing its
+source, including a variable or variable template for an initializer and
+the enclosing function for a parameter default. This walk also covers
+closures without an ABI numbering context. It records each selectable
+specialization on the way to a namespace-level unit. If the walk cannot
+reach a unit, projection fails with `Unkeyable`, attribution reports
+`Identity` and the bound is uncertified. A host edge has no written
+signature occurrence (`Incomplete(NotWritten)`).
+
+For C language linkage ([dcl.link]), the target namespace has no effect
+on the symbol spelling. Omit the host edge from both attribution and
+the bound. In both linkage modes, reject selections that split the
+chain before projection (§18.12.9 of spec/ast.md). A split could separate
+a C++ host from the declaration that supplies its C linkage.
+
 The identity of a retained function includes its parameter types, so
 a selective move of a parameter type can change the projected key and
 the spelling observed in the edited translation unit.

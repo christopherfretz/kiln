@@ -509,3 +509,55 @@ fn c_language_block_extern_has_no_host_edge() {
         });
     }
 }
+
+/// [basic.link]/6. A namespace-scope static assertion does not provide
+/// a selectable declaration for the closure or its block extern.
+#[test]
+fn missing_host_is_not_an_empty_dependency_set() {
+    let src = "namespace legacy {
+        static_assert([] { extern int counter; return true; }());
+        int unrelated;
+    }";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let target = row(&tu, "counter").decl;
+        assert!(DeclIdentityMove::block_extern_hosts(fe.ast, target).is_none());
+        assert!(matches!(
+            first(&tu, "counter").attribution,
+            Err(kiln_driver::AttributionUnknown::Identity)
+        ));
+        assert!(matches!(
+            DeclIdentityMove::new(fe.ast, fe.sm, MOVE, &[row(&tu, "legacy::unrelated").decl], &[]),
+            Err(kiln_driver::DeclIdentityMoveError::Unkeyable(_))
+        ));
+    });
+}
+
+/// [dcl.link]. Separating a C++ host from the visible C declaration
+/// would make the block declaration name a different, mangled entity.
+#[test]
+fn inherited_c_linkage_requires_a_consistent_chain() {
+    for (decl, body, target) in [
+        ("void finish();", "void finish(); finish();", "legacy::finish"),
+        ("int counter;", "extern int counter; (void) counter;", "legacy::counter"),
+    ] {
+        let src = format!(
+            "namespace legacy {{ extern \"C\" {decl} inline void run() {{ {body} }} }}
+             void call() {{ legacy::run(); }}"
+        );
+        parse(&src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let host = row(&tu, "legacy::run").decl;
+            let entity = row(&tu, target).decl;
+            for selected in [host, entity] {
+                assert!(matches!(
+                    DeclIdentityMove::new(fe.ast, fe.sm, MOVE, &[selected], &[]),
+                    Err(kiln_driver::DeclIdentityMoveError::ConflictingSelection(_))
+                ));
+            }
+            let mv = DeclIdentityMove::new(fe.ast, fe.sm, MOVE, &[host, entity], &[]).unwrap();
+            assert_eq!(mv.entity_key(entity).unwrap().as_ref(), key(&tu, target));
+            assert!(!meets(first(&tu, target), key(&tu, "legacy::run")));
+        });
+    }
+}
