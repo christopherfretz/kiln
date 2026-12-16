@@ -547,6 +547,10 @@ const ATTRIBUTE_PARAMETER_INDEX_POLICY: &str = "1";
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY: &str = "1";
 
+/// The producer kept partial specialization argument ranges in all modes.
+const PARTIAL_ARGUMENT_RANGES: &str = "partial specialization argument ranges";
+const PARTIAL_ARGUMENT_RANGES_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -576,6 +580,7 @@ fn identity_and_list(
     add("language", format!("{std:?}"));
     if std.cplusplus {
         add(MEMBER_TEMPLATE_DEFAULT_ORIGINS, MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY.to_owned());
+        add(PARTIAL_ARGUMENT_RANGES, PARTIAL_ARGUMENT_RANGES_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1122,11 +1127,19 @@ fn snapshot_head(
     }
     // A snapshot from another language still diagnoses the language difference.
     if std.cplusplus
-        && component(&id, MEMBER_TEMPLATE_DEFAULT_ORIGINS)
-            != Some(MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY)
         && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
-        return Err((Refusal::configuration("member template default origins differ"), false));
+        if component(&id, MEMBER_TEMPLATE_DEFAULT_ORIGINS)
+            != Some(MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY)
+        {
+            return Err((Refusal::configuration("member template default origins differ"), false));
+        }
+        if component(&id, PARTIAL_ARGUMENT_RANGES) != Some(PARTIAL_ARGUMENT_RANGES_POLICY) {
+            return Err((
+                Refusal::configuration("partial specialization argument ranges differ"),
+                false,
+            ));
+        }
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

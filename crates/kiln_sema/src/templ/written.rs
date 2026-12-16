@@ -196,8 +196,9 @@ impl Sema<'_, '_> {
     }
 
     /// Keeps the partial's written template-id separate from its body.
+    /// Substitution uses this bound to pick instantiation sites in all modes.
     pub(crate) fn note_partial_arg_range(&mut self, partial: DeclId, range: Span) {
-        if !self.records_written_refs() || range.hi <= range.lo {
+        if range.hi <= range.lo {
             return;
         }
         let end = Loc::from_raw(range.hi.to_raw() - 1);
@@ -209,7 +210,7 @@ impl Sema<'_, '_> {
 
     /// Restores the same bound when reading a declaration image.
     pub(crate) fn note_partial_arg_end(&mut self, partial: DeclId, end: Loc) {
-        if !self.records_written_refs() || !end.is_valid() {
+        if !end.is_valid() {
             return;
         }
         let bound = self.ast.decls.get(partial).loc();
@@ -231,9 +232,6 @@ impl Sema<'_, '_> {
         mut partial: DeclId,
         anchor: Loc,
     ) -> Option<WrittenScope> {
-        if !self.records_written_refs() {
-            return None;
-        }
         for _ in 0..64 {
             if let Some(&limit) = self.templ.partial_arg_ends.get(&partial) {
                 let bound = self.ast.decls.get(partial).loc();
