@@ -2431,6 +2431,9 @@ impl NameTable {
         let mut brace_depth = 0u32;
         let mut paren_depth = 0u32;
         let mut angle_depth = 0u32;
+        // Stack of `brace_depth` at each open `(` inside a top-level `{ ... }`
+        // block so mis-nested `( ... { ... )` or `( ... } ... )` fails closed.
+        let mut body_paren_brace_depths: Vec<u32> = Vec::new();
         let mut st = DeclHeadState::new();
 
         let toks = &def.tokens;
@@ -2454,18 +2457,34 @@ impl NameTable {
                 continue;
             }
 
-            // Inside a top-level `{ ... }` block: track nested braces and fail
-            // closed if a referenced macro can break brace balance or alter scope.
+            // Inside a top-level `{ ... }` block: keep a single bracket stack
+            // for `(`/`)` and `{`/`}` and fail closed if a referenced macro can
+            // break brace balance or alter scope.
             if brace_depth > 0 {
                 saw_non_transparent = true;
                 match &toks[k] {
+                    CanonTok::Punct(Punct::LParen) => {
+                        body_paren_brace_depths.push(brace_depth);
+                    }
+                    CanonTok::Punct(Punct::RParen) => {
+                        if body_paren_brace_depths.pop() != Some(brace_depth) {
+                            return BoundaryEffect::NonBoundary;
+                        }
+                    }
                     CanonTok::Punct(Punct::LBrace) => {
                         brace_depth += 1;
                     }
                     CanonTok::Punct(Punct::RBrace) => {
+                        if body_paren_brace_depths.last().is_some_and(|&d| d >= brace_depth) {
+                            return BoundaryEffect::NonBoundary;
+                        }
                         brace_depth -= 1;
                         if brace_depth == 0 {
-                            if st.top_block_completes_decl && paren_depth == 0 && angle_depth == 0 {
+                            if st.top_block_completes_decl
+                                && paren_depth == 0
+                                && angle_depth == 0
+                                && body_paren_brace_depths.is_empty()
+                            {
                                 at_boundary = true;
                                 st.reset();
                             } else {
@@ -3131,6 +3150,7 @@ impl NameTable {
             && (allow_unbalanced || brace_depth == 0)
             && paren_depth == 0
             && angle_depth == 0
+            && body_paren_brace_depths.is_empty()
         {
             BoundaryEffect::EndsAtBoundary
         } else {
@@ -5858,20 +5878,27 @@ fn eval_skipped_file_local(
                     && !arg_scope_kw_or_bracket
                     && !arg_macro_mention
                     && !arg_boundary_hazard;
+                // An object-like macro directly followed by a `(` group in
+                // running text may end in a function-like macro name that
+                // rescan invokes with that group, so it never establishes or
+                // preserves a declaration boundary.
+                let obj_followed_by_paren = !entry.any_func_like && num_groups != 0;
+                let func_bad_call = entry.any_func_like && (!arg_boundary_clean || num_groups != 1);
+                let boundary_call_shape_ok = !obj_followed_by_paren && !func_bad_call;
                 let beff = if !is_unstable && !entry.paste_star {
-                    if entry.any_func_like
-                        && (!arg_boundary_clean || num_groups != 1)
-                        && matches!(
-                            entry.boundary_effect,
-                            BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
-                        )
+                    if obj_followed_by_paren
+                        || (func_bad_call
+                            && matches!(
+                                entry.boundary_effect,
+                                BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
+                            ))
                     {
                         BoundaryEffect::NonBoundary
                     } else {
                         entry.boundary_effect
                     }
                 } else if static_paste_closed
-                    && (!entry.any_func_like || (arg_boundary_clean && num_groups == 1))
+                    && boundary_call_shape_ok
                     && entry
                         .first_canon
                         .as_ref()
@@ -5879,12 +5906,11 @@ fn eval_skipped_file_local(
                 {
                     BoundaryEffect::EndsAtBoundary
                 } else if !is_hot
-                    && arg_boundary_clean
+                    && boundary_call_shape_ok
                     && entry.user_def
                     && !entry.unstable_local
                     && !entry.paste_star
                     && !entry.breaks_b()
-                    && (!entry.any_func_like || num_groups == 1)
                 {
                     entry.guaranteed_boundary_effect
                 } else {
@@ -12969,13 +12995,19 @@ fn analyze_instance(
                     && !arg_scope_kw_or_bracket
                     && !arg_macro_mention
                     && !arg_boundary_hazard;
+                // An object-like macro directly followed by a `(` group in
+                // running text may end in a function-like macro name that
+                // rescan invokes with that group, so it never establishes or
+                // preserves a declaration boundary.
+                let obj_followed_by_paren = !entry.any_func_like && num_groups != 0;
+                let func_bad_call = entry.any_func_like && (!arg_boundary_clean || num_groups != 1);
+                let boundary_call_shape_ok = !obj_followed_by_paren && !func_bad_call;
                 let guaranteed_boundary = !is_hot
-                    && arg_boundary_clean
+                    && boundary_call_shape_ok
                     && entry.user_def
                     && !entry.unstable_local
                     && !entry.paste_star
                     && !entry.breaks_b()
-                    && (!entry.any_func_like || num_groups == 1)
                     && matches!(entry.guaranteed_boundary_effect, BoundaryEffect::EndsAtBoundary);
 
                 let mention_a6_opt = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
@@ -13113,12 +13145,12 @@ fn analyze_instance(
 
                 // Update declaration-boundary state.
                 if !is_unstable && !entry.paste_star {
-                    let eff = if entry.any_func_like
-                        && (!arg_boundary_clean || num_groups != 1)
-                        && matches!(
-                            entry.boundary_effect,
-                            BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
-                        ) {
+                    let eff = if obj_followed_by_paren
+                        || (func_bad_call
+                            && matches!(
+                                entry.boundary_effect,
+                                BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
+                            )) {
                         BoundaryEffect::NonBoundary
                     } else {
                         entry.boundary_effect
@@ -13141,7 +13173,7 @@ fn analyze_instance(
                         }
                     }
                 } else if static_paste_closed
-                    && (!entry.any_func_like || (arg_boundary_clean && num_groups == 1))
+                    && boundary_call_shape_ok
                     && entry
                         .first_canon
                         .as_ref()
@@ -13163,12 +13195,12 @@ fn analyze_instance(
                             && entry.live_user_def
                             && let Some(lcanon) = &entry.live_first_canon
                         {
-                            if lcanon.tokens.is_empty() {
+                            if lcanon.tokens.is_empty() && !obj_followed_by_paren {
                                 if live_at_boundary {
                                     live_boundary_a6_deps.merge(&mention_a6_deps);
                                 }
-                            } else if (!entry.any_func_like
-                                || (arg_boundary_clean && num_groups == 1))
+                            } else if !lcanon.tokens.is_empty()
+                                && boundary_call_shape_ok
                                 && table.canon_ends_at_boundary(interner, lcanon, false)
                             {
                                 live_at_boundary = true;
@@ -15834,6 +15866,85 @@ mod tests {
                 None
             },),
             BoundaryEffect::NonBoundary
+        );
+    }
+
+    #[test]
+    fn wp5334_misnested_parens_and_braces_in_body_fail_closed() {
+        let interner = Interner::new();
+        let table = NameTable::new();
+        let sym_int = interner.intern("int");
+        let sym_f = interner.intern("f");
+        let head = vec![
+            CanonTok::Ident(sym_int),
+            CanonTok::Ident(sym_f),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::RParen),
+        ];
+
+        // `)` closing across an inner `{`: `int f() { ( { ) } }`
+        let mut rparen_across_lbrace = head.clone();
+        rparen_across_lbrace.extend([
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::RBrace),
+        ]);
+        let def_rparen = CanonDef {
+            func_like: false,
+            variadic: false,
+            params: Vec::new(),
+            tokens: rparen_across_lbrace,
+        };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_rparen, true, false, &mut |_| {
+                None
+            }),
+            BoundaryEffect::NonBoundary
+        );
+
+        // `}` closing across an open `(`: `int f() { { ( } { ) } }`
+        let mut rbrace_across_lparen = head.clone();
+        rbrace_across_lparen.extend([
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::RBrace),
+        ]);
+        let def_rbrace = CanonDef {
+            func_like: false,
+            variadic: false,
+            params: Vec::new(),
+            tokens: rbrace_across_lparen,
+        };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_rbrace, true, false, &mut |_| {
+                None
+            }),
+            BoundaryEffect::NonBoundary
+        );
+
+        // Properly nested `(` and `{` inside `{ ... }`: `int f() { ( { } ) }`
+        let mut well_nested = head;
+        well_nested.extend([
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::RBrace),
+        ]);
+        let def_ok =
+            CanonDef { func_like: false, variadic: false, params: Vec::new(), tokens: well_nested };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_ok, true, false, &mut |_| None),
+            BoundaryEffect::EndsAtBoundary
         );
     }
 }

@@ -3594,12 +3594,23 @@ The position must satisfy each step in order.
      `auto lam = []() { return 0; }`), type definitions (`struct S {}`,
      `enum E {}`), and bare blocks fail closed (`NonBoundary`), as do static-
      paste and A6 live-only fallbacks over such bodies; any nested `{ ... }` or
-     `( ... )` group referencing a non-parameter known macro that directly or
-     transitively breaks Rule B brace/paren balance or carries a scope hazard
-     (`breaks_b || hot_a5`), and any nested `< ... >` template
-     parameter/argument group referencing any non-parameter known macro (since
-     Rule B does not track template angle brackets), also fails closed
-     (`NonBoundary`). When `n`'s body (and
+     `( ... )` group that references a non-parameter known macro `c` with
+     `breaks_b(c)` or `hot_a5*(c)` fails closed (`NonBoundary`) (`hot_a5*`
+     closes over body identifiers, so this covers a macro that reaches a Rule B
+     breaker by alias, by a call formed on rescan (`#define CF F`, then
+     `CF (0)`), or through any chain of body mentions), and any nested
+     `< ... >` template parameter/argument group referencing any non-parameter
+     known macro (since Rule B does not track template angle brackets) also
+     fails closed (`NonBoundary`). Inside a top-level `{ ... }` group the
+     classifier keeps one bracket stack for `(/)` and `{/}`: a `)` that closes
+     across a `{` or `}`, or a `}` that closes across an open `(`, fails closed
+     (`NonBoundary`), for the macro's own replacement list and independently of
+     `breaks_b` (a paren group whose braces do not balance can only be the
+     argument list of a macro call or `__VA_OPT__`, which may drop, repeat, or
+     stringify it). A mention of an object-like macro that is directly followed
+     by a `(` group in running text never establishes or preserves a
+     declaration boundary: its replacement list may end in a function-like macro
+     name that rescan invokes with that group. When `n`'s body (and
      any nested locally-Fixed/closed-bracket function-like calls whose own
      argument slices contain no `=`, brackets, braces, semicolons, nested
      parens, scope/type-head/decl-hazard keywords, or macro mentions) is

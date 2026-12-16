@@ -1019,10 +1019,253 @@ int tail();
 }
 ",
         ),
+        (
+            "rescan-formed brace-breaker call CF (0) / COP (0)",
+            "\
+namespace num {
+#define F(x) }
+#define OP(x) {
+#define CF F
+#define COP OP
+#define BI(n) inline int n() { return 0; CF (0) auto q = [] COP (0) return 0; }
+BI(va)
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
     ];
     for &(label, src) in transitive_brace_cases {
         let cut = before(src, "int tail();");
         assert_refuses_cond_scope_all_modes(dir.as_ref(), &["-std=c++20"], src, cut, "num", label);
+    }
+
+    // 4c. Mis-nested `(`/`{` and `)`/`}` inside a top-level `{ ... }` body
+    //     (via `DROP({)`/`DROP(})`, `STR({)`/`STR(})`, `__VA_OPT__({)`/
+    //     `__VA_OPT__(})`, and the A6 live-only fallback) MUST fail closed
+    //     with `ConditionalArmChangesScope` across `off`, `a6`, and `a5+a6`.
+    let misnested_body_cases: &[(&str, &str)] = &[
+        (
+            "mis-nested DROP({) / DROP(})",
+            "\
+namespace num {
+#define DROP(x)
+#define BO inline int f() { DROP({) return 0; } auto q = [] { DROP(}) return 0; }
+BO
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+        (
+            "mis-nested STR({) / STR(})",
+            "\
+namespace num {
+#define STR(x) #x
+#define BO inline int f() { (void)STR({); return 0; } auto q = [] { (void)STR(}); return 0; }
+BO
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+        (
+            "mis-nested __VA_OPT__({) / __VA_OPT__(})",
+            "\
+namespace num {
+#define BO(...) inline int f() { __VA_OPT__({) return 0; } auto q = [] { __VA_OPT__(}) return 0; }
+BO()
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+        (
+            "mis-nested DROP({) / DROP(}) via A6 live-only fallback",
+            "\
+namespace num {
+#define DROP(x)
+#ifdef ALT2
+#define BO int va;
+#else
+#define BO inline int f() { DROP({) return 0; } auto q = [] { DROP(}) return 0; }
+#endif
+BO
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+    ];
+    for &(label, src) in misnested_body_cases {
+        let cut = before(src, "int tail();");
+        assert_refuses_cond_scope_all_modes(dir.as_ref(), &["-std=c++20"], src, cut, "num", label);
+    }
+
+    // Positive control: a function body with properly nested lambda/paren groups
+    // (`([](int x) { return x; }(1))`) still certifies cleanly across a
+    // conditional boundary.
+    let nested_lambda_ok = "\
+namespace num {
+#define FN_LAM(name) inline int name() { return ([](int x) { return x; }(1)); }
+FN_LAM(ok_fn)
+#undef FN_LAM
+#ifndef ALT
+;
+#endif
+int tail();
+}
+";
+    let cut_lam = before(nested_lambda_ok, "int tail();");
+    for compat in COMPATS {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++20"],
+            nested_lambda_ok,
+            PpRecordScope::Full,
+            |u| {
+                let ns = u.ns("num");
+                let ev_tu = u
+                    .at_ev(cut_lam)
+                    .unwrap_or_else(|e| panic!("nested_lambda_ok {compat} TU-wide: {e:?}"));
+                assert_clean_cert(&ev_tu, compat, "nested_lambda_ok TU-wide");
+                assert_eq!(ev_tu.placement.opening, ns);
+                let ev_sc = u
+                    .at_in_ev(cut_lam, ns)
+                    .unwrap_or_else(|e| panic!("nested_lambda_ok {compat} scoped: {e:?}"));
+                assert_clean_cert(&ev_sc, compat, "nested_lambda_ok scoped");
+                assert_eq!(ev_sc.placement.opening, ns);
+            },
+        );
+    }
+
+    // 4d. An object-like macro directly followed by a `(` group in running text
+    //     never establishes or preserves a declaration boundary (both live text
+    //     and skipped-header walkers).
+    let obj_followed_by_paren_live = "\
+namespace num {
+#define ID(x) x
+#define BO inline int f() { return 0; ID
+BO (} auto q = [] { return 0; })
+#ifndef ALT
+;
+#endif
+int tail();
+}
+";
+    let cut_obj_live = before(obj_followed_by_paren_live, "int tail();");
+    assert_refuses_cond_scope_all_modes(
+        dir.as_ref(),
+        &["-std=c++20"],
+        obj_followed_by_paren_live,
+        cut_obj_live,
+        "num",
+        "object-like BO followed by paren group in live text",
+    );
+
+    // Direct walker-isolation twins for both `analyze_instance` (inactive arm)
+    // and `scan_skipped_file` (skipped header) across Transparent (`#define BO`)
+    // and EndsAtBoundary (`#define BO ;`) object-like macros followed by `(1)`.
+    for (label, macro_def, arm_body) in [
+        ("analyze_instance transparent obj-like BO (1)", "#define BO", "BO (1)"),
+        ("analyze_instance boundary obj-like BO (1)", "#define BO ;", "int broken\nBO (1)"),
+    ] {
+        let src = format!(
+            "\
+namespace num {{
+{macro_def}
+#ifdef ALT
+{arm_body}
+#endif
+int tail();
+}}
+"
+        );
+        let cut = before(&src, "int tail();");
+        for compat in COMPATS {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++20", "-UALT"],
+                &src,
+                PpRecordScope::Full,
+                |u| {
+                    let ns = u.ns("num");
+                    let res_tu = u.at(cut);
+                    assert!(
+                        matches!(res_tu, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+                        "{compat} {label} TU-wide must refuse with ConditionalArmChangesScope, got {res_tu:?}"
+                    );
+                    let res_sc = u.at_in(cut, ns);
+                    assert!(
+                        matches!(res_sc, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+                        "{compat} {label} scoped must refuse with ConditionalArmChangesScope, got {res_sc:?}"
+                    );
+                },
+            );
+        }
+    }
+
+    for (fname, label, macro_def, hdr_body) in [
+        (
+            "skipped_obj_paren_transparent.h",
+            "scan_skipped_file transparent obj-like BO (1)",
+            "#define BO",
+            "BO (1)\n",
+        ),
+        (
+            "skipped_obj_paren_boundary.h",
+            "scan_skipped_file boundary obj-like BO (1)",
+            "#define BO ;",
+            "int broken\nBO (1)\n",
+        ),
+    ] {
+        std::fs::write(dir.join(fname), hdr_body).unwrap();
+        let src = format!(
+            "\
+namespace num {{
+{macro_def}
+#ifdef SKIP_HDR
+#include \"{fname}\"
+#endif
+int tail();
+}}
+"
+        );
+        let cut = before(&src, "int tail();");
+        for compat in COMPATS {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++20", "-USKIP_HDR"],
+                &src,
+                PpRecordScope::Full,
+                |u| {
+                    let ns = u.ns("num");
+                    let res_tu = u.at(cut);
+                    assert!(
+                        matches!(res_tu, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+                        "{compat} {label} TU-wide must refuse with ConditionalArmChangesScope, got {res_tu:?}"
+                    );
+                    let res_sc = u.at_in(cut, ns);
+                    assert!(
+                        matches!(res_sc, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+                        "{compat} {label} scoped must refuse with ConditionalArmChangesScope, got {res_sc:?}"
+                    );
+                },
+            );
+        }
     }
 
     // 5. Rule-B-clean macro expanding an unmatched `>` inside template `< ... >`
