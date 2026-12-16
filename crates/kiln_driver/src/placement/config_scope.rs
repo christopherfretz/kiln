@@ -10355,6 +10355,7 @@ fn check_gap_r4(
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
                         a5_unknown_provenance: Vec::new(),
+                        include_operand: None,
                         a6_receipt: a6_deps.to_public(),
                         waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
                             .union(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
