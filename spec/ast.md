@@ -666,6 +666,12 @@ struct FunctionData {               // 24 bytes
                                     //   computed, not written; LATE, set on every redeclaration when
                                     //   sema resolves `ExcSpec::Deferred` (implicit or defaulted
                                     //   special member, defaulted comparison); WP-2505, below)
+                                    //   written_attrs(1, bit 26: attributes on this declaration
+                                    //   or its parameters before filtering, WP-5379)
+                                    //   other_written_attrs(1, bit 27: any written attribute
+                                    //   other than `visibility` or `format` on this declaration
+                                    //   or its parameters before filtering, including dropped or
+                                    //   ignored attributes, WP-5379)
                                     //   (`virtual` is semantic: written or overriding; `virtual_written`
                                     //   is the specifier, which the dump prints. LATE bits, set after
                                     //   the body or at `}`: trivial, has_contracts, is_coroutine,
@@ -6077,6 +6083,63 @@ non-delivery fate refuses by name, and an empty or multiple-delivery
 answer with no other fate gives `Landing(Unrecorded)`. The ordinary
 respell and certificate queries still refuse a stringized copy as
 `Landing(Stringized)`.
+
+WP-5379 restricts the opt-in to changes that preserve runtime pointer
+decay. `stringized_argument_certificate` exposes the individual verdicts
+before aggregation. For a delivered stringized copy,
+`Landing::stringized_kind` records the result of
+`stringized_literal_kind` at the delivered token location, including a
+constituent of a concatenated literal or a forwarded stringization.
+Structural failures take precedence over these use checks. Every copy
+must be `Decays`. An observed bound, such as a direct `sizeof` or binding
+the array itself, gives `LengthObserved`. Missing, ambiguous or unproved
+uses give `Unknown`. The corresponding landing errors are
+`Landing(LengthObserved)` and `Landing(StringizedUnknown)`.
+
+The proof starts in a runtime function body and follows evaluated
+statement and expression operands to a unique ordinary string literal
+with a direct array-to-pointer conversion ([conv.array]). It excludes
+templates, lambdas, constant and immediate function bodies, initializers
+outside the walk (including default arguments and default member
+initializers), constant-expression and unevaluated contexts, requirements
+and braced initialization. The only qualifying uses are the following.
+
+- **D1**. A direct call to a single non-template, non-overloaded,
+  non-constexpr, non-immediate free function. The parameter is a pointer
+  to const char or const void, or the argument passes through an ellipsis.
+  The pointer itself may be cv-qualified. The check rejects using shadows,
+  explicit template arguments and competing free functions throughout
+  the translation unit. For an unqualified call, arguments must exclude
+  class and enumeration associations for argument-dependent lookup.
+  No parameter may have attributes. Any written attribute other than
+  `visibility` or `format` (including dropped or ignored attributes such as
+  `diagnose_as_builtin` or `format_arg`) on any declaration of the callee—sole
+  or in a chain—refuses as `Unknown`. A function with more than one declaration
+  must have no attributes on any spelling, even `visibility`, `format`, or
+  attributes discarded after the definition. The check uses both the pre-filter
+  flags (`written_attrs`, `other_written_attrs`) and the retained lists. A sole
+  declaration may carry `visibility` or `format` attributes (or implicit
+  `printf`-family library builtin format checking), but a callee with `format`
+  or implicit library-builtin format checking certifies only when the literal
+  lands in a `...` variadic argument position—never at a fixed parameter such
+  as the format-string parameter. Compiler builtins and object-size parameters
+  do not qualify.
+- **D2**. Insertion with `<<` into a narrow standard stream or a derived
+  stream selects the standard non-member template taking
+  `std::basic_ostream<char, std::char_traits<char>>&` and `const char*`
+  and returning the same stream reference. Every declaration of
+  `operator<<` in the translation unit must come from namespace `std`
+  in a system header, including member declarations and hidden friends.
+  This conservative check can reject unrelated overloads.
+- **D3**. A diagnostic helper may qualify under D1. A directly constructed
+  temporary may also qualify when its non-template class has just one
+  user-declared constructor. That constructor must meet the same function
+  restrictions and take a pointer to const char at this position.
+  Implicit converting constructors do not qualify.
+
+There is no attempt to predict overload selection at the new bound.
+All other uses refuse. The caller remains responsible for changes in
+runtime output and computations that examine the message contents.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
