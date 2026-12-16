@@ -3837,15 +3837,33 @@ The position must satisfy each step in order.
        whenever A6 is off, neither an admitted exact A5+A6 pair nor a
        conflict-free pure A6 waiver with a non-empty `A6Deps::Known` arm set
        exists, or the candidate A6 receipt is incomplete (`A6Deps::Unknown`),
-       empty, or hits `LiveConflict`. For nested conditionals, a chain wholly
-       enclosed inside a non-live arm (every arm skipped) receives a pure A6
-       waiver from its enclosing non-live arm only when that enclosing arm is
-       identifiable and conflict-free; a partly live chain or one inside a
-       `LiveConflict` or unidentifiable enclosing arm does not receive a pure
-       enclosing-arm waiver. A6 contributes no arm for a hazard already covered
-       by a winning standalone A5 waiver. An independent hazard that requires
-       A6 still contributes its full receipt, even when an earlier hazard made
-       the aggregate A5 set unknown. For example, if H1 admits standalone A5
+       empty, or hits `LiveConflict`. In particular, a hazard carrying
+       `A5Deps::Unknown` with no exact conflict-free enclosing-arm A6 waiver
+       (for example, `a6_receipt: None` or a live-arm macro-alias chain)
+       remains `A5Deps::Unknown` under `DiscoverAll + A6` and is out of scope
+       of the route-ordering / wholly-skipped-arm rule. For nested
+       conditionals, a chain wholly enclosed inside a non-live arm (every arm
+       skipped) receives an exact (`Known`) enclosing-arm pure A6 waiver only
+       when that enclosing arm is identifiable and conflict-free: a partly live
+       chain or one inside a `LiveConflict` enclosing arm receives no pure
+       enclosing-arm waiver, while a chain inside an unidentifiable enclosing
+       arm (`ArmTargetLookup::Unidentifiable`) turns its enclosing-arm `A6Deps`
+       into `A6Deps::Unknown`, so it does not receive an exact (`Known`)
+       enclosing-arm waiver (under `DiscoverAll + A6` it cannot override
+       `A5Deps::Unknown` and remains `A5Deps::Unknown`, whereas under
+       `Allowlist + A6` `try_waive_hazard` still accepts `is_admissible()` and
+       records `AssumedObservedArms::Unknown`). When summarizing uncancelled
+       hazards for an entered child header (`summarize_uncancelled_hazards`),
+       `Either` (A5-or-A6) hazards are partitioned into three buckets—`Known`
+       A5, `Unknown` A5 with exact conflict-free `Known` A6, and `Unknown` A5
+       with inexact admissible A6 (while missing or conflicting A6 stays in
+       `A5`-only / `A5`-or-both)—so sibling hazards cannot taint one another;
+       with A6 off and an `Allowlist`, the first refusal witness therefore
+       names the earliest `Unknown`-A5 hazard that actually refuses rather than
+       an earlier `Known`-A5 hazard waived by the allowlist. A6 contributes no
+       arm for a hazard already covered by a winning standalone A5 waiver. An
+       independent hazard that requires A6 still contributes its full receipt,
+       even when an earlier hazard made the aggregate A5 set unknown. For example, if H1 admits standalone A5
        with unknown names and exact pure A6 arm X, combined discovery takes
        pure A6 arm X without collapsing A5 to `Unknown`; if H1 has no exact
        pure A6 or exact A5+A6 waiver (for instance its A6 receipt is

@@ -4014,11 +4014,24 @@ impl InstanceScan {
     }
 
     /// Summarizes all uncancelled hazards in this child instance into at most
-    /// one merged hazard per waiver category (Hard, A5-only, A6-only,
-    /// Either-A5-or-A6, A5-and-A6), sorted by each category's earliest original
-    /// `at` so A6-OFF error witnesses remain byte-identical to today while A5,
-    /// A6, and A5+A6 compose losslessly across included headers (WP-5278,
-    /// WP-5282).
+    /// one merged hazard per waiver category (Hard, A5-only,
+    /// A5-Unknown-or-Both, A6-only, three `Either` A5-or-A6 buckets, and
+    /// A5-and-A6), sorted by each bucket's earliest original `at` so A5, A6,
+    /// and A5+A6 compose losslessly across included headers (WP-5278, WP-5282,
+    /// WP-5392).
+    ///
+    /// `Either` hazards are partitioned into three buckets so sibling hazards
+    /// cannot taint exact A5 macro names or exact pure-A6 receipts:
+    /// 1. `Known` A5 (`either_known`);
+    /// 2. `Unknown` A5 + exact conflict-free `Known` A6 (`either_unknown_exact_a6`);
+    /// 3. `Unknown` A5 + inexact admissible A6 (`either_unknown_inexact_a6`;
+    ///    hazards with missing or conflicting A6 stay in `a5_only` /
+    ///    `a5_unknown_or_both`).
+    ///
+    /// Because `either_known` is separated from the `Unknown`-A5 buckets, with
+    /// A6 OFF and an `Allowlist`, the first refusal witness now names the
+    /// earliest `Unknown`-A5 hazard that actually refuses rather than an
+    /// earlier `Known`-A5 hazard that was waived by the allowlist.
     #[allow(clippy::too_many_lines)]
     fn summarize_uncancelled_hazards(
         &self,

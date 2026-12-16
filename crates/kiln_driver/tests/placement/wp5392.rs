@@ -7,10 +7,10 @@
 
 use std::collections::BTreeSet;
 
-use super::{PpRecordScope, before, scratch, with_front_end};
+use super::{PpRecordScope, Unit, before, scratch, with_front_end};
 use kiln_driver::{
     AssumedExternalMacros, AssumedObservedArms, ExternalMacroUnknown, PlacementAssumptions,
-    PlacementHazardRule, PlacementOptions, WaivedArmTarget,
+    PlacementHazardRule, PlacementOptions, PlacementReason, WaivedArmTarget,
 };
 
 const COMPATS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
@@ -496,5 +496,216 @@ int moved();
                 );
             },
         );
+    }
+}
+
+/// A6-OFF `Allowlist` witness pin:
+/// Because `summarize_uncancelled_hazards` partitions entered child-header
+/// `Either` hazards into `Known` A5 vs `Unknown` A5 buckets, with A6 OFF and
+/// an `Allowlist` that waives the earlier `Known`-A5 chain (`child.h:3`), the
+/// first refusal witness names the earliest `Unknown`-A5 chain (`child.h:9`,
+/// `#ifdef PLAT_B`) that actually refuses rather than the waived `child.h:3`
+/// (`#ifdef PLAT_A`) chain.
+#[test]
+fn wp5392_a6_off_allowlist_witness_names_refusing_unknown_chain() {
+    let dir = scratch::scratch("wp5392-a6-off-allowlist-witness");
+    let child_h = "\
+#ifdef KNOWN_M
+#endif
+#ifdef PLAT_A
+static int a_use = KNOWN_M;
+#endif
+#ifdef EXT_BASE
+#endif
+#define EXT_ALIAS EXT_BASE
+#ifdef PLAT_B
+static int b_use = EXT_ALIAS;
+#endif
+";
+    std::fs::write(dir.join("child.h"), child_h).unwrap();
+
+    let unit_cpp = "\
+#include \"child.h\"
+namespace target {
+int moved();
+}
+";
+
+    let allow_known_no_a6 = PlacementOptions::with_a5_allowlist(["KNOWN_M"]);
+    let waived_chain_off = u32::try_from(before(child_h, "#ifdef PLAT_A")).unwrap();
+    let refusing_chain_off = u32::try_from(before(child_h, "#ifdef PLAT_B")).unwrap();
+    let line_of = |off: u32| child_h[..off as usize].bytes().filter(|&b| b == b'\n').count() + 1;
+    assert_eq!(line_of(waived_chain_off), 3);
+    assert_eq!(line_of(refusing_chain_off), 9);
+
+    for compat in COMPATS {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-I.", "-DKNOWN_M=1", "-DEXT_BASE=2"],
+            unit_cpp,
+            PpRecordScope::Full,
+            |u| {
+                let cut = before(unit_cpp, "int moved();");
+                let child_file = u.file("child.h");
+                let res = u.at_opts(cut, &allow_known_no_a6);
+                let Err(PlacementReason::ConditionalArmChangesScope { chain, .. }) = res else {
+                    panic!(
+                        "{compat}: expected ConditionalArmChangesScope on child.h:9, got {res:?}"
+                    );
+                };
+                let witness = u.sm.offset_of(u.pp.cond(chain).hash);
+                assert_ne!(
+                    witness,
+                    Some((child_file, waived_chain_off)),
+                    "{compat}: witness must not name waived child.h:3 (#ifdef PLAT_A)"
+                );
+                assert_eq!(
+                    witness,
+                    Some((child_file, refusing_chain_off)),
+                    "{compat}: witness must name refusing child.h:9 (#ifdef PLAT_B)"
+                );
+            },
+        );
+    }
+}
+
+/// Unidentifiable enclosing-arm twin:
+/// A nested conditional chain wholly enclosed inside an unidentifiable non-live
+/// arm (`<stdin>` -> `ArmTargetLookup::Unidentifiable`) turns its enclosing-arm
+/// `A6Deps` into `A6Deps::Unknown`, so it does NOT receive an exact (`Known`)
+/// enclosing-arm waiver:
+/// - Under `DiscoverAll + A6`, it cannot override `A5Deps::Unknown` and stays
+///   `AssumedExternalMacros::Unknown` (with `AssumedObservedArms::None`).
+/// - Under `Allowlist + A6`, `try_waive_hazard` still accepts `is_admissible()`
+///   and records `AssumedObservedArms::Unknown`.
+/// - Under `Allowlist` with A6 OFF, it refuses.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5392_unidentifiable_enclosing_arm_keeps_unknown_a5_and_records_unknown_a6() {
+    let dir = scratch::scratch("wp5392-unidentifiable-enclosing-arm");
+    let src = "\
+#ifdef EXT_BASE
+#endif
+#define EXT_ALIAS EXT_BASE
+#ifdef OUTER_GATE
+#ifdef INNER_GATE
+static int nested_dead = EXT_ALIAS;
+#endif
+#endif
+namespace target {
+int moved();
+}
+";
+    // A real file named `<stdin>` exercises the exact unstable identity check
+    // (`ArmTargetLookup::Unidentifiable`) through `FrontEnd` without reading
+    // the test process's stdin.
+    std::fs::write(dir.join("<stdin>"), src).unwrap();
+
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow_empty_a6 = PlacementOptions::with_a5_allowlist(std::iter::empty::<&str>())
+        .with_a6_observed_configurations(true);
+    let allow_empty_no_a6 = PlacementOptions::with_a5_allowlist(std::iter::empty::<&str>());
+
+    let inner_off = u32::try_from(before(src, "#ifdef INNER_GATE")).unwrap();
+
+    for compat in COMPATS {
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.working_directory = Some(dir.to_path_buf());
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        opts.decl_extents = true;
+        let argv: Vec<String> =
+            ["-std=c++17", compat, "-DEXT_BASE=1", "-fsyntax-only", "-x", "c++", "<stdin>"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+            let u = Unit {
+                ast: fe.ast,
+                sm: fe.sm,
+                pp: fe.pp.record().unwrap(),
+                main: fe.main_file.unwrap(),
+            };
+            assert_eq!(u.sm.file_name(u.main), "<stdin>", "{compat}");
+            let cut = before(src, "int moved();");
+
+            // DiscoverAll + A6: unidentifiable enclosing arm yields A6Deps::Unknown
+            // (not exact Known), so it must NOT override A5Deps::Unknown.
+            let ev = u
+                .at_opts(cut, &discover_a6)
+                .unwrap_or_else(|e| panic!("{compat} discover+a6: {e:?}"));
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Unknown,
+                "{compat}: unidentifiable enclosing arm must not override A5Deps::Unknown"
+            );
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            assert!(
+                !ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                "{compat}"
+            );
+            let rep = u.hazards(cut, &discover_a6);
+            assert_eq!(
+                rep.first_unknown_a5.as_ref().map(|c| c.reason),
+                Some(ExternalMacroUnknown::MacroAlias),
+                "{compat}"
+            );
+            assert!(
+                rep.waived_hazards().any(|h| {
+                    h.rule == PlacementHazardRule::A6UnidentifiableArm
+                        && h.a6_receipt == AssumedObservedArms::Unknown
+                        && h.waived_by == PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                        && matches!(
+                            h.reason,
+                            PlacementReason::ConditionalArmChangesScope { chain, .. }
+                                if u.sm.offset_of(u.pp.cond(chain).hash)
+                                    == Some((u.main, inner_off))
+                        )
+                }),
+                "{compat}: expected A6UnidentifiableArm waived by A5 on inner skipped chain: {:?}",
+                rep.hazards
+            );
+
+            // Allowlist([]) + A6: try_waive_hazard accepts A6Deps::Unknown
+            // (`is_admissible()`) and records `AssumedObservedArms::Unknown`.
+            let ev_allow = u
+                .at_opts(cut, &allow_empty_a6)
+                .unwrap_or_else(|e| panic!("{compat} allow+a6: {e:?}"));
+            assert_eq!(ev_allow.assumed_external_macros, AssumedExternalMacros::None, "{compat}");
+            assert_eq!(ev_allow.assumed_observed_arms, AssumedObservedArms::Unknown, "{compat}");
+            assert!(
+                ev_allow.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                "{compat}"
+            );
+            let rep_allow = u.hazards(cut, &allow_empty_a6);
+            assert!(rep_allow.verdict.is_ok(), "{compat}");
+            assert!(
+                rep_allow.waived_hazards().any(|h| {
+                    h.rule == PlacementHazardRule::A6UnidentifiableArm
+                        && h.a6_receipt == AssumedObservedArms::Unknown
+                        && h.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                        && matches!(
+                            h.reason,
+                            PlacementReason::ConditionalArmChangesScope { chain, .. }
+                                if u.sm.offset_of(u.pp.cond(chain).hash)
+                                    == Some((u.main, inner_off))
+                        )
+                }),
+                "{compat}: expected A6UnidentifiableArm waived by A6 on inner skipped chain: {:?}",
+                rep_allow.hazards
+            );
+
+            // A6 OFF: Allowlist([]) still refuses.
+            assert!(
+                u.at_opts(cut, &allow_empty_no_a6).is_err(),
+                "{compat}: A6 OFF must refuse under empty Allowlist"
+            );
+        })
+        .unwrap();
+        assert_eq!(res.errors, 0, "{compat}");
+        assert_eq!(res.driver_errors, 0, "{compat}");
+        assert!(res.value.is_some(), "{compat}");
     }
 }
