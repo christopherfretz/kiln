@@ -6806,8 +6806,13 @@ the directive's site in its projected lexical namespace under the namespace-name
 lookup rules of [namespace.udir]. In a renamed opening this lookup starts in
 the destination namespace. It must find the specified projected namespace.
 A missing, ambiguous, or differently bound nomination gives
-`DirectiveNomination`. A site whose lexical namespace or translation-unit
-order cannot be established gives `DirectiveSite`.
+`DirectiveNomination` at that addition. Read the outcome with
+`RequalSession::added_directive_nomination(index)`, where `index` is the
+directive's index in the input. A lookup that needs the refused edge also
+refuses with that reason. Lookups that finish before or without the edge
+retain their own outcomes. A site whose lexical namespace or translation-unit
+order cannot be established prevents building the session with
+`DirectiveSite`.
 Added directives participate in qualified and unqualified lookup with the same
 visibility, transitive closure, inline-namespace and nearest-common-namespace
 rules as written directives. They take effect at their supplied position,
@@ -6815,6 +6820,23 @@ before an existing token at that position (including any token expanded from a
 macro invoked at that position, WP-5173), in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
+
+Set `AddedUsingDirective::guard` to open its canonical `target` with empty
+namespace definitions immediately before the directive. The guard writes the
+part of the target path below the insertion site's projected namespace. For
+example, a file-scope directive with target `[mason, support]` is preceded by
+`namespace mason { namespace support {} }`. Both split-session constructors
+accept this input. Each component must name a namespace in the destination
+tree, including ancestors whose first original opening is later. The empty
+definitions start visibility at the guard and add no members. An existing
+opening of the same namespace can be reopened. A different declaration,
+overlapping inline path, or a first opening that would lose its inline
+property refuses the guard with `DirectiveGuard`. The guard uses the
+directive's insertion boundary. A macro that could change the guard or its
+paired spelling gives `DirectiveGuard` at that addition. Its result travels
+with the nomination, in the same input order as other additions at the site.
+When a written directive loses its only certifiable respelling, the projection
+rechecks added nominations against the updated set of written edges.
 
 For each declaration, ordinary lookup applies tag hiding within the projected
 namespace that declares it, an inline namespace being its own scope
@@ -7163,7 +7185,8 @@ semantic parent. At each opening or cut that writes the name, the omitted
 parents must already be inline and visible on that side, and lookup in the
 lexical namespace and its inline set must uniquely identify the namespace
 being extended. Using-directives and namespace aliases cannot establish an
-omitted parent.
+omitted parent. A certified empty namespace guard counts as an opening from
+its insertion boundary onward.
 
 `NamespaceLookupAt::lookup_split_namespace_at` answers one namespace nomination
 at one site. It uses the complete projection when available. When a strictly

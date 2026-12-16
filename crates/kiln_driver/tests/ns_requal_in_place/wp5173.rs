@@ -61,7 +61,14 @@ fn find_using_directive_at_expansion(fe: &FrontEnd<'_, '_>, exp: Loc) -> DeclId 
 }
 
 fn rooted_added(at: Loc, path: &[Symbol]) -> AddedUsingDirective<'_> {
-    AddedUsingDirective { at, written: path, rooted: true, target: path, at_boundary: None }
+    AddedUsingDirective {
+        at,
+        written: path,
+        rooted: true,
+        target: path,
+        guard: false,
+        at_boundary: None,
+    }
 }
 
 fn rooted_split_dir(at: Loc, opening: DeclId, path: &[Symbol]) -> SplitUsingDirective<'_> {
@@ -71,6 +78,7 @@ fn rooted_split_dir(at: Loc, opening: DeclId, path: &[Symbol]) -> SplitUsingDire
         written: path,
         rooted: true,
         target: path,
+        guard: kiln_ast::ns_lookup::SplitNamespaceGuard::None,
         at_boundary: None,
     }
 }
@@ -310,6 +318,7 @@ fn added_directive_at_macro_invocation_does_not_see_macro_using_directive() {
                 written: &written_path,
                 rooted: false,
                 target: &target_path,
+                guard: false,
                 at_boundary: None,
             };
             assert_eq!(
@@ -321,11 +330,14 @@ fn added_directive_at_macro_invocation_does_not_see_macro_using_directive() {
                     acme,
                     &[dir(invoke_at)],
                 )
-                .unwrap_err(),
-                RequalReason::DirectiveNomination,
+                .unwrap()
+                .added_directive_nomination(0),
+                Err(RequalReason::DirectiveNomination),
                 "c{compat}: added directive before USE_LEGACY must not see USE_LEGACY"
             );
             RequalSession::with_retained_openings(ast, fe.sm, pp, &[moved], acme, &[dir(after_at)])
+                .unwrap()
+                .added_directive_nomination(0)
                 .unwrap();
         });
         let base = source.replacen(moved_opening, &moved_opening.replacen("legacy", "acme", 1), 1);
@@ -382,8 +394,9 @@ fn added_directive_at_macro_invocation_does_not_see_macro_declaration() {
                     acme,
                     &[rooted_added(invoke_at, &helper_path)],
                 )
-                .unwrap_err(),
-                RequalReason::DirectiveNomination,
+                .unwrap()
+                .added_directive_nomination(0),
+                Err(RequalReason::DirectiveNomination),
                 "c{compat}: added directive before OPEN_HELPER must not see helper"
             );
             RequalSession::with_retained_openings(
@@ -394,6 +407,8 @@ fn added_directive_at_macro_invocation_does_not_see_macro_declaration() {
                 acme,
                 &[rooted_added(after_at, &helper_path)],
             )
+            .unwrap()
+            .added_directive_nomination(0)
             .unwrap();
         });
         let base = source.replacen(moved_opening, &moved_opening.replacen("legacy", "acme", 1), 1);
@@ -819,6 +834,7 @@ fn split_segment_boundary_directive_at_macro_invocation() {
                     written: &acme_box,
                     rooted: true,
                     target: &acme_box,
+                    guard: false,
                     at_boundary: Some(side),
                 };
                 let s = RequalSession::with_split_segments(

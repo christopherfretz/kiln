@@ -241,6 +241,7 @@ fn downstream_vfs_repro_exact_offsets_and_whole_opening_contrast() {
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: false,
                 at_boundary: None,
             };
             let tu = NsRef::Real(ast.tu);
@@ -337,6 +338,7 @@ fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: false,
                 at_boundary: None,
             };
             let tu = NsRef::Real(ast.tu);
@@ -483,6 +485,7 @@ fn shared_offset_boundary_disambiguation_repro() {
                 written: &target,
                 rooted: true,
                 target: &target,
+                guard: false,
                 at_boundary,
             };
             let tu = NsRef::Real(ast.tu);
@@ -669,6 +672,7 @@ fn retained_segment_out_of_line_member_and_constructor_forms() {
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: false,
                 at_boundary: None,
             };
             let session = RequalSession::with_split_segments(
@@ -773,6 +777,7 @@ int main() { return 0; }
                     written: &path,
                     rooted: true,
                     target: &path,
+                    guard: false,
                     at_boundary,
                 };
                 for (at, boundary) in [(before_cut, None), (cut, Some(BoundarySide::EndsSegment))] {
@@ -786,9 +791,9 @@ int main() { return 0; }
                             mason,
                             &[dir(at, boundary)],
                         )
-                        .unwrap_err()
-                        .reason,
-                        R::DirectiveNomination
+                        .unwrap()
+                        .added_directive_nomination(0),
+                        Err(R::DirectiveNomination)
                     );
                 }
                 for (at, boundary) in [(cut, Some(BoundarySide::StartsSegment)), (after_cut, None)]
@@ -802,6 +807,8 @@ int main() { return 0; }
                         mason,
                         &[dir(at, boundary)],
                     )
+                    .unwrap()
+                    .added_directive_nomination(0)
                     .unwrap();
                 }
             }
@@ -836,6 +843,7 @@ int main() { return vfs::f().value - 7; }
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: false,
                 at_boundary: None,
             };
             let tu = NsRef::Real(ast.tu);
@@ -947,6 +955,7 @@ T sys::g() { return {1}; }
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: false,
                 at_boundary: None,
             };
             let session = RequalSession::with_split_segments(
@@ -2005,6 +2014,7 @@ int main() { return legacy::c_fn(0); }
                 written: &[other],
                 rooted: true,
                 target: &[other],
+                guard: false,
                 at_boundary: None,
             }];
             let session = RequalSession::with_split_segments(

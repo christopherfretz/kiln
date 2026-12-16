@@ -133,6 +133,7 @@ fn unqualified_operator_paired_directive_outside_vs_missing_and_inside_tree() {
                 written: &paired_path,
                 rooted: true,
                 target: &paired_path,
+                guard: false,
                 at_boundary: None,
             };
             let with_paired = RequalSession::with_retained_openings(
@@ -196,6 +197,7 @@ fn unqualified_operator_paired_directive_outside_vs_missing_and_inside_tree() {
                 written: &paired_path,
                 rooted: true,
                 target: &paired_path,
+                guard: false,
                 at_boundary: None,
             };
             let only_in_legacy = RequalSession::with_retained_openings(
@@ -223,6 +225,7 @@ fn unqualified_operator_paired_directive_outside_vs_missing_and_inside_tree() {
                 written: &paired_path,
                 rooted: true,
                 target: &paired_path,
+                guard: false,
                 at_boundary: None,
             };
             let only_inside_moved = RequalSession::with_retained_openings(
@@ -315,6 +318,7 @@ fn ud_suffix_paired_directive_outside_vs_missing_and_no_adl() {
                 written: &lit_path,
                 rooted: true,
                 target: &lit_path,
+                guard: false,
                 at_boundary: None,
             };
             let with_paired = RequalSession::with_retained_openings(
@@ -466,6 +470,7 @@ fn pure_adl_operator_moves_with_class_vs_split_from_class() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let split_with_dir = RequalSession::with_split_segments(
@@ -584,6 +589,7 @@ fn gained_competing_operator_and_udl_refuse() {
                     written: &acme_ops,
                     rooted: true,
                     target: &acme_ops,
+                    guard: false,
                     at_boundary: None,
                 },
                 AddedUsingDirective {
@@ -591,6 +597,7 @@ fn gained_competing_operator_and_udl_refuse() {
                     written: &acme_root,
                     rooted: true,
                     target: &acme_root,
+                    guard: false,
                     at_boundary: None,
                 },
             ];
@@ -627,6 +634,7 @@ fn gained_competing_operator_and_udl_refuse() {
                     written: &acme_raw,
                     rooted: true,
                     target: &acme_raw,
+                    guard: false,
                     at_boundary: None,
                 },
                 AddedUsingDirective {
@@ -634,6 +642,7 @@ fn gained_competing_operator_and_udl_refuse() {
                     written: &acme_root,
                     rooted: true,
                     target: &acme_root,
+                    guard: false,
                     at_boundary: None,
                 },
             ];
@@ -784,6 +793,7 @@ fn cxx20_rewritten_comparison_and_p2468_ne_suppression() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let with_dir =
@@ -841,6 +851,7 @@ fn cxx20_rewritten_comparison_and_p2468_ne_suppression() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let split = RequalSession::with_split_segments(
@@ -971,6 +982,7 @@ fn hidden_friend_member_ignored_and_typed_refusals() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let move_s_op = RequalSession::with_retained_openings(
@@ -1075,6 +1087,7 @@ fn split_redeclaration_of_operator_refuses() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let split = RequalSession::with_split_segments(
@@ -1177,6 +1190,7 @@ fn cxx20_spaceship_relational_rewrites() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let with_dir =
@@ -1229,6 +1243,7 @@ fn cxx20_spaceship_relational_rewrites() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let with_dir =
@@ -1284,6 +1299,7 @@ fn cxx20_spaceship_relational_rewrites() {
                     written: &acme_ops,
                     rooted: true,
                     target: &acme_ops,
+                    guard: false,
                     at_boundary: None,
                 },
                 AddedUsingDirective {
@@ -1291,6 +1307,7 @@ fn cxx20_spaceship_relational_rewrites() {
                     written: &acme_root,
                     rooted: true,
                     target: &acme_root,
+                    guard: false,
                     at_boundary: None,
                 },
             ];

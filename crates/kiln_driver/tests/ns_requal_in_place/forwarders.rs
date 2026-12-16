@@ -550,6 +550,7 @@ fn forwarder_cut_orders_ending_segment_directives_and_statements() {
                 written: &origin,
                 rooted: true,
                 target: &origin,
+                guard: kiln_ast::ns_lookup::SplitNamespaceGuard::None,
                 at_boundary: Some(BoundarySide::EndsSegment),
             };
             let end_stmt = forwarder(fe, src, "int starting", NsRef::Real(legacy), &origin, name);
@@ -622,6 +623,7 @@ fn unrelated_forwarder_preserves_lookup_across_a_starting_directive() {
                 written: &origin,
                 rooted: true,
                 target: &origin,
+                guard: kiln_ast::ns_lookup::SplitNamespaceGuard::None,
                 at_boundary: Some(BoundarySide::StartsSegment),
             }];
             let dest = symbols(fe, ["dest"])[0];
@@ -1997,6 +1999,7 @@ namespace outside { /*external*/ }
                     written: &legacy_path,
                     target: &legacy_path,
                     rooted: true,
+                    guard: false,
                     at_boundary: side,
                 };
                 let session = RequalSession::with_split_segments(

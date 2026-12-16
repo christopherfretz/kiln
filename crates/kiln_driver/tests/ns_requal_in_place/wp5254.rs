@@ -122,6 +122,7 @@ fn build_pair_session<'a>(
         written: &root,
         rooted: true,
         target: &root,
+        guard: false,
         at_boundary: None,
     }];
     RequalSession::with_split_directive_pair(
@@ -1716,6 +1717,7 @@ void cl::keep() {}
                 written: &root,
                 rooted: true,
                 target: &root,
+                guard: false,
                 at_boundary: None,
             }];
             for guard in [None, Some("void cl::keep() {}")] {

@@ -106,6 +106,7 @@ fn split_retained_specialization_matches_the_downstream_macro_cut() {
                     written: &[acme],
                     rooted: true,
                     target: &[acme],
+                    guard: false,
                     at_boundary: None,
                 },
                 AddedUsingDirective {
@@ -118,6 +119,7 @@ fn split_retained_specialization_matches_the_downstream_macro_cut() {
                     written: &[acme, detail],
                     rooted: true,
                     target: &[acme, detail],
+                    guard: false,
                     at_boundary: None,
                 },
             ];
@@ -264,6 +266,7 @@ fn split_keeps_only_proved_explicit_class_member_qualifiers() {
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let split = RequalSession::with_retained_openings(
@@ -405,6 +408,7 @@ fn retained_argument_lookup(source: &str, directive: &str, declarator: &str) {
                 written: &[acme, other],
                 rooted: true,
                 target: &[acme, other],
+                guard: false,
                 at_boundary: None,
             };
             let split = |added: &[AddedUsingDirective<'_>]| {
@@ -463,6 +467,7 @@ int main() { return legacy::Keep<float>::f() + legacy::Keep<float>::from_inline(
                 written: &[acme],
                 rooted: true,
                 target: &[acme],
+                guard: false,
                 at_boundary: None,
             };
             let split = RequalSession::with_retained_openings(

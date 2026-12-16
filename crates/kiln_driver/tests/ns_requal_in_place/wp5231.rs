@@ -192,6 +192,7 @@ fn try_pair_session_with<'a>(
         written: &root,
         rooted: true,
         target: &root,
+        guard: false,
         at_boundary: None,
     }];
     added.extend_from_slice(extra_added);
@@ -1182,6 +1183,7 @@ fn linkage_spec_member_and_added_directive_in_moved_scope_defeat_emptiness() {
                 written: &other,
                 rooted: true,
                 target: &other,
+                guard: false,
                 at_boundary: Some(BoundarySide::EndsSegment),
             };
             let session = try_pair_session_with(
@@ -1374,6 +1376,7 @@ fn guard_stub_refuses_invalid_inputs_and_non_namespace_collisions() {
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: kiln_ast::ns_lookup::SplitNamespaceGuard::None,
                 at_boundary: None,
             }];
             let err = NamespaceLookupAt::with_split_directive_pair(

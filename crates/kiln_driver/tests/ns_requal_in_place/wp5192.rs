@@ -480,6 +480,7 @@ namespace legacy { int kept = 0; }
                 written: &legacy_sym,
                 rooted: true,
                 target: &legacy_sym,
+                guard: false,
                 at_boundary: Some(kiln_driver::BoundarySide::StartsSegment),
             };
             let split = cut_split(fe, first_root, cut, SplitSide::Retained, &[added]);
@@ -603,6 +604,7 @@ namespace legacy {
                 written: &legacy_sym,
                 rooted: true,
                 target: &legacy_sym,
+                guard: false,
                 at_boundary: Some(kiln_driver::BoundarySide::StartsSegment),
             };
             let session = cut_split(fe, legacy, cut, SplitSide::Retained, &[added]);
@@ -637,6 +639,7 @@ namespace legacy {
                 written: &legacy_sym,
                 rooted: true,
                 target: &legacy_sym,
+                guard: false,
                 at_boundary: Some(kiln_driver::BoundarySide::StartsSegment),
             };
             let host_session = cut_split(fe, legacy, host_cut, SplitSide::Retained, &[host_added]);
@@ -748,6 +751,7 @@ namespace legacy { int kept = 0; }
                 written: &decoy_sym,
                 rooted: true,
                 target: &decoy_sym,
+                guard: false,
                 at_boundary: None,
             };
             let session = RequalSession::with_retained_openings(
@@ -872,6 +876,7 @@ namespace legacy {
                 written: &legacy_path,
                 rooted: true,
                 target: &legacy_path,
+                guard: false,
                 at_boundary: Some(kiln_driver::BoundarySide::StartsSegment),
             };
             let split = cut_split(fe, legacy, cut, SplitSide::Retained, &[added]);

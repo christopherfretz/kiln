@@ -52,9 +52,10 @@ mod exact;
 pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
     ProjectedNamespace, RequalTag, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
-    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
-    SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective,
-    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
+    SplitNamespaceBinding, SplitNamespaceGuard, SplitNomination, SplitNomineeEmptiness,
+    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide,
+    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
+    split_decl_file_spans,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 
@@ -725,6 +726,8 @@ pub enum NsViewError {
     SplitRedeclaration(DeclId),
     /// An inserted using-directive cannot nominate its specified namespace.
     InvalidAddedDirective(Loc),
+    /// The empty namespace definition paired with a directive cannot be projected.
+    InvalidNamespaceGuard(Loc),
     /// This synthetic using-declaration has no exact placement or brought set.
     InvalidSynthetic(u32),
     /// This lookup cannot order or classify the synthetic using-declaration.
@@ -818,6 +821,9 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::InvalidAddedDirective(at) => {
                 write!(f, "using-directive at {at:?} does not name its intended namespace")
+            }
+            NsViewError::InvalidNamespaceGuard(at) => {
+                write!(f, "empty namespace guard at {at:?} cannot open its intended namespace")
             }
             NsViewError::InvalidSynthetic(i) => {
                 write!(f, "synthetic using-declaration {i} has no exact placement or brought set")

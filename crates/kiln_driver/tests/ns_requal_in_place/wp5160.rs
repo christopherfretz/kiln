@@ -140,6 +140,7 @@ fn with_session(
                     written: path,
                     rooted: true,
                     target: path,
+                    guard: false,
                     at_boundary: None,
                 })
                 .collect();
@@ -1133,6 +1134,7 @@ int Reader::read(){ return endian::other() + (int)endian::read<char, Endianness>
                 written: &paths[path],
                 rooted: true,
                 target: &paths[path],
+                guard: false,
                 at_boundary: None,
             };
             let added = [

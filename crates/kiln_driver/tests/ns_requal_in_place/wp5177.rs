@@ -645,6 +645,7 @@ fn check_staying_entities(fe: &FrontEnd<'_, '_>, src: &str, compat: &str, with_u
             written: &legacy_path,
             rooted: true,
             target: &legacy_path,
+            guard: false,
             at_boundary: Some(kiln_driver::BoundarySide::StartsSegment),
         }]
     } else {

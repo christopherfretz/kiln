@@ -9,8 +9,9 @@ use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitDirectivePair,
-    SplitNamespaceBinding, SplitOpeningIndependence, SplitSegment, SplitSide, SplitUsingDirective,
-    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
+    SplitNamespaceBinding, SplitNamespaceGuard, SplitOpeningIndependence, SplitSegment, SplitSide,
+    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
+    split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -743,26 +744,28 @@ pub(super) fn build_split_session<'a, 'c>(
         .iter()
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
-    let build_lookup = || match pair {
-        Some(pair) => NamespaceLookupAt::with_split_directive_pair(
+    let build_lookup = |dangling: &HashSet<DeclId>| match pair {
+        Some(pair) => NamespaceLookupAt::with_split_directive_pair_and_dangling(
             ast,
             sm,
             &lowered,
             new_root,
             &directives,
             pair,
+            dangling.iter().copied(),
         ),
-        None => NamespaceLookupAt::with_rooted_split_segments(
+        None => NamespaceLookupAt::with_rooted_split_segments_and_dangling(
             ast,
             sm,
             Some(old_root_primary),
             &lowered,
             new_root,
             &directives,
+            dangling.iter().copied(),
         ),
     };
-    let lookup =
-        build_lookup().map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+    let lookup = build_lookup(&HashSet::new())
+        .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
 
     finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
     let placement_state = if *placement_options == DEFAULT_PLACEMENT_OPTIONS
@@ -803,7 +806,7 @@ pub(super) fn build_split_session<'a, 'c>(
 
 fn resolve_dangling_directives<'a, 'c>(
     mut session: RequalSession<'a, 'c>,
-    build_lookup: impl Fn() -> Result<NamespaceLookupAt<'a, 'c>, NsViewError>,
+    build_lookup: impl Fn(&HashSet<DeclId>) -> Result<NamespaceLookupAt<'a, 'c>, NsViewError>,
     map_err: impl Fn(NsViewError) -> SplitSegmentRefusal,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     // A projected designation that changes the written spelling needs a
@@ -816,9 +819,7 @@ fn resolve_dangling_directives<'a, 'c>(
             return Ok(session);
         }
         dangling.extend(found);
-        let lookup = build_lookup()
-            .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
-            .map_err(&map_err)?;
+        let lookup = build_lookup(&dangling).map_err(&map_err)?;
         let chains = std::mem::take(&mut session.split_reopen_chains);
         let split_cut_or_paste_assumptions = session.split_cut_or_paste_assumptions;
         let directive_assumptions = session.directive_assumptions;
@@ -873,6 +874,7 @@ fn validate_directive_pair(
                     written: guard.target,
                     rooted: true,
                     target: guard.target,
+                    guard: false,
                     at_boundary: None,
                 }],
                 effective,
@@ -1425,14 +1427,32 @@ fn validate_added_directives<'d>(
             }
             None
         };
-        for word in [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
+        let words = [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
             .into_iter()
-            .chain(directive.written.iter().copied())
-        {
-            check_macro(session, word, at).map_err(|reason| {
-                SplitSegmentRefusal::new(seg_idx, Some(placement.opening), Some(at), None, reason)
-            })?;
-        }
+            .chain(directive.written.iter().copied());
+        let guard = if directive.guard {
+            if words
+                .chain(directive.target.iter().copied())
+                .all(|word| check_macro(session, word, at).is_ok())
+            {
+                SplitNamespaceGuard::Empty
+            } else {
+                SplitNamespaceGuard::Uncertified
+            }
+        } else {
+            for word in words {
+                check_macro(session, word, at).map_err(|reason| {
+                    SplitSegmentRefusal::new(
+                        seg_idx,
+                        Some(placement.opening),
+                        Some(at),
+                        None,
+                        reason,
+                    )
+                })?;
+            }
+            SplitNamespaceGuard::None
+        };
         directive_meta.entry(at).or_insert((seg_idx, placement.opening));
         directives.push(SplitUsingDirective {
             at,
@@ -1440,6 +1460,7 @@ fn validate_added_directives<'d>(
             written: directive.written,
             rooted: directive.rooted,
             target: directive.target,
+            guard,
             at_boundary: directive.at_boundary,
         });
     }

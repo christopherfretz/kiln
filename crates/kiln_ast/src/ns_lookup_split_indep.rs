@@ -196,7 +196,11 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         let ast = view.ast;
         let split = lookup.split.as_deref().ok_or(())?;
         let sm = view.exact.as_ref().ok_or(())?.sm;
-        if split.is_bounded()
+        // An ordinary guard also writes namespace definitions. This proof only
+        // models the special paired stub and certified ordinary imports.
+        if !split.guarded_starts.is_empty()
+            || split.added_nominations.iter().any(Result::is_err)
+            || split.is_bounded()
             || sm.has_snapshot_prefix()
             || ast.modules.units.first().is_some_and(|unit| !unit.imports.is_empty())
         {

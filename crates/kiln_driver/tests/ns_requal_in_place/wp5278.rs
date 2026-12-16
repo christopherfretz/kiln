@@ -77,6 +77,7 @@ constexpr int kLater = UNUSED_OPEN;
                 written: &[new_root],
                 rooted: true,
                 target: &[new_root],
+                guard: false,
                 at_boundary: None,
             }];
             let added_at_cut = [AddedUsingDirective {
@@ -84,6 +85,7 @@ constexpr int kLater = UNUSED_OPEN;
                 written: &[new_root],
                 rooted: true,
                 target: &[new_root],
+                guard: false,
                 at_boundary: Some(BoundarySide::StartsSegment),
             }];
 

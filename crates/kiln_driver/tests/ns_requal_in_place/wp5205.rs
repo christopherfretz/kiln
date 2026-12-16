@@ -686,6 +686,7 @@ int legacy::ov(double) { return 2; }
             written: &udir_path,
             rooted: true,
             target: &udir_path,
+            guard: false,
             at_boundary: Some(BoundarySide::StartsSegment),
         }];
         let udir_session = RequalSession::with_split_segments(

@@ -107,6 +107,17 @@ pub struct SplitSegment {
     pub side: SplitSide,
 }
 
+/// Source evidence for an empty namespace guard before an inserted directive.
+#[derive(Clone, Copy, Debug)]
+pub enum SplitNamespaceGuard {
+    /// No empty namespace definitions precede the directive.
+    None,
+    /// The caller certified the guard's spelling at the insertion boundary.
+    Empty,
+    /// The guard's source spelling cannot be certified.
+    Uncertified,
+}
+
 /// One namespace-scope using-directive inserted in an opening split.
 #[derive(Clone, Copy, Debug)]
 pub struct SplitUsingDirective<'a> {
@@ -120,6 +131,9 @@ pub struct SplitUsingDirective<'a> {
     pub rooted: bool,
     /// Namespace intended by the nomination, as a path from global scope.
     pub target: &'a [Symbol],
+    /// Open the target path immediately before the directive, with empty
+    /// non-inline namespace definitions relative to the insertion scope.
+    pub guard: SplitNamespaceGuard,
     /// Disambiguates an insertion point that coincides with a segment boundary.
     pub at_boundary: Option<BoundarySide>,
 }
@@ -270,7 +284,7 @@ struct Directive {
     id: SplitDirectiveId,
     at: Loc,
     starts_segment: bool,
-    target: NsRef,
+    target: Result<NsRef, NsViewError>,
 }
 
 #[derive(Clone)]
@@ -301,6 +315,8 @@ pub(super) struct OpeningSplit {
     by_original: HashMap<DeclId, NsRef>,
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
+    added_nominations: Vec<Result<NsRef, NsViewError>>,
+    guarded_starts: HashMap<NsRef, Vec<(Loc, Option<BoundarySide>)>>,
     added_directives: Vec<RecordedAddedDirective>,
     retained_directive: Option<(DeclId, Vec<Symbol>)>,
     pair_guard: Option<(Loc, Vec<Symbol>, u64)>,
@@ -483,8 +499,10 @@ impl OpeningSplit {
             }
         }
         for (&scope, directives) in &self.directives {
-            if let Some(directive) = directives.iter().find(|d| scope == part || d.target == part) {
-                return Ok(E::AddedDirective(directive.id));
+            for directive in directives {
+                if scope == part || directive.target? == part {
+                    return Ok(E::AddedDirective(directive.id));
+                }
             }
         }
         for decl in ast.decls.ids() {
@@ -578,6 +596,8 @@ impl OpeningSplit {
             by_original: HashMap::new(),
             inline: HashMap::new(),
             directives: HashMap::new(),
+            added_nominations: Vec::new(),
+            guarded_starts: HashMap::new(),
             added_directives: Vec::new(),
             retained_directive: None,
             pair_guard: None,
@@ -1893,9 +1913,23 @@ impl OpeningSplit {
         limit: LookupLimit,
     ) -> Option<DeclId> {
         let ast = lookup.view.ast;
+        let sm = lookup.view.exact.as_ref()?.sm;
+        if let Some(starts) = self.guarded_starts.get(&ns)
+            && starts.iter().any(|&(at, boundary)| match limit {
+                LookupLimit::Site(site) => inserted_before_site(
+                    sm,
+                    at,
+                    boundary == Some(BoundarySide::StartsSegment),
+                    sm.expansion_loc(site.at),
+                    site.before_boundary,
+                ),
+                _ => reopen_before_limit(sm, ast, at, limit),
+            })
+        {
+            return Some(primary);
+        }
         if self.affected_primaries.contains(&primary) || matches!(ns, NsRef::New(_)) {
             let starts = self.ns_starts.get(&ns)?;
-            let sm = lookup.view.exact.as_ref()?.sm;
             return starts.iter().copied().find_map(|start| {
                 let op = start.opening_decl();
                 if ast.module_visible_redecl(op, lookup.module_visibility()) != Some(op) {
@@ -2214,7 +2248,10 @@ impl OpeningSplit {
                         }
                         break;
                     }
-                    emit(directive.id, directive.target);
+                    match directive.target {
+                        Ok(target) => emit(directive.id, target),
+                        Err(error) => view.refuse(error),
+                    }
                 }
             }
         }
@@ -2701,7 +2738,7 @@ impl NamespaceLookupAt<'_, '_> {
             split.directives.iter().any(|(&scope, directives)| {
                 split.original(scope) != original_scope
                     && directives.iter().any(|d| {
-                        d.target == target && !matches!(d.id, SplitDirectiveId::Written(_))
+                        d.target == Ok(target) && !matches!(d.id, SplitDirectiveId::Written(_))
                     })
             })
         })
@@ -3113,7 +3150,8 @@ impl NamespaceLookupAt<'_, '_> {
         directives: &[SplitUsingDirective<'_>],
         guard: Option<SplitGuardedImport<'_>>,
     ) -> Result<(), NsViewError> {
-        self.split.as_ref().expect("split lookup").check_omitted_inline_openings(self, sm)?;
+        self.split.as_mut().expect("split lookup").added_nominations =
+            vec![Err(NsViewError::Unanswerable(self.view.ast.tu)); directives.len()];
         let mut ordered: Vec<_> = directives
             .iter()
             .copied()
@@ -3129,6 +3167,7 @@ impl NamespaceLookupAt<'_, '_> {
                     written: guard.target,
                     rooted: true,
                     target: guard.target,
+                    guard: SplitNamespaceGuard::None,
                     at_boundary: None,
                 },
             ));
@@ -3159,25 +3198,14 @@ impl NamespaceLookupAt<'_, '_> {
                     directive.at_boundary,
                 )
                 .map_err(|_| invalid())?;
-            let before_boundary = directive.at_boundary == Some(BoundarySide::EndsSegment);
-            let check = |path, rooted| {
-                self.resolve_split_nomination(scope, directive.at, before_boundary, path, rooted)
-                    .map_err(|_| invalid())?
-                    .ok_or_else(invalid)
-            };
-            let target = check(directive.target, true)?;
-            if self.path(target).map_err(|_| invalid())?.as_deref() != Some(directive.target)
-                || check(directive.written, directive.rooted)? != target
-            {
-                return Err(invalid());
-            }
+            let target = self.check_added_nomination(scope, directive);
             let split = self.split.as_mut().expect("split lookup");
-            split.directives.entry(scope).or_default().push(Directive {
-                id,
-                at: directive.at,
-                starts_segment: directive.at_boundary == Some(BoundarySide::StartsSegment),
-                target,
-            });
+            if let SplitDirectiveId::Inserted(index) = id {
+                split.added_nominations[index] = target;
+            } else {
+                // The special import of a directive pair is part of the plan itself.
+                target?;
+            }
             split.added_directives.push(RecordedAddedDirective {
                 at: directive.at,
                 opening: directive.opening,
@@ -3185,8 +3213,110 @@ impl NamespaceLookupAt<'_, '_> {
                 written: directive.written.to_vec(),
                 rooted: directive.rooted,
                 target_path: directive.target.to_vec(),
-                before_boundary,
+                before_boundary: directive.at_boundary == Some(BoundarySide::EndsSegment),
             });
+            split.directives.entry(scope).or_default().push(Directive {
+                id,
+                at: directive.at,
+                starts_segment: directive.at_boundary == Some(BoundarySide::StartsSegment),
+                target,
+            });
+        }
+        // Empty guards can establish a namespace before a later reopening.
+        self.split.as_ref().expect("split lookup").check_omitted_inline_openings(self, sm)
+    }
+
+    /// The binding of an added directive, in input order.
+    ///
+    /// # Errors
+    /// The index is outside the split's additions or this addition's guard
+    /// or nomination cannot be certified.
+    pub fn added_directive_nomination(&self, index: usize) -> Result<NsRef, NsViewError> {
+        self.split
+            .as_ref()
+            .and_then(|split| split.added_nominations.get(index))
+            .copied()
+            .ok_or(NsViewError::Unanswerable(self.view.ast.tu))?
+    }
+
+    fn check_added_nomination(
+        &mut self,
+        scope: NsRef,
+        directive: SplitUsingDirective<'_>,
+    ) -> Result<NsRef, NsViewError> {
+        let before_boundary = directive.at_boundary == Some(BoundarySide::EndsSegment);
+        match directive.guard {
+            SplitNamespaceGuard::None => {}
+            SplitNamespaceGuard::Empty => {
+                self.add_namespace_guard(scope, directive, before_boundary)?;
+            }
+            SplitNamespaceGuard::Uncertified => {
+                return Err(NsViewError::InvalidNamespaceGuard(directive.at));
+            }
+        }
+        let invalid = || NsViewError::InvalidAddedDirective(directive.at);
+        let check = |path, rooted| {
+            self.resolve_split_nomination(scope, directive.at, before_boundary, path, rooted)
+                .map_err(|_| invalid())?
+                .ok_or_else(invalid)
+        };
+        let target = check(directive.target, true)?;
+        if self.path(target).map_err(|_| invalid())?.as_deref() != Some(directive.target)
+            || check(directive.written, directive.rooted)? != target
+        {
+            return Err(invalid());
+        }
+        Ok(target)
+    }
+
+    fn add_namespace_guard(
+        &mut self,
+        scope: NsRef,
+        directive: SplitUsingDirective<'_>,
+        before_boundary: bool,
+    ) -> Result<(), NsViewError> {
+        let invalid = || NsViewError::InvalidNamespaceGuard(directive.at);
+        let prefix = self.path(scope).map_err(|_| invalid())?.ok_or_else(invalid)?;
+        let tail = directive
+            .target
+            .strip_prefix(prefix.as_slice())
+            .filter(|tail| !tail.is_empty())
+            .ok_or_else(invalid)?;
+        let split = self.split.as_ref().expect("split lookup");
+        let limit = LookupLimit::Site(ExactSite {
+            at: directive.at,
+            written: directive.at,
+            moved: None,
+            member_owner: None,
+            before_boundary,
+        });
+        let mut parent = scope;
+        let mut opened = Vec::with_capacity(tail.len());
+        for &part in tail {
+            let child = split
+                .destinations
+                .iter()
+                .position(|dest| dest.parent == parent && dest.name == Some(part))
+                .map(|index| NsRef::New(index as u32))
+                .ok_or_else(invalid)?;
+            let own = split.own(self, parent, DeclName::ident(part), LookupKind::All, limit, true);
+            if self.view.take_fail().is_some()
+                || !own.raw.is_empty()
+                || own.new.iter().any(|&found| found != child)
+                || split.inline.get(&child) == Some(&true) && own.new.is_empty()
+            {
+                return Err(invalid());
+            }
+            opened.push(child);
+            parent = child;
+        }
+        let split = self.split.as_mut().expect("split lookup");
+        for child in opened {
+            split
+                .guarded_starts
+                .entry(child)
+                .or_default()
+                .push((directive.at, directive.at_boundary));
         }
         Ok(())
     }

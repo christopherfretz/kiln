@@ -32,10 +32,10 @@ use split::OpeningSplit;
 #[path = "ns_lookup_synthetic.rs"]
 mod synthetic;
 pub use split::{
-    BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport, SplitNomination,
-    SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations,
-    SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
-    is_split_instantiation_backing, split_decl_file_spans,
+    BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport, SplitNamespaceGuard,
+    SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration,
+    SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead,
+    SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
 };
 use synthetic::{Installed, SyntheticOverlay, inserted_before_site};
 
@@ -717,7 +717,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The caller certifies each opening and insertion boundary in file text.
     ///
     /// # Errors
-    /// The lexical partition or a directive's namespace binding is uncertain.
+    /// The lexical partition or a directive's insertion site is uncertain.
+    /// Read directive bindings with [`Self::added_directive_nomination`].
     pub fn with_opening_split(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -736,7 +737,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The caller certifies every cut boundary and insertion boundary in file text.
     ///
     /// # Errors
-    /// The segment partition or a directive's namespace binding is uncertain.
+    /// The segment partition or a directive's insertion site is uncertain.
+    /// Read directive bindings with [`Self::added_directive_nomination`].
     pub fn with_split_segments(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -753,8 +755,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// of the segments' openings.
     ///
     /// # Errors
-    /// The segment partition, root namespace, or a directive's namespace
-    /// binding is uncertain.
+    /// The segment partition, root namespace or insertion site is uncertain.
     pub fn with_rooted_split_segments(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -763,9 +764,35 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
+        Self::with_rooted_split_segments_and_dangling(
+            ast,
+            sm,
+            root,
+            segments,
+            new_root,
+            directives,
+            [],
+        )
+    }
+
+    /// Like [`Self::with_rooted_split_segments`], resolving additions after marking
+    /// the written directives or aliases that cannot be respelled.
+    ///
+    /// # Errors
+    /// The split, insertion site or paired directive is invalid.
+    pub fn with_rooted_split_segments_and_dangling(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        root: Option<DeclId>,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        dangling: impl IntoIterator<Item = DeclId>,
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
         lookup.split =
             Some(Box::new(OpeningSplit::with_segments(ast, sm, root, segments, new_root)?));
+        let mut lookup = lookup.with_dangling_directives(dangling);
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }
@@ -784,6 +811,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         directives: &[SplitUsingDirective<'_>],
         pair: SplitDirectivePair<'_>,
     ) -> Result<Self, NsViewError> {
+        Self::with_split_directive_pair_and_dangling(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            pair,
+            [],
+        )
+    }
+
+    /// Like [`Self::with_split_directive_pair`], resolving additions after marking
+    /// the written directives or aliases that cannot be respelled.
+    ///
+    /// # Errors
+    /// The split, insertion site or paired directive is invalid.
+    pub fn with_split_directive_pair_and_dangling(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pair: SplitDirectivePair<'_>,
+        dangling: impl IntoIterator<Item = DeclId>,
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
         lookup.view.check_decl(pair.retained_directive)?;
         let mut split = OpeningSplit::with_segments(ast, sm, None, segments, new_root)?;
@@ -792,6 +844,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if let Some(guard) = pair.guard {
             lookup.split.as_ref().expect("split lookup").check_guard_stub(&lookup, guard)?;
         }
+        let mut lookup = lookup.with_dangling_directives(dangling);
         lookup.add_split_directives_and_guard(sm, directives, pair.guard)?;
         lookup.split_directive_nominee(pair.retained_directive)?;
         Ok(lookup)

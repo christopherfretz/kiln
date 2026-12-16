@@ -82,6 +82,7 @@ namespace legacy {
                     written: &[new_root],
                     rooted: true,
                     target: &[new_root],
+                    guard: false,
                     at_boundary: Some(BoundarySide::StartsSegment),
                 }];
                 let added_at_dir = [AddedUsingDirective {
@@ -89,6 +90,7 @@ namespace legacy {
                     written: &[new_root],
                     rooted: true,
                     target: &[new_root],
+                    guard: false,
                     at_boundary: None,
                 }];
 

@@ -738,6 +738,7 @@ fn wp5180_refused_collisions_and_split_namespace_twins() {
                 written: &acme_path,
                 rooted: false,
                 target: &acme_path,
+                guard: false,
                 at_boundary: None,
             }];
             let session = RequalSession::with_retained_openings(

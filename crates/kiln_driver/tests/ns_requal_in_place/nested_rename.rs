@@ -1102,6 +1102,7 @@ fn added<'a>(
         written: &[acme],
         rooted: false,
         target: &target,
+        guard: false,
         at_boundary: Some(BoundarySide::StartsSegment),
     };
     RequalSession::with_nested_split_segments(
@@ -1135,9 +1136,8 @@ fn an_added_directive_nominates_the_sibling_by_its_short_name() {
          namespace legacy { int keep() { return 1; }\n\
          int move() { return keep() + 1; } }\n\
          int u() { return legacy::move(); } }\n";
-    refused(
-        hidden,
-        |fe| {
+    for compat in ["19", "22"] {
+        Sources::new("", hidden).check(compat, |fe| {
             let ast = fe.ast;
             let root = namespace(fe, &["outer", "legacy"]);
             let opening = ast
@@ -1157,9 +1157,10 @@ fn an_added_directive_nominates_the_sibling_by_its_short_name() {
                 written: &[acme],
                 rooted: false,
                 target: &target,
+                guard: false,
                 at_boundary: Some(BoundarySide::StartsSegment),
             };
-            RequalSession::with_nested_split_segments(
+            let session = RequalSession::with_nested_split_segments(
                 ast,
                 fe.sm,
                 fe.pp.record().unwrap(),
@@ -1169,9 +1170,10 @@ fn an_added_directive_nominates_the_sibling_by_its_short_name() {
                 acme,
                 &[directive],
             )
-        },
-        R::DirectiveNomination,
-    );
+            .unwrap();
+            assert_eq!(session.added_directive_nomination(0), Err(R::DirectiveNomination));
+        });
+    }
 }
 
 const UNHIDDEN: &str = "namespace legacy { int f16() { return 1; } }\n\
