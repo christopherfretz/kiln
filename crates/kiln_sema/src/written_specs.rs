@@ -1598,6 +1598,38 @@ impl Sema<'_, '_> {
                 && let Some(kind) = keys.template_kind
                 && !self.has_covered_written_row(w, entity, found, builtin)
             {
+                if kind == SpecUnkeyedKind::DefaultArg && self.ast.written_refs.subst_keys_on() {
+                    use kiln_ast::dump::AstNames;
+                    use kiln_ast::types::{TypeFlags, write_template_arg};
+                    let sm = self.diags.sm();
+                    let names = AstNames::for_keys(&self.ast, sm);
+                    let site = |loc| {
+                        let loc = sm.spelling_loc(loc);
+                        match (sm.offset_of(loc), sm.line_col(loc)) {
+                            (Some((file, _)), Some(lc)) => format!("{}:{}:{}", sm.file_name(file), lc.line, lc.col),
+                            _ => "<invalid>".to_owned(),
+                        }
+                    };
+                    let entry = self.ast.written_refs.get(w);
+                    for f in self.inst.stack.frames.iter().rev().filter(|f| f.kind == FrameKind::DefaultTemplateArg).take(2) {
+                        let (dependence, args) = match f.args {
+                            Some(list) => {
+                                let dependent = self.ast.types.arg_list_flags(list).intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+                                let args = self.ast.types.args(list).iter().map(|&arg| {
+                                    let mut text = String::new();
+                                    write_template_arg(&self.ast.types, &names, arg, &mut text);
+                                    text
+                                }).collect::<Vec<_>>().join(", ");
+                                (if dependent { "dependent" } else { "concrete" }, args)
+                            }
+                            None => ("unknown", String::new()),
+                        };
+                        eprintln!("UNKEYED	{:?}	{}	{}	{}	{}	{}	{}	{:?}	{}	{:?}",
+                            self.ast.decls.get(f.template).kind(), names.decl_key(f.template),
+                            site(self.ast.decls.get(f.entity).loc()), dependence, args, site(f.poi),
+                            site(entry.range.lo), entry.role, f.key_scope, keys.spec.map(|d| names.decl_key(d)));
+                    }
+                }
                 row.unkeyed = kind as u8;
             }
             let id = self.ast.written_refs.push_spec(row);
