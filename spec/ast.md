@@ -6050,6 +6050,14 @@ with a certified header plan, an enclosing non-inline named namespace opening
 of a renamed root delivered in the same expansion is exempt when it is the
 renamed root itself or when its name does not collide with the row's name or
 any unrooted qualifier leader (`[namespace.def]`, `[basic.lookup.unqual]`).
+The same exemption applies to an untouched (`Retained`, not listed in
+`edited_openings`) non-inline named namespace opening of the split's old root
+and its nested non-inline named namespaces when the root opening sits directly
+at translation-unit scope, the opening and every ancestor up to that root start
+and close wholly inside the same outermost macro invocation (still open at the
+row), the opening's name satisfies the same non-shadowing guard, and every
+token of the written reference comes from macro argument text (`Place::Arg`,
+never a replacement-list body token; WP-5378).
 Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
@@ -7047,7 +7055,12 @@ redeclaration in the chain individually carries C language linkage
 (`Ast::all_redecls_c_language_linkage`, `[dcl.link]/6-7`, WP-4731) and no
 redeclaration of the entity in the translation unit carries a default argument
 (`Ast::c_language_linkage_entity_has_default_arg`, `[dcl.fct.default]/4`), in
-which case both sides continue to name the same C-linkage entity. A projected namespace
+which case both sides continue to name the same C-linkage entity. Direct lookup of a class, function, or variable template primary on one side
+also refuses with `SplitRedeclaration` when any explicit specialization,
+partial specialization, or explicit instantiation of that template lands on the
+opposite side (`[temp.expl.spec]/2`, `[temp.class.spec]/5`, `[temp.explicit]`,
+WP-5378; alias templates cannot be specialized or explicitly instantiated,
+`[temp.alias]`). A projected namespace
 exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit
