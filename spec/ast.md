@@ -3016,11 +3016,13 @@ pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptio
 (`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
 `A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
 `R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`,
-`A6-observed-configurations`, `R4-conditional-last-member`) were relied upon (WP-5271,
-WP-5274, WP-5275, WP-5277, WP-5282), `AssumedExternalMacros` recording the complete set of canonical
+`A6-observed-configurations`, `R4-conditional-last-member`, `A7-paste-products`) were relied
+upon (WP-5271, WP-5274, WP-5275, WP-5277, WP-5282, WP-5315), `AssumedExternalMacros` recording the complete set of canonical
 external-macro names assumed head-neutral under A5 (WP-5278), and
 `AssumedObservedArms` recording the complete set of non-live conditional arms
-and skipped `#include` sites assumed not taken under A6 (WP-5282).
+and skipped `#include` sites assumed not taken under A6 (WP-5282), and
+`AssumedPasteProducts` recording the plain products assumed absent under
+A7 (WP-5315).
 `placement_admissible_with_options`, `placement_admissible_in_with_options`,
 `FrontEnd::placement_admissible_with_options`, and
 `FrontEnd::placement_admissible_in_with_options` accept `&PlacementOptions`
@@ -3029,7 +3031,8 @@ whose `a5: A5ExternalMacroPolicy` field defaults to `A5ExternalMacroPolicy::Off`
 discovery mode via `PlacementOptions::with_a5_discover_all`, WP-5274, WP-5278)
 and whose `a6_observed_configurations: bool` field defaults to `false`
 (`PlacementOptions::with_a6`, `PlacementOptions::with_a6_observed_configurations`,
-WP-5282). `RequalSession` likewise accepts `PlacementOptions` via
+WP-5282). The `a7` field defaults to `A7PasteProductPolicy::Off` (WP-5315).
+`RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
 `with_nested_split_segments_options`, and `with_split_directive_pair_options`
@@ -3044,6 +3047,9 @@ assumptions, assumed external-macro sets, and assumed observed arms through
 `RequalSession::assumed_observed_arms`,
 `RequalSession::split_cut_assumed_observed_arms`, and
 `RequalSession::directive_assumed_observed_arms` (WP-5275, WP-5278, WP-5282).
+The corresponding A7 accessors are `RequalSession::assumed_paste_products`,
+`RequalSession::split_cut_assumed_paste_products` and
+`RequalSession::directive_assumed_paste_products` (WP-5315).
 `external_macro_neutrality`, `external_macro_neutrality_with_options`,
 `non_neutral_external_macros`, `FrontEnd::external_macro_neutrality`,
 `FrontEnd::external_macro_neutrality_with_options`, and
@@ -3175,7 +3181,9 @@ The position must satisfy each step in order.
      directly before `(` inside a mention's groups is not a macro in `C'`.
    - **A3' (external definitions).** `C'` gives an identifier an external
      definition (`-D`, `-U`) only if this run's command line names it or user
-     read text tests its definedness in a non-guard conditional. `C'` has
+     read text tests its definedness in a non-guard conditional. Only
+     this run grants those permissions. Reading a name solely in another
+     configuration does not license an external definition of it. `C'` has
      this run's forced-include, `-imacros` and PCH-prefix files, or fewer.
      `C'` has this run's source files and include search path; a directive
      that reaches a platform header in this run reaches a platform header in
@@ -3244,6 +3252,15 @@ The position must satisfy each step in order.
      (WP-5312). The open macro is still an A5 dependency even when every
      argument is a literal. Check all uses in the entered files and the
      skipped headers read by placement before retaining that name.
+     A function-like `__builtin_*` call macro whose live definitions expand
+     directly to an unbound, untested `__builtin_*` call on its parameters
+     (WP-5362) can likewise clear its `MacroAlias` block under A6 when every
+     skipped definition, selector alternative, and skipped `#include` carries
+     an exact A6 receipt and every live use sits strictly inside an explicit
+     non-lambda function body. Placement attaches those A6 arm receipts to the
+     macro's A5 dependency set (requiring A6 to admit), while uses at namespace
+     scope, in a declarator, or in a template argument of a namespace-scope
+     declaration stay `Unknown`.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3311,8 +3328,8 @@ The position must satisfy each step in order.
        receipt. This proves only per-command head-neutrality. It grants
        no annotation or placement waiver and leaves any independent
        unread-header and transitive paste obligations intact.
-       A skipped definition of the queried macro otherwise causes a refusal
-       unless the following A6 guarded-fallback proof applies (WP-5296,
+       Before trying the A6 observed table (WP-5319) for a skipped
+       definition of the queried macro, try the A6 guarded-fallback proof (WP-5296,
        WP-5301, WP-5317, WP-5325). The full record must show one object-like
        file definition and no live `#undef` or macro-stack (`push_macro` /
        `pop_macro`) change for the name. The live definition must precede
@@ -3345,7 +3362,7 @@ The position must satisfy each step in order.
        replacement (such as a floating literal or token paste), outer `#if 0`
        wrapper, or guard on a different name fails closed. The shipped
        resource `<stdint.h>` retains its separate inactive freestanding arm
-       check for `INT64_MAX`, `INT64_MIN`, and `UINT64_MAX` (requiring
+       check for `INT64_MAX`, `INT64_MIN`, `UINT64_MAX`, and `UINT32_MAX` (requiring
        matching live constant values and audited wrapper contents), reporting
        that arm as a separate dependency including when it is the only skipped
        alternative. Every skipped definition and skipped `#undef` must be
@@ -3561,6 +3578,61 @@ The position must satisfy each step in order.
        replacement lists, arguments or conditions, and uses interrupted
        by a directive. Only the definition name and direct definedness
        tests are exempt from the site check.
+       For a function-like `__builtin_*` call macro (WP-5362), A6 can also
+       close a `MacroAlias` verdict when all of the following hold:
+       1. The macro has at least one live file definition and no `#undef` or
+          macro-stack change; every live definition is a non-variadic
+          function-like file macro with at least one parameter whose body is a
+          single balanced call `__builtin_*(args...)` where the callee is
+          unbound, has no macro-stack change, and is untested except via a
+          fixed `__has_builtin(callee)` test (with no expanded `defined` in
+          evaluated or unevaluated conditions), and `args` contain only
+          declared parameters, balanced parentheses, commas, preprocessing
+          numbers, and non-macro non-alias C++ keywords.
+       2. Every skipped definition of the macro, every untaken alternative of
+          each live defining chain (plus skipped definitions of selector
+          helper macros), and every skipped `#include` carries an exact
+          non-conflicting A6 receipt, producing a non-empty A6 receipt set.
+       3. No wrapper macro or non-file definition spells the macro, the shared
+          text-shape summary admits the macro (balanced parentheses, no paste
+          forming the name), no live expansion is passed inside another
+          macro's arguments, and every live expansion lies strictly inside the
+          compound-statement body (or function-try-block / catch body) of an
+          explicit non-lambda function, member function, constructor,
+          destructor, conversion function, or function template pattern.
+          A function with a lambda anywhere in its declaration context
+          chain contributes no body span. This includes methods of local
+          classes declared in a lambda.
+          Mentions in skipped conditional arms require exact A6 arm receipts;
+          un-invoked live mentions, non-test directive mentions, and any use
+          at namespace scope, in a declarator, in a constructor
+          member-initializer, in a default member initializer, or in a
+          template argument of a namespace-scope declaration stay `Unknown`.
+     - In the ordinary neutrality query (with A6 off as well as with A6 on;
+       WP-5318), an object-like file definition whose replacement list (after
+       stripping optional balanced outer parentheses) is a single non-keyword
+       identifier `I` also closes a bare-alias obligation when the
+       preprocessing record is complete and proves `I` is a non-macro
+       enumerator:
+       - `I` has no recorded live or skipped definition, undefinition,
+         macro-stack change, direct conditional-directive mention (`#if`,
+         `#elif`, `#ifdef`, `#ifndef`, including line-spliced or UCN
+         spellings), evaluated-condition read, or live/skipped macro definition
+         pairing `defined` with `I`.
+       - No evaluated condition obtained a `defined` operator from macro
+         expansion, and no unevaluated `#if` or `#elif` (in a skipped group or
+         unevaluated `#elif`) can reach `defined` directly or by token pasting
+         through live or skipped definitions (using the same reachability check
+         as above).
+       - `I` is declared at a non-macro file location as an `EnumConstant` of a
+         complete, non-template, file-scope (translation unit, linkage
+         specification, or namespace) unscoped `enum` strictly preceding the
+         `#define` in the same inclusion instance, with every conditional arm
+         enclosing the enumerator also enclosing the `#define`.
+       Ordinary record-completeness, skipped-definition, live macro-computed
+       include, and never-entered header checks still apply (so unentered
+       skipped inclusions stay `Unknown(NeverEnteredHeader)` when A6 is OFF and
+       produce `SkippedInclude` receipts when A6 is ON).
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.
@@ -3615,7 +3687,7 @@ The position must satisfy each step in order.
      Every certified answer records `AssumedObservedArms` (`None`,
      `Known(BTreeSet<WaivedArmTarget>)`, or `Unknown`) alongside
      `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS` (set if and only if an
-     A6 waiver was relied upon). Each `WaivedArmTarget` is either:
+     A6 waiver was relied upon). Each `WaivedArmTarget` identifies one of these sites:
      - `WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, byte_range, condition_text }`:
        a non-live conditional arm identified by its source file name, 0-based
        file-local conditional chain index in physical source order, 0-based arm
@@ -3630,10 +3702,82 @@ The position must satisfy each step in order.
        the `#include` site's file, enclosing non-live `(chain_id, arm_index)`,
        byte range, and exact directive text.
 
-     If an A6-waived arm or skipped `#include` site cannot be stably identified
+     - `WaivedArmTarget::SkippedDefinition { arm_file, chain_id, arm_index, file, byte_range, macro_name, kind }`
+       identifies a credited macro directive (`SkippedDefinitionKind::Define`
+       or `Undef`). The half-open byte range starts at the hash and ends
+       before the terminating newline of the logical directive. The file
+       can differ from `arm_file` when a skipped header supplies the directive.
+       Each entry has a matching `ConditionalArm` in the same set.
+
+     If a waived arm, skipped include or credited directive cannot be stably identified
      (for example due to an unnamed / `<stdin>` buffer, non-file location, or
      incomplete conditional linkage), kiln returns
      `AssumedObservedArms::Unknown` rather than a partial set.
+
+     **Observed table and definition credit (WP-5319).** An A6 query first
+     checks the ordinary table. A blocked use can then be checked with the
+     same rules and configured A5 and A7 policies on the observed table.
+     In that table each non-guard conditional contributes its live group.
+     A skipped `#define` or `#undef` contributes a bare entry, including
+     when found through a skipped include. It contributes no replacement,
+     body references, instability or paste properties. A live definition
+     keeps its text and position but enclosing conditionals alone do not
+     make it unstable. All names keep their definedness tests (even inside
+     skipped arms), platform and command-line marks and macro-stack effects.
+     A7 still sees bare entries in absence checks. A1 still applies to the
+     whole unit. A preprocessing error anywhere in the command,
+     including an entered header, a forced prefix or text after the cut,
+     disables this retry and skipped-definition credit on either table.
+     This also applies to external neutrality queries. A terminated
+     chain alone does not establish that evaluation succeeded.
+
+     Credit records the directives reduced for the observed closure and
+     argument groups of the blocked mention or its controlling tests.
+     In a selected `#elif` or `#else`, these include every earlier test
+     of that chain up to and including the selected arm. Later alternatives
+     did not decide the selection. An unterminated chain cannot supply
+     credit, even when the last directive follows the cut. Each
+     credited directive lists the outermost non-live arm that contains it,
+     plus the include site for a skipped header. A live definition treated
+     as unconditional requires all non-live siblings of every enclosing
+     non-guard chain, including implicit alternatives and the includer
+     path. No credit is needed for an ordinary proof or an unaffected name.
+     A5 names and A7 products remain separate obligations. In a command
+     that takes none of the listed arms the credited directives do not
+     execute and the required live alternatives remain selected
+     (`[cpp.cond]`). A conflicting live arm in another instance therefore
+     invalidates this proof. External neutrality likewise examines a name
+     before asking for definition credit. An open live export annotation
+     still requires the declaration position and operand proof of WP-5309.
+     Excluding another definition cannot establish either property.
+     The retry cannot replace more specific checks. It gives no
+     definition credit for a directive spanning physical lines or
+     containing a potential trigraph (WP-5313), a skipped `#undef`
+     of a live object-like macro (WP-5325), or an independent fallback
+     for an open plain numeric literal (WP-5317). A sibling selected by
+     the same chain as the live definition is not an independent fallback.
+     A skipped definition of an enumerator alias still blocks neutrality
+     under WP-5318. A deprecation annotation in any alternative still
+     requires WP-5312's position and operand checks, even with an empty
+     live definition.
+
+     The nested GoogleTest `GTEST_API_` selector and the trailing
+     `#ifndef GTEST_API_` fallback require this proof and therefore
+     `PpRecordScope::Full`. At `Structure` they refuse. The flat
+     `_MSC_VER` selector without the fallback can still obtain credit
+     at either scope.
+
+     A one-parameter wrapper may put an export annotation immediately
+     before `extern` in a namespace definition and paste an identifier
+     prefix with the parameter to declare one variable. The type must
+     be a possibly qualified identifier and the paste must be the entire
+     declarator-id, followed by a semicolon and the namespace close.
+     The shared position proof checks the wrapper's boundary and argument
+     context, matches each expansion to its spelling, and requires the
+     resulting identifier to be the parsed variable name at that call.
+     A skipped call cannot supply this evidence. A paste in the type,
+     qualifier or a second declarator does not qualify. Placement still
+     checks the products at use under A7.
 
      **Live-arm, move-invariance, and A5-composition invariants:**
      - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
@@ -3691,6 +3835,36 @@ The position must satisfy each step in order.
        unknown names or standalone A6 with arm X (with no exact A5+A6 pair), and
        H2 admits only A6 with arm Y, combined discovery reports A5 `Unknown` and
        exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+     - **Hosted integer mentions (WP-5371).** A conditional test opens the
+       name even if its arm ends in `#error`. The error grants no waiver.
+       For R1 and R2, a bare mention of an open `UINT32_MAX` or `UINT64_MAX`
+       may discharge paste taint inherited through the audited alternative
+       above with **both** A5 for that name and A6 for every exclusion in
+       the integer proof. The full command record must have exactly one
+       live file definition, an object-like integer literal with optional
+       parentheses. No live helper call qualifies here. The live definition
+       and every skipped definition must be in the main file or reached
+       only through ordinary `#include` or `#include_next` directives.
+       A definition reached through `#import` can pass the per-command
+       query but cannot supply the placement proof. Every other read
+       definition must be the audited resource row or a guarded fallback
+       spelling an integer equal to the live value. This applies to every
+       definition in nested arms. A plain identifier can pass the per-command
+       query with an A6 receipt, but cannot establish the integer value for
+       placement. The name cannot have its own paste, a function-like
+       definition, a prefix or command-line definition, an operation in a
+       lexed but never-entered header, or macro-stack or pragma taint.
+       Placement refuses any `#undef` of the name, live or skipped, even
+       when the per-command query returns head-neutral with an A6 receipt
+       for the skipped arm (WP-5325). For qualifying mentions the query
+       supplies the same arm and skipped-include receipts. Unknown receipts
+       and an arm live in any instance refuse.
+       The proof excludes the freestanding arm, never a live provider's
+       include guard.
+       An argument can carry the pair only through stable, non-hot enclosing
+       macros without paste. This excludes platform wrappers even under A2'.
+       A replacement list referencing the name retains its ordinary closure.
+       Other hazards in the argument or enclosing arm still apply.
    - **Multi-hazard diagnostic mode (diagnostic-only, WP-5294).**
      The normal certification functions (`placement_admissible`,
      `placement_admissible_in`, and their `*_with_evidence` / `*_with_options`
@@ -3851,8 +4025,19 @@ The position must satisfy each step in order.
        Repeatedly add the non-parameter identifiers in each reached name's replacement
        lists with the same exclusions. For a name bound only by (b3), use
        the live platform definitions preceding the site. Otherwise use all
-       read user and platform definitions, live and skipped. External
-       replacements supplied only by a command line do not add names.
+       read user and platform definitions, live and skipped, including
+       this command's object-like and function-like `-D` replacements
+       (WP-5364). They contribute identifiers and paste pieces through
+       aliases and pasted names too. Neither `-D` nor `-U` binds a name.
+       When the complete test is the bare name of a command-line macro
+       and all its definitions are function-like, the name is tested but
+       the replacement is never invoked.
+       A command-line argument spelling needs no replacement lookup when
+       the entire expression is one direct call with a distinct single
+       identifier argument, the callee has a dominating stable user binding
+       and every read definition takes one parameter and consumes each
+       occurrence in a paste with a non-disappearing neighbour. The
+       spelling still contributes a piece.
        In a replacement list, `##` (including `%:%:`) consumes an operand
        without looking up its spelling only when its neighbour cannot
        disappear. This holds for a literal identifier or number and for
@@ -3870,6 +4055,12 @@ The position must satisfy each step in order.
        more of its pieces concatenate to that identifier, allowing reuse.
        Add those names to reach and follow their replacements as above,
        repeating until neither names nor pieces grow. Keep sites separate.
+       For example, with `MKA(x)` expanding to `HA##x` and `CALL(x)`
+       to `MKA(x)`, the test `#if CALL(X)` reaches `HAVE_W` when this
+       run supplies `-DX=VE_W`. Without a definition for `X`, it pastes
+       `HAX`. A direct `#if MKA(X)` uses the raw spelling `X` in both
+       runs. A command-line `-U` invalidates an earlier binding without
+       supplying a replacement list.
        Step 7 needs the shared product graph only after it follows a paste.
        Reuse across tests requires the same token shape, stable bindings
        dominating both sites, and evidence that each seed set recovers
@@ -3969,6 +4160,24 @@ The position must satisfy each step in order.
      `INT64_C(-1)` is closed while `INT64_C()` is unclosed); and
    - when no group follows, `q` has no function-like read definition.
 
+   **Derived tests (WP-5311, WP-5333, all modes).** A non-guard `#if` or
+   `#elif` expression of user text, live or skipped, can test identifiers
+   that it does not spell, through pastes in the replacement lists it
+   reaches. Each such test site is handled by the per-site reach and paste
+   pieces of the conditional reach rule above: an identifier is *possibly
+   derived* when the pieces of at least one test site can concatenate to
+   it. There is no unit-wide derived-test taint. An unresolvable site (a
+   backslash in a piece, a reached dynamic builtin or feature-test operator,
+   a possibly derived or forwarded `defined`) still refuses every placement
+   query as stated there, and the unit-wide A1 refusal for a written
+   `defined` applies as stated there. Otherwise a paste site that does not form
+   a possibly derived identifier is unaffected by the tests. For example,
+   a test `#if MKA(VE_Z)` with `#define MKA(x) HA##x` supplies the pieces
+   `HA` and `VE_Z`. Pieces may repeat, so `HAHA` is possibly derived and a
+   running-text paste forming it stays open, while a paste forming the
+   unrelated `HAVE_W` can still close. This holds in both static closure
+   and A7.
+
    **Static paste closure (`[cpp.concat]`):** A mention `m` of a user macro
    `q` with `##` that is otherwise Fixed (unique non-variadic user definition,
    neither open nor platform, paren-balanced, Rule-B-clean, no instability
@@ -3992,6 +4201,94 @@ The position must satisfy each step in order.
    alter enclosing scope in any `C'`. When `q`'s replacement list ends in
    `;`, `}`, or `{`, the closed mention also establishes a declaration
    boundary for R4 H2/H4.
+
+   **A7 (caller opt-in paste closure, WP-5315).** The default
+   `A7PasteProductPolicy::Off` keeps Rule P, static paste closure and their
+   evidence unchanged. In either opt-in mode a closed user paste site can
+   discharge the paste contribution to Hot and Unstable, including the
+   paste-free premise of head-neutrality under A5. Static closure takes
+   precedence. A7 grants no waiver for platform pastes, tests, unbalanced
+   text, scope keywords, or other Rule B or head-neutrality failures.
+   A conditional definition stays unstable for H3. An open macro still
+   needs A5. An unread skipped include anywhere in the unit precludes A7.
+
+   Static closure, A7 and the A6 observed table use the same conditional
+   reach and per-site paste pieces (WP-5333). An identifier that can be
+   formed at any one test site cannot be plain, even when it occurs only
+   as a paste product. Reducing skipped directives preserves all test
+   sites and their pieces. For example, `JOIN(HA,1) || JOIN(W,Z)` can
+   contribute `HA`, `1` and `Z` at one site, blocking `HA1Z` but leaving
+   `HA2Z` unrelated. Forwarding a literal or identifier in a test follows
+   the same rule. A forwarded numeric suffix does not by itself block
+   unrelated identifier products or grant permission to forward arguments
+   at a running-text paste site.
+
+   A read user paste name is *regular* when it has no prefix definition or
+   macro-stack operation, its definitions agree on object-like form or
+   function-like arity, and each pasting definition is nonvariadic and
+   contains no `__VA_ARGS__` or `__VA_OPT__`. Every maximal `##` chain
+   (including `%:%:`) must consist of at most 32 identifier, parameter or
+   pp-number operands. Stringized, backslash-spelled and missing operands
+   fail. An object-like site has no following paren group. A function-like
+   site has exactly one complete group in the same file or replacement
+   list, split at top-level commas to the agreed arity. Each argument
+   pasted by any read definition must consist of a single identifier or
+   pp-number as written, with no backslash. An identifier must be absent
+   from the read name table and cannot be a builtin, preprocessing
+   operator or parameter of an enclosing definition. Forwarding a paste
+   argument and calling through a bare alias both fail. Directive uses
+   never close. Definition names and unexpanded operands of `defined`,
+   `#ifdef`, `#ifndef` and their `#elif` forms are tests or declarations,
+   outside the set of expansion sites.
+
+   Substitute unexpanded argument spellings as in `[cpp.concat]`. Every
+   contiguous run of two or more operands must lex to a single identifier
+   or pp-number under the unit's lexical options, in every definition.
+   The final token of each chain must be one of the following.
+
+   - A pp-number.
+   - A *plain* identifier. There must be no read definition, undefinition,
+     conditional test (including a derived test), platform definition,
+     command-line `-D` or `-U`, or macro-stack operation for the name.
+     A name that is possibly derived at any test site, or any name in a
+     unit with the A1 `defined` refusal, is excluded. Scope and type-head keywords,
+     preprocessing operators, builtins, `__VA_OPT__`, `__VA_ARGS__`, and
+     names beginning with two underscores or underscore plus an uppercase
+     letter are excluded.
+   - A *leaf*, a Fixed object-like user name with one definition. Its
+     replacement contains no braces, `#`, `##`, scope or type-head keyword,
+     preprocessing operator, builtin or identifier with a name-table entry.
+     Parentheses and square brackets must balance, and every comma must
+     occur within parentheses.
+
+   All paste sites reachable in replacement lists must close. All sites
+   inside the mention's argument groups are checked too. A7 records
+   `A7-paste-products` for each proof used and takes the union of all its
+   plain products in `assumed_paste_products`. This includes sites in every
+   examined arm, prefix, entered or certified skipped header, and on the
+   includer path. Numbers and leaves add no names, so the assumption bit
+   can accompany `AssumedPasteProducts::None`. No unknown receipt exists.
+   A6 does not remove entries from the name table or omit alternative
+   definitions when evaluating a site.
+
+   Use `with_a7_discover_all()` to collect names. For every name in the
+   union, the caller must establish absence of external and platform
+   definitions across the entire closed build. Check `macro_name_status`
+   in each command and replay with `with_a7_allowlist(names)`. Replay
+   accepts precisely when the required set is a subset of the allowlist
+   and preserves the receipt. The two full-record queries also have
+   `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
+   a witness, or `Unknown` for incomplete evidence, unexamined headers or
+   a possible derived test. In the absence of a stronger presence witness,
+   a name that can be formed by a test site's pieces, or an incomplete
+   conditional reach proof under A1, gives `Unknown(DerivedTest)`.
+   A6 can cover never-entered skipped includes with
+   the same receipt as external neutrality. `paste_closure` reports every
+   direct site in the command and its products or failure. Its product
+   set is unavailable if any site fails. The options-aware external
+   neutrality query can discharge `TokenPaste` only for a regular name
+   closed at every site of the command, with the same A7 evidence.
+   Other neutrality obligations continue to apply.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,
@@ -4047,20 +4344,65 @@ The position must satisfy each step in order.
      mention. It preserves instability for R4 H3 and leaves forwarding
      macros, unread includes and the per-name neutrality query subject to
      their existing checks.
-     *Locally-Fixed boundary-ending macros (WP-5275):* A user macro `n` that
-     is *locally Fixed* (single unconditional non-open, non-platform,
-     non-prefix, non-`#undef`, non-paste, Rule-B-clean definition with no
-     non-allowlisted `_Pragma`) does not become `hot` merely because its body
-     mentions a non-`hot` transparent platform or head-neutral macro (such as
-     `static_assert` defined in `<assert.h>` for C mode); in every `C'`, `n`'s
-     own balanced brace/head structure is identical and its non-`hot` callees
-     cannot unbalance braces or alter enclosing scope. When `n`'s body (and
-     any nested locally-Fixed function-like calls) is guaranteed to terminate
-     at a declaration boundary (`;` or `}`) after all parameters and non-Fixed
-     callees, and the mention's argument group is balanced and free of `Hot`
-     mentions and scope keywords, R4 H3 admits the mention at the preceding
-     member boundary (`m.hi == g_lo`) because every `C'` finishes `n` at `;`
-     or `}` and cannot bleed tokens into the following opening head.
+     *Locally-Fixed and closed-bracket boundary-ending macros (WP-5275,
+     WP-5334):* A user macro `n` that is *locally Fixed* (single unconditional
+     non-open, non-platform, non-prefix, non-`#undef`, non-paste, Rule-B-clean
+     definition with no non-allowlisted `_Pragma`) or closed by the local
+     `#define`/`#undef` bracket rule below (single canonical definition) does
+     not become `hot` merely because its body mentions a non-`hot` transparent
+     platform or head-neutral macro (such as `static_assert` defined in
+     `<assert.h>` for C mode); in every `C'`, `n`'s own balanced brace/head
+     structure is identical and its non-`hot` callees cannot unbalance braces
+     or alter enclosing scope. Both Fixed macros (`BoundaryEffect`) and
+     locally-Fixed/closed-bracket macros (`guaranteed_boundary_effect`) share
+     one complete-declaration boundary classifier: a top-level `;` ends a
+     declaration, and a balanced top-level `{ ... }` ends a complete
+     declaration ONLY when preceded by a namespace head
+     (`[inline] namespace ...`), an `extern "..."` linkage head, or a function
+     declarator whose parameter list `(...)` immediately follows a
+     return-type/specifier plus a declarator name (or `operator <op>`, with no
+     intervening identifier such as `alignas`, `asm`, `__asm__`, or
+     `__VA_OPT__`) and is followed only by valid function trailing qualifiers /
+     `noexcept` / `-> return-type`. An unmatched top-level `}` never establishes
+     a declaration boundary on its own (`#define CLOSE_INIT 3 }` and
+     `#define SEMI_END ; }` fail closed as `NonBoundary`; a pure Fixed
+     object-like closing-brace macro such as `#define END }` preserves caller
+     boundary state without creating one and taints any outer macro head).
+     Braced-initialized variables (`decltype(0) n {}`, `int (n) {}`,
+     `const int (n) {}`, `int (*n)() {}`, `int x = {}`,
+     `int n alignas(8) {}`, `int n asm("s") {}`,
+     `auto lam = []() { return 0; }`), type definitions (`struct S {}`,
+     `enum E {}`), and bare blocks fail closed (`NonBoundary`), as do static-
+     paste and A6 live-only fallbacks over such bodies; any nested `{ ... }` or
+     `( ... )` group that references a non-parameter known macro `c` with
+     `breaks_b(c)` or `hot_a5*(c)` fails closed (`NonBoundary`) (`hot_a5*`
+     closes over body identifiers, so this covers a macro that reaches a Rule B
+     breaker by alias, by a call formed on rescan (`#define CF F`, then
+     `CF (0)`), or through any chain of body mentions), and any nested
+     `< ... >` template parameter/argument group referencing any non-parameter
+     known macro (since Rule B does not track template angle brackets) also
+     fails closed (`NonBoundary`). Inside a top-level `{ ... }` group the
+     classifier keeps one bracket stack for `(/)` and `{/}`: a `)` that closes
+     across a `{` or `}`, or a `}` that closes across an open `(`, fails closed
+     (`NonBoundary`), for the macro's own replacement list and independently of
+     `breaks_b` (a paren group whose braces do not balance can only be the
+     argument list of a macro call or `__VA_OPT__`, which may drop, repeat, or
+     stringify it). A mention of an object-like macro that is directly followed
+     by a `(` group in running text never establishes or preserves a
+     declaration boundary: its replacement list may end in a function-like macro
+     name that rescan invokes with that group. When `n`'s body (and
+     any nested locally-Fixed/closed-bracket function-like calls whose own
+     argument slices contain no `=`, brackets, braces, semicolons, nested
+     parens, scope/type-head/decl-hazard keywords, or macro mentions) is
+     guaranteed to terminate at a complete declaration boundary, and the call
+     site's single argument group is balanced and free of `Hot` mentions,
+     scope/type-head/decl-hazard keywords, `=`, brackets, braces, semicolons,
+     nested parens, and macro mentions (including defined, platform,
+     command-line, tested, and built-in macros, preventing macro-hidden `=`
+     or lambda heads in substituted arguments), R4 H3 admits the mention at the
+     preceding member boundary (`m.hi == g_lo`) and H2 preserves declaration-
+     boundary state because every `C'` finishes `n` at a complete declaration
+     and cannot bleed tokens into the following opening head.
    - `unstable(n)` holds if `open(n)`, or `n` has a platform definition, a
      read definition whose `(`/`)` do not balance on their own (ignoring
      braces), or a non-platform `##`, or two differing definitions, a
@@ -4084,9 +4426,17 @@ The position must satisfy each step in order.
      2. `n` has no platform definition, prefix-file definition, skipped-arm or
         skipped-header `#define`/`#undef`, conditional-directive occurrence
         (live or skipped, guard or non-guard), `#include`-operand occurrence,
-        `#define`-body reference in any macro, or `push_macro`/`pop_macro`
-        taint anywhere in the TU (live or skipped), and is not a
-        predefined/built-in macro or `defined`;
+        or `push_macro`/`pop_macro` taint anywhere in the TU (live or
+        skipped), is not a predefined/built-in macro or `defined`, and either
+        has no `#define`-body reference in any macro OR (nested closed-bracket
+        helper, WP-5334) has a single canonical definition
+        (`!has_differing_defs`), bounded nesting depth (`<= 8`, acyclic), and
+        every `#define` body referencing `n` belongs to another closed local
+        bracket `m` whose every bracket interval `[m_def, m_undef)` is
+        strictly nested inside one of `n`'s own bracket intervals
+        `[n_def, n_undef)` in the same file instance (`n_def < m_def` and
+        `m_undef < n_undef`) and whose own finalization closes as a local
+        bracket;
      3. if `n` is named on the command line (`-D`/`-U`), it has exactly one
         bracket whose definition is canonically identical to any `-D`
         (`[cpp.replace]/2–3`) and zero running-text occurrences of `n` outside
@@ -14765,9 +15115,16 @@ Plan construction checks the pre-edit destination paths and names,
 including candidates found through inline namespaces and using-directives.
 It also checks directly recorded declarations hidden from qualified lookup,
 including hidden friends, block-scope extern declarations targeting
-that namespace and declarations invisible under module lookup. The
-namespace entity named by a block declaration has its own placement,
-independent of the function containing the declaration.
+that namespace and declarations invisible under module lookup. Under
+[basic.link]/6 and [dcl.meaning.general], the block declaration targets
+the innermost namespace enclosing its host. Moving the host moves that
+declaration under the anchor and host rules of spec/abi.md,
+“Namespace identities (WP-5356)”. The plan
+checks its destination even though the declaration introduces no binding
+in namespace lookup. A plan that would separate two block declarations
+of one entity, or a block declaration from a namespace redeclaration,
+fails with `ConflictingSelection` because one projected key cannot
+describe both resulting entities.
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],

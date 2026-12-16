@@ -182,7 +182,47 @@ fn switch_arm(
     true
 }
 
-fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind) -> bool {
+// A single parameter may supply the suffix of an extern variable name.
+// Do not let the general declaration recognizer accept a paste in another
+// component or in an additional declarator. The expansion record and AST
+// independently check the complete product at each invocation.
+fn pasted_declarator(syms: &Interner, directive: &[TokKind], i: usize) -> bool {
+    use Punct::{HashHash, LBrace, LParen, RBrace, RParen, Semi};
+    use TokKind::{Identifier as Id, Punct as P};
+    let [Id(_), Id(_), P(LParen), Id(param), P(RParen), Id(ns), Id(_), P(LBrace)] = &directive[..i]
+    else {
+        return false;
+    };
+    let [Id(storage), tail @ ..] = &directive[i + 1..] else { return false };
+    let Some(pos) = tail.iter().position(|&k| k == P(HashHash)) else { return false };
+    let [Id(suffix), P(Semi), P(RBrace), ..] = &tail[pos + 1..] else { return false };
+    if syms.as_str(*ns) != "namespace"
+        || syms.as_str(*storage) != "extern"
+        || param != suffix
+        || directive.iter().filter(|&&t| t == P(HashHash)).count() != 1
+    {
+        return false;
+    }
+    let [ty @ .., Id(prefix)] = &tail[..pos] else { return false };
+    let ty = ty.strip_prefix(&[P(Punct::ColonColon)]).unwrap_or(ty);
+    *prefix != *param
+        && !ty.is_empty()
+        && ty.len() % 2 == 1
+        && ty.iter().enumerate().all(|(j, &t)| {
+            if j % 2 == 0 {
+                matches!(t, Id(id) if id != *param && !super::is_scope_keyword(syms.as_str(id)))
+            } else {
+                t == P(Punct::ColonColon)
+            }
+        })
+}
+
+fn directive_positions(
+    syms: &Interner,
+    directive: &[TokKind],
+    operand: TokKind,
+    pasted: bool,
+) -> bool {
     use TokKind::{Identifier as Id, Punct as P};
     let mut context = Context { parens: Some(0), brackets: 0, boundary: true };
     for (i, &kind) in directive.iter().enumerate() {
@@ -194,7 +234,11 @@ fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind)
                     if syms.as_str(*d) == "define"
                         && context.parens == Some(0)
                         && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
-                        && declaration(syms, &directive[..i], &directive[i + 1..]) => {}
+                        && (if directive.contains(&P(Punct::HashHash)) {
+                            pasted && pasted_declarator(syms, directive, i)
+                        } else {
+                            declaration(syms, &directive[..i], &directive[i + 1..])
+                        }) => {}
                 _ => return false,
             }
         }
@@ -336,6 +380,16 @@ impl Sites<'_> {
         context.boundary = boundary(code);
     }
 
+    fn wrapper_use(&mut self, tok: &Token, context: &Context, active: bool) -> bool {
+        if self.uses.pasted.contains(&tok.kind) && !active {
+            return false;
+        }
+        !self.uses.wrappers.contains(&tok.kind)
+            || (context.parens == Some(0)
+                && context.boundary
+                && (!active || self.uses.calls.remove(&tok.span.lo)))
+    }
+
     fn literal_kind(&self, tok: Token) -> TokKind {
         if self.deprecated
             && matches!(tok.kind, TokKind::StringLit(_))
@@ -350,6 +404,7 @@ impl Sites<'_> {
         &self,
         hash: Loc,
         directive: &[TokKind],
+        checked_body: bool,
         stack: &mut Vec<Branch>,
         context: &mut Context,
     ) -> bool {
@@ -357,7 +412,7 @@ impl Sites<'_> {
             if !deprecated_annotation::directive_ok(self.syms, self.operand, directive) {
                 return false;
             }
-        } else if !directive_positions(self.syms, directive, self.operand) {
+        } else if !directive_positions(self.syms, directive, self.operand, checked_body) {
             return false;
         }
         if !self.scratch
@@ -397,12 +452,7 @@ impl Sites<'_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
-                if self.uses.wrappers.contains(&tok.kind)
-                    && (context.parens != Some(0)
-                        || !context.boundary
-                        || (stack.iter().all(|arm| arm.active)
-                            && !self.uses.calls.remove(&tok.span.lo)))
-                {
+                if !self.wrapper_use(&tok, &context, stack.iter().all(|arm| arm.active)) {
                     return false;
                 }
                 if tok.kind == self.operand {
@@ -457,18 +507,19 @@ impl Sites<'_> {
             }
             lexer.set_in_directive(true);
             let mut directive = Vec::new();
+            let mut checked_body = false;
             loop {
                 let token = lexer.next();
                 if token.is_eof() || token.kind == TokKind::Eod {
                     break;
                 }
                 if token.kind == self.operand {
-                    self.uses.bodies.remove(&token.span.lo);
+                    checked_body = self.uses.bodies.remove(&token.span.lo);
                 }
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
-            if !self.directive(tok.span.lo, &directive, &mut stack, &mut context) {
+            if !self.directive(tok.span.lo, &directive, checked_body, &mut stack, &mut context) {
                 return false;
             }
             code.clear();
@@ -501,10 +552,7 @@ pub(super) fn positions(
         if pp.skipped_inclusions().is_empty() {
             return None;
         }
-        placement
-            .config_scope(|| super::ConfigScopeIndex::build(ast, sm, pp, placement))
-            .skipped_sources
-            .as_deref()
+        super::a7::scope(ast, sm, pp, placement, false, false).skipped_sources.as_deref()
     });
     let closure = super::macro_record::get(placement, ast, sm, pp, scratch);
     let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps, closure) else { return false };
@@ -535,6 +583,15 @@ pub(super) fn positions(
     }
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
+        if kind == DeclKind::Var
+            && !sites.uses.products.is_empty()
+            && let Some(id) = ast.decls.get(decl).name().as_ident()
+            && let call = sm.expansion_loc(ext.name.lo)
+            && sites.uses.products.get(&call).is_some_and(|n| n == ast.symbols().as_str(id))
+        {
+            sites.uses.products.remove(&call);
+            sites.used = true;
+        }
         if kind.is_function() || kind == DeclKind::Var {
             let start = sm.expansion_loc(ext.full.lo);
             if sites.uses.direct.contains(&start) {
@@ -561,7 +618,7 @@ pub(super) fn positions(
             }
         }
     }
-    if !sites.used || !sites.uses.complete() {
+    if !sites.used || !sites.uses.products.is_empty() || !sites.uses.complete() {
         return false;
     }
     if request.deprecated
@@ -623,7 +680,7 @@ fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end
 
 /// Definitions alone do not cover a selection in which no arm defines
 /// the name. Charge the untaken alternatives of the live provider too.
-fn selector_receipts(
+pub(super) fn selector_receipts(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -791,44 +848,49 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
-        if entry.is_open()
-            && entry.has_alias_def
-            && !entry.non_annotation_def
-            && !entry.platform_def
-            && !entry.has_undef
-            && !entry.cmdline
-            && !entry.defined_in_prefix
-            && !table.pragma_pushed_or_popped.contains(&sym)
-            && let Some(live) = &entry.live_first_canon
+        if !entry.has_alias_def
+            || entry.platform_def
+            || entry.has_undef
+            || entry.cmdline
+            || entry.defined_in_prefix
+            || table.pragma_pushed_or_popped.contains(&sym)
         {
-            let name = syms.as_str(sym);
-            let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
-            let mut external = super::A5Deps::None;
-            let proof = if live.func_like {
-                deprecated_annotation::prove(
-                    ast,
-                    scope,
-                    pp,
-                    arms,
-                    name,
-                    Some(scratch),
-                    &mut external,
-                )
-            } else if annotation(syms, &live.tokens) == Some(Annotation::Visibility) {
-                prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
-            } else {
-                None
-            };
-            if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
-                entry.has_alias_def = false;
-                let mut evidence = super::A5Deps::Known(
-                    [name.to_owned()].into(),
-                    deps.into_waiver().map(Box::new),
-                );
-                evidence.merge(&external);
-                entry.proved_deprecation = live.func_like;
-                entry.annotation_deps = Some(Box::new(evidence));
-            }
+            continue;
+        }
+        let Some(live) = &entry.live_first_canon else { continue };
+        let annotation_eligible = entry.is_open() && !entry.non_annotation_def;
+        let body_builtin_eligible =
+            live.func_like && super::body_builtin_call::canon_candidate(syms, live);
+        if !annotation_eligible && !body_builtin_eligible {
+            continue;
+        }
+        let name = syms.as_str(sym);
+        let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+        let mut external = super::A5Deps::None;
+        let proof = if annotation_eligible && live.func_like {
+            deprecated_annotation::prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
+        } else if annotation_eligible
+            && annotation(syms, &live.tokens) == Some(Annotation::Visibility)
+        {
+            prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
+        } else {
+            None
+        };
+        // Only the deprecation proof can certify an annotation in a function head.
+        let proved_deprecation = live.func_like && proof.is_some();
+        let proof = proof.or_else(|| {
+            body_builtin_eligible
+                .then(|| super::body_builtin_call::prove(ast, scope, pp, arms, name, Some(scratch)))
+                .flatten()
+        });
+        if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
+            entry.has_alias_def = false;
+            let names: std::collections::BTreeSet<String> =
+                entry.is_open().then(|| name.to_owned()).into_iter().collect();
+            let mut evidence = super::A5Deps::Known(names, deps.into_waiver().map(Box::new));
+            evidence.merge(&external);
+            entry.proved_deprecation = proved_deprecation;
+            entry.annotation_deps = Some(Box::new(evidence));
         }
     }
 }

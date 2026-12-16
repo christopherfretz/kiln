@@ -930,6 +930,9 @@ fn check_receipt_locations(unit: &super::Unit<'_>, arms: &AssumedObservedArms) {
             WaivedArmTarget::SkippedInclude { file, byte_range, include_text, .. } => {
                 (file, *byte_range, include_text)
             }
+            WaivedArmTarget::SkippedDefinition { file, byte_range, macro_name, .. } => {
+                (file, *byte_range, macro_name)
+            }
         };
         let id = entered
             .iter()
@@ -938,7 +941,9 @@ fn check_receipt_locations(unit: &super::Unit<'_>, arms: &AssumedObservedArms) {
             .unwrap_or_else(|| panic!("receipt outside entered files: {arm:?}"));
         assert!(!file.is_empty() && !file.starts_with('<') && lo < hi);
         let raw = unit.sm.text(id).get(lo as usize..hi as usize).unwrap();
-        if text == "implicit #else" {
+        if matches!(arm, WaivedArmTarget::SkippedDefinition { .. }) {
+            assert!(raw.contains(text));
+        } else if text == "implicit #else" {
             assert!(raw.contains("endif"), "{arm:?}");
         } else {
             assert_eq!(raw.trim(), text.trim(), "{arm:?}");

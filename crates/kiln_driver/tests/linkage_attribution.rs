@@ -2,6 +2,12 @@
 #![forbid(unsafe_code)]
 #[path = "linkage_attribution/block_extern.rs"]
 mod block_extern;
+#[path = "linkage_attribution/block_host.rs"]
+mod block_host;
+#[path = "linkage_attribution/block_selection.rs"]
+mod block_selection;
+#[path = "linkage_attribution/bounds.rs"]
+mod bounds;
 #[path = "linkage_attribution/closure_arguments.rs"]
 mod closure_arguments;
 mod scratch;
