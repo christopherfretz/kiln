@@ -1142,6 +1142,8 @@ type ArmKey<'a> = (Loc, &'a [(CondIx, CondIx)]);
 struct SplitMacroDefSite {
     instance_base: Loc,
     def_hash: Loc,
+    def_phys: Option<(FileId, u32)>,
+    had_skipped_rescan: bool,
     cond_arm_path: CondArmPath,
     brace_count: usize,
 }
@@ -1152,6 +1154,7 @@ struct SplitMacroDefSite {
 struct PairedMacroDefSite {
     instance_base: Loc,
     def_hash: Loc,
+    def_phys: Option<(FileId, u32)>,
     cond_arm_path: CondArmPath,
     brace_count: usize,
     helpers: Vec<Symbol>,
@@ -1726,13 +1729,35 @@ impl NameTable {
     fn record_split_def_site(
         braces: Option<usize>,
         site: Option<DefineSiteInfo>,
+        def_phys: Option<(FileId, u32)>,
+        cmdline: bool,
+        in_prefix: bool,
         non_pure: &mut bool,
         defs: &mut Vec<SplitMacroDefSite>,
     ) {
         if let (Some(brace_count), Some((instance_base, def_hash, cond_arm_path))) = (braces, site)
             && !*non_pure
         {
-            defs.push(SplitMacroDefSite { instance_base, def_hash, cond_arm_path, brace_count });
+            defs.push(SplitMacroDefSite {
+                instance_base,
+                def_hash,
+                def_phys,
+                had_skipped_rescan: false,
+                cond_arm_path,
+                brace_count,
+            });
+        } else if !cmdline
+            && !in_prefix
+            && !*non_pure
+            && let (Some(brace_count), Some(phys)) = (braces, def_phys)
+            && let Some(existing) =
+                defs.iter_mut().find(|d| d.def_phys == Some(phys) && d.brace_count == brace_count)
+        {
+            // SkippedHeaderCache re-scanned the exact same physical `#define`
+            // site from a header already entered live; keep the live split
+            // definition rather than wiping the table, and record that the
+            // site was rescanned so unguarded re-inclusion stays refused.
+            existing.had_skipped_rescan = true;
         } else {
             *non_pure = true;
             defs.clear();
@@ -1742,26 +1767,47 @@ impl NameTable {
     fn record_paired_def_site(
         info: Option<(usize, Vec<Symbol>, Vec<Symbol>)>,
         site: Option<DefineSiteInfo>,
+        def_phys: Option<(FileId, u32)>,
+        cmdline: bool,
+        in_prefix: bool,
         non_pure: &mut bool,
         defs: &mut Vec<PairedMacroDefSite>,
     ) {
-        if let (
-            Some((brace_count, helpers, trailing_helpers)),
-            Some((instance_base, def_hash, cond_arm_path)),
-        ) = (info, site)
-            && !*non_pure
-        {
-            defs.push(PairedMacroDefSite {
-                instance_base,
-                def_hash,
-                cond_arm_path,
-                brace_count,
-                helpers,
-                trailing_helpers,
-            });
-        } else {
-            *non_pure = true;
-            defs.clear();
+        match (info, site) {
+            (
+                Some((brace_count, helpers, trailing_helpers)),
+                Some((instance_base, def_hash, cond_arm_path)),
+            ) if !*non_pure => {
+                defs.push(PairedMacroDefSite {
+                    instance_base,
+                    def_hash,
+                    def_phys,
+                    cond_arm_path,
+                    brace_count,
+                    helpers,
+                    trailing_helpers,
+                });
+            }
+            (Some((brace_count, helpers, trailing_helpers)), None)
+                if !cmdline
+                    && !in_prefix
+                    && !*non_pure
+                    && let Some(phys) = def_phys
+                    && defs.iter().any(|d| {
+                        d.def_phys == Some(phys)
+                            && d.brace_count == brace_count
+                            && d.helpers == helpers
+                            && d.trailing_helpers == trailing_helpers
+                    }) =>
+            {
+                // SkippedHeaderCache re-scanned the exact same physical `#define`
+                // site from a header already entered live; keep the live paired
+                // definition rather than wiping the table.
+            }
+            _ => {
+                *non_pure = true;
+                defs.clear();
+            }
         }
     }
 
@@ -1883,24 +1929,36 @@ impl NameTable {
         Self::record_split_def_site(
             pure_opener_braces,
             def_site.clone(),
+            def_phys,
+            cmdline,
+            in_prefix,
             &mut e.non_pure_ns_opener_def,
             &mut e.pure_opener_defs,
         );
         Self::record_paired_def_site(
             pure_paired_opener,
             def_site.clone(),
+            def_phys,
+            cmdline,
+            in_prefix,
             &mut e.non_pure_paired_opener_def,
             &mut e.pure_paired_opener_defs,
         );
         Self::record_split_def_site(
             pure_rbrace_braces,
             def_site.clone(),
+            def_phys,
+            cmdline,
+            in_prefix,
             &mut e.non_pure_rbrace_def,
             &mut e.pure_closer_defs,
         );
         Self::record_paired_def_site(
             pure_paired_closer,
             def_site,
+            def_phys,
+            cmdline,
+            in_prefix,
             &mut e.non_pure_paired_closer_def,
             &mut e.pure_paired_closer_defs,
         );
@@ -3718,6 +3776,10 @@ struct CondWrapperCall {
 struct PairedMacroSig {
     arms: Vec<(Loc, CondArmPath, usize)>,
     def_sites: Vec<(Loc, Loc)>,
+    /// Opener and matching closer symbols sharing `arms`, so any live or
+    /// skipped `#include` macro op on them between opener and closer taints
+    /// the pending pair (WP-5386).
+    paired_syms: Vec<Symbol>,
     /// Complete set of canonical external-macro names assumed head-neutral
     /// under A5 by any nested helper macro (WP-5278).
     a5_deps: A5Deps,
@@ -7740,14 +7802,26 @@ impl ConfigScopeIndex {
                 if !clean_base {
                     continue;
                 }
+                let rescan_shielded = |defs: &[SplitMacroDefSite]| {
+                    defs.iter().all(|d| {
+                        !d.had_skipped_rescan
+                            || instances
+                                .get(&d.instance_base)
+                                .is_some_and(|ins| ins.shield_at.is_some())
+                    })
+                };
                 if !e.non_pure_ns_opener_def
                     && !e.pure_opener_defs.is_empty()
+                    && rescan_shielded(&e.pure_opener_defs)
                     && e.body_refs.iter().all(|r| !table.entries.contains_key(r))
                 {
                     pure_split_openers
                         .insert(interner.as_str(sym).to_owned(), e.pure_opener_defs.clone());
                 }
-                if !e.non_pure_rbrace_def && !e.pure_closer_defs.is_empty() {
+                if !e.non_pure_rbrace_def
+                    && !e.pure_closer_defs.is_empty()
+                    && rescan_shielded(&e.pure_closer_defs)
+                {
                     pure_split_closers
                         .insert(interner.as_str(sym).to_owned(), e.pure_closer_defs.clone());
                 }
@@ -12975,7 +13049,14 @@ fn build_paired_macro_tables(
                 return None;
             }
         }
-        Some(PairedMacroSig { arms, def_sites, a5_deps, uses_helper, boundary_preserving })
+        Some(PairedMacroSig {
+            arms,
+            def_sites,
+            paired_syms: Vec::new(),
+            a5_deps,
+            uses_helper,
+            boundary_preserving,
+        })
     };
 
     let mut cand_openers: Vec<(Symbol, PairedMacroSig)> = Vec::new();
@@ -13010,8 +13091,20 @@ fn build_paired_macro_tables(
     let mut openers: FxHashMap<Symbol, PairedMacroSig> = FxHashMap::default();
     let mut closers: FxHashMap<Symbol, PairedMacroSig> = FxHashMap::default();
     for (osym, osig) in &cand_openers {
-        if cand_closers.iter().any(|(_, csig)| csig.arms == osig.arms) {
-            openers.insert(*osym, osig.clone());
+        let matching_closers: Vec<Symbol> = cand_closers
+            .iter()
+            .filter(|(_, csig)| csig.arms == osig.arms)
+            .map(|(csym, _)| *csym)
+            .collect();
+        if !matching_closers.is_empty() {
+            let mut sig = osig.clone();
+            sig.paired_syms.push(*osym);
+            for csym in matching_closers {
+                if !sig.paired_syms.contains(&csym) {
+                    sig.paired_syms.push(csym);
+                }
+            }
+            openers.insert(*osym, sig);
         }
     }
     for (csym, csig) in &cand_closers {
@@ -14440,10 +14533,17 @@ impl PendingPair {
     }
 
     fn note_macro_op(&mut self, sym: Symbol) {
-        if let Self::Chain { deps, between_tainted, .. } = self
-            && deps.contains(&sym)
-        {
-            *between_tainted = true;
+        match self {
+            Self::Chain { deps, between_tainted, .. } => {
+                if deps.contains(&sym) {
+                    *between_tainted = true;
+                }
+            }
+            Self::Macro { sig, between_tainted, .. } => {
+                if sig.paired_syms.contains(&sym) {
+                    *between_tainted = true;
+                }
+            }
         }
     }
 
@@ -21312,6 +21412,192 @@ mod tests {
                 out[1].1.waived_by_a5_and_a6.is_none(),
                 "{label}: inexact pair must not be retained on standalone a5_only bucket"
             );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn wp5386_record_paired_def_site_guards() {
+        let interner = Interner::new();
+        let h1 = interner.intern("HELPER_A");
+        let h2 = interner.intern("HELPER_B");
+        let t1 = interner.intern("TRAIL_A");
+        let t2 = interner.intern("TRAIL_B");
+        let base = Loc::from_raw(100);
+        let hash = Loc::from_raw(120);
+        let sm = SourceManager::new();
+        let f1 = sm.add_virtual("a.h", String::new()).unwrap();
+        let f2 = sm.add_virtual("b.h", String::new()).unwrap();
+        let phys = (f1, 42u32);
+        let cond_path: CondArmPath = vec![(CondIx::from_index(0), CondIx::from_index(0))];
+
+        let seed = || {
+            let mut non_pure = false;
+            let mut defs = Vec::new();
+            NameTable::record_paired_def_site(
+                Some((1, vec![h1], vec![t1])),
+                Some((base, hash, cond_path.clone())),
+                Some(phys),
+                false,
+                false,
+                &mut non_pure,
+                &mut defs,
+            );
+            assert!(!non_pure && defs.len() == 1);
+            (non_pure, defs)
+        };
+
+        // Exact skipped-header rescan of the live site deduplicates cleanly.
+        {
+            let (mut non_pure, mut defs) = seed();
+            NameTable::record_paired_def_site(
+                Some((1, vec![h1], vec![t1])),
+                None,
+                Some(phys),
+                false,
+                false,
+                &mut non_pure,
+                &mut defs,
+            );
+            assert!(!non_pure && defs.len() == 1, "exact physical rescan must keep live site");
+        }
+
+        // Every guard rejects fail-closed (sets `non_pure` and clears `defs`).
+        let cases = [
+            ("cmdline", Some((1, vec![h1], vec![t1])), Some(phys), true, false, false),
+            ("in_prefix", Some((1, vec![h1], vec![t1])), Some(phys), false, true, false),
+            ("already_non_pure", Some((1, vec![h1], vec![t1])), Some(phys), false, false, true),
+            ("missing_phys", Some((1, vec![h1], vec![t1])), None, false, false, false),
+            ("different_file", Some((1, vec![h1], vec![t1])), Some((f2, 42)), false, false, false),
+            (
+                "different_offset",
+                Some((1, vec![h1], vec![t1])),
+                Some((f1, 43)),
+                false,
+                false,
+                false,
+            ),
+            (
+                "different_brace_count",
+                Some((2, vec![h1], vec![t1])),
+                Some(phys),
+                false,
+                false,
+                false,
+            ),
+            ("different_helpers", Some((1, vec![h2], vec![t1])), Some(phys), false, false, false),
+            (
+                "different_trailing_helpers",
+                Some((1, vec![h1], vec![t2])),
+                Some(phys),
+                false,
+                false,
+                false,
+            ),
+        ];
+        for (label, info, rescan_phys, cmdline, in_prefix, start_non_pure) in cases {
+            let (mut non_pure, mut defs) = seed();
+            if start_non_pure {
+                non_pure = true;
+            }
+            NameTable::record_paired_def_site(
+                info,
+                None,
+                rescan_phys,
+                cmdline,
+                in_prefix,
+                &mut non_pure,
+                &mut defs,
+            );
+            assert!(non_pure && defs.is_empty(), "{label}: must clear table fail-closed");
+        }
+
+        // Non-pure skipped body (`info = None`) also clears fail-closed.
+        {
+            let (mut non_pure, mut defs) = seed();
+            NameTable::record_paired_def_site(
+                None,
+                None,
+                Some(phys),
+                false,
+                false,
+                &mut non_pure,
+                &mut defs,
+            );
+            assert!(non_pure && defs.is_empty(), "non-pure skipped body must clear");
+        }
+    }
+
+    #[test]
+    fn wp5386_record_split_def_site_guards() {
+        let base = Loc::from_raw(100);
+        let hash = Loc::from_raw(120);
+        let sm = SourceManager::new();
+        let f1 = sm.add_virtual("s1.h", String::new()).unwrap();
+        let f2 = sm.add_virtual("s2.h", String::new()).unwrap();
+        let phys = (f1, 84u32);
+        let cond_path: CondArmPath = vec![(CondIx::from_index(0), CondIx::from_index(0))];
+
+        let seed = || {
+            let mut non_pure = false;
+            let mut defs = Vec::new();
+            NameTable::record_split_def_site(
+                Some(1),
+                Some((base, hash, cond_path.clone())),
+                Some(phys),
+                false,
+                false,
+                &mut non_pure,
+                &mut defs,
+            );
+            assert!(!non_pure && defs.len() == 1 && !defs[0].had_skipped_rescan);
+            (non_pure, defs)
+        };
+
+        // Exact skipped-header rescan deduplicates and marks `had_skipped_rescan`.
+        {
+            let (mut non_pure, mut defs) = seed();
+            NameTable::record_split_def_site(
+                Some(1),
+                None,
+                Some(phys),
+                false,
+                false,
+                &mut non_pure,
+                &mut defs,
+            );
+            assert!(
+                !non_pure && defs.len() == 1 && defs[0].had_skipped_rescan,
+                "exact physical rescan must keep live site and record rescan"
+            );
+        }
+
+        // Every guard rejects fail-closed.
+        let cases = [
+            ("cmdline", Some(1), Some(phys), true, false, false),
+            ("in_prefix", Some(1), Some(phys), false, true, false),
+            ("already_non_pure", Some(1), Some(phys), false, false, true),
+            ("missing_phys", Some(1), None, false, false, false),
+            ("different_file", Some(1), Some((f2, 84)), false, false, false),
+            ("different_offset", Some(1), Some((f1, 85)), false, false, false),
+            ("different_brace_count", Some(2), Some(phys), false, false, false),
+            ("non_pure_body", None, Some(phys), false, false, false),
+        ];
+        for (label, braces, rescan_phys, cmdline, in_prefix, start_non_pure) in cases {
+            let (mut non_pure, mut defs) = seed();
+            if start_non_pure {
+                non_pure = true;
+            }
+            NameTable::record_split_def_site(
+                braces,
+                None,
+                rescan_phys,
+                cmdline,
+                in_prefix,
+                &mut non_pure,
+                &mut defs,
+            );
+            assert!(non_pure && defs.is_empty(), "{label}: must clear table fail-closed");
         }
     }
 }

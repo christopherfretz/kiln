@@ -523,7 +523,10 @@ impl Sema<'_, '_> {
         // WP-1745: x86-64 function multiversioning (clang
         // `CheckMultiVersionFunction`; src/fmv_x86.rs).
         if self.is_x86_mv() && !*invalid {
-            let mut spec = FnSpec::new().with_inline(ds.inline.is_some());
+            let mut spec = FnSpec::new()
+                .with_written_attrs(d.written_attrs(ds))
+                .with_other_written_attrs(d.other_written_attrs(ds, &self.ast.attrs))
+                .with_inline(ds.inline.is_some());
             if ds.constexpr.is_some() {
                 spec = spec.with_constexpr_kind(ConstexprKind::Constexpr);
             } else if ds.consteval.is_some() {
@@ -811,7 +814,9 @@ impl Sema<'_, '_> {
             );
             return None;
         }
-        let mut spec = FnSpec::new();
+        let mut spec = FnSpec::new()
+            .with_written_attrs(d.written_attrs(ds))
+            .with_other_written_attrs(d.other_written_attrs(ds, &self.ast.attrs));
         if ds.inline.is_some() {
             spec = spec.with_inline(true);
         }

@@ -367,6 +367,8 @@ impl Parser<'_, '_> {
             // A C++11 attribute-specifier-seq among them is reported and
             // dropped (`ProhibitAttributes`).
             let mut attrs = Vec::new();
+            let before_attrs = self.attr_serial;
+            let before_other_attrs = self.other_attr_serial;
             while !self.at_kw(Kw::Extern) {
                 let before = self.pos();
                 self.parse_gnu_attr_seq(&mut attrs);
@@ -375,13 +377,15 @@ impl Parser<'_, '_> {
                     break;
                 }
             }
+            let had_attrs = self.attr_serial != before_attrs;
+            let had_other = self.other_attr_serial != before_other_attrs;
             if !self.at_kw(Kw::Extern) {
                 self.s.act_on_start_namespace_decl();
                 self.parse_simple_declaration(DeclaratorContext::File, true);
                 self.s.act_on_finish_namespace_decl();
                 return;
             }
-            self.parse_linkage_spec_with(attrs);
+            self.parse_linkage_spec_with(attrs, had_attrs, had_other);
             return;
         }
         // A declaration that declares entities is accounted through its
@@ -448,7 +452,7 @@ impl Parser<'_, '_> {
                     ) =>
             {
                 let _trace = self.trace_decl();
-                self.parse_linkage_spec_with(Vec::new());
+                self.parse_linkage_spec_with(Vec::new(), false, false);
             }
             // `template [: r :] < args > :: name x;` declares `x` (a
             // splice-scope-specifier, P2996; as GCC 16.1).
@@ -774,7 +778,7 @@ impl Parser<'_, '_> {
     /// `ParseLinkage` continues the `DeclSpec` that holds them into the
     /// declaration without braces, so they appertain to it; before a
     /// braced body they are dropped without a diagnostic.
-    fn parse_linkage_spec_with(&mut self, gnu: Vec<AttrId>) {
+    fn parse_linkage_spec_with(&mut self, gnu: Vec<AttrId>, had_attrs: bool, had_other: bool) {
         // A braceless specification leaves the lead to the declaration
         // it contains, which starts where it does (§19.3).
         let begin = self.ext_lead.unwrap_or_else(|| self.loc());
@@ -815,6 +819,8 @@ impl Parser<'_, '_> {
                 self.s.act_on_linkage_spec_braceless(ls);
             }
             let outer = std::mem::replace(&mut self.lead_decl_attrs, gnu);
+            let outer_had = std::mem::replace(&mut self.lead_decl_had_attrs, had_attrs);
+            let outer_other = std::mem::replace(&mut self.lead_decl_other_attrs, had_other);
             self.parse_external_declaration_at(ExternalDeclCtx {
                 top_level: false,
                 attr_using: AttrUsingMode::All,
@@ -822,6 +828,8 @@ impl Parser<'_, '_> {
             // A declaration without decl-specifiers (a namespace, a
             // template) does not take them.
             self.lead_decl_attrs = outer;
+            self.lead_decl_had_attrs = outer_had;
+            self.lead_decl_other_attrs = outer_other;
         }
         self.ext_locus(ls, loc);
         self.ext_finish_one(ls, begin);
@@ -1362,6 +1370,10 @@ impl Parser<'_, '_> {
         let mut ds = DeclSpec::new(self.name_begin());
         ds.from_parser = true;
         let ds_amark = self.s.ast.clause_extents.attr_mark();
+        let before_attrs = self.attr_serial;
+        let before_other_attrs = self.other_attr_serial;
+        let lead_had_attrs = std::mem::take(&mut self.lead_decl_had_attrs);
+        let lead_other_attrs = std::mem::take(&mut self.lead_decl_other_attrs);
         ds.tag_site = self.next_tag_site.take().unwrap_or_default();
         ds.friend = friend_loc;
         ds.attrs = std::mem::take(&mut self.lead_decl_attrs);
@@ -1854,6 +1866,13 @@ impl Parser<'_, '_> {
             self.reject_type_name_specifiers(&mut ds, false);
         }
         ds.attr_mark = (ds_amark, self.s.ast.clause_extents.attr_mark());
+        // `lead_had_attrs` is layered behind `!ds.attrs.is_empty()` (kept
+        // attributes from `lead_decl_attrs`) and `lead_other_attrs` (dropped
+        // or ignored items); it independently covers empty leading syntax such
+        // as `__attribute__(()) extern "C"`.
+        ds.had_attr_syntax =
+            self.attr_serial != before_attrs || lead_had_attrs || ds.lead_cxx11.is_some();
+        ds.had_other_attr_syntax = self.other_attr_serial != before_other_attrs || lead_other_attrs;
         ds.after = self.loc();
         ds
     }
@@ -6752,6 +6771,8 @@ impl Parser<'_, '_> {
             // with GNU attributes, which belong to it alone
             // (`int a, __attribute__((unused)) b;`).
             d.attr_mark.0 = self.s.ast.clause_extents.attr_mark();
+            let before_attrs = self.attr_serial;
+            let before_other_attrs = self.other_attr_serial;
             if declarators > 0 {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
@@ -6780,6 +6801,8 @@ impl Parser<'_, '_> {
                 break;
             }
             d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
+            d.had_attr_syntax = self.attr_serial != before_attrs;
+            d.had_other_attr_syntax = self.other_attr_serial != before_other_attrs;
             if !d.has_name() {
                 if !d.invalid {
                     self.error_here(self.expected_declarator_name_id());

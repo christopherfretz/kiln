@@ -666,6 +666,12 @@ struct FunctionData {               // 24 bytes
                                     //   computed, not written; LATE, set on every redeclaration when
                                     //   sema resolves `ExcSpec::Deferred` (implicit or defaulted
                                     //   special member, defaulted comparison); WP-2505, below)
+                                    //   written_attrs(1, bit 26: attributes on this declaration
+                                    //   or its parameters before filtering, WP-5379)
+                                    //   other_written_attrs(1, bit 27: any written attribute
+                                    //   other than `visibility` or `format` on this declaration
+                                    //   or its parameters before filtering, including dropped or
+                                    //   ignored attributes, WP-5379)
                                     //   (`virtual` is semantic: written or overriding; `virtual_written`
                                     //   is the specifier, which the dump prints. LATE bits, set after
                                     //   the body or at `}`: trivial, has_contracts, is_coroutine,
@@ -4717,8 +4723,17 @@ The position must satisfy each step in order.
        the unit, and every `#define` strictly preceding the use site in TU
        order) cancel in LIFO nesting order when matched in the same enclosing
        conditional context across brace-balanced, hazard-free intervening text
-       for every query `at` strictly after `C_END` (still refusing any `at`
-       between `C_BEGIN` and `C_END`). Every nested helper macro must satisfy
+       (with no intervening live or skipped `#include` macro operation on the
+       opener or any matching closer) for every query `at` strictly after
+       `C_END` (still refusing any `at` between `C_BEGIN` and `C_END`). When a
+       skipped `#include` transitively rescans a header already entered live
+       (WP-5386), a non-command-line, non-prefix `#define` at the exact same
+       physical `(FileId, byte_offset)` as an already-recorded live paired
+       definition with identical `(brace_count, helpers, trailing_helpers)`
+       deduplicates against that live definition rather than invalidating the
+       table; any other skipped, command-line, prefix, differing-offset, or
+       differing-shape definition still clears the table fail-closed. Every
+       nested helper macro must satisfy
        Rule 1 head-neutrality in every read definition (and have no `#undef`
        or `push_macro`/`pop_macro` taint); if a helper is open and certified
        only under A5, the pair cancels only when A5 is enabled and records
@@ -4728,11 +4743,13 @@ The position must satisfy each step in order.
        produces zero C++ tokens (empty or allowlisted diagnostic `_Pragma`),
        R4 H3 admits it as a boundary-preserving closer. *Soundness:* Because
        `C_BEGIN` and `C_END` are defined 1-to-1 in the same conditional chain
-       with equal brace counts before use and never `#undef`'d, every `C'`
-       expands the matching arm of both macros; the allowlisted diagnostic
-       `_Pragma`s and head-neutral helpers contribute net brace delta 0 and
-       cannot open or alter any scope, so every brace opened by `C_BEGIN` is
-       closed by `C_END` strictly before `at`.
+       with equal brace counts before use, never `#undef`'d, and never touched
+       by any intervening macro operation (live or via a skipped `#include`)
+       between `C_BEGIN` and `C_END`, every `C'` expands the matching arm of
+       both macros; the allowlisted diagnostic `_Pragma`s and head-neutral
+       helpers contribute net brace delta 0 and cannot open or alter any scope,
+       so every brace opened by `C_BEGIN` is closed by `C_END` strictly before
+       `at`.
      - **Equal-delta chains (`R1-equal-delta-chain`, WP-5275):** A non-guard
        conditional chain with an explicit `#else` (at least 2 arms) whose
        *every* arm has the exact same positive net brace delta `d > 0` with
@@ -5050,7 +5067,14 @@ The position must satisfy each step in order.
       1-to-1 bijection by `(instance_base, cond_arm_path)` (at most one
       `#define` of each per enclosing conditional-arm nesting path within each
       file instance) with equal brace counts (`opener_braces == closer_braces`)
-      in every arm.
+      in every arm. A skipped `#include` rescan of a non-command-line,
+      non-prefix `#define` at the exact same physical `(FileId, byte_offset)`
+      and identical `brace_count` as an already-recorded live site deduplicates
+      against that live site only when the live site's enclosing instance has a
+      sound include-guard or `#pragma once` shield (`shield_at`, WP-5386),
+      preventing unguarded re-inclusion between `opener_loc` and the closer;
+      any other skipped, command-line, prefix, differing-offset,
+      differing-brace-count, or unshielded rescan clears the table fail-closed.
 
    **Soundness argument.** All user text `C'` reads before `at` is scanned
    (R1, R3); in `C'`, a user name has a definition from its read set or none
@@ -6213,6 +6237,63 @@ non-delivery fate refuses by name, and an empty or multiple-delivery
 answer with no other fate gives `Landing(Unrecorded)`. The ordinary
 respell and certificate queries still refuse a stringized copy as
 `Landing(Stringized)`.
+
+WP-5379 restricts the opt-in to changes that preserve runtime pointer
+decay. `stringized_argument_certificate` exposes the individual verdicts
+before aggregation. For a delivered stringized copy,
+`Landing::stringized_kind` records the result of
+`stringized_literal_kind` at the delivered token location, including a
+constituent of a concatenated literal or a forwarded stringization.
+Structural failures take precedence over these use checks. Every copy
+must be `Decays`. An observed bound, such as a direct `sizeof` or binding
+the array itself, gives `LengthObserved`. Missing, ambiguous or unproved
+uses give `Unknown`. The corresponding landing errors are
+`Landing(LengthObserved)` and `Landing(StringizedUnknown)`.
+
+The proof starts in a runtime function body and follows evaluated
+statement and expression operands to a unique ordinary string literal
+with a direct array-to-pointer conversion ([conv.array]). It excludes
+templates, lambdas, constant and immediate function bodies, initializers
+outside the walk (including default arguments and default member
+initializers), constant-expression and unevaluated contexts, requirements
+and braced initialization. The only qualifying uses are the following.
+
+- **D1**. A direct call to a single non-template, non-overloaded,
+  non-constexpr, non-immediate free function. The parameter is a pointer
+  to const char or const void, or the argument passes through an ellipsis.
+  The pointer itself may be cv-qualified. The check rejects using shadows,
+  explicit template arguments and competing free functions throughout
+  the translation unit. For an unqualified call, arguments must exclude
+  class and enumeration associations for argument-dependent lookup.
+  No parameter may have attributes. Any written attribute other than
+  `visibility` or `format` (including dropped or ignored attributes such as
+  `diagnose_as_builtin` or `format_arg`) on any declaration of the callee—sole
+  or in a chain—refuses as `Unknown`. A function with more than one declaration
+  must have no attributes on any spelling, even `visibility`, `format`, or
+  attributes discarded after the definition. The check uses both the pre-filter
+  flags (`written_attrs`, `other_written_attrs`) and the retained lists. A sole
+  declaration may carry `visibility` or `format` attributes (or implicit
+  `printf`-family library builtin format checking), but a callee with `format`
+  or implicit library-builtin format checking certifies only when the literal
+  lands in a `...` variadic argument position—never at a fixed parameter such
+  as the format-string parameter. Compiler builtins and object-size parameters
+  do not qualify.
+- **D2**. Insertion with `<<` into a narrow standard stream or a derived
+  stream selects the standard non-member template taking
+  `std::basic_ostream<char, std::char_traits<char>>&` and `const char*`
+  and returning the same stream reference. Every declaration of
+  `operator<<` in the translation unit must come from namespace `std`
+  in a system header, including member declarations and hidden friends.
+  This conservative check can reject unrelated overloads.
+- **D3**. A diagnostic helper may qualify under D1. A directly constructed
+  temporary may also qualify when its non-template class has just one
+  user-declared constructor. That constructor must meet the same function
+  restrictions and take a pointer to const char at this position.
+  Implicit converting constructors do not qualify.
+
+There is no attempt to predict overload selection at the new bound.
+All other uses refuse. The caller remains responsible for changes in
+runtime output and computations that examine the message contents.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
