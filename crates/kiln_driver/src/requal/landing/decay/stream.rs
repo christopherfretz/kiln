@@ -25,6 +25,8 @@ pub(super) fn accepts(ast: &Ast, sm: &SourceManager, call: ExprId) -> bool {
         return false;
     };
     let callee = exprs.callee(call);
+    // `FunctionToPointerDecay` is defensive behind `DeclRefExpr` + `inserter`
+    // (member `operator<<` uses `MemberExpr` and takes 1 parameter, never 2).
     if exprs.get(callee).kind() != ExprKind::ImplicitCastExpr
         || exprs.cast_kind(callee) != CastKind::FunctionToPointerDecay
     {
@@ -59,8 +61,10 @@ fn inserter(ast: &Ast, sm: &SourceManager, function: DeclId, lhs: ExprId, name: 
     let Some(data) = ast.decls.function(function) else { return false };
     let Some((_, spec)) = ast.spec_info(function) else { return false };
     // The token selects the operation. Cross-check the resolved name and
-    // template origin. constexpr_kind covers consteval, and only constexpr
-    // function templates can escalate among nonmember inserters.
+    // template origin. `decl.kind() == Function` is defensive behind the
+    // `DeclRefExpr` + 2-parameter non-member `FunctionTemplate` checks below.
+    // `constexpr_kind` covers consteval, and only constexpr function templates
+    // can escalate among nonmember inserters.
     if decl.kind() != DeclKind::Function
         || decl.name() != name
         || data.spec.constexpr_kind() != ConstexprKind::None
@@ -76,12 +80,12 @@ fn inserter(ast: &Ast, sm: &SourceManager, function: DeclId, lhs: ExprId, name: 
     let TypeView::LValueRef(os) = ast.types.canonical_view(stream) else { return false };
     let TypeView::Pointer(pointee) = ast.types.canonical_view(text) else { return false };
     let object = ast.exprs.get(lhs);
-    // The direct decay above fixes the argument type. Also verify the
-    // declared pointee defensively. The lvalue reference and the standard
-    // receiver type are primary. The converted argument's category and
-    // canonical type cross-check that binding, including derived objects.
-    if proto.variadic()
-        || proto.ret() != stream
+    // [over.oper]/8 forbids variadic operator functions, so `proto.variadic()`
+    // is impossible. The direct decay above fixes the argument type; also
+    // verify the declared pointee defensively. The lvalue reference and the
+    // standard receiver type are primary. The converted argument's category
+    // and canonical type cross-check that binding, including derived objects.
+    if proto.ret() != stream
         || pointee != QualType::new(TypeId::CHAR, Quals::CONST.bits())
         || object.value_category() != ValueCategory::LValue
         || ast.types.canonical(object.ty()) != os
@@ -112,8 +116,8 @@ fn class_args<'a>(
     let TypeView::Record(record) = ast.types.canonical_view(ty) else { return None };
     let (_, spec) = ast.spec_info(record)?;
     let primary = ast.decls.get(spec.template);
+    // `spec_info` on a `TypeView::Record` always names its `ClassTemplate`.
     if ty.quals() != Quals::NONE
-        || primary.kind() != DeclKind::ClassTemplate
         || ast.symbols().as_str(primary.name().as_ident()?) != name
         || ![record, spec.template, spec.from]
             .into_iter()

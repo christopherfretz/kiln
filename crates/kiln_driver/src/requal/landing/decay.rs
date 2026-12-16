@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D};
 use kiln_ast::expr::{CastKind, ExprKind as E, StringKind, TraitKind};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
-use kiln_ast::types::BuiltinType;
+use kiln_ast::types::{BuiltinType, TypeView};
 use kiln_ast::{Ast, DeclId, ExprId, StmtId};
 use kiln_source::Loc;
 
@@ -151,6 +151,8 @@ fn inspect(ast: &Ast, e: ExprId, uses: &mut HashMap<ExprId, Use>, work: &mut Vec
     let x = &ast.exprs;
     // A written temporary can have a functional cast around its
     // constructor. Do not traverse implicit converting constructors.
+    // `std_init_list` is defensive behind `!list` (for `T{#expr}`) and
+    // `decayed_literal` (which rejects `InitListExpr` in `T({#expr})`).
     let explicit = x.get(e).kind() == E::CXXFunctionalCastExpr
         && x.get(x.operand(e)).kind() == E::CXXConstructExpr
         && !x.construct_info(x.operand(e)).list
@@ -303,7 +305,8 @@ fn plain_argument(ast: &Ast, mut a: ExprId) -> bool {
         };
         ty = inner;
     }
-    ast.types.builtin(ty).is_some() && !ast.types.is_dependent(ty)
+    // Walked bodies are non-template ordinary functions, so no dependent types appear.
+    ast.types.builtin(ty).is_some()
 }
 
 // [over.match.ctor]. A direct temporary only. An implicit conversion of
@@ -332,18 +335,28 @@ fn constructor(ast: &Ast, call: ExprId) -> Option<DeclId> {
 
 fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
     use kiln_ast::{attr::AttrKind, ids::AttrId};
-    // An after-definition attribute can affect the call even when sema
-    // discarded it. Only a sole declaration gets the two exceptions.
+    // Any written attribute outside `{visibility, format}` (including attributes
+    // dropped by triage/sema) refuses on both sole declarations and chains. On a
+    // chain, even `visibility` or `format` refuses. A `format`-annotated or
+    // printf-family library builtin certifies only at a `...` argument position.
     let single = ast.first(d) == ast.latest(d);
     ast.redecls_of(d).all(|r| {
         let Some(f) = ast.decls.function(r) else { return false };
+        // Implicit printf/scanf-family library builtins also carry `AttrKind::FORMAT`.
+        let mut has_format = false;
+        // `DeclFlags::INVALID` is defensive for error-recovery ASTs; well-formed
+        // calls select valid declarations.
         if !f.templ.is_none()
             || f.spec.constexpr_kind() != ConstexprKind::None
             || ast.decls.get(r).has(DeclFlags::INVALID)
+            || f.spec.has_other_written_attrs()
             || (!single && f.spec.has_written_attrs())
             || ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)).any(|id| {
-                !single
-                    || !matches!(ast.attrs.get(id).kind, AttrKind::VISIBILITY | AttrKind::FORMAT)
+                let kind = ast.attrs.get(id).kind;
+                if kind == AttrKind::FORMAT {
+                    has_format = true;
+                }
+                !single || !matches!(kind, AttrKind::VISIBILITY | AttrKind::FORMAT)
             })
             || ast
                 .lists
@@ -353,15 +366,18 @@ fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
             return false;
         }
         let Some(p) = ast.lists.iter::<DeclId>(f.params).nth(i) else {
-            return free && f.spec.is_variadic();
+            // An argument past `f.params` only occurs on a variadic call (`[expr.call]`);
+            // D3 requires a fixed `const char*` parameter, so only free calls qualify.
+            return free;
         };
+        if has_format {
+            return false;
+        }
         let Some(ty) = ast.decls.get(p).ty() else { return false };
-        ast.types.is_pointer(ty)
-            && ast.types.pointee(ty).is_some_and(|t| {
-                (ast.types.builtin(t) == Some(BuiltinType::Char)
-                    || free && ast.types.builtin(t) == Some(BuiltinType::Void))
-                    && ast.types.effective_quals(t) == kiln_ast::types::Quals::CONST
-            })
+        let TypeView::Pointer(pointee) = ast.types.canonical_view(ty) else { return false };
+        (ast.types.builtin(pointee) == Some(BuiltinType::Char)
+            || free && ast.types.builtin(pointee) == Some(BuiltinType::Void))
+            && ast.types.effective_quals(pointee) == kiln_ast::types::Quals::CONST
     })
 }
 

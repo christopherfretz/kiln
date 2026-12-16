@@ -668,6 +668,10 @@ struct FunctionData {               // 24 bytes
                                     //   special member, defaulted comparison); WP-2505, below)
                                     //   written_attrs(1, bit 26: attributes on this declaration
                                     //   or its parameters before filtering, WP-5379)
+                                    //   other_written_attrs(1, bit 27: any written attribute
+                                    //   other than `visibility` or `format` on this declaration
+                                    //   or its parameters before filtering, including dropped or
+                                    //   ignored attributes, WP-5379)
                                     //   (`virtual` is semantic: written or overriding; `virtual_written`
                                     //   is the specifier, which the dump prints. LATE bits, set after
                                     //   the body or at `}`: trivial, has_contracts, is_coroutine,
@@ -5707,12 +5711,19 @@ and braced initialization. The only qualifying uses are the following.
   explicit template arguments and competing free functions throughout
   the translation unit. For an unqualified call, arguments must exclude
   class and enumeration associations for argument-dependent lookup.
-  No parameter may have attributes. A function with more than one
-  declaration must have no attributes on any spelling, even those
-  discarded after the definition. The check uses both the pre-filter
-  flag and the retained lists. A sole declaration may have visibility
-  and format attributes, including implicit format checking on printf.
-  Compiler builtins and object-size parameters do not qualify.
+  No parameter may have attributes. Any written attribute other than
+  `visibility` or `format` (including dropped or ignored attributes such as
+  `diagnose_as_builtin` or `format_arg`) on any declaration of the callee—sole
+  or in a chain—refuses as `Unknown`. A function with more than one declaration
+  must have no attributes on any spelling, even `visibility`, `format`, or
+  attributes discarded after the definition. The check uses both the pre-filter
+  flags (`written_attrs`, `other_written_attrs`) and the retained lists. A sole
+  declaration may carry `visibility` or `format` attributes (or implicit
+  `printf`-family library builtin format checking), but a callee with `format`
+  or implicit library-builtin format checking certifies only when the literal
+  lands in a `...` variadic argument position—never at a fixed parameter such
+  as the format-string parameter. Compiler builtins and object-size parameters
+  do not qualify.
 - **D2**. Insertion with `<<` into a narrow standard stream or a derived
   stream selects the standard non-member template taking
   `std::basic_ostream<char, std::char_traits<char>>&` and `const char*`

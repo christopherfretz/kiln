@@ -157,3 +157,82 @@ fn d3_a_braced_temporary_or_argument_is_not_an_ordinary_cast() {
         check(&program(decl, body, RUN), Want::Unknown);
     }
 }
+
+// A block-scope extern declaration has a Function DeclContext, not a TU or
+// namespace context, so `ordinary_context(callee)` refuses even when it is
+// the sole declaration of `check` in the translation unit.
+#[test]
+fn d1_block_scope_callee_declaration_refuses() {
+    let site = "int run() { int check(int v, const char*); return EXPECT(detail::f(S{})); }";
+    check(&program("", ORDINARY, site), Want::Unknown);
+}
+
+// An inheriting constructor `using Base::Base;` introduces a
+// `ConstructorUsingShadow` alongside `Message(const char*)` that can compete
+// at the edited array bound.
+#[test]
+fn d3_inheriting_constructor_shadow_alongside_own_ctor_refuses() {
+    let decl =
+        "struct Base { template<unsigned long N> requires (N == 21) Base(const char(&)[N]); };
+struct Message : Base { using Base::Base; Message(const char*); };";
+    check(&program(decl, "(Message(#expr), (expr))", RUN), Want::Unknown);
+}
+
+// A `clang_builtin_alias` outer call is not an ordinary function edge on the
+// path to a nested stringized argument. Pin with an explicit aarch64+sve target
+// so the alias attribute attaches portably on any host architecture.
+#[test]
+fn d1_builtin_alias_outer_call_refuses() {
+    use crate::wp5379::CALL;
+    use crate::{RefRole, RequalSession, Scratch, ns, options, run_front_end};
+    use kiln_driver::{StringizedKind, stringized_argument_certificate};
+
+    let decl = format!(
+        "{CHECK}\n__SVInt32_t wrap_dup(int) __attribute__((clang_builtin_alias(__builtin_sve_svdup_n_s32)));"
+    );
+    let src = program(&decl, "(wrap_dup(check((expr), #expr)), (expr))", RUN);
+    let dir = Scratch::new();
+    let path = dir.write("probe.cpp", &src);
+    for compat in [19, 22] {
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            "--target=aarch64-linux-gnu".to_owned(),
+            "-march=armv8-a+sve".to_owned(),
+            format!("-fclang-compat={compat}"),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, options(), |fe| {
+            let opening = ns(fe.ast, &["legacy"]);
+            let acme = fe.ast.symbols().intern("acme");
+            let session = RequalSession::with_retained_openings(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[opening],
+                acme,
+                &[],
+            )
+            .unwrap();
+            let offset = src.find(CALL).unwrap() + "EXPECT(detail::".len();
+            let at = Some((fe.main_file.unwrap(), u32::try_from(offset).unwrap()));
+            let row = fe
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| {
+                    (r.role == RefRole::Expr
+                        && !r.range.lo.is_file()
+                        && fe.sm.offset_of(fe.sm.spelling_loc(r.range.lo)) == at)
+                        .then_some(id)
+                })
+                .unwrap();
+            let target = session.projected_ref_owner(row).unwrap();
+            let detail = stringized_argument_certificate(&session, row, 1, target, false).unwrap();
+            let kinds: Vec<_> = detail.landings.iter().filter_map(|l| l.stringized_kind).collect();
+            assert_eq!(kinds, vec![StringizedKind::Unknown], "compat {compat}: {detail:?}");
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
+    }
+}

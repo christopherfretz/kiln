@@ -622,3 +622,64 @@ fn d1_format_on_a_redeclaration_refuses() {
         __attribute__((format(printf, 1, 2))) int report(const char*, ...) { return 1; }";
     check(&program(decls, "(report(\"%s\", #expr), (expr))", RUN), Want::Unknown);
 }
+
+// Even on a sole declaration, any written attribute outside `{visibility, format}`
+// (including attributes discarded by semantic triage, such as `diagnose_as_builtin`,
+// or combined in one attribute list with `format`) refuses as Unknown.
+#[test]
+fn d1_sole_declaration_unkept_written_attributes_refuse() {
+    let body = "(copy(buf, #expr), (expr))";
+    for decls in [
+        "char* copy(char* d, const char* s) __attribute__((diagnose_as_builtin(__builtin_strcpy, 1, 2)));\nchar buf[15];",
+        "[[clang::diagnose_as_builtin(__builtin_strcpy, 1, 2)]] char* copy(char* d, const char* s);\nchar buf[15];",
+        "char* copy(char* d, const char* s, ...) __attribute__((format(printf, 2, 3), diagnose_as_builtin(__builtin_strcpy, 1, 2)));\nchar buf[15];",
+    ] {
+        check(&program(decls, body, RUN), Want::Unknown);
+    }
+    // Also refuse a variadic call landing in `...` when the sole declaration
+    // mixes `format` with a non-exempt dropped attribute in one list.
+    let mixed_variadic = "char* copy(char* d, const char* fmt, ...) __attribute__((format(printf, 2, 3), diagnose_as_builtin(__builtin_strcpy, 1, 2)));\nchar buf[15];";
+    check(&program(mixed_variadic, "(copy(buf, \"%s\", #expr), (expr))", RUN), Want::Unknown);
+}
+
+// A `format`-annotated function, `format_arg` callee, or implicit `printf`-family
+// library builtin certifies only at `...` variadic argument positions—never at
+// the format-string parameter or a `format_arg` parameter.
+#[test]
+fn d1_format_and_format_arg_refuse_fixed_positions_and_allow_ellipsis() {
+    // 1. `<stdio.h>` `printf` format-string position refuses as Unknown.
+    check(&program("#include <stdio.h>", "(printf(\"%\" #expr, 1), (expr))", RUN), Want::Unknown);
+    // 2. User `format(printf, ...)` format-string position refuses as Unknown.
+    let user_fmt = "int report(const char*, ...) __attribute__((format(printf, 1, 2)));";
+    check(&program(user_fmt, "(report(\"%\" #expr, 1), (expr))", RUN), Want::Unknown);
+    // 3. `format_arg` callee refuses as Unknown.
+    let fmt_arg = "const char* tr(const char*) __attribute__((format_arg(1)));";
+    check(&program(fmt_arg, "(tr(#expr), (expr))", RUN), Want::Unknown);
+    // 4. Controls: landing in `...` still certifies with Clang 19 & 22 parity.
+    accepts("#include <stdio.h>", "(printf(\"%s\", #expr), (expr))", 1);
+    accepts(
+        "__attribute__((format(printf, 1, 2))) int report(const char*, ...) { return 1; }",
+        "(report(\"%s\", #expr), (expr))",
+        1,
+    );
+}
+
+// `#pragma GCC visibility push(default)` attaches `AttrKind::VISIBILITY` without
+// written attribute syntax. A chain still refuses, while a sole declaration certifies.
+#[test]
+fn d1_pragma_visibility_chain_refuses_and_sole_decl_certifies() {
+    let chain = r"
+#pragma GCC visibility push(default)
+int check(int v, const char*);
+#pragma GCC visibility pop
+int check(int v, const char*) { return v; }
+";
+    check(&program(chain, ORDINARY, RUN), Want::Unknown);
+
+    let sole = r"
+#pragma GCC visibility push(default)
+int check(int v, const char*) { return v; }
+#pragma GCC visibility pop
+";
+    accepts(sole, ORDINARY, 1);
+}

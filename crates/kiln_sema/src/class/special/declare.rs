@@ -525,6 +525,7 @@ impl Sema<'_, '_> {
         if self.is_x86_mv() && !*invalid {
             let mut spec = FnSpec::new()
                 .with_written_attrs(d.written_attrs(ds))
+                .with_other_written_attrs(d.other_written_attrs(ds, &self.ast.attrs))
                 .with_inline(ds.inline.is_some());
             if ds.constexpr.is_some() {
                 spec = spec.with_constexpr_kind(ConstexprKind::Constexpr);
@@ -813,7 +814,9 @@ impl Sema<'_, '_> {
             );
             return None;
         }
-        let mut spec = FnSpec::new().with_written_attrs(d.written_attrs(ds));
+        let mut spec = FnSpec::new()
+            .with_written_attrs(d.written_attrs(ds))
+            .with_other_written_attrs(d.other_written_attrs(ds, &self.ast.attrs));
         if ds.inline.is_some() {
             spec = spec.with_inline(true);
         }

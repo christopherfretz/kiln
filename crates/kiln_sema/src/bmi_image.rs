@@ -1278,7 +1278,8 @@ fn fn_spec(bits: u32) -> Option<FnSpec> {
         .with_not_selected(bit(23))
         .with_return_deduced(bit(24))
         .with_exc_spec_computed(bit(25))
-        .with_written_attrs(bit(26));
+        .with_written_attrs(bit(26))
+        .with_other_written_attrs(bit(27));
     (spec.bits() == bits).then_some(spec)
 }
 
@@ -8806,9 +8807,9 @@ mod tests {
         // A computed exception specification (WP-2505).
         let computed = FnSpec::new().with_exc_spec_computed(true);
         assert_eq!(fn_spec(computed.bits()), Some(computed));
-        let spec = spec.with_written_attrs(true);
+        let spec = spec.with_written_attrs(true).with_other_written_attrs(true);
         assert_eq!(fn_spec(spec.bits()), Some(spec));
-        assert_eq!(fn_spec(1 << 27), None, "an uncarried bit");
+        assert_eq!(fn_spec(1 << 28), None, "an uncarried bit");
         let mut img = class_sample();
         set_bits(&mut img, nontrivial | B::TRIVIAL_DEFAULT_CTOR.bits());
         if let Payload::Function { spec: s, .. } = &mut img.decls[13].payload {

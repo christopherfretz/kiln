@@ -1064,6 +1064,7 @@ impl Parser<'_, '_> {
             // parenthesized list is skipped.
             let first = self.loc();
             self.attr_serial += 1;
+            self.other_attr_serial += 1;
             self.error_here(DiagId::parse_ms_attributes_not_enabled);
             self.bump();
             if self.eat(Punct::LParen).is_some() {
@@ -1251,6 +1252,19 @@ impl Parser<'_, '_> {
         self.s.release_unknown_attrs(held);
     }
 
+    /// Records a parsed attribute item outside `{visibility, format}`,
+    /// including any item dropped or ignored during parsing/triage (WP-5379).
+    fn note_parsed_attr(&mut self, kept: Option<AttrId>) {
+        if !kept.is_some_and(|a| {
+            matches!(
+                self.s.ast.attrs.get(a).kind,
+                kiln_ast::attr::AttrKind::VISIBILITY | kiln_ast::attr::AttrKind::FORMAT
+            )
+        }) {
+            self.other_attr_serial += 1;
+        }
+    }
+
     /// [`Self::parse_cxx11_attributes`]; `on_asm`: the specifier
     /// appertains to an asm-declaration, so each attribute is only
     /// named (`'x' attribute ignored`, its arguments skipped unparsed).
@@ -1261,6 +1275,7 @@ impl Parser<'_, '_> {
     fn parse_cxx11_attributes_in(&mut self, mut sink: AttrSink<'_>, on_asm: bool) {
         self.attr_serial += 1;
         if self.at_sme_attr() {
+            self.other_attr_serial += 1;
             self.parse_sme_attr(sink);
             return;
         }
@@ -1316,6 +1331,7 @@ impl Parser<'_, '_> {
                 continue;
             }
             if self.at(Punct::Equal) {
+                self.other_attr_serial += 1;
                 let item_first = self.loc();
                 self.parse_annotation(&mut sink, &mut mix);
                 let item_last = self.prev_lo();
@@ -1347,6 +1363,7 @@ impl Parser<'_, '_> {
             }
             // clang: no attribute-token ends the list, at "expected ']'".
             let Some(mut name) = self.cxx11_attr_ident() else {
+                self.other_attr_serial += 1;
                 no_name = true;
                 break;
             };
@@ -1357,6 +1374,7 @@ impl Parser<'_, '_> {
             if self.at(Punct::ColonColon) {
                 self.bump();
                 let Some(n) = self.cxx11_attr_ident() else {
+                    self.other_attr_serial += 1;
                     let d = self.s.diag(DiagId::parse_expected, self.loc()).arg("identifier");
                     self.emit(d);
                     self.skip_until(&[Punct::RSquare], true, false);
@@ -1380,6 +1398,7 @@ impl Parser<'_, '_> {
                 }
             }
             if on_asm {
+                self.other_attr_serial += 1;
                 // clang 22 reports an attribute of a using-prefix here at
                 // its name (clang 19 at the prefix's namespace).
                 let at = if default_scope.is_some() && self.s.clang_compat >= 22 {
@@ -1503,6 +1522,7 @@ impl Parser<'_, '_> {
                 }
                 _ => None,
             };
+            self.note_parsed_attr(kept);
             if record_clauses {
                 clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
                     first: item_first,
@@ -1609,9 +1629,11 @@ impl Parser<'_, '_> {
         let check_count = matches!(sink, AttrSink::Sema(_));
         let kw_loc = self.bump().span.lo;
         if self.expect(Punct::LParen).is_none() {
+            self.other_attr_serial += 1;
             return;
         }
         if self.expect(Punct::LParen).is_none() {
+            self.other_attr_serial += 1;
             self.skip_until(&[Punct::RParen], false, true);
             return;
         }
@@ -1642,6 +1664,7 @@ impl Parser<'_, '_> {
             } else {
                 None
             };
+            self.note_parsed_attr(kept);
             if record_clauses {
                 clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
                     first: loc,
@@ -2166,6 +2189,7 @@ impl Parser<'_, '_> {
 
     fn parse_alignas_in(&mut self, mut sink: AttrSink<'_>) {
         self.attr_serial += 1;
+        self.other_attr_serial += 1;
         self.c_keyword_extension();
         let kw_tok = self.bump();
         let loc = kw_tok.span.lo;
