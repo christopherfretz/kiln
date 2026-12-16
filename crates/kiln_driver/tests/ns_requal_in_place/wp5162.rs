@@ -892,3 +892,38 @@ int main() { return acme::move_me + legacy::keep == 12 ? 0 : 1; }
         clang(&sources, compat, edited, None);
     }
 }
+
+#[test]
+fn projected_adl_tag_probe() {
+    let src = include_str!("/build/kiln-gpt-helper/wp-5162/adl-tag-plain.cpp");
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let loc = |needle| {
+                fe.sm.loc(
+                    fe.main_file.unwrap(),
+                    u32::try_from(src.find(needle).unwrap()).unwrap(),
+                )
+            };
+            let op = opening(fe, "main.cpp", "legacy");
+            let acme = fe.ast.symbols().intern("acme");
+            let cut = loc("int f(int)");
+            let added = kiln_driver::AddedUsingDirective {
+                at: loc("int u("),
+                rooted: true,
+                written: &[acme],
+                target: &[acme],
+                at_boundary: None,
+            };
+            let segs = [
+                OpeningWrapSegment { opening: op, start: None, end: Some(cut), side: Retained },
+                OpeningWrapSegment { opening: op, start: Some(cut), end: None, side: Moved },
+            ];
+            let session = RequalSession::with_split_segments(
+                fe.ast, fe.sm, fe.pp.record().unwrap(), &[op], &segs, acme, &[added],
+            ).unwrap();
+            let row = row_at(fe, src, "f(r)", RefRole::Expr);
+            assert_eq!(as_written(fe, &session, row), Err(R::QualifierUnstable), "{compat}");
+        });
+    }
+}
