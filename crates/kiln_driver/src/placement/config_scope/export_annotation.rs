@@ -818,8 +818,10 @@ pub(super) fn close_aliases(
             prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
         } else {
             None
-        }
-        .or_else(|| {
+        };
+        // Only the deprecation proof can certify an annotation in a function head.
+        let proved_deprecation = live.func_like && proof.is_some();
+        let proof = proof.or_else(|| {
             body_builtin_eligible
                 .then(|| super::body_builtin_call::prove(ast, scope, pp, arms, name, Some(scratch)))
                 .flatten()
@@ -830,6 +832,7 @@ pub(super) fn close_aliases(
                 entry.is_open().then(|| name.to_owned()).into_iter().collect();
             let mut evidence = super::A5Deps::Known(names, deps.into_waiver().map(Box::new));
             evidence.merge(&external);
+            entry.proved_deprecation = proved_deprecation;
             entry.annotation_deps = Some(Box::new(evidence));
         }
     }
