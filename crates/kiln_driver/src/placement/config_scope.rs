@@ -2506,7 +2506,13 @@ impl NameTable {
             if local_unstable_a6 || e.local_bracket_closed {
                 e.a6_deps = A6Deps::None;
             } else {
-                let deps = e.definition_credit(sm, pp, cond_arm_map, interner.as_str(sym));
+                let deps = e.definition_credit(
+                    sm,
+                    pp,
+                    cond_arm_map,
+                    interner.as_str(sym),
+                    observed::LiveDefinition::CheckArms,
+                );
                 // If `e.unstable_local` is true (e.g. unconfirmed guard def)
                 // yet no admissible non-live arm was recorded (or a candidate
                 // arm was live in another inclusion instance), fail closed to
@@ -19210,7 +19216,13 @@ mod tests {
         let credit = |arms: &CondArmMap, location| {
             let mut table = NameTable::new();
             table.reduced_directive(&sm, location, name, true, Some((arm, arm)));
-            table.entries[&name].definition_credit(&sm, &rec, arms, "DECL")
+            table.entries[&name].definition_credit(
+                &sm,
+                &rec,
+                arms,
+                "DECL",
+                observed::LiveDefinition::CheckArms,
+            )
         };
         assert!(matches!(credit(&arms, hash), A6Deps::Known(s) if s.len() == 2));
         // M1c: the arm alone must not form a complete receipt.

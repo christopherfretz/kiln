@@ -209,34 +209,6 @@ fn dominates(
         && required.iter().all(|chain| active.contains(chain) || guards.contains(chain))
 }
 
-/// Reuse the macro's recorded skipped definitions and state changes, including
-/// definitions in lexed but never-entered headers. Its *live* entry chains
-/// were just proved common to definition and use, so credit no sibling of a
-/// live chain unless it actually contains an alternative.
-fn alternatives(
-    sm: &SourceManager,
-    pp: &PpRecord,
-    arms: &CondArmMap,
-    entry: &super::NameEntry,
-) -> Option<A6Deps> {
-    if entry.a6_macro_arm_unknown {
-        return None;
-    }
-    let mut deps = A6Deps::None;
-    for &(chain, arm) in &entry.a6_macro_arms {
-        if let Some(arm) = arm {
-            deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
-        }
-    }
-    for &(chain, arm, hash) in &entry.a6_macro_skipped_incs {
-        deps.insert_lookup(arms.skipped_include_target(sm, chain, arm, hash));
-    }
-    match deps {
-        A6Deps::None | A6Deps::Known(_) => Some(deps),
-        A6Deps::Unknown | A6Deps::Conflict => None,
-    }
-}
-
 pub(super) struct Context<'a> {
     pub sm: &'a SourceManager,
     pub pp: &'a PpRecord,
@@ -302,7 +274,16 @@ impl Context<'_> {
         {
             return None;
         }
-        let a6 = alternatives(sm, pp, arms, entry)?;
+        let a6 = entry.definition_credit(
+            sm,
+            pp,
+            arms,
+            scratch.as_str(name),
+            super::observed::LiveDefinition::DominatesUse,
+        );
+        if matches!(a6, A6Deps::Unknown | A6Deps::Conflict) {
+            return None;
+        }
         let a5 = if entry.is_open() {
             if !matches!(&entry.a5_deps, super::A5Deps::Known(names, None) if !names.is_empty())
                 || a6.is_none()

@@ -9,6 +9,15 @@ use super::{
 };
 use crate::SkippedDefinitionKind;
 
+/// Ordinary uses must account for non-live siblings of the live binding.
+/// A computed include can instead prove the binding dominates that site.
+/// Every skipped directive still requires the same definition credit.
+#[derive(Clone, Copy)]
+pub(super) enum LiveDefinition {
+    CheckArms,
+    DominatesUse,
+}
+
 pub(super) struct Directive {
     arm: CondWitness,
     location: Option<(String, (u32, u32))>,
@@ -83,6 +92,7 @@ impl NameEntry {
         pp: &PpRecord,
         arms: &CondArmMap,
         name: &str,
+        live: LiveDefinition,
     ) -> A6Deps {
         // The ordinary table can also use a skipped definition without
         // a retry. It needs the same whole-command preprocessing check.
@@ -106,7 +116,7 @@ impl NameEntry {
         for &(chain, arm) in &self.a6_macro_arms {
             if let Some(arm) = arm {
                 deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
-            } else {
+            } else if matches!(live, LiveDefinition::CheckArms) {
                 deps.merge(&arms.non_live_arms_of_chain(sm, pp, chain));
             }
         }
@@ -215,6 +225,7 @@ impl Use<'_> {
                     self.pp,
                     self.arms,
                     self.syms.as_str(sym),
+                    LiveDefinition::CheckArms,
                 ));
             }
             work.extend(&actual.body_refs);
@@ -351,7 +362,9 @@ impl NameTable {
                 continue;
             }
             let name = syms.as_str(sym);
-            if let Some(credit) = e.definition_credit(sm, pp, arms, name).into_waiver() {
+            if let Some(credit) =
+                e.definition_credit(sm, pp, arms, name, LiveDefinition::CheckArms).into_waiver()
+            {
                 out.insert(name.to_owned(), credit);
             }
         }
