@@ -106,6 +106,9 @@ pub struct PlacementIndex {
     macros: Vec<Macro>,
     /// Lazy query-time configuration-scope table cached beside the index.
     config_scope: AnyCache,
+    /// Shared independently by configuration and annotation proofs.
+    macro_closure: AnyCache,
+    text_shape: AnyCache,
 }
 
 impl Ast {
@@ -211,6 +214,8 @@ impl PlacementIndex {
             scopes,
             macros,
             config_scope: AnyCache::default(),
+            macro_closure: AnyCache::default(),
+            text_shape: AnyCache::default(),
         }
     }
 
@@ -222,6 +227,25 @@ impl PlacementIndex {
             .get_or_init(|| Box::new(init()))
             .downcast_ref::<T>()
             .expect("PlacementIndex::config_scope called with inconsistent cache type")
+    }
+
+    /// Returns the macro graph without entering the configuration-scope
+    /// initializer, which itself uses this graph.
+    pub fn macro_closure<T: Send + Sync + 'static>(&self, init: impl FnOnce() -> T) -> &T {
+        self.macro_closure
+            .0
+            .get_or_init(|| Box::new(init()))
+            .downcast_ref::<T>()
+            .expect("PlacementIndex::macro_closure called with inconsistent cache type")
+    }
+
+    /// Per-record text hygiene and include boundaries for annotation proofs.
+    pub fn text_shape<T: Send + Sync + 'static>(&self, init: impl FnOnce() -> T) -> &T {
+        self.text_shape
+            .0
+            .get_or_init(|| Box::new(init()))
+            .downcast_ref::<T>()
+            .expect("PlacementIndex::text_shape called with inconsistent cache type")
     }
 
     /// Innermost scope at the file position.
