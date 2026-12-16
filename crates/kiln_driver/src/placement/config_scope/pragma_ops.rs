@@ -1223,6 +1223,16 @@ impl ScanCtx<'_> {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static COLLECT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_collect_calls() -> usize {
+    COLLECT_CALLS.with(|c| c.replace(0))
+}
+
 #[allow(clippy::too_many_lines)]
 pub(super) fn collect(
     sm: &SourceManager,
@@ -1235,6 +1245,9 @@ pub(super) fn collect(
         name: Symbol,
         is_fn: bool,
     }
+
+    #[cfg(test)]
+    COLLECT_CALLS.with(|c| c.set(c.get() + 1));
 
     let mut state = SkippedPragmaState::default();
     let mut b_live = OpPieces::default();

@@ -200,7 +200,7 @@ pub(super) fn skipped_parens_ok(
             let name = syms.as_str(id);
             !index.all_macro_names.contains(name)
                 && !live_macro_state_changes(index, pp, name)
-                && !index.skipped_pragmas.has_named_skipped(name)
+                && !index.skipped_pragmas().has_named_skipped(name)
                 && !pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
                 && !cond_mentions(index, pp, name)
         }

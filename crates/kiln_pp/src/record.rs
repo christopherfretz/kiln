@@ -1710,6 +1710,7 @@ record_methods! {
             && let Some(x) = self.conds.get_mut(o as usize)
         {
             x.opener |= TOP_BIT;
+            self.condition_reach.take();
         }
     }
 
@@ -1719,6 +1720,7 @@ record_methods! {
             && let Some(x) = self.conds.get_mut(o as usize)
         {
             x.next |= TOP_BIT;
+            self.condition_reach.take();
         }
     }
 
@@ -1728,10 +1730,18 @@ record_methods! {
         self.flags.insert_status(PP_ERROR_BIT);
     }
 
+    /// Installs `file` as the record's main file, returning any prior main file
+    /// and invalidating derived condition/neutrality caches.
+    pub(crate) fn set_main_file(&mut self, file: FileId) -> Option<FileId> {
+        self.condition_reach.take();
+        self.main_file.replace(file)
+    }
+
     /// Records a prior main file before `enter_next_main_file` replaces
     /// `self.main_file` (WP-5217).
     pub(crate) fn push_prefix_main_file(&mut self, file: FileId) {
         if !self.prefix_main_files.contains(&file) {
+            self.condition_reach.take();
             self.prefix_main_files.push(file);
         }
     }
@@ -1761,6 +1771,7 @@ record_methods! {
         } else {
             Provenance::EMPTY
         };
+        self.condition_reach.take();
         self.incs.push(Inclusion {
             hash,
             end: Loc::INVALID,
@@ -1783,6 +1794,7 @@ record_methods! {
     pub(crate) fn set_inc_end(&mut self, i: u32, end: Loc) {
         if let Some(x) = self.incs.get_mut(i as usize) {
             x.end = end;
+            self.condition_reach.take();
         }
     }
 
@@ -1819,6 +1831,7 @@ record_methods! {
         x.lookup = lookup;
         x.resolved_system = resolved_system;
         x.provenance |= extra_prov;
+        self.condition_reach.take();
         if let IncOutcome::Entered { base } = outcome {
             self.set_inc_base(i, base);
         }
@@ -1860,6 +1873,7 @@ record_methods! {
     pub(crate) fn set_inc_base(&mut self, i: u32, base: Loc) {
         // Bases are handed out in increasing order, except a buffer's own
         // range (location space exhausted, a header unit).
+        self.condition_reach.take();
         let at = self.inc_bases.partition_point(|&(b, _)| b <= base);
         self.inc_bases.insert(at, (base, i));
     }
@@ -1938,6 +1952,9 @@ record_methods! {
         debug_assert!(f & RecordFlags::RESTORED.0 == 0, "RESTORED is set with its cause");
         let was = self.flags.get();
         self.flags.set(RecordFlags(was.0 | f));
+        if was.0 != (was.0 | f) {
+            self.condition_reach.take();
+        }
         if f & RecordFlags::SHADOW_INCOMPLETE.0 != 0
             && !was.contains(RecordFlags::SHADOW_INCOMPLETE)
         {
@@ -2108,6 +2125,7 @@ record_methods! {
             self.defs[o.index()].ended = DefEnd::Undef(hash);
             o
         });
+        self.condition_reach.take();
         self.undefs.push(Undef { hash, name_loc, name, source, provenance, ended });
     }
 
@@ -2137,6 +2155,7 @@ record_methods! {
         let cur_sp = self.cur_scope_prov();
         debug_assert_eq!(cur_sp.as_provenance(), pop_ctx);
         let name_str = interner.as_str(name);
+        self.condition_reach.take();
         if let Some(c) = current {
             let c = self.lookup(c);
             self.defs[c.index()].ended = DefEnd::Popped(at);
@@ -2390,6 +2409,7 @@ record_methods! {
             self.set_flag(RecordFlags::TRUNCATED);
             return;
         }
+        self.condition_reach.take();
         self.skipped_inclusions.push(SkippedInclusion {
             hash,
             end,
@@ -3933,6 +3953,134 @@ mod tests {
                 false,
             );
             check(&r);
+        });
+    }
+
+    /// WP-5397: every structural `PpRecord` mutator invalidates the
+    /// `cached_condition_reach` slot (which also backs neutrality caches).
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn condition_reach_invalidates_on_all_structural_mutators() {
+        use super::{
+            DefSource, IncKind, IncOutcome, NONE, PpRecord, PpRecordScope, RecordFlags,
+            SkippedIncOperandKind, SkippedIncResolution, SkippedMacroKind, StackKind,
+        };
+        use kiln_source::{Loc, Span};
+
+        let mut epoch = 0_u32;
+        let mut assert_rebuilt = |record: &PpRecord, label: &str| {
+            epoch += 1;
+            let expected = epoch;
+            let mut built = false;
+            let cached = record.cached_condition_reach(|| {
+                built = true;
+                Box::new(expected)
+            });
+            assert!(built, "{label}: expected cached_condition_reach to rebuild");
+            assert_eq!(cached.downcast_ref::<u32>(), Some(&expected), "{label}: generation");
+            record.cached_condition_reach(|| panic!("{label}: unchanged record rebuilt its cache"));
+        };
+
+        let src = "#define A 1\n#if 0\n#define B 2\n#endif\n";
+        run_full_record(src.into(), |sm, syms, full, _| {
+            let main = full.main_file().expect("main file");
+            let prefix = sm.add_virtual("prefix.h", "#define P 1\n".into()).unwrap();
+            let header = sm.add_virtual("hdr.h", "int h;\n".into()).unwrap();
+            let a = full.defs().iter().find(|d| d.source == DefSource::File).unwrap();
+            let c = &full.conds()[0];
+            let b = &full.skipped_macros()[0];
+
+            let mut r = PpRecord::new(syms.intern("__VA_OPT__"), PpRecordScope::Full);
+            assert_rebuilt(&r, "initial");
+
+            r.set_main_file(main);
+            assert_rebuilt(&r, "set_main_file");
+
+            r.push_prefix_main_file(prefix);
+            assert_rebuilt(&r, "push_prefix_main_file");
+
+            r.push_def(&a.def, a.source, a.provenance, a.hash, a.end);
+            assert_rebuilt(&r, "push_def");
+
+            let arm = r.push_cond_row(c.kind(), c.outcome(), c.hash, c.cond, c.end, NONE);
+            assert_rebuilt(&r, "push_cond");
+
+            r.set_guard(arm);
+            assert_rebuilt(&r, "set_guard");
+
+            r.set_unterminated(arm);
+            assert_rebuilt(&r, "set_unterminated");
+
+            let inc = r.inclusion(
+                IncKind::Include,
+                DefSource::File,
+                c.hash,
+                Span::new(c.hash, c.end),
+                "\"hdr.h\"",
+                NONE,
+                NONE,
+                Provenance::EMPTY,
+                NONE,
+            );
+            assert_rebuilt(&r, "inclusion");
+
+            r.set_inc_end(inc, c.end);
+            assert_rebuilt(&r, "set_inc_end");
+
+            r.set_inc_outcome(inc, IncOutcome::NotFound, None, None, false, syms);
+            assert_rebuilt(&r, "set_inc_outcome");
+
+            r.set_inc_base(inc, sm.loc(header, 0));
+            assert_rebuilt(&r, "set_inc_base");
+
+            r.undef(
+                a.def.name,
+                c.hash,
+                c.hash,
+                DefSource::File,
+                Some(&a.def),
+                Provenance::EMPTY,
+                NONE,
+                syms,
+            );
+            assert_rebuilt(&r, "undef");
+
+            r.pop(c.hash, a.def.name, Some(&a.def), None, Provenance::EMPTY, NONE, syms);
+            assert_rebuilt(&r, "pop");
+
+            r.push_skipped_inc(
+                IncKind::Include,
+                c.hash,
+                c.end,
+                Span::new(c.hash, c.end),
+                "\"missing.h\"".into(),
+                SkippedIncOperandKind::HeaderName,
+                false,
+                SkippedIncResolution::NotFound,
+                arm,
+                NONE,
+            );
+            assert_rebuilt(&r, "push_skipped_inc");
+
+            r.push_skipped_macro(
+                SkippedMacroKind::Define,
+                b.hash,
+                b.end,
+                b.name_span,
+                Some("B".into()),
+                false,
+                arm,
+                NONE,
+                Provenance::EMPTY,
+                false,
+            );
+            assert_rebuilt(&r, "push_skipped_macro");
+
+            r.stack_event(Loc::INVALID, a.def.name, StackKind::Push, Some(&a.def), None, NONE);
+            assert_rebuilt(&r, "stack_event");
+
+            r.set_flag(RecordFlags::TRUNCATED);
+            assert_rebuilt(&r, "set_flag");
         });
     }
 

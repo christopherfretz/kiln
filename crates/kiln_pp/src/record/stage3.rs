@@ -1896,6 +1896,7 @@ record_methods! {
         };
         let e = if (exp as usize) < self.exps.len() { exp } else { IX_MASK };
         let inc_bit = if incomplete { STACK_READS_INCOMPLETE } else { 0 };
+        self.condition_reach.take();
         self.s3.stack.push(StackEvent {
             at,
             name,
