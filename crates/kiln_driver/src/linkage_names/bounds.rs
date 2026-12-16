@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use kiln_ast::decl::PayloadClass;
+
 use super::{
     Ast, DeclId, DeclIdentityMove, DependencyBound, FxHashMap, FxHashSet, PendingSymbol,
     SourceManager, Undetermined, decl_identity_key, mangle::NameTrace,
@@ -65,8 +67,11 @@ impl Undetermined {
             work.extend(owners);
         }
         let encode = |key: &dyn Fn(DeclId) -> Option<Box<[u8]>>| {
-            let Some(mut keys) =
-                seen.iter().map(|&d| key(d).map(Arc::<[u8]>::from)).collect::<Option<Vec<_>>>()
+            let Some(mut keys) = seen
+                .iter()
+                .filter(|&&d| !inherits_class_placement_without_key(ast, d, &seen))
+                .map(|&d| key(d).map(Arc::<[u8]>::from))
+                .collect::<Option<Vec<_>>>()
             else {
                 return DependencyBound::Uncertified;
             };
@@ -79,10 +84,45 @@ impl Undetermined {
     }
 }
 
+/// True when `d` is an unnamed non-closure, non-typedef record inside a named
+/// (or typedef-named) class already present in `seen`, or a declaration/closure
+/// nested inside one. Such declarations have no standalone `decl_identity_key`,
+/// cannot be selected independently in a `DeclIdentityMove`, and inherit their
+/// placement wholly from that enclosing class (which remains in `seen` and must
+/// still encode).
+fn inherits_class_placement_without_key(ast: &Ast, d: DeclId, seen: &FxHashSet<DeclId>) -> bool {
+    let mut cur = ast.first(d);
+    let mut saw_unnamed_record = false;
+    for _ in 0..64 {
+        let node = ast.decls.get(cur);
+        if node.kind().payload() == PayloadClass::Record {
+            if !node.name().is_empty() || ast.decls.typedef_for_anon(cur).is_some() {
+                return saw_unnamed_record && seen.contains(&cur);
+            }
+            if ast.closure_lambda(cur).is_none() {
+                saw_unnamed_record = true;
+            } else if saw_unnamed_record {
+                return false;
+            }
+        } else if saw_unnamed_record {
+            return false;
+        }
+        let Some(parent) = ast.closure_owner(cur).or_else(|| ast.semantic_parent(cur)) else {
+            return false;
+        };
+        cur = ast.first(parent);
+        if cur == ast.tu {
+            return false;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Ast, DeclIdentityMove, DependencyBound, Evidence, NameTrace, SourceManager, Undetermined,
+        Ast, DeclIdentityMove, DependencyBound, Evidence, FxHashSet, NameTrace, SourceManager,
+        Undetermined, inherits_class_placement_without_key,
     };
     use crate::AttributionUnknown;
     use kiln_abi::mangle::NamePosition;
@@ -135,5 +175,62 @@ mod tests {
         );
         assert_eq!(row.original_keys, DependencyBound::Uncertified);
         assert_eq!(row.projected_keys, DependencyBound::Uncertified);
+    }
+
+    #[test]
+    fn unnamed_record_helper_requires_direct_enclosing_class_in_seen() {
+        use kiln_ast::decl::{FnSpec, TagKind};
+        use kiln_ast::lambda::LambdaData;
+        use kiln_ast::{DeclHead, QualType};
+
+        let interner = Arc::new(Interner::new());
+        let w_sym = interner.intern("W");
+        let f_sym = interner.intern("f");
+        let mut ast = Ast::new(interner, TypeContext::default());
+        let tu = ast.tu;
+        let w = ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(w_sym), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let direct_anon = ast.builder().record(
+            DeclHead::new(w, DeclName::EMPTY, Loc::INVALID),
+            TagKind::Union,
+            None,
+        );
+        let method = ast.builder().function(
+            DeclHead::new(w, DeclName::ident(f_sym), Loc::INVALID),
+            DeclKind::CXXMethod,
+            QualType::ERROR,
+            FnSpec::new(),
+            None,
+        );
+        let local_anon = ast.builder().record(
+            DeclHead::new(method, DeclName::EMPTY, Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let closure =
+            ast.builder().closure_record(DeclHead::new(w, DeclName::EMPTY, Loc::INVALID), false);
+        let lambda = ast.exprs.lambdas.push(LambdaData::new(closure, Loc::INVALID));
+        ast.decls.set_closure(closure, lambda);
+        let under_closure = ast.builder().record(
+            DeclHead::new(closure, DeclName::EMPTY, Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+
+        // Direct anonymous member skips only when its enclosing class is in `seen`.
+        let mut seen = FxHashSet::default();
+        assert!(!inherits_class_placement_without_key(&ast, direct_anon, &seen));
+        seen.insert(w);
+        assert!(inherits_class_placement_without_key(&ast, direct_anon, &seen));
+
+        // An unnamed record inside a member function or closure must NOT cross
+        // out of that boundary to inherit `W`'s placement.
+        seen.insert(method);
+        seen.insert(closure);
+        assert!(!inherits_class_placement_without_key(&ast, local_anon, &seen));
+        assert!(!inherits_class_placement_without_key(&ast, under_closure, &seen));
     }
 }

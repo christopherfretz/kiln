@@ -1,8 +1,8 @@
 //! Objects with no separate external declaration can nevertheless have
 //! externally visible names through their enclosing inline/ODR entity.
 use super::{
-    DeclFlags, DeclId, DeclKind, Emission, Linkage, LinkageKind as K, LinkageUnknown, Record,
-    Symbols, mangle,
+    DeclFlags, DeclId, DeclKind, Emission, Linkage, LinkageKind as K, LinkageUnknown,
+    PendingSymbol, Record, Unknown, mangle,
 };
 
 pub(super) enum Group {
@@ -130,8 +130,8 @@ impl Record<'_> {
         def: Option<DeclId>,
         emission: Emission,
         provider: &super::providers::Provider,
-    ) -> Symbols {
-        let mut out = self.single_names(d, kind, def, emission)?;
+    ) -> Result<(Vec<PendingSymbol>, bool), LinkageUnknown> {
+        let (mut out, mut anon_subobject) = self.single_names(d, kind, def, emission)?;
         self.assign_providers(&mut out, d, kind, def, emission, provider);
         for (child, k) in self.nested.remove(&d).unwrap_or_default() {
             // The child has its own emission state. Failure invalidates
@@ -139,7 +139,10 @@ impl Record<'_> {
             let child_def = self.definition(child, k);
             let child_emission = self.emission(child, k, child_def);
             let start = out.len();
-            out.extend(self.single_names(child, k, child_def, child_emission)?);
+            let (child_rows, child_anon) =
+                self.single_names(child, k, child_def, child_emission)?;
+            anon_subobject |= child_anon;
+            out.extend(child_rows);
             if out.len() > start {
                 let body = (k == K::Class)
                     .then(|| self.emit.key_function(child))
@@ -159,7 +162,7 @@ impl Record<'_> {
         let start = out.len();
         self.parameter_objects(d, &mut out);
         self.assign_providers(&mut out[start..], d, kind, def, emission, provider);
-        Ok(out)
+        Ok((out, anon_subobject))
     }
 
     fn single_names(
@@ -168,18 +171,21 @@ impl Record<'_> {
         kind: K,
         def: Option<DeclId>,
         emission: Emission,
-    ) -> Symbols {
+    ) -> Result<(Vec<PendingSymbol>, bool), LinkageUnknown> {
         if self.descriptors.unsupported.contains(&d) {
             return Err(LinkageUnknown::Descriptor);
         }
-        match emission {
-            Emission::Unknown(why) => Err(LinkageUnknown::Emission(why)),
-            Emission::NoSymbol(_) => Ok(Vec::new()),
-            _ => match kind {
-                K::Class | K::Enum => self.class_names(d, emission),
-                K::Function => self.function_names(d, emission),
-                _ => self.variable_names(d, def, emission),
-            },
-        }
+        let anon_subobject = match emission {
+            Emission::Unknown(Unknown::AnonymousSubobject) => true,
+            Emission::Unknown(why) => return Err(LinkageUnknown::Emission(why)),
+            Emission::NoSymbol(_) => return Ok((Vec::new(), false)),
+            _ => false,
+        };
+        let rows = match kind {
+            K::Class | K::Enum => self.class_names(d, emission)?,
+            K::Function => self.function_names(d, emission)?,
+            _ => self.variable_names(d, def, emission)?,
+        };
+        Ok((rows, anon_subobject))
     }
 }
