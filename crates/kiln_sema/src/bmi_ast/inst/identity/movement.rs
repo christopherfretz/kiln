@@ -10,9 +10,10 @@ use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::super::MAX_DEPTH;
 use super::{
-    IdentityMode, MAX_DEPTH, NamespaceRename, encode, encode_overload_signature, identity_parent,
-    namespace_path, valid_rename,
+    NamespaceRename, encode, encode_overload_signature, identity_parent, namespace_path,
+    valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
@@ -59,7 +60,6 @@ pub enum DeclIdentityMoveError {
 /// entities in signatures and template arguments use their own placement.
 pub struct DeclIdentityMove<'a> {
     ast: &'a Ast,
-    sm: &'a SourceManager,
     pub(super) rename: NamespaceRename<'a>,
     moved: FxHashSet<DeclId>,
     retained: FxHashSet<DeclId>,
@@ -76,6 +76,68 @@ impl fmt::Debug for DeclIdentityMove<'_> {
     }
 }
 
+struct Selection<'a> {
+    ast: &'a Ast,
+    rename: NamespaceRename<'a>,
+    moved: FxHashSet<DeclId>,
+    retained: FxHashSet<DeclId>,
+}
+
+impl<'a> Selection<'a> {
+    fn prepare(
+        ast: &'a Ast,
+        rename: NamespaceRename<'a>,
+        moved: &[DeclId],
+        retained_specializations: &[DeclId],
+    ) -> Result<Self, DeclIdentityMoveError> {
+        if !valid_rename(rename) {
+            return Err(DeclIdentityMoveError::InvalidNamespacePath);
+        }
+        let mut sel =
+            Self { ast, rename, moved: FxHashSet::default(), retained: FxHashSet::default() };
+        for &d in moved {
+            let id = sel.selection(d).ok_or(DeclIdentityMoveError::InvalidSelection(d))?;
+            if !namespace_level(ast, id) {
+                return Err(DeclIdentityMoveError::InvalidSelection(d));
+            }
+            sel.moved.insert(id);
+        }
+        for &d in retained_specializations {
+            let id = sel
+                .selection(d)
+                .filter(|&d| specialization_owner(ast, d).is_some())
+                .ok_or(DeclIdentityMoveError::InvalidRetainedSpecialization(d))?;
+            if sel.moved.contains(&id) {
+                return Err(DeclIdentityMoveError::ConflictingSelection(d));
+            }
+            sel.retained.insert(id);
+        }
+        Ok(sel)
+    }
+
+    fn selection(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        if d.index() as usize > ast.decls.len() {
+            return None;
+        }
+        let id = canonical_selection(ast, d);
+        let ns = ast.enclosing_namespace_by_ctx(id);
+        namespace_path(ast, ns)?.starts_with(self.rename.from).then_some(id)
+    }
+
+    fn staying_specialization_owner(
+        &self,
+        id: DeclId,
+    ) -> Result<Option<DeclId>, DeclIdentityMoveError> {
+        let Some(owner) = specialization_owner(self.ast, id) else {
+            return Ok(None);
+        };
+        let owner_moved = is_moved_in(self.ast, &self.moved, &self.retained, None, owner)
+            .ok_or(DeclIdentityMoveError::Unkeyable(id))?;
+        Ok((!owner_moved).then(|| canonical_selection(self.ast, owner)))
+    }
+}
+
 impl<'a> DeclIdentityMove<'a> {
     /// Validate the selection and check for competing destination identities
     /// before making keys. The destination namespace may already contain
@@ -87,53 +149,69 @@ impl<'a> DeclIdentityMove<'a> {
     /// a competing identity, or insufficient identity evidence.
     pub fn new(
         ast: &'a Ast,
-        sm: &'a SourceManager,
+        _sm: &'a SourceManager,
         rename: NamespaceRename<'a>,
         moved: &[DeclId],
         retained_specializations: &[DeclId],
     ) -> Result<Self, DeclIdentityMoveError> {
-        if !valid_rename(rename) {
-            return Err(DeclIdentityMoveError::InvalidNamespacePath);
+        let sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
+        for &d in moved {
+            let id = canonical_selection(ast, d);
+            if sel.staying_specialization_owner(id)?.is_some() {
+                return Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id));
+            }
         }
         let mut plan = Self {
             ast,
-            sm,
             rename,
-            moved: FxHashSet::default(),
-            retained: FxHashSet::default(),
+            moved: sel.moved,
+            retained: sel.retained,
             block_stays: FxHashSet::default(),
         };
-        for &d in moved {
-            let id = plan.selection(d).ok_or(DeclIdentityMoveError::InvalidSelection(d))?;
-            if !namespace_level(ast, id) {
-                return Err(DeclIdentityMoveError::InvalidSelection(d));
-            }
-            plan.moved.insert(id);
-        }
-        for &d in retained_specializations {
-            let id = plan
-                .selection(d)
-                .filter(|&d| ast.partial_spec_info(d).is_some() || ast.spec_info(d).is_some())
-                .ok_or(DeclIdentityMoveError::InvalidRetainedSpecialization(d))?;
-            if plan.moved.contains(&id) {
-                return Err(DeclIdentityMoveError::ConflictingSelection(d));
-            }
-            plan.retained.insert(id);
-        }
-        for &d in moved {
-            let id = canonical_selection(ast, d);
-            if ast.partial_spec_info(id).is_some() || ast.spec_info(id).is_some() {
-                let owner_moved = placement_parent(ast, id)
-                    .map_or(Some(false), |owner| plan.is_moved(owner))
-                    .ok_or(DeclIdentityMoveError::Unkeyable(id))?;
-                if !owner_moved {
-                    return Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id));
-                }
-            }
-        }
         plan.place_block_externs()?;
         plan.validate_destinations()?;
         Ok(plan)
+    }
+
+    /// Report every selected specialization whose placement owner stays
+    /// behind, paired with that staying owner as `(specialization, owner)`.
+    ///
+    /// Both IDs in each pair are canonical selections. A partial
+    /// specialization pairs with its primary template; a specialization
+    /// instantiated from a partial specialization pairs with that partial
+    /// specialization; any other specialization pairs with its primary
+    /// template. The query is input-order-independent: it deduplicates the
+    /// selection and checks every selected specialization in ascending
+    /// `DeclId` order.
+    ///
+    /// # Errors
+    ///
+    /// Path and selection validation (`InvalidNamespacePath`,
+    /// `InvalidSelection`, `InvalidRetainedSpecialization`,
+    /// `ConflictingSelection`) and each specialization's staying-owner
+    /// decision match [`Self::new`] one-to-one. However, because every
+    /// selected specialization is walked in `DeclId` order before returning,
+    /// if any selected specialization's placement walk exhausts the depth
+    /// budget this query returns `Err(DeclIdentityMoveError::Unkeyable(..))`
+    /// (discarding any pairs found), even when [`Self::new`] would first
+    /// report `SpecializationWithoutTemplate` for an earlier failing
+    /// specialization in input order.
+    pub fn specializations_without_template(
+        ast: &Ast,
+        rename: NamespaceRename<'_>,
+        moved: &[DeclId],
+        retained_specializations: &[DeclId],
+    ) -> Result<Vec<(DeclId, DeclId)>, DeclIdentityMoveError> {
+        let sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
+        let mut candidates: Vec<DeclId> = sel.moved.iter().copied().collect();
+        candidates.sort_unstable();
+        let mut missing = Vec::new();
+        for id in candidates {
+            if let Some(owner) = sel.staying_specialization_owner(id)? {
+                missing.push((id, owner));
+            }
+        }
+        Ok(missing)
     }
 
     /// Immediate placement owners of a declaration. Taking this closure
@@ -266,42 +344,12 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// Returns `Unkeyable` when the declaration lacks identity evidence.
     pub fn declaration_key(&self, d: DeclId) -> Result<Box<[u8]>, DeclIdentityMoveError> {
-        encode(self.ast, self.sm, d, self.mode()).ok_or(DeclIdentityMoveError::Unkeyable(d))
-    }
-
-    fn mode(&self) -> IdentityMode<'_> {
-        IdentityMode {
-            rename: None,
-            movement: Some(self),
-            unknown_placement: None,
-            requirements: Vec::new(),
-        }
-    }
-
-    fn selection(&self, d: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        if d.index() as usize > ast.decls.len() {
-            return None;
-        }
-        let id = canonical_selection(ast, d);
-        let ns = ast.enclosing_namespace_by_ctx(id);
-        namespace_path(ast, ns)?.starts_with(self.rename.from).then_some(id)
+        encode(self.ast, d, None, Some(self)).ok_or(DeclIdentityMoveError::Unkeyable(d))
     }
 
     /// Returns `None` if the placement walk cannot reach a decision.
-    pub(super) fn is_moved(&self, mut d: DeclId) -> Option<bool> {
-        for _ in 0..MAX_DEPTH {
-            d = canonical_selection(self.ast, d);
-            if self.retained.contains(&d) || self.block_stays.contains(&d) {
-                return Some(false);
-            }
-            if self.moved.contains(&d) {
-                return Some(true);
-            }
-            let Some(owner) = placement_parent(self.ast, d) else { return Some(false) };
-            d = owner;
-        }
-        None
+    pub(super) fn is_moved(&self, d: DeclId) -> Option<bool> {
+        is_moved_in(self.ast, &self.moved, &self.retained, Some(&self.block_stays), d)
     }
 
     fn validate_destinations(&self) -> Result<(), DeclIdentityMoveError> {
@@ -432,16 +480,9 @@ impl<'a> DeclIdentityMove<'a> {
                 return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
             }
             let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
-            let existing_shape =
-                encode_overload_signature(ast, self.sm, existing, self.mode(), ambiguity)?;
+            let existing_shape = encode_overload_signature(ast, existing, self, ambiguity)?;
             if incoming_shape.is_none() {
-                incoming_shape = Some(encode_overload_signature(
-                    ast,
-                    self.sm,
-                    incoming,
-                    self.mode(),
-                    ambiguity,
-                )?);
+                incoming_shape = Some(encode_overload_signature(ast, incoming, self, ambiguity)?);
             }
             if incoming_shape.as_ref() == Some(&existing_shape) {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
@@ -590,12 +631,40 @@ fn canonical_selection(ast: &Ast, d: DeclId) -> DeclId {
     ast.decls.typedef_for_anon(key).map_or(key, |alias| ast.entity_key(alias))
 }
 
-fn placement_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
+fn is_moved_in(
+    ast: &Ast,
+    moved: &FxHashSet<DeclId>,
+    retained: &FxHashSet<DeclId>,
+    block_stays: Option<&FxHashSet<DeclId>>,
+    mut d: DeclId,
+) -> Option<bool> {
+    for _ in 0..MAX_DEPTH {
+        d = canonical_selection(ast, d);
+        if retained.contains(&d) || block_stays.is_some_and(|s| s.contains(&d)) {
+            return Some(false);
+        }
+        if moved.contains(&d) {
+            return Some(true);
+        }
+        let Some(owner) = placement_parent(ast, d) else { return Some(false) };
+        d = owner;
+    }
+    None
+}
+
+fn specialization_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some((_, p)) = ast.partial_spec_info(d) {
         return Some(p.template);
     }
     if let Some((_, s)) = ast.spec_info(d) {
         return Some(if ast.partial_spec_info(s.from).is_some() { s.from } else { s.template });
+    }
+    None
+}
+
+fn placement_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if let Some(owner) = specialization_owner(ast, d) {
+        return Some(owner);
     }
     let parent = identity_parent(ast, d)?;
     if matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)

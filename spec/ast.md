@@ -3242,16 +3242,18 @@ The position must satisfy each step in order.
      waives an open attribute operand under A6 nor establishes per-command
      neutrality for an uninspected skipped definition.
 
-     An object-like export annotation (WP-5309) can likewise retain its
-     own A5 name when A6 is enabled and the full-record proof below
-     succeeds. Placement carries every required arm together with the
-     name. A5 alone still reports an unknown name set in discovery and
-     refuses under an allowlist. The caller may supply the name before
-     a file's `#ifndef`, so excluding skipped alternative definitions
-     does not by itself close the name. For this proof A5 also requires
-     any unread external definition of an open name to have balanced
-     parentheses and contain no token paste. The checks on replacement
-     lists below quantify over read definitions, including skipped ones.
+     An object-like export or attribute annotation (WP-5309, WP-5324) can
+     likewise retain its A5 dependency set (whether its own open name or an
+     open attribute operand such as `noinline` from a wrapped `__has_attribute`
+     test) when A6 is enabled and the full-record proof below succeeds.
+     Placement carries every required arm together with the external names. A5
+     alone still reports an unknown name set in discovery and refuses under an
+     allowlist. The caller may supply the name before a file's `#ifndef`, so
+     excluding skipped alternative definitions does not by itself close an open
+     name or open attribute operand. For this proof A5 also requires any unread
+     external definition of an open name to have balanced parentheses and
+     contain no token paste. The checks on replacement lists below quantify
+     over read definitions, including skipped ones.
      Ordinary transitive dependencies and the remaining head-neutrality
      checks still apply.
      The same rule applies to a function-like deprecation annotation
@@ -3451,12 +3453,37 @@ The position must satisfy each step in order.
        definition of the macro or its argument contributes its exact outer
        non-live arm receipt. An unidentified arm, or an arm live in
        another inclusion, refuses.
-       A6 can also close an export annotation's `SkippedDefine` or
-       `MacroAlias` (WP-5309).
-       Every live definition must be the object-like file replacement
-       `__attribute__((visibility("default")))`. Each skipped definition
-       must be empty, that same visibility form, `__declspec(dllimport)`
-       or `__declspec(dllexport)`, including at least one DLL alternative.
+       A6 can also close an export or attribute annotation's `SkippedDefine`,
+       `MacroAlias`, or skipped `PushPopMacro` (WP-5309, WP-5324).
+       When every skipped definition of a macro already closes directly to
+       `HeadNeutral` under the skipped-definition check (such as an empty
+       `#else` fallback with no state changes), `external_macro_neutrality`
+       answers `HeadNeutral` with `AssumedObservedArms::None` without invoking
+       the A6 annotation fallback.
+       For export annotations (`__declspec(dllimport)` or
+       `__declspec(dllexport)` in any arm), every live definition must be the
+       object-like file replacement `__attribute__((visibility("default")))`,
+       each skipped definition must be empty, that visibility form, or a DLL
+       form, and uses must occupy declaration prefixes or class-head attribute
+       positions across entered files (rejecting calls, stringification, paste,
+       ordinary aliases, and expression uses).
+       For general non-DLL attribute annotations (WP-5324), every live file
+       definition and each exactly relexed skipped definition must be object-like
+       and either empty or an allowlisted non-name-forming attribute spelling:
+       `__attribute__((attr))` (with optional `__` wrapping around `noinline`,
+       `noreturn`, `malloc`, `pure`, `const`, `cold`, `hot`, `used`, `unused`,
+       `minsize`, `nodebug`, `returns_nonnull`, `always_inline`, `flatten`,
+       `deprecated`, `nothrow`, `warn_unused_result`, or `optnone`),
+       `__attribute__((visibility("default" | "hidden")))`,
+       `[[noreturn | nodiscard | maybe_unused | deprecated]]`,
+       `[[gnu::...]]` for those same attributes, or `__declspec(arg)` for
+       `noinline`, `noreturn`, `restrict`, `noalias`, `nothrow`, `novtable`,
+       `empty_bases`, `selectany`, or `deprecated`, with at least one non-empty
+       definition. Because live standard and GNU attribute definitions without
+       skipped definitions, skipped `#undef`/pragma events, or a skipped
+       `__attribute__` shim already close directly as `HeadNeutral`, every
+       general-attribute proof invoked by the A6 fallback carries at least one
+       inactive-arm receipt (`A6Deps::Known`).
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
        nested definitions it excludes. Cover all other choices of each
@@ -3464,12 +3491,15 @@ The position must satisfy each step in order.
        following `#ifndef` of the same name and fallback definition may
        supply that last receipt when only the enclosing guard closes in
        between. A later fallback after an intervening use cannot do so.
-       Charge skipped definitions of helpers called by the selector as
-       well. Changes to the macro or annotation
-       identifiers, replacements manufacturing a definedness test, and
-       missing or conflicting arm evidence block this proof. The only
-       accepted helper definition is a skipped empty one-argument
-       `__attribute__` shim with its own exact exclusion receipt.
+       Charge skipped and non-live definitions of helpers called by the
+       selector as well (such as a wrapped `__has_attribute` macro's `0` or
+       implicit fallback arm). For export annotations, changes to the macro or
+       any identifier appearing in its live or skipped replacements,
+       replacements manufacturing a definedness test, conditional-directive
+       mentions of `__declspec` or `__attribute__`, and missing or conflicting
+       arm evidence block this proof. The only accepted helper definition is a
+       skipped empty one-argument `__attribute__` shim with its own exact
+       exclusion receipt.
        Verify all of the following conditions on user and system text.
        Summarize each translation unit once, including all entered file
        instances, forced includes and skipped arms.
@@ -3550,6 +3580,179 @@ The position must satisfy each step in order.
           complete definition path in the receipt. Without A6 or a complete
           receipt, or with any independent empty redefinition, retain the
           weakest exit. This rule gives no credit to a live guard skip.
+
+       For general non-DLL attribute annotations (WP-5324), apply the same
+       translation-unit summaries, paste-formation checks, and directive checks
+       (including object-like attribute wrapper macros without `#`/`##` whose
+       skipped alternatives are receipted), together with binding closure and
+       two use-site rules across entered files instead of syntactic slot
+       matching:
+       - **Binding closure:** let `N` be the macro `M`, every wrapper `W` in
+         its closure, and every identifier in a read replacement list of
+         either. A binding event for a name in `N` is `#define`, `#undef`,
+         `push_macro` or `pop_macro` (across main, included, and forced
+         `-include` files, `<built-in>`, and command-line definitions, with
+         digraphs and physical line splices handled), or an inclusion directive
+         whose target this run did not enter (`SkippedInclude`). Push/pop
+         pragma hazards are keyed directly to the operation names `push_macro`
+         and `pop_macro` rather than to `_Pragma` wrappers:
+         - *Spelled operations:* a token spells an operation when it is (a) an
+           identifier equal to `push_macro` or `pop_macro`; (b) a string or
+           raw-string literal whose phase-2 splice-cleaned (and, for raw
+           strings, payload-splice-cleaned) pragma text — with C and C++
+           comments (`/*...*/` and `//...`) skipped inside the destringized
+           `_Pragma` payload — begins with an operation followed by `(` or an
+           escape/UCN spelling one; or (c) an identifier containing a universal
+           character name or a stray `\` token. A spelling is strict for `n`
+           when it reads `op("n")` with one ordinary string literal free of
+           backslashes (as a `#pragma` line, the destringized payload of one
+           ordinary string literal, or a token run); a strict spelling names
+           `n`, and any other names every name in `N`. Inside a non-live arm
+           (running text, any directive line, or any definition body), a spelled
+           operation receipts the outermost non-live arm under A6 (or refuses
+           with `PushPopMacro` when A6 is off). In a live replacement list, on
+           the command line, in an unevaluated directive expression (such as
+           `#elif`) outside any non-live arm, inside a live expansion site, or
+           inside a live parenthesis group opened in another conditional arm, it
+           refuses unconditionally. In live running text outside expansion sites
+           and cross-arm parenthesis groups, a `#pragma` line or executed
+           `_Pragma` is handled by its recorded stack event (Rule 2 below), and
+           any other live spelling (such as an ordinary variable named
+           `push_macro`) is no event.
+         - *Formed operations:* an operation piece is a non-parameter
+           identifier token that is a proper non-empty substring of
+           `push_macro` or `pop_macro`, and `forms(S)` holds when an operation
+           is the concatenation of two or more pieces in `S`. Let `B` be the
+           pieces in live replacement lists, `B_A` the pieces in skipped
+           `#define` bodies inside outermost non-live arm `A`, `B*` their
+           union, and `P_S` the pieces in an expansion site `S`. If `forms(B)`
+           holds, refuse unconditionally (`PushPopMacro`). If `S` lies wholly
+           inside a non-live arm and `forms(B* ∪ P_S)` holds, receipt that
+           outermost non-live arm. If `S` is live and `forms(B ∪ P_S)` holds,
+           refuse unconditionally. If `S` is live and `forms(B* ∪ P_S)` holds,
+           or `forms(B*)` holds with no site, receipt every arm `A` whose `B_A`
+           contributes a piece absent from `B`.
+         - *Expansion sites and cross-arm backstop:* a read replacement list is
+           balanced when its parentheses never close below zero and end at zero.
+           When all live and command-line definitions are balanced, an expansion
+           site is either (i) a raw parenthesis group not inside another site
+           whose head (as Rule S computes it) is an unknown boundary (including
+           a directive boundary and the start of any entered file or main file
+           after `-include` prefixes, so a leading `(` with no preceding token
+           in its file opens a site), `_Pragma` (recorded in `pp.defs()` via
+           `Builtin::Pragma` whenever executed live, while non-live `_Pragma`
+           is receipted unconditionally below) or `__pragma`, or an identifier
+           that is a macro name in read text (defined live or skipped, pushed,
+           or undef'd) or open (mentioned in a conditional directive), together
+           with every `)(` group directly following it and all tokens from its
+           first `(` to its last `)` (including tokens of conditional arms
+           inside it; live iff it starts in live text), or (ii) the token line
+           of any macro-expanded directive (every directive other than
+           `#define`, `#undef`, `#ifdef`, `#ifndef`, `#elifdef`, `#elifndef`,
+           `#else`, `#endif`, `#error`, `#warning`, and non-computed
+           `#include`/`#include_next`/`#import`/`#embed`). In addition, a coarse
+           backstop prevents cross-arm and cross-file splits from escaping site
+           tracking:
+           (a) any entered `#include` or `-include` file that finishes with an
+           unclosed parenthesis fails closed unconditionally (`PushPopMacro`);
+           (b) any non-live arm whose running text or non-`#define` directive
+           line contains `_Pragma` or `__pragma`, whose running text,
+           non-`#define` directive line, or skipped `#define` body names a
+           macro in the transitive closure of live/skipped `#define`s holding
+           an unapplied `_Pragma`/`__pragma` (not immediately followed by `(`),
+           or whose skipped `#define` body itself holds an unapplied
+           `_Pragma`/`__pragma`, receipts that outermost non-live arm
+           unconditionally;
+           (c) any non-live arm (running text, non-`#define` directive line, or
+           skipped `#define` body) that names a macro in the transitive closure
+           of function-like pragma wrappers (function-like live/skipped
+           `#define`s reaching `_Pragma`/`__pragma`, plus object-like aliases
+           naming them without `(`) not immediately followed by `(` receipts
+           that outermost non-live arm unconditionally (when such a wrapper
+           `W` *is* immediately followed by `(` inside the non-live arm,
+           `W(...)` is already evaluated as an expansion site by the
+           spelled/formed operation rules, and any `W(` cut by
+           `#else`/`#elif`/`#endif` is already receipted by (d) below; a
+           pending dangling wrapper at EOF can only occur inside an unclosed
+           non-live arm, which the open-arm EOF rule already refuses
+           unconditionally);
+           (d) any expansion site opened inside a non-live arm and cut by
+           `#else`/`#elif`/`#endif` receipts that arm (while a live arm-cut
+           site flushes its accumulated tokens at `#else`/`#elif`); and
+           (e) any live parenthesis group that crossed a conditional boundary
+           (`#endif` from an inner arm, preserving the live arm's exit
+           parentheses across later untaken arms while diffing only heads
+           across arms) is evaluated as a live site so a live operation
+           spelling or piece assembly inside it refuses unconditionally. An
+           unbalanced or unparsable `#define` in a non-live arm receipts that
+           arm; a live or command-line unbalanced `#define` falls back to
+           treating each file's whole text as one live site.
+         - *Accepted boundaries:* an external definition this run did not read
+           under A3' contributes no token to a `push_macro`/`pop_macro` pragma
+           (no `_Pragma`, `__pragma`, operation name, operation piece, or
+           target string); no file's presumed name begins with an operation
+           name (`_Pragma(__FILE__)`); and `__pragma` outside Microsoft mode,
+           `include_alias`, and module text remain out of scope.
+         - *Rule 1 (No skipped event is unlisted):* every binding event for `N`
+           in skipped text (`#define`, `#undef`, spelled or formed push/pop
+           hazard, unbalanced skipped `#define`, or unentered inclusion) lies
+           in a fixed non-live arm, and the answer lists the outermost such arm
+           (or `SkippedInclude`), preferring receipts over refusals so skipped
+           platform blocks such as `_MSC_VER` `push_macro`/`#undef`/`pop_macro`
+           arms and `#if 0` blocks remain answerable; an event with no fixed
+           arm or an unidentifiable or live-elsewhere arm refuses
+           unconditionally.
+         - *Rule 2 (No live event can drop out):* any live `#undef` or live
+           `push_macro`/`pop_macro` stack event on a name in `N` refuses. For
+           each live `#define` of a name in `N`, walk the full defining path up
+           to the main file (the file itself and every enclosing `#include`
+           site) and list every non-live arm (including implicit final arms) of
+           every conditional chain on that path. An include guard on that path
+           is exempt only when the opener is a recorded include guard whose
+           macro's sole definition in the record lies in that same guarded file
+           entry (which together with `is_guard()` already ensures a file
+           definition strictly inside the guarded region), with no other live
+           or skipped `#define`, `#undef`, or `push_macro`/`pop_macro` event on
+           the guard macro (checking live stack events, unconditional push/pop
+           hazards, and per-name skipped push/pop hazards for the guard name
+           rather than unit-wide `skipped_all`, whose arms are already receipted
+           by binding closure).
+         - *Rule 3 (Every use follows its binding):* every live use requires
+           its recorded expansion (Rule L below). Every skipped-text spelling
+           of `M` or a wrapper `W` requires a live definition of that name
+           strictly preceding it in translation order; otherwise the answer
+           lists the spelling's outermost non-live arm (refusing if
+           unidentifiable or live elsewhere).
+       - **Live uses (Rule L):** every live spelling of the macro or a wrapper
+         must match one recorded file-level expansion, must not appear inside a
+         collected macro argument (including discarded or stringified
+         arguments), and must not sit immediately after a directive whose arms
+         did not all exit at depth zero at a boundary. A live use inside a
+         parenthesis group headed by a skipped-defined or open name is outside
+         this rule's scope (Rule L relies on the recorded live expansion and
+         binding closure rather than re-proving skipped call-site shapes).
+       - **Skipped uses (Rule S):** a skipped-text spelling of the macro or a
+         wrapper refuses if it sits immediately after an unclosed directive
+         boundary, or if any enclosing raw parenthesis group at any depth is
+         headed by an unknown directive boundary or an identifier that is a
+         macro name in entered files (read, skipped, pushed, or state-changed —
+         checking live `#undef`/stack events, per-name skipped push/pop hazards,
+         and skipped `#undef` rather than unit-wide `skipped_all`, whose arms
+         are already receipted by binding closure)
+         or open (mentioned in a conditional directive); otherwise it is
+         accepted. A group that directly follows a closed group takes that
+         group's head. A head that differs between the arms of a conditional,
+         or from the entering state, is unknown (because step 1's `TextShape`
+         already guarantees equal sibling exit depths, diffing each arm's
+         heads against the entering heads and filling newly opened slots with
+         unknown suffices). Parenthesis underflow is already ruled out by step
+         1's `TextShape` check, and skipped-header-only macro definitions are
+         already excluded by the skipped-include receipt.
+       Non-definition directives (other than definedness tests), replacements
+       manufacturing a definedness test, conditional-directive mentions of
+       `__declspec` or `__attribute__`, function-like, parenthesized, or
+       pasting wrapper definitions, missing or conflicting arm evidence, and
+       paste-formed uses refuse.
 
        For a function-like deprecation annotation (WP-5312), every
        definition must have exactly one named nonvariadic parameter
@@ -3639,7 +3842,7 @@ The position must satisfy each step in order.
        include, and never-entered header checks still apply (so unentered
        skipped inclusions stay `Unknown(NeverEnteredHeader)` when A6 is OFF and
        produce `SkippedInclude` receipts when A6 is ON).
-     - Both the ordinary query and the integer fallback proof check live
+     - Both the ordinary query and the fallback proofs check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.
        For each such operand, use all recorded expansions, the identifiers
@@ -3658,7 +3861,7 @@ The position must satisfy each step in order.
        operands that cannot be completely lexed within the 32-token
        directive limit remain unproved. An ordinary query then reports
        `Unknown(NeverEnteredHeader)`, and a fallback remains
-       `Unknown(SkippedDefine)`.
+       `Unknown(SkippedDefine)` or `Unknown(MacroAlias)`.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
@@ -3889,6 +4092,17 @@ The position must satisfy each step in order.
        placement. The name cannot have its own paste, a function-like
        definition, a prefix or command-line definition, an operation in a
        lexed but never-entered header, or macro-stack or pragma taint.
+       When a skipped `#include` transitively rescans a header already
+       entered live (WP-5393), a `#define` operation on the name in that
+       rescanned header deduplicates against the observed unit only when the
+       rescanned header had no lex error or budget overflow, maps to an
+       already-loaded `FileId`, and every operation on the name is an
+       object-like `#define` matching an already-observed ordinary-file
+       object-like `#define` at the exact same physical
+       `(FileId, byte_offset)` with identical replacement tokens (and
+       matching event count); any `#undef`, never-entered header, differing
+       file or offset, function-like shape, or differing replacement body
+       still fails closed.
        Placement refuses any `#undef` of the name, live or skipped, even
        when the per-command query returns head-neutral with an A6 receipt
        for the skipped arm (WP-5325). For qualifying mentions the query
@@ -4062,7 +4276,29 @@ The position must satisfy each step in order.
        the live platform definitions preceding the site. Otherwise use all
        read user and platform definitions, live and skipped, including
        this command's object-like and function-like `-D` replacements
-       (WP-5364). They contribute identifiers and paste pieces through
+       (WP-5364) — except that under observed-configuration assumption A6
+       (`PlacementOptions::a6_observed_configurations`, with no preprocessing
+       errors), definitions strictly inside the untaken freestanding
+       `#else..#endif` arm of the shipped resource `<stdint.h>` wrapper are
+       excluded from reach when `__STDC_HOSTED__` has only `<built-in>`
+       definition(s) and is closed and unmutated (no user test, `-D`/`-U`,
+       `#undef`, `push_macro`/`pop_macro`, invalidation, or prefix definition),
+       `__has_include_next` is likewise closed and unmutated with no
+       definitions, the file text matches the shipped resource `<stdint.h>`
+       wrapper verbatim, and across all recorded conditional rows in that
+       file the hosted dispatch `#if __STDC_HOSTED__ && __has_include_next(<stdint.h>)`
+       was taken at least once (with `#else` `NotTaken`, `#endif` `Closes`,
+       and a stably identified non-live arm target) and never had `#else`
+       `Taken` or `#if` `NotTaken` (WP-5393). Whenever reach actually skips
+       such a definition under A6, that untaken `#else` arm is recorded in
+       `AssumedObservedArms` (matching `numeric_fallback`'s receipt of the
+       same arm) and sets `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`
+       on both placement and `observed::neutrality` answers. With A6 off, or
+       under freestanding compilation or any mutation/test of
+       `__STDC_HOSTED__` or `__has_include_next`, the `#else` definitions
+       remain in reach (so two-level suffix pasting such as
+       `__int_c(v, __int64_c_suffix)` still reaches and opens the suffix
+       token). They contribute identifiers and paste pieces through
        aliases and pasted names too. Neither `-D` nor `-U` binds a name.
        When the complete test is the bare name of a command-line macro
        and all its definitions are function-like, the name is tested but
@@ -4757,15 +4993,44 @@ The position must satisfy each step in order.
      different configuration could replace the handler head with a
      declarator and turn its body into a braced initializer.
      For every kind of declaration supplying an edge, no raw identifier
-     from its start up to the opening brace may be Unstable, with one
-     exception. The WP-5312 proof can establish that a function-like
-     deprecation annotation preserves the declaration head. Every read
-     definition must be empty or an accepted deprecation attribute, and
-     the proof must cover all uses and arguments. The mention still
-     carries the A5 name and any required A6 arms. General A5
-     head-neutrality would still allow a parameter list to disappear,
-     or a namespace name or linkage string to expand to a declaration
-     followed by the start of a braced initializer.
+     from its start up to the opening brace may be Unstable, with three
+     narrow exemptions (**WP-5312**, **WP-5394**):
+     1. The WP-5312 proof can establish that a function-like deprecation
+        annotation preserves the declaration head. Every read definition
+        must be empty or an accepted deprecation attribute, and the proof
+        must cover all uses and arguments. The mention still carries the
+        A5 name and any required A6 arms.
+     2. An object-like specifier/attribute macro proved across all
+        configurations (`proved_specifier_macro`, no A6 required): every
+        read definition in the unit satisfies the closed specifier/attribute
+        grammar (`specifier_body`, empty or at most one `inline`/`__forceinline`
+        plus at most one argument-free `__attribute__((id))`, `__declspec(id)`,
+        `[[id]]`, or `[[id::id]]`) with every body identifier closed (or a
+        stable platform-only single-argument `__attribute__` eraser), a live
+        user file definition, no external opening (`-D`/`-U` or conditional
+        test), no platform or prefix definition, no `#undef`, no conflicting
+        live definitions, no `push_macro`/`pop_macro` or `all_unstable` taint,
+        and no unread skipped `#include`.
+     3. Under opt-in A6 only (`options.a6_observed_configurations`), when
+        `[start, through)` contains no directives or uncertified unstable
+        identifiers and every remaining unstable identifier is a guarded
+        numeric fallback proved by `numeric_fallback::prove_definitions`
+        (single live `DefSource::File` object-like non-builtin integer literal
+        or signed-minimum definition, every entered-file skipped `#define`
+        inside an audited `#if !defined(N)` / `#ifndef N` fallback guard or
+        audited resource `<stdint.h>` alternative, complete `PpRecordScope::Full`
+        record with no live never-entered header or skipped-header budget
+        overflow, no `#undef`, no `push_macro`/`pop_macro` or `all_unstable`
+        taint, and no macro operation on `N` in any skipped user header), the
+        declaration's opening and closing edges are recorded as A6-conditional
+        boundaries (`a6_opens` / `a6_closes`) charging the exact non-empty
+        conflict-free `A6Deps` (all fallback arms, any non-live sibling arms of
+        a live non-guard conditional enclosing the `#define`, and any unread
+        skipped `#include` receipts) into `cond_boundary_a6` and
+        `assumed_observed_arms`. Without A6 the edge remains non-boundary.
+     General A5 head-neutrality would still allow a parameter list to
+     disappear, or a namespace name or linkage string to expand to a
+     declaration followed by the start of a braced initializer.
      Class and enum bodies supply an opening edge only. Their
      declarations, like those with braced initializers and lambda
      expressions, still need the terminating `;`.
@@ -4914,6 +5179,22 @@ The position must satisfy each step in order.
        outside every conditional (except that `#pragma once` in the main file
        is not a shield unless the main file is compiled as a header, mirroring
        the preprocessor's `main_is_header` rule).
+       When **A6 (`A6-observed-configurations`)** is enabled (WP-5391) and a
+       confirmed empty, unused whole-file guard whose opener is `Taken` and
+       whose `#define G` stands directly in the guard group fails strict A4
+       stability *solely* because its live `#define G` sits inside one or more
+       enclosing non-guard conditionals on the include stack—with no second
+       `#define` site (including malformed `#define`s), no `#undef` (live,
+       skipped arm, or skipped header), no command-line `-D`/`-U`, no other
+       definedness test, no prefix or platform definition, no `push_macro`/
+       `pop_macro` or `all_unstable` taint, no other live instability, and no
+       unmapped skipped-arm provenance—and the non-taken sibling arms of those
+       enclosing non-guard conditionals yield admissible, conflict-free A6
+       waiver dependencies, Rule E may use that guard's `#define G` as `σ`
+       (and E1's A6 path-entry waiver recognizes its opener as a parent guard),
+       charging those enclosing conditional arms into `assumed_observed_arms`
+       and `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`. When A6 is off,
+       Rule E uses only strict sound guards and unconditional `#pragma once`.
        **E3 (order):** every member of `K(f)` comes after `σ` in this run's
        translation-unit order.
      - A file that fails refuses with `ConditionalEntry { file: f }`.
@@ -15254,6 +15535,27 @@ A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
 also requires its primary or originating partial specialization to move.
+`DeclIdentityMove::new` keeps its single-error
+`DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
+when a selected specialization's placement owner stays behind. To
+inspect every such specialization together with its staying placement
+owner in one pass (WP-5390), call
+`DeclIdentityMove::specializations_without_template(ast, rename, moved, retained_specializations)`.
+The query is input-order-independent: it deduplicates the selection and
+walks every selected specialization in `DeclId` order, returning canonical
+`(specialization, owner)` pairs where `owner` is the canonical selection
+of `placement_parent` (the primary template for a partial specialization,
+the originating partial specialization for an instance of a partial
+specialization, or the primary template otherwise). Its per-specialization
+owners and selection-validation errors (`InvalidNamespacePath`,
+`InvalidSelection`, `InvalidRetainedSpecialization`,
+`ConflictingSelection`) match `DeclIdentityMove::new` one-to-one. However,
+if any selected specialization's placement walk exhausts the depth budget,
+`specializations_without_template` returns
+`Err(DeclIdentityMoveError::Unkeyable(..))` (discarding any pairs found),
+even when `DeclIdentityMove::new` would first report
+`SpecializationWithoutTemplate` for an earlier failing specialization in
+input order.
 
 The prefix substitution applies at the selected entity's namespace
 ownership edge. Entities independently encoded in types, signatures,

@@ -60,10 +60,10 @@ const ENT_SUBST: u8 = b'F';
 pub(super) const ENT_TU: u8 = b'U';
 
 /// Argument tags.
-const ARG_TYPE: u8 = b'T';
-const ARG_VALUE: u8 = b'V';
-const ARG_TEMPLATE: u8 = b'N';
-const ARG_PACK: u8 = b'K';
+pub(super) const ARG_TYPE: u8 = b'T';
+pub(super) const ARG_VALUE: u8 = b'V';
+pub(super) const ARG_TEMPLATE: u8 = b'N';
+pub(super) const ARG_PACK: u8 = b'K';
 
 /// Type tags (after the cv byte).
 pub(super) const TY_BUILTIN: u8 = 0;
@@ -120,7 +120,6 @@ struct KeyCx<'a, F> {
     oven: Option<&'a Oven>,
     sm: &'a SourceManager,
     file: F,
-    identity: Option<identity::IdentityMode<'a>>,
     out: Vec<u8>,
     /// The longest output formed.
     limit: usize,
@@ -135,17 +134,7 @@ struct KeyCx<'a, F> {
 
 impl<'a, F> KeyCx<'a, F> {
     fn key(ast: &'a Ast, sm: &'a SourceManager, file: F, out: Vec<u8>) -> Self {
-        KeyCx {
-            ast,
-            oven: None,
-            sm,
-            file,
-            identity: None,
-            out,
-            limit: MAX_KEY,
-            exact: false,
-            why: None,
-        }
+        KeyCx { ast, oven: None, sm, file, out, limit: MAX_KEY, exact: false, why: None }
     }
 
     /// `r`, noting `why` when it failed and nothing more specific was.
@@ -195,17 +184,8 @@ pub(super) fn value_bytes(
     v: ConstValueId,
     typed: bool,
 ) -> Result<Box<[u8]>, Option<Skip>> {
-    let mut cx = KeyCx {
-        ast,
-        oven,
-        sm,
-        file,
-        identity: None,
-        out: Vec::new(),
-        limit: usize::MAX,
-        exact: true,
-        why: None,
-    };
+    let mut cx =
+        KeyCx { ast, oven, sm, file, out: Vec::new(), limit: usize::MAX, exact: true, why: None };
     let ok = (|| {
         if typed {
             cx.out.push(TAG_TYPED);
@@ -272,39 +252,17 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     }
 
     fn ent(&mut self, d: DeclId, depth: u32) -> Option<()> {
-        self.ent_placed(d, depth, None)
-    }
-
-    fn ent_placed(&mut self, d: DeclId, depth: u32, moved: Option<bool>) -> Option<()> {
         self.room(depth)?;
         let ast = self.ast;
-        // Use the shadow lookup actually saw, including its introducer
-        // and any intermediate shadows.
-        if self.identity.is_some() && ast.shadow_using(d).is_some() {
-            let moved = self.identity_placement(d, moved)?;
-            return self.identity_decl(d, depth + 1, moved);
-        }
-        let d = if self.identity.is_some() { ast.entity_key(d) } else { ast.first(d) };
-        let moved = self.identity_placement(d, moved)?;
+        let d = ast.first(d);
         if d == ast.tu {
             self.out.push(ENT_TU);
             return Some(());
         }
-        if self.identity.is_some()
-            && let Some(lambda) = ast.closure_lambda(d)
-        {
-            return self.identity_closure(d, lambda, depth + 1);
-        }
-        if self.identity.is_some() && ast.partial_spec_info(d).is_some() {
-            return self.identity_partial(d, depth + 1, moved);
-        }
         if let Some((_, s)) = ast.spec_info(d) {
             let (template, args) = (s.template, s.args);
             self.out.push(ENT_SPEC);
-            if self.identity.is_some() {
-                self.out.push(ast.decls.get(d).kind() as u8);
-            }
-            self.ent_placed(template, depth + 1, moved)?;
+            self.ent(template, depth + 1)?;
             return self.args(ast.types.canonical_args(args), depth + 1);
         }
         let inst = ast
@@ -312,16 +270,10 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             .map(|(_, m)| (ENT_MEMBER, m.instantiated_from))
             .or_else(|| ast.templates.instantiated_from_map(d).map(|p| (ENT_PATTERN, p)));
         if let Some((tag, pattern)) = inst {
-            if self.identity.is_some() {
-                return self.identity_inst_decl(d, pattern, tag, depth + 1, moved);
-            }
             let ctx = ast.decls.get(d).ctx()?;
             self.out.push(tag);
             self.ent(ctx, depth + 1)?;
             return self.ent(pattern, depth + 1);
-        }
-        if self.identity.is_some() {
-            return self.identity_decl(d, depth + 1, moved);
         }
         // A declaration that was not instantiated, inside nothing that
         // was: its position identifies it. An instantiated declaration
@@ -363,9 +315,6 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
 
     /// A replay-stable position.
     fn at(&mut self, loc: Loc) -> Option<()> {
-        if self.identity.is_some() {
-            return None;
-        }
         let at = loc_key(self.sm, loc, &mut self.file)?;
         for w in at.0 {
             put_u32(&mut self.out, w);
@@ -403,21 +352,16 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 }
                 ArgView::Template(n) => {
                     self.out.push(ARG_TEMPLATE);
-                    if self.identity.is_some() {
-                        self.identity_template_name(n, depth + 1)?;
-                    } else {
-                        let n = ast.types.canonical_template_name(n);
-                        let TemplateName::Template(d) = ast.types.template_name_view(n) else {
-                            return None;
-                        };
-                        self.ent(d, depth + 1)?;
-                    }
+                    let n = ast.types.canonical_template_name(n);
+                    let TemplateName::Template(d) = ast.types.template_name_view(n) else {
+                        return None;
+                    };
+                    self.ent(d, depth + 1)?;
                 }
                 ArgView::Pack(p) => {
                     self.out.push(ARG_PACK);
                     self.args(p, depth + 1)?;
                 }
-                v if self.identity.is_some() => self.identity_arg(v, depth + 1)?,
                 _ => return None,
             }
         }
@@ -484,7 +428,6 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 put_u32(&mut self.out, count);
                 self.out.push(kind as u8);
             }
-            v if self.identity.is_some() => self.identity_type(v, d)?,
             _ => return None,
         }
         Some(())

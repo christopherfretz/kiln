@@ -12,6 +12,8 @@ mod block_selection;
 mod bounds;
 #[path = "linkage_attribution/closure_arguments.rs"]
 mod closure_arguments;
+#[path = "linkage_attribution/deep_and_builtin_identity.rs"]
+mod deep_and_builtin_identity;
 mod scratch;
 #[path = "linkage_attribution/sites.rs"]
 mod sites;

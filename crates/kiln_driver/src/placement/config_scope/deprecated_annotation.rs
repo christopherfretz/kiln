@@ -165,7 +165,7 @@ pub(super) fn prove(
     scratch: Option<&SourceManager>,
     external: &mut super::A5Deps,
 ) -> Option<A6Deps> {
-    if macro_state_changes(pp, index.syms, name) {
+    if macro_state_changes(index, pp, name) {
         return None;
     }
     let mut nonempty = false;
@@ -226,7 +226,11 @@ pub(super) fn prove(
         name,
         arms,
         &mut deps,
-        &mut export_annotation::Request { scratch, external, deprecated: true },
+        &mut export_annotation::Request {
+            scratch,
+            external,
+            mode: export_annotation::Mode::Deprecated,
+        },
     )
     .then_some(())?;
     helpers(index, pp, arms, &mut deps, &["__attribute__", "__declspec", "deprecated"])?;
