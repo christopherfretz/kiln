@@ -1339,7 +1339,7 @@ impl Declarator {
     }
 
     /// Check the spelling before sema filters attributes. In particular,
-    /// check_new_attrs_after_def can drop an attribute Clang still honors.
+    /// `check_new_attrs_after_def` can drop an attribute Clang still honors.
     pub(crate) fn written_attrs(&self, ds: &DeclSpec) -> bool {
         ds.had_attr_syntax || self.had_attr_syntax || !ds.attrs.is_empty() || !self.attrs.is_empty()
     }
