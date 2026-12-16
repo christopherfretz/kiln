@@ -18738,19 +18738,128 @@ fn short_range_tokens(
     }
 }
 
-/// Returns `true` iff `name` (and every macro transitively referenced in its
-/// live replacement lists) has no live, skipped, or `#undef` record in a
-/// system header and no predefined or builtin definition.
+struct CondTestedNames {
+    any_cond: FxHashSet<String>,
+    non_ft_cond: FxHashSet<String>,
+}
+
+/// Scans every conditional directive in `pp.conds()` (live and skipped) to
+/// collect identifiers tested in conditionals, closing transitively over live
+/// macro bodies. Returns `None` (fail closed) if any conditional directive
+/// cannot be lexed from a file location.
+fn collect_cond_tested_names(
+    sm: &SourceManager,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+) -> Option<CondTestedNames> {
+    let scratch_syms = Interner::new();
+    let mut any_cond: FxHashSet<String> = FxHashSet::default();
+    let mut non_ft_cond: FxHashSet<String> = FxHashSet::default();
+    let mut bare_if_roots: Vec<String> = Vec::new();
+    for cond in pp.conds() {
+        let ck = cond.kind();
+        if matches!(ck, CondKind::Else | CondKind::Endif) {
+            continue;
+        }
+        let (file, start) = sm.offset_of(cond.hash)?;
+        let (base, _) = sm.entry_bounds(cond.hash)?;
+        let text_len = u32::try_from(sm.text(file).len()).ok()?;
+        let mut lexer =
+            Lexer::new_in_range(sm, &scratch_syms, file, start..text_len, base, index.opts);
+        lexer.set_in_directive(true);
+        lexer.set_keep_comments(false);
+        let hash_tok = lexer.next();
+        if !matches!(hash_tok.kind, TokKind::Punct(Punct::Hash)) {
+            return None;
+        }
+        let dir_tok = lexer.next();
+        let TokKind::Identifier(dir_id) = dir_tok.kind else {
+            return None;
+        };
+        if parse_cond_kind(scratch_syms.as_str(dir_id)) != Some(ck) {
+            return None;
+        }
+        let scan = scan_cond_directive(sm, &mut lexer, &scratch_syms, index.opts, ck);
+        if !lexer.diagnostics().is_empty() {
+            return None;
+        }
+        for sym in scan.all_idents {
+            any_cond.insert(scratch_syms.as_str(sym).to_owned());
+        }
+        for sym in scan.tested {
+            non_ft_cond.insert(scratch_syms.as_str(sym).to_owned());
+        }
+        for sym in scan.bare_if {
+            let s = scratch_syms.as_str(sym).to_owned();
+            non_ft_cond.insert(s.clone());
+            bare_if_roots.push(s);
+        }
+    }
+    // Only value-expression identifiers (`#if`/`#elif` `bare_if`) are macro-
+    // expanded by the preprocessor; `defined(X)` / `#ifdef X` / `#ifndef X`
+    // never expand `X`'s replacement list.
+    let mut work = bare_if_roots;
+    let mut seen_expanded: FxHashSet<String> = FxHashSet::default();
+    while let Some(name) = work.pop() {
+        if !seen_expanded.insert(name.clone()) {
+            continue;
+        }
+        if let Some(defs) = index.defs_by_name.get(name.as_str()) {
+            for d in defs {
+                for tok in d.def.body() {
+                    if let TokKind::Identifier(id) = tok.kind
+                        && !d.def.params().contains(&id)
+                    {
+                        let s = index.syms.as_str(id).to_owned();
+                        any_cond.insert(s.clone());
+                        non_ft_cond.insert(s.clone());
+                        work.push(s);
+                    }
+                }
+            }
+        }
+    }
+    Some(CondTestedNames { any_cond, non_ft_cond })
+}
+
+/// Returns `true` iff `root` is eligible for the A2' platform-system skipped
+/// include exemption (`spec/ast.md` §4.3.1):
+/// - **A2'(i) (live user macro):** `root` has at least one live definition, and
+///   `root` plus every macro transitively referenced in its live replacement
+///   lists has only non-system file definitions, no system-header skipped
+///   definitions or `#undef`s, and no open undefined body identifier tested in
+///   a non-feature-test conditional; OR
+/// - **A2'(iii) (absent non-open name):** `root` has no live definition, no
+///   skipped definition or `#undef`, no live `#undef` (including `-U`), no
+///   macro-stack event, and is not mentioned in any conditional directive.
 ///
-/// Under A2' (`spec/ast.md` §4.3.1), platform system headers leave user macros
-/// alone, so a non-system macro need not charge A6 `SkippedInclude` receipts
-/// for skipped platform-system includes when A2' is explicitly recorded.
+/// An open name with no live definition (such as `#ifdef ERROR` alongside a
+/// skipped `#include <winstuff.h>`) is NOT covered by A2'(i) or A2'(iii) and
+/// returns `false` so skipped platform includes stay charged.
 fn macro_is_non_system(
     sm: &SourceManager,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     root: &str,
 ) -> bool {
+    let cond_names: OnceCell<Option<CondTestedNames>> = OnceCell::new();
+    let get_cond_names = || cond_names.get_or_init(|| collect_cond_tested_names(sm, index, pp));
+
+    let root_has_live_def = index.defs_by_name.get(root).is_some_and(|defs| !defs.is_empty());
+    if !root_has_live_def {
+        if index.skipped_defines.contains_key(root)
+            || index.push_pop_names.contains(root)
+            || pp.skipped_macros().iter().any(|row| row.name() == Some(root))
+            || pp.undefs().iter().any(|u| index.syms.as_str(u.name) == root)
+        {
+            return false;
+        }
+        let Some(tested) = get_cond_names().as_ref() else {
+            return false;
+        };
+        return !tested.any_cond.contains(root);
+    }
+
     let mut stack: Vec<&str> = vec![root];
     let mut seen: FxHashSet<&str> = FxHashSet::default();
     while let Some(name) = stack.pop() {
@@ -18772,6 +18881,12 @@ fn macro_is_non_system(
                         let callee = index.syms.as_str(id);
                         if index.all_macro_names.contains(callee) {
                             stack.push(callee);
+                        } else if let Some(tested) = get_cond_names().as_ref() {
+                            if tested.non_ft_cond.contains(callee) {
+                                return false;
+                            }
+                        } else {
+                            return false;
                         }
                     }
                 }
@@ -18793,31 +18908,27 @@ fn macro_is_non_system(
     true
 }
 
-/// Returns `true` iff `sinc` is a skipped angled `#include` / `#include_next`
-/// governed by A2' (`PlacementAssumptions::A2_PLATFORM`):
-/// - either the directive itself lies inside an entered system header (by
-///   A2'(i), system headers enter no non-system file other than those entered
-///   in this run and leave user macros alone), or
-/// - `sinc` is a resolved `#include <...>` (`SkippedIncResolution::Found(_)`)
-///   whose `SkippedIncludeLookup` classifies the target as
-///   `SkippedLookupResult::PlatformSystem`.
+/// Returns `true` iff `sinc` is a resolved angled `#include <...>`
+/// (`SkippedIncResolution::Found(_)`) whose `SkippedIncludeLookup` classifies
+/// the target as `SkippedLookupResult::PlatformSystem`.
+///
+/// Always resolves through `SkippedIncludeLookup::resolve_skipped` — never
+/// short-circuits on `sm.is_in_system_header(sinc.hash)` — so a `-I` user
+/// directory shadowing `<cfg.h>` inside a `-isystem` header is never dropped.
 fn skipped_include_is_a2_platform(
     sm: &SourceManager,
     pp: &PpRecord,
     sinc: &kiln_pp::SkippedInclusion,
 ) -> bool {
-    if sinc.operand_kind != SkippedIncOperandKind::HeaderName {
+    if sinc.kind != IncKind::Include
+        || sinc.operand_kind != SkippedIncOperandKind::HeaderName
+        || !matches!(sinc.resolution, SkippedIncResolution::Found(_))
+    {
         return false;
     }
     let Some(inner) = sinc.written.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
         return false;
     };
-    if sinc.hash.is_file() && sm.is_in_system_header(sinc.hash) {
-        return true;
-    }
-    if sinc.kind != IncKind::Include || !matches!(sinc.resolution, SkippedIncResolution::Found(_)) {
-        return false;
-    }
     let Some(lookup) = pp.skipped_include_lookup() else {
         return false;
     };

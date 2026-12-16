@@ -3694,22 +3694,29 @@ The position must satisfy each step in order.
        inclusion instance of this command, `external_macro_neutrality_with_options`
        discharges them as follows:
        - **Explicit A2' platform-system exemption (WP-5380):** When the queried
-         macro (and every macro transitively referenced in its live
-         replacement lists) is a non-system macro—having no live, skipped, or
-         `#undef` record in a system header and no predefined or builtin
-         definition—a skipped angled `#include` / `#include_next` directive
-         that either lies inside an entered system header or is a resolved
-         `#include <...>` (`SkippedIncResolution::Found(_)`) classified as
-         `PlatformSystem` by the include lookup is exempt under A2' (which
-         assumes platform system headers enter no new non-system files and
-         leave user macros alone). This exemption is **never silent**: it
-         applies only when `options.a6_observed_configurations` is `true`
-         (so plain `external_macro_neutrality` with A6 off never silently
-         assumes A2') and always records `PlacementAssumptions::A2_PLATFORM`
-         in the returned evidence. System-defined macros (and user macros
-         transitively referencing them), `NotFound` headers, and non-platform
-         user headers never take this exemption and retain their A6
-         `SkippedInclude` receipts.
+         name is covered by A2'(i) or A2'(iii)—either it has a live user
+         definition and it (plus every macro transitively referenced in its
+         live replacement lists) has only non-system file definitions, no
+         system-header skipped definitions or `#undef`s, and no open undefined
+         body identifier tested in a non-feature-test conditional, or it has no
+         live definition, no skipped definition or `#undef`, no live `#undef`,
+         no macro-stack event, and is not mentioned in any conditional
+         directive—a resolved skipped angled `#include <...>`
+         (`SkippedIncResolution::Found(_)`) classified as `PlatformSystem` by
+         `SkippedIncludeLookup::resolve_skipped` is exempt under A2' (which
+         assumes platform system headers leave user macros alone and do not
+         define absent non-open names). The lookup is always consulted without
+         short-circuiting on whether the includer is a system header, so a `-I`
+         user directory shadowing `<cfg.h>` inside a `-isystem` header is never
+         dropped. This exemption is **never silent**: it applies only when
+         `options.a6_observed_configurations` is `true` (so plain
+         `external_macro_neutrality` with A6 off never silently assumes A2')
+         and always records `PlacementAssumptions::A2_PLATFORM` in the returned
+         evidence. Open names with no read definition (e.g. `#ifdef ERROR`
+         alongside a skipped platform include), system-defined macros (and user
+         macros transitively referencing them), `#include_next` directives,
+         `NotFound` headers, and non-platform user headers never take this
+         exemption and retain their A6 `SkippedInclude` receipts.
        - All remaining unentered skipped `#include` sites are waived under A6,
          returning `HeadNeutral`, setting
          `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`, and listing every
