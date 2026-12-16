@@ -15231,13 +15231,21 @@ when a selected specialization's placement owner stays behind. To
 inspect every such specialization together with its staying placement
 owner in one pass (WP-5390), call
 `DeclIdentityMove::specializations_without_template(ast, rename, moved, retained_specializations)`.
-It runs the same path, selection and depth-budget checks as
-`DeclIdentityMove::new` and returns canonical `(specialization, owner)`
-pairs, deduplicated and ordered by `DeclId`, where `owner` is the
-canonical selection of `placement_parent` (the primary template for a
-partial specialization, the originating partial specialization for an
-instance of a partial specialization, or the primary template
-otherwise).
+The query is input-order-independent: it deduplicates the selection and
+walks every selected specialization in `DeclId` order, returning canonical
+`(specialization, owner)` pairs where `owner` is the canonical selection
+of `placement_parent` (the primary template for a partial specialization,
+the originating partial specialization for an instance of a partial
+specialization, or the primary template otherwise). Its per-specialization
+owners and selection-validation errors (`InvalidNamespacePath`,
+`InvalidSelection`, `InvalidRetainedSpecialization`,
+`ConflictingSelection`) match `DeclIdentityMove::new` one-to-one. However,
+if any selected specialization's placement walk exhausts the depth budget,
+`specializations_without_template` returns
+`Err(DeclIdentityMoveError::Unkeyable(..))` (discarding any pairs found),
+even when `DeclIdentityMove::new` would first report
+`SpecializationWithoutTemplate` for an earlier failing specialization in
+input order.
 
 The prefix substitution applies at the selected entity's namespace
 ownership edge. Entities independently encoded in types, signatures,

@@ -181,13 +181,22 @@ impl<'a> DeclIdentityMove<'a> {
     /// specialization pairs with its primary template; a specialization
     /// instantiated from a partial specialization pairs with that partial
     /// specialization; any other specialization pairs with its primary
-    /// template. Results are deduplicated and ordered by `DeclId`.
+    /// template. The query is input-order-independent: it deduplicates the
+    /// selection and checks every selected specialization in ascending
+    /// `DeclId` order.
     ///
     /// # Errors
     ///
-    /// Returns the same validation error as [`Self::new`] for invalid paths,
-    /// invalid or conflicting selections, or a placement walk that exhausts
-    /// the depth limit (`Unkeyable`).
+    /// Path and selection validation (`InvalidNamespacePath`,
+    /// `InvalidSelection`, `InvalidRetainedSpecialization`,
+    /// `ConflictingSelection`) and each specialization's staying-owner
+    /// decision match [`Self::new`] one-to-one. However, because every
+    /// selected specialization is walked in `DeclId` order before returning,
+    /// if any selected specialization's placement walk exhausts the depth
+    /// budget this query returns `Err(DeclIdentityMoveError::Unkeyable(..))`
+    /// (discarding any pairs found), even when [`Self::new`] would first
+    /// report `SpecializationWithoutTemplate` for an earlier failing
+    /// specialization in input order.
     pub fn specializations_without_template(
         ast: &Ast,
         rename: NamespaceRename<'_>,

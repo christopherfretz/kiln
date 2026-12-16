@@ -3004,12 +3004,19 @@ alone does not require storage. Taking the address of `n<int>` emits
 a weak definition named `_Z1nIiE` at both compatibility levels.
 
 For selective moves (WP-5390), `DeclIdentityMove::specializations_without_template`
-reports every selected specialization whose placement owner stays behind
+is an input-order-independent query that walks every selected specialization
+in `DeclId` order and reports every one whose placement owner stays behind
 together with that staying owner as canonical `(specialization, owner)`
-pairs in `DeclId` order. Its selection validation, placement walk, and
-depth-limit checks match `DeclIdentityMove::new` one-to-one while
-preserving `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)`
-unchanged for existing callers.
+pairs, while preserving `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)`
+unchanged for existing callers. Its per-specialization owners and selection
+validation errors (`InvalidNamespacePath`, `InvalidSelection`,
+`InvalidRetainedSpecialization`, `ConflictingSelection`) match
+`DeclIdentityMove::new` one-to-one. However, if any selected specialization's
+placement walk exhausts the depth budget, `specializations_without_template`
+returns `Err(DeclIdentityMoveError::Unkeyable(..))` (discarding any pairs
+found), even when `DeclIdentityMove::new` would first report
+`SpecializationWithoutTemplate` for an earlier failing specialization in
+input order.
 
 ### Symbol dependencies (WP-5336)
 

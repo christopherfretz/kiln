@@ -1,5 +1,7 @@
-//! WP-5390. Reporting every selected specialization whose placement owner
-//! stays behind, paired with its canonical placement owner.
+//! WP-5390. [temp.expl.spec], [temp.spec.partial], [temp.spec.partial.match],
+//! [temp.inst], [namespace.def], [temp.friend] and spec/ast.md §18.12.9.
+//! Reporting every selected specialization whose placement owner stays behind,
+//! paired with its canonical placement owner.
 
 use std::fmt::Write as _;
 
@@ -21,6 +23,8 @@ fn named_decls(ast: &Ast, name: &str) -> Vec<DeclId> {
     ast.decls.ids().filter(|&d| ast.decls.get(d).name() == sym).collect()
 }
 
+// [temp.expl.spec] Explicit specializations whose primaries stay behind,
+// across both macro-written and plain namespace openings.
 #[test]
 fn reports_every_failing_specialization_across_macro_and_plain_openings() {
     let dir = scratch("identity-spec-owners-repro");
@@ -130,6 +134,9 @@ legacy::Moving<int> use_moving;
     }
 }
 
+// [temp.spec.partial], [temp.spec.partial.match], [temp.inst] Partial
+// specializations pair with their primary; instances of a partial pair
+// with that canonical partial specialization rather than the primary.
 #[test]
 fn partial_specializations_and_instances_report_exact_placement_owner() {
     let dir = scratch("identity-spec-owners-partial");
@@ -243,6 +250,8 @@ legacy::Box<int> explicit_spec;
     }
 }
 
+// [temp.expl.spec], [temp.spec.partial], [temp.inst] Function template
+// overloads and variable template explicit/partial specializations.
 #[test]
 fn function_and_variable_template_specializations_report_exact_owners() {
     let dir = scratch("identity-spec-owners-fn-var");
@@ -356,6 +365,8 @@ fn first_spec_named(ast: &Ast, name: &str) -> DeclId {
         .unwrap()
 }
 
+// [namespace.def], [temp.expl.spec] Explicit specializations declared in or
+// enclosing an inline namespace, and in nested namespaces.
 #[test]
 fn inline_and_nested_namespaces_report_exact_owners() {
     let dir = scratch("identity-spec-owners-inline-ns");
@@ -439,6 +450,8 @@ legacy::inner::InnerBox<int> use_nested;
     }
 }
 
+// [temp.friend], [temp.inst] Friend function template specializations follow
+// their defining class (or instantiated class specialization) anchor.
 #[test]
 fn friend_template_specializations_follow_defining_class_owners() {
     let dir = scratch("identity-spec-owners-friend");
@@ -604,6 +617,9 @@ fn assert_exhaustive_one_to_one(ast: &Ast, sm: &kiln_source::SourceManager) {
     assert!(reported_specs >= 9, "expected >= 9 specialization decls, got {reported_specs}");
 }
 
+// [temp.expl.spec], [temp.spec.partial], [temp.inst], [namespace.def]
+// Member and nested class template specializations and an exhaustive per-decl
+// check across every declaration in the TU.
 #[test]
 fn member_specializations_nested_templates_and_exhaustive_one_to_one_agreement() {
     let dir = scratch("identity-spec-owners-members-oracle");
@@ -756,6 +772,63 @@ legacy::Box<int> use_box;
             assert_eq!(
                 DeclIdentityMove::specializations_without_template(ast, RENAME, &[spec], &[]),
                 Err(DeclIdentityMoveError::Unkeyable(ast.first(spec))),
+            );
+        });
+    }
+}
+
+// [temp.expl.spec], [namespace.def] Because specializations_without_template
+// checks every selected specialization in DeclId order regardless of input
+// order, any depth-exhausted specialization yields Unkeyable even when
+// DeclIdentityMove::new would fail earlier on SpecializationWithoutTemplate.
+#[test]
+fn unkeyable_takes_precedence_over_staying_owner_independent_of_input_order() {
+    let dir = scratch("identity-spec-owners-unkeyable-precedence");
+    let path = dir.join("test.cpp");
+    let names: Vec<_> = (0..46).map(|i| format!("n{i}")).collect();
+    let mut source = String::from(
+        "namespace legacy {\n\
+         template<class T> struct S {};\n\
+         template<> struct S<int> {};\n",
+    );
+    for name in &names {
+        writeln!(source, "namespace {name} {{").unwrap();
+    }
+    source.push_str("template<class T> struct D {};\ntemplate<> struct D<int> {};\n");
+    source.push_str(&"}\n".repeat(names.len() + 1));
+    writeln!(source, "::legacy::{}::D<int> inst;", names.join("::")).unwrap();
+    source.push_str("legacy::S<int> s;\n");
+
+    for compat in [19, 22] {
+        parse(&path, &source, compat, |fe| {
+            let ast = fe.ast;
+            let s_spec = record_of_var(ast, "s");
+            let d_spec = record_of_var(ast, "inst");
+            let s_canon = ast.first(s_spec);
+            let d_canon = ast.first(d_spec);
+            assert!(s_canon < d_canon, "S<int> should precede D<int> in DeclId order");
+
+            assert_eq!(
+                DeclIdentityMove::new(ast, fe.sm, RENAME, &[s_spec, d_spec], &[]).err(),
+                Some(DeclIdentityMoveError::SpecializationWithoutTemplate(s_canon)),
+            );
+            assert_eq!(
+                DeclIdentityMove::specializations_without_template(
+                    ast,
+                    RENAME,
+                    &[s_spec, d_spec],
+                    &[],
+                ),
+                Err(DeclIdentityMoveError::Unkeyable(d_canon)),
+            );
+            assert_eq!(
+                DeclIdentityMove::specializations_without_template(
+                    ast,
+                    RENAME,
+                    &[d_spec, s_spec],
+                    &[],
+                ),
+                Err(DeclIdentityMoveError::Unkeyable(d_canon)),
             );
         });
     }
