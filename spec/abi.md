@@ -2847,8 +2847,10 @@ own locations. A named sibling's non-triviality alone does not trigger
 the rule. User-provided operations and explicit deletions on the owner
 retain their own emission and provider rules.
 
-A comparison defaulted on its first declaration, including an implicit
-equality operator or a defaulted friend, uses the same walk with a
+A defaulted comparison uses the same walk whether defaulted in class
+or out of line, including implicit equality, friends and instantiated
+members. The compared operand identifies the class even when a friend
+has an earlier namespace declaration. The walk uses a
 separate cache entry for each comparison operator ([class.compare.default],
 [class.compare.secondary]). Any reachable anonymous struct or union makes
 its provider uncertain, even if all fields are scalar. A direct variant

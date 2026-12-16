@@ -450,3 +450,133 @@ fn comparison_provider_controls_match_the_object() {
         },
     );
 }
+
+/// [dcl.fct.def.default], [class.compare.default]. A user-provided
+/// out-of-line default need not supply a definition for this operator.
+/// The constrained call also keeps the program valid without one.
+#[test]
+fn out_of_line_defaulted_equality_with_anonymous_fields_is_uncertain() {
+    for fields in ["struct { int b; };", "struct { struct { int b; }; int c; };"] {
+        let src = format!(
+            "namespace legacy {{
+            template<class X> int p_eq(const X& a, const X& b)
+                requires requires {{ a == b; }} {{ return (a == b) ? 1 : 2; }}
+            template<class X> int p_eq(const X&, const X&) {{ return 3; }}
+            struct T {{ int a; {fields} bool operator==(const T&) const; }};
+            bool T::operator==(const T&) const = default;
+            int use(const T& a, const T& b) {{ return p_eq(a, b); }}
+        }}"
+        );
+        comparison_records(&src, |tu, traced| {
+            no_provider(tu, row(tu, "legacy::T::operator=="), traced);
+        });
+    }
+}
+
+/// [class.spaceship], [class.compare.secondary], [class.friend].
+#[test]
+fn out_of_line_defaulted_comparison_kinds_have_no_anonymous_provider() {
+    let src = "#include <compare>
+        namespace legacy {
+        struct T { int a; struct { int b; };
+            auto operator<=>(const T&) const;
+            bool operator==(const T&) const;
+        };
+        auto T::operator<=>(const T&) const = default;
+        bool T::operator==(const T&) const = default;
+        struct F { int a; struct { int b; }; friend bool operator==(const F&, const F&); };
+        bool operator==(const F&, const F&) = default;
+        struct N { int a; struct { int b; };
+            bool operator==(const N&) const;
+            bool operator!=(const N&) const;
+        };
+        bool N::operator==(const N&) const = default;
+        bool N::operator!=(const N&) const = default;
+    }";
+    comparison_records(src, |tu, traced| {
+        for name in [
+            "legacy::T::operator<=>",
+            "legacy::T::operator==",
+            "legacy::operator==",
+            "legacy::N::operator==",
+            "legacy::N::operator!=",
+        ] {
+            no_provider(tu, row(tu, name), traced);
+        }
+    });
+}
+
+/// [temp.inst]. The class specialization can inherit an out-of-line
+/// default even when its member has no separate body in the record.
+#[test]
+fn out_of_line_defaulted_template_comparison_needs_a_proven_provider() {
+    let src = "namespace legacy {
+        template<class U> struct W { U a; struct { int b; }; bool operator==(const W&) const; };
+        template<class U> bool W<U>::operator==(const W&) const = default;
+        template<> bool W<char>::operator==(const W&) const { return true; }
+        static_assert(sizeof(W<long>) > 0);
+        bool use(const W<int>& a, const W<int>& b) { return a == b; }
+    }";
+    comparison_records(src, |tu, traced| {
+        no_provider(tu, row(tu, "legacy::W<int>::operator=="), traced);
+        no_provider(tu, row(tu, "legacy::W<long>::operator=="), traced);
+        let written = row(tu, "legacy::W<char>::operator==");
+        assert_eq!(written.provider_kind, Some(super::Definition));
+        assert!(written.defined_here);
+    });
+}
+
+/// [class.compare.default]. Use the same conservative rule for indirect
+/// subobjects, even when both compilers emit a strong definition.
+#[test]
+fn out_of_line_defaulted_comparison_follows_bases_and_arrays() {
+    for owner in [
+        "struct T : B { int a; bool operator==(const T&) const; };",
+        "struct T { int a; B data[2]; bool operator==(const T&) const; };",
+    ] {
+        let src = format!(
+            "namespace legacy {{
+            struct B {{ struct {{ int b; }}; bool operator==(const B&) const = default; }};
+            {owner}
+            bool T::operator==(const T&) const = default;
+            bool use(const T& x, const T& y) {{ return x == y; }}
+        }}"
+        );
+        comparison_records(&src, |tu, traced| {
+            no_provider(tu, row(tu, "legacy::T::operator=="), traced);
+        });
+    }
+}
+
+#[test]
+fn out_of_line_defaulted_comparison_without_anonymous_fields_is_a_definition() {
+    super::with_bindings(
+        "namespace legacy {
+        struct T { int a; int b; bool operator==(const T&) const; };
+        bool T::operator==(const T&) const = default;
+    }",
+        |tu, bindings| {
+            let e = row(tu, "legacy::T::operator==");
+            assert_eq!(e.provider_kind, Some(super::Definition));
+            assert!(e.provider.is_some() && e.defined_here);
+            assert_eq!(e.provider_unit, tu.main_file);
+            let [s] = e.symbols.as_deref().unwrap() else { panic!("{e:?}") };
+            assert_eq!(bindings.get(s.name.as_ref()), Some(&'T'));
+        },
+    );
+}
+
+/// [class.friend]. A prior declaration can put the first declaration
+/// outside the class even though the comparison is a friend.
+#[test]
+fn out_of_line_defaulted_friend_with_prior_namespace_declaration() {
+    let src = "namespace legacy {
+        struct F;
+        bool operator==(const F&, const F&);
+        struct F { int a; struct { int b; }; friend bool operator==(const F&, const F&); };
+        bool operator==(const F&, const F&) = default;
+    }";
+    comparison_records(src, |tu, traced| {
+        no_provider(tu, row(tu, "legacy::operator=="), traced);
+    });
+}

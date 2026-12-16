@@ -150,26 +150,54 @@ enum Step {
     Finish(Key),
 }
 
+fn defaulted_comparison(ast: &Ast, first: DeclId) -> bool {
+    let defaulted = |d| {
+        ast.redecls_of(d).any(|r| {
+            ast.decls.function(r).is_some_and(|f| f.spec.defaulted() == Defaulted::Explicit)
+        })
+    };
+    defaulted(first)
+        || ast.member_spec_info(first).is_some_and(|(_, member)| {
+            member.kind != super::SpecKind::ExplicitSpecialization
+                && defaulted(member.instantiated_from)
+        })
+}
+
+fn comparison_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let param = ast.lists.iter::<DeclId>(ast.decls.function(d)?.params).next()?;
+    let ty = ast.decls.get(param).ty()?;
+    let class = match ast.types.canonical_view(ty) {
+        TypeView::LValueRef(t) => t,
+        _ => ty,
+    };
+    ast.definition(ast.types.as_record(class)?)
+}
+
 impl Checks {
     pub fn uncertain(&mut self, ast: &Ast, d: DeclId) -> bool {
-        // [dcl.fct.def.default]: defaulting on the first declaration is
-        // not user-provided. An out-of-line default after a declaration is.
         let first = ast.first(d);
         let decl = ast.decls.get(first);
+        let Some(op) = Operation::of(ast, first) else { return false };
+        // [dcl.fct.def.default]: an out-of-line default is user-provided.
+        // For comparisons this still leaves the synthesized definition
+        // dependent on every compared subobject ([class.compare.default]).
         if !decl.has(DeclFlags::IMPLICIT)
             && ast.decls.function(first).is_none_or(|f| f.spec.defaulted() == Defaulted::No)
+            && !(matches!(op, Operation::Comparison(_)) && defaulted_comparison(ast, first))
         {
             return false;
         }
-        let Some(op) = Operation::of(ast, first) else { return false };
-        let context = if matches!(op, Operation::Comparison(_)) {
-            // A defaulted friend belongs lexically to the compared
-            // class even though it names a free function.
-            ast.decls.lexical_ctx(first)
+        let owner = if matches!(op, Operation::Comparison(_)) {
+            // [class.compare.default] fixes the operand type to the compared
+            // class or a reference to it. A friend may have an earlier
+            // namespace declaration, so its first lexical context need not
+            // be the class.
+            let Some(owner) = comparison_owner(ast, first) else { return true };
+            owner
         } else {
-            decl.ctx()
+            let Some(owner) = decl.ctx().and_then(|c| ast.definition(c)) else { return false };
+            owner
         };
-        let Some(owner) = context.and_then(|c| ast.definition(c)) else { return false };
         // A direct variant member already establishes deletion under
         // [class.compare.default]/2. Do not generalize this exception
         // to a comparison that reaches an anonymous nest indirectly.
