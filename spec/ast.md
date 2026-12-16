@@ -3244,6 +3244,15 @@ The position must satisfy each step in order.
      (WP-5312). The open macro is still an A5 dependency even when every
      argument is a literal. Check all uses in the entered files and the
      skipped headers read by placement before retaining that name.
+     A function-like `__builtin_*` call macro whose live definitions expand
+     directly to an unbound, untested `__builtin_*` call on its parameters
+     (WP-5362) can likewise clear its `MacroAlias` block under A6 when every
+     skipped definition, selector alternative, and skipped `#include` carries
+     an exact A6 receipt and every live use sits strictly inside an explicit
+     non-lambda function body. Placement attaches those A6 arm receipts to the
+     macro's A5 dependency set (requiring A6 to admit), while uses at namespace
+     scope, in a declarator, or in a template argument of a namespace-scope
+     declaration stay `Unknown`.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3561,6 +3570,37 @@ The position must satisfy each step in order.
        replacement lists, arguments or conditions, and uses interrupted
        by a directive. Only the definition name and direct definedness
        tests are exempt from the site check.
+
+       For a function-like `__builtin_*` call macro (WP-5362), A6 can also
+       close a `MacroAlias` verdict when all of the following hold:
+       1. The macro has at least one live file definition and no `#undef` or
+          macro-stack change; every live definition is a non-variadic
+          function-like file macro with at least one parameter whose body is a
+          single balanced call `__builtin_*(args...)` where the callee is
+          unbound, has no macro-stack change, and is untested except via a
+          fixed `__has_builtin(callee)` test (with no expanded `defined` in
+          evaluated or unevaluated conditions), and `args` contain only
+          declared parameters, balanced parentheses, commas, preprocessing
+          numbers, and non-macro non-alias C++ keywords.
+       2. Every skipped definition of the macro, every untaken alternative of
+          each live defining chain (plus skipped definitions of selector
+          helper macros), and every skipped `#include` carries an exact
+          non-conflicting A6 receipt, producing a non-empty A6 receipt set.
+       3. No wrapper macro or non-file definition spells the macro, the shared
+          text-shape summary admits the macro (balanced parentheses, no paste
+          forming the name), no live expansion is passed inside another
+          macro's arguments, and every live expansion lies strictly inside the
+          compound-statement body (or function-try-block / catch body) of an
+          explicit non-lambda function, member function, constructor,
+          destructor, conversion function, or function template pattern.
+          A function with a lambda anywhere in its declaration context
+          chain contributes no body span. This includes methods of local
+          classes declared in a lambda.
+          Mentions in skipped conditional arms require exact A6 arm receipts;
+          un-invoked live mentions, non-test directive mentions, and any use
+          at namespace scope, in a declarator, in a constructor
+          member-initializer, in a default member initializer, or in a
+          template argument of a namespace-scope declaration stay `Unknown`.
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.
@@ -4047,20 +4087,65 @@ The position must satisfy each step in order.
      mention. It preserves instability for R4 H3 and leaves forwarding
      macros, unread includes and the per-name neutrality query subject to
      their existing checks.
-     *Locally-Fixed boundary-ending macros (WP-5275):* A user macro `n` that
-     is *locally Fixed* (single unconditional non-open, non-platform,
-     non-prefix, non-`#undef`, non-paste, Rule-B-clean definition with no
-     non-allowlisted `_Pragma`) does not become `hot` merely because its body
-     mentions a non-`hot` transparent platform or head-neutral macro (such as
-     `static_assert` defined in `<assert.h>` for C mode); in every `C'`, `n`'s
-     own balanced brace/head structure is identical and its non-`hot` callees
-     cannot unbalance braces or alter enclosing scope. When `n`'s body (and
-     any nested locally-Fixed function-like calls) is guaranteed to terminate
-     at a declaration boundary (`;` or `}`) after all parameters and non-Fixed
-     callees, and the mention's argument group is balanced and free of `Hot`
-     mentions and scope keywords, R4 H3 admits the mention at the preceding
-     member boundary (`m.hi == g_lo`) because every `C'` finishes `n` at `;`
-     or `}` and cannot bleed tokens into the following opening head.
+     *Locally-Fixed and closed-bracket boundary-ending macros (WP-5275,
+     WP-5334):* A user macro `n` that is *locally Fixed* (single unconditional
+     non-open, non-platform, non-prefix, non-`#undef`, non-paste, Rule-B-clean
+     definition with no non-allowlisted `_Pragma`) or closed by the local
+     `#define`/`#undef` bracket rule below (single canonical definition) does
+     not become `hot` merely because its body mentions a non-`hot` transparent
+     platform or head-neutral macro (such as `static_assert` defined in
+     `<assert.h>` for C mode); in every `C'`, `n`'s own balanced brace/head
+     structure is identical and its non-`hot` callees cannot unbalance braces
+     or alter enclosing scope. Both Fixed macros (`BoundaryEffect`) and
+     locally-Fixed/closed-bracket macros (`guaranteed_boundary_effect`) share
+     one complete-declaration boundary classifier: a top-level `;` ends a
+     declaration, and a balanced top-level `{ ... }` ends a complete
+     declaration ONLY when preceded by a namespace head
+     (`[inline] namespace ...`), an `extern "..."` linkage head, or a function
+     declarator whose parameter list `(...)` immediately follows a
+     return-type/specifier plus a declarator name (or `operator <op>`, with no
+     intervening identifier such as `alignas`, `asm`, `__asm__`, or
+     `__VA_OPT__`) and is followed only by valid function trailing qualifiers /
+     `noexcept` / `-> return-type`. An unmatched top-level `}` never establishes
+     a declaration boundary on its own (`#define CLOSE_INIT 3 }` and
+     `#define SEMI_END ; }` fail closed as `NonBoundary`; a pure Fixed
+     object-like closing-brace macro such as `#define END }` preserves caller
+     boundary state without creating one and taints any outer macro head).
+     Braced-initialized variables (`decltype(0) n {}`, `int (n) {}`,
+     `const int (n) {}`, `int (*n)() {}`, `int x = {}`,
+     `int n alignas(8) {}`, `int n asm("s") {}`,
+     `auto lam = []() { return 0; }`), type definitions (`struct S {}`,
+     `enum E {}`), and bare blocks fail closed (`NonBoundary`), as do static-
+     paste and A6 live-only fallbacks over such bodies; any nested `{ ... }` or
+     `( ... )` group that references a non-parameter known macro `c` with
+     `breaks_b(c)` or `hot_a5*(c)` fails closed (`NonBoundary`) (`hot_a5*`
+     closes over body identifiers, so this covers a macro that reaches a Rule B
+     breaker by alias, by a call formed on rescan (`#define CF F`, then
+     `CF (0)`), or through any chain of body mentions), and any nested
+     `< ... >` template parameter/argument group referencing any non-parameter
+     known macro (since Rule B does not track template angle brackets) also
+     fails closed (`NonBoundary`). Inside a top-level `{ ... }` group the
+     classifier keeps one bracket stack for `(/)` and `{/}`: a `)` that closes
+     across a `{` or `}`, or a `}` that closes across an open `(`, fails closed
+     (`NonBoundary`), for the macro's own replacement list and independently of
+     `breaks_b` (a paren group whose braces do not balance can only be the
+     argument list of a macro call or `__VA_OPT__`, which may drop, repeat, or
+     stringify it). A mention of an object-like macro that is directly followed
+     by a `(` group in running text never establishes or preserves a
+     declaration boundary: its replacement list may end in a function-like macro
+     name that rescan invokes with that group. When `n`'s body (and
+     any nested locally-Fixed/closed-bracket function-like calls whose own
+     argument slices contain no `=`, brackets, braces, semicolons, nested
+     parens, scope/type-head/decl-hazard keywords, or macro mentions) is
+     guaranteed to terminate at a complete declaration boundary, and the call
+     site's single argument group is balanced and free of `Hot` mentions,
+     scope/type-head/decl-hazard keywords, `=`, brackets, braces, semicolons,
+     nested parens, and macro mentions (including defined, platform,
+     command-line, tested, and built-in macros, preventing macro-hidden `=`
+     or lambda heads in substituted arguments), R4 H3 admits the mention at the
+     preceding member boundary (`m.hi == g_lo`) and H2 preserves declaration-
+     boundary state because every `C'` finishes `n` at a complete declaration
+     and cannot bleed tokens into the following opening head.
    - `unstable(n)` holds if `open(n)`, or `n` has a platform definition, a
      read definition whose `(`/`)` do not balance on their own (ignoring
      braces), or a non-platform `##`, or two differing definitions, a
@@ -4084,9 +4169,17 @@ The position must satisfy each step in order.
      2. `n` has no platform definition, prefix-file definition, skipped-arm or
         skipped-header `#define`/`#undef`, conditional-directive occurrence
         (live or skipped, guard or non-guard), `#include`-operand occurrence,
-        `#define`-body reference in any macro, or `push_macro`/`pop_macro`
-        taint anywhere in the TU (live or skipped), and is not a
-        predefined/built-in macro or `defined`;
+        or `push_macro`/`pop_macro` taint anywhere in the TU (live or
+        skipped), is not a predefined/built-in macro or `defined`, and either
+        has no `#define`-body reference in any macro OR (nested closed-bracket
+        helper, WP-5334) has a single canonical definition
+        (`!has_differing_defs`), bounded nesting depth (`<= 8`, acyclic), and
+        every `#define` body referencing `n` belongs to another closed local
+        bracket `m` whose every bracket interval `[m_def, m_undef)` is
+        strictly nested inside one of `n`'s own bracket intervals
+        `[n_def, n_undef)` in the same file instance (`n_def < m_def` and
+        `m_undef < n_undef`) and whose own finalization closes as a local
+        bracket;
      3. if `n` is named on the command line (`-D`/`-U`), it has exactly one
         bracket whose definition is canonically identical to any `-D`
         (`[cpp.replace]/2–3`) and zero running-text occurrences of `n` outside

@@ -20,6 +20,8 @@ mod wp5350;
 mod wp5352;
 #[path = "placement/wp5354.rs"]
 mod wp5354;
+#[path = "placement/wp5362.rs"]
+mod wp5362;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -22113,3 +22115,5 @@ fn wp5313_sibling_proof_preserves_unread_include_obligation() {
 
 #[path = "placement/wp5314.rs"]
 mod wp5314;
+#[path = "placement/wp5334.rs"]
+mod wp5334;
