@@ -6,9 +6,13 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod a7;
 mod annotation_uses;
+pub use a7::{macro_name_status, paste_closure};
+mod body_builtin_call;
 mod compiler_call;
 mod deprecated_annotation;
+mod enum_alias;
 mod export_annotation;
 mod include_operand;
 mod numeric_fallback;
@@ -17,7 +21,9 @@ pub(super) mod provenance;
 mod skipped_definition;
 mod text_shape;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
 use kiln_ast::{Ast, DeclId};
@@ -35,19 +41,19 @@ use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::{
     A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
-    AssumedObservedArms, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
-    ExternalMacroUnknown, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
-    PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
-    PlacementHazardReport, PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite,
-    UnknownNeutralityReason, WaivedArmTarget, condition_stack,
+    AssumedObservedArms, AssumedPasteProducts, ExternalMacroNeutrality,
+    ExternalMacroNeutralityEvidence, ExternalMacroUnknown, NonNeutralMacroProvenance,
+    NonNeutralMacroReason, Placement, PlacementAssumptions, PlacementEvidence, PlacementHazard,
+    PlacementHazardArm, PlacementHazardReport, PlacementHazardRule, PlacementOptions,
+    PlacementReason, PlacementSite, UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
 // Both indexes follow the same PpRecord mutation and restore lifetime.
 // Building diagnostic evidence must not trigger conditional reach (or vice versa).
 #[derive(Default)]
 struct RecordFacts {
-    reach: std::sync::OnceLock<compiler_call::ResultForUnit>,
-    directives: std::sync::OnceLock<provenance::RecordSites>,
+    reach: OnceLock<compiler_call::ResultForUnit>,
+    directives: OnceLock<provenance::RecordSites>,
 }
 
 fn record_facts(pp: &PpRecord) -> Option<&RecordFacts> {
@@ -62,6 +68,7 @@ pub(crate) struct Step7Evidence {
     pub assumptions: PlacementAssumptions,
     pub assumed_external_macros: AssumedExternalMacros,
     pub assumed_observed_arms: AssumedObservedArms,
+    pub assumed_paste_products: AssumedPasteProducts,
 }
 
 impl Step7Evidence {
@@ -69,6 +76,7 @@ impl Step7Evidence {
         self.assumptions.insert(other.assumptions);
         self.assumed_external_macros.merge(&other.assumed_external_macros);
         self.assumed_observed_arms.merge(&other.assumed_observed_arms);
+        self.assumed_paste_products.merge(&other.assumed_paste_products);
     }
 
     fn insert_assumptions(&mut self, a: PlacementAssumptions) {
@@ -679,7 +687,7 @@ impl A5Deps {
                 }
             }
             (_, Self::None) | (Self::Unknown(_, _), _) => {}
-            (Self::None, Self::Known(b, _)) if b.is_empty() => {}
+            (Self::None, Self::Known(b, None)) if b.is_empty() => {}
             (Self::None, _) => *self = other.clone(),
             (_, Self::Unknown(r, name)) => *self = Self::Unknown(*r, name.clone()),
             (Self::Known(a, arms), Self::Known(b, more)) => {
@@ -717,6 +725,8 @@ fn a5_policy_admits(options: &PlacementOptions, deps: &A5Deps) -> bool {
 }
 
 mod conditional_last_member;
+
+mod derived_tests;
 
 /// A witnessing conditional `(chain_opener, offending_arm)`.
 type CondWitness = (CondIx, CondIx);
@@ -947,6 +957,12 @@ struct MentionRecord {
     /// conditional arms / skipped includes in `deps` are waived under A6
     /// (admitted by H3 iff `options.a6_observed_configurations`, WP-5282).
     a6_deps: Option<Box<A6Deps>>,
+    /// When `Some((name, a5_deps))`, this bare mention passed the whole-unit
+    /// `NameTable` candidate filter and has a skipped `#define` in an entered
+    /// file. R4 H3 lazily evaluates `NeutralityIndex` + `numeric_fallback::prove_definitions`
+    /// on first gap hit when `m.lo >= g_lo`, A6 is enabled, and `options.a5`
+    /// admits `A5Deps::Known` `a5_deps` (WP-5304).
+    numeric_fallback_waiver: Option<Box<(String, A5Deps)>>,
 }
 
 /// A directive location recorded in an instance (for R4 / H1).
@@ -980,9 +996,15 @@ struct EnteredChild {
 /// Effect of a fixed user macro on the declaration-boundary state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum BoundaryEffect {
-    /// Expands to nothing (preserves the preceding boundary state).
+    /// Expands to nothing (or only allowlisted diagnostic `_Pragma`s):
+    /// preserves the preceding boundary state and is transparent inside outer
+    /// macro heads.
     Transparent,
-    /// Ends in `;`, `{`, or `}` (establishes a declaration boundary).
+    /// Unmatched closing brace(s) only (e.g. Fixed object-like `#define END }`):
+    /// never creates a declaration boundary on its own, preserves caller
+    /// `at_boundary`, and taints any outer macro head.
+    PreservesBoundary,
+    /// Ends at a complete declaration boundary (`;` or complete block `}`).
     EndsAtBoundary,
     /// Any other expansion (clears the declaration-boundary state).
     #[default]
@@ -1234,6 +1256,8 @@ struct NameEntry {
     /// Base `##` presence in any read definition; closed to `paste*` in `finalize`.
     has_paste: bool,
     paste_star: bool,
+    /// Body closure proved. Direct invocations still require a site proof.
+    a7_closed: bool,
     /// Bitmask of parameter indices (`0..64`) that can reach the LHS operand
     /// of a `##` chain directly or through calls to `paste*` callees.
     paste_lhs_params: u64,
@@ -1358,6 +1382,10 @@ struct NameEntry {
     /// Disjoint live `(instance_base, define_hash, undef_hash)` ranges of `n`'s
     /// closed local brackets (populated when `local_bracket_candidate` holds).
     local_bracket_ranges: Vec<(Loc, Loc, Loc)>,
+    /// Closed-bracket referrers (`#define` bodies mentioning `n`, WP-5334):
+    /// every referrer must itself close as a local bracket whose intervals are
+    /// strictly nested inside `n`'s own brackets.
+    local_bracket_referrers: Vec<Symbol>,
     /// Finalized local define/`#undef` bracket closure: `local_bracket_candidate`
     /// plus Rule-B, paren/bracket balance, inert-pragma cleanliness, and
     /// consistent object-/function-like kind.
@@ -1416,8 +1444,7 @@ impl NameEntry {
             || self.has_scope_keyword
             || self.has_non_inert_pragma
             || (self.any_obj_like && self.any_func_like)
-            || self.has_paste
-            || self.unclosable_paste
+            || (!self.a7_closed && (self.has_paste || self.unclosable_paste))
     }
 }
 
@@ -1436,6 +1463,9 @@ struct NameTable {
     /// One independent vocabulary per test site that reaches a paste.
     /// Keep these even for products not interned until running text is checked.
     paste_sites: Vec<pieces::Pieces>,
+    a7: Option<Box<a7::Proofs>>,
+    /// Read replacement lists, kept as the A7 body inputs.
+    derived_tests: derived_tests::Inputs,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
@@ -1471,6 +1501,8 @@ impl NameTable {
             macro_sites: provenance::Sites::default(),
             reach: cond_reach::Inputs::default(),
             paste_sites: Vec::new(),
+            a7: None,
+            derived_tests: derived_tests::Inputs::default(),
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -1915,8 +1947,8 @@ impl NameTable {
         pp: &PpRecord,
         interner: &Interner,
         cond_arm_map: &CondArmMap,
+        opts: LexOptions,
     ) {
-        self.close_a5_call_aliases();
         let syms: Vec<Symbol> = self.entries.keys().copied().collect();
 
         // 1. Seed `paste_star` from `has_paste`, then close `cc*` and `paste*`
@@ -1951,6 +1983,18 @@ impl NameTable {
                 break;
             }
         }
+
+        // Conditional tests are covered per site by `reach` (a product that
+        // a test site can form is possibly derived). The recorded read
+        // definitions remain the A7 body inputs.
+        let inputs = std::mem::take(&mut self.derived_tests);
+        if let Some(mut proofs) = self.a7.take() {
+            proofs.close_bodies(self, &inputs, interner, opts, sm, pp);
+            self.a7 = Some(proofs);
+        }
+        self.derived_tests = inputs;
+        // A terminal call may name a product opened by a conditional test.
+        self.close_a5_call_aliases();
 
         // 1b. Close `paste_lhs_params` / `paste_lhs_all` through calls to
         //     `paste*` callees, and seed `unclosable_paste` from any body
@@ -2050,16 +2094,12 @@ impl NameTable {
             }
         }
 
-        // 2. Apply B3 (comma-capable identifier inside a paren group of any
-        //    read definition) and Rule P (unclosed paste reference in any
-        //    non-platform name), then seed base `hot`, `hot_a5`, `unstable`,
-        //    and `uses_ft_exempted`.
+        // 2a. Apply B3 (comma-capable identifier inside a paren group of any
+        //     read definition), `uses_ft_exempted`, and local bracket closure.
         for &sym in &syms {
             let paren_refs = self.entries[&sym].paren_refs.clone();
             let b3 = paren_refs.iter().any(|r| self.entries.get(r).is_some_and(|re| re.cc));
 
-            let is_platform = self.entries[&sym].is_platform();
-            let pragma_tainted = self.all_unstable || self.pragma_pushed_or_popped.contains(&sym);
             let ft_hit = self.feature_test_exempted.contains(&sym)
                 || self.entries[&sym]
                     .body_refs
@@ -2070,13 +2110,44 @@ impl NameTable {
             e.breaks_b3 |= b3;
             e.uses_ft_exempted = ft_hit;
             let mixed_kind = e.any_obj_like && e.any_func_like;
-            let local_bracket_closed = e.local_bracket_candidate
+            e.local_bracket_closed = e.local_bracket_candidate
                 && !e.breaks_b()
                 && !e.paren_unbalanced
                 && !e.bracket_unbalanced
                 && !e.has_non_inert_pragma
                 && !mixed_kind;
-            e.local_bracket_closed = local_bracket_closed;
+        }
+
+        // 2b. Monotone pruning for nested closed-bracket helpers (WP-5334):
+        //     if a helper is referenced inside another bracket macro's `#define`
+        //     body, every such referrer must itself finish `local_bracket_closed`.
+        loop {
+            let mut changed = false;
+            for &sym in &syms {
+                if !self.entries[&sym].local_bracket_closed {
+                    continue;
+                }
+                let bad_referrer = self.entries[&sym]
+                    .local_bracket_referrers
+                    .iter()
+                    .any(|r| !self.entries.get(r).is_some_and(|re| re.local_bracket_closed));
+                if bad_referrer {
+                    self.entries.get_mut(&sym).expect("key exists").local_bracket_closed = false;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // 2c. Apply Rule P (unclosed paste reference in any non-platform name)
+        //     and seed base `hot`, `hot_a5`, and `unstable`.
+        for &sym in &syms {
+            let is_platform = self.entries[&sym].is_platform();
+            let pragma_tainted = self.all_unstable || self.pragma_pushed_or_popped.contains(&sym);
+            let e = self.entries.get_mut(&sym).expect("key exists");
+            let local_bracket_closed = e.local_bracket_closed;
             if local_bracket_closed {
                 e.unstable_witness = None;
             }
@@ -2086,7 +2157,7 @@ impl NameTable {
             e.unstable_local = is_open
                 || e.platform_def
                 || e.paren_unbalanced
-                || (!is_platform && e.has_paste)
+                || (!is_platform && e.has_paste && !e.a7_closed)
                 || (e.unstable_evidence && !local_bracket_closed)
                 || self.all_unstable;
             e.unstable = e.unstable_local;
@@ -2135,7 +2206,7 @@ impl NameTable {
                 } else {
                     HazardCause::RuleB3
                 });
-            } else if !is_platform && (e.has_paste || e.unclosable_paste) {
+            } else if !is_platform && !e.a7_closed && (e.has_paste || e.unclosable_paste) {
                 e.hot = true;
                 e.hot_a5 = true;
                 e.hot_cause = Some(if e.has_paste {
@@ -2248,6 +2319,9 @@ impl NameTable {
                 if !e.hot_a5 && !add_a5_deps.is_none() {
                     let prev = e.a5_deps.clone();
                     e.a5_deps.merge(&add_a5_deps);
+                    if let Some(deps) = e.annotation_deps.take() {
+                        e.a5_deps.merge(&deps);
+                    }
                     if e.has_alias_def {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::MacroAlias,
@@ -2434,7 +2508,6 @@ impl NameTable {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn compute_guaranteed_boundary_effect(
         &self,
         interner: &Interner,
@@ -2460,100 +2533,27 @@ impl NameTable {
         if !visiting.insert(sym) {
             return BoundaryEffect::NonBoundary;
         }
-        let mut saw_non_transparent = false;
-        let mut at_boundary = false;
-        let mut k = 0usize;
-        while k < def.tokens.len() {
-            // Allowlisted diagnostic `_Pragma("...")` produces zero C++ tokens.
-            if let [
-                CanonTok::Ident(id),
-                CanonTok::Punct(Punct::LParen),
-                CanonTok::Other(lit),
-                CanonTok::Punct(Punct::RParen),
-                ..,
-            ] = &def.tokens[k..]
-                && interner.as_str(*id) == "_Pragma"
-                && decode_cleaned_string_literal(lit).is_some_and(|d| {
-                    is_known_diagnostic_u_pragma_decoded(&d)
-                        || parse_pragma_string_macro_name(&d).is_some()
+        let eff = self.classify_tokens_boundary_effect(interner, def, false, false, &mut |id| {
+            self.entries
+                .get(&id)
+                .filter(|ce| {
+                    ce.user_def
+                        && !ce.has_differing_defs
+                        && !ce.unstable_local
+                        && !ce.paste_star
+                        && !ce.breaks_b()
+                        && !ce.hot
+                        && !ce.has_non_inert_pragma
                 })
-            {
-                k += 4;
-                continue;
-            }
-            match &def.tokens[k] {
-                CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace) => {
-                    saw_non_transparent = true;
-                    at_boundary = true;
-                    k += 1;
-                }
-                CanonTok::Ident(id) if !def.params.contains(id) => {
-                    if let Some(ce) = self.entries.get(id).filter(|ce| {
-                        ce.user_def
-                            && !ce.unstable_local
-                            && !ce.paste_star
-                            && !ce.breaks_b()
-                            && !ce.hot
-                            && !ce.has_non_inert_pragma
-                    }) {
-                        let (is_call, next_k) = if ce.any_func_like {
-                            if matches!(def.tokens.get(k + 1), Some(CanonTok::Punct(Punct::LParen)))
-                            {
-                                let mut depth = 1u32;
-                                let mut j = k + 2;
-                                while j < def.tokens.len() && depth > 0 {
-                                    match def.tokens[j] {
-                                        CanonTok::Punct(Punct::LParen) => depth += 1,
-                                        CanonTok::Punct(Punct::RParen) => depth -= 1,
-                                        _ => {}
-                                    }
-                                    j += 1;
-                                }
-                                if depth == 0 { (true, j) } else { (false, k + 1) }
-                            } else {
-                                (false, k + 1)
-                            }
-                        } else {
-                            (true, k + 1)
-                        };
-                        if is_call {
-                            match self.compute_guaranteed_boundary_effect(interner, *id, visiting) {
-                                BoundaryEffect::Transparent => {}
-                                BoundaryEffect::EndsAtBoundary => {
-                                    saw_non_transparent = true;
-                                    at_boundary = true;
-                                }
-                                BoundaryEffect::NonBoundary => {
-                                    saw_non_transparent = true;
-                                    at_boundary = false;
-                                }
-                            }
-                        } else {
-                            saw_non_transparent = true;
-                            at_boundary = false;
-                        }
-                        k = next_k;
-                    } else {
-                        saw_non_transparent = true;
-                        at_boundary = false;
-                        k += 1;
-                    }
-                }
-                _ => {
-                    saw_non_transparent = true;
-                    at_boundary = false;
-                    k += 1;
-                }
-            }
-        }
+                .map(|ce| {
+                    (
+                        ce.any_func_like,
+                        self.compute_guaranteed_boundary_effect(interner, id, visiting),
+                    )
+                })
+        });
         visiting.remove(&sym);
-        if !saw_non_transparent {
-            BoundaryEffect::Transparent
-        } else if at_boundary {
-            BoundaryEffect::EndsAtBoundary
-        } else {
-            BoundaryEffect::NonBoundary
-        }
+        eff
     }
 
     fn compute_boundary_effect(
@@ -2580,18 +2580,193 @@ impl NameTable {
         if !visiting.insert(sym) {
             return BoundaryEffect::NonBoundary;
         }
+        let eff = self.classify_tokens_boundary_effect(interner, def, true, false, &mut |id| {
+            self.entries
+                .get(&id)
+                .filter(|ce| {
+                    ce.user_def
+                        && !ce.has_differing_defs
+                        && !ce.platform_def
+                        && !ce.is_effective_open()
+                        && !ce.unstable
+                        && !ce.paste_star
+                })
+                .map(|ce| (ce.any_func_like, self.compute_boundary_effect(interner, id, visiting)))
+        });
+        visiting.remove(&sym);
+        eff
+    }
+
+    /// Classifies whether canonical replacement tokens `def` terminate at a
+    /// complete C++ declaration boundary (`;` or a complete namespace/linkage/
+    /// function-definition `}`, WP-5334), without recursing into other macros.
+    /// Used for static-paste closure and live-only A6 fallback checks.
+    fn canon_ends_at_boundary(
+        &self,
+        interner: &Interner,
+        def: &CanonDef,
+        allow_paste_in_name: bool,
+    ) -> bool {
+        matches!(
+            self.classify_tokens_boundary_effect(
+                interner,
+                def,
+                false,
+                allow_paste_in_name,
+                &mut |_| None,
+            ),
+            BoundaryEffect::EndsAtBoundary
+        )
+    }
+
+    /// Returns true iff every token in a nested function-like macro call's
+    /// argument slice inside a `#define` body is safe to substitute into a
+    /// complete-declaration head (no `=`, brackets, braces, semicolons, nested
+    /// parens, scope/type-head/decl-hazard keywords, or macro mentions, WP-5334).
+    fn nested_call_args_clean(
+        &self,
+        interner: &Interner,
+        caller_params: &[Symbol],
+        arg_tokens: &[CanonTok],
+    ) -> bool {
+        for tok in arg_tokens {
+            match tok {
+                CanonTok::Punct(
+                    Punct::Equal
+                    | Punct::LSquare
+                    | Punct::RSquare
+                    | Punct::LBrace
+                    | Punct::RBrace
+                    | Punct::Semi
+                    | Punct::LParen
+                    | Punct::RParen,
+                ) => return false,
+                CanonTok::Ident(aid) if !caller_params.contains(aid) => {
+                    let s = interner.as_str(*aid);
+                    if is_scope_keyword(s)
+                        || is_non_block_head_keyword(s)
+                        || is_decl_head_hazard_keyword(s)
+                        || is_fixed_builtin_macro(s)
+                        || is_context_sensitive_builtin(s)
+                        || self
+                            .entries
+                            .get(aid)
+                            .is_some_and(|ae| ae.has_def() || ae.cmdline || ae.tested)
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Shared complete-declaration boundary classifier (spec/ast.md §4.3.1,
+    /// WP-5275, WP-5334) serving both Fixed macros and closed-bracket macros.
+    ///
+    /// A balanced top-level `{ ... }` closes a complete declaration ONLY when
+    /// preceded by a namespace head (`[inline] namespace ...`), an `extern "..."`
+    /// linkage head, or a function-definition declarator whose parameter list
+    /// `(...)` follows a return-type/specifier plus a declarator name (or
+    /// `operator <op>`) and is followed only by valid function trailing
+    /// qualifiers / `noexcept` / `-> return-type`. Braced-initialized variables
+    /// (`decltype(0) n {}`, `int (n) {}`, `const int (n) {}`, `int x = {}`,
+    /// `auto f = []() {}`), type definitions (`struct S {}`), and bare blocks
+    /// fail closed (`BoundaryEffect::NonBoundary`).
+    #[allow(clippy::too_many_lines)]
+    fn classify_tokens_boundary_effect(
+        &self,
+        interner: &Interner,
+        def: &CanonDef,
+        allow_unbalanced: bool,
+        allow_paste_in_name: bool,
+        resolve_callee: &mut impl FnMut(Symbol) -> Option<(bool, BoundaryEffect)>,
+    ) -> BoundaryEffect {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum FnHeadStage {
+            Start,
+            SawSpec,
+            SawDeclaratorName,
+            InParams,
+            AfterParams,
+            AfterTrailingArrow,
+            Invalid,
+        }
+
+        #[allow(clippy::struct_excessive_bools)]
+        struct DeclHeadState {
+            expect_template_angles: bool,
+            prev_was_operator: bool,
+            prev_was_noexcept: bool,
+            saw_type_spec: bool,
+            after_coloncolon: bool,
+            after_paste: bool,
+            fn_stage: FnHeadStage,
+            is_ns_head: bool,
+            ns_prefix_ok: bool,
+            extern_stage: u8, // 0 = none, 1 = saw `extern`, 2 = saw `extern "..."`
+            head_tainted: bool,
+            top_block_completes_decl: bool,
+        }
+
+        impl DeclHeadState {
+            fn new() -> Self {
+                Self {
+                    expect_template_angles: false,
+                    prev_was_operator: false,
+                    prev_was_noexcept: false,
+                    saw_type_spec: false,
+                    after_coloncolon: false,
+                    after_paste: false,
+                    fn_stage: FnHeadStage::Start,
+                    is_ns_head: false,
+                    ns_prefix_ok: true,
+                    extern_stage: 0,
+                    head_tainted: false,
+                    top_block_completes_decl: false,
+                }
+            }
+
+            fn reset(&mut self) {
+                *self = Self::new();
+            }
+
+            fn taint(&mut self) {
+                self.head_tainted = true;
+                self.fn_stage = FnHeadStage::Invalid;
+                self.is_ns_head = false;
+                self.ns_prefix_ok = false;
+                self.extern_stage = 0;
+                self.prev_was_operator = false;
+                self.prev_was_noexcept = false;
+                self.after_coloncolon = false;
+                self.after_paste = false;
+            }
+        }
+
         let mut saw_non_transparent = false;
+        let mut saw_unmatched_rbrace = false;
         let mut at_boundary = false;
+        let mut brace_depth = 0u32;
+        let mut paren_depth = 0u32;
+        let mut angle_depth = 0u32;
+        // Stack of `brace_depth` at each open `(` inside a top-level `{ ... }`
+        // block so mis-nested `( ... { ... )` or `( ... } ... )` fails closed.
+        let mut body_paren_brace_depths: Vec<u32> = Vec::new();
+        let mut st = DeclHeadState::new();
+
+        let toks = &def.tokens;
         let mut k = 0usize;
-        while k < def.tokens.len() {
-            // `_Pragma("...")` with a known scope-free pragma produces zero C++ tokens.
+        while k < toks.len() {
+            // Allowlisted diagnostic `_Pragma("...")` produces zero C++ tokens.
             if let [
                 CanonTok::Ident(id),
                 CanonTok::Punct(Punct::LParen),
                 CanonTok::Other(lit),
                 CanonTok::Punct(Punct::RParen),
                 ..,
-            ] = &def.tokens[k..]
+            ] = &toks[k..]
                 && interner.as_str(*id) == "_Pragma"
                 && decode_cleaned_string_literal(lit).is_some_and(|d| {
                     is_known_diagnostic_u_pragma_decoded(&d)
@@ -2601,40 +2776,702 @@ impl NameTable {
                 k += 4;
                 continue;
             }
-            match &def.tokens[k] {
-                CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace) => {
-                    saw_non_transparent = true;
-                    at_boundary = true;
-                }
-                CanonTok::Ident(id) if !def.params.contains(id) => {
-                    if self.entries.get(id).is_some_and(NameEntry::has_def) {
-                        match self.compute_boundary_effect(interner, *id, visiting) {
-                            BoundaryEffect::Transparent => {}
-                            BoundaryEffect::EndsAtBoundary => {
-                                saw_non_transparent = true;
+
+            // Inside a top-level `{ ... }` block: keep a single bracket stack
+            // for `(`/`)` and `{`/`}` and fail closed if a referenced macro can
+            // break brace balance or alter scope.
+            if brace_depth > 0 {
+                saw_non_transparent = true;
+                match &toks[k] {
+                    CanonTok::Punct(Punct::LParen) => {
+                        body_paren_brace_depths.push(brace_depth);
+                    }
+                    CanonTok::Punct(Punct::RParen) => {
+                        if body_paren_brace_depths.pop() != Some(brace_depth) {
+                            return BoundaryEffect::NonBoundary;
+                        }
+                    }
+                    CanonTok::Punct(Punct::LBrace) => {
+                        brace_depth += 1;
+                    }
+                    CanonTok::Punct(Punct::RBrace) => {
+                        if body_paren_brace_depths.last().is_some_and(|&d| d >= brace_depth) {
+                            return BoundaryEffect::NonBoundary;
+                        }
+                        brace_depth -= 1;
+                        if brace_depth == 0 {
+                            if st.top_block_completes_decl
+                                && paren_depth == 0
+                                && angle_depth == 0
+                                && body_paren_brace_depths.is_empty()
+                            {
                                 at_boundary = true;
-                            }
-                            BoundaryEffect::NonBoundary => {
-                                saw_non_transparent = true;
+                                st.reset();
+                            } else {
                                 at_boundary = false;
+                                st.taint();
+                                st.top_block_completes_decl = false;
                             }
                         }
+                    }
+                    // `breaks_b()` is per-definition and NOT closed over callees,
+                    // so a Rule-B-clean alias/wrapper expanding to a brace- or
+                    // paren-breaking helper (`#define CL ECL` / `#define ECL }`)
+                    // has `breaks_b() == false` while `hot_a5 == true`
+                    // (propagated through `NameTable`). Checking
+                    // `ce.breaks_b() || ce.hot_a5` closes both direct and
+                    // transitive brace/scope-breaking callees across all callers
+                    // (including `compute_boundary_effect` and the A6 live-only
+                    // `canon_ends_at_boundary` fallback).
+                    CanonTok::Ident(id)
+                        if !def.params.contains(id)
+                            && self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                    {
+                        return BoundaryEffect::NonBoundary;
+                    }
+                    _ => {}
+                }
+                k += 1;
+                continue;
+            }
+
+            // Inside `< ... >` template parameter/argument list at top level.
+            if angle_depth > 0 {
+                saw_non_transparent = true;
+                at_boundary = false;
+                match &toks[k] {
+                    CanonTok::Punct(Punct::Less) => angle_depth += 1,
+                    CanonTok::Punct(Punct::Greater) => {
+                        angle_depth -= 1;
+                        if angle_depth == 0 {
+                            st.expect_template_angles = false;
+                        }
+                    }
+                    CanonTok::Punct(Punct::GreaterGreater) => {
+                        angle_depth = angle_depth.saturating_sub(2);
+                        if angle_depth == 0 {
+                            st.expect_template_angles = false;
+                        }
+                    }
+                    CanonTok::Punct(Punct::LBrace | Punct::RBrace | Punct::Semi) => {
+                        // Unexpected block/semicolon inside `<...>`: fail closed.
+                        angle_depth = 0;
+                        st.expect_template_angles = false;
+                        st.taint();
+                        continue;
+                    }
+                    // Rule B tracks parens and braces, not template `< >`, so
+                    // any non-parameter known macro inside `< ... >` could
+                    // close the angle bracket and inject a non-boundary tail.
+                    CanonTok::Ident(id)
+                        if !def.params.contains(id)
+                            && (self.entries.contains_key(id)
+                                || is_fixed_builtin_macro(interner.as_str(*id))
+                                || is_context_sensitive_builtin(interner.as_str(*id))) =>
+                    {
+                        return BoundaryEffect::NonBoundary;
+                    }
+                    _ => {}
+                }
+                k += 1;
+                continue;
+            }
+
+            // Inside top-level function parameter list `( ... )`.
+            if paren_depth > 0 {
+                saw_non_transparent = true;
+                at_boundary = false;
+                match &toks[k] {
+                    CanonTok::Punct(Punct::LParen) => paren_depth += 1,
+                    CanonTok::Punct(Punct::RParen) => {
+                        paren_depth -= 1;
+                        if paren_depth == 0 && st.fn_stage == FnHeadStage::InParams {
+                            st.fn_stage = FnHeadStage::AfterParams;
+                        }
+                    }
+                    CanonTok::Punct(Punct::LBrace | Punct::RBrace | Punct::Semi) => {
+                        st.taint();
+                    }
+                    // Defense in depth: escaping `(...)` via a direct or
+                    // transitive paren/brace-breaking helper (`breaks_b()` is
+                    // per-definition while `hot_a5` closes over callees) fails
+                    // closed across every caller, including the A6 live-only
+                    // fallback.
+                    CanonTok::Ident(id)
+                        if !def.params.contains(id)
+                            && self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                    {
+                        return BoundaryEffect::NonBoundary;
+                    }
+                    _ => {}
+                }
+                k += 1;
+                continue;
+            }
+
+            // Top-level token (`brace_depth == 0`, `paren_depth == 0`, `angle_depth == 0`).
+            match &toks[k] {
+                CanonTok::Punct(Punct::Semi) => {
+                    saw_non_transparent = true;
+                    at_boundary = true;
+                    st.reset();
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::LBrace) => {
+                    let is_extern_c = st.extern_stage == 2;
+                    let valid_block_head = !st.head_tainted
+                        && (st.is_ns_head
+                            || is_extern_c
+                            || matches!(
+                                st.fn_stage,
+                                FnHeadStage::AfterParams | FnHeadStage::AfterTrailingArrow
+                            ));
+                    st.top_block_completes_decl = valid_block_head;
+                    brace_depth = 1;
+                    saw_non_transparent = true;
+                    at_boundary = allow_unbalanced && valid_block_head;
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::RBrace) => {
+                    // An unmatched closing `}` at top level never creates a
+                    // declaration boundary on its own (for example `#define
+                    // CLOSE_INIT 3 }` closes an initializer list). Pure Fixed
+                    // object-like closing-brace macros (`#define END }`)
+                    // preserve the caller's boundary state without creating one.
+                    if allow_unbalanced && !def.func_like && !def.variadic && !saw_non_transparent {
+                        saw_unmatched_rbrace = true;
+                        st.reset();
                     } else {
                         saw_non_transparent = true;
                         at_boundary = false;
+                        st.taint();
                     }
+                    k += 1;
                 }
-                _ => {
+                CanonTok::Punct(Punct::LParen) => {
                     saw_non_transparent = true;
                     at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    if st.prev_was_operator
+                        && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::RParen)))
+                    {
+                        st.prev_was_operator = false;
+                        st.after_paste = false;
+                        k += 2;
+                    } else if st.fn_stage == FnHeadStage::SawDeclaratorName
+                        && !st.after_coloncolon
+                        && !st.after_paste
+                        && !st.prev_was_operator
+                    {
+                        st.fn_stage = FnHeadStage::InParams;
+                        paren_depth = 1;
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.after_coloncolon = false;
+                        st.after_paste = false;
+                        k += 1;
+                    } else if st.fn_stage == FnHeadStage::AfterParams && st.prev_was_noexcept {
+                        st.prev_was_noexcept = false;
+                        st.after_paste = false;
+                        if let Some(end) = skip_balanced_canon_parens(toks, k) {
+                            k = end;
+                        } else {
+                            st.taint();
+                            k += 1;
+                        }
+                    } else {
+                        // Parenthesized declarator (`int (n) {}`), bare `()`,
+                        // single-token head (`head () {}`), or unexpected `(`.
+                        st.taint();
+                        if let Some(end) = skip_balanced_canon_parens(toks, k) {
+                            k = end;
+                        } else {
+                            k += 1;
+                        }
+                    }
+                }
+                CanonTok::Punct(Punct::LSquare) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.after_paste = false;
+                    if st.prev_was_operator
+                        && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::RSquare)))
+                    {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        k += 2;
+                    } else {
+                        st.taint();
+                        k += 1;
+                    }
+                }
+                CanonTok::Punct(Punct::Equal) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.after_paste = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Arrow) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.after_paste = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                    } else if st.fn_stage == FnHeadStage::AfterParams {
+                        st.fn_stage = FnHeadStage::AfterTrailingArrow;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::ColonColon) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    st.prev_was_operator = false;
+                    st.after_paste = false;
+                    if st.is_ns_head
+                        || matches!(
+                            st.fn_stage,
+                            FnHeadStage::Start
+                                | FnHeadStage::SawSpec
+                                | FnHeadStage::SawDeclaratorName
+                                | FnHeadStage::AfterTrailingArrow
+                        )
+                    {
+                        st.after_coloncolon = true;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Less) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    st.after_paste = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                    } else if st.expect_template_angles
+                        || matches!(
+                            st.fn_stage,
+                            FnHeadStage::SawSpec
+                                | FnHeadStage::SawDeclaratorName
+                                | FnHeadStage::AfterTrailingArrow
+                        )
+                    {
+                        angle_depth = 1;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Star | Punct::Amp | Punct::AmpAmp) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    st.after_coloncolon = false;
+                    st.after_paste = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                    } else if matches!(
+                        st.fn_stage,
+                        FnHeadStage::SawSpec
+                            | FnHeadStage::AfterParams
+                            | FnHeadStage::AfterTrailingArrow
+                    ) {
+                        // Pointer/reference in return type or ref-qualifier after params.
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Tilde) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    st.after_paste = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                    } else if st.after_coloncolon && st.fn_stage == FnHeadStage::SawDeclaratorName {
+                        // Keep `after_coloncolon = true` so the destructor name
+                        // immediately after `:: ~` remains in `SawDeclaratorName`.
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::HashHash) if allow_paste_in_name => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    if matches!(st.fn_stage, FnHeadStage::SawSpec | FnHeadStage::SawDeclaratorName)
+                    {
+                        st.after_paste = true;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(_) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.after_paste = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        st.after_coloncolon = false;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Ident(id) if !def.params.contains(id) => {
+                    let s = interner.as_str(*id);
+                    let is_known_macro = is_fixed_builtin_macro(s)
+                        || is_context_sensitive_builtin(s)
+                        || self
+                            .entries
+                            .get(id)
+                            .is_some_and(|ce| ce.has_def() || ce.cmdline || ce.tested);
+                    if is_known_macro {
+                        if let Some((is_func_like, ceff)) = resolve_callee(*id) {
+                            let (is_call, next_k, args_clean) = if is_func_like {
+                                if matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::LParen))) {
+                                    if let Some(end) = skip_balanced_canon_parens(toks, k + 1) {
+                                        let clean = self.nested_call_args_clean(
+                                            interner,
+                                            &def.params,
+                                            &toks[k + 2..end - 1],
+                                        );
+                                        (true, end, clean)
+                                    } else {
+                                        (false, k + 1, false)
+                                    }
+                                } else {
+                                    (false, k + 1, false)
+                                }
+                            } else {
+                                (true, k + 1, true)
+                            };
+                            if is_call && args_clean {
+                                match ceff {
+                                    BoundaryEffect::Transparent => {}
+                                    BoundaryEffect::EndsAtBoundary => {
+                                        saw_non_transparent = true;
+                                        let clean_start = st.fn_stage == FnHeadStage::Start
+                                            && !st.saw_type_spec
+                                            && !st.head_tainted
+                                            && !st.is_ns_head
+                                            && st.extern_stage == 0
+                                            && !st.expect_template_angles;
+                                        if clean_start {
+                                            at_boundary = true;
+                                            st.reset();
+                                        } else {
+                                            at_boundary = false;
+                                            st.taint();
+                                        }
+                                    }
+                                    BoundaryEffect::PreservesBoundary
+                                    | BoundaryEffect::NonBoundary => {
+                                        saw_non_transparent = true;
+                                        at_boundary = false;
+                                        st.taint();
+                                    }
+                                }
+                            } else {
+                                saw_non_transparent = true;
+                                at_boundary = false;
+                                st.taint();
+                            }
+                            k = next_k;
+                            continue;
+                        }
+                        // Unresolved/opaque macro at top level before `{`: fail closed.
+                        saw_non_transparent = true;
+                        at_boundary = false;
+                        st.taint();
+                        k += 1;
+                        continue;
+                    }
+
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.prev_was_noexcept = false;
+                    if s == "template" && st.fn_stage == FnHeadStage::Start && !st.saw_type_spec {
+                        st.expect_template_angles = true;
+                        st.ns_prefix_ok = false;
+                        st.extern_stage = 0;
+                        st.after_paste = false;
+                        k += 1;
+                    } else if s == "namespace"
+                        && st.fn_stage == FnHeadStage::Start
+                        && !st.saw_type_spec
+                        && !st.head_tainted
+                        && st.ns_prefix_ok
+                    {
+                        st.is_ns_head = true;
+                        st.fn_stage = FnHeadStage::Invalid;
+                        st.extern_stage = 0;
+                        st.after_paste = false;
+                        k += 1;
+                    } else if s == "extern"
+                        && st.fn_stage == FnHeadStage::Start
+                        && !st.saw_type_spec
+                    {
+                        st.extern_stage = 1;
+                        st.ns_prefix_ok = false;
+                        st.after_paste = false;
+                        k += 1;
+                    } else if is_type_def_keyword(s) || is_decl_head_hazard_keyword(s) {
+                        if is_paren_type_spec_keyword(s)
+                            && matches!(
+                                st.fn_stage,
+                                FnHeadStage::Start
+                                    | FnHeadStage::SawSpec
+                                    | FnHeadStage::AfterTrailingArrow
+                            )
+                            && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::LParen)))
+                            && let Some(end) = skip_balanced_canon_parens(toks, k + 1)
+                        {
+                            st.ns_prefix_ok = false;
+                            st.is_ns_head = false;
+                            st.extern_stage = 0;
+                            st.saw_type_spec = true;
+                            if st.fn_stage == FnHeadStage::Start {
+                                st.fn_stage = FnHeadStage::SawSpec;
+                            }
+                            st.after_coloncolon = false;
+                            st.after_paste = false;
+                            k = end;
+                        } else {
+                            st.taint();
+                            k += 1;
+                        }
+                    } else if s == "operator" {
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        st.after_paste = false;
+                        if matches!(
+                            st.fn_stage,
+                            FnHeadStage::Start
+                                | FnHeadStage::SawSpec
+                                | FnHeadStage::SawDeclaratorName
+                        ) {
+                            st.fn_stage = FnHeadStage::SawDeclaratorName;
+                            st.prev_was_operator = true;
+                            st.after_coloncolon = false;
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    } else if s == "noexcept" && st.fn_stage == FnHeadStage::AfterParams {
+                        st.prev_was_noexcept = true;
+                        st.after_paste = false;
+                        k += 1;
+                    } else if st.fn_stage == FnHeadStage::AfterParams && is_fn_trailing_keyword(s) {
+                        st.after_paste = false;
+                        k += 1;
+                    } else if is_decl_spec_qualifier(s) {
+                        if s != "inline" {
+                            st.ns_prefix_ok = false;
+                        }
+                        st.extern_stage = 0;
+                        st.after_paste = false;
+                        if st.is_ns_head && s == "inline" {
+                            // `namespace a::inline b { ... }`
+                        } else if matches!(
+                            st.fn_stage,
+                            FnHeadStage::Start
+                                | FnHeadStage::SawSpec
+                                | FnHeadStage::AfterTrailingArrow
+                        ) {
+                            st.after_coloncolon = false;
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    } else if is_builtin_type_keyword(s) {
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        st.after_coloncolon = false;
+                        st.after_paste = false;
+                        if st.prev_was_operator {
+                            st.prev_was_operator = false;
+                        } else if matches!(st.fn_stage, FnHeadStage::Start | FnHeadStage::SawSpec) {
+                            st.saw_type_spec = true;
+                            st.fn_stage = FnHeadStage::SawSpec;
+                        } else if st.fn_stage == FnHeadStage::AfterTrailingArrow {
+                            // Allowed in trailing return type.
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    } else {
+                        st.ns_prefix_ok = false;
+                        st.extern_stage = 0;
+                        if st.is_ns_head {
+                            st.after_coloncolon = false;
+                            st.after_paste = false;
+                        } else if st.prev_was_operator {
+                            st.prev_was_operator = false;
+                            st.after_paste = false;
+                        } else if st.fn_stage == FnHeadStage::Start {
+                            st.saw_type_spec = true;
+                            st.fn_stage = FnHeadStage::SawSpec;
+                            st.after_coloncolon = false;
+                            st.after_paste = false;
+                        } else if st.fn_stage == FnHeadStage::SawSpec {
+                            if st.after_coloncolon || st.after_paste {
+                                st.after_coloncolon = false;
+                                st.after_paste = false;
+                            } else {
+                                st.fn_stage = FnHeadStage::SawDeclaratorName;
+                            }
+                        } else if st.fn_stage == FnHeadStage::SawDeclaratorName {
+                            if st.after_coloncolon || st.after_paste {
+                                st.after_coloncolon = false;
+                                st.after_paste = false;
+                            } else {
+                                // Only a parameter list `(` directly after the
+                                // declarator name (or `::`/`##` continuation)
+                                // may open `InParams`; trailing identifiers
+                                // (`alignas`, `asm`, `__VA_OPT__`, etc.) taint.
+                                st.taint();
+                            }
+                        } else if st.fn_stage == FnHeadStage::AfterTrailingArrow {
+                            st.after_coloncolon = false;
+                            st.after_paste = false;
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    }
+                }
+                CanonTok::Ident(_) => {
+                    // Macro parameter at top level.
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    if st.is_ns_head {
+                        st.after_coloncolon = false;
+                        st.after_paste = false;
+                    } else if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                        st.after_paste = false;
+                    } else if st.fn_stage == FnHeadStage::Start {
+                        st.saw_type_spec = true;
+                        st.fn_stage = FnHeadStage::SawSpec;
+                        st.after_coloncolon = false;
+                        st.after_paste = false;
+                    } else if st.fn_stage == FnHeadStage::SawSpec {
+                        if st.after_coloncolon || st.after_paste {
+                            st.after_coloncolon = false;
+                            st.after_paste = false;
+                        } else {
+                            st.fn_stage = FnHeadStage::SawDeclaratorName;
+                        }
+                    } else if st.fn_stage == FnHeadStage::SawDeclaratorName {
+                        if st.after_coloncolon || st.after_paste {
+                            st.after_coloncolon = false;
+                            st.after_paste = false;
+                        } else {
+                            st.taint();
+                        }
+                    } else if st.fn_stage == FnHeadStage::AfterTrailingArrow {
+                        st.after_coloncolon = false;
+                        st.after_paste = false;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Other(lit) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.after_paste = false;
+                    if st.extern_stage == 1 && lit.starts_with('"') {
+                        st.extern_stage = 2;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.prev_was_noexcept = false;
+                        st.prev_was_operator = false;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::PpNumber(_) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.taint();
+                    k += 1;
                 }
             }
-            k += 1;
         }
-        visiting.remove(&sym);
+
         if !saw_non_transparent {
-            BoundaryEffect::Transparent
-        } else if at_boundary {
+            if saw_unmatched_rbrace {
+                BoundaryEffect::PreservesBoundary
+            } else {
+                BoundaryEffect::Transparent
+            }
+        } else if at_boundary
+            && (allow_unbalanced || brace_depth == 0)
+            && paren_depth == 0
+            && angle_depth == 0
+            && body_paren_brace_depths.is_empty()
+        {
             BoundaryEffect::EndsAtBoundary
         } else {
             BoundaryEffect::NonBoundary
@@ -3277,6 +4114,7 @@ pub(crate) struct ConfigScopeIndex {
     /// Keep the exact snapshot of transitive skipped user headers. The
     /// per-command annotation check must see the same text as placement.
     skipped_sources: Option<Box<SourceManager>>,
+    a7: a7::Index,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -3337,6 +4175,18 @@ pub(crate) struct ConfigScopeIndex {
     /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop
     /// taint, mapped to all their read `#define` sites.
     pure_split_closers: FxHashMap<String, Vec<SplitMacroDefSite>>,
+    /// Candidate macro names for lazy R4 H3 numeric-fallback proofs (empty if
+    /// no candidate exists or if unread skipped-include receipts could not be
+    /// formed fail-closed).
+    numeric_fallback_candidates: FxHashSet<String>,
+    /// Unread user skipped-include A6 receipts merged into every numeric-fallback
+    /// proof (`A6Deps::None` when no unread skipped includes exist,
+    /// `A6Deps::LiveConflict` when an unread site or its enclosing arm was live
+    /// elsewhere).
+    numeric_fallback_unread_inc_a6: A6Deps,
+    /// Lazily built R4 H3 numeric-fallback proofs, initialized via
+    /// `NeutralityIndex::new` only on the first R4 H3 gap hit for a candidate.
+    numeric_fallback_proofs: OnceLock<FxHashMap<String, A6Deps>>,
     conditional_members: FxHashMap<String, conditional_last_member::ClosedChain>,
 }
 
@@ -3452,6 +4302,7 @@ struct SkippedHeaderCache {
     files_lexed: usize,
     bytes_lexed: usize,
     tokens_lexed: usize,
+    any_budget_exceeded: bool,
 }
 
 impl SkippedHeaderCache {
@@ -3464,6 +4315,7 @@ impl SkippedHeaderCache {
             files_lexed: 0,
             bytes_lexed: 0,
             tokens_lexed: 0,
+            any_budget_exceeded: false,
         }
     }
 
@@ -3601,12 +4453,15 @@ impl SkippedHeaderCache {
             || self.bytes_lexed.saturating_add(hdr.text.len()) > MAX_SKIPPED_BYTES
             || self.tokens_lexed >= MAX_SKIPPED_TOKENS
         {
+            self.any_budget_exceeded = true;
             return false;
         }
         let Ok(sfid) = self.scratch_sm.add_virtual(&hdr.search_name, hdr.text.to_string()) else {
+            self.any_budget_exceeded = true;
             return false;
         };
         let Some(len) = self.scratch_sm.file_len(sfid) else {
+            self.any_budget_exceeded = true;
             return false;
         };
         let sbase = self.scratch_sm.loc(sfid, 0);
@@ -3645,6 +4500,7 @@ impl SkippedHeaderCache {
                 self.tokens_lexed += 1;
                 if self.tokens_lexed > MAX_SKIPPED_TOKENS {
                     budget_exceeded = true;
+                    self.any_budget_exceeded = true;
                     break;
                 }
                 if tok.kind == TokKind::Punct(Punct::Hash)
@@ -3978,11 +4834,63 @@ impl SkippedHeaderCache {
     /// not be lexed into `NameTable` (`Opaque` or `budget_exceeded`), meaning
     /// unread `#define`s could exist outside the unit's macro table.
     fn has_any_unread_include(&self) -> bool {
-        self.sites.values().any(|r| matches!(r, SkippedIncSiteResolution::Opaque))
+        self.any_budget_exceeded
+            || self.sites.values().any(|r| matches!(r, SkippedIncSiteResolution::Opaque))
             || self.files.values().any(|raw| {
                 raw.budget_exceeded
                     || raw.child_edges.iter().any(|e| matches!(e, SkippedChildEdge::Opaque))
             })
+    }
+
+    fn has_any_budget_exceeded(&self) -> bool {
+        self.any_budget_exceeded || self.files.values().any(|raw| raw.budget_exceeded)
+    }
+
+    fn has_site(&self, site_hash: Loc) -> bool {
+        self.sites.contains_key(&site_hash)
+    }
+
+    fn file_reaches_unread(
+        &self,
+        key: &SkippedTargetKey,
+        seen: &mut FxHashSet<SkippedTargetKey>,
+    ) -> bool {
+        if !seen.insert(key.clone()) {
+            return false;
+        }
+        let Some(raw) = self.files.get(key) else {
+            return true;
+        };
+        if raw.budget_exceeded {
+            return true;
+        }
+        raw.child_edges.iter().any(|edge| match edge {
+            SkippedChildEdge::Opaque => true,
+            SkippedChildEdge::UserHeader(ckey) => self.file_reaches_unread(ckey, seen),
+            SkippedChildEdge::NotFound | SkippedChildEdge::PlatformSystem { .. } => false,
+        })
+    }
+
+    /// Returns the hash `Loc` of every skipped `#include` site in `self.sites`
+    /// that is directly `Opaque` or transitively reaches an `Opaque` edge or
+    /// budget-exceeded skipped file.
+    fn unread_site_hashes(&self) -> FxHashSet<Loc> {
+        let mut unread = FxHashSet::default();
+        for (&site_hash, res) in &self.sites {
+            let is_unread = match res {
+                SkippedIncSiteResolution::Opaque => true,
+                SkippedIncSiteResolution::UserHeader { root } => {
+                    let mut seen = FxHashSet::default();
+                    self.file_reaches_unread(root, &mut seen)
+                }
+                SkippedIncSiteResolution::NotFound
+                | SkippedIncSiteResolution::PlatformSystem { .. } => false,
+            };
+            if is_unread {
+                unread.insert(site_hash);
+            }
+        }
+        unread
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -4189,14 +5097,14 @@ impl SkippedHeaderCache {
 fn boundary_rank(b: BoundaryEffect) -> u8 {
     match b {
         BoundaryEffect::NonBoundary => 0,
-        BoundaryEffect::Transparent => 1,
+        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => 1,
         BoundaryEffect::EndsAtBoundary => 2,
     }
 }
 
 fn seq_boundary(a: BoundaryEffect, b: BoundaryEffect) -> BoundaryEffect {
     match b {
-        BoundaryEffect::Transparent => a,
+        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => a,
         BoundaryEffect::EndsAtBoundary => BoundaryEffect::EndsAtBoundary,
         BoundaryEffect::NonBoundary => BoundaryEffect::NonBoundary,
     }
@@ -5200,7 +6108,7 @@ fn eval_skipped_file_local(
                 boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
                 i += 1;
             }
-            &ScanEvent::Ident { sym, .. } => {
+            &ScanEvent::Ident { sym, span } => {
                 if let Some(frame) = stack.last_mut() {
                     frame.arm_undef_only = ArmUndefState::Other;
                 }
@@ -5303,6 +6211,8 @@ fn eval_skipped_file_local(
                 let mut arg_unstable = false;
                 let mut arg_stopped = false;
                 let mut arg_scope_kw_or_bracket = false;
+                let mut arg_macro_mention = false;
+                let mut arg_boundary_hazard = false;
                 while matches!(
                     events.get(next_i),
                     Some(ScanEvent::Punct { punct: Punct::LParen, .. })
@@ -5314,6 +6224,7 @@ fn eval_skipped_file_local(
                         interner,
                         table,
                         va_opt_sym,
+                        true,
                         None,
                         None,
                         any_unread_skipped_include,
@@ -5338,6 +6249,12 @@ fn eval_skipped_file_local(
                     }
                     if arg_scan.has_scope_keyword || arg_scan.bracket_unbalanced {
                         arg_scope_kw_or_bracket = true;
+                    }
+                    if arg_scan.has_macro_mention {
+                        arg_macro_mention = true;
+                    }
+                    if arg_scan.has_boundary_arg_hazard {
+                        arg_boundary_hazard = true;
                     }
                     if (arg_scan.has_scope_keyword || arg_scan.has_non_block_head_kw)
                         && let Some(frame) = stack.last_mut()
@@ -5374,6 +6291,12 @@ fn eval_skipped_file_local(
                     is_hot_a5 = false;
                     mention_a5_deps = A5Deps::None;
                     is_unstable = false;
+                } else if entry.a7_closed {
+                    if table.a7.as_ref().is_some_and(|a| !a.use_site(true, span.lo)) {
+                        is_hot = true;
+                        is_hot_a5 = true;
+                        is_unstable = true;
+                    }
                 } else if entry.paste_star {
                     let closed = !entry.unclosable_paste
                         && if num_groups == 0 {
@@ -5452,26 +6375,44 @@ fn eval_skipped_file_local(
                     }
                 }
 
+                let arg_boundary_clean = !arg_hot
+                    && !arg_stopped
+                    && !arg_scope_kw_or_bracket
+                    && !arg_macro_mention
+                    && !arg_boundary_hazard;
+                // An object-like macro directly followed by a `(` group in
+                // running text may end in a function-like macro name that
+                // rescan invokes with that group, so it never establishes or
+                // preserves a declaration boundary.
+                let obj_followed_by_paren = !entry.any_func_like && num_groups != 0;
+                let func_bad_call = entry.any_func_like && (!arg_boundary_clean || num_groups != 1);
+                let boundary_call_shape_ok = !obj_followed_by_paren && !func_bad_call;
                 let beff = if !is_unstable && !entry.paste_star {
-                    entry.boundary_effect
+                    if obj_followed_by_paren
+                        || (func_bad_call
+                            && matches!(
+                                entry.boundary_effect,
+                                BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
+                            ))
+                    {
+                        BoundaryEffect::NonBoundary
+                    } else {
+                        entry.boundary_effect
+                    }
                 } else if static_paste_closed
-                    && entry.first_canon.as_ref().is_some_and(|c| {
-                        matches!(
-                            c.tokens.last(),
-                            Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
-                        )
-                    })
+                    && boundary_call_shape_ok
+                    && entry
+                        .first_canon
+                        .as_ref()
+                        .is_some_and(|c| table.canon_ends_at_boundary(interner, c, true))
                 {
                     BoundaryEffect::EndsAtBoundary
                 } else if !is_hot
-                    && !arg_hot
-                    && !arg_stopped
-                    && !arg_scope_kw_or_bracket
+                    && boundary_call_shape_ok
                     && entry.user_def
                     && !entry.unstable_local
                     && !entry.paste_star
                     && !entry.breaks_b()
-                    && (!entry.any_func_like || num_groups == 1)
                 {
                     entry.guaranteed_boundary_effect
                 } else {
@@ -5479,12 +6420,13 @@ fn eval_skipped_file_local(
                 };
                 if let Some(frame) = stack.last_mut() {
                     match beff {
-                        BoundaryEffect::Transparent => {}
+                        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {}
                         BoundaryEffect::EndsAtBoundary => frame.arm_ends_boundary = true,
                         BoundaryEffect::NonBoundary => frame.arm_ends_boundary = false,
                     }
                 }
-                if beff != BoundaryEffect::Transparent {
+                if !matches!(beff, BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary)
+                {
                     boundary_ops.push(BoundaryOp::Set(beff));
                 }
 
@@ -5597,11 +6539,18 @@ fn build_skipped_file_summary(
 
 impl ConfigScopeIndex {
     #[allow(clippy::too_many_lines)]
-    fn build(ast: &Ast, sm: &SourceManager, pp: &PpRecord, index: &PlacementIndex) -> Self {
+    fn build(
+        ast: &Ast,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        index: &PlacementIndex,
+        enable_a7: bool,
+    ) -> Self {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
                 macro_sites: provenance::Index::default(),
                 skipped_sources: None,
+                a7: a7::Index::default(),
                 has_bmi_image: true,
                 any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
@@ -5624,6 +6573,9 @@ impl ConfigScopeIndex {
                 pragma_pushed_or_popped: FxHashSet::default(),
                 pure_split_openers: FxHashMap::default(),
                 pure_split_closers: FxHashMap::default(),
+                numeric_fallback_candidates: FxHashSet::default(),
+                numeric_fallback_unread_inc_a6: A6Deps::None,
+                numeric_fallback_proofs: OnceLock::new(),
                 conditional_members: FxHashMap::default(),
             };
         };
@@ -5678,6 +6630,9 @@ impl ConfigScopeIndex {
 
         let interner = Interner::new();
         let mut table = NameTable::new();
+        if enable_a7 {
+            table.a7 = Some(Box::default());
+        }
         let mut deferred = Pass1Deferred::default();
 
         // Pass 1a: lex `<built-in>` virtual buffers. Predefines before
@@ -6020,7 +6975,15 @@ impl ConfigScopeIndex {
             &mut table,
             &skipped_cache.scratch_sm,
         );
-        table.finalize(sm, pp, &interner, &cond_arm_map);
+        if let Some(proofs) = table.a7.as_mut() {
+            proofs.unread = skipped_cache.has_any_unread_include();
+        }
+        table.finalize(sm, pp, &interner, &cond_arm_map, opts);
+        if let Some(mut proofs) = table.a7.take() {
+            proofs.locations(ast, sm, pp);
+            proofs.scan(&table, &interner, opts, sm, pp, &raw_instances, &skipped_cache);
+            table.a7 = Some(proofs);
+        }
 
         // Evaluate all discovered skipped `#include` sites against the finalized
         // `NameTable` (memoized per canonical target key, cycle-safe, bounded).
@@ -6250,6 +7213,42 @@ impl ConfigScopeIndex {
                 },
             );
         }
+        let mut numeric_fallback_candidate_syms: FxHashSet<Symbol> = FxHashSet::default();
+        let mut numeric_fallback_candidates: FxHashSet<String> = FxHashSet::default();
+        let mut numeric_fallback_unread_inc_a6 = A6Deps::None;
+        if !table.all_unstable
+            && pp.scope() == PpRecordScope::Full
+            && macro_neutrality_record_complete(pp)
+            && let Some(unread_inc_a6) = collect_unread_skipped_include_receipts(
+                sm,
+                pp,
+                &skipped_cache,
+                &deferred.skipped_inc_sites,
+                &cond_arm_map,
+            )
+        {
+            for row in pp.skipped_macros() {
+                if row.is_define()
+                    && !row.function_like
+                    && let Some(name) = row.name()
+                {
+                    let sym = interner.intern(name);
+                    if let Some(entry) = table.entries.get(&sym)
+                        && entry.unstable
+                        && !entry.hot_a5
+                        && !entry.any_func_like
+                        && !entry.unclosable_paste
+                        && !table.pragma_pushed_or_popped.contains(&sym)
+                        && numeric_fallback_candidate_syms.insert(sym)
+                    {
+                        numeric_fallback_candidates.insert(name.to_owned());
+                    }
+                }
+            }
+            if !numeric_fallback_candidates.is_empty() {
+                numeric_fallback_unread_inc_a6 = unread_inc_a6;
+            }
+        }
         // Build A5+A6 closure proofs for macros whose only A5-Unknown alias
         // definitions or `#undef`s lie inside audited non-taken conditional
         // guards (WP-5317, WP-5325).
@@ -6336,6 +7335,7 @@ impl ConfigScopeIndex {
                 &guarded_alias_proofs,
                 &paired_macro_openers,
                 &paired_macro_closers,
+                &numeric_fallback_candidate_syms,
                 ft_sites,
                 &instances,
                 raw,
@@ -6432,9 +7432,11 @@ impl ConfigScopeIndex {
                     .iter()
                     .any(|&(_, hash, _)| !skipped_cache.sites.contains_key(&hash)),
         );
+        let a7 = table.a7.map(|a| a.finish(&instances)).unwrap_or_default();
         Self {
             skipped_sources: (!skipped_cache.files.is_empty())
                 .then(|| Box::new(skipped_cache.scratch_sm)),
+            a7,
             has_bmi_image,
             any_unread_skipped_include,
             macro_sites: table.macro_sites.finish(&interner),
@@ -6458,9 +7460,136 @@ impl ConfigScopeIndex {
             pragma_pushed_or_popped: table.pragma_pushed_or_popped,
             pure_split_openers,
             pure_split_closers,
+            numeric_fallback_candidates,
+            numeric_fallback_unread_inc_a6,
+            numeric_fallback_proofs: OnceLock::new(),
             conditional_members,
         }
     }
+
+    /// Lazily computes and caches R4 H3 integer-fallback A6 receipts via
+    /// `NeutralityIndex` + `numeric_fallback::prove_definitions` on the first
+    /// gap hit for an admitted candidate macro (WP-5304).
+    ///
+    /// Keeps the fail-closed live-provider check (`has_unconditional_or_guarded_live_def`)
+    /// on the R4 H3 gap path without altering per-command neutrality (`numeric_fallback::prove`).
+    fn numeric_fallback_proof(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        name: &str,
+    ) -> Option<&A6Deps> {
+        if !self.numeric_fallback_candidates.contains(name) {
+            return None;
+        }
+        let proofs = self.numeric_fallback_proofs.get_or_init(|| {
+            let mut neutrality_index = NeutralityIndex::new(ast, sm, pp);
+            let mut proved = FxHashMap::default();
+            for cand in &self.numeric_fallback_candidates {
+                if let Some(&interned) = neutrality_index.all_macro_names.get(cand.as_str())
+                    && neutrality_index.eval_local_root(interned)
+                        == ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                    && has_unconditional_or_guarded_live_def(&neutrality_index, pp, cand)
+                    && let Some(mut deps) = numeric_fallback::prove_definitions(
+                        &neutrality_index,
+                        pp,
+                        &self.cond_arm_map,
+                        cand,
+                    )
+                {
+                    deps.merge(&self.numeric_fallback_unread_inc_a6);
+                    if !deps.is_none() {
+                        proved.insert(cand.clone(), deps);
+                    }
+                }
+            }
+            proved
+        });
+        proofs.get(name)
+    }
+}
+
+/// Returns true iff `name` has a single live file definition whose enclosing
+/// conditionals within its own instance are all `Taken` include guards that do
+/// not mention `name` itself. Kept on the R4 H3 gap path so a conditionally
+/// provided or self-guarded live definition stays fail-closed in gaps without
+/// restricting per-command `numeric_fallback::prove` (WP-5304).
+fn has_unconditional_or_guarded_live_def(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
+    let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else {
+        return false;
+    };
+    let Some((base, _)) = index.sm.entry_bounds(live.hash) else {
+        return false;
+    };
+    let syms = Interner::new();
+    let name_kind = TokKind::Identifier(syms.intern(name));
+    for arm in condition_stack(index.sm, pp, base, live.hash) {
+        let cond = pp.cond(arm);
+        if cond.outcome() != CondOutcome::Taken
+            || !cond.is_guard()
+            || numeric_fallback::range_tokens(
+                index.sm, &syms, index.opts, cond.cond, cond.end, true,
+            )
+            .is_none_or(|tokens| tokens.iter().any(|token| token.kind == name_kind))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Collects exact `WaivedArmTarget::SkippedInclude` receipts for every unread
+/// user skipped `#include` site (direct `Opaque`, skipped `#include_next` /
+/// `#import`, or skipped user header transitively reaching an `Opaque` edge).
+/// Fails closed (`None`) on any skipped-header lexing budget overflow, live
+/// never-entered header, unidentifiable site/arm, or unrepresented unread site;
+/// propagates `LiveElsewhere` into `A6Deps::LiveConflict` so callers fail
+/// closed on `is_admissible()`.
+fn collect_unread_skipped_include_receipts(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    skipped_cache: &SkippedHeaderCache,
+    skipped_inc_sites: &[(Loc, Loc, Option<CondWitness>)],
+    cond_arm_map: &CondArmMap,
+) -> Option<A6Deps> {
+    if skipped_cache.has_any_budget_exceeded() {
+        return None;
+    }
+    let entered_files = collect_entered_files(pp);
+    if has_live_never_entered_header(pp, &entered_files) {
+        return None;
+    }
+    let mut unread_sites = skipped_cache.unread_site_hashes();
+    let mut deps = A6Deps::None;
+    for &(_parent_base, hash, opt_non_live_arm) in skipped_inc_sites {
+        let is_unread = unread_sites.remove(&hash) || !skipped_cache.has_site(hash);
+        if !is_unread {
+            continue;
+        }
+        let (chain, arm) = opt_non_live_arm?;
+        let arm_lookup = cond_arm_map.arm_target(sm, pp, chain, arm);
+        let inc_lookup = cond_arm_map.skipped_include_target(sm, chain, arm, hash);
+        match (arm_lookup, inc_lookup) {
+            (ArmTargetLookup::Unidentifiable, _) | (_, ArmTargetLookup::Unidentifiable) => {
+                return None;
+            }
+            (ArmTargetLookup::LiveElsewhere, _) | (_, ArmTargetLookup::LiveElsewhere) => {
+                deps.insert_lookup(ArmTargetLookup::LiveElsewhere);
+            }
+            (ArmTargetLookup::Target(_), target @ ArmTargetLookup::Target(_)) => {
+                deps.insert_lookup(target);
+            }
+        }
+    }
+    if !unread_sites.is_empty() {
+        return None;
+    }
+    Some(deps)
 }
 
 /// Verifies per-configuration 1-to-1 conditional-arm pairing with identical
@@ -6697,7 +7826,15 @@ pub(crate) fn collect_config_scope_hazards(
         true,
         Some(&mut sink),
     )
-    .unwrap_or_default();
+    .unwrap_or_else(|(reason, _)| {
+        // Preserve verdict equality for any refusal without its own row.
+        sink.push_blocking(simple_hazard(
+            reason,
+            PlacementHazardRule::R3LiveDirectiveOrText,
+            site_of_loc(sm, at),
+        ));
+        Step7Evidence::default()
+    });
     dedup_hazards_in_place(&mut sink.hazards);
     provenance::complete_report(ast, sm, pp, &mut sink.hazards);
     let verdict = if let Some(reason) = sink.first_refusal {
@@ -6708,6 +7845,7 @@ pub(crate) fn collect_config_scope_hazards(
             assumptions: ev.assumptions,
             assumed_external_macros: ev.assumed_external_macros,
             assumed_observed_arms: ev.assumed_observed_arms,
+            assumed_paste_products: ev.assumed_paste_products,
         })
     };
     PlacementHazardReport {
@@ -6733,7 +7871,7 @@ fn check_config_scope(
     allow_conditional_last_member: bool,
     mut sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
+    let cs = a7::scope(ast, sm, pp, index, !matches!(options.a7, super::A7PasteProductPolicy::Off));
     if cs.has_bmi_image {
         if let Some(sink) = sink.as_deref_mut() {
             sink.push_blocking(simple_hazard(
@@ -6891,6 +8029,7 @@ fn check_config_scope(
         })
         .flatten();
     evidence.merge(&check_gap_r4(
+        ast,
         sm,
         pp,
         index,
@@ -6973,6 +8112,7 @@ fn check_config_scope(
         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
         evidence.merge(&check_gap_r4(
+            ast,
             sm,
             pp,
             index,
@@ -7539,7 +8679,12 @@ fn operand_is_open(table: &NameTable, interner: &Interner, operand_idents: &[Sym
         if !visited.insert(sym) {
             continue;
         }
-        if table.is_unstable(sym) || is_fixed_builtin_macro(interner.as_str(sym)) {
+        // A7 proves only text and body sites. In particular it cannot
+        // make an otherwise computed include operand Fixed for E0 or R3.
+        if table.is_unstable(sym)
+            || table.entries.get(&sym).is_some_and(|e| e.a7_closed)
+            || is_fixed_builtin_macro(interner.as_str(sym))
+        {
             return true;
         }
         if let Some(entry) = table.entries.get(&sym) {
@@ -7960,6 +9105,14 @@ fn check_rule_e_on_includer_path(
                 }
             }
             evidence.insert_assumptions(a);
+            cs.a7.record(
+                p_base,
+                hash..hash.with_offset(1),
+                options,
+                &mut evidence,
+                sink.as_deref_mut(),
+                cs.skipped_sources.as_deref(),
+            )?;
         }
         let mut live_k_paths: Vec<Vec<(Loc, Loc)>> = Vec::new();
         let mut a6_k_sites: Vec<(Vec<(Loc, Loc)>, &A6Deps)> = Vec::new();
@@ -8023,6 +9176,14 @@ fn check_rule_e_on_includer_path(
             }
             if a5_policy_admits(options, &site.a5_deps) {
                 evidence.insert_assumptions(site.assumptions);
+                cs.a7.record(
+                    site.parent_base,
+                    site.hash..site.hash.with_offset(1),
+                    options,
+                    &mut evidence,
+                    sink.as_deref_mut(),
+                    cs.skipped_sources.as_deref(),
+                )?;
                 evidence.record_a5(&site.a5_deps, options);
                 if let Some(sink) = sink.as_deref_mut() {
                     sink.record_unknown_a5_deps(
@@ -8369,6 +9530,7 @@ fn check_instance_in_span_exempt(
             }
         };
         extra.insert_assumptions(inst.assumptions_in(lo, at));
+        cs.a7.record(base, lo..at, options, &mut extra, None, None)?;
         return Ok(extra);
     };
 
@@ -8551,6 +9713,7 @@ fn check_instance_in_span_exempt(
     }
 
     extra.insert_assumptions(inst.assumptions_in(lo, at));
+    cs.a7.record(base, lo..at, options, &mut extra, Some(sink), cs.skipped_sources.as_deref())?;
     Ok(extra)
 }
 
@@ -8740,6 +9903,7 @@ fn check_enclosing_openings_r4(
         // extend `g_hi` past the invocation so H3 inspects that mention too.
         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
         evidence.merge(&check_gap_r4(
+            ast,
             sm,
             pp,
             index,
@@ -8850,6 +10014,7 @@ fn is_guard_reentry_guaranteed_skipped(
 /// Checks R4 rules H2, H3, and H4 on gap `[g_lo, g_hi)` within instance `base`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn check_gap_r4(
+    ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
@@ -8893,6 +10058,14 @@ fn check_gap_r4(
 
     let mut evidence = Step7Evidence::default();
 
+    cs.a7.record(
+        base,
+        g_lo..g_hi,
+        options,
+        &mut evidence,
+        sink.as_deref_mut(),
+        cs.skipped_sources.as_deref(),
+    )?;
     // H3 also covers a mention that supplies the last token of the previous
     // sibling (`m.hi == g_lo`), even when `g_lo == g_hi`.
     let m_start = inst.mentions.partition_point(|m| m.hi < g_lo);
@@ -9041,6 +10214,43 @@ fn check_gap_r4(
                         a5_unknown_provenance: Vec::new(),
                         a6_receipt: deps.to_public(),
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    });
+                }
+                continue;
+            }
+            if m.lo >= g_lo
+                && options.a6_observed_configurations
+                && let Some((name, a5_deps)) = m.numeric_fallback_waiver.as_deref()
+                && matches!(a5_deps, A5Deps::Known(names, _) if !names.is_empty())
+                && a5_policy_admits(options, a5_deps)
+                && let Some(a6_deps) = cs.numeric_fallback_proof(ast, sm, pp, name)
+                && a6_deps.is_admissible()
+            {
+                evidence.record_a5(a5_deps, options);
+                evidence.record_a6(a6_deps);
+                if let Some(sink) = sink.as_deref_mut() {
+                    let raising_site = site_of_span(sm, m.lo, m.hi);
+                    let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                        (
+                            site_of_cond(sm, pp, chain),
+                            cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        )
+                    } else {
+                        (raising_site.clone(), Vec::new())
+                    };
+                    sink.push_hazard(PlacementHazard {
+                        reason: reason_for(m.witness),
+                        rule: PlacementHazardRule::R4H3GapMacro,
+                        chain_opener,
+                        raising_site,
+                        arms,
+                        a5_macros: a5_deps.to_public(),
+                        a5_unknown_reason: None,
+                        a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
+                        a6_receipt: a6_deps.to_public(),
+                        waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                            .union(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
                     });
                 }
                 continue;
@@ -9252,6 +10462,16 @@ fn check_gap_r4(
         }
         if inst.is_inside_closed_chain_in(hash, g_lo, g_hi) {
             continue;
+        }
+        if let Some(f) = opt_file {
+            cs.a7.record_file(
+                sm,
+                f,
+                options,
+                &mut evidence,
+                sink.as_deref_mut(),
+                cs.skipped_sources.as_deref(),
+            )?;
         }
         let boundary_ok =
             opt_file.and_then(|f| cs.file_ends_at_boundary.get(&f).copied()).unwrap_or(false);
@@ -10190,6 +11410,8 @@ fn detect_local_undef_brackets(
     cond_mentioned: &FxHashSet<Symbol>,
     table: &mut NameTable,
 ) {
+    const MAX_LOCAL_BRACKET_NESTING: usize = 8;
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum BracketState {
         Unseen,
@@ -10202,6 +11424,34 @@ fn detect_local_undef_brackets(
         state: BracketState,
         ranges: Vec<(Loc, Loc, Loc)>,
         has_outside_ident: bool,
+    }
+
+    fn nesting_depth(
+        sym: Symbol,
+        valid: &FxHashMap<Symbol, CandidateBracket>,
+        body_referrers: &FxHashMap<Symbol, Vec<Symbol>>,
+        visiting: &mut FxHashSet<Symbol>,
+    ) -> Option<usize> {
+        if !visiting.insert(sym) {
+            return None;
+        }
+        let mut best = 0usize;
+        if let Some(refs) = body_referrers.get(&sym) {
+            for &m in refs {
+                if !valid.contains_key(&m) {
+                    visiting.remove(&sym);
+                    return None;
+                }
+                let d = nesting_depth(m, valid, body_referrers, visiting)?;
+                best = best.max(d + 1);
+                if best > MAX_LOCAL_BRACKET_NESTING {
+                    visiting.remove(&sym);
+                    return None;
+                }
+            }
+        }
+        visiting.remove(&sym);
+        Some(best)
     }
 
     if table.all_unstable {
@@ -10233,12 +11483,46 @@ fn detect_local_undef_brackets(
         return;
     }
 
-    // Disqualify any candidate referenced inside ANY `#define` replacement body
-    // (live or skipped, user or platform, command-line or prefix), because
-    // another macro could expand it outside `[define, undef)`.
-    for e in table.entries.values() {
-        for r in &e.body_refs {
-            candidates.remove(r);
+    // Allow a local-bracket candidate `H` to be referenced in another macro
+    // `M`'s `#define` body ONLY when `M` is itself a local-bracket candidate
+    // (not `H` itself) whose every bracket interval is strictly nested inside
+    // one of `H`'s own brackets (WP-5334). Any non-candidate or self-referrer
+    // disqualifies `H` immediately (preserving WP-5314's fail-closed invariant).
+    let mut body_referrers: FxHashMap<Symbol, Vec<Symbol>> = FxHashMap::default();
+    let mut disqualified_by_ref: FxHashSet<Symbol> = FxHashSet::default();
+    for (&owner, e) in &table.entries {
+        for &r in &e.body_refs {
+            if !candidates.contains(&r) {
+                continue;
+            }
+            if owner == r || !candidates.contains(&owner) {
+                disqualified_by_ref.insert(r);
+            } else {
+                let refs = body_referrers.entry(r).or_default();
+                if !refs.contains(&owner) {
+                    refs.push(owner);
+                }
+            }
+        }
+    }
+    for sym in disqualified_by_ref {
+        candidates.remove(&sym);
+    }
+    loop {
+        let drop: Vec<Symbol> = candidates
+            .iter()
+            .copied()
+            .filter(|sym| {
+                body_referrers
+                    .get(sym)
+                    .is_some_and(|refs| refs.iter().any(|m| !candidates.contains(m)))
+            })
+            .collect();
+        if drop.is_empty() {
+            break;
+        }
+        for sym in drop {
+            candidates.remove(&sym);
         }
     }
     if candidates.is_empty() {
@@ -10413,10 +11697,11 @@ fn detect_local_undef_brackets(
         }
     }
 
+    let mut valid: FxHashMap<Symbol, CandidateBracket> = FxHashMap::default();
     for (sym, cb) in states {
         if cb.state == BracketState::Closed
             && !cb.ranges.is_empty()
-            && let Some(e) = table.entries.get_mut(&sym)
+            && let Some(e) = table.entries.get(&sym)
         {
             // When named on the command line (`-D`/`-U`), require a single
             // canonically identical bracket with zero outside mentions so a
@@ -10424,8 +11709,57 @@ fn detect_local_undef_brackets(
             if e.cmdline && (cb.ranges.len() != 1 || e.has_differing_defs || cb.has_outside_ident) {
                 continue;
             }
+            valid.insert(sym, cb);
+        }
+    }
+
+    // Strict bracket nesting + single-canonical-definition + bounded-depth
+    // pruning for closed-bracket helpers referenced by other `#define` bodies
+    // (WP-5334).
+    loop {
+        let drop: Vec<Symbol> = valid
+            .keys()
+            .copied()
+            .filter(|&h| {
+                let Some(refs) = body_referrers.get(&h) else {
+                    return false;
+                };
+                if refs.is_empty() {
+                    return false;
+                }
+                if table.entries.get(&h).is_none_or(|e| e.has_differing_defs) {
+                    return true;
+                }
+                let h_ranges = &valid[&h].ranges;
+                for &m in refs {
+                    let Some(m_cb) = valid.get(&m) else {
+                        return true;
+                    };
+                    let all_nested = m_cb.ranges.iter().all(|&(m_base, m_def, m_undef)| {
+                        h_ranges.iter().any(|&(h_base, h_def, h_undef)| {
+                            m_base == h_base && h_def < m_def && m_undef < h_undef
+                        })
+                    });
+                    if !all_nested {
+                        return true;
+                    }
+                }
+                nesting_depth(h, &valid, &body_referrers, &mut FxHashSet::default()).is_none()
+            })
+            .collect();
+        if drop.is_empty() {
+            break;
+        }
+        for sym in drop {
+            valid.remove(&sym);
+        }
+    }
+
+    for (sym, cb) in valid {
+        if let Some(e) = table.entries.get_mut(&sym) {
             e.local_bracket_candidate = true;
             e.local_bracket_ranges = cb.ranges;
+            e.local_bracket_referrers = body_referrers.remove(&sym).unwrap_or_default();
         }
     }
 }
@@ -11758,7 +13092,7 @@ fn tok_to_body_tok(kind: TokKind) -> BodyTok {
 
 /// Parses a `#define` line in user text (or `<command line>`) into `NameTable`.
 /// Returns `Some(name)` on a well-formed directive, `None` otherwise.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn parse_user_define_into_table(
     sm: &SourceManager,
     interner: &Interner,
@@ -11788,10 +13122,16 @@ fn parse_user_define_into_table(
     let mut body: Vec<BodyTok> = Vec::new();
     let mut pragma_targets: Vec<Symbol> = Vec::new();
     let mut atoms = Vec::new();
+    let mut derived = Vec::new();
+    let mut spans = Vec::new();
     let mut cur = pparams.first_body_tok;
 
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
         atoms.push(cond_reach::Atom::read(sm, interner, cur));
+        if table.a7.is_some() {
+            spans.push(cur.span);
+        }
+        derived.push(derived_tests::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         match cur.kind {
             TokKind::Identifier(sym) => {
@@ -11845,10 +13185,14 @@ fn parse_user_define_into_table(
         pparams.func_like,
         pragma_targets,
     );
-    if !cmdline {
-        let hash = def_site.as_ref().filter(|_| !in_prefix).map(|site| site.1);
-        table.reach.user(name, &pparams, atoms, hash);
+    // A -D replacement can supply a callee, alias or paste operand.
+    // Its tokens participate in reach, but it cannot bind the name in C'.
+    let hash = def_site.as_ref().filter(|_| !cmdline && !in_prefix).map(|site| site.1);
+    table.reach.user(name, &pparams, atoms, hash);
+    if let Some(proofs) = table.a7.as_mut() {
+        proofs.note_body(sm, name, &pparams.params, &derived, &spans, a6_prov);
     }
+    table.derived_tests.define(name, &pparams, derived, in_prefix);
     let canon = CanonDef {
         func_like: pparams.func_like,
         variadic: pparams.variadic,
@@ -11871,8 +13215,8 @@ fn parse_user_define_into_table(
     Some(name)
 }
 
-/// Parses a `#define` line in platform text (TU-scope system headers and
-/// `<built-in>` predefines) without allocating canonical token strings.
+/// Parses a `#define` line in platform text, retaining paste operands
+/// for tests written in user files.
 fn parse_platform_define_into_table(
     sm: &SourceManager,
     interner: &Interner,
@@ -11892,10 +13236,12 @@ fn parse_platform_define_into_table(
 
     let mut body: Vec<BodyTok> = Vec::new();
     let mut atoms = Vec::new();
+    let mut derived = Vec::new();
     let mut cur = pparams.first_body_tok;
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
         check_platform_pragma_literal(sm, interner, cur, opts, table);
         atoms.push(cond_reach::Atom::read(sm, interner, cur));
+        derived.push(derived_tests::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         cur = lexer.next();
     }
@@ -11914,6 +13260,7 @@ fn parse_platform_define_into_table(
         table.opaque_platform_attribute = true;
     }
     table.reach.platform(name, &pparams, atoms, origin);
+    table.derived_tests.define(name, &pparams, derived, false);
     table.record_platform_define(name, parsed);
 }
 
@@ -12689,6 +14036,7 @@ fn analyze_instance(
     guarded_alias_proofs: &FxHashMap<Symbol, (A5Deps, A6Deps)>,
     paired_macro_openers: &FxHashMap<Symbol, PairedMacroSig>,
     paired_macro_closers: &FxHashMap<Symbol, PairedMacroSig>,
+    numeric_fallback_candidates: &FxHashSet<Symbol>,
     ft_assumption_sites: &[Loc],
     done_children: &FxHashMap<Loc, InstanceScan>,
     raw: &RawInstance,
@@ -13414,7 +14762,8 @@ fn analyze_instance(
                                 frame.arm_impossible_unresolvable = true;
                             }
                             match boundary {
-                                BoundaryEffect::Transparent => {}
+                                BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {
+                                }
                                 BoundaryEffect::EndsAtBoundary => at_boundary = true,
                                 BoundaryEffect::NonBoundary => at_boundary = false,
                             }
@@ -13466,7 +14815,8 @@ fn analyze_instance(
                                 frame.arm_a6_deps.merge(&inc_a6);
                             }
                             match boundary {
-                                BoundaryEffect::Transparent => {}
+                                BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {
+                                }
                                 BoundaryEffect::EndsAtBoundary => at_boundary = true,
                                 BoundaryEffect::NonBoundary => at_boundary = false,
                             }
@@ -14194,6 +15544,8 @@ fn analyze_instance(
                 let mut arg_unstable = false;
                 let mut arg_stopped = false;
                 let mut arg_scope_kw_or_bracket = false;
+                let mut arg_macro_mention = false;
+                let mut arg_boundary_hazard = false;
                 let mut arg_via_a6_ok = true;
                 let mut arg_used_guarded_alias = false;
                 let mut arg_via_a6_a5 = A5Deps::None;
@@ -14209,6 +15561,7 @@ fn analyze_instance(
                         interner,
                         table,
                         va_opt_sym,
+                        false,
                         Some(guarded_alias_proofs),
                         Some(raw.base),
                         any_uncertified_skipped_include,
@@ -14251,6 +15604,12 @@ fn analyze_instance(
                     }
                     if arg_scan.has_scope_keyword || arg_scan.bracket_unbalanced {
                         arg_scope_kw_or_bracket = true;
+                    }
+                    if arg_scan.has_macro_mention {
+                        arg_macro_mention = true;
+                    }
+                    if arg_scan.has_boundary_arg_hazard {
+                        arg_boundary_hazard = true;
                     }
                     if (arg_scan.has_scope_keyword || arg_scan.has_non_block_head_kw)
                         && let Some(frame) = cond_stack.last_mut()
@@ -14296,6 +15655,14 @@ fn analyze_instance(
                     is_unstable_a6 = false;
                     mention_a6_deps = A6Deps::None;
                     witness = None;
+                } else if entry.a7_closed {
+                    if table.a7.as_ref().is_some_and(|a| !a.use_site(false, span.lo)) {
+                        is_hot = true;
+                        is_hot_a5 = true;
+                        is_unstable = true;
+                        is_unstable_a6 = true;
+                        hot_cause = Some(HazardCause::UserPaste);
+                    }
                 } else if entry.paste_star {
                     // Rule P on `n` itself: if `paste*(n)` holds, it must be closed
                     // (not `unclosable_paste`, either bare with `!any_func_like` or
@@ -14410,6 +15777,7 @@ fn analyze_instance(
                                     .then(|| Box::new(pair_a5_deps)),
                                 guaranteed_boundary: false,
                                 a6_deps: mention_a6,
+                                numeric_fallback_waiver: None,
                             });
                             at_boundary = boundary_ok;
                             if all_live {
@@ -14472,6 +15840,7 @@ fn analyze_instance(
                             matched_paired_closer_a5: None,
                             guaranteed_boundary: false,
                             a6_deps: opener_a6.map(Box::new),
+                            numeric_fallback_waiver: None,
                         });
                         // Opener expands either to `{` (boundary) or empty (preserves `at_boundary`).
                         i = next_i;
@@ -14584,23 +15953,50 @@ fn analyze_instance(
                     all_assumptions.insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
                 }
 
-                // Locally-Fixed, non-hot, Rule-B-clean user macro invocation
-                // whose expansion is guaranteed to end at `;` or `}` in every
-                // configuration `C'` (even when its body mentions a non-hot
-                // transparent platform macro such as `static_assert`, WP-5275).
-                let guaranteed_boundary = !is_hot
-                    && !arg_hot
+                // Locally-Fixed or closed-bracket, non-hot, Rule-B-clean user
+                // macro invocation whose expansion is guaranteed to end at a
+                // complete declaration boundary (`;` or complete namespace/
+                // linkage/function-definition `}`) in every configuration `C'`,
+                // with clean non-macro arguments (WP-5275, WP-5334).
+                let arg_boundary_clean = !arg_hot
                     && !arg_stopped
                     && !arg_scope_kw_or_bracket
+                    && !arg_macro_mention
+                    && !arg_boundary_hazard;
+                // An object-like macro directly followed by a `(` group in
+                // running text may end in a function-like macro name that
+                // rescan invokes with that group, so it never establishes or
+                // preserves a declaration boundary.
+                let obj_followed_by_paren = !entry.any_func_like && num_groups != 0;
+                let func_bad_call = entry.any_func_like && (!arg_boundary_clean || num_groups != 1);
+                let boundary_call_shape_ok = !obj_followed_by_paren && !func_bad_call;
+                let guaranteed_boundary = !is_hot
+                    && boundary_call_shape_ok
                     && entry.user_def
                     && !entry.unstable_local
                     && !entry.paste_star
                     && !entry.breaks_b()
-                    && (!entry.any_func_like || num_groups == 1)
                     && matches!(entry.guaranteed_boundary_effect, BoundaryEffect::EndsAtBoundary);
 
                 let mention_a6_opt = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
                     .then(|| Box::new(mention_a6_deps.clone()));
+
+                let numeric_fallback_waiver = if is_unstable
+                    && num_groups == 0
+                    && !arg_hot
+                    && !arg_unstable
+                    && !arg_stopped
+                    && !entry.hot_a5
+                    && !entry.any_func_like
+                    && !entry.unclosable_paste
+                    && !table.all_unstable
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && numeric_fallback_candidates.contains(&sym)
+                {
+                    Some(Box::new((interner.as_str(sym).to_owned(), mention_a5_deps.clone())))
+                } else {
+                    None
+                };
 
                 mentions.push(MentionRecord {
                     lo: span.lo,
@@ -14611,6 +16007,7 @@ fn analyze_instance(
                     matched_paired_closer_a5: None,
                     guaranteed_boundary,
                     a6_deps: mention_a6_opt,
+                    numeric_fallback_waiver,
                 });
 
                 // R1: check `Hot` mention inside any non-guard conditional arm.
@@ -14742,8 +16139,18 @@ fn analyze_instance(
 
                 // Update declaration-boundary state.
                 if !is_unstable && !entry.paste_star {
-                    match entry.boundary_effect {
-                        BoundaryEffect::Transparent => {}
+                    let eff = if obj_followed_by_paren
+                        || (func_bad_call
+                            && matches!(
+                                entry.boundary_effect,
+                                BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
+                            )) {
+                        BoundaryEffect::NonBoundary
+                    } else {
+                        entry.boundary_effect
+                    };
+                    match eff {
+                        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {}
                         BoundaryEffect::EndsAtBoundary => {
                             at_boundary = true;
                             if all_live {
@@ -14760,12 +16167,11 @@ fn analyze_instance(
                         }
                     }
                 } else if static_paste_closed
-                    && entry.first_canon.as_ref().is_some_and(|c| {
-                        matches!(
-                            c.tokens.last(),
-                            Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
-                        )
-                    })
+                    && boundary_call_shape_ok
+                    && entry
+                        .first_canon
+                        .as_ref()
+                        .is_some_and(|c| table.canon_ends_at_boundary(interner, c, true))
                 {
                     at_boundary = true;
                     if all_live {
@@ -14783,14 +16189,14 @@ fn analyze_instance(
                             && entry.live_user_def
                             && let Some(lcanon) = &entry.live_first_canon
                         {
-                            if lcanon.tokens.is_empty() {
+                            if lcanon.tokens.is_empty() && !obj_followed_by_paren {
                                 if live_at_boundary {
                                     live_boundary_a6_deps.merge(&mention_a6_deps);
                                 }
-                            } else if matches!(
-                                lcanon.tokens.last(),
-                                Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
-                            ) {
+                            } else if !lcanon.tokens.is_empty()
+                                && boundary_call_shape_ok
+                                && table.canon_ends_at_boundary(interner, lcanon, false)
+                            {
                                 live_at_boundary = true;
                                 live_boundary_a6_deps = mention_a6_deps;
                             } else {
@@ -14935,7 +16341,7 @@ fn eval_static_paste_mention(
                 pragma_op_sym,
                 va_opt_sym,
                 defined_sym,
-                buf,
+                &buf,
             ) {
                 return false;
             }
@@ -15054,6 +16460,121 @@ fn is_non_block_head_keyword(s: &str) -> bool {
     )
 }
 
+/// Skips a balanced `(...)` group in canonical tokens starting at `toks[lparen]`,
+/// returning the index just past the matching `)`.
+fn skip_balanced_canon_parens(toks: &[CanonTok], lparen: usize) -> Option<usize> {
+    if !matches!(toks.get(lparen), Some(CanonTok::Punct(Punct::LParen))) {
+        return None;
+    }
+    let mut depth = 1u32;
+    let mut j = lparen + 1;
+    while j < toks.len() && depth > 0 {
+        match toks[j] {
+            CanonTok::Punct(Punct::LParen) => depth += 1,
+            CanonTok::Punct(Punct::RParen) => depth -= 1,
+            _ => {}
+        }
+        j += 1;
+    }
+    (depth == 0).then_some(j)
+}
+
+/// Type-definition keywords whose `{ ... }` requires a trailing `;` (WP-5334).
+fn is_type_def_keyword(s: &str) -> bool {
+    matches!(s, "class" | "struct" | "union" | "enum")
+}
+
+/// Declaration-specifier qualifiers and storage/function specifiers that never
+/// act as a function declarator name (WP-5334).
+fn is_decl_spec_qualifier(s: &str) -> bool {
+    matches!(
+        s,
+        "const"
+            | "volatile"
+            | "inline"
+            | "static"
+            | "extern"
+            | "constexpr"
+            | "consteval"
+            | "constinit"
+            | "virtual"
+            | "explicit"
+            | "friend"
+            | "mutable"
+            | "thread_local"
+            | "register"
+            | "typename"
+            | "restrict"
+            | "__restrict"
+            | "__restrict__"
+            | "__inline"
+            | "__inline__"
+            | "__extension__"
+    )
+}
+
+/// Builtin type keywords that set a type specifier without acting as a function
+/// declarator name (preventing `int (n) {}` / `const int (n) {}`, WP-5334).
+fn is_builtin_type_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "auto"
+            | "void"
+            | "bool"
+            | "char"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "wchar_t"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "__int128"
+            | "__float128"
+            | "_Bool"
+            | "_Complex"
+            | "_Imaginary"
+    )
+}
+
+/// Parenthesized type-specifier keywords (`decltype(...)`, `typeof(...)`) whose
+/// balanced `(...)` is a type specifier, never a function parameter list (WP-5334).
+fn is_paren_type_spec_keyword(s: &str) -> bool {
+    matches!(s, "decltype" | "__decltype" | "typeof" | "__typeof" | "__typeof__" | "typeof_unqual")
+}
+
+/// Declaration-head keywords that cannot safely appear inside arguments
+/// substituted into a complete-declaration head (WP-5334).
+fn is_decl_head_hazard_keyword(s: &str) -> bool {
+    is_paren_type_spec_keyword(s)
+        || matches!(
+            s,
+            "sizeof"
+                | "alignof"
+                | "_Alignof"
+                | "alignas"
+                | "_Alignas"
+                | "asm"
+                | "__asm__"
+                | "__asm"
+                | "__VA_OPT__"
+                | "static_assert"
+                | "_Static_assert"
+                | "__attribute__"
+                | "__attribute"
+                | "__declspec"
+        )
+}
+
+/// Trailing function-head qualifiers permitted between `)` and `{` (WP-5334).
+fn is_fn_trailing_keyword(s: &str) -> bool {
+    matches!(s, "const" | "volatile" | "override" | "final" | "mutable")
+}
+
 /// Returns `Some(brace_count)` iff `canon` is an object-like empty definition
 /// (`Some(0)`) or one or more pure `[inline] namespace [ident (:: [inline] ident)*] {`
 /// openers (no declarations, attributes, closing braces, `extern`, or `##`).
@@ -15123,21 +16644,33 @@ fn is_pure_rbraces_or_empty(canon: &CanonDef) -> Option<usize> {
     }
 }
 
-fn pasted_result_is_closed(
-    interner: &Interner,
-    opts: LexOptions,
-    table: &NameTable,
-    pragma_op_sym: Symbol,
-    va_opt_sym: Symbol,
-    defined_sym: Symbol,
-    buf: String,
-) -> bool {
+/// These two ASCII subsets have identical tokenization in every supported
+/// lexical mode. Leave digit separators, signs, Unicode and extensions to
+/// the unit's lexer. This is the common path for both strings of identifiers
+/// and pp-numbers with a literal suffix.
+fn lex_paste(interner: &Interner, opts: LexOptions, buf: &str) -> Option<TokKind> {
+    let first = *buf.as_bytes().first()?;
+    if (first == b'_' || first.is_ascii_alphabetic())
+        && buf.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+    {
+        return Some(TokKind::Identifier(interner.intern(buf)));
+    }
+    if (first.is_ascii_digit()
+        || (first == b'.' && buf.as_bytes().get(1).is_some_and(u8::is_ascii_digit)))
+        && buf.bytes().all(|b| matches!(b, b'_' | b'.') || b.is_ascii_alphanumeric())
+    {
+        return Some(TokKind::PpNumber);
+    }
+    lex_paste_fallback(interner, opts, buf.to_owned())
+}
+
+fn lex_paste_fallback(interner: &Interner, opts: LexOptions, buf: String) -> Option<TokKind> {
     if buf.is_empty() {
-        return false;
+        return None;
     }
     let scratch_sm = SourceManager::new();
     let Ok(fid) = scratch_sm.add_virtual("<paste>", buf) else {
-        return false;
+        return None;
     };
     let len = scratch_sm.file_len(fid).unwrap_or(0);
     let mut lx =
@@ -15145,9 +16678,22 @@ fn pasted_result_is_closed(
     let t1 = lx.next();
     let t2 = lx.next();
     if t2.kind != TokKind::Eof || !lx.diagnostics().is_empty() {
-        return false;
+        return None;
     }
-    match t1.kind {
+    Some(t1.kind)
+}
+
+fn pasted_result_is_closed(
+    interner: &Interner,
+    opts: LexOptions,
+    table: &NameTable,
+    pragma_op_sym: Symbol,
+    va_opt_sym: Symbol,
+    defined_sym: Symbol,
+    buf: &str,
+) -> bool {
+    let Some(kind) = lex_paste(interner, opts, buf) else { return false };
+    match kind {
         TokKind::PpNumber => true,
         TokKind::Identifier(psym) => {
             let p_str = interner.as_str(psym);
@@ -15383,6 +16929,8 @@ struct GroupScanResult {
     all_pieces_end_pp_number: bool,
     has_scope_keyword: bool,
     has_non_block_head_kw: bool,
+    has_macro_mention: bool,
+    has_boundary_arg_hazard: bool,
     bracket_unbalanced: bool,
     stopped_early: bool,
 }
@@ -15400,6 +16948,7 @@ fn scan_macro_group(
     interner: &Interner,
     table: &NameTable,
     va_opt_sym: Symbol,
+    scratch: bool,
     guarded_alias_proofs: Option<&FxHashMap<Symbol, (A5Deps, A6Deps)>>,
     inst_base: Option<Loc>,
     any_unread_skipped_include: bool,
@@ -15425,6 +16974,8 @@ fn scan_macro_group(
     let mut all_pieces_end_pp_number = true;
     let mut has_scope_keyword = false;
     let mut has_non_block_head_kw = false;
+    let mut has_macro_mention = false;
+    let mut has_boundary_arg_hazard = false;
     let mut bracket_unbalanced = false;
 
     let mut at_piece_start = true;
@@ -15485,6 +17036,8 @@ fn scan_macro_group(
                     all_pieces_end_pp_number: false,
                     has_scope_keyword,
                     has_non_block_head_kw,
+                    has_macro_mention,
+                    has_boundary_arg_hazard: true,
                     bracket_unbalanced: true,
                     stopped_early: true,
                 };
@@ -15493,6 +17046,7 @@ fn scan_macro_group(
                 set_hot(HazardCause::Other, true);
                 has_unstable = true;
                 has_unstable_a6 = true;
+                has_boundary_arg_hazard = true;
                 literal_only = false;
                 cur_piece_last_pp = false;
                 prev_was_def_or_open = false;
@@ -15502,6 +17056,7 @@ fn scan_macro_group(
             &ScanEvent::Punct { punct, hi, .. } => match punct {
                 Punct::LParen => {
                     paren_depth += 1;
+                    has_boundary_arg_hazard = true;
                     literal_only = false;
                     cur_piece_last_pp = false;
                     let counted = prev_was_def_or_open
@@ -15565,6 +17120,8 @@ fn scan_macro_group(
                             all_pieces_end_pp_number,
                             has_scope_keyword,
                             has_non_block_head_kw,
+                            has_macro_mention,
+                            has_boundary_arg_hazard,
                             bracket_unbalanced,
                             stopped_early: false,
                         };
@@ -15576,6 +17133,7 @@ fn scan_macro_group(
                     prev_was_rparen = !closed_va_opt;
                 }
                 Punct::LBrace => {
+                    has_boundary_arg_hazard = true;
                     literal_only = false;
                     cur_piece_last_pp = false;
                     stack.push(BracketFrame::Brace);
@@ -15584,6 +17142,7 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
                 Punct::RBrace => {
+                    has_boundary_arg_hazard = true;
                     if bracket_depths.last().is_some_and(|&d| d == stack.len()) {
                         bracket_unbalanced = true;
                     }
@@ -15599,6 +17158,7 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
                 Punct::LSquare => {
+                    has_boundary_arg_hazard = true;
                     bracket_depths.push(stack.len());
                     literal_only = false;
                     cur_piece_last_pp = false;
@@ -15607,9 +17167,18 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
                 Punct::RSquare => {
+                    has_boundary_arg_hazard = true;
                     if bracket_depths.pop() != Some(stack.len()) {
                         bracket_unbalanced = true;
                     }
+                    literal_only = false;
+                    cur_piece_last_pp = false;
+                    at_piece_start = false;
+                    prev_was_def_or_open = false;
+                    prev_was_rparen = false;
+                }
+                Punct::Equal | Punct::Semi => {
+                    has_boundary_arg_hazard = true;
                     literal_only = false;
                     cur_piece_last_pp = false;
                     at_piece_start = false;
@@ -15660,13 +17229,24 @@ fn scan_macro_group(
                 let sym_str = interner.as_str(sym);
                 if is_scope_keyword(sym_str) {
                     has_scope_keyword = true;
+                    has_boundary_arg_hazard = true;
                 }
                 if is_non_block_head_keyword(sym_str) {
                     has_non_block_head_kw = true;
+                    has_boundary_arg_hazard = true;
+                }
+                if is_decl_head_hazard_keyword(sym_str) {
+                    has_boundary_arg_hazard = true;
+                }
+                if is_fixed_builtin_macro(sym_str) || is_context_sensitive_builtin(sym_str) {
+                    has_macro_mention = true;
                 }
                 if let Some(ae) = table.entries.get(&sym)
                     && !ae.is_provably_undef_at(inst_base, span.lo, any_unread_skipped_include)
                 {
+                    if ae.has_def() || ae.cmdline || ae.tested {
+                        has_macro_mention = true;
+                    }
                     if ae.has_scope_keyword {
                         has_scope_keyword = true;
                     }
@@ -15713,7 +17293,15 @@ fn scan_macro_group(
                     }
                     // Rule P on `paste*` references inside a mention's group
                     // (including inside shielded groups).
+                    if ae.a7_closed
+                        && table.a7.as_ref().is_some_and(|a| !a.use_site(scratch, span.lo))
+                    {
+                        set_hot(HazardCause::UserPaste, true);
+                        has_unstable = true;
+                        has_unstable_a6 = true;
+                    }
                     if ae.paste_star
+                        && !ae.a7_closed
                         && (ae.unclosable_paste
                             || !is_closed_mention_paste_ref(
                                 events,
@@ -15781,6 +17369,8 @@ fn scan_macro_group(
         all_pieces_end_pp_number: false,
         has_scope_keyword,
         has_non_block_head_kw,
+        has_macro_mention,
+        has_boundary_arg_hazard: true,
         bracket_unbalanced: true,
         stopped_early: true,
     }
@@ -15914,6 +17504,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
         }
@@ -15952,6 +17543,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
         }
@@ -16254,32 +17846,34 @@ fn is_literal_suffix_paste(param: Symbol, body: [TokKind; 3], syms: &Interner) -
     else {
         return false;
     };
-    left == param
-        && suffix != param
-        && matches!(
-            syms.as_str(suffix),
-            "u" | "U"
-                | "l"
-                | "L"
-                | "ll"
-                | "LL"
-                | "ul"
-                | "uL"
-                | "Ul"
-                | "UL"
-                | "lu"
-                | "lU"
-                | "Lu"
-                | "LU"
-                | "ull"
-                | "uLL"
-                | "Ull"
-                | "ULL"
-                | "llu"
-                | "llU"
-                | "LLu"
-                | "LLU"
-        )
+    left == param && suffix != param && is_integer_suffix(syms.as_str(suffix))
+}
+
+fn is_integer_suffix(suffix: &str) -> bool {
+    matches!(
+        suffix,
+        "u" | "U"
+            | "l"
+            | "L"
+            | "ll"
+            | "LL"
+            | "ul"
+            | "uL"
+            | "Ul"
+            | "UL"
+            | "lu"
+            | "lU"
+            | "Lu"
+            | "LU"
+            | "ull"
+            | "uLL"
+            | "Ull"
+            | "ULL"
+            | "llu"
+            | "llU"
+            | "LLu"
+            | "LLU"
+    )
 }
 
 /// Reads only an exact physical definition of the suffix helper from a
@@ -16348,6 +17942,7 @@ fn analyze_pp_def_neutrality<'a>(
     index: &NeutralityIndex<'a>,
     name: &str,
     d: &kiln_pp::Definition,
+    close_paste: impl FnOnce() -> bool,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     if d.def.is_builtin() {
         return if is_fixed_builtin_macro(name) {
@@ -16360,12 +17955,12 @@ fn analyze_pp_def_neutrality<'a>(
     let params = d.def.params();
     let variadic_param = if d.def.is_variadic() { params.last().copied() } else { None };
 
-    analyze_replacement(index, index.syms, name, params, variadic_param, &body)
+    analyze_replacement(index, index.syms, name, params, variadic_param, &body, close_paste)
 }
 
 /// Share the structural checks between live bodies and exact relexes. A skipped
 /// body uses a private interner, so its identifiers never escape this check.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_replacement<'a>(
     index: &NeutralityIndex<'_>,
     syms: &'a Interner,
@@ -16373,6 +17968,7 @@ fn analyze_replacement<'a>(
     params: &[Symbol],
     variadic_param: Option<Symbol>,
     body: &[Token],
+    close_paste: impl FnOnce() -> bool,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     let sm = index.sm;
     let opts = index.opts;
@@ -16535,7 +18131,9 @@ fn analyze_replacement<'a>(
 
     let unresolved_bare_alias = token_body_bare_alias_target(syms, name, params, body)
         .is_some_and(|target| !all_macro_names.contains(target));
-    let unknown = if has_paste {
+    // Closing the paste does not discharge an independent unresolved
+    // alias, even when both occur in one definition.
+    let unknown = if has_paste && !close_paste() {
         Some(UnknownNeutralityReason::TokenPaste)
     } else if unresolved_bare_alias {
         Some(UnknownNeutralityReason::MacroAlias)
@@ -16558,6 +18156,7 @@ fn analyze_replacement<'a>(
 /// - If every referenced macro closes to `HeadNeutral` and the body itself is
 ///   balanced and head-neutral, the referring macro closes to `HeadNeutral`.
 struct NeutralityIndex<'a> {
+    ast: &'a Ast,
     sm: &'a SourceManager,
     syms: &'a Interner,
     opts: LexOptions,
@@ -16567,7 +18166,11 @@ struct NeutralityIndex<'a> {
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
+    enumerator_locs: OnceCell<FxHashMap<Symbol, Vec<Loc>>>,
+    enum_alias_untested: OnceCell<enum_alias::UntestedCache>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
+    a7: Option<(&'a a7::Index, &'a super::A7PasteProductPolicy)>,
+    assumed_products: Option<BTreeSet<String>>,
 }
 
 impl<'a> NeutralityIndex<'a> {
@@ -16617,6 +18220,7 @@ impl<'a> NeutralityIndex<'a> {
             literal_suffix_helpers.remove(ename);
         }
         Self {
+            ast,
             sm,
             syms,
             opts,
@@ -16626,7 +18230,11 @@ impl<'a> NeutralityIndex<'a> {
             push_pop_names,
             all_macro_names,
             literal_suffix_helpers,
+            enumerator_locs: OnceCell::new(),
+            enum_alias_untested: OnceCell::new(),
             memo: FxHashMap::default(),
+            a7: None,
+            assumed_products: None,
         }
     }
 
@@ -16689,7 +18297,23 @@ impl<'a> NeutralityIndex<'a> {
                         any_obj = true;
                     }
                 }
-                let (nn, unk, refs) = analyze_pp_def_neutrality(self, name, d);
+                let a7 = self.a7;
+                let mut admitted = None;
+                let (nn, mut unk, refs) = analyze_pp_def_neutrality(self, name, d, || {
+                    let Some((proofs, policy)) = a7 else { return false };
+                    let Some(names) = proofs.admit_command(name, policy) else { return false };
+                    admitted = Some(names.iter().cloned().collect::<Vec<_>>());
+                    true
+                });
+                if let Some(names) = admitted {
+                    self.assumed_products.get_or_insert_with(BTreeSet::new).extend(names);
+                }
+                if nn.is_none()
+                    && unk == Some(UnknownNeutralityReason::MacroAlias)
+                    && enum_alias::prove_def(self, name, d)
+                {
+                    unk = None;
+                }
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
@@ -16972,6 +18596,7 @@ pub(crate) fn external_macro_neutrality(
 /// Per-command external-macro head-neutrality query accepting caller opt-in
 /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
 /// (spec/ast.md §4.3.1, WP-5282).
+#[allow(clippy::too_many_lines)]
 pub(crate) fn external_macro_neutrality_with_options(
     ast: &Ast,
     sm: &SourceManager,
@@ -16984,6 +18609,7 @@ pub(crate) fn external_macro_neutrality_with_options(
         verdict,
         assumptions: PlacementAssumptions::NONE,
         assumed_observed_arms: AssumedObservedArms::None,
+        assumed_paste_products: AssumedPasteProducts::None,
     };
     if pp.scope() != PpRecordScope::Full {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
@@ -16993,6 +18619,7 @@ pub(crate) fn external_macro_neutrality_with_options(
     let arms =
         std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
     let mut index = NeutralityIndex::new(ast, sm, pp);
+    index.a7 = a7::enabled(ast, sm, pp, options).map(|proofs| (proofs, &options.a7));
     let mut fallback = None;
     let mut external = A5Deps::None;
     if let Some(&interned) = index.all_macro_names.get(name) {
@@ -17010,6 +18637,8 @@ pub(crate) fn external_macro_neutrality_with_options(
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
+                let mut visibility =
+                    || export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external);
                 let proof = match reason {
                     _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
@@ -17019,22 +18648,15 @@ pub(crate) fn external_macro_neutrality_with_options(
                                 verdict: ExternalMacroNeutrality::HeadNeutral,
                                 assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                                 assumed_observed_arms: deps.to_public(),
+                                assumed_paste_products: AssumedPasteProducts::None,
                             };
                         }
-                        export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
+                        visibility()
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name).or_else(|| {
-                            export_annotation::prove(
-                                ast,
-                                &index,
-                                pp,
-                                &arms,
-                                name,
-                                None,
-                                &mut external,
-                            )
-                        })
+                        compiler_call::prove(&index, pp, &arms, name).or_else(visibility).or_else(
+                            || body_builtin_call::prove(ast, &index, pp, &arms, name, None),
+                        )
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
@@ -17075,7 +18697,14 @@ pub(crate) fn external_macro_neutrality_with_options(
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            neutral_evidence(&external, &deps)
+            let mut result = neutral_evidence(&external, &deps);
+            if let Some(names) = index.assumed_products {
+                result.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
+                if !names.is_empty() {
+                    result.assumed_paste_products = AssumedPasteProducts::Known(names);
+                }
+            }
+            result
         }
     }
 }
@@ -17093,6 +18722,7 @@ fn neutral_evidence(external: &A5Deps, deps: &A6Deps) -> ExternalMacroNeutrality
         verdict: ExternalMacroNeutrality::HeadNeutral,
         assumptions,
         assumed_observed_arms: deps.to_public(),
+        assumed_paste_products: AssumedPasteProducts::None,
     }
 }
 
@@ -17166,6 +18796,33 @@ mod tests {
     use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
     use kiln_lex::Std;
     use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
+
+    /// WP-5362, spec/ast.md §4.3.1. A closed builtin call can contribute
+    /// only selector arms. Adding a later open name must preserve those arms.
+    #[test]
+    fn wp5362_empty_external_set_retains_selector_arms() {
+        let target = WaivedArmTarget::ConditionalArm {
+            file: "unit.cpp".to_owned(),
+            chain_id: 2,
+            arm_index: 1,
+            byte_range: (34, 65),
+            condition_text: "#elif defined(TEST_UNREACHABLE)".to_owned(),
+        };
+        let arms = A6Deps::Known([target].into());
+        let mut merged = A5Deps::None;
+        merged.merge(&A5Deps::Known(BTreeSet::new(), Some(Box::new(arms.clone()))));
+        merged.merge(&A5Deps::single("TEST_UNREACHABLE"));
+        let mut ev = Step7Evidence::default();
+        ev.record_a5(
+            &merged,
+            &PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+        );
+        assert_eq!(
+            ev.assumed_external_macros,
+            AssumedExternalMacros::Known(["TEST_UNREACHABLE".to_owned()].into())
+        );
+        assert_eq!(ev.assumed_observed_arms, arms.to_public());
+    }
 
     /// WP-5354. A summary without a resolved name falls back to its opener.
     #[test]
@@ -17423,6 +19080,7 @@ mod tests {
         let cs = ConfigScopeIndex {
             macro_sites: provenance::Index::default(),
             skipped_sources: None,
+            a7: a7::Index::default(),
             has_bmi_image: false,
             any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
@@ -17445,6 +19103,9 @@ mod tests {
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
             pure_split_closers: FxHashMap::default(),
+            numeric_fallback_candidates: FxHashSet::default(),
+            numeric_fallback_unread_inc_a6: A6Deps::None,
+            numeric_fallback_proofs: OnceLock::new(),
             conditional_members: FxHashMap::default(),
         };
         let default_opts = PlacementOptions::off();
@@ -17528,6 +19189,411 @@ mod tests {
         assert!(scan.first_hazard_in(base, early_at).is_none());
     }
 
+    #[test]
+    fn wp5334_trailing_ident_after_declarator_name_taints() {
+        let interner = Interner::new();
+        let table = NameTable::new();
+        let sym_int = interner.intern("int");
+        let sym_n = interner.intern("n");
+        let sym_a = interner.intern("A");
+        let tokens = vec![
+            CanonTok::Ident(sym_int),
+            CanonTok::Ident(sym_n),
+            CanonTok::Ident(sym_a),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::PpNumber("8".to_owned()),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RBrace),
+        ];
+
+        // Plain non-parameter identifier `A` after declarator name `n` must
+        // taint so `(8)` cannot open `InParams`.
+        let def_plain = CanonDef {
+            func_like: true,
+            variadic: false,
+            params: vec![sym_n],
+            tokens: tokens.clone(),
+        };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_plain, false, false, &mut |_| {
+                None
+            },),
+            BoundaryEffect::NonBoundary
+        );
+
+        // Macro parameter `A` after declarator name `n` must also taint so
+        // `(8)` cannot open `InParams`.
+        let def_param =
+            CanonDef { func_like: true, variadic: false, params: vec![sym_n, sym_a], tokens };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_param, false, false, &mut |_| {
+                None
+            },),
+            BoundaryEffect::NonBoundary
+        );
+    }
+
+    #[test]
+    fn wp5334_misnested_parens_and_braces_in_body_fail_closed() {
+        let interner = Interner::new();
+        let table = NameTable::new();
+        let sym_int = interner.intern("int");
+        let sym_f = interner.intern("f");
+        let head = vec![
+            CanonTok::Ident(sym_int),
+            CanonTok::Ident(sym_f),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::RParen),
+        ];
+
+        // `)` closing across an inner `{`: `int f() { ( { ) } }`
+        let mut rparen_across_lbrace = head.clone();
+        rparen_across_lbrace.extend([
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::RBrace),
+        ]);
+        let def_rparen = CanonDef {
+            func_like: false,
+            variadic: false,
+            params: Vec::new(),
+            tokens: rparen_across_lbrace,
+        };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_rparen, true, false, &mut |_| {
+                None
+            }),
+            BoundaryEffect::NonBoundary
+        );
+
+        // `}` closing across an open `(`: `int f() { { ( } { ) } }`
+        let mut rbrace_across_lparen = head.clone();
+        rbrace_across_lparen.extend([
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::RBrace),
+        ]);
+        let def_rbrace = CanonDef {
+            func_like: false,
+            variadic: false,
+            params: Vec::new(),
+            tokens: rbrace_across_lparen,
+        };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_rbrace, true, false, &mut |_| {
+                None
+            }),
+            BoundaryEffect::NonBoundary
+        );
+
+        // Properly nested `(` and `{` inside `{ ... }`: `int f() { ( { } ) }`
+        let mut well_nested = head;
+        well_nested.extend([
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RBrace),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::RBrace),
+        ]);
+        let def_ok =
+            CanonDef { func_like: false, variadic: false, params: Vec::new(), tokens: well_nested };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_ok, true, false, &mut |_| None),
+            BoundaryEffect::EndsAtBoundary
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn r4_h3_numeric_fallback_boundary_and_dep_guards() {
+        let src = "int a = 0;\nint b = 0;\n";
+        let sm = SourceManager::new();
+        let interner = std::sync::Arc::new(Interner::new());
+        let main = sm.add_virtual("nf_guard.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+
+        let mut ast =
+            Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+        ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
+        let index = ast
+            .placement_index(&sm, std::ptr::from_ref(&rec).addr(), || {
+                crate::placement::source_instances(&sm, &rec)
+            })
+            .unwrap();
+
+        let base = sm.loc(main, 0);
+        let m_lo = base.with_offset(4);
+        let m_hi = base.with_offset(9);
+        let arm = WaivedArmTarget::ConditionalArm {
+            file: "nf_guard.cpp".to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (0, 5),
+            condition_text: "#if !defined(LIMIT)".to_owned(),
+        };
+        let discover_a6 =
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+
+        let make_cs = |a5_deps: A5Deps, a6_deps: Option<A6Deps>| {
+            let mention = MentionRecord {
+                lo: m_lo,
+                hi: m_hi,
+                unstable: true,
+                witness: None,
+                matched_paired_closer: false,
+                matched_paired_closer_a5: None,
+                guaranteed_boundary: false,
+                a6_deps: None,
+                numeric_fallback_waiver: Some(Box::new(("LIMIT".to_owned(), a5_deps))),
+            };
+            let scan = InstanceScan {
+                row_mismatch: false,
+                hazards: Vec::new(),
+                unterminated: Vec::new(),
+                dirs: Vec::new(),
+                cond_rows: Vec::new(),
+                cond_boundary: FxHashMap::default(),
+                cond_boundary_a6: FxHashMap::default(),
+                closed_chains: Vec::new(),
+                mentions: vec![mention],
+                entered_children: Vec::new(),
+                entered_sys_children: Vec::new(),
+                skipped_guard_children: Vec::new(),
+                ends_at_boundary: true,
+                live_ends_at_boundary: true,
+                live_boundary_a6_deps: A6Deps::None,
+                top_brace_depth: 0,
+                top_brace_min: 0,
+                has_opaque_top_hot: false,
+                sound_guard_opener: None,
+                shield_at: None,
+                dead_ifndef_guard: None,
+                macro_ops: Vec::new(),
+                all_macro_ops: FxHashSet::default(),
+                has_opaque_macro_effect: false,
+                assumptions: Vec::new(),
+                all_assumptions: PlacementAssumptions::NONE,
+            };
+            let mut instances = FxHashMap::default();
+            instances.insert(base, scan);
+            let mut candidates = FxHashSet::default();
+            candidates.insert("LIMIT".to_owned());
+            let proofs = OnceLock::new();
+            if let Some(deps) = a6_deps {
+                let mut map = FxHashMap::default();
+                map.insert("LIMIT".to_owned(), deps);
+                let _ = proofs.set(map);
+            }
+            ConfigScopeIndex {
+                a7: a7::Index::default(),
+                macro_sites: provenance::Index::default(),
+                skipped_sources: None,
+                has_bmi_image: false,
+                any_unread_skipped_include: false,
+                defined_in_macro: DefinedInMacro::Absent,
+                cond_arm_map: CondArmMap::default(),
+                instances,
+                tu_system_instances: FxHashSet::default(),
+                system_includes_user: FxHashSet::default(),
+                prefix_bases: FxHashSet::default(),
+                prefix_order: Vec::new(),
+                inc_sites: Vec::new(),
+                known_entered_bases: FxHashSet::default(),
+                file_ends_at_boundary: FxHashMap::default(),
+                file_live_ends_at_boundary: FxHashMap::default(),
+                file_live_boundary_a6_deps: FxHashMap::default(),
+                file_assumptions: FxHashMap::default(),
+                file_live_shielded_instances: FxHashMap::default(),
+                rule_e_skipped_assumptions: Vec::new(),
+                rule_e_a5_skipped_sites: Vec::new(),
+                all_unstable: false,
+                pragma_pushed_or_popped: FxHashSet::default(),
+                pure_split_openers: FxHashMap::default(),
+                pure_split_closers: FxHashMap::default(),
+                numeric_fallback_candidates: candidates,
+                numeric_fallback_unread_inc_a6: A6Deps::None,
+                numeric_fallback_proofs: proofs,
+                conditional_members: FxHashMap::default(),
+            }
+        };
+
+        // Strictly inside gap (`m.lo >= g_lo`): certifies with exact A5 + A6.
+        let cs_ok = make_cs(A5Deps::single("LIMIT"), Some(A6Deps::Known([arm.clone()].into())));
+        let ev = check_gap_r4(
+            &ast,
+            &sm,
+            &rec,
+            index,
+            &cs_ok,
+            base,
+            m_lo,
+            base.with_offset(12),
+            &[],
+            &discover_a6,
+            None,
+            None,
+        )
+        .expect("strictly inside gap must certify");
+        assert_eq!(
+            ev.assumed_external_macros,
+            AssumedExternalMacros::Known(["LIMIT".to_owned()].into())
+        );
+        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([arm.clone()].into()));
+
+        // Mention supplying the previous sibling's final token (`m.lo < g_lo && m.hi == g_lo`)
+        // must be refused even when proved.
+        assert!(
+            check_gap_r4(
+                &ast,
+                &sm,
+                &rec,
+                index,
+                &cs_ok,
+                base,
+                m_hi,
+                m_hi,
+                &[],
+                &discover_a6,
+                None,
+                None,
+            )
+            .is_err(),
+            "previous-sibling boundary mention (`m.lo < g_lo`) must refuse"
+        );
+
+        // Non-`Known` A5 deps (`None` or `Unknown`) must be refused even under DiscoverAll + A6.
+        for bad_a5 in
+            [A5Deps::None, A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())]
+        {
+            let cs_bad = make_cs(bad_a5, Some(A6Deps::Known([arm.clone()].into())));
+            assert!(
+                check_gap_r4(
+                    &ast,
+                    &sm,
+                    &rec,
+                    index,
+                    &cs_bad,
+                    base,
+                    m_lo,
+                    base.with_offset(12),
+                    &[],
+                    &discover_a6,
+                    None,
+                    None,
+                )
+                .is_err(),
+                "non-Known A5 deps must refuse"
+            );
+        }
+
+        // Inadmissible A6 deps (`None` or `LiveConflict`) must be refused.
+        for bad_a6 in [A6Deps::None, A6Deps::LiveConflict] {
+            let cs_bad = make_cs(A5Deps::single("LIMIT"), Some(bad_a6));
+            assert!(
+                check_gap_r4(
+                    &ast,
+                    &sm,
+                    &rec,
+                    index,
+                    &cs_bad,
+                    base,
+                    m_lo,
+                    base.with_offset(12),
+                    &[],
+                    &discover_a6,
+                    None,
+                    None,
+                )
+                .is_err(),
+                "inadmissible A6 deps must refuse"
+            );
+        }
+
+        // Lazy proof initialization: A6 OFF never initializes `numeric_fallback_proofs`.
+        let cs_lazy = make_cs(A5Deps::single("LIMIT"), None);
+        assert!(cs_lazy.numeric_fallback_proofs.get().is_none());
+        assert!(
+            check_gap_r4(
+                &ast,
+                &sm,
+                &rec,
+                index,
+                &cs_lazy,
+                base,
+                m_lo,
+                base.with_offset(12),
+                &[],
+                &PlacementOptions::off(),
+                None,
+                None,
+            )
+            .is_err()
+        );
+        assert!(cs_lazy.numeric_fallback_proofs.get().is_none());
+    }
+
+    #[test]
+    fn numeric_fallback_candidates_filter_excludes_hot_a5_and_paste() {
+        let cases = [
+            (
+                "hot_a5.cpp",
+                "#define LIMIT 1ULL\n#if !defined(LIMIT)\n#define LIMIT 1ULL\n#endif\n#if 0\n#define LIMIT namespace evil {\n#endif\nint x = 0;\n",
+            ),
+            (
+                "paste.cpp",
+                "#define P(x) x ## ULL\n#define LIMIT 1ULL\n#if !defined(LIMIT)\n#define LIMIT 1ULL\n#endif\n#if 0\n#define LIMIT P(1)\n#endif\nint x = 0;\n",
+            ),
+        ];
+        for (fname, src) in cases {
+            let sm = SourceManager::new();
+            let interner = std::sync::Arc::new(Interner::new());
+            let main = sm.add_virtual(fname, src.to_owned()).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx20);
+            opts.pp_record = true;
+            opts.pp_record_scope = PpRecordScope::Full;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(main);
+            while !pp.next().is_eof() {}
+            let rec = pp.take_record().unwrap();
+
+            let mut ast =
+                Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+            ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
+            let index = ast
+                .placement_index(&sm, std::ptr::from_ref(&rec).addr(), || {
+                    crate::placement::source_instances(&sm, &rec)
+                })
+                .unwrap();
+            let cs = ConfigScopeIndex::build(&ast, &sm, &rec, index, false);
+            assert!(
+                !cs.numeric_fallback_candidates.contains("LIMIT"),
+                "{fname}: candidate filter must exclude hot_a5/unclosable_paste macros"
+            );
+            assert!(
+                cs.numeric_fallback_proofs.get().is_none(),
+                "{fname}: NeutralityIndex must stay lazy"
+            );
+        }
+    }
+
     /// WP-5325, spec/ast.md §4.3.1: an `Unknown` standalone A5 waiver yields to
     /// an admissible exact `A5(Known) + non-empty A6(Known)` pair route when A6
     /// is enabled, in both `try_waive_hazard` and `evaluate_instance_hazard`
@@ -17555,6 +19621,7 @@ mod tests {
         let query_at = base.with_offset(10);
 
         let cs = ConfigScopeIndex {
+            a7: a7::Index::default(),
             macro_sites: provenance::Index::default(),
             skipped_sources: None,
             has_bmi_image: false,
@@ -17579,6 +19646,9 @@ mod tests {
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
             pure_split_closers: FxHashMap::default(),
+            numeric_fallback_candidates: FxHashSet::default(),
+            numeric_fallback_unread_inc_a6: A6Deps::None,
+            numeric_fallback_proofs: OnceLock::new(),
             conditional_members: FxHashMap::default(),
         };
 

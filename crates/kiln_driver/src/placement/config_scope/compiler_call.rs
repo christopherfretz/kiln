@@ -158,7 +158,7 @@ pub(super) fn may_spell(index: &NeutralityIndex<'_>, text: &str, name: &str) -> 
 /// feature test for a compiler identifier checks availability, not its macro
 /// definition. Its one-argument zero fallback also ignores the operand.
 /// Require every recorded mention to have that form.
-fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+pub(super) fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
     let syms = Interner::new();
     let operand = TokKind::Identifier(syms.intern(name));
     let builtin_test = TokKind::Identifier(syms.intern("__has_builtin"));
@@ -404,7 +404,7 @@ pub(super) struct ResultForUnit {
     result: Option<()>,
 }
 
-fn cached_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+pub(super) fn cached_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
     let source = std::ptr::from_ref(index.sm).addr();
     if let Some(facts) = super::record_facts(pp) {
         let unit = facts.reach.get_or_init(|| ResultForUnit {
@@ -473,6 +473,23 @@ fn check_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
     Some(())
 }
 
+/// Refuses when any evaluated condition obtained a `defined` operator from
+/// macro expansion, or when any unevaluated `#if` or `#elif` can reach
+/// `defined` (directly or via token pasting) through live or skipped
+/// definitions.
+pub(super) fn check_expanded_defined(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+    // Expansion can assemble the operator and its operand in different
+    // macros, even pasting the operand. Spelling checks alone cannot prove
+    // that such a condition leaves the call identifiers untested.
+    if (0..pp.conds().len())
+        .any(|i| pp.reads(CondIx::from_index(i)).iter().any(Read::is_expanded_defined))
+    {
+        return None;
+    }
+
+    cached_unevaluated(index, pp)
+}
+
 /// Reopen only a bare alias whose live and exactly relexed skipped definitions
 /// are all closed compiler calls. Identify each skipped outer arm in the
 /// full preprocessing record so another live inclusion defeats the proof.
@@ -506,16 +523,7 @@ pub(super) fn prove(
         return None;
     }
 
-    // Expansion can assemble the operator and its operand in different
-    // macros, even pasting the operand. Spelling checks alone cannot prove
-    // that such a condition leaves the call identifiers untested.
-    if (0..pp.conds().len())
-        .any(|i| pp.reads(CondIx::from_index(i)).iter().any(Read::is_expanded_defined))
-    {
-        return None;
-    }
-
-    cached_unevaluated(index, pp)?;
+    check_expanded_defined(index, pp)?;
 
     let mut deps = A6Deps::None;
     let syms = Interner::new();
