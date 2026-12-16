@@ -213,6 +213,161 @@ fn innermost_linkage_specification_controls_the_lambda() {
     exact(P20, "v", &[COUNTER]);
 }
 
+/// R1. [dcl.fct], [expr.prim.lambda.closure]. A function-type parameter
+/// in a pointer declaration has no enclosing function declaration.
+#[test]
+fn pointer_parameter_cannot_supply_a_function_host() {
+    closed(
+        "namespace legacy { inline int (*fp)(decltype([] { extern int counter; return counter; }) x) = [](auto l) { return l(); }; } int call() { return legacy::fp({}); }",
+        "fp",
+    );
+}
+
+/// R1. [dcl.typedef]. Spelling the function type in an alias does not
+/// give its parameter a function owner either.
+#[test]
+fn alias_parameter_cannot_supply_a_function_host() {
+    closed(
+        "namespace legacy { using F = int(decltype([] { extern int counter; return counter; }) x); inline F* fp = [](auto l) { return l(); }; } int call() { return legacy::fp({}); }",
+        "F",
+    );
+}
+
+/// R4. [basic.link]. The host walk stops at n47. Deciding whether its
+/// anchor moves still has to traverse the remaining namespace contexts.
+#[test]
+fn successful_host_lookup_does_not_credit_exhausted_placement() {
+    use std::fmt::Write as _;
+
+    let mut src = String::from("namespace legacy { ");
+    let mut scope = String::from("legacy");
+    let mut suffix = String::new();
+    for index in 1..=47 {
+        let name = format!("n{index}");
+        write!(src, "namespace {name} {{ ").unwrap();
+        write!(scope, "::{name}").unwrap();
+        write!(suffix, "{}{name}", name.len()).unwrap();
+    }
+    src.push_str("inline int f() { extern int counter; return counter; }");
+    src.push_str(&" }".repeat(48));
+    write!(src, " int call() {{ return {scope}::f(); }}").unwrap();
+    parse(&src, true, |fe| {
+        let ast = fe.ast;
+        let tu = attributed_linkage_names(fe, None);
+        let target = row(&tu, "counter").decl;
+        assert_eq!(first(&tu, "counter").name.as_ref(), format!("_ZN6legacy{suffix}7counterE"));
+        let hosts = DeclIdentityMove::block_extern_hosts(ast, target).unwrap();
+        assert_eq!(hosts, [row(&tu, &format!("{scope}::f")).decl]);
+        let ns = DeclName::ident(ast.symbols().get("legacy").unwrap());
+        let legacy = ast.lookup_local(ast.tu, ns).single().unwrap();
+        assert!(matches!(
+            DeclIdentityMove::new(ast, fe.sm, MOVE, &[legacy], &[]),
+            Err(DeclIdentityMoveError::Unkeyable(d)) if d == target
+        ));
+    });
+    parse(&src.replace("legacy", "acme"), true, |fe| {
+        let overlay = linkage_names(fe, None);
+        assert_eq!(first(&overlay, "counter").name.as_ref(), format!("_ZN4acme{suffix}7counterE"));
+    });
+}
+
+// Pick the specializations from the declaration table independently of
+// both the placement walk and the attribution edges under test.
+fn member_hosts(src: &str, member: &str, partial: bool) {
+    let moved = Mutex::new(Vec::new());
+    parse(&src.replace("legacy", "acme"), true, |fe| {
+        let overlay = linkage_names(fe, None);
+        assert_eq!(first(&overlay, "counter").name.as_ref(), "_ZN4acme7counterE");
+        moved.lock().unwrap().push(key(&overlay, "counter").to_vec());
+    });
+    parse(src, true, |fe| {
+        let ast = fe.ast;
+        let tu = attributed_linkage_names(fe, None);
+        let owner = unit(ast, "legacy", "O");
+        let target = row(&tu, "counter").decl;
+        assert_eq!(first(&tu, "counter").name.as_ref(), "_ZN6legacy7counterE");
+        let index = tu.entities.iter().position(|e| e.decl == target).unwrap();
+        let name = DeclName::ident(ast.symbols().get(member).unwrap());
+        let spec = ast
+            .decls
+            .ids()
+            .find(|&d| ast.decls.get(d).name() == name && ast.spec_info(d).is_some())
+            .unwrap();
+        let mut expected = vec![spec, owner];
+        if partial {
+            let pattern = ast.spec_info(spec).unwrap().1.from;
+            assert!(ast.partial_spec_info(pattern).is_some());
+            expected.push(pattern);
+        }
+        let plan = DeclIdentityMove::new(ast, fe.sm, MOVE, &[owner], &[]).unwrap();
+        let projected = attributed_linkage_names_after_move(fe, &plan);
+        let after = plan.entity_key(target).unwrap();
+        assert_ne!(after.as_ref(), key(&tu, "counter"));
+        assert_eq!(after.as_ref(), key(&projected, "counter"));
+        assert!(moved.lock().unwrap().iter().all(|k| k == after.as_ref()));
+        for &d in &expected {
+            let k = decl_identity_key(ast, fe.sm, d, None).unwrap();
+            assert!(
+                matches!(
+                    tu.symbols_depending_on(&[&k]),
+                    DependencyMatches::Complete(rows) if rows.contains(&(index, 0))
+                ),
+                "missing reverse match for {d:?} in {src}"
+            );
+            implicit_edge(&tu, "counter", &k);
+            implicit_edge(&projected, "counter", &k);
+            if d != owner {
+                let kept = DeclIdentityMove::new(ast, fe.sm, MOVE, &[owner], &[d]).unwrap();
+                assert_eq!(kept.entity_key(target).unwrap().as_ref(), key(&tu, "counter"));
+            }
+        }
+        let hosts = DeclIdentityMove::block_extern_hosts(ast, target).unwrap();
+        assert_eq!(hosts.len(), expected.len());
+        assert!(expected.iter().all(|d| hosts.contains(d)));
+    });
+}
+
+/// R7. [temp.expl.spec]. The explicit member function controls counter.
+#[test]
+fn function_specialization_indexes_the_block_name() {
+    member_hosts(
+        "namespace legacy { struct O { template<class> static int f(); }; template<> inline int O::f<int>() { extern int counter; return counter; } } int call() { return legacy::O::f<int>(); }",
+        "f",
+        false,
+    );
+}
+
+/// R7. [temp.expl.spec]. This member variable owns a lambda initializer.
+#[test]
+fn variable_specialization_indexes_the_block_name() {
+    member_hosts(
+        "namespace legacy { struct O { template<class> static int v; }; template<> inline int O::v<int> = [] { extern int counter; return counter; }(); } int call() { return legacy::O::v<int>; }",
+        "v",
+        false,
+    );
+}
+
+/// R7. [temp.expl.spec]. The class specialization encloses the function.
+#[test]
+fn class_specialization_indexes_the_block_name() {
+    member_hosts(
+        "namespace legacy { struct O { template<class> struct C; }; template<> struct O::C<int> { static int f() { extern int counter; return counter; } }; } int call() { return legacy::O::C<int>::f(); }",
+        "C",
+        false,
+    );
+}
+
+/// R7. [temp.spec.partial]. Both the selected partial and its concrete
+/// instantiation are independent reverse-query keys for the same extern.
+#[test]
+fn partial_specialization_indexes_the_block_name() {
+    member_hosts(
+        "namespace legacy { struct O { template<class> struct C; }; template<class T> struct O::C<T*> { static int f() { extern int counter; return counter; } }; } int call() { return legacy::O::C<int*>::f(); }",
+        "C",
+        true,
+    );
+}
+
 const P02: &str = "namespace legacy { inline int v = [](auto) { extern int counter; return counter; }(0); } int call() { return legacy::v; }";
 
 const P03: &str = "namespace legacy { inline int g(int x = [](auto) { extern int counter; return counter; }(0)) { return x; } } int call() { return legacy::g(); }";
