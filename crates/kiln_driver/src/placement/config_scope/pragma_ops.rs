@@ -683,7 +683,6 @@ fn diff_open_parens(exit: &mut [OpenParen], arm: &[OpenParen]) {
         if slot.head != entry.head {
             slot.head = ParenHead::Unknown;
         }
-        slot.crossed_arm |= entry.crossed_arm;
     }
 }
 
@@ -695,6 +694,8 @@ struct ScanCtx<'a> {
     b_star: OpPieces,
     extra_piece_arms: &'a [CondIx],
     site_heads: &'a FxHashSet<Symbol>,
+    unapplied_pragma_macros: &'a FxHashSet<Symbol>,
+    fn_pragma_wrappers: &'a FxHashSet<Symbol>,
     conditions: &'a FxHashMap<Loc, (CondIx, CondKind, CondOutcome)>,
     kw_push: Symbol,
     kw_pop: Symbol,
@@ -706,6 +707,10 @@ struct ScanCtx<'a> {
 impl ScanCtx<'_> {
     fn is_pragma_op(&self, sym: Symbol) -> bool {
         sym == self.kw_u_pragma || sym == self.kw_ms_pragma
+    }
+
+    fn is_unapplied_pragma_ref(&self, sym: Symbol) -> bool {
+        self.is_pragma_op(sym) || self.unapplied_pragma_macros.contains(&sym)
     }
 
     fn is_site_head(&self, head: ParenHead) -> bool {
@@ -804,7 +809,7 @@ impl ScanCtx<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn scan_file(&mut self, file: FileId, base: Loc) {
+    fn scan_file(&mut self, file: FileId, base: Loc, is_included: bool) {
         use TokKind::Punct as P;
         let mut lex = Lexer::new(self.sm, self.local_syms, file, base, self.opts);
         lex.set_keep_comments(false);
@@ -813,8 +818,12 @@ impl ScanCtx<'_> {
         let mut cond_stack: Vec<ArmFrame> = Vec::new();
         let mut open_parens: Vec<OpenParen> = Vec::new();
         let mut last_closed: Option<ParenHead> = None;
-        let mut prev_kind: Option<TokKind> = None;
-        let mut boundary = true;
+        // Start each entered file (and the main file after `-include` prefixes)
+        // as an unknown boundary so a leading `(` with no preceding token in
+        // this file opens an expansion site (`ParenHead::Unknown`).
+        let mut prev_kind: Option<TokKind> = Some(TokKind::Eod);
+        let mut boundary = false;
+        let mut pending_fn_wrapper: Option<CondIx> = None;
 
         let mut active_site: Option<ActiveSite> = None;
         let mut just_closed_site: Option<ActiveSite> = None;
@@ -829,17 +838,23 @@ impl ScanCtx<'_> {
             }
             let tok = lex.next();
             if tok.is_eof() {
+                if let Some(arm) = pending_fn_wrapper.take() {
+                    self.state.record_skipped(arm, SkippedPragmaTarget::All);
+                }
                 let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
                 self.flush_skipped_run(cur_arm, &mut skipped_run_toks);
                 self.flush_cross_arm_live(&mut cross_arm_live_toks);
                 self.flush_site(&mut just_closed_site, &mut site_toks);
                 self.flush_site(&mut active_site, &mut site_toks);
-                if !cond_stack.is_empty() {
+                if !cond_stack.is_empty() || (is_included && !open_parens.is_empty()) {
                     self.state.record_unconditional(SkippedPragmaTarget::All);
                 }
                 return;
             }
             if tok.kind == P(Punct::Hash) && tok.has(TokFlags::START_OF_LINE) {
+                if let Some(arm) = pending_fn_wrapper.take() {
+                    self.state.record_skipped(arm, SkippedPragmaTarget::All);
+                }
                 let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
                 self.flush_skipped_run(cur_arm, &mut skipped_run_toks);
                 self.flush_cross_arm_live(&mut cross_arm_live_toks);
@@ -871,16 +886,28 @@ impl ScanCtx<'_> {
                     cur_arm
                 };
 
-                // Backstop (a): any non-live directive line (other than `#define`,
-                // handled in Pass 1b) naming `_Pragma` or `__pragma` receipts its
-                // outermost non-live arm unconditionally.
+                // Backstop: any non-live directive line (other than `#define`,
+                // handled in Pass 1b) naming `_Pragma`/`__pragma`, a transitive
+                // unapplied pragma macro, or a dangling function-like pragma
+                // wrapper not followed by `(` receipts its outermost non-live
+                // arm unconditionally.
                 if let Some(arm) = dir_non_live
                     && dir_name != Some("define")
-                    && dir_toks[1..]
-                        .iter()
-                        .any(|t| matches!(t.kind, TokKind::Identifier(s) if self.is_pragma_op(s)))
                 {
-                    self.state.record_skipped(arm, SkippedPragmaTarget::All);
+                    let tail = &dir_toks[1..];
+                    let hits_pragma = tail.iter().enumerate().any(|(i, t)| {
+                        let TokKind::Identifier(s) = t.kind else {
+                            return false;
+                        };
+                        if self.is_unapplied_pragma_ref(s) {
+                            return true;
+                        }
+                        self.fn_pragma_wrappers.contains(&s)
+                            && tail.get(i + 1).is_none_or(|next| next.kind != P(Punct::LParen))
+                    });
+                    if hits_pragma {
+                        self.state.record_skipped(arm, SkippedPragmaTarget::All);
+                    }
                 }
 
                 // Evaluate macro-expanded directive site and spelled operations.
@@ -1004,14 +1031,23 @@ impl ScanCtx<'_> {
             }
 
             // Running token outside directives.
-            let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
-            // Backstop (a): any `_Pragma` or `__pragma` token in a non-live arm
-            // receipts that outermost non-live arm unconditionally.
-            if let Some(arm) = cur_arm
-                && let TokKind::Identifier(sym) = tok.kind
-                && self.is_pragma_op(sym)
+            if let Some(arm) = pending_fn_wrapper.take()
+                && tok.kind != P(Punct::LParen)
             {
                 self.state.record_skipped(arm, SkippedPragmaTarget::All);
+            }
+            let cur_arm = cond_stack.last().and_then(|f| f.outermost_non_live);
+            // Backstop: in a non-live arm, receipt the outermost non-live arm on
+            // `_Pragma`/`__pragma`, any transitive unapplied pragma macro, or
+            // any dangling function-like pragma wrapper not followed by `(`.
+            if let Some(arm) = cur_arm
+                && let TokKind::Identifier(sym) = tok.kind
+            {
+                if self.is_unapplied_pragma_ref(sym) {
+                    self.state.record_skipped(arm, SkippedPragmaTarget::All);
+                } else if self.fn_pragma_wrappers.contains(&sym) {
+                    pending_fn_wrapper = Some(arm);
+                }
             }
 
             let in_cross_arm_before = open_parens.iter().any(|p| p.crossed_arm);
@@ -1195,10 +1231,22 @@ pub(super) fn collect(
     opts: LexOptions,
     all_macro_names: &FxHashSet<&str>,
 ) -> SkippedPragmaState {
+    struct DefPragmaMeta {
+        name: Symbol,
+        is_fn: bool,
+    }
+
     let mut state = SkippedPragmaState::default();
     let mut b_live = OpPieces::default();
     let mut any_live_unbalanced = false;
     let mut body_buf: Vec<Token> = Vec::new();
+    let local_syms = Interner::new();
+    let kw_u_pragma = local_syms.intern("_Pragma");
+    let kw_ms_pragma = local_syms.intern("__pragma");
+    let mut def_metas: Vec<DefPragmaMeta> = Vec::new();
+    let mut rev_refs: FxHashMap<Symbol, Vec<(usize, bool)>> = FxHashMap::default();
+    let mut reaches_pragma: FxHashSet<Symbol> = FxHashSet::default();
+    let mut unapplied_pragma_macros: FxHashSet<Symbol> = FxHashSet::default();
 
     // Pass 1a: live replacement lists (including command-line definitions).
     for d in pp.defs() {
@@ -1217,12 +1265,37 @@ pub(super) fn collect(
         if state.unconditional_all {
             return state;
         }
-        for tok in &body_buf {
+        let def_idx = def_metas.len();
+        let def_name = local_syms.intern(syms.as_str(d.def.name()));
+        def_metas.push(DefPragmaMeta { name: def_name, is_fn: d.def.is_function_like() });
+        let mut has_any_pragma = false;
+        let mut has_unapplied_pragma = false;
+        for (i, tok) in body_buf.iter().enumerate() {
             if let TokKind::Identifier(sym) = tok.kind
                 && !params.contains(&sym)
             {
-                b_live.insert_ident(syms.as_str(sym));
+                let ident = syms.as_str(sym);
+                let followed_by_lparen =
+                    body_buf.get(i + 1).is_some_and(|t| t.kind == TokKind::Punct(Punct::LParen));
+                if matches!(ident, "_Pragma" | "__pragma") {
+                    has_any_pragma = true;
+                    if !followed_by_lparen {
+                        has_unapplied_pragma = true;
+                    }
+                } else {
+                    rev_refs
+                        .entry(local_syms.intern(ident))
+                        .or_default()
+                        .push((def_idx, followed_by_lparen));
+                }
+                b_live.insert_ident(ident);
             }
+        }
+        if has_any_pragma {
+            reaches_pragma.insert(def_name);
+        }
+        if has_unapplied_pragma {
+            unapplied_pragma_macros.insert(def_name);
         }
     }
     if b_live.forms() {
@@ -1232,10 +1305,8 @@ pub(super) fn collect(
 
     // Pass 1b: skipped `#define` replacement lists, grouped per outermost
     // non-live conditional arm.
-    let local_syms = Interner::new();
-    let kw_u_pragma = local_syms.intern("_Pragma");
-    let kw_ms_pragma = local_syms.intern("__pragma");
     let mut arm_pieces: FxHashMap<CondIx, OpPieces> = FxHashMap::default();
+    let mut skipped_def_refs: Vec<(CondIx, Vec<(Symbol, bool)>)> = Vec::new();
     for row in pp.skipped_macros() {
         if !row.is_define() {
             continue;
@@ -1259,11 +1330,114 @@ pub(super) fn collect(
             state.record_skipped(arm, target);
         });
         let entry = arm_pieces.entry(arm).or_default();
-        for tok in body {
+        let def_idx = row.name().map(|name| {
+            let idx = def_metas.len();
+            def_metas.push(DefPragmaMeta {
+                name: local_syms.intern(name),
+                is_fn: row.is_function_like(),
+            });
+            idx
+        });
+        let mut has_any_pragma = false;
+        let mut has_unapplied_pragma = false;
+        let mut refs: Vec<(Symbol, bool)> = Vec::new();
+        for (i, tok) in body.iter().enumerate() {
             if let TokKind::Identifier(sym) = tok.kind
                 && !params.contains(&sym)
             {
+                let followed_by_lparen =
+                    body.get(i + 1).is_some_and(|t| t.kind == TokKind::Punct(Punct::LParen));
+                if sym == kw_u_pragma || sym == kw_ms_pragma {
+                    has_any_pragma = true;
+                    if !followed_by_lparen {
+                        has_unapplied_pragma = true;
+                    }
+                } else {
+                    if let Some(idx) = def_idx {
+                        rev_refs.entry(sym).or_default().push((idx, followed_by_lparen));
+                    }
+                    refs.push((sym, followed_by_lparen));
+                }
                 entry.insert_ident(local_syms.as_str(sym));
+            }
+        }
+        if has_unapplied_pragma {
+            state.record_skipped(arm, SkippedPragmaTarget::All);
+        }
+        if let Some(idx) = def_idx {
+            let def_name = def_metas[idx].name;
+            if has_any_pragma {
+                reaches_pragma.insert(def_name);
+            }
+            if has_unapplied_pragma {
+                unapplied_pragma_macros.insert(def_name);
+            }
+        }
+        if !refs.is_empty() {
+            skipped_def_refs.push((arm, refs));
+        }
+    }
+
+    // Close `reaches_pragma` transitively over live and skipped `#define` bodies.
+    let mut worklist: Vec<Symbol> = reaches_pragma.iter().copied().collect();
+    while let Some(sym) = worklist.pop() {
+        if let Some(users) = rev_refs.get(&sym) {
+            for &(def_idx, _) in users {
+                let user = def_metas[def_idx].name;
+                if reaches_pragma.insert(user) {
+                    worklist.push(user);
+                }
+            }
+        }
+    }
+
+    // Seed function-like pragma wrappers and close both `unapplied_pragma_macros`
+    // and `fn_pragma_wrappers` transitively.
+    let mut fn_pragma_wrappers: FxHashSet<Symbol> = def_metas
+        .iter()
+        .filter(|m| m.is_fn && reaches_pragma.contains(&m.name))
+        .map(|m| m.name)
+        .collect();
+    let mut unapplied_wl: Vec<Symbol> = unapplied_pragma_macros.iter().copied().collect();
+    let mut fn_wl: Vec<Symbol> = fn_pragma_wrappers.iter().copied().collect();
+    while !unapplied_wl.is_empty() || !fn_wl.is_empty() {
+        while let Some(sym) = unapplied_wl.pop() {
+            if let Some(users) = rev_refs.get(&sym) {
+                for &(def_idx, _) in users {
+                    let user = def_metas[def_idx].name;
+                    if unapplied_pragma_macros.insert(user) {
+                        unapplied_wl.push(user);
+                    }
+                }
+            }
+        }
+        while let Some(sym) = fn_wl.pop() {
+            if let Some(users) = rev_refs.get(&sym) {
+                for &(def_idx, followed_by_lparen) in users {
+                    if followed_by_lparen {
+                        continue;
+                    }
+                    let meta = &def_metas[def_idx];
+                    if meta.is_fn {
+                        if unapplied_pragma_macros.insert(meta.name) {
+                            unapplied_wl.push(meta.name);
+                        }
+                    } else if fn_pragma_wrappers.insert(meta.name) {
+                        fn_wl.push(meta.name);
+                    }
+                }
+            }
+        }
+    }
+
+    if !unapplied_pragma_macros.is_empty() || !fn_pragma_wrappers.is_empty() {
+        for (arm, refs) in &skipped_def_refs {
+            let hits = refs.iter().any(|&(sym, followed_by_lparen)| {
+                unapplied_pragma_macros.contains(&sym)
+                    || (!followed_by_lparen && fn_pragma_wrappers.contains(&sym))
+            });
+            if hits {
+                state.record_skipped(*arm, SkippedPragmaTarget::All);
             }
         }
     }
@@ -1284,7 +1458,11 @@ pub(super) fn collect(
 
     // Build the site-head set: every macro name in read text (defined live or
     // skipped, pushed, undef'd live or skipped) plus every open name in
-    // conditional directives.
+    // conditional directives. Every executed live `_Pragma(...)` records
+    // `Builtin::Pragma` in `pp.defs()` (and hence `all_macro_names`), while
+    // non-live `_Pragma` mentions are receipted unconditionally by the
+    // non-live backstop; `__pragma` is inserted explicitly because it is not a
+    // registered built-in macro.
     let mut site_heads: FxHashSet<Symbol> = FxHashSet::default();
     for &name in all_macro_names {
         site_heads.insert(local_syms.intern(name));
@@ -1298,7 +1476,6 @@ pub(super) fn collect(
         }
     }
     collect_open_names(sm, &local_syms, pp, opts, &mut site_heads);
-    site_heads.insert(kw_u_pragma);
     site_heads.insert(kw_ms_pragma);
 
     let conditions: FxHashMap<Loc, (CondIx, CondKind, CondOutcome)> = pp
@@ -1319,6 +1496,8 @@ pub(super) fn collect(
         b_star,
         extra_piece_arms: &extra_piece_arms,
         site_heads: &site_heads,
+        unapplied_pragma_macros: &unapplied_pragma_macros,
+        fn_pragma_wrappers: &fn_pragma_wrappers,
         conditions: &conditions,
         kw_push,
         kw_pop,
@@ -1327,16 +1506,17 @@ pub(super) fn collect(
         state: &mut state,
     };
 
-    let roots = pp.main_file().into_iter().chain(pp.prefix_main_files().iter().copied());
+    let main_entry = pp.main_file().into_iter().map(|f| (f, sm.loc(f, 0), false));
+    let prefix_entries = pp.prefix_main_files().iter().copied().map(|f| (f, sm.loc(f, 0), true));
     let includes = pp.incs().iter().filter_map(|inc| match inc.outcome {
-        IncOutcome::Entered { base } => Some((inc.file?, base)),
+        IncOutcome::Entered { base } => Some((inc.file?, base, true)),
         _ => None,
     });
-    for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
+    for (file, base, is_included) in main_entry.chain(prefix_entries).chain(includes) {
         if any_live_unbalanced {
             ctx.scan_file_unbalanced(file, base);
         } else {
-            ctx.scan_file(file, base);
+            ctx.scan_file(file, base, is_included);
         }
         if ctx.state.unconditional_all {
             break;

@@ -3630,30 +3630,54 @@ The position must satisfy each step in order.
            balanced when its parentheses never close below zero and end at zero.
            When all live and command-line definitions are balanced, an expansion
            site is either (i) a raw parenthesis group not inside another site
-           whose head (as Rule S computes it) is an unknown directive boundary,
-           `_Pragma` or `__pragma`, or an identifier that is a macro name in
-           read text (defined live or skipped, pushed, or undef'd) or open
-           (mentioned in a conditional directive), together with every `)(`
-           group directly following it and all tokens from its first `(` to its
-           last `)` (including tokens of conditional arms inside it; live iff it
-           starts in live text), or (ii) the token line of any macro-expanded
-           directive (every directive other than `#define`, `#undef`, `#ifdef`,
-           `#ifndef`, `#elifdef`, `#elifndef`, `#else`, `#endif`, `#error`,
-           `#warning`, and non-computed
+           whose head (as Rule S computes it) is an unknown boundary (including
+           a directive boundary and the start of any entered file or main file
+           after `-include` prefixes, so a leading `(` with no preceding token
+           in its file opens a site), `_Pragma` (recorded in `pp.defs()` via
+           `Builtin::Pragma` whenever executed live, while non-live `_Pragma`
+           is receipted unconditionally below) or `__pragma`, or an identifier
+           that is a macro name in read text (defined live or skipped, pushed,
+           or undef'd) or open (mentioned in a conditional directive), together
+           with every `)(` group directly following it and all tokens from its
+           first `(` to its last `)` (including tokens of conditional arms
+           inside it; live iff it starts in live text), or (ii) the token line
+           of any macro-expanded directive (every directive other than
+           `#define`, `#undef`, `#ifdef`, `#ifndef`, `#elifdef`, `#elifndef`,
+           `#else`, `#endif`, `#error`, `#warning`, and non-computed
            `#include`/`#include_next`/`#import`/`#embed`). In addition, a coarse
-           backstop prevents cross-arm splits from escaping site tracking:
-           (a) any non-live arm whose running text or non-`#define` directive
-           line contains `_Pragma` or `__pragma` receipts that outermost
-           non-live arm unconditionally; (b) any expansion site opened inside a
-           non-live arm and cut by `#else`/`#elif`/`#endif` receipts that arm
-           (while a live arm-cut site flushes its accumulated tokens at
-           `#else`/`#elif`); and (c) any live parenthesis group that crossed a
-           conditional boundary (`#endif` from an inner arm) is evaluated as a
-           live site so a live operation spelling or piece assembly inside it
-           refuses unconditionally. An unbalanced or unparsable `#define` in a
-           non-live arm receipts that arm; a live or command-line unbalanced
-           `#define` falls back to treating each file's whole text as one live
-           site.
+           backstop prevents cross-arm and cross-file splits from escaping site
+           tracking:
+           (a) any entered `#include` or `-include` file that finishes with an
+           unclosed parenthesis fails closed unconditionally (`PushPopMacro`);
+           (b) any non-live arm whose running text or non-`#define` directive
+           line contains `_Pragma` or `__pragma`, whose running text,
+           non-`#define` directive line, or skipped `#define` body names a
+           macro in the transitive closure of live/skipped `#define`s holding
+           an unapplied `_Pragma`/`__pragma` (not immediately followed by `(`),
+           or whose skipped `#define` body itself holds an unapplied
+           `_Pragma`/`__pragma`, receipts that outermost non-live arm
+           unconditionally;
+           (c) any non-live arm (running text, non-`#define` directive line, or
+           skipped `#define` body) that names a macro in the transitive closure
+           of function-like pragma wrappers (function-like live/skipped
+           `#define`s reaching `_Pragma`/`__pragma`, plus object-like aliases
+           naming them without `(`) not immediately followed by `(` receipts
+           that outermost non-live arm unconditionally (when such a wrapper
+           `W` *is* immediately followed by `(` inside the non-live arm,
+           `W(...)` is already evaluated as an expansion site by the
+           spelled/formed operation rules, and any `W(` cut by
+           `#else`/`#elif`/`#endif` is already receipted by (d) below);
+           (d) any expansion site opened inside a non-live arm and cut by
+           `#else`/`#elif`/`#endif` receipts that arm (while a live arm-cut
+           site flushes its accumulated tokens at `#else`/`#elif`); and
+           (e) any live parenthesis group that crossed a conditional boundary
+           (`#endif` from an inner arm, preserving the live arm's exit
+           parentheses across later untaken arms while diffing only heads
+           across arms) is evaluated as a live site so a live operation
+           spelling or piece assembly inside it refuses unconditionally. An
+           unbalanced or unparsable `#define` in a non-live arm receipts that
+           arm; a live or command-line unbalanced `#define` falls back to
+           treating each file's whole text as one live site.
          - *Accepted boundaries:* an external definition this run did not read
            under A3' contributes no token to a `push_macro`/`pop_macro` pragma
            (no `_Pragma`, `__pragma`, operation name, operation piece, or
@@ -3680,7 +3704,10 @@ The position must satisfy each step in order.
            entry (which together with `is_guard()` already ensures a file
            definition strictly inside the guarded region), with no other live
            or skipped `#define`, `#undef`, or `push_macro`/`pop_macro` event on
-           the guard macro.
+           the guard macro (checking live stack events, unconditional push/pop
+           hazards, and per-name skipped push/pop hazards for the guard name
+           rather than unit-wide `skipped_all`, whose arms are already receipted
+           by binding closure).
          - *Rule 3 (Every use follows its binding):* every live use requires
            its recorded expansion (Rule L below). Every skipped-text spelling
            of `M` or a wrapper `W` requires a live definition of that name
@@ -3699,7 +3726,10 @@ The position must satisfy each step in order.
          wrapper refuses if it sits immediately after an unclosed directive
          boundary, or if any enclosing raw parenthesis group at any depth is
          headed by an unknown directive boundary or an identifier that is a
-         macro name in entered files (read, skipped, pushed, or state-changed)
+         macro name in entered files (read, skipped, pushed, or state-changed —
+         checking live `#undef`/stack events, per-name skipped push/pop hazards,
+         and skipped `#undef` rather than unit-wide `skipped_all`, whose arms
+         are already receipted by binding closure)
          or open (mentioned in a conditional directive); otherwise it is
          accepted. A group that directly follows a closed group takes that
          group's head. A head that differs between the arms of a conditional,

@@ -27206,3 +27206,642 @@ namespace legacy {{ int moved(); }}
         }
     }
 }
+
+/// File-boundary leading-`(`, unclosed included-file parenthesis, transitive
+/// unapplied/dangling pragma wrapper, cross-arm live-exit merge, skipped
+/// rule-S head state, strict include-guard unconditional push/pop, and
+/// built-in `_Pragma` registration invariant twins.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_file_boundary_wrapper_and_guard_twins() {
+    let dir = scratch::scratch("wp5324-file-boundary-wrapper");
+    let a6_on = PlacementOptions::with_a6();
+    let noinline_chain = "\
+#if __has_attribute(noinline)
+#define LLVM_ATTRIBUTE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)
+#else
+#define LLVM_ATTRIBUTE_NOINLINE
+#endif
+";
+    let assert_has_arm = |arms: &AssumedObservedArms, file_suffix: &str, cond: &str, msg: &str| {
+        let set =
+            arms.known().unwrap_or_else(|| panic!("{msg}: expected Known arms, got {arms:?}"));
+        assert!(
+            set.iter().any(|a| matches!(
+                a,
+                WaivedArmTarget::ConditionalArm { file, condition_text, .. }
+                    if file.ends_with(file_suffix) && condition_text == cond
+            )),
+            "{msg}: missing ({file_suffix}, {cond}) in {set:?}"
+        );
+    };
+
+    // Write shared `.inc` operand fragments for file-boundary split-pragma cases.
+    std::fs::write(dir.join("push.inc"), "(\"push_macro(\\\"LLVM_ATTRIBUTE_NOINLINE\\\")\");\n")
+        .unwrap();
+    std::fs::write(dir.join("pop.inc"), "(\"pop_macro(\\\"LLVM_ATTRIBUTE_NOINLINE\\\")\");\n")
+        .unwrap();
+    std::fs::write(dir.join("open_paren.inc"), "static const char *const open_s = (\n").unwrap();
+    let inc_flag = format!("-I{}", dir.display());
+
+    // --- 1. File-boundary split pragma across `#include "push.inc"` / `"pop.inc"`
+    //        (skipped def, with live use, live def + skipped head, transitive
+    //        unapplied alias, pass-through `PASS(_Pragma)`, and C17). ---
+    let inc_skipped_def = format!(
+        "\
+#ifdef FOO
+#define XA _Pragma
+#define XB _Pragma
+#else
+#define XA static const char *const s_push =
+#define XB static const char *const s_pop =
+#endif
+XA
+#include \"push.inc\"
+{noinline_chain}XB
+#include \"pop.inc\"
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+    );
+    let inc_skipped_def_with_use = format!(
+        "\
+#ifdef FOO
+#define XA _Pragma
+#define XB _Pragma
+#else
+#define XA static const char *const s_push =
+#define XB static const char *const s_pop =
+#endif
+XA
+#include \"push.inc\"
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+XB
+#include \"pop.inc\"
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+    );
+    let inc_live_def_skipped_head = format!(
+        "\
+#define XA _Pragma
+#ifdef FOO
+XA
+#else
+static const char *const s_push =
+#endif
+#include \"push.inc\"
+{noinline_chain}#ifdef FOO
+XA
+#else
+static const char *const s_pop =
+#endif
+#include \"pop.inc\"
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+    );
+    let inc_transitive_unapplied = format!(
+        "\
+#define YB _Pragma
+#ifdef FOO
+#define XA YB
+#define XB YB
+#else
+#define XA static const char *const s_push =
+#define XB static const char *const s_pop =
+#endif
+XA
+#include \"push.inc\"
+{noinline_chain}XB
+#include \"pop.inc\"
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+    );
+    let inc_passthrough_skipped = format!(
+        "\
+#define PASS(x) x
+#ifdef FOO
+PASS(_Pragma)
+#else
+static const char *const s_push =
+#endif
+#include \"push.inc\"
+{noinline_chain}#ifdef FOO
+PASS(_Pragma)
+#else
+static const char *const s_pop =
+#endif
+#include \"pop.inc\"
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+    );
+    let inc_passthrough_macro = format!(
+        "\
+#define PASS(x) x
+#define Z PASS(_Pragma)
+#ifdef FOO
+Z
+#else
+static const char *const s_push =
+#endif
+#include \"push.inc\"
+{noinline_chain}#ifdef FOO
+Z
+#else
+static const char *const s_pop =
+#endif
+#include \"pop.inc\"
+int LLVM_ATTRIBUTE_NOINLINE;
+namespace legacy {{ int moved(); }}
+"
+    );
+    let inc_leading_lparen_only = format!(
+        "\
+static const char *const leading_s =
+#include \"push.inc\"
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+    );
+    let inc_unclosed_paren_eof = format!(
+        "\
+#define SOLO 1
+#include \"open_paren.inc\"
+\"hello\");
+int use_solo = SOLO;
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+    );
+    for (label, src, verify_clang_dfoo) in [
+        ("inc-skipped-def", &inc_skipped_def, true),
+        ("inc-skipped-def-with-use", &inc_skipped_def_with_use, true),
+        ("inc-live-def-skipped-head", &inc_live_def_skipped_head, true),
+        ("inc-transitive-unapplied", &inc_transitive_unapplied, true),
+        ("inc-passthrough-skipped", &inc_passthrough_skipped, false),
+        ("inc-passthrough-macro", &inc_passthrough_macro, false),
+        ("inc-leading-lparen-only", &inc_leading_lparen_only, false),
+        ("inc-unclosed-paren-eof", &inc_unclosed_paren_eof, false),
+    ] {
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            if verify_clang_dfoo {
+                compile_with_clang(cc, dir.as_ref(), src, &[&inc_flag, "-DFOO"]);
+            }
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", &inc_flag],
+                src,
+                PpRecordScope::Full,
+                |u| {
+                    assert!(
+                        matches!(
+                            external_macro_neutrality(u.ast, u.sm, u.pp, "LLVM_ATTRIBUTE_NOINLINE"),
+                            ExternalMacroNeutrality::Unknown(_)
+                        ),
+                        "{label} {compat} A6 off must refuse"
+                    );
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast,
+                        u.sm,
+                        u.pp,
+                        "LLVM_ATTRIBUTE_NOINLINE",
+                        &a6_on,
+                    );
+                    assert!(
+                        matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)),
+                        "{label} {compat} A6 on must refuse: {ev:?}"
+                    );
+                    assert_eq!(
+                        ev.assumed_observed_arms,
+                        AssumedObservedArms::None,
+                        "{label} {compat}"
+                    );
+                    if label == "inc-unclosed-paren-eof" {
+                        let solo_ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "SOLO", &a6_on,
+                        );
+                        assert_eq!(
+                            solo_ev.verdict,
+                            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro),
+                            "{label} SOLO {compat} must refuse with PushPopMacro: {solo_ev:?}"
+                        );
+                    }
+                },
+            );
+        }
+    }
+
+    // C17 file-boundary split pragma twin.
+    let inc_c17 = format!(
+        "\
+#ifdef FOO
+#define XA extern int d_push _Pragma
+#define XB extern int d_pop _Pragma
+#else
+#define XA extern int d_push __asm__
+#define XB extern int d_pop __asm__
+#endif
+XA
+#include \"push.inc\"
+{noinline_chain}XB
+#include \"pop.inc\"
+int LLVM_ATTRIBUTE_NOINLINE;
+int moved(void);
+"
+    );
+    let c17_path = dir.join("inc_split_pragma_c17.c");
+    std::fs::write(&c17_path, &inc_c17).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        opts.decl_extents = true;
+        let args = vec![
+            "-x".into(),
+            "c".into(),
+            "-std=c17".into(),
+            compat.into(),
+            inc_flag.clone(),
+            "-fsyntax-only".into(),
+            c17_path.to_str().unwrap().to_owned(),
+        ];
+        let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            let pp = fe.pp.record().unwrap();
+            assert!(
+                matches!(
+                    external_macro_neutrality(fe.ast, fe.sm, pp, "LLVM_ATTRIBUTE_NOINLINE"),
+                    ExternalMacroNeutrality::Unknown(_)
+                ),
+                "inc-c17 {compat} A6 off must refuse"
+            );
+            let ev = external_macro_neutrality_with_options(
+                fe.ast,
+                fe.sm,
+                pp,
+                "LLVM_ATTRIBUTE_NOINLINE",
+                &a6_on,
+            );
+            assert!(
+                matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)),
+                "inc-c17 {compat} A6 on must refuse: {ev:?}"
+            );
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+        });
+        assert!(res.is_ok(), "inc-c17 {compat} failed: {res:?}");
+    }
+
+    // --- 2. Independent receipting twins for transitive unapplied pragma macros
+    //        and dangling function-like pragma wrappers (no `#include`, no op string). ---
+    let receipted_wrapper_cases: [(&str, String); 6] = [
+        (
+            "direct-unapplied-pragma-running",
+            format!(
+                "\
+#define XA _Pragma
+#ifdef FOO
+void p_foo() {{ XA; }}
+#endif
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "transitive-unapplied-pragma-running",
+            format!(
+                "\
+#define YB _Pragma
+#define XA YB
+#ifdef FOO
+void p_foo() {{ XA; }}
+#endif
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "transitive-unapplied-pragma-skipped-def",
+            format!(
+                "\
+#define YB _Pragma
+#ifdef FOO
+#define XA YB
+#endif
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "dangling-fn-pragma-wrapper-running",
+            format!(
+                "\
+#define MY_PRAG(x) _Pragma(x)
+#ifdef FOO
+void p_foo() {{ MY_PRAG; }}
+#endif
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "transitive-dangling-fn-pragma-alias",
+            format!(
+                "\
+#define MY_PRAG(x) _Pragma(x)
+#define ALIAS MY_PRAG
+#ifdef FOO
+void p_foo() {{ ALIAS; }}
+#endif
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "transitive-dangling-fn-pragma-chain",
+            format!(
+                "\
+#define INNER_P(x) _Pragma(x)
+#define OUTER_P(x) INNER_P(x)
+#ifdef FOO
+void p_foo() {{ OUTER_P; }}
+#endif
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+    ];
+    for (label, src) in &receipted_wrapper_cases {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                assert!(
+                    matches!(
+                        external_macro_neutrality(u.ast, u.sm, u.pp, "LLVM_ATTRIBUTE_NOINLINE"),
+                        ExternalMacroNeutrality::Unknown(_)
+                    ),
+                    "{label} {compat} A6 off must refuse"
+                );
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat}: {ev:?}"
+                );
+                assert_has_arm(&ev.assumed_observed_arms, "unit.cpp", "#ifdef FOO", label);
+                assert_eq!(
+                    ev.assumed_observed_arms.known().unwrap().len(),
+                    3,
+                    "{label} {compat}: {ev:?}"
+                );
+            });
+        }
+    }
+
+    // Positive control: a function-like pragma wrapper followed by `(` inside
+    // a non-live arm (with harmless payload) does NOT add a spurious receipt.
+    let applied_fn_wrapper_ok = format!(
+        "\
+#define MY_PRAG(x) _Pragma(x)
+#ifdef FOO
+void p_foo() {{
+    MY_PRAG(\"clang diagnostic push\")
+    MY_PRAG(\"clang diagnostic pop\")
+}}
+#endif
+{noinline_chain}LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            &applied_fn_wrapper_ok,
+            PpRecordScope::Full,
+            |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}: {ev:?}");
+                assert_eq!(
+                    ev.assumed_observed_arms.known().unwrap().len(),
+                    2,
+                    "applied fn wrapper must not add extra receipts {compat}: {ev:?}"
+                );
+            },
+        );
+    }
+
+    // --- 3. Live-taken arm exiting with an open `(` followed by an untaken
+    //        `#else` arm leaving `open_parens` empty: must preserve the live
+    //        arm's exit parens at `#endif` and refuse live op string after `#endif`. ---
+    let live_exit_parens_src = "\
+#define SOLO 1
+#if 1
+static const char *const live_s = (
+#else
+int unused_x = 0;
+#endif
+\"push_macro(\\\"SOLO\\\")\");
+int use_solo = SOLO;
+namespace legacy { int moved(); }
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            live_exit_parens_src,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "SOLO"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro),
+                    "live-exit-parens-preserved-across-else {compat} A6 off must refuse"
+                );
+                let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "SOLO", &a6_on);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro),
+                    "live-exit-parens-preserved-across-else {compat} A6 on must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            },
+        );
+    }
+
+    // --- 4. Skipped-text Rule S enclosing paren head whose only state change is
+    //        a skipped named `#pragma pop_macro("H")` or a skipped `#undef H`. ---
+    let skipped_named_pop_head = format!(
+        "\
+{noinline_chain}#ifdef OTHER
+#pragma pop_macro(\"H\")
+#endif
+#ifdef ALT
+void g() {{ H(LLVM_ATTRIBUTE_NOINLINE); }}
+#endif
+LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+    );
+    let skipped_undef_head = format!(
+        "\
+{noinline_chain}#ifdef OTHER
+#undef H
+#endif
+#ifdef ALT
+void g() {{ H(LLVM_ATTRIBUTE_NOINLINE); }}
+#endif
+LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy {{ int moved(); }}
+"
+    );
+    for (label, src) in [
+        ("skipped-named-pop-macro-paren-head", &skipped_named_pop_head),
+        ("skipped-undef-paren-head", &skipped_undef_head),
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                assert!(
+                    matches!(
+                        external_macro_neutrality(u.ast, u.sm, u.pp, "LLVM_ATTRIBUTE_NOINLINE"),
+                        ExternalMacroNeutrality::Unknown(_)
+                    ),
+                    "{label} {compat} A6 off must refuse"
+                );
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert!(
+                    matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)),
+                    "{label} {compat} A6 on must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+            });
+        }
+    }
+
+    // --- 5. Strict include-guard check refuses guard exemption when a live
+    //        uninvoked `#define` unconditionally targets the guard macro via
+    //        `push_macro`: the header's implicit `#else` must be receipted. ---
+    let guarded_hdr = format!(
+        "\
+#ifndef HDR_GUARD_PUSH_H
+#define HDR_GUARD_PUSH_H
+{noinline_chain}#endif
+"
+    );
+    std::fs::write(dir.join("hdr_guard_push.h"), &guarded_hdr).unwrap();
+    let guard_push_tu = "\
+#define PUSH_GUARD _Pragma(\"push_macro(\\\"HDR_GUARD_PUSH_H\\\")\")
+#include \"hdr_guard_push.h\"
+LLVM_ATTRIBUTE_NOINLINE void f();
+namespace legacy { int moved(); }
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", &inc_flag],
+            guard_push_tu,
+            PpRecordScope::Full,
+            |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}: {ev:?}");
+                assert_has_arm(
+                    &ev.assumed_observed_arms,
+                    "hdr_guard_push.h",
+                    "implicit #else",
+                    "unconditional push_macro on include guard must receipt guard implicit #else",
+                );
+                assert_eq!(
+                    ev.assumed_observed_arms.known().unwrap().len(),
+                    3,
+                    "guard-push-tu {compat}: {ev:?}"
+                );
+            },
+        );
+    }
+
+    // --- 6. Invariant pin: any executed live `_Pragma(...)` records
+    //        `Builtin::Pragma` in `pp.defs()` in both C and C++ modes (so it is
+    //        automatically present in `all_macro_names` / `site_heads` whenever
+    //        a live `_Pragma(` site exists, while non-live `_Pragma` tokens are
+    //        already receipted by the non-live backstop). ---
+    let pragma_c_src = "void g(void) { _Pragma(\"clang diagnostic push\") }\n";
+    let pragma_cxx_src = "void g() { _Pragma(\"clang diagnostic push\") }\n";
+    let trivial_c = dir.join("builtin_pragma_check.c");
+    std::fs::write(&trivial_c, pragma_c_src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            pragma_cxx_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(
+                    u.pp.defs().iter().any(|d| {
+                        d.def.is_builtin() && u.ast.symbols().as_str(d.def.name()) == "_Pragma"
+                    }),
+                    "C++ {compat} must record built-in _Pragma in pp.defs() on live _Pragma(...)"
+                );
+            },
+        );
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        opts.decl_extents = true;
+        let args = vec![
+            "-x".into(),
+            "c".into(),
+            "-std=c17".into(),
+            compat.into(),
+            "-fsyntax-only".into(),
+            trivial_c.to_str().unwrap().to_owned(),
+        ];
+        let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            let pp = fe.pp.record().unwrap();
+            assert!(
+                pp.defs().iter().any(|d| {
+                    d.def.is_builtin() && fe.ast.symbols().as_str(d.def.name()) == "_Pragma"
+                }),
+                "C17 {compat} must record built-in _Pragma in pp.defs() on live _Pragma(...)"
+            );
+        });
+        assert!(res.is_ok(), "C17 builtin _Pragma check {compat} failed: {res:?}");
+    }
+}
