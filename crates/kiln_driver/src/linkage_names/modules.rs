@@ -72,6 +72,7 @@ impl Record<'_> {
             provider_unit: Some(provider_unit.clone()),
             provider_kind: Some(ProviderKind::Definition),
             variant: LinkageVariant::ModuleInitializer,
+            member_key: None,
             name: name.into(),
             emission,
             // The module-unit name is independent of declaration identities.
