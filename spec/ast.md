@@ -3041,7 +3041,8 @@ WP-5282). The `a7` field defaults to `A7PasteProductPolicy::Off` (WP-5315).
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
-`with_nested_split_segments_options`, and `with_split_directive_pair_options`
+`with_nested_split_segments_options`, `with_split_directive_pair_options`, and
+`with_split_directive_pairs_options`
 (defaulting to `PlacementOptions::off()`) and exposes the relied-upon
 assumptions, assumed external-macro sets, and assumed observed arms through
 `RequalSession::placement_assumptions`,
@@ -7686,7 +7687,7 @@ returns the target namespace that `respell_admissible_projected` uses for
 target up to the translation unit or to the first unnamed namespace on the
 way, outermost first.
 
-###### Guarded nested namespace imports (WP-5231)
+###### Guarded namespace imports and multi-pair directive sets (WP-5231, WP-5398)
 
 `with_split_directive_pair` builds a complete opening split in which a
 written using-directive keeps its retained nested nominee with a checked
@@ -7699,6 +7700,38 @@ root. The stub opens before directives at the same insertion point. The
 guarded import follows ordinary inserted directives at that point. Lookup
 elsewhere sees the stub and import according to translation-unit order.
 
+`with_split_directive_pairs` and `with_split_directive_pairs_options`
+(backed by `NamespaceLookupAt::with_split_directive_pairs`, WP-5398) extend
+this model so one `RequalSession` carries all of a file's rewritten
+`SplitDirectivePair` entries simultaneously — including both the split root
+itself and nested namespaces under it, and both units with local moved
+segments and reader units whose openings in the translation unit are all
+retained. Validation refuses by name with `RequalReason::DirectivePairs`
+(`NsViewError::InvalidDirectivePairs`) carrying a
+`SplitDirectivePairConflict` when:
+
+- `Empty`: `pairs` is empty;
+- `DuplicateDirective(decl)`: the same written `using`-directive appears more
+  than once;
+- `DuplicateGuardId(decl)`: two guarded pairs share a caller-supplied
+  `SplitGuardedImport::id`;
+- `DifferentOpening(decl)`: two pairs come from different files, include
+  openings, or lexical namespace openings, or a pair's guard is placed in a
+  different file opening than its directive;
+- `OverlappingNominee(decl)`: two pairs nominate the same semantic namespace
+  or inline-related namespaces (`[namespace.def.inline]`), or a pair's
+  guarded import target duplicates an ordinary `added` directive target in
+  the translation unit. Non-inline nested pairs (for example, a split root
+  and a nested child namespace under it) are distinct nominees and are
+  accepted so interactions between their stubs and imports are observed.
+
+Pairs are canonicalized by translation-unit order and declaration ID before
+validation and projection, and same-location guards break ties by guard ID,
+so destination numbering, validation diagnostics, and lookup verdicts are
+invariant to the caller's slice order. The single-pair entry points
+`with_split_directive_pair` and `with_split_directive_pair_options` remain
+thin wrappers preserving their single-pair contract unchanged.
+
 The caller can construct either alternative from the same split and
 ordinary inserted directives. Both alternatives keep every opening and
 segment that the split produces independently of the guard, including empty
@@ -7708,45 +7741,54 @@ introduce an ambiguous qualifier through an import of its enclosing
 namespace ([namespace.udir], [basic.lookup.qual]).
 
 `split_nominee_emptiness` checks the prospective moved counterpart of a
-retained nested namespace across the complete observing translation unit.
-It reports an empty part, a defining declaration or opening, or an added
-directive. Independently produced openings of the queried namespace can
-be empty. A descendant opening, an owned declaration, or an alias or
-directive nominating the part disqualifies it. Later textual openings are
-included. An unproved placement or nomination refuses, as do bounded
-projections, imported module inputs, and restored PCH prefixes.
+retained nested namespace across the complete observing translation unit,
+accounting for every directive pair's guard stubs, guarded imports, and
+rooted retained directives in a multi-pair session. It reports an empty
+part, a defining declaration or opening, or an added directive.
+Independently produced openings of the queried namespace can be empty. A
+descendant opening, an owned declaration, or an alias or directive
+nominating the part disqualifies it. Later textual openings are included.
+An unproved placement or nomination refuses, as do bounded projections,
+imported module inputs, and restored PCH prefixes.
 
 `retained_namespace_lookup` replays a namespace qualifier, an alias target
-or an unqualified namespace member at the written site in either complete
-alternative. The role and lexical frame determine its starting scope.
-Each applicable component reports the scope where lookup stops, matched
-namespaces, ambiguity and contributing directive edges. A member lookup
-reports the projected namespaces of its candidates. A qualified namespace
-lookup stops searching directives when it finds declarations in the named
-scope or its inline set, and unqualified lookup uses the normal nomination
-ancestor rule. Directive IDs identify a declaration in this unit, an
-ordinary insertion's ordinal in the supplied plan, or the caller's stable
-identifier for the guarded import. The answer also checks the rooted
-retained qualifier independently at the same token boundary. A missing
-or ambiguous component ends replay of that spelling. Evidence that cannot
-establish the site or binding refuses. Clients use the declarator form
-queries to check the other requirements of a complete declarator edit.
+or an unqualified namespace member at the written site under the complete
+post-edit directive set through the exact split lookup engine. The role and
+lexical frame determine its starting scope. Each applicable component
+reports the scope where lookup stops, matched namespaces, ambiguity and
+contributing directive edges. A member lookup reports the projected
+namespaces of its candidates. A qualified namespace lookup stops searching
+directives when it finds declarations in the named scope or its inline set,
+and unqualified lookup uses the normal nomination ancestor rule. Directive
+IDs identify a declaration in this unit, an ordinary insertion's ordinal in
+the supplied plan, or the caller's stable identifier for each guarded
+import. `RetainedNamespaceLookup::outcome` classifies the replay relative
+to the pre-edit target as `RetainedLookupOutcome::Same(ns)`,
+`RetainedLookupOutcome::Ambiguous(candidates)`,
+`RetainedLookupOutcome::Different { expected, actual }`, or
+`RetainedLookupOutcome::NotFound`. The answer also checks the rooted
+retained qualifier independently at the same token boundary. A missing or
+ambiguous component ends replay of that spelling. Evidence that cannot
+establish the site or binding refuses (fails closed). Clients use the
+declarator form queries to check the other requirements of a complete
+declarator edit.
 
-###### Unresolved-opening independence for guarded directive pairs (WP-5254)
+###### Unresolved-opening independence for guarded directive pairs (WP-5254, WP-5398)
 
 `RequalSession::split_directive_pair_independence(unresolved_openings,
 watched_heads)` (backed by `NamespaceLookupAt::split_directive_pair_independence`)
 checks whether a supplied set of unresolved lexical namespace openings in a
 reader translation unit cannot change any of:
 
-1. the old and new directive nominations of a `with_split_directive_pair`
-   session (the rooted retained directive, every ordinary added directive, the
-   optional guarded stub and import, and the prospective moved nominee chain);
+1. the old and new directive nominations of every directive pair in a
+   `with_split_directive_pair` or `with_split_directive_pairs` session (each
+   rooted retained directive, every ordinary added directive, every optional
+   guarded stub and import, and every prospective moved nominee chain);
 2. the binding of any watched retained written head in `watched_heads` (as
    replayed by `retained_namespace_lookup`);
-3. moved-nominee emptiness of the retained directive's nominee anywhere in that
-   translation unit, including later openings after the directive pair and
-   watched heads.
+3. moved-nominee emptiness of every retained directive's nominee anywhere in
+   that translation unit, including later openings after the directive pairs
+   and watched heads.
 
 The proof follows inline namespaces (`[namespace.def.inline]`, including inline
 reopen consistency and `abi_tag` preservation), unnamed namespaces
@@ -7755,11 +7797,11 @@ declared in an unresolved opening and unresolved openings reopening an alias
 target), transitive using-directives (`[namespace.udir]`), block-scope `extern`
 declarations (`[basic.link]/6`), out-of-line semantic lookup-scope chains and
 enclosing entity redeclarations (`[basic.lookup.unqual]`, `[namespace.memdef]/2`,
-`[class.mfct]/1`), and whole-unit alias/directive nominations of the prospective
-moved nominee. Required namespace starts are checked against resolved openings
-outside `unresolved_openings` so an opening that is the sole provider of a
-nominated, matched, or enclosing semantic namespace before a lookup site is not
-treated as independent.
+`[class.mfct]/1`), and whole-unit alias/directive nominations of every
+prospective moved nominee. Required namespace starts are checked against
+resolved openings outside `unresolved_openings` so an opening that is the sole
+provider of a nominated, matched, or enclosing semantic namespace before a
+lookup site is not treated as independent.
 
 It returns `SplitOpeningIndependence`:
 
@@ -7768,11 +7810,11 @@ It returns `SplitOpeningIndependence`:
 - `Affected(openings)` listing each affecting supplied opening in deterministic
   input order (deduplicated);
 - `Unknown` (fail closed) whenever the session was not built with
-  `with_split_directive_pair`, the translation unit uses a PCH snapshot prefix
-  or imported modules, any supplied opening or nested opening inside it is
-  macro-written, invalid, unclosed, or enclosed in `extern "C"` or `export`, or
-  required lookup, alias, directive, or emptiness evidence is missing or
-  ambiguous.
+  `with_split_directive_pair` or `with_split_directive_pairs`, the translation
+  unit uses a PCH snapshot prefix or imported modules, any supplied opening or
+  nested opening inside it is macro-written, invalid, unclosed, or enclosed in
+  `extern "C"` or `export`, or required lookup, alias, directive, or emptiness
+  evidence is missing or ambiguous.
 
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 

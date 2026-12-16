@@ -146,6 +146,13 @@ impl WatchedFootprint {
     }
 }
 
+struct PairProofEntry<'a> {
+    retained_directive: DeclId,
+    retained_path: &'a [Symbol],
+    retained_nominee: DeclId,
+    nominee_chain: Vec<DeclId>,
+}
+
 struct ProofContext<'a, 'c> {
     lookup: &'a NamespaceLookupAt<'a, 'c>,
     split: &'a OpeningSplit,
@@ -153,10 +160,7 @@ struct ProofContext<'a, 'c> {
     sm: &'a SourceManager,
     root: DeclId,
     new_root: Symbol,
-    retained_directive: DeclId,
-    retained_path: &'a [Symbol],
-    retained_nominee: DeclId,
-    nominee_chain: Vec<DeclId>,
+    pairs: Vec<PairProofEntry<'a>>,
     unresolved: Vec<UnresolvedOpeningInfo>,
     opening_to_inputs: HashMap<DeclId, Vec<usize>>,
 }
@@ -202,12 +206,24 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         {
             return Err(());
         }
-        let (retained_directive, retained_path) = split.retained_directive.as_ref().ok_or(())?;
-        let root = split.destinations.first().ok_or(())?.original;
-        let new_root = split.name(0).ok_or(())?;
-        let target = ast.using_target(*retained_directive).ok_or(())?;
-        let retained_nominee = ast.primary_context(ast.resolve_alias(target));
-        let nominee_chain = OpeningSplit::nested_chain(ast, root, retained_nominee).ok_or(())?;
+        if split.retained_directives.is_empty() {
+            return Err(());
+        }
+        let root = split.root;
+        let new_root = split.new_root;
+        let mut pairs = Vec::with_capacity(split.retained_directives.len());
+        for (retained_directive, retained_path) in &split.retained_directives {
+            let target = ast.using_target(*retained_directive).ok_or(())?;
+            let retained_nominee = ast.primary_context(ast.resolve_alias(target));
+            let nominee_chain =
+                OpeningSplit::chain_from_root(ast, root, retained_nominee).ok_or(())?;
+            pairs.push(PairProofEntry {
+                retained_directive: *retained_directive,
+                retained_path: retained_path.as_slice(),
+                retained_nominee,
+                nominee_chain,
+            });
+        }
 
         // Deduplicate inputs while preserving deterministic caller order.
         let mut seen_inputs = HashSet::with_capacity(unresolved_openings.len());
@@ -232,20 +248,8 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             unresolved.push(info);
         }
 
-        let mut ctx = Self {
-            lookup,
-            split,
-            ast,
-            sm,
-            root,
-            new_root,
-            retained_directive: *retained_directive,
-            retained_path: retained_path.as_slice(),
-            retained_nominee,
-            nominee_chain,
-            unresolved,
-            opening_to_inputs,
-        };
+        let mut ctx =
+            Self { lookup, split, ast, sm, root, new_root, pairs, unresolved, opening_to_inputs };
         ctx.collect_unresolved_decls()?;
         ctx.validate_baseline_nominee_evidence()?;
         Ok(ctx)
@@ -284,26 +288,44 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         Ok(())
     }
 
+    fn overlaps_any_nominee(&self, primary: DeclId) -> bool {
+        self.pairs.iter().any(|p| {
+            primary == p.retained_nominee
+                || is_namespace_descendant(self.ast, primary, p.retained_nominee)
+        })
+    }
+
+    fn matches_any_nominee_name(&self, first: Option<&DeclName>) -> bool {
+        first.is_some_and(|name| {
+            self.pairs.iter().any(|p| self.ast.decls.get(p.retained_nominee).name() == *name)
+        })
+    }
+
     fn validate_baseline_nominee_evidence(&self) -> Result<(), ()> {
         let ast = self.ast;
         let sm = self.sm;
-        for opening in ast.redecls_of(self.retained_nominee) {
-            if ast.modules.owner(opening).unit != 0 || !self.split.openings.contains_key(&opening) {
-                return Err(());
-            }
-            let mut work: Vec<_> = ast.members(opening).collect();
-            while let Some(member) = work.pop() {
-                let node = ast.decls.get(member);
-                if matches!(node.kind(), DeclKind::Export | DeclKind::LinkageSpec) {
-                    work.extend(ast.members(member));
-                    continue;
-                }
-                if node.kind() == DeclKind::Namespace || is_split_instantiation_backing(ast, member)
+        for pair in &self.pairs {
+            for opening in ast.redecls_of(pair.retained_nominee) {
+                if ast.modules.owner(opening).unit != 0
+                    || !self.split.openings.contains_key(&opening)
                 {
-                    continue;
-                }
-                if self.split.decl_scope(ast, sm, member).is_err() {
                     return Err(());
+                }
+                let mut work: Vec<_> = ast.members(opening).collect();
+                while let Some(member) = work.pop() {
+                    let node = ast.decls.get(member);
+                    if matches!(node.kind(), DeclKind::Export | DeclKind::LinkageSpec) {
+                        work.extend(ast.members(member));
+                        continue;
+                    }
+                    if node.kind() == DeclKind::Namespace
+                        || is_split_instantiation_backing(ast, member)
+                    {
+                        continue;
+                    }
+                    if self.split.decl_scope(ast, sm, member).is_err() {
+                        return Err(());
+                    }
                 }
             }
         }
@@ -327,20 +349,23 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         let ast = self.ast;
         let sm = self.sm;
 
-        // 1. Retained directive nomination (`pair.retained` rooted at `retained_directive`).
-        let ret_extent = ast.decl_extent(self.retained_directive).ok_or(())?;
-        let ret_at = ret_extent.name.lo;
-        if !is_file_non_virtual(sm, ret_at) {
-            return Err(());
+        // 1. Retained directive nominations (`pair.retained` rooted at each `retained_directive`).
+        for pair in &self.pairs {
+            let ret_extent = ast.decl_extent(pair.retained_directive).ok_or(())?;
+            let ret_at = ret_extent.name.lo;
+            if !is_file_non_virtual(sm, ret_at) {
+                return Err(());
+            }
+            let ret_enclosing = ast.decls.lexical_ctx(pair.retained_directive).ok_or(())?;
+            let ret_scope =
+                self.split.decl_scope(ast, sm, pair.retained_directive).map_err(|_| ())?;
+            fp.watched_sites.push((ret_at, ret_enclosing));
+            fp.visited_decls.insert(pair.retained_directive);
+            self.trace_path(fp, ret_scope, ret_at, false, pair.retained_path, true, true)?;
         }
-        let ret_enclosing = ast.decls.lexical_ctx(self.retained_directive).ok_or(())?;
-        let ret_scope = self.split.decl_scope(ast, sm, self.retained_directive).map_err(|_| ())?;
-        fp.watched_sites.push((ret_at, ret_enclosing));
-        fp.visited_decls.insert(self.retained_directive);
-        self.trace_path(fp, ret_scope, ret_at, false, self.retained_path, true, true)?;
 
-        // 2. Guard stub site (if present) and prospective moved nominee chain at EndOfTu.
-        if let Some((guard_at, _, _)) = &self.split.pair_guard {
+        // 2. Guard stub sites (if present) and prospective moved nominee chains at EndOfTu.
+        for (guard_at, _, _) in &self.split.pair_guards {
             if !is_file_non_virtual(sm, *guard_at) {
                 return Err(());
             }
@@ -353,9 +378,11 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             limit: LookupLimit::EndOfTu,
         });
         fp.record_inline_set(self.split, ast, NsRef::Real(ast.tu));
-        for &primary in &self.nominee_chain {
-            if ast.is_inline_namespace(primary) {
-                fp.touched_inline_primaries.insert(primary);
+        for pair in &self.pairs {
+            for &primary in &pair.nominee_chain {
+                if ast.is_inline_namespace(primary) {
+                    fp.touched_inline_primaries.insert(primary);
+                }
             }
         }
 
@@ -533,7 +560,6 @@ impl<'a, 'c> ProofContext<'a, 'c> {
     fn seed_nominee_emptiness_decls(&self, fp: &mut WatchedFootprint) -> Result<(), ()> {
         let ast = self.ast;
         let view = &self.lookup.view;
-        let nominee_name = ast.decls.get(self.retained_nominee).name();
         for decl in ast.decls.ids() {
             let node = ast.decls.get(decl);
             let kind = node.kind();
@@ -548,9 +574,10 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             } else {
                 view.directive_written(decl)
             };
-            if view.ns_primary(target) != self.retained_nominee
+            let target_primary = view.ns_primary(target);
+            if !self.pairs.iter().any(|p| p.retained_nominee == target_primary)
                 && matches!(written, Written::Known { ref names, .. }
-                    if names.first() != Some(&nominee_name))
+                    if !self.matches_any_nominee_name(names.first()))
             {
                 continue;
             }
@@ -1221,13 +1248,11 @@ impl<'a, 'c> ProofContext<'a, 'c> {
     }
 
     fn check_nominee_overlap(&self, info: &UnresolvedOpeningInfo) -> Result<bool, ()> {
-        // Check 2: Does `u` open `N` or any descendant of `N`, or contain a
-        // declaration whose semantic owner is `N` (or a descendant of `N`)?
+        // Check 2: Does `u` open any pair's nominee `N` or any descendant of `N`,
+        // or contain a declaration whose semantic owner is `N` (or a descendant of `N`)?
         for sub in &info.subtree_openings {
             let primary = self.ast.primary_context(sub.decl);
-            if primary == self.retained_nominee
-                || is_namespace_descendant(self.ast, primary, self.retained_nominee)
-            {
+            if self.overlaps_any_nominee(primary) {
                 return Ok(true);
             }
             // Fail closed on an omitted-inline opening inside the split tree
@@ -1246,17 +1271,13 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         }
         for &anc in &info.root_chain_ancestors {
             let primary = self.ast.primary_context(anc);
-            if primary == self.retained_nominee
-                || is_namespace_descendant(self.ast, primary, self.retained_nominee)
-            {
+            if self.overlaps_any_nominee(primary) {
                 return Ok(true);
             }
         }
         for entry in &info.decls {
             let sem = semantic_namespace(self.ast, entry.decl);
-            if sem == self.retained_nominee
-                || is_namespace_descendant(self.ast, sem, self.retained_nominee)
-            {
+            if self.overlaps_any_nominee(sem) {
                 return Ok(true);
             }
         }
@@ -1264,12 +1285,14 @@ impl<'a, 'c> ProofContext<'a, 'c> {
     }
 
     fn check_prospective_chain_collision(&self, info: &UnresolvedOpeningInfo) -> bool {
-        // Check 3: Prospective moved nominee chain `[R', c_1, ..., c_m]` collision at EndOfTu.
+        // Check 3: Prospective moved nominee chains `[R', c_1, ..., c_m]` collision at EndOfTu.
         let mut chain_checks: Vec<(DeclId, DeclName)> =
             vec![(self.ast.tu, DeclName::ident(self.new_root))];
         if info.in_split_tree {
-            for pair in self.nominee_chain.windows(2) {
-                chain_checks.push((pair[0], self.ast.decls.get(pair[1]).name()));
+            for entry in &self.pairs {
+                for pair in entry.nominee_chain.windows(2) {
+                    chain_checks.push((pair[0], self.ast.decls.get(pair[1]).name()));
+                }
             }
         }
         for sub in &info.subtree_openings {
@@ -1427,7 +1450,6 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         fp: &WatchedFootprint,
     ) -> Result<bool, ()> {
         let ast = self.ast;
-        let nominee_name = ast.decls.get(self.retained_nominee).name();
         let new_root_name = DeclName::ident(self.new_root);
 
         for entry in &info.decls {
@@ -1437,19 +1459,13 @@ impl<'a, 'c> ProofContext<'a, 'c> {
 
             // Check 5 & 6: UsingDirective and NamespaceAlias inside `u`.
             if kind == DeclKind::UsingDirective {
-                if self.check_unresolved_using_directive(
-                    info,
-                    entry,
-                    nominee_name,
-                    new_root_name,
-                    fp,
-                )? {
+                if self.check_unresolved_using_directive(info, entry, new_root_name, fp)? {
                     return Ok(true);
                 }
                 continue;
             }
             if kind == DeclKind::NamespaceAlias
-                && self.check_unresolved_alias_target(d, nominee_name, new_root_name)?
+                && self.check_unresolved_alias_target(d, new_root_name)?
             {
                 return Ok(true);
             }
@@ -1487,7 +1503,6 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         &self,
         info: &UnresolvedOpeningInfo,
         entry: &UnresolvedDecl,
-        nominee_name: DeclName,
         new_root_name: DeclName,
         fp: &WatchedFootprint,
     ) -> Result<bool, ()> {
@@ -1501,9 +1516,8 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         let target_primary = view.ns_primary(target);
 
         // 5b: Emptiness / nominee targeting anywhere in TU (including later openings).
-        if target_primary == self.retained_nominee
-            || is_namespace_descendant(ast, target_primary, self.retained_nominee)
-            || names.first() == Some(&nominee_name)
+        if self.overlaps_any_nominee(target_primary)
+            || self.matches_any_nominee_name(names.first())
             || names.contains(&new_root_name)
         {
             return Ok(true);
@@ -1560,7 +1574,6 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         start: NsRef,
         fp: &WatchedFootprint,
     ) -> Result<bool, ()> {
-        let ast = self.ast;
         let view = &self.lookup.view;
         let mut visited = HashSet::new();
         let mut stack = vec![start];
@@ -1574,8 +1587,7 @@ impl<'a, 'c> ProofContext<'a, 'c> {
                 continue;
             }
             let primary = self.split.original(cur);
-            if primary == self.retained_nominee
-                || is_namespace_descendant(ast, primary, self.retained_nominee)
+            if self.overlaps_any_nominee(primary)
                 || self.split.affected_primaries.contains(&primary)
                 || self.primary_opened_by_unresolved(primary)
             {
@@ -1605,7 +1617,6 @@ impl<'a, 'c> ProofContext<'a, 'c> {
     fn check_unresolved_alias_target(
         &self,
         decl: DeclId,
-        nominee_name: DeclName,
         new_root_name: DeclName,
     ) -> Result<bool, ()> {
         let view = &self.lookup.view;
@@ -1613,9 +1624,8 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             return Err(());
         };
         let target = view.ns_primary(decl);
-        Ok(target == self.retained_nominee
-            || is_namespace_descendant(self.ast, target, self.retained_nominee)
-            || names.first() == Some(&nominee_name)
+        Ok(self.overlaps_any_nominee(target)
+            || self.matches_any_nominee_name(names.first())
             || names.contains(&new_root_name))
     }
 
