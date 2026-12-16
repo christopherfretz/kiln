@@ -48,14 +48,19 @@ fn unparenthesized(mut tokens: &[Token]) -> &[Token] {
     tokens
 }
 
-pub(super) fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
-    live_macro_state_changes(pp, syms, name)
-        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
+pub(super) fn live_macro_state_changes(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
+    pp.undefs().iter().any(|row| index.syms.as_str(row.name) == name)
+        || index.has_live_push_pop(name)
 }
 
-fn live_macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
-    pp.undefs().iter().any(|row| syms.as_str(row.name) == name)
-        || pp.stack_events().iter().any(|row| syms.as_str(row.name) == name)
+pub(super) fn macro_state_changes(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    live_macro_state_changes(index, pp, name)
+        || index.skipped_pragmas.has_any_for(name)
+        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,8 +102,7 @@ fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) ->
         {
             let TokKind::Identifier(sym) = name.kind else { return None };
             let name = index.syms.as_str(sym);
-            if !index.literal_suffix_helpers.contains(name)
-                || macro_state_changes(pp, index.syms, name)
+            if !index.literal_suffix_helpers.contains(name) || macro_state_changes(index, pp, name)
             {
                 return None;
             }
@@ -540,7 +544,7 @@ fn collect_definition_targets(
     policy: FallbackPolicy,
 ) -> Option<Vec<(CondIx, CondIx)>> {
     let sm = index.sm;
-    if live_macro_state_changes(pp, index.syms, name) {
+    if live_macro_state_changes(index, pp, name) {
         return None;
     }
     let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };

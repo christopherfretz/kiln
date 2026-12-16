@@ -313,13 +313,26 @@ pub(super) fn neutrality(
     options: &super::PlacementOptions,
 ) -> Option<A6Deps> {
     let (sm, pp) = (macro_index.sm, macro_index.pp);
+    let defs = macro_index.defs_by_name.get(name)?;
     // WP-5318 proves the live enumerator target only. A skipped
     // definition of the alias itself still blocks this route.
-    if macro_index
-        .defs_by_name
-        .get(name)?
-        .iter()
-        .any(|d| super::enum_alias::prove_def(macro_index, name, d))
+    if defs.iter().any(|d| super::enum_alias::prove_def(macro_index, name, d)) {
+        return None;
+    }
+    // Push/pop binding-stack hazards and WP-5309/WP-5324 annotation macros
+    // require full use-site and binding-closure verification; dropping
+    // alternate definitions cannot discharge them.
+    if macro_index.has_push_pop(name)
+        || defs.iter().any(|d| {
+            !d.def.is_function_like()
+                && super::general_attribute::replacement_with_parts(
+                    sm,
+                    macro_index.syms,
+                    d.def.body(),
+                    &mut std::collections::BTreeSet::new(),
+                )
+                .is_some_and(|kind| kind != super::general_attribute::Annotation::Empty)
+        })
     {
         return None;
     }

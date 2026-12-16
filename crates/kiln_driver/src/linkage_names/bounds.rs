@@ -93,7 +93,8 @@ impl Undetermined {
 fn inherits_class_placement_without_key(ast: &Ast, d: DeclId, seen: &FxHashSet<DeclId>) -> bool {
     let mut cur = ast.first(d);
     let mut saw_unnamed_record = false;
-    for _ in 0..64 {
+    let mut visited = FxHashSet::default();
+    while visited.insert(cur) {
         let node = ast.decls.get(cur);
         if node.kind().payload() == PayloadClass::Record {
             if !node.name().is_empty() || ast.decls.typedef_for_anon(cur).is_some() {
