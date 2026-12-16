@@ -3299,11 +3299,14 @@ The position must satisfy each step in order.
      `external_macro_neutrality_with_options(ast, sm, pp, name, options)` (and
      `FrontEnd::external_macro_neutrality_with_options(name, options)`) accepts
      `PlacementOptions` and returns `ExternalMacroNeutralityEvidence { verdict,
-     assumptions, assumed_observed_arms }` (derived per-unit summaries — the
-     operation-name `push_macro`/`pop_macro` pragma scan and the conditional-arm
-     index — are computed lazily on first demand and cached on the unit's
-     `PlacementIndex` caches, with local fallback when no `PlacementIndex` is
-     available or `(LexOptions, file_count, record_shape)` mismatches; WP-5397):
+     assumptions, assumed_observed_arms }` (derived per-unit summaries are
+     computed lazily on first demand and cached on the unit's `PlacementIndex`
+     caches with local fallback when no `PlacementIndex` is available: the
+     operation-name `push_macro`/`pop_macro` pragma scan additionally checks
+     `(LexOptions, file_count, record_shape)` and falls back locally on
+     mismatch, whereas the conditional-arm index has no separate key and is
+     guarded by the `PlacementIndex` stamp alone — `decl_extents`,
+     `SourceManager`/`PpRecord` addresses, and `expansion_count`; WP-5397):
      - `ExternalMacroNeutrality::NonNeutral(NonNeutralMacroProvenance)` (always
        taking precedence over `Unknown`, with empty assumptions and
        `AssumedObservedArms::None`) with `file`, 1-based `line`, `loc`,
