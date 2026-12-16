@@ -208,6 +208,8 @@ fn symbol_sets_match_objects() {
     }
 }
 
+#[path = "linkage_names/local_members.rs"]
+mod local_members;
 #[path = "linkage_names/member_variables.rs"]
 mod member_variables;
 #[path = "linkage_names/providers.rs"]

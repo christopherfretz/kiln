@@ -4914,6 +4914,22 @@ The position must satisfy each step in order.
        outside every conditional (except that `#pragma once` in the main file
        is not a shield unless the main file is compiled as a header, mirroring
        the preprocessor's `main_is_header` rule).
+       When **A6 (`A6-observed-configurations`)** is enabled (WP-5391) and a
+       confirmed empty, unused whole-file guard whose opener is `Taken` and
+       whose `#define G` stands directly in the guard group fails strict A4
+       stability *solely* because its live `#define G` sits inside one or more
+       enclosing non-guard conditionals on the include stack—with no second
+       `#define` site (including malformed `#define`s), no `#undef` (live,
+       skipped arm, or skipped header), no command-line `-D`/`-U`, no other
+       definedness test, no prefix or platform definition, no `push_macro`/
+       `pop_macro` or `all_unstable` taint, no other live instability, and no
+       unmapped skipped-arm provenance—and the non-taken sibling arms of those
+       enclosing non-guard conditionals yield admissible, conflict-free A6
+       waiver dependencies, Rule E may use that guard's `#define G` as `σ`
+       (and E1's A6 path-entry waiver recognizes its opener as a parent guard),
+       charging those enclosing conditional arms into `assumed_observed_arms`
+       and `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`. When A6 is off,
+       Rule E uses only strict sound guards and unconditional `#pragma once`.
        **E3 (order):** every member of `K(f)` comes after `σ` in this run's
        translation-unit order.
      - A file that fails refuses with `ConditionalEntry { file: f }`.
@@ -15254,6 +15270,27 @@ A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
 also requires its primary or originating partial specialization to move.
+`DeclIdentityMove::new` keeps its single-error
+`DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
+when a selected specialization's placement owner stays behind. To
+inspect every such specialization together with its staying placement
+owner in one pass (WP-5390), call
+`DeclIdentityMove::specializations_without_template(ast, rename, moved, retained_specializations)`.
+The query is input-order-independent: it deduplicates the selection and
+walks every selected specialization in `DeclId` order, returning canonical
+`(specialization, owner)` pairs where `owner` is the canonical selection
+of `placement_parent` (the primary template for a partial specialization,
+the originating partial specialization for an instance of a partial
+specialization, or the primary template otherwise). Its per-specialization
+owners and selection-validation errors (`InvalidNamespacePath`,
+`InvalidSelection`, `InvalidRetainedSpecialization`,
+`ConflictingSelection`) match `DeclIdentityMove::new` one-to-one. However,
+if any selected specialization's placement walk exhausts the depth budget,
+`specializations_without_template` returns
+`Err(DeclIdentityMoveError::Unkeyable(..))` (discarding any pairs found),
+even when `DeclIdentityMove::new` would first report
+`SpecializationWithoutTemplate` for an earlier failing specialization in
+input order.
 
 The prefix substitution applies at the selected entity's namespace
 ownership edge. Entities independently encoded in types, signatures,

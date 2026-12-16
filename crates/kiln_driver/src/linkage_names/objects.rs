@@ -1,7 +1,7 @@
 //! Auxiliary objects without a stand-alone external declaration.
 use super::{
     Always, DeclId, Elsewhere, Emission, LinkageVariant as V, OnUse, PendingSymbol, Record, mangle,
-    symbol,
+    member_key, symbol_with_key,
 };
 use kiln_ast::ArgListId;
 use kiln_ast::expr::ExprKind;
@@ -13,7 +13,7 @@ impl Record<'_> {
     pub(super) fn temporary_names(
         &mut self,
         d: DeclId,
-        local: Option<u32>,
+        local: Option<(&str, u32)>,
         emission: Emission,
         out: &mut Vec<PendingSymbol>,
     ) {
@@ -40,16 +40,27 @@ impl Record<'_> {
                 self.ast,
                 &mut self.anon,
                 d,
-                local.unwrap_or(0),
+                local.map_or(0, |(_, idx)| idx),
                 index,
             );
-            out.push(symbol(V::ReferenceTemporary, name, state, &mut self.anon));
+            out.push(symbol_with_key(
+                V::ReferenceTemporary,
+                Some(member_key::ref_temp_key(local, index)),
+                name,
+                state,
+                &mut self.anon,
+            ));
         }
     }
 
     // Template parameter objects are shared by value, not uniquely owned
     // by the first specialization that happened to instantiate them.
-    pub(super) fn parameter_objects(&mut self, d: DeclId, out: &mut Vec<PendingSymbol>) {
+    pub(super) fn parameter_objects(
+        &mut self,
+        d: DeclId,
+        out: &mut Vec<PendingSymbol>,
+        missing_member_key: &mut bool,
+    ) {
         if !self.has_parameter_objects {
             return;
         }
@@ -77,8 +88,13 @@ impl Record<'_> {
         for obj in objects {
             if !mangle::is_internal_symbol(ast, obj) {
                 let name = mangle::mangle_param_object(ast, &mut self.anon, obj);
-                out.push(symbol(
+                let mkey = member_key::param_object_key(ast, &mut self.tags, d, obj, self.key_of);
+                if mkey.is_none() {
+                    *missing_member_key = true;
+                }
+                out.push(symbol_with_key(
                     V::TemplateParameterObject,
+                    mkey,
                     name,
                     Emission::OnUse(OnUse::Inline),
                     &mut self.anon,
