@@ -2862,8 +2862,13 @@ An uncertain operation has `Emission::Unknown(AnonymousSubobject)`,
 set has `Err(LinkageUnknown::Emission(AnonymousSubobject))`. An anonymous
 child has no separate key, so an uncertain child makes the containing
 symbol set uncertain, including the child's Itanium `Ut_` entries. The
-primary class's emission still describes its own vtable group. These
-answers withhold evidence where anonymous member deletion or move
+primary class's emission still describes its own vtable group. Under
+attributed linkage queries (`attributed_linkage_names` and
+`attributed_linkage_names_after_move`), these rows retain this uncertain
+emission and symbol-set contract while supplying conservative potential
+ABI spellings and dependency bounds when every row in the group mangles
+with a complete trace (see "Bounds for incomplete rows (WP-5356, WP-5382)").
+These answers withhold evidence where anonymous member deletion or move
 selection can differ between implementations and compatibility levels.
 They do not change overload resolution, diagnostics, ABI lowering or
 object emission.
@@ -3108,12 +3113,21 @@ one spelling within a known group occupies a row with both indices.
 Neither failure removes a match elsewhere. Plain `linkage_names`
 leaves attribution at `NotRequested`.
 
-#### Bounds for incomplete rows (WP-5356)
+#### Bounds for incomplete rows (WP-5356, WP-5382)
 
 `TuLinkage::undetermined()` returns the full inventory before filtering.
 Each row has `original_names` for the actual parsed ABI spelling or
 complete group when known. A failed comparison key does not discard
-a complete mangling. A failed or partial mangling gives no name set.
+a complete mangling. On an `Emission::Unknown(AnonymousSubobject)` entity
+or group under attributed linkage queries, `original_names` and the
+dependency bounds record the group's **potential ABI spellings**—a
+conservative superset of what codegen emits (deleted defaulted operations
+emit no symbol). Group evidence for `AnonymousSubobject` is stored only
+when every row in the group mangles cleanly with a complete, resolved
+`NameTrace`; any mangling failure, unsupported descriptor, layout error,
+other `Emission::Unknown` error, or unresolved trace in the group
+withholds all evidence (`Uncertified` bounds and `original_names = None`,
+never a partial group). A failed or partial mangling gives no name set.
 `projected_names` holds verified target spellings when available. On
 a normalized pre-edit parse the target spellings require a separate
 post-edit parse. Projecting a key does not synthesize a changed name.
@@ -3124,9 +3138,15 @@ template arguments, nested components and implicit ABI-tag trials.
 Take the union over the group for an unavailable entity, add its owner,
 and close transitively over enclosing declarations and namespaces,
 primary templates, selecting partial specializations and their owners.
-An unresolved visit, missing trace, unsupported parent or unavailable
-key in that image prevents a certificate. A subset of the visited keys
-is never a certificate.
+An unnamed non-closure, non-typedef anonymous subobject record inside a
+named (or linkage-typedef-named) class—and any declaration or closure
+nested inside it—has no standalone `decl_identity_key`, cannot be
+selected independently in a `DeclIdentityMove`, and inherits its
+placement wholly from that enclosing class; it does not block
+certification provided that enclosing class is in the closed owner set
+and itself encodes a key. Any other unresolved visit, missing trace,
+unsupported parent or unavailable key in that image prevents a
+certificate. A subset of the visited keys is never a certificate.
 
 `original_keys` uses unnormalized declaration identities of the parsed
 image. `projected_keys` uses that record's requested projection. Each

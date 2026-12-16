@@ -580,3 +580,120 @@ fn out_of_line_defaulted_friend_with_prior_namespace_declaration() {
         no_provider(tu, row(tu, "legacy::operator=="), traced);
     });
 }
+
+fn check_anonymous_nm_parity(label: &str, src: &str, expect_deleted_superset: bool) {
+    use std::collections::BTreeSet;
+    let dir = scratch::scratch(&format!("abi-anon-parity-{label}"));
+    let path = dir.join("unit.cpp");
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, None, &[], |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let mut recorded = BTreeSet::<String>::new();
+            for e in &tu.entities {
+                for s in e.symbols.iter().flatten() {
+                    recorded.insert(s.name.to_string());
+                }
+            }
+            let mut anon_potential = BTreeSet::<String>::new();
+            for u in tu.undetermined() {
+                if let Some(names) = &u.original_names {
+                    for name in names.iter() {
+                        recorded.insert(name.to_string());
+                        if u.cause == AttributionUnknown::SymbolSet(CAUSE) {
+                            anon_potential.insert(name.to_string());
+                        }
+                    }
+                }
+            }
+            assert!(!anon_potential.is_empty(), "{label} compat={compat}: no anon spellings");
+
+            let check_obj = |compiler: &str, args: &[&str]| {
+                let obj = dir.join(format!("{compiler}-{compat}.o"));
+                let mut cmd = super::Command::new(compiler);
+                cmd.args(args).args(["-std=c++20", "-O0", "-c"]).arg(&path).arg("-o").arg(&obj);
+                super::run(&mut cmd);
+                let syms = super::nm(&obj);
+                let mut anon_emitted = 0usize;
+                for (name, binding) in &syms {
+                    if *binding == 'U'
+                        || name.starts_with("DW.ref.")
+                        || name.starts_with("GCC_except_table")
+                        || name == "__clang_call_terminate"
+                    {
+                        continue;
+                    }
+                    assert!(
+                        recorded.contains(name),
+                        "{label} compat={compat} {compiler}: emitted symbol {name} ({binding}) missing from recorded set"
+                    );
+                    if anon_potential.contains(name) {
+                        anon_emitted += 1;
+                    }
+                }
+                if expect_deleted_superset {
+                    assert_eq!(
+                        anon_emitted, 0,
+                        "{label} compat={compat} {compiler}: deleted defaulted ops should emit no symbol"
+                    );
+                } else {
+                    assert!(
+                        anon_emitted > 0,
+                        "{label} compat={compat} {compiler}: expected emitted AnonymousSubobject symbol in nm"
+                    );
+                }
+            };
+
+            let compat_flag = format!("-fclang-compat={compat}");
+            check_obj(env!("CARGO_BIN_EXE_kiln"), &[&compat_flag]);
+            let native = format!("clang++-{compat}");
+            if super::Command::new(&native).arg("--version").output().is_ok() {
+                check_obj(&native, &[]);
+            }
+        });
+    }
+}
+
+/// WP-5382. Every defined ABI symbol emitted by `kiln` and `clang++` for
+/// anonymous-subobject wrappers (both deleted-defaulted and emitted
+/// non-deleted shapes, and `std::variant<int, std::string>`) must appear
+/// identically in the union of exact `e.symbols` and conservative
+/// `u.original_names` potential spellings.
+#[test]
+fn anonymous_subobject_potential_spellings_cover_emitted_symbols() {
+    check_anonymous_nm_parity(
+        "repro1-deleted",
+        "\
+struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
+namespace fixed {
+  struct W { union { NT a; int x; }; };
+  int use(W *w) { return w->x; }
+}
+namespace legacy { int i = 1; }
+",
+        true,
+    );
+    check_anonymous_nm_parity(
+        "repro1-emitted",
+        "\
+struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
+namespace fixed {
+  struct W { struct { NT a; int x; }; };
+  int use(W *w) { W copy(*w); return copy.x; }
+}
+namespace legacy { int i = 1; }
+",
+        false,
+    );
+    check_anonymous_nm_parity(
+        "repro2-variant",
+        "\
+#include <variant>
+#include <string>
+namespace legacy { int i = 1; }
+int f(std::variant<int, std::string> v) { return (int)v.index() + legacy::i; }
+int g() { std::variant<int, std::string> v(std::in_place_index<0>, 7); return f(v); }
+",
+        false,
+    );
+}

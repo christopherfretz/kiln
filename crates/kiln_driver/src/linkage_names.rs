@@ -572,7 +572,14 @@ impl Record<'_> {
         let reflections = self.anon.reflection_literals();
         // A proven empty set needs no spelling. A separate descriptor
         // obligation can still invalidate that proof.
-        let mut symbols = self.group_names(d, kind, def, emission, &provider);
+        let mut anon_subobject = false;
+        let mut symbols = match self.group_names(d, kind, def, emission, &provider) {
+            Ok((rows, saw_anon)) => {
+                anon_subobject = saw_anon;
+                Ok(rows)
+            }
+            Err(why) => Err(why),
+        };
         let bad_expr = !self.anon.take_unmangleable().is_empty();
         let order_dependent = self.anon.take_order_dependent_ids();
         if !self.anon.take_unlaid_member_pointers().is_empty()
@@ -581,6 +588,17 @@ impl Record<'_> {
             || self.anon.reflection_literals() != reflections
         {
             symbols = Err(LinkageUnknown::Mangling);
+        } else if anon_subobject && let Ok(rows) = &symbols {
+            // Every row in the group mangled cleanly. Record potential ABI
+            // spellings and conservative owner bounds only when every row
+            // carries a complete NameTrace; keep the symbol set unknown for
+            // AnonymousSubobject (WP-5382).
+            if !rows.is_empty()
+                && rows.iter().all(|row| row.trace.as_ref().is_some_and(|t| !t.unresolved))
+            {
+                self.evidence.insert((d, None), bounds::Evidence::group(rows));
+            }
+            symbols = Err(LinkageUnknown::Emission(Unknown::AnonymousSubobject));
         } else if key.is_none()
             && let Ok(rows) = &symbols
             && !rows.is_empty()
