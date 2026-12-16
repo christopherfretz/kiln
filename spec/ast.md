@@ -1241,8 +1241,12 @@ pub enum MacroState { Undefined, Defined(u32) }
     name, or brace, PP1 raises `MacroProducedOpening { opening, macro_name,
     site, spelled }` (`-layout:macro-opening`) in place of `NotPlainText`
     for the first such opening in TU order (`macro_name` and `site` name
-    the outermost invocation at the file site; `spelled` locates the
-    opening's body token inside the `#define` that wrote it). Directive or
+    the outermost invocation at the file site; `spelled` locates a body
+    token of the opening inside the `#define` that wrote it, falling back
+    from a `##`-pasted `<scratch space>` name token to the `namespace`
+    keyword or brace token when present in a real file). When no failing
+    opening of a namespace has a macro cause, `NotPlainText` preserves
+    `redecls_of` order. Directive or
     inclusion crossings without a macro-produced opening and missing
     evidence stay `NotPlainText` / `MacroStateUnknown`, and an opening that
     coincides with one complete outermost invocation keeps its plain run.
@@ -1266,7 +1270,9 @@ pub enum MacroState { Undefined, Defined(u32) }
     - **R4 (`PinWhy::NamedByBody` / `PinWhy::NamedByArgument`):** a written
       reference inside `o` (excluding specialization/redeclaration declarator
       heads already accounted for by R2/R3) resolving to a declaration of
-      `ns` (inline set and nested namespaces included) outside the macro
+      `ns` (inline set and nested namespaces included — including nested
+      namespaces of `ns` named by `using namespace`, namespace aliases, or
+      qualifiers, excluding `ns` itself) outside the macro
       openings pins that declaration as `NamedByBody` when spelled in a
       macro replacement list, or `NamedByArgument` at the file token when
       spelled in a macro argument (file text) so callers may instead
@@ -1277,8 +1283,9 @@ pub enum MacroState { Undefined, Defined(u32) }
       stay retained (enforced by `SplitRedeclaration` in split sessions).
     - **R7:** fails closed with `MacroStateUnknown` when written-reference
       recording or layout/expansion evidence is missing or incomplete, or
-      when a semantic reference inside `o` lacks a covering
-      written-reference row.
+      when a semantic reference inside `o` (including statements,
+      expressions, and template-id references canonicalized to their
+      primary template) lacks a covering written-reference row.
   - Every identifier subject to macro lookup in pasted text needs the same
     macro state as in the original extent at every placement (L-pp, PP2).
     This includes identifiers evaluated for expansion in the text, macro names

@@ -164,6 +164,11 @@ impl NsLayout {
         self.runs_known
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_runs_known_for_test(&mut self, known: bool) {
+        self.runs_known = known;
+    }
+
     /// Macro-produced opening provenance for `opening`, when its extent lacked
     /// a plain run because its `namespace` keyword, name, or brace came from a
     /// macro expansion whose invocation did not coincide with the opening.
@@ -749,36 +754,53 @@ fn detect_macro_opening(
     }
     let def = ast.namespace_def(decl)?;
     let head_tokens = [def.name.map(|s| s.lo), Some(def.namespace_kw), Some(def.lbrace)];
+    let has_real_spelling = |tok: Loc| {
+        let sp = sm.spelling_loc(tok);
+        sp.is_file() && !sm.is_written_in_scratch_space(sp)
+    };
+    let pick_from = |tokens: &[Option<Loc>], site: Option<Loc>| -> Option<Loc> {
+        let matches_site = |tok: Loc| site.is_none_or(|s| sm.expansion_loc(tok) == s);
+        // Prefer a macro body token whose spelling lies in a real file (not
+        // `<scratch space>`, e.g. falling back from a `##`-pasted namespace
+        // name to `namespace` or `{`/`}`).
+        tokens
+            .iter()
+            .copied()
+            .flatten()
+            .find(|&tok| {
+                tok.is_macro()
+                    && is_macro_body_token(sm, tok)
+                    && matches_site(tok)
+                    && has_real_spelling(tok)
+            })
+            .or_else(|| {
+                tokens
+                    .iter()
+                    .copied()
+                    .flatten()
+                    .find(|&tok| tok.is_macro() && matches_site(tok) && has_real_spelling(tok))
+            })
+    };
 
     let chosen = if starts_in_macro {
         let boundary_site = sm.expansion_loc(full.lo);
-        let matching_body = head_tokens.into_iter().flatten().find(|&tok| {
-            tok.is_macro() && is_macro_body_token(sm, tok) && sm.expansion_loc(tok) == boundary_site
-        });
-        matching_body
+        pick_from(&head_tokens, Some(boundary_site))
+            .or_else(|| pick_from(&[def.rbrace], Some(boundary_site)))
+            .or_else(|| pick_from(&head_tokens, None))
+            .or_else(|| pick_from(&[def.rbrace], None))
             .or_else(|| {
                 head_tokens
                     .into_iter()
                     .flatten()
                     .find(|&tok| tok.is_macro() && sm.expansion_loc(tok) == boundary_site)
             })
-            .or_else(|| {
-                head_tokens
-                    .into_iter()
-                    .flatten()
-                    .find(|&tok| tok.is_macro() && is_macro_body_token(sm, tok))
-            })
             .or_else(|| head_tokens.into_iter().flatten().find(|tok| tok.is_macro()))
     } else {
         // Only the closing boundary lies strictly inside an outermost invocation.
         let rbrace = def.rbrace.filter(|rb| rb.is_macro())?;
         let end_site = sm.expansion_loc(rbrace);
-        head_tokens
-            .into_iter()
-            .flatten()
-            .find(|&tok| {
-                tok.is_macro() && is_macro_body_token(sm, tok) && sm.expansion_loc(tok) == end_site
-            })
+        pick_from(&head_tokens, Some(end_site))
+            .or_else(|| has_real_spelling(rbrace).then_some(rbrace))
             .or(Some(rbrace))
     }?;
 

@@ -142,9 +142,14 @@ REG_B(short)
                 let err = rehome_sub_to_acme(fe, sub).unwrap_err();
                 let expected_site = file_loc(fe, src, "REG_B(int)");
                 match err {
-                    NsViewError::MacroProducedOpening { macro_name, site, .. } => {
+                    NsViewError::MacroProducedOpening { opening, macro_name, site, .. } => {
                         assert_eq!(fe.ast.symbols().as_str(macro_name), "REG_B");
                         assert_eq!(site, expected_site);
+                        let latest_redecl = fe.ast.redecls_of(sub).next().unwrap();
+                        assert_ne!(
+                            opening, latest_redecl,
+                            "compat {compat}: must blame earliest opening in TU order, not latest redecl"
+                        );
                     }
                     other => {
                         panic!("compat {compat} A3: expected MacroProducedOpening, got {other:?}")
@@ -561,9 +566,16 @@ WITH_USINGS
                         .iter()
                         .any(|&m| fe.ast.decls.get(m).kind() == DeclKind::Using)
                 );
-                assert_eq!(report[0].pins.len(), 1, "B9 pins: {:?}", report[0].pins);
-                assert_eq!(report[0].pins[0].decl, local_ty);
-                assert_eq!(report[0].pins[0].why, PinWhy::NamedByBody);
+                assert_eq!(report[0].pins.len(), 2, "B9 pins: {:?}", report[0].pins);
+                assert!(
+                    report[0].pins.iter().any(|p| p.decl == inner && p.why == PinWhy::NamedByBody)
+                );
+                assert!(
+                    report[0]
+                        .pins
+                        .iter()
+                        .any(|p| p.decl == local_ty && p.why == PinWhy::NamedByBody)
+                );
             });
         }
 
@@ -748,5 +760,287 @@ LLVM_YAML_IS_FLOW_SEQUENCE_VECTOR(llvm::yaml::Hex8)
                 }));
             }
         });
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5374_nested_ns_template_args_member_specs_and_pasted_names() {
+    for compat in ["19", "22"] {
+        // Nested namespaces named by `using namespace`, namespace alias, and qualifiers
+        // (both macro body and macro argument) are pinned while `sub` itself is not.
+        {
+            let src = "\
+namespace legacy { namespace sub {
+namespace detail { struct Item {}; }
+namespace arg_ns { struct ArgItem {}; }
+} }
+#define BODY_NS namespace legacy { namespace sub { \
+  using namespace detail; \
+  namespace dd = detail; \
+  detail::Item x; \
+} }
+#define ARG_NS(NS, TY) namespace legacy { namespace sub { \
+  using namespace NS; \
+  namespace aa = NS; \
+  TY y; \
+} }
+BODY_NS
+ARG_NS(arg_ns, arg_ns::ArgItem)
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let detail = find_ns(fe, &["legacy", "sub", "detail"]);
+                let item = find_member(fe, detail, "Item");
+                let arg_ns = find_ns(fe, &["legacy", "sub", "arg_ns"]);
+                let arg_item = find_member(fe, arg_ns, "ArgItem");
+                let report = ns_macro_openings(fe.ast, sub).unwrap();
+                assert_eq!(report.len(), 2);
+
+                // Body opening: `detail` pinned at using-directive, alias, and qualifier, plus `Item`.
+                let body_pins = &report[0].pins;
+                let detail_body_count = body_pins
+                    .iter()
+                    .filter(|p| p.decl == detail && p.why == PinWhy::NamedByBody)
+                    .count();
+                assert_eq!(
+                    detail_body_count, 3,
+                    "compat {compat}: expected 3 NamedByBody pins for detail (using-dir, alias, qualifier), got {body_pins:?}"
+                );
+                assert!(body_pins.iter().any(|p| p.decl == item && p.why == PinWhy::NamedByBody));
+                assert!(!body_pins.iter().any(|p| p.decl == sub), "must not self-pin queried ns");
+
+                // Argument opening: `arg_ns` and `ArgItem` pinned as `NamedByArgument` at file tokens.
+                let arg_pins = &report[1].pins;
+                let arg_ns_first = {
+                    let call = src.rfind("ARG_NS(arg_ns, arg_ns::ArgItem)").unwrap();
+                    let off = call + "ARG_NS(".len();
+                    fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap())
+                };
+                let arg_ns_qual = {
+                    let call = src.rfind("ARG_NS(arg_ns, arg_ns::ArgItem)").unwrap();
+                    let off = call + "ARG_NS(arg_ns, ".len();
+                    fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap())
+                };
+                let arg_item_loc = {
+                    let call = src.rfind("ARG_NS(arg_ns, arg_ns::ArgItem)").unwrap();
+                    let off = call + "ARG_NS(arg_ns, arg_ns::".len();
+                    fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap())
+                };
+                assert!(arg_pins.contains(&MacroPin {
+                    decl: arg_ns,
+                    why: PinWhy::NamedByArgument,
+                    at: arg_ns_first,
+                }));
+                assert!(arg_pins.contains(&MacroPin {
+                    decl: arg_ns,
+                    why: PinWhy::NamedByArgument,
+                    at: arg_ns_qual,
+                }));
+                assert!(arg_pins.contains(&MacroPin {
+                    decl: arg_item,
+                    why: PinWhy::NamedByArgument,
+                    at: arg_item_loc,
+                }));
+                assert!(!arg_pins.iter().any(|p| p.decl == sub));
+            });
+        }
+
+        // Template-id macro arguments (`ext::V<int>`, `legacy::sub::v1::IT<int>`,
+        // `legacy::sub::Trait<int>*`) certify cleanly without false `MacroStateUnknown`.
+        {
+            let src = "\
+namespace ext { template<class T> struct V {}; }
+namespace legacy { namespace sub {
+namespace v1 { template<class T> struct IT {}; }
+template<class T> struct Trait {};
+} }
+#define REGA(T) namespace legacy { namespace sub { template<> struct Trait<T> {}; } }
+REGA(ext::V<int>)
+REGA(legacy::sub::v1::IT<int>)
+REGA(legacy::sub::Trait<int>*)
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let v1 = find_ns(fe, &["legacy", "sub", "v1"]);
+                let it_tmpl = find_member(fe, v1, "IT");
+                let trait_tmpl = find_member(fe, sub, "Trait");
+                let report = ns_macro_openings(fe.ast, sub).unwrap();
+                assert_eq!(report.len(), 3);
+
+                // 1. `REGA(ext::V<int>)`: pins only `Trait` (`Specializes`); `ext::V` is outside `sub`.
+                assert_eq!(report[0].pins.len(), 1, "REGA(ext::V<int>): {:?}", report[0].pins);
+                assert_eq!(report[0].pins[0].decl, trait_tmpl);
+                assert_eq!(report[0].pins[0].why, PinWhy::Specializes);
+
+                // 2. `REGA(legacy::sub::v1::IT<int>)`: pins `Trait` (`Specializes`), `v1` and `IT` (`NamedByArgument`).
+                assert!(
+                    report[1]
+                        .pins
+                        .iter()
+                        .any(|p| p.decl == trait_tmpl && p.why == PinWhy::Specializes)
+                );
+                assert!(
+                    report[1].pins.iter().any(|p| p.decl == v1 && p.why == PinWhy::NamedByArgument)
+                );
+                assert!(
+                    report[1]
+                        .pins
+                        .iter()
+                        .any(|p| p.decl == it_tmpl && p.why == PinWhy::NamedByArgument)
+                );
+
+                // 3. `REGA(legacy::sub::Trait<int>*)`: pins `Trait` (`Specializes` + `NamedByArgument`).
+                let arg_trait_loc = {
+                    let call = src.rfind("REGA(legacy::sub::Trait<int>*)").unwrap();
+                    let off = call + "REGA(legacy::sub::".len();
+                    fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap())
+                };
+                assert!(
+                    report[2]
+                        .pins
+                        .iter()
+                        .any(|p| p.decl == trait_tmpl && p.why == PinWhy::Specializes)
+                );
+                assert!(report[2].pins.contains(&MacroPin {
+                    decl: trait_tmpl,
+                    why: PinWhy::NamedByArgument,
+                    at: arg_trait_loc,
+                }));
+            });
+        }
+
+        // Three `#if`-guarded plain openings with no macro openings preserve base `redecls_of`
+        // blame order for `NotPlainText`.
+        {
+            let src = "\
+namespace legacy { namespace sub {
+#if 1
+int a;
+#endif
+} }
+namespace legacy { namespace sub {
+#if 1
+int b;
+#endif
+} }
+namespace legacy { namespace sub {
+#if 1
+int c;
+#endif
+} }
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let first_in_redecls = fe.ast.redecls_of(sub).next().unwrap();
+                assert_ne!(first_in_redecls, sub);
+                assert_eq!(
+                    rehome_sub_to_acme(fe, sub),
+                    Err(NsViewError::NotPlainText(first_in_redecls)),
+                    "compat {compat}: non-macro NotPlainText must preserve redecls_of blame order"
+                );
+            });
+        }
+
+        // Two macro openings across an `#include` header and main file: TU order picks the
+        // earlier included header opening over the later main-file opening.
+        {
+            let header = "\
+namespace legacy { namespace sub { template<class T> struct Trait {}; } }
+#define REG_H(T) namespace legacy { namespace sub { template<> struct Trait<T> {}; } }
+REG_H(int)
+";
+            let main = "\
+#include \"lookup.h\"
+#define REG_M(T) namespace legacy { namespace sub { template<> struct Trait<T> {}; } }
+REG_M(long)
+";
+            Sources::new(header, main).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let err = rehome_sub_to_acme(fe, sub).unwrap_err();
+                match err {
+                    NsViewError::MacroProducedOpening { macro_name, .. } => {
+                        assert_eq!(fe.ast.symbols().as_str(macro_name), "REG_H");
+                    }
+                    other => panic!("compat {compat}: expected REG_H, got {other:?}"),
+                }
+            });
+        }
+
+        // Member explicit specializations (`Trait<int>::Inner` and `Trait<int>::v`) and member
+        // template specializations (`Trait<int>::In<char>::g`) pin the outermost primary `Trait`
+        // with `PinWhy::Specializes` (never `Redeclares`, never innermost `In`).
+        {
+            let src = "\
+namespace legacy { namespace sub {
+template<class T> struct Trait {
+  struct Inner;
+  static int v;
+  template<class U> struct In { void g(); };
+};
+} }
+#define SPEC_INNER namespace legacy { namespace sub { \
+  template<> struct Trait<int>::Inner { int k; }; \
+} }
+#define SPEC_VAR namespace legacy { namespace sub { \
+  template<> int Trait<int>::v = 1; \
+} }
+#define SPEC_NESTED_TMPL namespace legacy { namespace sub { \
+  template<> template<> void Trait<int>::In<char>::g() {} \
+} }
+SPEC_INNER
+SPEC_VAR
+SPEC_NESTED_TMPL
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let trait_tmpl = find_member(fe, sub, "Trait");
+                let report = ns_macro_openings(fe.ast, sub).unwrap();
+                assert_eq!(report.len(), 3);
+                for (label, op) in
+                    [("Inner", &report[0]), ("v", &report[1]), ("In<char>::g", &report[2])]
+                {
+                    assert_eq!(
+                        op.pins.len(),
+                        1,
+                        "compat {compat} {label}: expected single Specializes pin, got {:?}",
+                        op.pins
+                    );
+                    assert_eq!(op.pins[0].decl, trait_tmpl, "compat {compat} {label}");
+                    assert_eq!(op.pins[0].why, PinWhy::Specializes, "compat {compat} {label}");
+                }
+            });
+        }
+
+        // Pasted namespace name (`s##ub`) falls back from `<scratch space>` to the real `#define`
+        // spelling location of `namespace` (not `<scratch space>`).
+        {
+            let src = "\
+namespace legacy { namespace sub { template<class T> struct Trait {}; } }
+#define REG(T) namespace legacy { namespace s##ub { template<> struct Trait<T> {}; } }
+REG(int)
+";
+            Sources::new("", src).check(compat, |fe| {
+                let sub = find_ns(fe, &["legacy", "sub"]);
+                let err = rehome_sub_to_acme(fe, sub).unwrap_err();
+                let expected_site = rfind_file_loc(fe, src, "REG(int)");
+                let expected_spelled = rfind_file_loc(fe, src, "namespace s##ub");
+                match err {
+                    NsViewError::MacroProducedOpening { opening, macro_name, site, spelled } => {
+                        assert_ne!(opening, sub);
+                        assert_eq!(fe.ast.symbols().as_str(macro_name), "REG");
+                        assert_eq!(site, expected_site);
+                        assert!(
+                            !fe.sm.is_written_in_scratch_space(spelled),
+                            "compat {compat}: spelled must not lie in <scratch space>"
+                        );
+                        assert_eq!(spelled, expected_spelled);
+                    }
+                    other => {
+                        panic!("compat {compat} pasted-name: expected MacroProducedOpening, got {other:?}")
+                    }
+                }
+            });
+        }
     }
 }

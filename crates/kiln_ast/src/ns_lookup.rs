@@ -2980,42 +2980,41 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         for &(primary, _) in &rehomes {
-            let mut openings: Vec<DeclId> = ast
-                .redecls_of(primary)
-                .filter(|&o| !ast.decls.get(o).has(DeclFlags::IMPLICIT))
-                .collect();
-            openings.sort_by(|&a, &b| {
-                let loc_a = ast
-                    .decl_extent(a)
-                    .map(|e| table.loc_order.expansion_loc(e.full.lo))
-                    .filter(|l| table.loc_order.is_known_file_loc(*l));
-                let loc_b = ast
-                    .decl_extent(b)
-                    .map(|e| table.loc_order.expansion_loc(e.full.lo))
-                    .filter(|l| table.loc_order.is_known_file_loc(*l));
-                match (loc_a, loc_b) {
-                    (Some(la), Some(lb)) => {
-                        table.loc_order.cmp_in_tu(la, lb).then_with(|| a.cmp(&b))
-                    }
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => a.cmp(&b),
-                }
-            });
             let mut first_not_plain: Option<DeclId> = None;
-            for o in openings {
+            let mut macro_candidates: Vec<(DeclId, crate::written_refs::MacroOpeningCause)> =
+                Vec::new();
+            for o in ast.redecls_of(primary) {
+                if ast.decls.get(o).has(DeclFlags::IMPLICIT) {
+                    continue;
+                }
                 if ast.decl_extent(o).and_then(|e| table.plain_run(e.full)).is_none() {
                     if let Some(cause) = table.macro_opening(o) {
-                        tally(rule::MACRO_OPENING);
-                        return Err(NsViewError::MacroProducedOpening {
-                            opening: o,
-                            macro_name: cause.macro_name,
-                            site: cause.site,
-                            spelled: cause.spelled,
-                        });
+                        macro_candidates.push((o, cause));
+                    } else {
+                        first_not_plain.get_or_insert(o);
                     }
-                    first_not_plain.get_or_insert(o);
                 }
+            }
+            if !macro_candidates.is_empty() {
+                if macro_candidates.len() > 1 {
+                    macro_candidates.sort_by_cached_key(|&(o, cause)| {
+                        let loc = ast
+                            .decl_extent(o)
+                            .map(|e| table.loc_order.expansion_loc(e.full.lo))
+                            .filter(|&l| table.loc_order.is_known_file_loc(l))
+                            .unwrap_or(cause.site);
+                        let key = table.loc_order.tu_order_key(loc);
+                        (key.is_none(), key, o)
+                    });
+                }
+                let (o, cause) = macro_candidates[0];
+                tally(rule::MACRO_OPENING);
+                return Err(NsViewError::MacroProducedOpening {
+                    opening: o,
+                    macro_name: cause.macro_name,
+                    site: cause.site,
+                    spelled: cause.spelled,
+                });
             }
             if let Some(o) = first_not_plain {
                 tally(rule::NOT_PLAIN_TEXT);

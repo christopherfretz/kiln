@@ -13,7 +13,7 @@ use kiln_source::{Loc, Span};
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, TemplLinkKind};
-use crate::expr::ExprKind;
+use crate::expr::{ExprKind, TypeidOperand};
 use crate::ids::{ArgListId, DeclId, ExprId, NnsId, QualType, StmtId, TemplateNameId};
 use crate::ns_lookup::NsViewError;
 use crate::stmt::StmtKind;
@@ -161,20 +161,24 @@ pub fn ns_macro_openings(ast: &Ast, ns: DeclId) -> Result<Vec<MacroOpening>, NsV
         &owned
     };
 
+    let scope = OpeningScope {
+        root_ns,
+        scope_namespaces: &scope_namespaces,
+        macro_opening_set: &macro_opening_set,
+    };
     let mut out = Vec::with_capacity(top_openings.len());
     for o in top_openings {
-        out.push(analyze_macro_opening(
-            ast,
-            table,
-            coverage,
-            loc_src,
-            o,
-            &scope_namespaces,
-            &macro_opening_set,
-        )?);
+        out.push(analyze_macro_opening(ast, table, coverage, loc_src, o, scope)?);
     }
 
     Ok(out)
+}
+
+#[derive(Clone, Copy)]
+struct OpeningScope<'a> {
+    root_ns: DeclId,
+    scope_namespaces: &'a FxHashSet<DeclId>,
+    macro_opening_set: &'a FxHashSet<DeclId>,
 }
 
 fn analyze_macro_opening(
@@ -183,8 +187,7 @@ fn analyze_macro_opening(
     coverage: &WrittenRefCoverage,
     loc_src: LocSource<'_>,
     o: DeclId,
-    scope_namespaces: &FxHashSet<DeclId>,
-    macro_opening_set: &FxHashSet<DeclId>,
+    scope: OpeningScope<'_>,
 ) -> Result<MacroOpening, NsViewError> {
     let cause = table.macro_opening(o).ok_or(NsViewError::MacroStateUnknown)?;
     let o_ext = ast.decl_extent(o).ok_or(NsViewError::MacroStateUnknown)?;
@@ -221,15 +224,15 @@ fn analyze_macro_opening(
             continue;
         }
         if let Some(primary) = specializes_primary(ast, m) {
-            if decl_in_scope_namespaces(ast, primary, scope_namespaces)
-                && has_decl_outside_macro_openings(ast, primary, macro_opening_set)
+            if decl_in_scope_namespaces(ast, primary, scope.scope_namespaces)
+                && has_decl_outside_macro_openings(ast, primary, scope.macro_opening_set)
             {
                 let at = member_pin_loc(ast, &table.loc_order, m)?;
                 push_pin(MacroPin { decl: primary, why: PinWhy::Specializes, at });
             }
             continue;
         }
-        if let Some(target) = redeclares_target(ast, m, scope_namespaces, macro_opening_set) {
+        if let Some(target) = redeclares_target(ast, m, scope) {
             let at = member_pin_loc(ast, &table.loc_order, m)?;
             push_pin(MacroPin { decl: target, why: PinWhy::Redeclares, at });
         }
@@ -242,8 +245,7 @@ fn analyze_macro_opening(
         &table.loc_order,
         &rows,
         &all_decls_in_o,
-        scope_namespaces,
-        macro_opening_set,
+        scope,
         &mut push_pin,
     )?;
 
@@ -262,8 +264,7 @@ fn collect_reference_pins_and_verify_r7(
     loc_order: &TuLocOrder,
     rows: &[WrittenRefId],
     all_decls_in_o: &[DeclId],
-    scope_namespaces: &FxHashSet<DeclId>,
-    macro_opening_set: &FxHashSet<DeclId>,
+    scope: OpeningScope<'_>,
     push_pin: &mut impl FnMut(MacroPin),
 ) -> Result<(), NsViewError> {
     // Exclude declarator-head rows (`SpecTarget`, `Redecl`, and their NNS
@@ -317,10 +318,10 @@ fn collect_reference_pins_and_verify_r7(
             }
         }
         for target in targets {
-            let Some(top) = enclosing_ns_member_in_scope(ast, target, scope_namespaces) else {
+            let Some(top) = enclosing_ns_member_in_scope(ast, target, scope) else {
                 continue;
             };
-            if has_decl_outside_macro_openings(ast, top, macro_opening_set) {
+            if has_decl_outside_macro_openings(ast, top, scope.macro_opening_set) {
                 push_pin(MacroPin { decl: top, why, at });
             }
         }
@@ -434,7 +435,15 @@ fn collect_opening_decls(
 /// R2: returns the outermost enclosing namespace-scope primary template pinned
 /// by explicit/partial specialization or explicit instantiation `d`.
 fn specializes_primary(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    let target = match ast.templ_link(d).get() {
+    // Out-of-line member explicit specializations (`template<> struct
+    // Trait<int>::Inner {};`, `template<> int Trait<int>::v = 1;`) carry their
+    // `MemberOfSpecialization` link on `ast.first(d)` rather than the
+    // redeclaration itself; check `d` first, then `ast.first(d)`.
+    let link = ast.templ_link(d).get().or_else(|| {
+        let first = ast.first(d);
+        (first != d).then(|| ast.templ_link(first).get()).flatten()
+    });
+    let target = match link {
         Some((TemplLinkKind::Specialization, i)) => {
             let info = ast.templates.spec(i)?;
             let is_explicit = matches!(
@@ -508,15 +517,10 @@ fn outermost_ns_primary_template(ast: &Ast, mut cur: DeclId) -> Option<DeclId> {
     best
 }
 
-/// R3: returns the namespace-scope entity in `scope_namespaces` first declared
-/// outside `macro_openings` that `m` redeclares or defines (including
-/// out-of-line member definitions `X::f` pinning `X`).
-fn redeclares_target(
-    ast: &Ast,
-    m: DeclId,
-    scope_namespaces: &FxHashSet<DeclId>,
-    macro_openings: &FxHashSet<DeclId>,
-) -> Option<DeclId> {
+/// R3: returns the namespace-scope entity in `scope.scope_namespaces` first
+/// declared outside `scope.macro_opening_set` that `m` redeclares or defines
+/// (including out-of-line member definitions `X::f` pinning `X`).
+fn redeclares_target(ast: &Ast, m: DeclId, scope: OpeningScope<'_>) -> Option<DeclId> {
     let sem_ctx = ast.decls.get(m).ctx().map(|c| ast.redecl_context(c));
     if let Some(ctx) = sem_ctx
         && !matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
@@ -524,8 +528,8 @@ fn redeclares_target(
         // Out-of-line member definition (`void S::m() {}`, `int S::x = 1;`,
         // `struct S::Inner {}`, `template<class T> void S<T>::m() {}`): pin the
         // enclosing namespace-scope class / class template `S`.
-        let owner = enclosing_ns_member_in_scope(ast, ctx, scope_namespaces)?;
-        if has_decl_outside_macro_openings(ast, owner, macro_openings) {
+        let owner = enclosing_ns_member_in_scope(ast, ctx, scope)?;
+        if has_decl_outside_macro_openings(ast, owner, scope.macro_opening_set) {
             return Some(owner);
         }
         return None;
@@ -535,7 +539,7 @@ fn redeclares_target(
     // `int v = 1;`): check if `canon` has another written declaration outside
     // the macro openings.
     let canon = ast.first(ast.described_template(m).unwrap_or(m));
-    if !decl_in_scope_namespaces(ast, canon, scope_namespaces) {
+    if !decl_in_scope_namespaces(ast, canon, scope.scope_namespaces) {
         return None;
     }
     let has_other_outside = ast.redecls_of(canon).any(|r| {
@@ -546,7 +550,7 @@ fn redeclares_target(
         if n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INVALID) {
             return false;
         }
-        !decl_lexically_in_any(ast, r, macro_openings)
+        !decl_lexically_in_any(ast, r, scope.macro_opening_set)
     });
     has_other_outside.then_some(canon)
 }
@@ -557,19 +561,23 @@ fn decl_in_scope_namespaces(ast: &Ast, d: DeclId, scope_namespaces: &FxHashSet<D
 }
 
 /// Maps `d` to its outermost enclosing namespace-scope declaration in
-/// `scope_namespaces` (skipping `Namespace` declarations themselves, local
-/// variables/parameters, and declarations outside `scope_namespaces` per R5).
-fn enclosing_ns_member_in_scope(
-    ast: &Ast,
-    d: DeclId,
-    scope_namespaces: &FxHashSet<DeclId>,
-) -> Option<DeclId> {
+/// `scope.scope_namespaces` (including nested namespaces inside
+/// `scope.root_ns`, while excluding `scope.root_ns` itself, local
+/// variables/parameters, and declarations outside `scope.scope_namespaces` per
+/// R5).
+fn enclosing_ns_member_in_scope(ast: &Ast, d: DeclId, scope: OpeningScope<'_>) -> Option<DeclId> {
     let mut cur = ast.strip_shadow(d);
     if is_local_or_param(ast, cur) {
         return None;
     }
-    if matches!(ast.decls.get(cur).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
-        return None;
+    match ast.decls.get(cur).kind() {
+        DeclKind::TranslationUnit => return None,
+        DeclKind::Namespace => {
+            let ns_primary = ast.first(cur);
+            return (ns_primary != scope.root_ns && scope.scope_namespaces.contains(&ns_primary))
+                .then_some(ns_primary);
+        }
+        _ => {}
     }
     for _ in 0..CHAIN_BOUND {
         cur = match ast.templ_link(cur).get() {
@@ -585,7 +593,7 @@ fn enclosing_ns_member_in_scope(
         match ast.decls.get(parent).kind() {
             DeclKind::Namespace => {
                 let ns_primary = ast.first(parent);
-                if scope_namespaces.contains(&ns_primary) {
+                if scope.scope_namespaces.contains(&ns_primary) {
                     return Some(ast.first(cur));
                 }
                 return None;
@@ -921,9 +929,14 @@ fn collect_decl_semantic_leaves(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) {
                 }
             }
         }
-        DeclKind::UsingEnum | DeclKind::NamespaceAlias => {
+        DeclKind::UsingDirective | DeclKind::UsingEnum | DeclKind::NamespaceAlias => {
             if let Some(t) = ast.using_target(d) {
                 out.push(t);
+            }
+        }
+        DeclKind::StaticAssert => {
+            if let Some(sa) = ast.decls.static_assert(d) {
+                scan_expr(ast, sa.cond, 0, out);
             }
         }
         _ => {}
@@ -1038,6 +1051,7 @@ fn scan_args(ast: &Ast, list: ArgListId, defaulted: u64, depth: u32, out: &mut V
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "exhaustive walk over all 26 StmtKind variants")]
 fn scan_stmt(ast: &Ast, stmt: StmtId, depth: u32, out: &mut Vec<DeclId>) {
     if depth >= EXPR_DEPTH_BOUND {
         return;
@@ -1049,21 +1063,19 @@ fn scan_stmt(ast: &Ast, stmt: StmtId, depth: u32, out: &mut Vec<DeclId>) {
                 scan_stmt(ast, child, next, out);
             }
         }
-        StmtKind::ExprStmt => scan_expr(ast, ast.stmts.expr_stmt_expr(stmt), next, out),
-        StmtKind::ReturnStmt => {
-            if let Some(v) = ast.stmts.return_value(stmt) {
-                scan_expr(ast, v, next, out);
-            }
-        }
         StmtKind::DeclStmt => {
             for decl in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(stmt)) {
                 collect_decl_semantic_leaves(ast, decl, out);
             }
         }
+        StmtKind::ExprStmt => scan_expr(ast, ast.stmts.expr_stmt_expr(stmt), next, out),
         StmtKind::IfStmt => {
             let i = ast.stmts.if_data(stmt);
             if let Some(init) = i.init {
                 scan_stmt(ast, init, next, out);
+            }
+            if let Some(cv) = i.cond_var {
+                collect_decl_semantic_leaves(ast, cv, out);
             }
             if let Some(cond) = i.cond {
                 scan_expr(ast, cond, next, out);
@@ -1075,7 +1087,120 @@ fn scan_stmt(ast: &Ast, stmt: StmtId, depth: u32, out: &mut Vec<DeclId>) {
                 scan_stmt(ast, el, next, out);
             }
         }
-        _ => {}
+        StmtKind::SwitchStmt => {
+            let sw = ast.stmts.switch_data(stmt);
+            if let Some(init) = sw.init {
+                scan_stmt(ast, init, next, out);
+            }
+            if let Some(cv) = sw.cond_var {
+                collect_decl_semantic_leaves(ast, cv, out);
+            }
+            scan_expr(ast, sw.cond, next, out);
+            scan_stmt(ast, sw.body, next, out);
+        }
+        StmtKind::CaseStmt => {
+            let c = ast.stmts.case_data(stmt);
+            scan_expr(ast, c.lhs, next, out);
+            if let Some(rhs) = c.rhs {
+                scan_expr(ast, rhs, next, out);
+            }
+            scan_stmt(ast, c.sub, next, out);
+        }
+        StmtKind::DefaultStmt => scan_stmt(ast, ast.stmts.default_sub(stmt), next, out),
+        StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+            let lp = ast.stmts.loop_data(stmt);
+            if let Some(init) = lp.init {
+                scan_stmt(ast, init, next, out);
+            }
+            if let Some(cv) = lp.cond_var {
+                collect_decl_semantic_leaves(ast, cv, out);
+            }
+            if let Some(cond) = lp.cond {
+                scan_expr(ast, cond, next, out);
+            }
+            if let Some(inc) = lp.inc {
+                scan_expr(ast, inc, next, out);
+            }
+            if let Some(body) = lp.body {
+                scan_stmt(ast, body, next, out);
+            }
+        }
+        StmtKind::ReturnStmt => {
+            if let Some(v) = ast.stmts.return_value(stmt) {
+                scan_expr(ast, v, next, out);
+            }
+        }
+        StmtKind::LabelStmt | StmtKind::AttributedStmt => {
+            scan_stmt(ast, ast.stmts.sub_stmt(stmt), next, out);
+        }
+        StmtKind::IndirectGotoStmt => {
+            scan_expr(ast, ast.stmts.indirect_goto_target(stmt), next, out);
+        }
+        StmtKind::CXXForRangeStmt => {
+            let rf = ast.stmts.range_for_data(stmt);
+            if let Some(init) = rf.init {
+                scan_stmt(ast, init, next, out);
+            }
+            if let Some(init) = ast.decls.var(rf.range).and_then(|v| v.init) {
+                scan_expr(ast, init, next, out);
+            }
+            collect_decl_semantic_leaves(ast, rf.loop_var, out);
+            scan_stmt(ast, rf.body, next, out);
+        }
+        StmtKind::CXXExpansionStmt => {
+            let ex = ast.stmts.expansion_data(stmt);
+            if ast.stmts.expansion_expanded(stmt) {
+                for child in ast.lists.iter::<StmtId>(ex.prelude) {
+                    scan_stmt(ast, child, next, out);
+                }
+                for child in ast.lists.iter::<StmtId>(ex.expansions) {
+                    scan_stmt(ast, child, next, out);
+                }
+            } else {
+                if let Some(init) = ex.init {
+                    scan_stmt(ast, init, next, out);
+                }
+                collect_decl_semantic_leaves(ast, ex.decl, out);
+                for expr in ast.lists.iter::<ExprId>(ex.exprs) {
+                    scan_expr(ast, expr, next, out);
+                }
+                if let Some(init) = ex.range_init {
+                    scan_expr(ast, init, next, out);
+                }
+                scan_stmt(ast, ex.body, next, out);
+            }
+        }
+        StmtKind::CXXTryStmt => {
+            scan_stmt(ast, ast.stmts.try_block(stmt), next, out);
+            for h in ast.lists.iter::<StmtId>(ast.stmts.try_handlers(stmt)) {
+                scan_stmt(ast, h, next, out);
+            }
+        }
+        StmtKind::CXXCatchStmt => {
+            if let Some(var) = ast.stmts.catch_var(stmt) {
+                collect_decl_semantic_leaves(ast, var, out);
+            }
+            scan_stmt(ast, ast.stmts.catch_block(stmt), next, out);
+        }
+        StmtKind::CoroutineBodyStmt => {
+            scan_stmt(ast, ast.stmts.coroutine_body(stmt).body, next, out);
+        }
+        StmtKind::CoreturnStmt => {
+            if !ast.stmts.coreturn_is_implicit(stmt)
+                && let Some(op) = ast.stmts.coreturn_operand(stmt)
+            {
+                scan_expr(ast, op, next, out);
+            }
+        }
+        StmtKind::GCCAsmStmt => {
+            for op in ast.stmts.asm_operands(stmt) {
+                scan_expr(ast, op.expr, next, out);
+            }
+        }
+        StmtKind::ContractAssertStmt => {
+            scan_expr(ast, ast.stmts.contract_cond(stmt), next, out);
+        }
+        StmtKind::NullStmt | StmtKind::BreakStmt | StmtKind::ContinueStmt | StmtKind::GotoStmt => {}
     }
 }
 
@@ -1089,14 +1214,46 @@ fn scan_expr(ast: &Ast, expr: ExprId, depth: u32, out: &mut Vec<DeclId>) {
         ExprKind::DeclRefExpr => {
             if node.loc().is_valid() {
                 out.push(ast.exprs.decl(expr));
+                if let Some(extra) = ast.exprs.decl_ref_extra(expr) {
+                    if let Some(q) = extra.qualifier {
+                        scan_nns(ast, Some(q), 0, out);
+                    }
+                    if let Some(args) = extra.template_args {
+                        scan_args(ast, args, 0, 0, out);
+                    }
+                }
             }
         }
-        ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => {}
-        _ => {
-            for child in ast.exprs.children(expr, &ast.lists) {
-                scan_expr(ast, child, next, out);
+        ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => return,
+        ExprKind::StmtExpr => {
+            scan_stmt(ast, ast.exprs.stmt_expr_body(expr), next, out);
+            return;
+        }
+        ExprKind::LambdaExpr => {
+            collect_decl_semantic_leaves(ast, ast.exprs.lambda(expr).closure, out);
+        }
+        ExprKind::CXXNewExpr => {
+            scan_type(ast, ast.exprs.new_extra(expr).allocated_ty, 0, out);
+        }
+        ExprKind::UnaryExprOrTypeTraitExpr => {
+            if let Some(ty) = ast.exprs.trait_type_arg(expr) {
+                scan_type(ast, ty, 0, out);
             }
         }
+        ExprKind::CXXTypeidExpr => {
+            if let TypeidOperand::Type(ty) = ast.exprs.typeid_operand(expr) {
+                scan_type(ast, ty, 0, out);
+            }
+        }
+        k if k.is_cast() && k != ExprKind::ImplicitCastExpr => {
+            if let Some(ty) = ast.exprs.cast_written_type(expr) {
+                scan_type(ast, ty, 0, out);
+            }
+        }
+        _ => {}
+    }
+    for child in ast.exprs.children(expr, &ast.lists) {
+        scan_expr(ast, child, next, out);
     }
 }
 
@@ -1462,6 +1619,435 @@ REG
 
         // Missing written-ref row for `Base` inside `Alias` fails closed (R7).
         let (ast_missing, ns_missing, _, _, _, _) = build(false);
+        assert_eq!(
+            ns_macro_openings(&ast_missing, ns_missing),
+            Err(NsViewError::MacroStateUnknown)
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn layout_runs_unknown_clears_macro_opening_and_fails_closed() {
+        let interner = Arc::new(Interner::new());
+        let sm = SourceManager::new();
+        let src = "\
+namespace outer { namespace inner { } }
+#define REG namespace outer { namespace inner { } }
+REG
+";
+        let file = sm.add_virtual("runs_unknown.cpp", src.to_owned()).unwrap();
+        let at = |s: &str| sm.loc(file, u32::try_from(src.find(s).unwrap()).unwrap());
+        let rfind = |s: &str| sm.loc(file, u32::try_from(src.rfind(s).unwrap()).unwrap());
+        let reg_site = rfind("REG");
+        let reg_span = Span::new(reg_site, reg_site.with_offset(3));
+        let body = "namespace outer { namespace inner { } }";
+        let body_sp = sm.loc(file, u32::try_from(src.rfind(body).unwrap()).unwrap());
+        let mac = sm
+            .add_expansion(
+                body_sp,
+                u32::try_from(body.len()).unwrap(),
+                reg_span,
+                ExpansionKind::Macro { name: reg_span },
+            )
+            .unwrap();
+
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.written_refs.set_on(true);
+        ast.decl_extents.set_on(true);
+        let tu = ast.tu;
+        let outer_sym = interner.intern("outer");
+        let inner_sym = interner.intern("inner");
+        let (inner_primary, inner_macro) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let outer1 = b.namespace(
+                DeclHead::new(tu, DeclName::ident(outer_sym), at("outer")),
+                false,
+                None,
+            );
+            let inner1 = b.namespace(
+                DeclHead::new(outer1, DeclName::ident(inner_sym), at("inner")),
+                false,
+                None,
+            );
+            let outer2 = b.namespace(
+                DeclHead::new(tu, DeclName::ident(outer_sym), mac.with_offset(10)),
+                false,
+                Some(outer1),
+            );
+            let inner2 = b.namespace(
+                DeclHead::new(outer2, DeclName::ident(inner_sym), mac.with_offset(28)),
+                false,
+                Some(inner1),
+            );
+            (inner1, inner2)
+        };
+        ast.decl_extents.set(
+            inner_macro,
+            make_ns_ext(
+                mac.with_offset(18),
+                Span::new(mac.with_offset(28), mac.with_offset(33)),
+                mac.with_offset(34),
+                mac.with_offset(36),
+            ),
+        );
+        ast.decl_extents.set_namespace_head(
+            inner_macro,
+            NamespaceHead {
+                namespace_kw: mac.with_offset(18),
+                inline_kw: Loc::INVALID,
+                rbrace: mac.with_offset(36),
+                flags: 0,
+            },
+        );
+        ast.written_refs.begin_ns_layout();
+        ast.finish_ns_layout(&sm, &interner, kiln_lex::LexOptions::default(), Vec::new(), None);
+
+        // Baseline: `runs_known` is true, so the macro opening cause is recorded and reported.
+        assert!(
+            ast.written_refs.ns_layout.as_deref().unwrap().macro_opening(inner_macro).is_some()
+        );
+        assert_eq!(ns_macro_openings(&ast, inner_primary).unwrap().len(), 1);
+
+        // Flip `runs_known = false` while keeping `ready = true` and the recorded map entry:
+        // both `NsLayout::macro_opening` and `ns_macro_openings` MUST fail closed.
+        ast.written_refs.ns_layout.as_deref_mut().unwrap().set_runs_known_for_test(false);
+        assert_eq!(ast.written_refs.ns_layout.as_deref().unwrap().macro_opening(inner_macro), None);
+        assert_eq!(ns_macro_openings(&ast, inner_primary), Err(NsViewError::MacroStateUnknown));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn ns_macro_openings_r7_fails_closed_on_embed_origin_and_dropped_row() {
+        let make_unit = |mode: u8| {
+            let interner = Arc::new(Interner::new());
+            let sm = SourceManager::new();
+            let src = "\
+namespace outer { namespace inner { using Base = int; } }
+#define REG namespace outer { namespace inner { using Alias = Base; } }
+REG
+";
+            let file = sm.add_virtual("r7_extra.cpp", src.to_owned()).unwrap();
+            let at = |s: &str| sm.loc(file, u32::try_from(src.find(s).unwrap()).unwrap());
+            let rfind = |s: &str| sm.loc(file, u32::try_from(src.rfind(s).unwrap()).unwrap());
+            let reg_site = rfind("REG");
+            let reg_span = Span::new(reg_site, reg_site.with_offset(3));
+            let body = "namespace outer { namespace inner { using Alias = Base; } }";
+            let body_sp = sm.loc(file, u32::try_from(src.rfind(body).unwrap()).unwrap());
+            let mac = sm
+                .add_expansion(
+                    body_sp,
+                    u32::try_from(body.len()).unwrap(),
+                    reg_span,
+                    ExpansionKind::Macro { name: reg_span },
+                )
+                .unwrap();
+            let embed_loc = sm
+                .add_expansion(body_sp.with_offset(50), 4, reg_span, ExpansionKind::Embed)
+                .unwrap();
+
+            let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+            ast.written_refs.set_on(true);
+            ast.decl_extents.set_on(true);
+            let tu = ast.tu;
+            let outer_sym = interner.intern("outer");
+            let inner_sym = interner.intern("inner");
+            let base_sym = interner.intern("Base");
+            let alias_sym = interner.intern("Alias");
+            let (inner_primary, base_decl, inner_macro, alias_decl) = {
+                let mut b = AstBuilder::new(&mut ast);
+                let outer1 = b.namespace(
+                    DeclHead::new(tu, DeclName::ident(outer_sym), at("outer")),
+                    false,
+                    None,
+                );
+                let inner1 = b.namespace(
+                    DeclHead::new(outer1, DeclName::ident(inner_sym), at("inner")),
+                    false,
+                    None,
+                );
+                let base = b.typedef(
+                    DeclHead::new(inner1, DeclName::ident(base_sym), at("Base")),
+                    DeclKind::TypeAlias,
+                    QualType::INT,
+                    None,
+                );
+                let base_ty = b.ast.types.typedef_type(base, QualType::INT);
+                let outer2 = b.namespace(
+                    DeclHead::new(tu, DeclName::ident(outer_sym), mac.with_offset(10)),
+                    false,
+                    Some(outer1),
+                );
+                let inner2 = b.namespace(
+                    DeclHead::new(outer2, DeclName::ident(inner_sym), mac.with_offset(28)),
+                    false,
+                    Some(inner1),
+                );
+                let alias = if mode == 1 {
+                    None
+                } else {
+                    let alias_ty =
+                        if mode == 2 { QualType::INT } else { QualType::new(base_ty, 0) };
+                    Some(b.typedef(
+                        DeclHead::new(inner2, DeclName::ident(alias_sym), mac.with_offset(42)),
+                        DeclKind::TypeAlias,
+                        alias_ty,
+                        None,
+                    ))
+                };
+                (inner1, base, inner2, alias)
+            };
+            ast.decl_extents.set(
+                inner_macro,
+                make_ns_ext(
+                    mac.with_offset(18),
+                    Span::new(mac.with_offset(28), mac.with_offset(33)),
+                    mac.with_offset(34),
+                    mac.with_offset(56),
+                ),
+            );
+            ast.decl_extents.set_namespace_head(
+                inner_macro,
+                NamespaceHead {
+                    namespace_kw: mac.with_offset(18),
+                    inline_kw: Loc::INVALID,
+                    rbrace: mac.with_offset(56),
+                    flags: 0,
+                },
+            );
+            if let Some(alias_decl) = alias_decl {
+                let full_span = if mode == 2 {
+                    Span::INVALID
+                } else {
+                    Span::new(mac.with_offset(36), mac.with_offset(55))
+                };
+                ast.decl_extents.set(
+                    alias_decl,
+                    DeclExtent {
+                        full: full_span,
+                        own: full_span,
+                        name: Span::new(mac.with_offset(42), mac.with_offset(47)),
+                        body: Span::INVALID,
+                        qual: Loc::INVALID,
+                        specs_end: Loc::INVALID,
+                        locus: mac.with_offset(47),
+                        end: DeclEnd::Semi,
+                        order_exempt: false,
+                    },
+                );
+            }
+            if mode == 0 {
+                // `Embed` expansion entry: `expansion_loc` is known, so `rows_covering`
+                // returns the row, while `token_origin` returns `None` -> `MacroStateUnknown`.
+                ast.written_refs
+                    .push(WrittenRef {
+                        range: Span::new(embed_loc, embed_loc.with_offset(4)),
+                        enclosing: alias_decl,
+                        entity: Some(base_decl),
+                        found: Some(base_decl),
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Type,
+                        how: RefLookup::Unqualified,
+                        flags: 0,
+                        extra_flags: 0,
+                    })
+                    .unwrap();
+            } else if mode == 1 {
+                // Empty macro opening + unattributed row with `Span::INVALID`:
+                // `WrittenRefCoverage` drops it without a holder proof, so the opening's
+                // `rows_covering` call returns `None` -> `MacroStateUnknown`.
+                ast.written_refs
+                    .push(WrittenRef {
+                        range: Span::INVALID,
+                        enclosing: None,
+                        entity: Some(base_decl),
+                        found: Some(base_decl),
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Type,
+                        how: RefLookup::Unqualified,
+                        flags: 0,
+                        extra_flags: 0,
+                    })
+                    .unwrap();
+            }
+            ast.written_refs.begin_ns_layout();
+            ast.finish_ns_layout(&sm, &interner, kiln_lex::LexOptions::default(), Vec::new(), None);
+            (ast, inner_primary)
+        };
+
+        let (ast_embed, ns_embed) = make_unit(0);
+        assert_eq!(ns_macro_openings(&ast_embed, ns_embed), Err(NsViewError::MacroStateUnknown));
+
+        let (ast_dropped, ns_dropped) = make_unit(1);
+        assert_eq!(
+            ns_macro_openings(&ast_dropped, ns_dropped),
+            Err(NsViewError::MacroStateUnknown)
+        );
+
+        let (ast_member_cov, ns_member_cov) = make_unit(2);
+        assert_eq!(
+            ns_macro_openings(&ast_member_cov, ns_member_cov),
+            Err(NsViewError::MacroStateUnknown)
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn ns_macro_openings_r7_walks_loop_body_statements() {
+        use crate::decl::{FnSpec, VarSpec};
+        use crate::expr::{ExprFlags, NonOdrUse};
+        use crate::stmt::LoopData;
+        use crate::types::{ExcSpec, FuncInfo};
+
+        let build = |with_ref: bool| {
+            let interner = Arc::new(Interner::new());
+            let sm = SourceManager::new();
+            let src = "\
+namespace outer { namespace inner { extern int val; } }
+#define REG namespace outer { namespace inner { void f() { for (;;) { val; } } } }
+REG
+";
+            let file = sm.add_virtual("r7_loop.cpp", src.to_owned()).unwrap();
+            let at = |s: &str| sm.loc(file, u32::try_from(src.find(s).unwrap()).unwrap());
+            let rfind = |s: &str| sm.loc(file, u32::try_from(src.rfind(s).unwrap()).unwrap());
+            let reg_site = rfind("REG");
+            let reg_span = Span::new(reg_site, reg_site.with_offset(3));
+            let body = "namespace outer { namespace inner { void f() { for (;;) { val; } } } }";
+            let body_sp = sm.loc(file, u32::try_from(src.rfind(body).unwrap()).unwrap());
+            let mac = sm
+                .add_expansion(
+                    body_sp,
+                    u32::try_from(body.len()).unwrap(),
+                    reg_span,
+                    ExpansionKind::Macro { name: reg_span },
+                )
+                .unwrap();
+
+            let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+            ast.written_refs.set_on(true);
+            ast.decl_extents.set_on(true);
+            let tu = ast.tu;
+            let outer_sym = interner.intern("outer");
+            let inner_sym = interner.intern("inner");
+            let val_sym = interner.intern("val");
+            let f_sym = interner.intern("f");
+
+            let (inner_primary, val_decl, inner_macro, fn_decl) = {
+                let mut b = AstBuilder::new(&mut ast);
+                let outer1 = b.namespace(
+                    DeclHead::new(tu, DeclName::ident(outer_sym), at("outer")),
+                    false,
+                    None,
+                );
+                let inner1 = b.namespace(
+                    DeclHead::new(outer1, DeclName::ident(inner_sym), at("inner")),
+                    false,
+                    None,
+                );
+                let val = b.var(
+                    DeclHead::new(inner1, DeclName::ident(val_sym), at("val")),
+                    QualType::INT,
+                    VarSpec::default(),
+                    None,
+                );
+                let outer2 = b.namespace(
+                    DeclHead::new(tu, DeclName::ident(outer_sym), mac.with_offset(10)),
+                    false,
+                    Some(outer1),
+                );
+                let inner2 = b.namespace(
+                    DeclHead::new(outer2, DeclName::ident(inner_sym), mac.with_offset(28)),
+                    false,
+                    Some(inner1),
+                );
+                let fn_ty =
+                    b.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+                let fn_d = b.function(
+                    DeclHead::new(inner2, DeclName::ident(f_sym), mac.with_offset(41)),
+                    DeclKind::Function,
+                    fn_ty,
+                    FnSpec::default(),
+                    None,
+                );
+                let val_ref = b.decl_ref(
+                    val,
+                    QualType::INT,
+                    mac.with_offset(58),
+                    None,
+                    NonOdrUse::None,
+                    ExprFlags::NONE,
+                );
+                let ref_stmt = b.expr_stmt(val_ref);
+                let loop_body = b.compound(&[ref_stmt], mac.with_offset(56), mac.with_offset(63));
+                let for_s = b.for_stmt(
+                    LoopData { body: Some(loop_body), ..LoopData::default() },
+                    mac.with_offset(47),
+                );
+                let fn_body = b.compound(&[for_s], mac.with_offset(45), mac.with_offset(65));
+                b.set_body(fn_d, fn_body).unwrap();
+                (inner1, val, inner2, fn_d)
+            };
+
+            ast.decl_extents.set(
+                inner_macro,
+                make_ns_ext(
+                    mac.with_offset(18),
+                    Span::new(mac.with_offset(28), mac.with_offset(33)),
+                    mac.with_offset(34),
+                    mac.with_offset(67),
+                ),
+            );
+            ast.decl_extents.set_namespace_head(
+                inner_macro,
+                NamespaceHead {
+                    namespace_kw: mac.with_offset(18),
+                    inline_kw: Loc::INVALID,
+                    rbrace: mac.with_offset(67),
+                    flags: 0,
+                },
+            );
+            ast.decl_extents.set(
+                fn_decl,
+                DeclExtent {
+                    full: Span::new(mac.with_offset(36), mac.with_offset(66)),
+                    own: Span::new(mac.with_offset(36), mac.with_offset(66)),
+                    name: Span::new(mac.with_offset(41), mac.with_offset(42)),
+                    body: Span::new(mac.with_offset(45), mac.with_offset(66)),
+                    qual: Loc::INVALID,
+                    specs_end: Loc::INVALID,
+                    locus: mac.with_offset(42),
+                    end: DeclEnd::Brace,
+                    order_exempt: false,
+                },
+            );
+            if with_ref {
+                ast.written_refs
+                    .push(WrittenRef {
+                        range: Span::new(mac.with_offset(58), mac.with_offset(61)),
+                        enclosing: Some(fn_decl),
+                        entity: Some(val_decl),
+                        found: Some(val_decl),
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        how: RefLookup::Unqualified,
+                        flags: 0,
+                        extra_flags: 0,
+                    })
+                    .unwrap();
+            }
+            ast.written_refs.begin_ns_layout();
+            ast.finish_ns_layout(&sm, &interner, kiln_lex::LexOptions::default(), Vec::new(), None);
+            (ast, inner_primary, val_decl, body_sp.with_offset(58))
+        };
+
+        let (ast_ok, ns_ok, val_ok, val_spelled) = build(true);
+        let openings = ns_macro_openings(&ast_ok, ns_ok).expect("present loop-body ref certifies");
+        assert_eq!(openings.len(), 1);
+        assert_eq!(
+            openings[0].pins,
+            vec![MacroPin { decl: val_ok, why: PinWhy::NamedByBody, at: val_spelled }]
+        );
+
+        let (ast_missing, ns_missing, _, _) = build(false);
         assert_eq!(
             ns_macro_openings(&ast_missing, ns_missing),
             Err(NsViewError::MacroStateUnknown)

@@ -264,6 +264,19 @@ impl TuLocOrder {
         chain
     }
 
+    /// Cached TU-order sort key equivalent to [`Self::cmp_in_tu`], for use
+    /// with `slice::sort_by_cached_key`.
+    pub fn tu_order_key(&self, loc: Loc) -> Option<(u8, Vec<Loc>)> {
+        let mut chain = self.include_chain(loc);
+        if chain.is_empty() {
+            return None;
+        }
+        chain.reverse();
+        let root_rank = chain[0].1;
+        let locs = chain.into_iter().map(|(l, _)| l).collect();
+        Some((root_rank, locs))
+    }
+
     /// Exact translation-unit order comparison of two file locations.
     pub fn cmp_in_tu(&self, a: Loc, b: Loc) -> Ordering {
         if a == b {
@@ -780,8 +793,15 @@ pub fn in_strict_decl_default_arg(ast: &Ast, loc_src: LocSource<'_>, d: DeclId, 
 pub fn tripwire_canon(ast: &Ast, d: DeclId) -> DeclId {
     let d = ast.strip_shadow(d);
     if ast.decls.get(d).kind() == DeclKind::Namespace {
-        ast.primary_context(ast.redecl_context(d))
-    } else {
-        ast.first(d)
+        return ast.primary_context(ast.redecl_context(d));
     }
+    if let Some((_, info)) = ast.spec_info(d) {
+        return ast.first(info.template);
+    }
+    if let Some((crate::decl::TemplLinkKind::PartialSpecialization, i)) = ast.templ_link(d).get()
+        && let Some(partial) = ast.templates.partial(i)
+    {
+        return ast.first(partial.template);
+    }
+    ast.first(d)
 }
