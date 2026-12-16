@@ -21235,6 +21235,7 @@ mod tests {
             );
             ConfigScopeIndex {
                 a7: a7::Index::default(),
+                hosted_stdint_a6_deps: A6Deps::None,
                 definition_credits: FxHashMap::default(),
                 macro_sites: provenance::Index::default(),
                 skipped_sources: None,
