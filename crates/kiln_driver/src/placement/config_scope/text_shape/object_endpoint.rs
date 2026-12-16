@@ -63,6 +63,7 @@ impl<'a> Objects<'a> {
                 return (Exit::Dirty, A6Deps::None);
             }
             let Some(path) = &b.path else { return (Exit::Dirty, A6Deps::None) };
+            scan.exclusions.merge(path);
             deps.merge(path);
         } else if !self.expansions.contains(&tail.at) {
             return (Exit::Dirty, A6Deps::None);
@@ -78,6 +79,7 @@ impl<'a> Objects<'a> {
                 let Some(path @ A6Deps::Known(_)) = &b.path else {
                     return (tail.before, deps);
                 };
+                scan.exclusions.merge(path);
                 (Exit::Clean, path.clone())
             }
             _ => (tail.before, if tail.before == Exit::Dirty { A6Deps::None } else { deps }),

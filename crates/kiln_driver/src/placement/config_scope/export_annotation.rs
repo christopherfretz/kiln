@@ -526,7 +526,6 @@ impl Sites<'_, '_> {
         declaration(self.syms, before, after)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn check_general_attr_use(
         &mut self,
         tok_kind: TokKind,
@@ -535,7 +534,6 @@ impl Sites<'_, '_> {
         skipped: bool,
         code: &[TokKind],
         paren_heads: &[general_attribute::ParenHead],
-        segment_deps: &A6Deps,
     ) -> bool {
         if !skipped
             && !if is_wrapper {
@@ -562,12 +560,6 @@ impl Sites<'_, '_> {
             if !has_prior_def && receipt(self.index, self.pp, self.arms, loc, self.deps).is_none() {
                 return false;
             }
-        }
-        if !code
-            .iter()
-            .any(|t| matches!(t, TokKind::Punct(Punct::Semi | Punct::LBrace | Punct::RBrace)))
-        {
-            self.used_deps.merge(segment_deps);
         }
         self.used = true;
         true
@@ -605,14 +597,12 @@ impl Sites<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn check_token(
         &mut self,
         tok: Token,
         stack: &[Branch],
         code: &[TokKind],
         context: &Context,
-        segment_deps: &A6Deps,
         paren_heads: &[general_attribute::ParenHead],
         candidates: &mut Vec<(usize, bool, Option<Loc>)>,
     ) -> bool {
@@ -629,7 +619,6 @@ impl Sites<'_, '_> {
                     skipped,
                     code,
                     paren_heads,
-                    segment_deps,
                 ) {
                     return false;
                 }
@@ -652,7 +641,6 @@ impl Sites<'_, '_> {
                     skipped,
                     code,
                     paren_heads,
-                    segment_deps,
                 ) {
                     return false;
                 }
@@ -698,15 +686,7 @@ impl Sites<'_, '_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
-                if !self.check_token(
-                    tok,
-                    &stack,
-                    &code,
-                    &context,
-                    &segment_deps,
-                    &paren_heads,
-                    &mut candidates,
-                ) {
+                if !self.check_token(tok, &stack, &code, &context, &paren_heads, &mut candidates) {
                     return false;
                 }
                 self.note_paren_head(tok.kind, &code, &mut paren_heads, &mut last_closed);
@@ -862,6 +842,9 @@ fn positions_inner(
                 earliest_def.insert(TokKind::Identifier(syms.intern(wname)), loc);
             }
         }
+    }
+    if request.mode == Mode::GeneralAttribute {
+        deps.merge(&shape.exclusions);
     }
     for ext_name in &shape.external {
         request.external.merge(&super::A5Deps::single(ext_name));

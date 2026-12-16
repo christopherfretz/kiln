@@ -23,6 +23,9 @@ enum Exit {
 pub(super) struct TextShape {
     pub(super) external: std::collections::BTreeSet<String>,
     pub(super) controls: Controls,
+    /// Whole-TU boundary-exit exclusions retained for the general-attribute
+    /// route, which does not narrow exclusions per declaration segment.
+    pub(super) exclusions: super::A6Deps,
     entry_exclusions: FxHashMap<FileId, super::A6Deps>,
     site_exclusions: FxHashMap<Loc, super::A6Deps>,
     complete: bool,
@@ -454,6 +457,7 @@ impl Scan<'_> {
         {
             let mut site_dep = super::A6Deps::None;
             site_dep.insert_lookup(lookup);
+            self.text.exclusions.merge(&site_dep);
             self.text.site_exclusions.entry(hash).or_default().merge(&site_dep);
             if state.exit != Exit::Dirty {
                 state.exit_deps.merge(&site_dep);

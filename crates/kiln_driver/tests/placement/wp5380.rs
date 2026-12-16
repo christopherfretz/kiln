@@ -2949,3 +2949,243 @@ namespace n { int moved(); }
         });
     }
 }
+
+/// An unreadable (non-UTF-8) child inside a skipped platform header closure
+/// must fail closed both on the first query (which transitions the cached edge
+/// from `Unloaded` to `Failed`) and on subsequent queries in the same unit
+/// (which hit the cached `Failed` edge).
+#[test]
+fn wp5380_stdint_closure_unreadable_child_stays_charged_across_queries() {
+    let dir = scratch::scratch("wp5380-stdint-closure-unreadable-child");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(sys_dir.join("top7.h"), "#include <bin7.h>\n").unwrap();
+    std::fs::write(
+        sys_dir.join("bin7.h"),
+        b"/* \xff\xfe */\n#undef UINT64_MAX\n#define UINT64_MAX extern \"C\" {\n",
+    )
+    .unwrap();
+
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let isys = ["-isystem", sys_arg.as_str()];
+    let isys_live = ["-isystem", sys_arg.as_str(), "-DX7"];
+    let src = "\
+#include <stdint.h>
+#ifdef UINT64_MAX
+int has64;
+#endif
+#ifdef UINT32_MAX
+int has32;
+#endif
+#ifdef X7
+#include <top7.h>
+#endif
+namespace n { int moved(); }
+";
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &isys, src, |u| {
+            for mac in ["UINT64_MAX", "UINT32_MAX"] {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    mac,
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} {mac}");
+                assert!(
+                    !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                    "{compat} {mac} must not assume A2_PLATFORM: {nev:?}"
+                );
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                assert!(
+                    arms.iter().any(|a| matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text == "#include <top7.h>"
+                    )),
+                    "{compat} {mac} must keep <top7.h> charged: {arms:?}"
+                );
+            }
+        });
+
+        // Soundness witness: with `-DX7`, `<bin7.h>` is entered and redefines
+        // `UINT64_MAX` non-neutrally.
+        with_resolved_front_end(&dir, compat, &isys_live, src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert!(
+                matches!(nev.verdict, ExternalMacroNeutrality::NonNeutral(_)),
+                "{compat} -DX7 must be NonNeutral: {nev:?}"
+            );
+        });
+    }
+}
+
+/// Quoted `#include "c.h"` inside two different skipped platform directories
+/// (`a/top.h` vs `b/top.h`) must key cached edges by includer directory so an
+/// inert `a/c.h` never masks a non-inert `b/c.h`.
+#[test]
+fn wp5380_stdint_closure_quoted_child_respects_includer_directory() {
+    let dir = scratch::scratch("wp5380-stdint-closure-quoted-dir");
+    let sys_dir = dir.join("sd");
+    let dir_a = sys_dir.join("a");
+    let dir_b = sys_dir.join("b");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    std::fs::write(dir_a.join("top.h"), "#include \"c.h\"\n").unwrap();
+    std::fs::write(dir_a.join("c.h"), "int a_inert;\n").unwrap();
+    std::fs::write(dir_b.join("top.h"), "#include \"c.h\"\n").unwrap();
+    std::fs::write(dir_b.join("c.h"), "#undef UINT64_MAX\n#define UINT64_MAX extern \"C\" {\n")
+        .unwrap();
+
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let isys = ["-isystem", sys_arg.as_str()];
+    let isys_b = ["-isystem", sys_arg.as_str(), "-DXB"];
+    let src = "\
+#include <stdint.h>
+#ifdef UINT64_MAX
+int has64;
+#endif
+#ifdef XA
+#include <a/top.h>
+#endif
+#ifdef XB
+#include <b/top.h>
+#endif
+namespace n { int moved(); }
+";
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &isys, src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert!(
+                !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat} must not assume A2_PLATFORM: {nev:?}"
+            );
+            let arms = nev.assumed_observed_arms.known().unwrap();
+            assert!(
+                arms.iter().all(|a| !matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include <a/top.h>"
+                )),
+                "{compat} inert <a/top.h> must be exempt: {arms:?}"
+            );
+            assert!(
+                arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include <b/top.h>"
+                )),
+                "{compat} non-inert <b/top.h> must stay charged: {arms:?}"
+            );
+        });
+
+        // Soundness witness: with `-DXB`, `b/c.h` makes `UINT64_MAX` NonNeutral.
+        with_resolved_front_end(&dir, compat, &isys_b, src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert!(
+                matches!(nev.verdict, ExternalMacroNeutrality::NonNeutral(_)),
+                "{compat} -DXB must be NonNeutral: {nev:?}"
+            );
+        });
+    }
+}
+
+/// The general-attribute annotation route does not narrow `TextShape` boundary
+/// exclusions per declaration segment: both adjacent and `;`-separated uses of
+/// `NOINL` keep `defs.h #else` and `unit.cpp #else` alongside `port.h`'s arms.
+#[test]
+fn wp5380_general_attribute_keeps_whole_text_shape_exclusions() {
+    let dir = scratch::scratch("wp5380-general-attr-exclusions");
+    let sys_dir = dir.join("sys_inc");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(
+        sys_dir.join("defs.h"),
+        "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("select.h"),
+        "BEGIN\n#ifdef REDIRECT\n#define sel sel64\n#else\nint sel();\n#endif\nEND\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("port.h"),
+        "\
+#if __has_attribute(noinline)
+#define NOINL __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define NOINL __declspec(noinline)
+#else
+#define NOINL
+#endif
+",
+    )
+    .unwrap();
+
+    let sys_arg = sys_dir.to_string_lossy().into_owned();
+    let isys = ["-isystem", sys_arg.as_str()];
+    let pre = "\
+#include \"port.h\"
+#ifdef __cplusplus
+#include <defs.h>
+#else
+#endif
+#include <select.h>
+";
+    let adjacent = format!("{pre}NOINL int visible();\nnamespace n {{ int moved(); }}\n");
+    let separated =
+        format!("{pre}int sep;\nNOINL int visible();\nnamespace n {{ int moved(); }}\n");
+
+    for compat in COMPATS {
+        for (label, src) in [("adjacent", &adjacent), ("separated", &separated)] {
+            with_resolved_front_end(&dir, compat, &isys, src, |u| {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "NOINL",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} {label}");
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                for (file_suffix, cond) in [
+                    ("port.h", "#elif defined(_MSC_VER)"),
+                    ("port.h", "#else"),
+                    ("defs.h", "#else"),
+                    ("unit.cpp", "#else"),
+                ] {
+                    assert!(
+                        arms.iter().any(|a| matches!(
+                            a,
+                            WaivedArmTarget::ConditionalArm { file, condition_text, .. }
+                                if file.ends_with(file_suffix) && condition_text == cond
+                        )),
+                        "{compat} {label} must charge {file_suffix} {cond}: {arms:?}"
+                    );
+                }
+            });
+        }
+    }
+}

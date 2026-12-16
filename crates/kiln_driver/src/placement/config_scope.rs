@@ -4700,6 +4700,9 @@ impl SkippedHeaderCache {
         table: &mut NameTable,
         deferred: &mut Pass1Deferred,
     ) -> Option<(SkippedFileRaw, Vec<PendingSkippedChild>)> {
+        // Cost-bounding fail-closed limits: exceeding the file, byte, or token
+        // budget conservatively aborts lexing so callers refuse exemptions and
+        // retain their `SkippedInclude` receipts.
         if self.files_lexed >= MAX_SKIPPED_FILES
             || self.bytes_lexed.saturating_add(hdr.text.len()) > MAX_SKIPPED_BYTES
             || self.tokens_lexed >= MAX_SKIPPED_TOKENS
@@ -20278,6 +20281,9 @@ impl StdintClosureCache {
             if !visited.insert(key.clone()) {
                 continue;
             }
+            // Cost-bounding fail-closed limits: exceeding the closure depth,
+            // file, byte, or token cap conservatively refuses the closure
+            // exemption and keeps the `SkippedInclude` receipt.
             if depth >= MAX_SKIPPED_DEPTH || files_visited >= MAX_SKIPPED_FILES {
                 return false;
             }
