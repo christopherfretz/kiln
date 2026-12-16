@@ -1,9 +1,12 @@
-//! WP-5387. Deeply nested template instantiations and builtin-template
-//! signatures (`__make_integer_seq`, `__type_pack_element`, `__integer_pack`)
-//! produce certified cross-parse identities and accurate dependency bounds
-//! without arbitrary nesting depth or key-size caps.
+//! WP-5387. Deeply nested template instantiations certify cross-parse
+//! identities and dependency bounds via an iterative, cycle-safe, budgeted
+//! encoder, while exponential-shape DAGs fail closed within milliseconds and
+//! builtin templates are admitted only when absent from the emitted ABI
+//! signature.
 
+use std::fmt::Write as _;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use kiln_abi::emission::Unknown;
 use kiln_ast::names::DeclName;
@@ -157,51 +160,129 @@ fn deep_nest_referencing_moved_namespace_stays_dependent() {
     }
 }
 
-/// Repeated template sub-trees in an exponential-shape DAG encode in linear
-/// time via canonical byte-level entity back-references, and selective moves
-/// that merge `legacy` items into an existing `acme` namespace match the
-/// independent post-edit parse byte-for-byte in both argument orders.
+/// Exponential-shape function-pointer alias DAGs, `requires`-expression type
+/// DAGs, and record template DAGs at `n = 20` and `n = 30` fail closed to
+/// `None` / `SymbolSet(Identity)` within the identity budget in well under
+/// 500 ms.
 #[test]
-fn deep_dag_deduplication_and_selective_move_parity() {
-    let dag_src = "\
-namespace fixed {
-  template <typename A, typename B> struct Pair { int f() { return 1; } };
-  using P0 = Pair<int, int>;
-  using P1 = Pair<P0, P0>;
-  using P2 = Pair<P1, P1>;
-  using P3 = Pair<P2, P2>;
-  using P4 = Pair<P3, P3>;
-  using P5 = Pair<P4, P4>;
-  using P6 = Pair<P5, P5>;
-  using P7 = Pair<P6, P6>;
-  using P8 = Pair<P7, P7>;
-  using P9 = Pair<P8, P8>;
-  using P10 = Pair<P9, P9>;
-  using P11 = Pair<P10, P10>;
-  using P12 = Pair<P11, P11>;
-  using P13 = Pair<P12, P12>;
-  using P14 = Pair<P13, P13>;
-  using P15 = Pair<P14, P14>;
-  using P16 = Pair<P15, P15>;
-  using P17 = Pair<P16, P16>;
-  using P18 = Pair<P17, P17>;
-  using P19 = Pair<P18, P18>;
-  using P20 = Pair<P19, P19>;
-}
-int use_dag() { fixed::P20 p; return p.f(); }
-";
-    parse_with_standard(dag_src, "c++17", true, |fe| {
-        let tu = attributed_linkage_names(fe, None);
-        assert!(tu.undetermined().is_empty(), "{:?}", tu.undetermined());
-        let f_ent = find_ending(&tu, "::f");
-        let k = f_ent.key.as_deref().expect("certified DAG key");
-        // Without canonical entity back-references, 2^20 leaves would exceed
-        // tens of megabytes; with deduplication the key stays a few kilobytes.
-        assert!(k.len() < 8192, "expected compact DAG key, got {} bytes", k.len());
-    });
+fn exponential_dags_fail_closed_within_budget() {
+    const BUDGET_LIMIT: Duration = Duration::from_millis(500);
 
-    // Selective move merging `legacy::Moved` into existing `acme` alongside `acme::Keep`
-    // in both argument orders (`Pair<acme::Keep, legacy::Moved>` and `Pair<legacy::Moved, acme::Keep>`).
+    for n in [20usize, 30] {
+        // 1. Function-pointer alias DAG.
+        let mut fn_ptr_src = String::from("using F0 = void(*)(int);\n");
+        for k in 1..=n {
+            let _ = writeln!(fn_ptr_src, "using F{k} = void(*)(F{}, F{});", k - 1, k - 1);
+        }
+        let _ = writeln!(fn_ptr_src, "void f(F{n}) {{}}");
+
+        parse(&fn_ptr_src, true, |fe| {
+            let f_decl = fe
+                .ast
+                .lookup_local(fe.ast.tu, DeclName::ident(fe.ast.symbols().get("f").unwrap()))
+                .single()
+                .unwrap();
+            let t0 = Instant::now();
+            assert!(
+                decl_identity_key(fe.ast, fe.sm, f_decl, None).is_none(),
+                "fn-ptr DAG n={n} must fail closed"
+            );
+            let key_elapsed = t0.elapsed();
+            assert!(
+                key_elapsed < BUDGET_LIMIT,
+                "fn-ptr DAG n={n} decl_identity_key took {key_elapsed:?}"
+            );
+
+            let t1 = Instant::now();
+            let tu = attributed_linkage_names(fe, None);
+            let attr_elapsed = t1.elapsed();
+            assert!(
+                attr_elapsed < BUDGET_LIMIT,
+                "fn-ptr DAG n={n} attributed_linkage_names took {attr_elapsed:?}"
+            );
+            let f_ent = row(&tu, "f");
+            assert!(f_ent.key.is_none());
+            assert_eq!(f_ent.symbols, Err(LinkageUnknown::Identity));
+            let f_idx = tu.entities.iter().position(|e| e.decl == f_ent.decl).unwrap();
+            let u = tu.undetermined().iter().find(|u| u.entity == f_idx).expect("undetermined f");
+            assert_eq!(u.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
+            assert_eq!(u.original_keys, DependencyBound::Uncertified);
+        });
+
+        // 2. `requires`-expression type DAG.
+        let mut req_src =
+            String::from("template <class A, class B> struct P {};\nusing T0 = P<int, int>;\n");
+        for k in 1..=n {
+            let _ = writeln!(req_src, "using T{k} = P<T{}, T{}>;", k - 1, k - 1);
+        }
+        let _ = writeln!(
+            req_src,
+            "template <class X> requires requires {{ typename T{n}; }} void f(X) {{}}\n\
+             void use() {{ f(1); }}"
+        );
+
+        parse(&req_src, true, |fe| {
+            let t0 = Instant::now();
+            let tu = attributed_linkage_names(fe, None);
+            let attr_elapsed = t0.elapsed();
+            assert!(
+                attr_elapsed < BUDGET_LIMIT,
+                "requires DAG n={n} attributed_linkage_names took {attr_elapsed:?}"
+            );
+            let f_ent = find_ending(&tu, "f");
+            assert!(f_ent.key.is_none(), "requires DAG n={n} must fail closed");
+            assert_eq!(f_ent.symbols, Err(LinkageUnknown::Identity));
+            let t1 = Instant::now();
+            assert!(decl_identity_key(fe.ast, fe.sm, f_ent.decl, None).is_none());
+            let key_elapsed = t1.elapsed();
+            assert!(key_elapsed < BUDGET_LIMIT);
+            let f_idx = tu.entities.iter().position(|e| e.decl == f_ent.decl).unwrap();
+            let u = tu.undetermined().iter().find(|u| u.entity == f_idx).expect("undetermined f");
+            assert_eq!(u.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
+            assert_eq!(u.original_keys, DependencyBound::Uncertified);
+        });
+
+        // 3. Record template specialization DAG as parameter type.
+        let mut pair_src = String::from(
+            "namespace fixed {\n\
+             template <typename A, typename B> struct Pair {};\n\
+             using P0 = Pair<int, int>;\n",
+        );
+        for k in 1..=n {
+            let _ = writeln!(pair_src, "using P{k} = Pair<P{}, P{}>;", k - 1, k - 1);
+        }
+        let _ = writeln!(pair_src, "}}\nvoid f(fixed::P{n} *) {{}}");
+        parse_with_standard(&pair_src, "c++17", true, |fe| {
+            let f_decl = fe
+                .ast
+                .lookup_local(fe.ast.tu, DeclName::ident(fe.ast.symbols().get("f").unwrap()))
+                .single()
+                .unwrap();
+            let t0 = Instant::now();
+            assert!(decl_identity_key(fe.ast, fe.sm, f_decl, None).is_none());
+            let key_elapsed = t0.elapsed();
+            let t1 = Instant::now();
+            let tu = attributed_linkage_names(fe, None);
+            let attr_elapsed = t1.elapsed();
+            assert!(key_elapsed < BUDGET_LIMIT, "Pair DAG n={n} key took {key_elapsed:?}");
+            assert!(attr_elapsed < BUDGET_LIMIT, "Pair DAG n={n} attr took {attr_elapsed:?}");
+            let f_ent = row(&tu, "f");
+            assert!(f_ent.key.is_none());
+            assert_eq!(f_ent.symbols, Err(LinkageUnknown::Identity));
+            let f_idx = tu.entities.iter().position(|e| e.decl == f_ent.decl).unwrap();
+            let u = tu.undetermined().iter().find(|u| u.entity == f_idx).expect("undetermined f");
+            assert_eq!(u.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
+            assert_eq!(u.original_keys, DependencyBound::Uncertified);
+        });
+    }
+}
+
+/// Selective move merging `legacy::Moved` into existing `acme` alongside
+/// `acme::Keep` matches the independent post-edit parse byte-for-byte in both
+/// argument orders (`Pair<acme::Keep, legacy::Moved>` and
+/// `Pair<legacy::Moved, acme::Keep>`).
+#[test]
+fn selective_move_merge_parity() {
     let pre_src = "\
 namespace fixed {
   template <typename A, typename B> struct Pair { int f() { return 1; } };
@@ -277,10 +358,14 @@ fn make_zippy_src(item_ns: &str) -> String {
          }}
          namespace fixed {{
            template <typename... Ts> struct Tuple {{}};
+           template <unsigned long I, typename T> struct TupleElem;
+           template <typename H, typename... Tail> struct TupleElem<0, Tuple<H, Tail...>> {{ using type = H; }};
+           template <unsigned long I, typename H, typename... Tail>
+           struct TupleElem<I, Tuple<H, Tail...>> : TupleElem<I - 1, Tuple<Tail...>> {{}};
            template <unsigned long I, typename... Ts>
-           auto get_elem(Tuple<Ts...> &) -> __type_pack_element<I, Ts...> &;
+           typename TupleElem<I, Tuple<Ts...>>::type &get_elem(Tuple<Ts...> &);
            template <unsigned long I, typename... Ts>
-           auto get_elem(const Tuple<Ts...> &) -> const __type_pack_element<I, Ts...> &;
+           const typename TupleElem<I, Tuple<Ts...>>::type &get_elem(const Tuple<Ts...> &);
            template <typename T> struct Range {{
              T *p;
              T *begin() {{ return p; }}
@@ -340,9 +425,9 @@ fn make_zippy_src(item_ns: &str) -> String {
 
 /// Reduced `zippy::begin_impl` / `end_impl` shape: variadic class template with
 /// reference-typed arguments, `decltype(storage)` member reference, builtin
-/// template `__make_integer_seq` (`std::index_sequence_for`), `const` and
-/// non-`const` member function templates taking `IntSeq<Ns...>`, plus
-/// `__type_pack_element` return types.
+/// template `__make_integer_seq` (`std::index_sequence_for`) that resolves away
+/// during class-template instantiation, and `const` / non-`const` member
+/// function templates taking `IntSeq<Ns...>`.
 #[test]
 fn zippy_builtin_template_member_identities_certify_and_track_moves() {
     // Case 1: `zippy` uses `other::Item`, unrelated to `legacy -> acme`.
@@ -440,34 +525,74 @@ fn zippy_builtin_template_member_identities_certify_and_track_moves() {
     });
 }
 
-/// Dependent `__integer_pack(...)` expressions in template signatures also
-/// certify cleanly at compat 19 and 22.
+/// Function templates whose emitted mangled signature still contains a
+/// builtin template (`std::index_sequence_for` / `__make_integer_seq`,
+/// `__type_pack_element`) or `__integer_pack(...)` must remain refused
+/// (`SymbolSet(Identity)` / `Uncertified`) at both compat 19 and 22.
 #[test]
-fn integer_pack_signature_certifies() {
+fn builtin_template_and_integer_pack_mangled_signatures_stay_refused() {
+    let builtin_sig_src = "\
+#include <utility>
+namespace lib {
+template <class... Rs> int seq_for(std::index_sequence_for<Rs...>) { return 0; }
+template <class... Rs> int seq_for_pack(std::index_sequence_for<Rs...>, Rs &...rs) { return sizeof...(rs); }
+template <class... Ts> struct Z { template <class... Us> int h(std::index_sequence_for<Us...>) { return 0; } };
+template <class... Ts> __type_pack_element<0, Ts...> first_of(Ts... ts) { return {}; }
+}
+int use() {
+  int a = 0;
+  return lib::seq_for<int, char>(std::index_sequence<0, 1>{})
+       + lib::seq_for_pack<int>(std::index_sequence<0>{}, a)
+       + lib::Z<long>{}.h<int>(std::index_sequence<0>{})
+       + lib::first_of<int, char>(1, 'c');
+}
+";
+    parse(builtin_sig_src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        for suffix in ["::seq_for", "::seq_for_pack", "::h", "::first_of"] {
+            let ent = find_ending(&tu, suffix);
+            assert!(
+                ent.key.is_none(),
+                "{suffix} whose mangled signature contains a builtin template must stay unkeyable"
+            );
+            assert_eq!(
+                ent.symbols,
+                Err(LinkageUnknown::Identity),
+                "{suffix} must return LinkageUnknown::Identity"
+            );
+            let idx = tu.entities.iter().position(|e| e.decl == ent.decl).unwrap();
+            let u = tu
+                .undetermined()
+                .iter()
+                .find(|u| u.entity == idx)
+                .unwrap_or_else(|| panic!("expected undetermined row for {suffix}"));
+            assert_eq!(u.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
+            assert_eq!(u.original_keys, DependencyBound::Uncertified);
+            assert_eq!(u.projected_keys, DependencyBound::Uncertified);
+        }
+    });
+
+    // Dependent `__integer_pack(...)` expressions also stay refused.
     let int_pack_src = "\
 namespace fixed {
   template <unsigned long... Ns> struct Seq {};
-  template <typename... Args>
-  struct PackHolder {
-    template <unsigned long... Ns>
-    int emit(Seq<Ns...>) { return sizeof...(Ns); }
-    int run() { return emit(Seq<__integer_pack(sizeof...(Args))...>{}); }
-  };
   template <unsigned long N>
   Seq<__integer_pack(N)...> make_seq() { return {}; }
 }
 int use_pack() {
-  fixed::PackHolder<int, double> h;
   (void)fixed::make_seq<3>();
-  return h.run();
+  return 0;
 }
 ";
     parse_with_standard(int_pack_src, "c++17", true, |fe| {
         let tu = attributed_linkage_names(fe, None);
-        assert!(tu.undetermined().is_empty(), "{:?}", tu.undetermined());
         let ms = row(&tu, "fixed::make_seq");
-        assert!(ms.key.is_some());
-        assert!(ms.symbols.is_ok());
+        assert!(ms.key.is_none());
+        assert_eq!(ms.symbols, Err(LinkageUnknown::Identity));
+        let idx = tu.entities.iter().position(|e| e.decl == ms.decl).unwrap();
+        let u = tu.undetermined().iter().find(|u| u.entity == idx).expect("undetermined make_seq");
+        assert_eq!(u.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
+        assert_eq!(u.original_keys, DependencyBound::Uncertified);
     });
 }
 

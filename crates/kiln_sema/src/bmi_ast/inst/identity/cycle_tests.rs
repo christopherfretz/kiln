@@ -10,11 +10,14 @@ use kiln_ast::decl::{
 use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
 use kiln_ast::types::TypeContext;
-use kiln_ast::{Ast, DeclHead, DeclId};
+use kiln_ast::{Ast, DeclHead, DeclId, QualType};
 use kiln_source::symbol::Interner;
 use kiln_source::{Loc, SourceManager};
 
-use super::{NamespaceRename, decl_identity_key};
+use super::{
+    IdentityCx, MAX_CLIENT_KEY_BYTES, MAX_CLIENT_WORK_STEPS, NamespaceRename, Work,
+    decl_identity_key,
+};
 
 fn empty_ast() -> (Ast, SourceManager, Arc<Interner>) {
     let interner = Arc::new(Interner::new());
@@ -121,10 +124,58 @@ fn cyclic_record_parent_fails_closed() {
     assert_eq!(second, second_id);
     assert!(decl_identity_key(&ast, &sm, first, None).is_none());
     assert!(decl_identity_key(&ast, &sm, second, None).is_none());
+    // Active-path cycle detection must abort immediately rather than exhausting
+    // the full work-step budget.
+    let mut cx = IdentityCx::new(&ast, None, None);
+    cx.work.push(Work::Ent { d: first, moved: None });
+    assert!(cx.run().is_none());
+    assert!(cx.steps < 64, "expected active-path cycle abort, took {} steps", cx.steps);
 }
 
 #[test]
-fn builtin_templates_have_distinct_rename_invariant_keys() {
+fn output_byte_budget_fails_closed() {
+    let (mut ast, sm, interner) = empty_ast();
+    let tu = ast.tu;
+    let within = interner.intern(&"a".repeat(MAX_CLIENT_KEY_BYTES - 128));
+    let over = interner.intern(&"b".repeat(MAX_CLIENT_KEY_BYTES + 1));
+    let ok_rec = ast.builder().record(
+        DeclHead::new(tu, DeclName::ident(within), Loc::INVALID),
+        TagKind::Struct,
+        None,
+    );
+    let huge_rec = ast.builder().record(
+        DeclHead::new(tu, DeclName::ident(over), Loc::INVALID),
+        TagKind::Struct,
+        None,
+    );
+    assert!(decl_identity_key(&ast, &sm, ok_rec, None).is_some());
+    let mut cx = IdentityCx::new(&ast, None, None);
+    cx.work.push(Work::Ent { d: huge_rec, moved: None });
+    assert!(cx.run().is_none());
+    assert!(cx.steps < 64, "expected byte-budget abort, took {} steps", cx.steps);
+}
+
+#[test]
+fn work_step_budget_fails_closed() {
+    let (mut ast, _, _) = empty_ast();
+    let mut expr = ast.builder().bool_literal(QualType::BOOL, true, Loc::INVALID);
+    // Each ConstantExpr emits zero output bytes while scheduling two work items
+    // (sub-expression + PopActive), isolating the work-step cap from the byte cap.
+    for _ in 0..(MAX_CLIENT_WORK_STEPS / 2 + 16) {
+        expr = ast.builder().constant_expr(expr, None);
+    }
+    let mut cx = IdentityCx::new(&ast, None, None);
+    cx.work.push(Work::Expr(expr));
+    assert!(cx.run().is_none());
+    assert!(
+        cx.out.len() < 64,
+        "expected work-step abort before byte cap, got {} bytes",
+        cx.out.len()
+    );
+}
+
+#[test]
+fn standalone_builtin_templates_remain_unkeyable() {
     let (mut ast, sm, interner) = empty_ast();
     let tu = ast.tu;
     let mk_sym = interner.intern("__make_integer_seq");
@@ -147,16 +198,12 @@ fn builtin_templates_have_distinct_rename_invariant_keys() {
     );
 
     let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
-    let k_mk = decl_identity_key(&ast, &sm, mk, None).expect("__make_integer_seq key");
-    let k_tp = decl_identity_key(&ast, &sm, tp, None).expect("__type_pack_element key");
-    let k_ct = decl_identity_key(&ast, &sm, ct, None).expect("__builtin_common_type key");
-
-    assert_ne!(k_mk, k_tp);
-    assert_ne!(k_mk, k_ct);
-    assert_ne!(k_tp, k_ct);
-    assert_eq!(decl_identity_key(&ast, &sm, mk, Some(rename)).as_deref(), Some(k_mk.as_ref()));
-    assert_eq!(decl_identity_key(&ast, &sm, tp, Some(rename)).as_deref(), Some(k_tp.as_ref()));
-    assert_eq!(decl_identity_key(&ast, &sm, ct, Some(rename)).as_deref(), Some(k_ct.as_ref()));
+    assert!(decl_identity_key(&ast, &sm, mk, None).is_none());
+    assert!(decl_identity_key(&ast, &sm, tp, None).is_none());
+    assert!(decl_identity_key(&ast, &sm, ct, None).is_none());
+    assert!(decl_identity_key(&ast, &sm, mk, Some(rename)).is_none());
+    assert!(decl_identity_key(&ast, &sm, tp, Some(rename)).is_none());
+    assert!(decl_identity_key(&ast, &sm, ct, Some(rename)).is_none());
 }
 
 #[test]

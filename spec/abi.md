@@ -2988,29 +2988,35 @@ a C++ host from the declaration that supplies its C linkage.
 
 Cross-parse declaration identity keys (`decl_identity_key`,
 `DeclIdentityMove::declaration_key`, and overload-signature projection)
-use an explicit heap work stack with active-path cycle detection rather
-than a fixed template-nesting depth or byte-size cutoff. Deeply nested
-template instantiations (such as 30-, 60-, or 200-level wrapper nests)
-and repeated sub-entity DAGs therefore produce certified identities and
-exact attribution bounds rather than failing closed with
-`LinkageUnknown::Identity` and `DependencyBound::Uncertified`. Repeated
-entities outside `requires`-expression binder scopes use canonical
-post-order byte-level back-references so DAG-shaped template arguments
-encode in linear space while preserving exact cross-parse key equality
-under both `NamespaceRename` and selective `DeclIdentityMove`. Any
-cyclic declaration, type, argument list, qualifier, expression, or
-constant value still fails closed with `None`.
+use an explicit heap work stack with active-path cycle detection and
+fail-closed output-byte (128 KiB) and work-item (32,768 steps) budgets
+rather than a fixed 48-level nesting depth cutoff, keeping the encoded
+key byte representation unchanged below those budgets. Deeply nested
+linear template instantiations (such as 30-, 60-, or 200-level wrapper
+nests) therefore produce certified identities and exact attribution
+bounds rather than failing closed with `LinkageUnknown::Identity` and
+`DependencyBound::Uncertified`, while exponential-shape type or
+expression DAGs and cyclic declaration, type, argument list, qualifier,
+expression, or constant-value graphs fail closed with `None` within
+milliseconds.
 
 Builtin templates declared at translation-unit scope
 (`__make_integer_seq`, `__type_pack_element`, `__builtin_common_type`)
-and dependent `__integer_pack(...)` expressions carry stable,
-rename-invariant identities, allowing member function templates whose
-dependent signatures reference `std::index_sequence_for<Args...>` or
-other builtin-template aliases (such as `zippy::begin_impl` and
-`zippy::end_impl`) to certify their identities and dependency bounds
-while keeping genuinely unkeyable entities (local classes, internal
-linkage, unnamed non-linkage records) and unresolved traces
-`Uncertified`. BMI instantiation keys (`entity_key`, `decl_key`,
+are admitted into cross-parse identity keys only while encoding the
+uninstantiated primary pattern of an instantiated member declaration
+whose own substituted signature (the signature emitted by the ABI
+mangler) is verified free of `DeclKind::BuiltinTemplate`. This allows
+instantiated member function templates whose enclosing-class return or
+parameter aliases expanded through `std::index_sequence_for<Args...>`
+(such as `zippy::begin_impl` and `zippy::end_impl`) to certify their
+identities and dependency bounds while keeping standalone builtin
+templates, dependent `__integer_pack(...)` expressions, and function
+templates whose emitted mangled signatures still reference a builtin
+template (such as `std::index_sequence_for<Rs...>` or
+`__type_pack_element<0, Ts...>`) refused (`LinkageUnknown::Identity`,
+`DependencyBound::Uncertified`) alongside genuinely unkeyable entities
+(local classes, internal linkage, unnamed non-linkage records) and
+unresolved traces. BMI instantiation keys (`entity_key`, `decl_key`,
 `value_bytes`, `subst_key`) retain their fixed BMI format limits.
 
 A known compatibility difference concerns a block declaration inside

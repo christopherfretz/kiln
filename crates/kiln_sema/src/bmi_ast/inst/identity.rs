@@ -12,7 +12,7 @@ use kiln_ast::reflect::Reflectee;
 use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateName, TypeView};
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType};
 use kiln_source::SourceManager;
-use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
 
 use super::super::{
@@ -36,8 +36,6 @@ pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
 
 const ENT_IDENTITY: u8 = b'I';
 const ENT_NAMESPACE: u8 = b'N';
-/// Canonical post-order back-reference to a previously emitted entity key.
-const ENT_BACKREF: u8 = b'R';
 const TY_DEPENDENT_ARRAY: u8 = 21;
 const TY_PARAMETER: u8 = 14;
 const TY_SPECIALIZATION: u8 = 15;
@@ -48,6 +46,14 @@ const TY_DEPENDENT_TEMPLATE: u8 = 19;
 const TY_PLACEHOLDER: u8 = 20;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
+
+/// Fail-closed output byte cap for cross-parse client identity keys (128 KiB).
+/// Sized comfortably above deeply nested linear template instantiations
+/// (200+ wrapper levels) while aborting exponential-shape DAGs in
+/// milliseconds.
+const MAX_CLIENT_KEY_BYTES: usize = 1 << 17;
+/// Fail-closed work-item cap for the iterative client identity encoder.
+const MAX_CLIENT_WORK_STEPS: usize = 1 << 15;
 
 /// Replace one semantic namespace-path prefix while encoding declaration
 /// identities. Paths start in the global namespace, omit the leading
@@ -98,13 +104,15 @@ pub(super) enum Work {
     PtrBase(PtrBase),
     Reflectee(Reflectee),
     PopActive(ActiveNode),
-    FinishEntSub { key: (DeclId, Option<bool>), start: usize },
+    PushInstAncestor(DeclId),
+    PopInstAncestor,
     PopRequirement,
 }
 
-/// Iterative, cycle-safe client encoder for cross-parse declaration identities.
-/// Replay positions have no meaning across edits, so declaration leaves carry
-/// semantic paths and overload signatures instead of source locations.
+/// Iterative, cycle-safe, budgeted client encoder for cross-parse declaration
+/// identities. Replay positions have no meaning across edits, so declaration
+/// leaves carry semantic paths and overload signatures instead of source
+/// locations.
 pub(super) struct IdentityCx<'a> {
     pub(super) ast: &'a Ast,
     rename: Option<NamespaceRename<'a>>,
@@ -116,12 +124,17 @@ pub(super) struct IdentityCx<'a> {
     pub(super) out: Vec<u8>,
     pub(super) work: Vec<Work>,
     active: FxHashSet<ActiveNode>,
-    /// Memo from `(canonical_decl, effective_moved)` to assigned entity
-    /// substitution id (only read/written while `requirements` is empty).
-    sub_by_decl: FxHashMap<(DeclId, Option<bool>), u32>,
-    /// Canonical byte-level deduplication table for post-order entity keys.
-    sub_by_bytes: FxHashMap<Box<[u8]>, u32>,
-    next_sub: u32,
+    /// Enclosing instantiated member declarations whose uninstantiated primary
+    /// pattern is currently being encoded.
+    inst_ancestors: Vec<DeclId>,
+    /// Instantiated member declarations whose own substituted signature has
+    /// been verified free of `DeclKind::BuiltinTemplate`.
+    verified_inst_decls: FxHashSet<DeclId>,
+    /// Disabled during substituted-signature verification probes so
+    /// `DeclKind::BuiltinTemplate` is rejected unconditionally there.
+    allow_inst_builtin: bool,
+    #[cfg(test)]
+    pub(super) steps: usize,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -200,7 +213,7 @@ fn identity_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
 }
 
 impl<'a> IdentityCx<'a> {
-    fn new(
+    pub(super) fn new(
         ast: &'a Ast,
         rename: Option<NamespaceRename<'a>>,
         movement: Option<&'a DeclIdentityMove<'a>>,
@@ -214,9 +227,11 @@ impl<'a> IdentityCx<'a> {
             out: Vec::new(),
             work: Vec::with_capacity(32),
             active: FxHashSet::default(),
-            sub_by_decl: FxHashMap::default(),
-            sub_by_bytes: FxHashMap::default(),
-            next_sub: 0,
+            inst_ancestors: Vec::new(),
+            verified_inst_decls: FxHashSet::default(),
+            allow_inst_builtin: true,
+            #[cfg(test)]
+            steps: 0,
         }
     }
 
@@ -225,8 +240,20 @@ impl<'a> IdentityCx<'a> {
         self.work[mark..].reverse();
     }
 
-    fn run(&mut self) -> Option<()> {
+    pub(super) fn run(&mut self) -> Option<()> {
+        let mut steps = 0usize;
         while let Some(item) = self.work.pop() {
+            steps += 1;
+            #[cfg(test)]
+            {
+                self.steps = steps;
+            }
+            if steps > MAX_CLIENT_WORK_STEPS
+                || self.out.len() > MAX_CLIENT_KEY_BYTES
+                || self.work.len() > MAX_CLIENT_WORK_STEPS
+            {
+                return None;
+            }
             match item {
                 Work::Byte(b) => self.out.push(b),
                 Work::U32(v) => put_u32(&mut self.out, v),
@@ -265,26 +292,18 @@ impl<'a> IdentityCx<'a> {
                 Work::PopActive(node) => {
                     self.active.remove(&node);
                 }
-                Work::FinishEntSub { key, start } => {
-                    let bytes = &self.out[start..];
-                    if let Some(&existing) = self.sub_by_bytes.get(bytes) {
-                        self.out.truncate(start);
-                        self.out.push(ENT_BACKREF);
-                        put_var(&mut self.out, u64::from(existing));
-                        self.sub_by_decl.insert(key, existing);
-                    } else {
-                        let id = self.next_sub;
-                        self.next_sub = self.next_sub.checked_add(1)?;
-                        self.sub_by_bytes.insert(Box::<[u8]>::from(bytes), id);
-                        self.sub_by_decl.insert(key, id);
-                    }
+                Work::PushInstAncestor(d) => {
+                    self.inst_ancestors.push(d);
+                }
+                Work::PopInstAncestor => {
+                    self.inst_ancestors.pop();
                 }
                 Work::PopRequirement => {
                     self.requirements.pop();
                 }
             }
         }
-        Some(())
+        (self.out.len() <= MAX_CLIENT_KEY_BYTES).then_some(())
     }
 
     /// Keep inherited placement, or resolve a new entity's placement when
@@ -311,18 +330,10 @@ impl<'a> IdentityCx<'a> {
             self.out.push(ENT_TU);
             return Some(());
         }
-        let can_sub = self.requirements.is_empty();
-        let sub_key = (canonical, moved);
-        if can_sub && let Some(&id) = self.sub_by_decl.get(&sub_key) {
-            self.out.push(ENT_BACKREF);
-            put_var(&mut self.out, u64::from(id));
-            return Some(());
-        }
         let active_node = ActiveNode::Decl(canonical, moved);
         if !self.active.insert(active_node) {
             return None;
         }
-        let start = self.out.len();
         let mark = self.work.len();
         if is_shadow {
             self.push_identity_decl(canonical, moved)?;
@@ -350,9 +361,6 @@ impl<'a> IdentityCx<'a> {
             }
         }
         self.work.push(Work::PopActive(active_node));
-        if can_sub {
-            self.work.push(Work::FinishEntSub { key: sub_key, start });
-        }
         self.reverse_from(mark);
         Some(())
     }
@@ -400,6 +408,13 @@ impl<'a> IdentityCx<'a> {
         ) || parent_kind.payload() == PayloadClass::Record)
         {
             return None;
+        }
+
+        if kind == DeclKind::BuiltinTemplate {
+            let &inst = self.inst_ancestors.first()?;
+            if !self.allow_inst_builtin || !self.inst_signature_free_of_builtin_template(inst) {
+                return None;
+            }
         }
 
         let shadow = ast.shadow_using(d);
@@ -710,8 +725,60 @@ impl<'a> IdentityCx<'a> {
         };
         self.out.push(tag);
         self.work.push(Work::Ent { d: owner, moved });
+        self.work.push(Work::PushInstAncestor(d));
         self.work.push(Work::Ent { d: pattern, moved });
+        self.work.push(Work::PopInstAncestor);
         Some(())
+    }
+
+    /// Verify that an instantiated member's own substituted signature (the
+    /// signature emitted by the ABI mangler) does not reference any
+    /// `DeclKind::BuiltinTemplate`. Only when the builtin template resolved
+    /// away during enclosing-class instantiation (for example a member
+    /// template whose return alias expanded through `std::index_sequence_for`
+    /// of the enclosing class pack) may the uninstantiated pattern's
+    /// `BuiltinTemplate` be admitted into the cross-parse key.
+    fn inst_signature_free_of_builtin_template(&mut self, inst: DeclId) -> bool {
+        if self.verified_inst_decls.contains(&inst) {
+            return true;
+        }
+        let ast = self.ast;
+        let signature_decl = ast.pattern_friend_declared(inst).unwrap_or(inst);
+        let template = ast.template_info(signature_decl);
+        let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
+        let pattern_kind = ast.decls.get(pattern).kind();
+        let mut probe = IdentityCx::new(ast, None, None);
+        probe.allow_inst_builtin = false;
+        let head =
+            template.or_else(|| ast.described_template(pattern).and_then(|t| ast.template_info(t)));
+        if let Some(t) = head {
+            probe.work.push(Work::Head(t.params));
+        }
+        if pattern_kind.is_function() {
+            probe.work.push(Work::FnSig {
+                pattern,
+                templated: head.is_some(),
+                overload_only: false,
+            });
+        } else if matches!(
+            pattern_kind,
+            DeclKind::Var | DeclKind::Field | DeclKind::Typedef | DeclKind::TypeAlias
+        ) {
+            let Some(ty) = ast.decls.get(pattern).ty() else { return false };
+            probe.work.push(Work::Ty(ty));
+        } else if !matches!(
+            pattern_kind,
+            DeclKind::CXXRecord | DeclKind::Enum | DeclKind::EnumConstant
+        ) {
+            return false;
+        }
+        probe.reverse_from(0);
+        if probe.run().is_some() {
+            self.verified_inst_decls.insert(inst);
+            true
+        } else {
+            false
+        }
     }
 
     fn identity_constrained_friend(&self, d: DeclId) -> bool {

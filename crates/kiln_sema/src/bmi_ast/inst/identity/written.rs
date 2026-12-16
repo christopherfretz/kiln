@@ -200,9 +200,6 @@ impl IdentityCx<'_> {
             }
             K::ParenListExpr => self.push_written_arguments(ListId::try_new(n.a())?)?,
             K::PackExpansionExpr => self.work.push(Work::Expr(exprs.operand(expr))),
-            K::IntegerPackExpr => {
-                self.work.push(Work::Expr(exprs.integer_pack_operand(expr)));
-            }
             K::UnaryExprOrTypeTraitExpr => {
                 self.out.push(n.aux());
                 if let Some(ty) = exprs.trait_type_arg(expr) {
