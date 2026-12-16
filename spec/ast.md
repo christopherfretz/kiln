@@ -4669,12 +4669,16 @@ The position must satisfy each step in order.
      arms around the directives entering its file, must enclose this
      inclusion in the same instance, except confirmed A4 guards. A
      similarly spelled condition elsewhere does not suffice. Sharing a
-     live arm needs no receipt. Each skipped definition or undefinition
-     of the operand requires the exact inactive arm under A6, plus the
-     skipped include site for a definition in a lexed skipped header.
-     An unidentifiable or live target refuses. An externally open name
-     additionally requires a closed nonempty A5 name set admitted by the
-     caller and an exact nonempty A6 set for the alternatives. The normal
+     live arm needs no receipt. Skipped alternatives use the same definition
+     credit as ordinary macro uses. Each credited definition requires both
+     the exact inactive arm and its `SkippedDefinition` directive under A6,
+     plus the `SkippedInclude` site when read in a lexed skipped header.
+     A preprocessing error anywhere in the command, phase-sensitive
+     directive text, or a skipped `#undef` of the object-like operand
+     precludes this credit. An unidentifiable or live target refuses.
+     An externally open name additionally requires a closed nonempty A5
+     name set admitted by the caller and an exact nonempty A6 set for
+     the alternatives. The normal
      Fixed rule is unchanged except that stringizing the operand also
      refuses. `PlacementHazard::include_operand` names the operand
      independently of any A5 assumption or unknown provenance.

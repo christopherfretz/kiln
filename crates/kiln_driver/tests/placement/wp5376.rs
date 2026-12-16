@@ -34,6 +34,17 @@ fn inspect(
     scope: PpRecordScope,
     check: impl FnOnce(&super::Unit<'_>) + Send,
 ) {
+    inspect_result(dir, compat, flags, scope, false, check);
+}
+
+fn inspect_result(
+    dir: &Path,
+    compat: &str,
+    flags: &[&str],
+    scope: PpRecordScope,
+    pp_error: bool,
+    check: impl FnOnce(&super::Unit<'_>) + Send,
+) {
     let mut opts = FrontEndOptions::default();
     opts.working_directory = Some(dir.to_path_buf());
     opts.pp_record = true;
@@ -51,10 +62,11 @@ fn inspect(
             pp: fe.pp.record().unwrap(),
             main: fe.main_file.unwrap(),
         };
+        assert_eq!(u.pp.has_preprocessing_error(), pp_error, "{args:?}");
         check(&u);
     })
     .unwrap();
-    assert_eq!((r.errors, r.driver_errors), (0, 0), "{args:?}");
+    assert_eq!((r.errors, r.driver_errors), (u32::from(pp_error), 0), "{args:?}");
     assert!(r.value.is_some());
 }
 
@@ -148,27 +160,93 @@ fn wp5376_unsupported_bindings_stay_open_and_name_the_operand() {
     }
 }
 
+const SKIPPED: &str = "#define BACKTRACE_HEADER <other.h>";
+const UNDEF: &str = "#undef BACKTRACE_HEADER";
+
+fn exact_alternative(u: &super::Unit<'_>, config: &str, line: &str) -> AssumedObservedArms {
+    let file = u.sm.file_name(u.file("config.h"));
+    let arm = WaivedArmTarget::ConditionalArm {
+        file: file.to_owned(),
+        chain_id: 0,
+        arm_index: 0,
+        byte_range: super::wp5296_directive_range(config, "#ifdef ALT"),
+        condition_text: "#ifdef ALT".into(),
+    };
+    let directive = super::wp5319_skipped_define(file, config, 0, 0, NAME, line);
+    AssumedObservedArms::Known([arm, directive].into())
+}
+
 #[test]
-fn wp5376_skipped_mutation_requires_the_exact_arm() {
+fn wp5376_skipped_definition_requires_the_exact_arm_and_directive() {
     let dir = super::scratch::scratch("wp5376-alternatives");
+    let config = format!("{DEF}#ifdef ALT\n{SKIPPED}\n#endif\n");
+    setup(dir.as_ref(), &config, INC);
     for compat in LEVELS {
-        for alt in ["#undef BACKTRACE_HEADER", "#define BACKTRACE_HEADER <other.h>"] {
-            let def = format!("{DEF}#ifdef ALT\n{alt}\n#endif\n");
-            setup(dir.as_ref(), &def, INC);
-            inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
-                refused(&report(u, &PlacementOptions::with_a5_discover_all()), NAME);
-                let result = report(u, &discovery());
+        inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+            refused(&report(u, &PlacementOptions::with_a5_discover_all()), NAME);
+            for opts in
+                [PlacementOptions::with_a6(), discovery(), discovery().with_a7_discover_all()]
+            {
+                let result = report(u, &opts);
                 let ev = result.verdict.as_ref().unwrap_or_else(|_| panic!("{result}"));
-                let arm = WaivedArmTarget::ConditionalArm {
-                    file: u.sm.file_name(u.file("config.h")).to_owned(),
-                    chain_id: 0,
-                    arm_index: 0,
-                    byte_range: super::wp5296_directive_range(&def, "#ifdef ALT"),
-                    condition_text: "#ifdef ALT".into(),
-                };
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([arm].into()));
+                assert_eq!(ev.assumed_observed_arms, exact_alternative(u, &config, SKIPPED));
                 assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
-            });
+            }
+        });
+    }
+}
+
+fn no_definition_credit(u: &super::Unit<'_>) {
+    for opts in policies().into_iter().chain([discovery().with_a7_discover_all()]) {
+        let result = report(u, &opts);
+        refused(&result, NAME);
+        named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3, NAME);
+    }
+}
+
+#[test]
+fn wp5376_preprocessing_errors_disable_operand_credit() {
+    let dir = super::scratch::scratch("wp5376-errors");
+    fs::write(dir.join("err.h"), "#error boom\n").unwrap();
+    for compat in LEVELS {
+        // The define-only case isolates the error veto. A skipped object
+        // undefinition is independently ineligible even on a clean command.
+        for alt in [SKIPPED.to_owned(), format!("{UNDEF}\n{SKIPPED}")] {
+            let config = format!("{DEF}#ifdef ALT\n{alt}\n#endif\n");
+            for (main, header) in [
+                (format!("{MAIN}#error boom\n"), config.clone()),
+                (format!("#error boom\n{MAIN}"), config.clone()),
+                (format!("#if 1 +\n#endif\n{MAIN}"), config.clone()),
+                (MAIN.to_owned(), format!("{config}#include \"err.h\"\n")),
+            ] {
+                setup(dir.as_ref(), &header, INC);
+                fs::write(dir.join("Signals.cpp"), main).unwrap();
+                inspect_result(
+                    dir.as_ref(),
+                    compat,
+                    &[],
+                    PpRecordScope::Full,
+                    true,
+                    no_definition_credit,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wp5376_phase_sensitive_definition_or_object_undef_refuses() {
+    let dir = super::scratch::scratch("wp5376-phase");
+    for compat in LEVELS {
+        for alt in [
+            UNDEF.to_owned(),
+            format!("{UNDEF}\n{SKIPPED}"),
+            "#define BACKTRACE_HEADER \\\n<other.h>".to_owned(),
+            "#define BACKTRACE_HEADER /*\n*/ <other.h>".to_owned(),
+        ] {
+            let config = format!("{DEF}#ifdef ALT\n{alt}\n#endif\n");
+            setup(dir.as_ref(), &config, INC);
+            inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, no_definition_credit);
         }
     }
 }
@@ -197,7 +275,10 @@ fn wp5376_include_search_and_e0_use_the_includers_actual_target() {
                     let ev = observed.verdict.as_ref().unwrap_or_else(|_| panic!("{observed}"));
                     if !tail.is_empty() && spelling == NAME {
                         refused(&strict, NAME);
-                        assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 1);
+                        assert_eq!(
+                            ev.assumed_observed_arms,
+                            exact_alternative(u, &config, "#define BACKTRACE_HEADER \"other.h\"")
+                        );
                     } else {
                         assert!(ev.assumptions.is_empty());
                         assert_eq!(strict.verdict, observed.verdict);
@@ -226,7 +307,7 @@ fn wp5376_r3_and_rule_e_preserve_the_operands_own_pair() {
                     ev.assumed_external_macros,
                     AssumedExternalMacros::Known([NAME.to_owned()].into())
                 );
-                assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 1);
+                assert_eq!(ev.assumed_observed_arms, exact_alternative(u, &config, SKIPPED));
                 let allow = PlacementOptions::with_a5_allowlist([NAME])
                     .with_a6_observed_configurations(true);
                 assert_eq!(report(u, &allow).verdict, found.verdict);
@@ -278,17 +359,16 @@ fn wp5376_actual_operand_gate_and_prefix_origin() {
 }
 
 #[test]
-fn wp5376_skipped_header_or_skipped_operand_requires_both_receipts() {
+fn wp5376_skipped_header_or_skipped_operand_requires_exact_receipts() {
     let dir = super::scratch::scratch("wp5376-unentered");
     let mutate = "#include \"mutate.h\"";
     let def = format!("{DEF}#ifdef ALT\n{mutate}\n#endif\n");
     let dead = INC.replace("#ifdef HAVE_BACKTRACE", "#ifdef ALT");
-    fs::write(
-        dir.join("mutate.h"),
-        "#undef BACKTRACE_HEADER\n#define BACKTRACE_HEADER \"other.h\"\n",
-    )
-    .unwrap();
     for compat in LEVELS {
+        fs::write(dir.join("mutate.h"), format!("{UNDEF}\n{SKIPPED}\n")).unwrap();
+        setup(dir.as_ref(), &def, INC);
+        inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, no_definition_credit);
+        fs::write(dir.join("mutate.h"), format!("{SKIPPED}\n")).unwrap();
         for (config, text, path, src, include) in [
             (def.as_str(), INC, "config.h", def.as_str(), mutate),
             (DEF, dead.as_str(), "Signals.inc", dead.as_str(), "#include BACKTRACE_HEADER"),
@@ -308,16 +388,25 @@ fn wp5376_skipped_header_or_skipped_operand_requires_both_receipts() {
                     condition_text: "#ifdef ALT".into(),
                 };
                 let site = WaivedArmTarget::SkippedInclude {
-                    file,
+                    file: file.clone(),
                     chain_id: 0,
                     arm_index: 0,
                     byte_range: super::wp5296_directive_range(src, include),
                     include_text: include.to_owned(),
                 };
-                assert_eq!(
-                    ev.assumed_observed_arms,
-                    AssumedObservedArms::Known([arm, site].into())
-                );
+                let mut expected = std::collections::BTreeSet::from([arm, site]);
+                if include == mutate {
+                    expected.insert(WaivedArmTarget::SkippedDefinition {
+                        file: file.replace("config.h", "mutate.h"),
+                        arm_file: file,
+                        chain_id: 0,
+                        arm_index: 0,
+                        byte_range: super::wp5296_directive_range(SKIPPED, SKIPPED),
+                        macro_name: NAME.to_owned(),
+                        kind: kiln_driver::SkippedDefinitionKind::Define,
+                    });
+                }
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(expected));
             });
         }
     }
