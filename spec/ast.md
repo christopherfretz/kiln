@@ -4304,7 +4304,11 @@ The position must satisfy each step in order.
      precisely one quoted or angled header name. Use the recorded file
      entered or skipped by guard/once at the directive. In particular a
      quoted name is looked up relative to the **includer**, even when the
-     macro is defined in another directory. A3' fixes the search path.
+     macro is defined in another directory. A3' fixes the search path
+     within a command. Different commands can resolve the same spelling
+     to different files. This proof excludes computed `#include_next H`.
+     Each resulting Rule E refusal identifies `H`. A leading line splice
+     preserves the operand name on the hazard at the physical `#`.
      A command-line, prefix, platform, pasted or stringized operand,
      live redefinition, live undefinition or macro-stack change cannot
      use this proof. Check identifiers in the live body too, including

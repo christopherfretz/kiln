@@ -5,8 +5,8 @@ use std::path::Path;
 
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_driver::{
-    AssumedExternalMacros, AssumedObservedArms, PlacementHazardReport, PlacementOptions,
-    WaivedArmTarget, placement_admissible_with_options, placement_hazards,
+    AssumedExternalMacros, AssumedObservedArms, PlacementHazardReport, PlacementHazardRule,
+    PlacementOptions, WaivedArmTarget, placement_admissible_with_options, placement_hazards,
 };
 use kiln_pp::PpRecordScope;
 
@@ -40,9 +40,9 @@ fn inspect(
     opts.pp_record_scope = scope;
     opts.pp_record_resolve_skipped = true;
     opts.decl_extents = true;
-    let mut args = vec!["-std=c++17", compat, "-fsyntax-only", "-DON_UNIX", "-I."];
+    let mut args = vec!["-std=c++17", compat, "-fsyntax-only", "-DON_UNIX"];
     args.extend(flags);
-    args.push("Signals.cpp");
+    args.extend(["-I.", "Signals.cpp"]);
     let command = args.iter().map(ToString::to_string).collect::<Vec<_>>();
     let r = run_front_end("kiln++", &command, opts, |fe| {
         let u = super::Unit {
@@ -318,6 +318,117 @@ fn wp5376_skipped_header_or_skipped_operand_requires_both_receipts() {
                     ev.assumed_observed_arms,
                     AssumedObservedArms::Known([arm, site].into())
                 );
+            });
+        }
+    }
+}
+
+fn policies() -> [PlacementOptions; 4] {
+    [
+        PlacementOptions::off(),
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_allowlist([NAME]).with_a6_observed_configurations(true),
+        discovery(),
+    ]
+}
+
+// The remaining redundant checks on record consistency, lexical shape and
+// entry ancestry are defensive even when an earlier check excludes the input.
+#[test]
+fn wp5376_definition_source_and_header_shape() {
+    let dir = super::scratch::scratch("wp5376-source");
+    fs::write(dir.join("prefix.h"), "#ifdef ALT\n#define BACKTRACE_HEADER <other.h>\n#endif\n")
+        .unwrap();
+    fs::create_dir(dir.join("sys")).unwrap();
+    fs::write(
+        dir.join("sys/sysconf.h"),
+        "#ifdef ALT\n#undef BACKTRACE_HEADER\n#define BACKTRACE_HEADER <other.h>\n#endif\n",
+    )
+    .unwrap();
+    let platform =
+        INC.replace("#include \"Demangle.h\"", "#include \"Demangle.h\"\n#include <sysconf.h>");
+    let undef = format!("#undef BACKTRACE_HEADER\n{INC}");
+    let twice = INC.replace(
+        "#include \"config.h\"",
+        "#include \"config.h\"\n#define BACKTRACE_HEADER <extra.h>",
+    );
+    let unread = INC.replace(
+        "#include \"Demangle.h\"",
+        concat!(
+            "#ifdef ALT\n#undef BACKTRACE_HEADER\n#define BACKTRACE_HEADER <Demangle.h>\n",
+            "#include BACKTRACE_HEADER\n#endif\n#include \"Demangle.h\"",
+        ),
+    );
+    let junk = DEF.replace("<extra.h>", "<extra.h> junk");
+    for compat in LEVELS {
+        for (config, inc, args) in [
+            (DEF, INC, &["-include", "prefix.h"][..]),
+            (DEF, platform.as_str(), &["-isystem", "sys"]),
+            (DEF, &undef, &[]),
+            (DEF, &twice, &[]),
+            (&junk, INC, &[]),
+            (DEF, &unread, &[]),
+        ] {
+            setup(dir.as_ref(), config, inc);
+            inspect(dir.as_ref(), compat, args, PpRecordScope::Full, |u| {
+                for opts in policies() {
+                    let result = report(u, &opts);
+                    assert!(result.verdict.is_err(), "{compat} {config} {inc} {args:?}");
+                    refused(&result, NAME);
+                }
+            });
+        }
+        // Confirmed A4 guards do not count as a separate controlling arm.
+        setup(dir.as_ref(), &format!("#ifndef CONFIG_H\n#define CONFIG_H\n{DEF}#endif\n"), INC);
+        inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+            let ev = report(u, &PlacementOptions::off()).verdict.unwrap();
+            assert_eq!(ev.placement.opening, u.ns("legacy"));
+            assert!(ev.assumptions.is_empty());
+        });
+    }
+}
+
+fn named_rows(result: &PlacementHazardReport, rule: PlacementHazardRule, count: usize) {
+    let rows = result.blocking_hazards().filter(|h| h.rule == rule).collect::<Vec<_>>();
+    assert_eq!(rows.len(), count, "{result}");
+    for row in rows {
+        assert_eq!(row.include_operand.as_deref(), Some(NAME), "{result}");
+    }
+}
+
+#[test]
+fn wp5376_include_next_reports_operand_on_every_entry() {
+    let dir = super::scratch::scratch("wp5376-next");
+    setup(dir.as_ref(), DEF, &INC.replace(NAME, "<wrap.h>"));
+    for path in ["a", "b"] {
+        fs::create_dir(dir.join(path)).unwrap();
+        fs::write(dir.join(path).join("extra.h"), "").unwrap();
+    }
+    fs::write(dir.join("a/wrap.h"), "#include_next BACKTRACE_HEADER\n").unwrap();
+    for compat in LEVELS {
+        inspect(dir.as_ref(), compat, &["-Ia", "-Ib"], PpRecordScope::Full, |u| {
+            for opts in policies() {
+                let result = report(u, &opts);
+                refused(&result, NAME);
+                named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3);
+            }
+        });
+    }
+}
+
+#[test]
+fn wp5376_spliced_include_keeps_the_operand_on_the_inactive_branch() {
+    let dir = super::scratch::scratch("wp5376-splice");
+    let config = format!("{DEF}#ifdef ALT\n#undef BACKTRACE_HEADER\n#endif\n");
+    let spliced = BEFORE.replace("#include BACKTRACE_HEADER", "\\\n#include BACKTRACE_HEADER");
+    for compat in LEVELS {
+        for inc in [BEFORE, spliced.as_str()] {
+            setup(dir.as_ref(), &config, inc);
+            inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+                let result = report(u, &PlacementOptions::off());
+                refused(&result, NAME);
+                named_rows(&result, PlacementHazardRule::R1InactiveBranch, 1);
+                named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3);
             });
         }
     }

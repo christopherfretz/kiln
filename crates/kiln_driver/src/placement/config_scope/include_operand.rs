@@ -146,11 +146,13 @@ pub(super) fn check<'a>(
 /// A live computed include is open unless the normal Fixed check, or a
 /// dominating file definition, fixes its lookup. Keep the spelling for
 /// diagnostics even when the binding cannot be proved.
+#[derive(Clone)]
 pub(super) struct Operand {
     pub name: Option<String>,
     pub proof: Option<Binding>,
 }
 
+#[derive(Clone)]
 pub(super) struct Binding {
     pub target: kiln_source::FileId,
     pub a5: super::A5Deps,

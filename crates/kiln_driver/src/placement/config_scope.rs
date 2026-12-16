@@ -6073,7 +6073,14 @@ impl ConfigScopeIndex {
                         continue;
                     }
                     let name = operand_idents.first().map(|&id| interner.as_str(id).to_owned());
-                    open_operands.insert(*hash, include_operand::Operand { name, proof });
+                    let operand = include_operand::Operand { name, proof };
+                    // Rule E uses the raw event location. R3 reports hazards
+                    // at the physical '#' after leading splices (WP-5283).
+                    let tok_hash = after_leading_splices(sm, *hash, opts);
+                    if tok_hash != *hash {
+                        open_operands.insert(tok_hash, operand.clone());
+                    }
+                    open_operands.insert(*hash, operand);
                 }
             }
         }
