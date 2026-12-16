@@ -59,10 +59,10 @@ fn exact(src: &str, owner: &str, blocks: &[(&str, &str)]) {
             assert_eq!(first(&pre, name).name.as_ref(), format!("_ZN6legacy{suffix}"));
             implicit_edge(&pre, name, &host);
             implicit_edge(&projected, name, &host);
-            let moved = plan.entity_key(d).unwrap();
-            assert_ne!(moved.as_ref(), key(&pre, name), "{src}");
-            assert_eq!(moved.as_ref(), key(&projected, name), "{src}");
-            keys.lock().unwrap().push((name, moved));
+            let projected_key = plan.entity_key(d).unwrap();
+            assert_ne!(projected_key.as_ref(), key(&pre, name), "{src}");
+            assert_eq!(projected_key.as_ref(), key(&projected, name), "{src}");
+            keys.lock().unwrap().push((name, projected_key));
         }
     });
     parse(&src.replace("legacy", "acme"), true, |fe| {
@@ -108,7 +108,7 @@ fn closed(src: &str, name: &str) {
 }
 
 /// T1. [expr.prim.lambda.closure], [temp.inst]. The unit is the variable
-/// or function with the default argument, never operator()<int>.
+/// or function with the default argument, never `operator()<int>`.
 #[test]
 fn generic_lambdas_follow_the_unit() {
     for (src, owner) in [(P02, "v"), (P03, "g"), (P04, "v"), (P13, "v"), (P48, "v")] {
