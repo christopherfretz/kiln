@@ -1397,6 +1397,10 @@ impl NameEntry {
         self.user_def || self.platform_def
     }
 
+    fn stable_numeric_wrapper(&self) -> bool {
+        !self.unstable && !self.hot && !self.paste_star
+    }
+
     fn is_platform(&self) -> bool {
         self.platform_def && !self.user_def && !self.cmdline && !self.tested
     }
@@ -1458,6 +1462,8 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    /// After closure, only for direct uses in running text.
+    numeric_mentions: FxHashMap<Symbol, A6Deps>,
     macro_sites: provenance::Sites,
     reach: cond_reach::Inputs,
     /// One independent vocabulary per test site that reaches a paste.
@@ -1498,6 +1504,7 @@ mod macro_record;
 impl NameTable {
     fn new() -> Self {
         Self {
+            numeric_mentions: FxHashMap::default(),
             macro_sites: provenance::Sites::default(),
             reach: cond_reach::Inputs::default(),
             paste_sites: Vec::new(),
@@ -6228,6 +6235,7 @@ fn eval_skipped_file_local(
                         None,
                         None,
                         any_unread_skipped_include,
+                        None,
                     );
                     next_i = arg_scan.end_i;
                     if num_groups == 1 {
@@ -6979,6 +6987,15 @@ impl ConfigScopeIndex {
             proofs.unread = skipped_cache.has_any_unread_include();
         }
         table.finalize(sm, pp, &interner, &cond_arm_map, opts);
+        numeric_fallback::index_mentions(
+            ast,
+            sm,
+            pp,
+            &cond_arm_map,
+            &interner,
+            &skipped_cache,
+            &mut table,
+        );
         if let Some(mut proofs) = table.a7.take() {
             proofs.locations(ast, sm, pp);
             proofs.scan(&table, &interner, opts, sm, pp, &raw_instances, &skipped_cache);
@@ -15533,6 +15550,7 @@ fn analyze_instance(
                     if is_unstable_a6 { A6Deps::None } else { entry.a6_deps.clone() };
                 let mut witness = entry.unstable_witness.or(table.all_unstable_witness);
 
+                let mut numeric_arms = A6Deps::None;
                 // Always scan every paren group that directly follows `n`.
                 let mut next_i = i + 1;
                 let mut mention_hi = span.hi;
@@ -15565,6 +15583,7 @@ fn analyze_instance(
                         Some(guarded_alias_proofs),
                         Some(raw.base),
                         any_uncertified_skipped_include,
+                        entry.stable_numeric_wrapper().then_some(&mut numeric_arms),
                     );
                     next_i = arg_scan.end_i;
                     if let Some(ehi) = arg_scan.end_hi {
@@ -15646,7 +15665,13 @@ fn analyze_instance(
                             num_groups,
                         )
                     });
-                if static_paste_closed {
+                if num_groups == 0
+                    && let Some(arms) = table.numeric_mentions.get(&sym)
+                {
+                    numeric_arms.merge(arms);
+                    is_hot_a5 = false;
+                    mention_a5_deps = A5Deps::single(interner.as_str(sym));
+                } else if static_paste_closed {
                     is_hot = false;
                     is_hot_a5 = false;
                     mention_a5_deps = A5Deps::None;
@@ -16036,7 +16061,7 @@ fn analyze_instance(
                         for p in &mut frame.pending_pairs {
                             p.taint();
                         }
-                        if is_hot_a5 || any_uncertified_skipped_include {
+                        if is_hot_a5 || any_uncertified_skipped_include || !numeric_arms.is_none() {
                             for eq in &mut frame.pending_equal_deltas {
                                 eq.tainted = true;
                             }
@@ -16044,7 +16069,7 @@ fn analyze_instance(
                         frame
                             .arm_non_inert_witness
                             .get_or_insert(((frame.chain, frame.cur_arm), cause));
-                        if is_hot_a5 || any_uncertified_skipped_include {
+                        if is_hot_a5 || any_uncertified_skipped_include || !numeric_arms.is_none() {
                             frame
                                 .arm_non_inert_a5_witness
                                 .get_or_insert(((frame.chain, frame.cur_arm), cause));
@@ -16052,7 +16077,10 @@ fn analyze_instance(
                             frame.arm_a5_deps.merge(&mention_a5_deps);
                         }
                         if all_live {
-                            if !is_unstable_a6 && !mention_a6_deps.is_none() {
+                            if !numeric_arms.is_none() && !is_hot_a5 {
+                                frame.arm_live_a5_deps.merge(&mention_a5_deps);
+                                frame.arm_a6_deps.merge(&numeric_arms);
+                            } else if !is_unstable_a6 && !mention_a6_deps.is_none() {
                                 frame.arm_a6_deps.merge(&mention_a6_deps);
                                 if entry.live_user_def && entry.live_breaks_b {
                                     frame.arm_live_brace_delta = true;
@@ -16089,7 +16117,7 @@ fn analyze_instance(
                         for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                             p.taint();
                         }
-                        if is_hot_a5 || any_uncertified_skipped_include {
+                        if is_hot_a5 || any_uncertified_skipped_include || !numeric_arms.is_none() {
                             for eq in current_pending_equal_deltas(
                                 &mut cond_stack,
                                 &mut top_pending_equal_deltas,
@@ -16115,7 +16143,9 @@ fn analyze_instance(
                         && any_uncertified_skipped_include
                         && !all_non_live_skipped_includes.is_none();
                     let a6_ok = !is_unstable_a6 && mention_a6_deps.is_admissible();
-                    let h = if a5_ok {
+                    let h = if !numeric_arms.is_none() && !is_hot_a5 {
+                        Hazard::a5_and_a6_waivable(span.lo, w, cause, mention_a5_deps, numeric_arms)
+                    } else if a5_ok {
                         Hazard::a5_waivable(span.lo, w, cause, mention_a5_deps)
                             .with_a6(a6_ok.then_some(mention_a6_deps.clone()))
                             .with_a5_and_a6(mention_a5_and_a6.clone())
@@ -16952,7 +16982,12 @@ fn scan_macro_group(
     guarded_alias_proofs: Option<&FxHashMap<Symbol, (A5Deps, A6Deps)>>,
     inst_base: Option<Loc>,
     any_unread_skipped_include: bool,
+    mut numeric_arms: Option<&mut A6Deps>,
 ) -> GroupScanResult {
+    // A stable outer call does not make its nested invocations stable.
+    // Suppress the credit through the matching ')' of the outermost
+    // unproved invocation, including all groups nested within it.
+    let mut blocked_depth = None;
     let mut paren_depth = 1u32;
     let mut stack: Vec<BracketFrame> = vec![BracketFrame::Paren { counted: true }];
     let mut bracket_depths: Vec<usize> = Vec::new();
@@ -17072,6 +17107,9 @@ fn scan_macro_group(
                         bracket_unbalanced = true;
                     }
                     paren_depth -= 1;
+                    if blocked_depth == Some(paren_depth) {
+                        blocked_depth = None;
+                    }
                     let closed_va_opt = match stack.pop() {
                         Some(BracketFrame::VaOpt) => true,
                         Some(BracketFrame::Paren { .. }) => false,
@@ -17253,7 +17291,25 @@ fn scan_macro_group(
                     if ae.has_scope_keyword || ae.has_type_head_keyword {
                         has_non_block_head_kw = true;
                     }
-                    if ae.hot {
+                    // Only the written, bare argument gets this credit. Keep
+                    // scanning the rest of the group for independent hazards.
+                    let followed_by_group = matches!(
+                        events.get(j + 1),
+                        Some(ScanEvent::Punct { punct: Punct::LParen, .. })
+                    );
+                    if followed_by_group && !ae.stable_numeric_wrapper() {
+                        blocked_depth.get_or_insert(paren_depth);
+                    }
+                    let numeric = numeric_arms
+                        .as_deref_mut()
+                        .filter(|_| !followed_by_group && blocked_depth.is_none())
+                        .and_then(|arms| Some((arms, table.numeric_mentions.get(&sym)?)));
+                    let credited = numeric.is_some();
+                    if let Some((arms, proof)) = numeric {
+                        arms.merge(proof);
+                        set_hot(ae.hot_cause.unwrap_or(HazardCause::Other), false);
+                        a5_deps.merge(&A5Deps::single(sym_str));
+                    } else if ae.hot {
                         set_hot(ae.hot_cause.unwrap_or(HazardCause::Other), ae.hot_a5);
                         if !ae.hot_a5 {
                             a5_deps.merge(&ae.a5_deps);
@@ -17300,7 +17356,8 @@ fn scan_macro_group(
                         has_unstable = true;
                         has_unstable_a6 = true;
                     }
-                    if ae.paste_star
+                    if !credited
+                        && ae.paste_star
                         && !ae.a7_closed
                         && (ae.unclosable_paste
                             || !is_closed_mention_paste_ref(

@@ -3362,7 +3362,7 @@ The position must satisfy each step in order.
        replacement (such as a floating literal or token paste), outer `#if 0`
        wrapper, or guard on a different name fails closed. The shipped
        resource `<stdint.h>` retains its separate inactive freestanding arm
-       check for `INT64_MAX`, `INT64_MIN`, and `UINT64_MAX` (requiring
+       check for `INT64_MAX`, `INT64_MIN`, `UINT64_MAX`, and `UINT32_MAX` (requiring
        matching live constant values and audited wrapper contents), reporting
        that arm as a separate dependency including when it is the only skipped
        alternative. Every skipped definition and skipped `#undef` must be
@@ -3763,6 +3763,36 @@ The position must satisfy each step in order.
        unknown names or standalone A6 with arm X (with no exact A5+A6 pair), and
        H2 admits only A6 with arm Y, combined discovery reports A5 `Unknown` and
        exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+     - **Hosted integer mentions (WP-5371).** A conditional test opens the
+       name even if its arm ends in `#error`. The error grants no waiver.
+       For R1 and R2, a bare mention of an open `UINT32_MAX` or `UINT64_MAX`
+       may discharge paste taint inherited through the audited alternative
+       above with **both** A5 for that name and A6 for every exclusion in
+       the integer proof. The full command record must have exactly one
+       live file definition, an object-like integer literal with optional
+       parentheses. No live helper call qualifies here. The live definition
+       and every skipped definition must be in the main file or reached
+       only through ordinary `#include` or `#include_next` directives.
+       A definition reached through `#import` can pass the per-command
+       query but cannot supply the placement proof. Every other read
+       definition must be the audited resource row or a guarded fallback
+       spelling an integer equal to the live value. This applies to every
+       definition in nested arms. A plain identifier can pass the per-command
+       query with an A6 receipt, but cannot establish the integer value for
+       placement. The name cannot have its own paste, a function-like
+       definition, a prefix or command-line definition, an operation in a
+       lexed but never-entered header, or macro-stack or pragma taint.
+       Placement refuses any `#undef` of the name, live or skipped, even
+       when the per-command query returns head-neutral with an A6 receipt
+       for the skipped arm (WP-5325). For qualifying mentions the query
+       supplies the same arm and skipped-include receipts. Unknown receipts
+       and an arm live in any instance refuse.
+       The proof excludes the freestanding arm, never a live provider's
+       include guard.
+       An argument can carry the pair only through stable, non-hot enclosing
+       macros without paste. This excludes platform wrappers even under A2'.
+       A replacement list referencing the name retains its ordinary closure.
+       Other hazards in the argument or enclosing arm still apply.
    - **Multi-hazard diagnostic mode (diagnostic-only, WP-5294).**
      The normal certification functions (`placement_admissible`,
      `placement_admissible_in`, and their `*_with_evidence` / `*_with_options`
