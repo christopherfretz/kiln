@@ -791,13 +791,14 @@ struct HeaderSearchSkippedLookup {
     list: SearchList,
 }
 
-impl SkippedIncludeLookup for HeaderSearchSkippedLookup {
-    fn resolve_skipped(
+impl HeaderSearchSkippedLookup {
+    fn resolve_skipped_inner(
         &self,
         sm: &SourceManager,
         name: &str,
         angled: bool,
         includer_search_name: Option<&str>,
+        read_platform_system: bool,
     ) -> SkippedLookupResult {
         if name.starts_with('/') {
             return match self.fs.probe_file(sm, name, true) {
@@ -835,8 +836,9 @@ impl SkippedIncludeLookup for HeaderSearchSkippedLookup {
         }
         let start = if angled { self.list.angled_start() } else { 0 };
         for dir in &self.list.dirs()[start..] {
-            let is_platform_angle =
-                angled && (dir.characteristic.is_system() || dir.origin.is_toolchain());
+            let is_platform_angle = !read_platform_system
+                && angled
+                && (dir.characteristic.is_system() || dir.origin.is_toolchain());
             let path = join_path(&dir.path, name);
             match self.fs.probe_file(sm, &path, !is_platform_angle) {
                 SkippedFsProbe::Found { sm_file, .. } if is_platform_angle => {
@@ -857,5 +859,27 @@ impl SkippedIncludeLookup for HeaderSearchSkippedLookup {
             }
         }
         SkippedLookupResult::NotFound
+    }
+}
+
+impl SkippedIncludeLookup for HeaderSearchSkippedLookup {
+    fn resolve_skipped(
+        &self,
+        sm: &SourceManager,
+        name: &str,
+        angled: bool,
+        includer_search_name: Option<&str>,
+    ) -> SkippedLookupResult {
+        self.resolve_skipped_inner(sm, name, angled, includer_search_name, false)
+    }
+
+    fn resolve_skipped_readable(
+        &self,
+        sm: &SourceManager,
+        name: &str,
+        angled: bool,
+        includer_search_name: Option<&str>,
+    ) -> SkippedLookupResult {
+        self.resolve_skipped_inner(sm, name, angled, includer_search_name, true)
     }
 }

@@ -164,6 +164,7 @@ impl NameTable {
         // still-unwritten paste products, retain the full read vocabulary.
         self.paste_sites.clone_from(&full.paste_sites);
         self.feature_test_exempted.clone_from(&full.feature_test_exempted);
+        self.observed_ft_arms.clone_from(&full.observed_ft_arms);
         self.pragma_pushed_or_popped.clone_from(&full.pragma_pushed_or_popped);
         for (&name, original) in &full.entries {
             let e = self.entries.entry(name).or_default();

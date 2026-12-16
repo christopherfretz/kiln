@@ -78,6 +78,20 @@ pub trait SkippedIncludeLookup: std::fmt::Debug + Send + Sync {
         angled: bool,
         includer_search_name: Option<&str>,
     ) -> SkippedLookupResult;
+
+    /// Resolves a literal `#include` like [`Self::resolve_skipped`], but also
+    /// reads and returns [`SkippedLookupResult::Found`] when an angled
+    /// `#include <...>` resolves to a system or toolchain resource-dir header
+    /// (used by bounded transitive-closure proofs that do not assume A2').
+    fn resolve_skipped_readable(
+        &self,
+        sm: &SourceManager,
+        name: &str,
+        angled: bool,
+        includer_search_name: Option<&str>,
+    ) -> SkippedLookupResult {
+        self.resolve_skipped(sm, name, angled, includer_search_name)
+    }
 }
 
 /// Which construct asked for a file.

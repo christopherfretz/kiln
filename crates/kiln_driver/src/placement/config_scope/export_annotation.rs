@@ -84,12 +84,14 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
 }
 
 /// A directive ends the current declaration fragment. Only the fact that
-/// we are at a boundary and the enclosing parentheses survive it.
-#[derive(Clone, Copy)]
+/// we are at a boundary, its A6 exclusions, and the enclosing parentheses
+/// survive it.
+#[derive(Clone)]
 struct Context {
     parens: Option<usize>,
     brackets: usize,
     boundary: bool,
+    boundary_deps: A6Deps,
 }
 
 impl Context {
@@ -103,6 +105,7 @@ impl Context {
             _ => {}
         }
         self.boundary = matches!(kind, P(Punct::Semi | Punct::LBrace | Punct::RBrace));
+        self.boundary_deps = A6Deps::None;
     }
 }
 
@@ -115,6 +118,7 @@ struct Branch {
     exit_paren_heads: Vec<general_attribute::ParenHead>,
     active: bool,
     all_boundaries: bool,
+    all_boundary_deps: A6Deps,
     has_else: bool,
 }
 
@@ -142,21 +146,34 @@ fn switch_arm(
             if mode == Mode::GeneralAttribute { paren_heads.clone() } else { Vec::new() };
         let exit_paren_heads = incoming_paren_heads.clone();
         stack.push(Branch {
-            incoming: *context,
+            incoming: context.clone(),
             incoming_paren_heads,
             exit_paren_heads,
             active,
             all_boundaries: true,
+            all_boundary_deps: A6Deps::None,
             has_else: false,
         });
     } else {
         let Some(branch) = stack.last_mut() else { return false };
         branch.all_boundaries &= context.boundary && context.parens == Some(0);
+        if branch.all_boundaries {
+            branch.all_boundary_deps.merge(&context.boundary_deps);
+        } else {
+            branch.all_boundary_deps = A6Deps::None;
+        }
         if kind == CondKind::Endif {
-            context.boundary = branch.all_boundaries
-                && (branch.has_else
-                    || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
+            let incoming_clean = branch.incoming.boundary && branch.incoming.parens == Some(0);
+            context.boundary = branch.all_boundaries && (branch.has_else || incoming_clean);
             let Some(mut branch) = stack.pop() else { return false };
+            if context.boundary {
+                if !branch.has_else {
+                    branch.all_boundary_deps.merge(&branch.incoming.boundary_deps);
+                }
+                context.boundary_deps = branch.all_boundary_deps;
+            } else {
+                context.boundary_deps = A6Deps::None;
+            }
             if mode == Mode::GeneralAttribute {
                 diff_paren_heads(&mut branch.exit_paren_heads, paren_heads);
                 branch
@@ -165,7 +182,7 @@ fn switch_arm(
                 *paren_heads = branch.exit_paren_heads;
             }
         } else {
-            *context = branch.incoming;
+            *context = branch.incoming.clone();
             if mode == Mode::GeneralAttribute {
                 diff_paren_heads(&mut branch.exit_paren_heads, paren_heads);
                 paren_heads.clone_from(&branch.incoming_paren_heads);
@@ -219,7 +236,8 @@ fn directive_positions(
     pasted: bool,
 ) -> bool {
     use TokKind::{Identifier as Id, Punct as P};
-    let mut context = Context { parens: Some(0), brackets: 0, boundary: true };
+    let mut context =
+        Context { parens: Some(0), brackets: 0, boundary: true, boundary_deps: A6Deps::None };
     for (i, &kind) in directive.iter().enumerate() {
         if kind == operand {
             match directive {
@@ -330,6 +348,7 @@ struct Sites<'a, 'b> {
     conditions: FxHashMap<Loc, &'a Conditional>,
     uses: Uses,
     used: bool,
+    used_deps: A6Deps,
 }
 
 /// The MSVC warning operand can contain several adjacent numbers. Only
@@ -366,10 +385,17 @@ impl Sites<'_, '_> {
 
     /// Only empty warning controls preserve a boundary. A complete
     /// braced declaration may also provide one before a directive.
-    fn endpoint(&self, end: Loc, code: &mut Vec<TokKind>, context: &mut Context) {
+    fn endpoint(
+        &self,
+        end: Loc,
+        code: &mut Vec<TokKind>,
+        context: &mut Context,
+        segment_deps: &A6Deps,
+    ) {
         use TokKind::{Identifier as Id, Punct as P};
         if self.shape.controls.closed_calls.contains(&end) {
             context.boundary = true;
+            context.boundary_deps = A6Deps::None;
             return;
         }
         if self.shape.controls.empty_zero.contains(&end)
@@ -385,6 +411,8 @@ impl Sites<'_, '_> {
             return;
         }
         context.boundary = boundary(code);
+        context.boundary_deps =
+            if context.boundary && code.is_empty() { segment_deps.clone() } else { A6Deps::None };
     }
 
     fn literal_kind(&self, tok: Token) -> TokKind {
@@ -453,10 +481,23 @@ impl Sites<'_, '_> {
             if self.scratch && matches!(name, "include" | "include_next" | "import" | "embed") {
                 // No recorded child exit exists in the separate source manager.
                 context.boundary = false;
+                context.boundary_deps = A6Deps::None;
             }
         }
         if !self.scratch {
-            context.boundary = self.shape.after(hash, context.boundary);
+            let next_boundary = self.shape.after(hash, context.boundary);
+            if next_boundary {
+                if self.shape.exit_is_clean(hash) {
+                    context.boundary_deps =
+                        self.shape.site_exclusions(hash).cloned().unwrap_or_default();
+                } else if let Some(sd) = self.shape.site_exclusions(hash) {
+                    context.boundary_deps.merge(sd);
+                }
+                context.boundary = true;
+            } else {
+                context.boundary = false;
+                context.boundary_deps = A6Deps::None;
+            }
         }
         true
     }
@@ -561,7 +602,7 @@ impl Sites<'_, '_> {
         tok: Token,
         stack: &[Branch],
         code: &[TokKind],
-        context: Context,
+        context: &Context,
         paren_heads: &[general_attribute::ParenHead],
         candidates: &mut Vec<(usize, bool, Option<Loc>)>,
     ) -> bool {
@@ -586,6 +627,8 @@ impl Sites<'_, '_> {
                 || (stack.iter().all(|arm| arm.active) && !self.uses.calls.remove(&tok.span.lo))
             {
                 return false;
+            } else {
+                self.used_deps.merge(&context.boundary_deps);
             }
         }
         if tok.kind == self.operand {
@@ -622,11 +665,14 @@ impl Sites<'_, '_> {
         true
     }
 
-    fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
+    fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool, entry_deps: Option<&A6Deps>) -> bool {
         use TokKind::Punct as P;
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
-        let mut context = Context { parens: Some(0), brackets: 0, boundary: entry };
+        let init_deps = if entry { entry_deps.cloned().unwrap_or_default() } else { A6Deps::None };
+        let mut context =
+            Context { parens: Some(0), brackets: 0, boundary: entry, boundary_deps: init_deps };
+        let mut segment_deps = context.boundary_deps.clone();
         let mut stack: Vec<Branch> = Vec::new();
         let mut paren_heads: Vec<general_attribute::ParenHead> = Vec::new();
         let mut last_closed: Option<general_attribute::ParenHead> = None;
@@ -640,20 +686,26 @@ impl Sites<'_, '_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
-                if !self.check_token(tok, &stack, &code, context, &paren_heads, &mut candidates) {
+                if !self.check_token(tok, &stack, &code, &context, &paren_heads, &mut candidates) {
                     return false;
                 }
                 self.note_paren_head(tok.kind, &code, &mut paren_heads, &mut last_closed);
                 context.token(tok.kind);
                 code.push(self.literal_kind(tok));
                 if !self.scratch && tok.kind == P(Punct::RParen) && context.parens == Some(0) {
-                    self.endpoint(tok.span.lo, &mut code, &mut context);
+                    self.endpoint(tok.span.lo, &mut code, &mut context, &segment_deps);
                 }
                 continue;
             }
             for (i, parsed, skipped) in candidates.drain(..) {
                 if !self.check_candidate(&code, i, parsed, skipped) {
                     return false;
+                }
+                if !code[..i]
+                    .iter()
+                    .any(|t| matches!(t, P(Punct::Semi | Punct::LBrace | Punct::RBrace)))
+                {
+                    self.used_deps.merge(&segment_deps);
                 }
             }
             if tok.is_eof() {
@@ -689,6 +741,7 @@ impl Sites<'_, '_> {
             }
             last_closed = None;
             code.clear();
+            segment_deps = context.boundary_deps.clone();
             if !context.boundary {
                 code.push(TokKind::Eod);
             }
@@ -790,7 +843,9 @@ fn positions_inner(
             }
         }
     }
-    deps.merge(&shape.exclusions);
+    if request.mode == Mode::GeneralAttribute {
+        deps.merge(&shape.exclusions);
+    }
     for ext_name in &shape.external {
         request.external.merge(&super::A5Deps::single(ext_name));
     }
@@ -810,6 +865,7 @@ fn positions_inner(
         prefixes: FxHashSet::default(),
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
+        used_deps: A6Deps::None,
     };
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
@@ -843,7 +899,11 @@ fn positions_inner(
         {
             #[cfg(test)]
             super::text_shape::cost::BYTES.with(|n| n.set(n.get() + text.len()));
-            if !sites.scan(Lexer::new(sm, &syms, file, base, index.opts), shape.entry(file)) {
+            if !sites.scan(
+                Lexer::new(sm, &syms, file, base, index.opts),
+                shape.entry(file),
+                shape.entry_exclusions(file),
+            ) {
                 return false;
             }
         }
@@ -860,11 +920,15 @@ fn positions_inner(
         sites.scratch = true;
         sites.sm = sm;
         sites.prefixes.clear();
-        return sm.file_ids().all(|file| {
+        if !sm.file_ids().all(|file| {
             (!shape.odd_scratch(file) && !sm.text(file).contains(name))
-                || sites.scan(Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts), true)
-        });
+                || sites.scan(Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts), true, None)
+        }) {
+            return false;
+        }
     }
+    let used_deps = sites.used_deps;
+    deps.merge(&used_deps);
     true
 }
 
