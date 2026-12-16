@@ -4587,8 +4587,17 @@ The position must satisfy each step in order.
        the unit, and every `#define` strictly preceding the use site in TU
        order) cancel in LIFO nesting order when matched in the same enclosing
        conditional context across brace-balanced, hazard-free intervening text
-       for every query `at` strictly after `C_END` (still refusing any `at`
-       between `C_BEGIN` and `C_END`). Every nested helper macro must satisfy
+       (with no intervening live or skipped `#include` macro operation on the
+       opener or any matching closer) for every query `at` strictly after
+       `C_END` (still refusing any `at` between `C_BEGIN` and `C_END`). When a
+       skipped `#include` transitively rescans a header already entered live
+       (WP-5386), a non-command-line, non-prefix `#define` at the exact same
+       physical `(FileId, byte_offset)` as an already-recorded live paired
+       definition with identical `(brace_count, helpers, trailing_helpers)`
+       deduplicates against that live definition rather than invalidating the
+       table; any other skipped, command-line, prefix, differing-offset, or
+       differing-shape definition still clears the table fail-closed. Every
+       nested helper macro must satisfy
        Rule 1 head-neutrality in every read definition (and have no `#undef`
        or `push_macro`/`pop_macro` taint); if a helper is open and certified
        only under A5, the pair cancels only when A5 is enabled and records
@@ -4598,11 +4607,13 @@ The position must satisfy each step in order.
        produces zero C++ tokens (empty or allowlisted diagnostic `_Pragma`),
        R4 H3 admits it as a boundary-preserving closer. *Soundness:* Because
        `C_BEGIN` and `C_END` are defined 1-to-1 in the same conditional chain
-       with equal brace counts before use and never `#undef`'d, every `C'`
-       expands the matching arm of both macros; the allowlisted diagnostic
-       `_Pragma`s and head-neutral helpers contribute net brace delta 0 and
-       cannot open or alter any scope, so every brace opened by `C_BEGIN` is
-       closed by `C_END` strictly before `at`.
+       with equal brace counts before use, never `#undef`'d, and never touched
+       by any intervening macro operation (live or via a skipped `#include`)
+       between `C_BEGIN` and `C_END`, every `C'` expands the matching arm of
+       both macros; the allowlisted diagnostic `_Pragma`s and head-neutral
+       helpers contribute net brace delta 0 and cannot open or alter any scope,
+       so every brace opened by `C_BEGIN` is closed by `C_END` strictly before
+       `at`.
      - **Equal-delta chains (`R1-equal-delta-chain`, WP-5275):** A non-guard
        conditional chain with an explicit `#else` (at least 2 arms) whose
        *every* arm has the exact same positive net brace delta `d > 0` with
@@ -4920,7 +4931,14 @@ The position must satisfy each step in order.
       1-to-1 bijection by `(instance_base, cond_arm_path)` (at most one
       `#define` of each per enclosing conditional-arm nesting path within each
       file instance) with equal brace counts (`opener_braces == closer_braces`)
-      in every arm.
+      in every arm. A skipped `#include` rescan of a non-command-line,
+      non-prefix `#define` at the exact same physical `(FileId, byte_offset)`
+      and identical `brace_count` as an already-recorded live site deduplicates
+      against that live site only when the live site's enclosing instance has a
+      sound include-guard or `#pragma once` shield (`shield_at`, WP-5386),
+      preventing unguarded re-inclusion between `opener_loc` and the closer;
+      any other skipped, command-line, prefix, differing-offset,
+      differing-brace-count, or unshielded rescan clears the table fail-closed.
 
    **Soundness argument.** All user text `C'` reads before `at` is scanned
    (R1, R3); in `C'`, a user name has a definition from its read set or none
