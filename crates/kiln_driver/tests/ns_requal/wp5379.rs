@@ -169,6 +169,17 @@ fn d1_default_visibility_preserves_pointer_decay() {
     );
 }
 
+// The annotated format is fixed. The literal is a variadic argument
+// passed to %s, where [expr.call] performs array-to-pointer conversion.
+#[test]
+fn d1_printf_format_preserves_variadic_decay() {
+    accepts(
+        "__attribute__((format(printf, 1, 2))) int report(const char*, ...) { return 1; }",
+        "(report(\"%s\", #expr), (expr))",
+        1,
+    );
+}
+
 #[test]
 fn d1_nested_stringize_and_each_concatenated_copy_decay() {
     accepts(&format!("{CHECK}\n{STR}"), "check((expr), XSTR(expr))", 1);
