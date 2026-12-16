@@ -52,8 +52,9 @@ impl Record<'_> {
         for (child, k) in self.nested.remove(&d).unwrap_or_default() {
             // The child has its own emission state. Failure invalidates
             // the entire group, including any names already collected.
-            let child_emission = self.emission(child, k, None);
-            out.extend(self.single_names(child, k, None, child_emission)?);
+            let child_def = self.definition(child, k);
+            let child_emission = self.emission(child, k, child_def);
+            out.extend(self.single_names(child, k, child_def, child_emission)?);
         }
         self.parameter_objects(d, &mut out);
         Ok(out)

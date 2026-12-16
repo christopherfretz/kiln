@@ -1,15 +1,31 @@
 //! Storage, guards and Itanium TLS auxiliaries.
 use kiln_abi::emission::VariableInstantiation;
+use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::TlsKind;
+use kiln_ast::decl::{PayloadClass, TlsKind};
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
 
 use super::{
-    Always, DeclId, Elsewhere, Emission, FxHashMap, LinkageSymbol, LinkageUnknown,
-    LinkageVariant as V, OnUse, Record, Symbols, Unknown, mangle, symbol,
+    Always, DeclId, Elsewhere, Emission, FxHashMap, LinkageUnknown, LinkageVariant as V, OnUse,
+    PendingSymbol, Record, Symbols, Unknown, mangle, symbol,
 };
 
+// A written specialization can be lexically at namespace scope. Its
+// semantic context still determines membership ([class.static.data]).
+pub(super) fn is_member(ast: &Ast, d: DeclId) -> bool {
+    ast.decls
+        .get(d)
+        .ctx()
+        .is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Record)
+}
+
 impl Record<'_> {
+    // Initializers and emission belong to the concrete specialization,
+    // but its synthesized declaration may point into the class body.
+    pub(super) fn definition_location(&mut self, d: DeclId) -> Option<super::LinkageLocation> {
+        self.location(self.ast.out_of_line_var_instantiation(d).unwrap_or(d))
+    }
+
     pub(super) fn variable_emission(&self, d: DeclId, def: Option<DeclId>) -> Emission {
         let ast = self.ast;
         if ast.alias_definition(d).is_some() || ast.weakref_target(d).is_some() {
@@ -78,8 +94,12 @@ impl Record<'_> {
         emission: Emission,
     ) -> Symbols {
         let ast = self.ast;
-        let mut out =
-            vec![symbol(V::Ordinary, mangle::mangle_decl(ast, &mut self.anon, d), emission)];
+        let mut out = vec![symbol(
+            V::Ordinary,
+            mangle::mangle_decl(ast, &mut self.anon, d),
+            emission,
+            &mut self.anon,
+        )];
         let tls = ast.decls.var(d).is_some_and(|v| v.spec.tls() == TlsKind::Dynamic);
         let vague = matches!(
             emission,
@@ -96,7 +116,12 @@ impl Record<'_> {
         let needs =
             if let Some(r) = init_def { (vague || tls) && self.needs_init(r)? } else { false };
         if vague && needs {
-            out.push(symbol(V::Guard, mangle::mangle_guard(ast, &mut self.anon, d, 0), emission));
+            out.push(symbol(
+                V::Guard,
+                mangle::mangle_guard(ast, &mut self.anon, d, 0),
+                emission,
+                &mut self.anon,
+            ));
         }
         if tls {
             self.tls_names(d, init_def, emission, needs, &mut out)?;
@@ -114,7 +139,7 @@ impl Record<'_> {
         def: Option<DeclId>,
         storage: Emission,
         needs: bool,
-        out: &mut Vec<LinkageSymbol>,
+        out: &mut Vec<PendingSymbol>,
     ) -> Result<(), LinkageUnknown> {
         let ast = self.ast;
         let supplied = matches!(storage, Emission::Elsewhere(_));
@@ -152,6 +177,7 @@ impl Record<'_> {
             V::TlsWrapper,
             mangle::mangle_thread_local(ast, &mut self.anon, d, "_ZTW"),
             wrapper,
+            &mut self.anon,
         ));
         if dynamic {
             // An initializer's side effects can retain the storage without
@@ -167,6 +193,7 @@ impl Record<'_> {
                 V::TlsInit,
                 mangle::mangle_thread_local(ast, &mut self.anon, d, "_ZTH"),
                 init,
+                &mut self.anon,
             ));
         }
         Ok(())
@@ -190,7 +217,7 @@ impl Record<'_> {
         &mut self,
         f: DeclId,
         emission: Emission,
-        out: &mut Vec<LinkageSymbol>,
+        out: &mut Vec<PendingSymbol>,
     ) -> Result<(), LinkageUnknown> {
         let Some(locals) = self.locals.remove(&f) else { return Ok(()) };
         if self.emit.fn_internal(f)
@@ -210,12 +237,13 @@ impl Record<'_> {
         for d in locals {
             let index = counts.entry(mangle::decl_name(ast, d)).or_default();
             let name = mangle::mangle_static_local(ast, &mut self.anon, d, *index);
-            out.push(symbol(V::StaticLocal, name, emission));
+            out.push(symbol(V::StaticLocal, name, emission, &mut self.anon));
             if self.needs_init(d)? {
                 out.push(symbol(
                     V::Guard,
                     mangle::mangle_guard(ast, &mut self.anon, d, *index),
                     emission,
+                    &mut self.anon,
                 ));
             }
             self.temporary_names(d, Some(*index), emission, out);

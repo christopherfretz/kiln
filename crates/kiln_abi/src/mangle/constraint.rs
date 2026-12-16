@@ -73,6 +73,7 @@ impl Mangler<'_, '_> {
             }
         } else if at_top {
             if std {
+                self.visit_std(concept, false);
                 self.out.push_str("St");
             }
             self.unqualified(concept, Structor::Complete);
@@ -220,6 +221,7 @@ impl Mangler<'_, '_> {
         {
             return false;
         }
+        self.anon.visit(concept);
         let name = super::decl_name(ast, concept);
         self.source_name(&name);
         let written = ast.templates.expr_targs.get(e).copied();

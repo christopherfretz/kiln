@@ -135,6 +135,10 @@ pub enum Elsewhere {
 /// Why a declaration has no symbol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoSymbol {
+    /// A substitution whose declaration never formed.
+    FailedSubstitution,
+    /// An implicit specialization formed only as an unused declaration.
+    DeclarationOnly,
     /// A deleted function.
     Deleted,
     /// An immediate (`consteval` or escalated) function.
