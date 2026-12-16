@@ -4148,6 +4148,7 @@ pub(crate) struct ConfigScopeIndex {
     prefix_order: Vec<Loc>,
     /// All unconditional Rule E sites across the unit.
     inc_sites: Vec<IncSite>,
+    open_operands: FxHashMap<Loc, include_operand::Operand>,
     /// Entered instance bases whose entering site was classified `SiteKind::Known`
     /// (for Rule E0).
     known_entered_bases: FxHashSet<Loc>,
@@ -6569,6 +6570,7 @@ impl ConfigScopeIndex {
                 prefix_bases: FxHashSet::default(),
                 prefix_order: Vec::new(),
                 inc_sites: Vec::new(),
+                open_operands: FxHashMap::default(),
                 known_entered_bases: FxHashSet::default(),
                 file_ends_at_boundary: FxHashMap::default(),
                 file_live_ends_at_boundary: FxHashMap::default(),
@@ -7028,13 +7030,35 @@ impl ConfigScopeIndex {
         // Collect all Rule E sites through one classifier (`site_kind`).
         let mut inc_sites: Vec<IncSite> = Vec::new();
         let mut known_entered_bases: FxHashSet<Loc> = FxHashSet::default();
-        let mut open_operand_hashes: FxHashSet<Loc> = FxHashSet::default();
+        let mut open_operands = FxHashMap::default();
+        let operand_context = include_operand::Context {
+            sm,
+            pp,
+            symbols: ast.symbols(),
+            scratch: &interner,
+            table: &table,
+            guards: &confirmed_guards,
+            arms: &cond_arm_map,
+            opts,
+        };
+        let check_operands = pp.scope() == PpRecordScope::Full
+            && macro_neutrality_record_complete(pp)
+            && !any_unread_skipped_include;
         for raw in &raw_instances {
             for ev in &raw.events {
                 if let ScanEvent::Include { hash, is_header_name: false, operand_idents, .. } = ev
                     && operand_is_open(&table, &interner, operand_idents)
                 {
-                    open_operand_hashes.insert(*hash);
+                    let proof =
+                        match (check_operands, inc_by_hash.get(hash), operand_idents.as_slice()) {
+                            (true, Some(&i), &[name]) => operand_context.binding(i, name),
+                            _ => None,
+                        };
+                    if proof.as_ref().is_some_and(|p| p.a6.is_none()) {
+                        continue;
+                    }
+                    let name = operand_idents.first().map(|&id| interner.as_str(id).to_owned());
+                    open_operands.insert(*hash, include_operand::Operand { name, proof });
                 }
             }
         }
@@ -7063,7 +7087,7 @@ impl ConfigScopeIndex {
                     continue;
                 }
                 let key = entered_base.unwrap_or(inc.hash);
-                let kind = site_kind(inc, key, &open_operand_hashes);
+                let kind = site_kind(inc, key, &open_operands);
                 if let Some(eb) = entered_base
                     && matches!(kind, SiteKind::Known(_))
                 {
@@ -7091,7 +7115,7 @@ impl ConfigScopeIndex {
             {
                 continue;
             }
-            let kind = site_kind(inc, hash, &open_operand_hashes);
+            let kind = site_kind(inc, hash, &open_operands);
             if let Some(eb) = entered_base
                 && matches!(kind, SiteKind::Known(_))
             {
@@ -7342,7 +7366,7 @@ impl ConfigScopeIndex {
                 va_opt_sym,
                 defined_sym,
                 &inc_by_hash,
-                &open_operand_hashes,
+                &open_operands,
                 &tu_system_instances,
                 &system_includes_user,
                 &skipped_inc_results,
@@ -7404,6 +7428,7 @@ impl ConfigScopeIndex {
             &table,
             &tu_system_instances,
             &mut instances,
+            &include_operand::HeaderNames::new(pp, &open_operands),
         );
 
         let mut pure_split_openers: FxHashMap<String, Vec<SplitMacroDefSite>> =
@@ -7465,6 +7490,7 @@ impl ConfigScopeIndex {
             prefix_bases,
             prefix_order,
             inc_sites,
+            open_operands,
             known_entered_bases,
             file_ends_at_boundary,
             file_live_ends_at_boundary,
@@ -7746,6 +7772,7 @@ fn simple_hazard(
         raising_site: site,
         arms: Vec::new(),
         a5_macros: AssumedExternalMacros::None,
+        include_operand: None,
         a5_unknown_reason: None,
         a5_unknown_macro: None,
         a5_unknown_provenance: Vec::new(),
@@ -7918,6 +7945,7 @@ fn check_config_scope(
                 raising_site,
                 arms,
                 a5_macros: AssumedExternalMacros::None,
+                include_operand: None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
                 a5_unknown_provenance: Vec::new(),
@@ -8528,6 +8556,7 @@ fn evaluate_instance_hazard(
         raising_site,
         arms,
         a5_macros,
+        include_operand: cs.open_operands.get(&h.at).and_then(|op| op.name.clone()),
         a5_unknown_reason,
         a5_unknown_macro,
         a5_unknown_provenance: a5_deps_opt
@@ -8705,6 +8734,13 @@ fn operand_is_open(table: &NameTable, interner: &Interner, operand_idents: &[Sym
             return true;
         }
         if let Some(entry) = table.entries.get(&sym) {
+            if entry
+                .first_canon
+                .as_ref()
+                .is_some_and(|d| d.tokens.iter().any(|t| matches!(t, CanonTok::Punct(Punct::Hash))))
+            {
+                return true;
+            }
             stack.extend(entry.body_refs.iter().copied());
         }
     }
@@ -8715,13 +8751,13 @@ fn operand_is_open(table: &NameTable, interner: &Interner, operand_idents: &[Sym
 fn site_kind(
     inc: &kiln_pp::Inclusion,
     hash: Loc,
-    open_operand_hashes: &FxHashSet<Loc>,
+    open_operands: &FxHashMap<Loc, include_operand::Operand>,
 ) -> SiteKind {
     match inc.kind {
         IncKind::Include | IncKind::Import | IncKind::CommandLine => {}
         IncKind::IncludeNext | IncKind::HeaderImport | IncKind::Embed => return SiteKind::Open,
     }
-    if inc.kind != IncKind::CommandLine && open_operand_hashes.contains(&hash) {
+    if inc.kind != IncKind::CommandLine && open_operands.contains_key(&hash) {
         return SiteKind::Open;
     }
     match inc.outcome {
@@ -9073,28 +9109,42 @@ fn check_rule_e_on_includer_path(
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     let path = build_includer_path(sm, index, base);
 
+    let mut evidence = Step7Evidence::default();
     // E0: every path directive is a known site.
     for step in &path {
         if step.entry.is_some() && !cs.known_entered_bases.contains(&step.base) {
+            let operand = step.entry.and_then(|(_, hash, _)| cs.open_operands.get(&hash));
+            let proof = operand.and_then(|op| op.proof.as_ref()).filter(|p| p.target == step.file);
+            let admitted = proof.filter(|p| p.admitted(options));
+            if let Some(p) = admitted {
+                p.record(&mut evidence, options);
+            }
             if let Some(sink) = sink.as_deref_mut() {
                 let site = step
                     .entry
                     .and_then(|(_, hash, _)| site_of_directive_line(sm, hash))
                     .or_else(|| site_of_loc(sm, step.base));
-                sink.push_blocking(PlacementHazard {
+                let hazard = PlacementHazard {
                     reason: PlacementReason::ConditionalEntry { file: step.file },
                     rule: PlacementHazardRule::RuleEConditionalEntry,
                     chain_opener: site.clone(),
                     raising_site: site,
                     arms: Vec::new(),
-                    a5_macros: AssumedExternalMacros::None,
+                    a5_macros: proof.map_or(AssumedExternalMacros::None, |p| p.a5.to_public()),
+                    include_operand: operand.and_then(|op| op.name.clone()),
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
-                    a6_receipt: AssumedObservedArms::None,
-                    waived_by: PlacementAssumptions::NONE,
-                });
-            } else {
+                    a6_receipt: proof.map_or(AssumedObservedArms::None, |p| p.a6.to_public()),
+                    waived_by: admitted
+                        .map_or(PlacementAssumptions::NONE, include_operand::Binding::assumptions),
+                };
+                if admitted.is_some() {
+                    sink.push_hazard(hazard);
+                } else {
+                    sink.push_blocking(hazard);
+                }
+            } else if admitted.is_none() {
                 return Err((
                     PlacementReason::ConditionalEntry { file: step.file },
                     HazardCause::ConditionalEntry,
@@ -9105,7 +9155,6 @@ fn check_rule_e_on_includer_path(
 
     // Walk leaf to root with horizon `h` (initially end of TU).
     let mut horizon: Option<Vec<(Loc, Loc)>> = None;
-    let mut evidence = Step7Evidence::default();
     for (idx, step) in path.iter().enumerate() {
         let step_site = if sink.is_some() {
             step.entry
@@ -9137,6 +9186,7 @@ fn check_rule_e_on_includer_path(
         let mut a6_candidate_when_off = A6Deps::None;
         let mut all_sites_a6_waivable_if_on = true;
         let mut first_k_site: Option<PlacementSite> = None;
+        let mut first_operand = None;
 
         for site in &cs.inc_sites {
             if site.entered_base == Some(step.base) {
@@ -9158,9 +9208,36 @@ fn check_rule_e_on_includer_path(
             {
                 continue;
             }
+            // A proved operand excludes other files only. The actual resolved
+            // target stays in K(f) exactly as it does for a literal include.
+            let operand = cs.open_operands.get(&site.hash);
+            if let Some(proof) = operand.and_then(|op| op.proof.as_ref())
+                && proof.target != step.file
+                && proof.admitted(options)
+            {
+                proof.record(&mut evidence, options);
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.push_hazard(PlacementHazard {
+                        reason: PlacementReason::ConditionalEntry { file: step.file },
+                        rule: PlacementHazardRule::RuleEConditionalEntry,
+                        chain_opener: step_site.clone(),
+                        raising_site: site_of_directive_line(sm, site.hash),
+                        arms: Vec::new(),
+                        a5_macros: proof.a5.to_public(),
+                        include_operand: operand.and_then(|op| op.name.clone()),
+                        a5_unknown_reason: None,
+                        a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
+                        a6_receipt: proof.a6.to_public(),
+                        waived_by: proof.assumptions(),
+                    });
+                }
+                continue;
+            }
             if sink.is_some() {
                 if first_k_site.is_none() {
                     first_k_site = site_of_directive_line(sm, site.hash);
+                    first_operand = operand;
                 }
                 if let Some(a6_deps) = site.skipped_in_non_live_a6.as_deref() {
                     if a6_deps.is_live_conflict() {
@@ -9289,6 +9366,7 @@ fn check_rule_e_on_includer_path(
                     raising_site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: first_operand.and_then(|op| op.name.clone()),
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -9320,6 +9398,7 @@ fn check_rule_e_on_includer_path(
                     raising_site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: first_operand.and_then(|op| op.name.clone()),
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -9351,6 +9430,7 @@ fn check_rule_e_on_includer_path(
                     raising_site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: first_operand.and_then(|op| op.name.clone()),
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -9382,6 +9462,7 @@ fn check_rule_e_on_includer_path(
                     raising_site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: first_operand.and_then(|op| op.name.clone()),
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -9415,6 +9496,7 @@ fn check_rule_e_on_includer_path(
                 raising_site,
                 arms: Vec::new(),
                 a5_macros: AssumedExternalMacros::None,
+                include_operand: first_operand.and_then(|op| op.name.clone()),
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
                 a5_unknown_provenance: Vec::new(),
@@ -9453,6 +9535,7 @@ fn check_prefix_instance(
                     raising_site: site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -9474,6 +9557,7 @@ fn check_prefix_instance(
                 raising_site: site,
                 arms: Vec::new(),
                 a5_macros: AssumedExternalMacros::None,
+                include_operand: None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
                 a5_unknown_provenance: Vec::new(),
@@ -9560,6 +9644,7 @@ fn check_instance_in_span_exempt(
             raising_site: site,
             arms: Vec::new(),
             a5_macros: AssumedExternalMacros::None,
+            include_operand: None,
             a5_unknown_reason: None,
             a5_unknown_macro: None,
             a5_unknown_provenance: Vec::new(),
@@ -9885,6 +9970,7 @@ fn check_enclosing_openings_r4(
                     raising_site,
                     arms,
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -10115,6 +10201,7 @@ fn check_gap_r4(
                         raising_site,
                         arms,
                         a5_macros: deps.to_public(),
+                        include_operand: None,
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
                         a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
@@ -10146,6 +10233,7 @@ fn check_gap_r4(
                         raising_site,
                         arms,
                         a5_macros: deps.to_public(),
+                        include_operand: None,
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
                         a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
@@ -10190,6 +10278,7 @@ fn check_gap_r4(
                         raising_site,
                         arms,
                         a5_macros: AssumedExternalMacros::None,
+                        include_operand: None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
                         a5_unknown_provenance: Vec::new(),
@@ -10226,6 +10315,7 @@ fn check_gap_r4(
                         raising_site,
                         arms,
                         a5_macros: AssumedExternalMacros::None,
+                        include_operand: None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
                         a5_unknown_provenance: Vec::new(),
@@ -10300,6 +10390,7 @@ fn check_gap_r4(
                     raising_site,
                     arms,
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -10350,6 +10441,7 @@ fn check_gap_r4(
                             raising_site: site_of_cond(sm, pp, c),
                             arms: cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
                             a5_macros: AssumedExternalMacros::None,
+                            include_operand: None,
                             a5_unknown_reason: None,
                             a5_unknown_macro: None,
                             a5_unknown_provenance: Vec::new(),
@@ -10372,6 +10464,7 @@ fn check_gap_r4(
                         raising_site: site_of_cond(sm, pp, c),
                         arms: cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
                         a5_macros: AssumedExternalMacros::None,
+                        include_operand: None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
                         a5_unknown_provenance: Vec::new(),
@@ -10409,6 +10502,7 @@ fn check_gap_r4(
                     raising_site: site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -10434,6 +10528,7 @@ fn check_gap_r4(
                         raising_site: site,
                         arms: Vec::new(),
                         a5_macros: AssumedExternalMacros::None,
+                        include_operand: None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
                         a5_unknown_provenance: Vec::new(),
@@ -10455,6 +10550,7 @@ fn check_gap_r4(
                     raising_site: site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -10526,6 +10622,7 @@ fn check_gap_r4(
                     raising_site: site,
                     arms: Vec::new(),
                     a5_macros: AssumedExternalMacros::None,
+                    include_operand: None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
                     a5_unknown_provenance: Vec::new(),
@@ -10549,6 +10646,7 @@ fn check_gap_r4(
                 raising_site: site,
                 arms: Vec::new(),
                 a5_macros: AssumedExternalMacros::None,
+                include_operand: None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
                 a5_unknown_provenance: Vec::new(),
@@ -14043,7 +14141,7 @@ fn analyze_instance(
     va_opt_sym: Symbol,
     defined_sym: Symbol,
     inc_by_hash: &FxHashMap<Loc, usize>,
-    open_operand_hashes: &FxHashSet<Loc>,
+    open_operands: &FxHashMap<Loc, include_operand::Operand>,
     tu_system_instances: &FxHashSet<Loc>,
     system_includes_user: &FxHashSet<Loc>,
     skipped_inc_results: &FxHashMap<Loc, SkippedSiteEval>,
@@ -14881,20 +14979,38 @@ fn analyze_instance(
                 }
 
                 // Physical `#` location after any leading Phase-2 line splices
-                // (WP-5283): `inc_by_hash` and `open_operand_hashes` key on raw
+                // (WP-5283): `inc_by_hash` and `open_operands` key on raw
                 // `hash`, while hazard/child positions use `tok_hash` so a cut
                 // at `#` of a spliced `#include` sits before that inclusion.
                 let tok_hash = after_leading_splices(sm, hash, opts);
 
                 // R3: macro-form operand must be all fixed (no unstable/platform/open/builtin ident).
-                if !is_header_name && open_operand_hashes.contains(&hash) {
+                if !is_header_name && let Some(op) = open_operands.get(&hash) {
                     let w = operand_idents
                         .iter()
                         .find_map(|&s| table.is_unstable(s).then(|| table.unstable_witness(s)))
                         .flatten();
-                    hazards.push(Hazard::new(tok_hash, w, HazardCause::Other));
                     mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
-                    mark_innermost_live_hard(&mut cond_stack);
+                    if let Some(proof) = &op.proof {
+                        if let Some(frame) = cond_stack.iter_mut().rev().find(|f| !f.is_guard) {
+                            frame.arm_live_a5_deps.merge(&proof.a5);
+                            frame.arm_a6_deps.merge(&proof.a6);
+                        }
+                        hazards.push(if proof.a5.is_none() {
+                            Hazard::a6_waivable(tok_hash, w, HazardCause::Other, proof.a6.clone())
+                        } else {
+                            Hazard::a5_and_a6_waivable(
+                                tok_hash,
+                                w,
+                                HazardCause::Other,
+                                proof.a5.clone(),
+                                proof.a6.clone(),
+                            )
+                        });
+                    } else {
+                        hazards.push(Hazard::new(tok_hash, w, HazardCause::Other));
+                        mark_innermost_live_hard(&mut cond_stack);
+                    }
                     for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                         p.taint();
                     }
@@ -17517,6 +17633,7 @@ fn add_unclosed_live_expansion_hazards(
     table: &NameTable,
     tu_system_instances: &FxHashSet<Loc>,
     instances: &mut FxHashMap<Loc, InstanceScan>,
+    headers: &include_operand::HeaderNames<'_>,
 ) {
     let mut dirty_bases: FxHashSet<Loc> = FxHashSet::default();
 
@@ -17549,7 +17666,7 @@ fn add_unclosed_live_expansion_hazards(
                 let sym = interner.intern(s);
                 table.entries.get(&sym).is_some_and(NameEntry::has_def)
             });
-        if !name_known {
+        if !name_known && !headers.is_join(sm, entry.info.base, name.lo) {
             let exp_hi = opening_edge(sm, entry.info.base, true).max(exp_lo);
             inst.hazards.push(Hazard::new(exp_lo, None, HazardCause::Other));
             inst.mentions.push(MentionRecord {
@@ -19148,6 +19265,7 @@ mod tests {
             prefix_bases: FxHashSet::default(),
             prefix_order: Vec::new(),
             inc_sites: Vec::new(),
+            open_operands: FxHashMap::default(),
             known_entered_bases: FxHashSet::default(),
             file_ends_at_boundary: FxHashMap::default(),
             file_live_ends_at_boundary: FxHashMap::default(),
@@ -19691,6 +19809,7 @@ mod tests {
             prefix_bases: FxHashSet::default(),
             prefix_order: Vec::new(),
             inc_sites: Vec::new(),
+            open_operands: FxHashMap::default(),
             known_entered_bases: FxHashSet::default(),
             file_ends_at_boundary: FxHashMap::default(),
             file_live_ends_at_boundary: FxHashMap::default(),
