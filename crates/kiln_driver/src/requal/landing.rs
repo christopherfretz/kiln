@@ -4,7 +4,7 @@
 //! is certified at the written site and at every landing of those bytes, or
 //! refused whole.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 
 use kiln_ast::DeclId;
@@ -255,13 +255,13 @@ pub(super) struct LandingState {
         std::cell::RefCell<HashMap<CertKey, Option<Result<PlacementCertificate, RequalReason>>>>,
     queries: std::cell::RefCell<HashMap<QueryKey, QueryResult>>,
     /// Rows by the received location their written name starts at.
-    starts: std::cell::OnceCell<HashMap<Loc, Vec<(WrittenRefId, usize)>>>,
+    starts: OnceCell<HashMap<Loc, Vec<(WrittenRefId, usize)>>>,
     /// Definitions linked to another by a redefinition (either side),
     /// also across `push_macro`/`pop_macro` ([`redefined_defs`]).
-    redefined: std::cell::OnceCell<HashSet<DefIx>>,
+    redefined: OnceCell<HashSet<DefIx>>,
     /// Declarations written in a macro expansion, by the expansion's
     /// location: `(received location, declaration)`.
-    in_expansions: std::cell::OnceCell<HashMap<Loc, Vec<(Loc, DeclId)>>>,
+    in_expansions: OnceCell<HashMap<Loc, Vec<(Loc, DeclId)>>>,
 }
 
 type QueryResult = Result<Vec<Symbol>, RequalReason>;
@@ -740,10 +740,14 @@ fn redefined_defs(session: &RequalSession<'_, '_>) -> HashSet<DefIx> {
 /// named namespace opening that belongs to a renamed root opening is part of
 /// the already-projected scope chain rather than an unmodelled declaration,
 /// provided a nested opening's own name cannot shadow `name` or an unrooted
-/// qualifier leader.
+/// qualifier leader. The same holds for an untouched (`Retained`) opening of
+/// the split's old root/nested namespace at translation-unit scope when the
+/// whole opening is produced inside the same outermost invocation and every
+/// token in `written_span` is a macro argument token (`Place::Arg`, never a
+/// replacement-list body token).
 pub(super) fn check_expansion_order(
     session: &RequalSession<'_, '_>,
-    written: Loc,
+    written_span: Span,
     enclosing: Option<DeclId>,
     components: &[Symbol],
     unrooted_leaders: &[Option<Symbol>],
@@ -751,6 +755,7 @@ pub(super) fn check_expansion_order(
 ) -> Result<(), RequalReason> {
     let sm = session.sm;
     let ast = session.ast;
+    let written = written_span.lo;
     let by_exp = session.landing.in_expansions.get_or_init(|| {
         let mut map: HashMap<Loc, Vec<(Loc, DeclId)>> = HashMap::new();
         for d in ast.decls.ids() {
@@ -761,7 +766,8 @@ pub(super) fn check_expansion_order(
         }
         map
     });
-    let Some(decls) = by_exp.get(&sm.expansion_loc(written)) else { return Ok(()) };
+    let exp_loc = sm.expansion_loc(written);
+    let Some(decls) = by_exp.get(&exp_loc) else { return Ok(()) };
     let is_enclosing = |target: DeclId| {
         let mut cur = enclosing;
         while let Some(c) = cur {
@@ -772,31 +778,41 @@ pub(super) fn check_expansion_order(
         }
         false
     };
-    let harmless_renamed_enclosing_ns = |d: DeclId| {
+    let is_arg_span = OnceCell::new();
+    let harmless_enclosing_ns = |d: DeclId| {
         let Some(plan) = session.header_plan.as_deref() else { return false };
         if ast.decls.get(d).kind() != DeclKind::Namespace || !is_enclosing(d) {
             return false;
         }
-        if !ast
-            .namespace_def(d)
-            .is_some_and(|ns| ns.rbrace.is_some_and(|r| token_cmp(sm, written, r).is_lt()))
-        {
+        let Some(ns_def) = ast.namespace_def(d) else { return false };
+        if !ns_def.rbrace.is_some_and(|r| token_cmp(sm, written, r).is_lt()) {
             return false;
         }
         if ast.decls.namespace(ast.primary_context(d)).is_some_and(NamespaceData::is_inline) {
             return false;
         }
         let Some(ns_name) = ast.decls.get(d).name().as_ident() else { return false };
-        let Ok(root) = super::in_place::outer_opening(ast, d) else { return false };
-        if !plan.renames(root.decl) {
-            return false;
+        let non_shadowing = |root_decl: DeclId| {
+            d == root_decl
+                || (DeclName::ident(ns_name) != name
+                    && !unrooted_leaders.iter().flatten().any(|&leader| leader == ns_name))
+        };
+        if let Ok(root) = super::in_place::outer_opening(ast, d)
+            && plan.renames(root.decl)
+        {
+            return non_shadowing(root.decl);
         }
-        d == root.decl
-            || (DeclName::ident(ns_name) != name
-                && !unrooted_leaders.iter().flatten().any(|&leader| leader == ns_name))
+        harmless_retained_enclosing_ns(
+            session,
+            plan,
+            ns_def,
+            (written_span, exp_loc),
+            &is_arg_span,
+            non_shadowing,
+        )
     };
     let relevant = |d: DeclId| {
-        if harmless_renamed_enclosing_ns(d) {
+        if harmless_enclosing_ns(d) {
             return false;
         }
         let node = ast.decls.get(d);
@@ -812,6 +828,62 @@ pub(super) fn check_expansion_order(
         return Err(RequalReason::Landing(LandingReason::EarlierInExpansion));
     }
     Ok(())
+}
+
+/// Exempts an untouched (`Retained`) enclosing namespace opening produced
+/// wholly inside the same outermost macro invocation when:
+/// 1. The opening is untouched by the split plan (`!plan.touches(...)`),
+///    non-inline, and named (checked on each enclosing namespace in `decls`).
+/// 2. Its root opening opens the split's old root namespace
+///    (`plan.old_root_primary()`).
+/// 3. That root opening sits directly at translation-unit scope
+///    (`root.parent == ast.tu`).
+/// 4. The opening and every ancestor up to that root start and close within
+///    the same outermost invocation `exp_loc`, with `written < rbrace` (which
+///    ensures every ancestor is itself visited in `decls` and independently
+///    checked for non-inline, named, `!plan.touches`, and `non_shadowing`).
+/// 5. Every token in `written_span` is a macro argument token (`Place::Arg`),
+///    never a replacement-list body token.
+fn harmless_retained_enclosing_ns(
+    session: &RequalSession<'_, '_>,
+    plan: &HeaderPlan,
+    ns_def: kiln_ast::decl_extents::NamespaceDef,
+    (written_span, exp_loc): (Span, Loc),
+    is_arg_span: &OnceCell<bool>,
+    non_shadowing: impl FnOnce(DeclId) -> bool,
+) -> bool {
+    let ast = session.ast;
+    let sm = session.sm;
+    let written = written_span.lo;
+    let whole_in_exp = |def: kiln_ast::decl_extents::NamespaceDef| {
+        !def.namespace_kw.is_file()
+            && sm.expansion_loc(def.namespace_kw) == exp_loc
+            && def.rbrace.is_some_and(|r| {
+                !r.is_file() && sm.expansion_loc(r) == exp_loc && token_cmp(sm, written, r).is_lt()
+            })
+    };
+    if !whole_in_exp(ns_def) || plan.touches(ns_def.decl) {
+        return false;
+    }
+    let mut root = ns_def;
+    while ast.primary_context(root.decl) != plan.old_root_primary() {
+        let Some(parent_def) = ast.namespace_def(root.parent) else { return false };
+        if !whole_in_exp(parent_def) {
+            return false;
+        }
+        root = parent_def;
+    }
+    if root.parent != ast.tu {
+        return false;
+    }
+    let arg_only = *is_arg_span.get_or_init(|| {
+        check_record(session).is_ok()
+            && matches!(
+                session.pp.written_range(sm, written_span),
+                Ok(Written { place: Place::Arg { .. }, .. })
+            )
+    });
+    arg_only && non_shadowing(root.decl)
 }
 
 /// `QualifierGlues` at a replacement-list site: the previous body token on

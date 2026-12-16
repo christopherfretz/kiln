@@ -18,15 +18,18 @@ use crate::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unknown};
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
+mod anonymous;
 mod attribution;
 pub use attribution::{
-    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, SiteCause,
-    Undetermined,
+    AttributionUnknown, DependencyBound, DependencyMatches, DependencySites, LinkageDependency,
+    SiteCause, Undetermined,
 };
 use attribution::{Attributor, ReverseIndex};
+mod bounds;
 mod modules;
 mod nested;
 mod objects;
+mod providers;
 mod rtti;
 mod variables;
 
@@ -131,6 +134,15 @@ pub enum LinkageUnknown {
     Layout,
 }
 
+/// How the source and unit in a linkage record can supply a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderKind {
+    /// A specific definition, including an explicit instantiation definition.
+    Definition,
+    /// A source pattern any eligible translation unit may instantiate or emit.
+    Pattern,
+}
+
 /// One ABI name. Its declaration metadata and comparison key are on the enclosing entity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkageSymbol {
@@ -140,6 +152,15 @@ pub struct LinkageSymbol {
     pub variant: LinkageVariant,
     /// Unprojected input identities and the source spellings which enter this name.
     pub attribution: Result<Box<[LinkageDependency]>, AttributionUnknown>,
+    /// Whether a concrete definition is present here. On-use emission
+    /// still depends on use and need not produce an object-file entry.
+    pub defined_here: bool,
+    /// This symbol’s source, including a nested declaration or template body.
+    pub provider: Option<LinkageLocation>,
+    /// Main file or imported unit supplying the source.
+    pub provider_unit: Option<Arc<str>>,
+    /// A single definition or a pattern reusable across eligible units.
+    pub provider_kind: Option<ProviderKind>,
     /// Where and under what conditions the definition is emitted.
     pub emission: Emission,
 }
@@ -167,6 +188,9 @@ pub struct LinkageEntity {
     pub provider: Option<LinkageLocation>,
     /// Main-file spelling, or the owning imported unit key for that provider.
     pub provider_unit: Option<Arc<str>>,
+    /// Provider of the primary symbol only. For nested symbols use
+    /// [`LinkageSymbol::provider_kind`] and its matching source and unit.
+    pub provider_kind: Option<ProviderKind>,
     /// Named-module attachment, if any.
     pub module: Option<Arc<str>>,
     /// External or named-module linkage.
@@ -194,7 +218,7 @@ pub struct LinkageEntity {
 /// entry points. An unknown set must never compare as an empty set.
 #[must_use]
 pub fn linkage_names(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> TuLinkage {
-    collect(fe, false, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
+    collect(fe, false, rename.is_some(), |d| decl_identity_key(fe.ast, fe.sm, d, rename))
 }
 
 /// Like [`linkage_names`], using the same per-entity move as verification.
@@ -204,7 +228,7 @@ pub fn linkage_names_after_move(
     fe: &FrontEnd<'_, '_>,
     movement: &DeclIdentityMove<'_>,
 ) -> TuLinkage {
-    collect(fe, false, |d| movement.entity_key(d).ok())
+    collect(fe, false, true, |d| movement.entity_key(d).ok())
 }
 
 /// Build linkage names and their inverted dependency index in one mangler
@@ -216,7 +240,7 @@ pub fn attributed_linkage_names(
     fe: &FrontEnd<'_, '_>,
     rename: Option<NamespaceRename<'_>>,
 ) -> TuLinkage {
-    collect(fe, true, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
+    collect(fe, true, rename.is_some(), |d| decl_identity_key(fe.ast, fe.sm, d, rename))
 }
 
 /// Like [`linkage_names_after_move`], also collecting symbol dependencies.
@@ -226,7 +250,7 @@ pub fn attributed_linkage_names_after_move(
     fe: &FrontEnd<'_, '_>,
     movement: &DeclIdentityMove<'_>,
 ) -> TuLinkage {
-    collect(fe, true, |d| movement.entity_key(d).ok())
+    collect(fe, true, true, |d| movement.entity_key(d).ok())
 }
 
 struct PendingSymbol {
@@ -248,6 +272,10 @@ fn symbol(
             variant,
             emission,
             attribution: Err(AttributionUnknown::NotRequested),
+            defined_here: false,
+            provider: None,
+            provider_unit: None,
+            provider_kind: None,
         },
         trace: anon.take_name_trace(),
     }
@@ -258,6 +286,7 @@ struct Record<'a> {
     sm: &'a SourceManager,
     emit: Emit<'a>,
     anon: AnonIds,
+    subobjects: anonymous::Checks,
     tables: VTableSession<'a>,
     rtti: bool,
     descriptors: rtti::Demands,
@@ -268,11 +297,13 @@ struct Record<'a> {
     nested: FxHashMap<DeclId, Vec<(DeclId, LinkageKind)>>,
     temporaries: FxHashMap<DeclId, Vec<u32>>,
     has_parameter_objects: bool,
+    evidence: bounds::EvidenceMap,
 }
 
 fn collect(
     fe: &FrontEnd<'_, '_>,
     trace: bool,
+    normalized: bool,
     key: impl Fn(DeclId) -> Option<Box<[u8]>>,
 ) -> TuLinkage {
     let ast = fe.ast;
@@ -290,6 +321,7 @@ fn collect(
         ),
         tables: VTableSession::new(ast, fe.target),
         anon: AnonIds::new().with_clang_compat(opts.clang_compat),
+        subobjects: anonymous::Checks::default(),
         rtti: opts.rtti,
         descriptors: rtti::Demands::default(),
         main: fe.main_file,
@@ -299,6 +331,7 @@ fn collect(
         nested: FxHashMap::default(),
         temporaries: FxHashMap::default(),
         has_parameter_objects: false,
+        evidence: bounds::EvidenceMap::default(),
     };
     if trace {
         record.anon.enable_name_trace();
@@ -371,7 +404,7 @@ fn collect(
         .collect();
     coalesce_failed_attempts(&mut entities);
     record.module_units(&mut entities);
-    let reverse = ReverseIndex::new(&entities);
+    let reverse = ReverseIndex::new(&entities, fe, record.evidence, &key, normalized);
     TuLinkage { main_file, entities, reverse }
 }
 
@@ -438,8 +471,11 @@ impl Record<'_> {
     // is finished, including end-of-unit instantiations. Refine only
     // direct implicit specializations that never acquired a definition,
     // an odr-use, a retention obligation or a vtable slot.
-    fn function_emission(&self, d: DeclId, def: Option<DeclId>) -> Emission {
+    fn function_emission(&mut self, d: DeclId, def: Option<DeclId>) -> Emission {
         let ast = self.ast;
+        if self.subobjects.uncertain(ast, d) {
+            return Emission::Unknown(Unknown::AnonymousSubobject);
+        }
         let usual = self.emit.function(d);
         if def.is_some()
             || !matches!(
@@ -488,7 +524,7 @@ impl Record<'_> {
         }
     }
 
-    fn emission(&self, d: DeclId, kind: LinkageKind, def: Option<DeclId>) -> Emission {
+    fn emission(&mut self, d: DeclId, kind: LinkageKind, def: Option<DeclId>) -> Emission {
         match kind {
             LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
             LinkageKind::Class => match self.emit.class(d) {
@@ -522,24 +558,8 @@ impl Record<'_> {
         .flatten();
         let holds_key_function = key_function
             .map(|(_, body)| body.is_some_and(|f| !self.emit.owned_by_imported_unit(f)));
-        let provider_decl = match emission {
-            Emission::OnUse(_)
-            | Emission::Always(_)
-            | Emission::Elsewhere(Elsewhere::ImportedModuleUnit) => {
-                key_function.and_then(|(_, body)| body).or(def)
-            }
-            _ => None,
-        };
-        let local_storage = matches!(kind, LinkageKind::Variable | LinkageKind::StaticMember)
-            && matches!(emission, Emission::Always(_) | Emission::OnUse(_));
-        let provider_unit = provider_decl.and_then(|decl| {
-            let owner = ast.modules.owner(decl).unit;
-            if local_storage || owner == 0 || !self.emit.owned_by_imported_unit(decl) {
-                self.main.map(|file| self.path(file))
-            } else {
-                ast.modules.units.get(usize::from(owner)).map(|info| Arc::from(info.key.as_str()))
-            }
-        });
+        let provider =
+            self.provider(d, kind, def, emission, key_function.and_then(|(_, body)| body));
         let inline_odr = match kind {
             LinkageKind::Function => self.emit.fn_is_inline(d),
             LinkageKind::Class | LinkageKind::Enum => matches!(emission, Emission::OnUse(_)),
@@ -552,16 +572,7 @@ impl Record<'_> {
         let reflections = self.anon.reflection_literals();
         // A proven empty set needs no spelling. A separate descriptor
         // obligation can still invalidate that proof.
-        let mut symbols = if key.is_none() && !matches!(emission, Emission::NoSymbol(_)) {
-            Err(LinkageUnknown::Identity)
-        } else {
-            self.group_names(d, kind, def, emission)
-        };
-        // A primary NoSymbol can still own nested names or template
-        // parameter objects. Only a truly empty group needs no key.
-        if key.is_none() && symbols.as_ref().is_ok_and(|rows| !rows.is_empty()) {
-            symbols = Err(LinkageUnknown::Identity);
-        }
+        let mut symbols = self.group_names(d, kind, def, emission, &provider);
         let bad_expr = !self.anon.take_unmangleable().is_empty();
         let order_dependent = self.anon.take_order_dependent_ids();
         if !self.anon.take_unlaid_member_pointers().is_empty()
@@ -570,6 +581,14 @@ impl Record<'_> {
             || self.anon.reflection_literals() != reflections
         {
             symbols = Err(LinkageUnknown::Mangling);
+        } else if key.is_none()
+            && let Ok(rows) = &symbols
+            && !rows.is_empty()
+        {
+            // A complete group can have an unknown comparison key. Retain
+            // its actual names as evidence, never as an identified match.
+            self.evidence.insert((d, None), bounds::Evidence::group(rows));
+            symbols = Err(LinkageUnknown::Identity);
         }
         LinkageEntity {
             decl: d,
@@ -579,10 +598,10 @@ impl Record<'_> {
             qualified_name: qualified_name.into(),
             location: self.location(d),
             definition: def.and_then(|r| self.definition_location(r)),
-            defined_here: def
-                .is_some_and(|r| local_storage || !self.emit.owned_by_imported_unit(r)),
-            provider: provider_decl.and_then(|r| self.definition_location(r)),
-            provider_unit,
+            defined_here: provider.defined_here,
+            provider: provider.site,
+            provider_unit: provider.unit,
+            provider_kind: provider.kind,
             module: modules::attachment(ast, d),
             language: ast.language_linkage(d),
             inline_odr,
@@ -594,10 +613,14 @@ impl Record<'_> {
 
     fn finish_names(&mut self, d: DeclId, rows: Vec<PendingSymbol>) -> Box<[LinkageSymbol]> {
         rows.into_iter()
-            .map(|mut row| {
+            .enumerate()
+            .map(|(i, mut row)| {
                 if let (Some(index), Some(trace)) = (&mut self.attribution, row.trace) {
                     row.symbol.attribution =
-                        index.resolve(self.ast, self.sm, d, trace, &mut self.files);
+                        index.resolve(self.ast, self.sm, d, &trace, &mut self.files);
+                    if row.symbol.attribution.is_err() {
+                        self.evidence.insert((d, Some(i)), bounds::Evidence::symbol(&trace));
+                    }
                 }
                 row.symbol
             })

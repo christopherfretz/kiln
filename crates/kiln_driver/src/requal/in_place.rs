@@ -574,8 +574,19 @@ fn selected_openings_inner(
             roots.push(root);
         }
     }
-    let headers =
-        allow_macro_headers.then(|| HeaderPlan::new(old_root, new_root, selected.iter().copied()));
+    let headers = allow_macro_headers
+        .then(|| {
+            roots.first().map(|r| {
+                HeaderPlan::new(
+                    ast.primary_context(r.decl),
+                    old_root,
+                    new_root,
+                    selected.iter().copied(),
+                    selected.iter().copied(),
+                )
+            })
+        })
+        .flatten();
     let mut renamed_headers = Vec::with_capacity(roots.len());
     let mut macro_roots = HashSet::new();
     for root in roots {
