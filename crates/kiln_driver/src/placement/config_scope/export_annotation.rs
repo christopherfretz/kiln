@@ -826,6 +826,7 @@ pub(super) fn close_aliases(
                     deps.into_waiver().map(Box::new),
                 );
                 evidence.merge(&external);
+                entry.proved_deprecation = live.func_like;
                 entry.annotation_deps = Some(Box::new(evidence));
             }
         }

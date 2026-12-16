@@ -662,3 +662,38 @@ fn wp5312_skipped_call_in_live_producer() {
         }
     }
 }
+
+/// WP-5350. The annotation proof covers only OLD. An unrelated open
+/// suffix can still supply `; int va` and leave a braced initializer.
+#[test]
+fn wp5312_declaration_boundary_needs_each_unstable_name_proved() {
+    let dir = scratch::scratch("wp5312-boundary");
+    for compat in COMPATS {
+        for unstable in [false, true] {
+            let suffix = if unstable { "SUFFIX" } else { "" };
+            let src = format!(
+                "{DEFS}#ifndef SUFFIX\n#define SUFFIX\n#endif\nnamespace n {{\n\
+                 OLD(\"m\") void f() {suffix} {{}}\n#ifndef ALT\n;\n#endif\n;\nint tail();\n}}\n"
+            );
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                let cut = src.rfind("#endif\n").unwrap() + "#endif\n".len();
+                let opts = discover();
+                for result in [u.at_opts(cut, &opts), u.at_in_opts(cut, u.ns("n"), &opts)] {
+                    if unstable {
+                        assert!(
+                            matches!(result, Err(super::R::ConditionalArmChangesScope { .. })),
+                            "{result:?}"
+                        );
+                    } else {
+                        let ev = result.unwrap();
+                        assert!(ev.assumed_external_macros.known().unwrap().contains("OLD"));
+                        let arms = ev.assumed_observed_arms.known().unwrap();
+                        for guard in ["#if defined(_MSC_VER)", "#else"] {
+                            assert!(arms.iter().any(|arm| matches!(arm, WaivedArmTarget::ConditionalArm { condition_text, .. } if condition_text == guard)), "{arms:?}");
+                        }
+                    }
+                }
+            });
+        }
+    }
+}
