@@ -3822,25 +3822,36 @@ The position must satisfy each step in order.
        report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
        `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
        An admitted standalone `A5 = Unknown` waiver yields only when A6 is
-       enabled and the same hazard also admits an exact combined A5+A6 pair
-       waiver (an exact `A5Deps::Known` set admitted by `options.a5` paired with
-       a non-empty `A6Deps::Known` arm set; WP-5317, WP-5325); an admitted
-       standalone `A5 = Known` waiver always takes precedence for its own
-       hazard. When standalone `A5 = Unknown` yields, both the placement walk
-       and the diagnostic `placement_hazards` report keep the `Ok` verdict
-       unchanged while recording the exact `Known` A5 macro set and A6 arm
-       receipts instead of `Unknown`. Standalone `A5 = Unknown` retains
-       precedence whenever A6 is off, `options.a5` does not admit the pair's
-       macro set, the pair's A6 receipt is incomplete or hits `LiveConflict`,
-       the pair itself has `Unknown` A5, or no exact combined A5+A6 pair exists
-       (for example when only a standalone A6 waiver coexists with
-       `A5 = Unknown`). A6 contributes no arm for a hazard already covered by a
-       winning standalone A5 waiver. An independent hazard that requires A6
-       still contributes its full receipt, even when an earlier hazard made the
-       aggregate A5 set unknown. For example, if H1 admits standalone A5 with
-       unknown names or standalone A6 with arm X (with no exact A5+A6 pair), and
-       H2 admits only A6 with arm Y, combined discovery reports A5 `Unknown` and
-       exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+       enabled and the same hazard also admits either an exact combined A5+A6
+       pair waiver (an exact `A5Deps::Known` set admitted by `options.a5`
+       paired with a non-empty `A6Deps::Known` arm set; WP-5317, WP-5325) or a
+       conflict-free pure A6 waiver carrying a non-empty `A6Deps::Known` arm
+       set (zero A5 assumptions; WP-5392); an admitted standalone `A5 = Known`
+       waiver always takes precedence for its own hazard, and sibling
+       A5-discovered `Known` macro names remain reported. When standalone
+       `A5 = Unknown` yields, both the placement walk and the diagnostic
+       `placement_hazards` report keep the `Ok` verdict unchanged while
+       recording the exact `Known` A5 macro set (for a combined pair) or no A5
+       macro requirement (for pure A6) alongside the exact A6 arm receipts
+       instead of `Unknown`. Standalone `A5 = Unknown` retains precedence
+       whenever A6 is off, neither an admitted exact A5+A6 pair nor a
+       conflict-free pure A6 waiver with a non-empty `A6Deps::Known` arm set
+       exists, or the candidate A6 receipt is incomplete (`A6Deps::Unknown`),
+       empty, or hits `LiveConflict`. For nested conditionals, a chain wholly
+       enclosed inside a non-live arm (every arm skipped) receives a pure A6
+       waiver from its enclosing non-live arm only when that enclosing arm is
+       identifiable and conflict-free; a partly live chain or one inside a
+       `LiveConflict` or unidentifiable enclosing arm does not receive a pure
+       enclosing-arm waiver. A6 contributes no arm for a hazard already covered
+       by a winning standalone A5 waiver. An independent hazard that requires
+       A6 still contributes its full receipt, even when an earlier hazard made
+       the aggregate A5 set unknown. For example, if H1 admits standalone A5
+       with unknown names and exact pure A6 arm X, combined discovery takes
+       pure A6 arm X without collapsing A5 to `Unknown`; if H1 has no exact
+       pure A6 or exact A5+A6 waiver (for instance its A6 receipt is
+       conflicting or incomplete), and H2 admits only A6 with arm Y, combined
+       discovery reports A5 `Unknown` and exactly arm Y. With that H1 alone it
+       reports A5 `Unknown` and no arms.
      - **Hosted integer mentions (WP-5371).** A conditional test opens the
        name even if its arm ends in `#error`. The error grants no waiver.
        For R1 and R2, a bare mention of an open `UINT32_MAX` or `UINT64_MAX`
