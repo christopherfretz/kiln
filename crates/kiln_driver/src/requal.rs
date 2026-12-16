@@ -523,6 +523,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Each resolved opening lowers to one whole-opening `Moved` segment and
     /// delegates to [`Self::with_split_segments`].
     /// At one insertion offset, directives are written in input order.
+    /// Qualified declarations written outside their namespace follow the
+    /// projected owner of their entity without requiring a separate placement.
     /// Other names in an edited declaration and the remaining edits require
     /// their own checks.
     ///
@@ -586,6 +588,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// optional inserted using-directives. Every opening in `edited_openings`
     /// must be described by `segments` and vice versa; undescribed openings are
     /// treated as wholly `Retained`.
+    /// Qualified declarations written outside the namespace follow their
+    /// entity's projected owner without adding another wrap segment.
     ///
     /// # Errors
     /// Returns a [`SplitSegmentRefusal`] naming the offending segment, opening,
@@ -2224,7 +2228,7 @@ fn check_row_spelling(
                     return Err(RequalReason::GccPortability);
                 }
             }
-            let member = (!session.cf.is_empty()
+            let member = ((session.opening_split || !session.cf.is_empty())
                 && matches!(row.role, RefRole::Redecl | RefRole::SpecTarget))
             .then(|| session.ast.written_refs.declared(terminal))
             .flatten()
@@ -2406,6 +2410,21 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if session.opening_split
+        && unchanged
+        && qualifier.is_empty()
+        && !rooted
+        && row.role == RefRole::Expr
+        && row.how == RefLookup::Unqualified
+        && refs.route_state(id) == RouteState::Complete
+        && let [route] = refs.routes(id)
+        && session.ast.is_block_scope_extern(route.found)
+    {
+        // The block declaration still controls lookup. Its entity survives
+        // only when the declaration follows the same projected namespace.
+        session.projected_owner(route.found)?;
+        return Ok(path);
+    }
     if let Some((_, entity)) = forward_class {
         // A standalone declaration's target scope is its own namespace
         // ([dcl.type.elab]/1, [class.name]). An import can make the old
@@ -2440,6 +2459,22 @@ fn check_namespace_spelling_impl(
         return Ok(path);
     }
     let original_lookup = session.original_lookup()?;
+    if needs_ownership
+        && member.is_none()
+        && kind == LookupKind::Ordinary
+        && let Some(enclosing) = scopes.single()
+        && !whole_nns
+        && certify_friend_only_declarator(
+            session,
+            (id, row),
+            &original,
+            enclosing,
+            (&qualifier, rooted),
+            (&path, suffix.is_empty(), target),
+        )?
+    {
+        return Ok(path);
+    }
     let expected = if adl_call {
         OriginalFound {
             candidates: adl_call::selection_keys(session, original_lookup, id)?,
@@ -2526,6 +2561,71 @@ fn check_namespace_spelling_impl(
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     check_split_moving_ool_body(session, id, row)?;
     Ok(path)
+}
+
+/// A qualified function redeclaration can match a namespace member that
+/// was declared by a friend and is absent from ordinary lookup.
+fn certify_friend_only_declarator(
+    session: &RequalSession<'_, '_>,
+    (id, row): (WrittenRefId, &WrittenRef),
+    original: &WrittenName,
+    enclosing: DeclId,
+    (qualifier, rooted): (&[Symbol], bool),
+    target: (&[Symbol], bool, NsRef),
+) -> Result<bool, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    if !session.opening_split || row.role != RefRole::Redecl || original.qualifier.is_empty() {
+        return Ok(false);
+    }
+    let Some(entity) = row.entity.map(|d| ast.first(d)) else { return Ok(false) };
+    if !ast.decls.get(entity).kind().is_function()
+        || ast.decls.get(entity).misc().friend() == FriendKind::None
+    {
+        return Ok(false);
+    }
+    let kind = LookupKind::Ordinary;
+    let at = original.start;
+    let before = session.original_lookup()?;
+    let Some(written) = before
+        .lookup(at, enclosing, &original.qualifier, original.rooted, original.name, kind)
+        .map_err(lookup_refusal)?
+    else {
+        return Ok(false);
+    };
+    // The resolved declarator records its entity even when ordinary
+    // lookup has no route for it. Require the original qualifier to name
+    // that entity's namespace and replay the earlier friend in the split.
+    let original_owner = NsRef::Real(ast.enclosing_namespace_by_ctx(entity));
+    if !written.found.is_not_found() || written.namespace != Some(original_owner) {
+        return Ok(false);
+    }
+    let spelling = DeclarativeSpelling::OrdinaryFunctionDefinition;
+
+    let edited = session.edited_lookup()?;
+    let after = lookup_edited_namespace(
+        (ast, edited),
+        (at, enclosing),
+        qualifier,
+        rooted,
+        (original.name, kind),
+        None,
+        (target.0, target.1, false, target.2),
+    )?;
+    if !after.found.is_not_found()
+        || after.namespace.is_none()
+        || edited.projected_owner(entity).map_err(lookup_refusal)? != after.namespace
+        || !edited
+            .owns_at(at, enclosing, after.namespace, entity, kind, spelling)
+            .map_err(lookup_refusal)?
+    {
+        return Err(R::QualifierUnstable);
+    }
+    default_args::check_default_argument_scope(session, (id, row), original.name, &after)?;
+    edited.check_added_conflicts().map_err(lookup_refusal)?;
+    namespace_declarator::check_declarator_own_signature(session, edited, None, id, row)?;
+    check_split_moving_ool_body(session, id, row)?;
+    Ok(true)
 }
 
 /// In a split session (`opening_split`), when an out-of-line qualified
@@ -2647,6 +2747,16 @@ fn verify_split_ool_body_rows(
             continue;
         }
         let interior = refs.get(row_id);
+        if interior.role == RefRole::Redecl
+            && let Some(block) = refs.declared(row_id)
+            && ast.is_block_scope_extern(block)
+        {
+            // Its unqualified declarator is attached to the namespace
+            // of the enclosing definition. Check that attachment against
+            // every owning declaration of the same entity.
+            session.projected_owner(block).map_err(|_| R::QualifierUnstable)?;
+            continue;
+        }
         if interior.qualifier.link() != QualLink::None
             || matches!(interior.role, RefRole::Member | RefRole::Designator | RefRole::Label)
             || interior.how == RefLookup::Builtin
@@ -3340,10 +3450,8 @@ fn check_edit_site_with_boundary(
     {
         return Err(R::DeclaratorId);
     }
-    let edit_at = session
-        .edited_lookup()?
-        .edit_site(original.start, scopes.first)
-        .map_err(|_| R::NoEvidence)?;
+    let edit_at =
+        session.edited_lookup()?.edit_site(original.start, scopes.first).map_err(lookup_refusal)?;
     if (!rooted && has_redirected_namespace_opening(session, edit_at)?)
         || (!original.rooted
             && (rooted || edit_at != original.start)

@@ -7529,16 +7529,14 @@ Ownership projection fails closed:
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic
-  namespace do not create a second owner. However, in split sessions
-  (`with_retained_openings` / `with_split_segments`), a block-scope `extern`
-  inside an out-of-line qualified definition written in a different lexical
-  namespace (for example, `int legacy::user() { extern int le(); return le(); }`
-  at translation-unit scope while `legacy`'s opening moves to `mason`) is
-  conservatively refused with `QualifierUnstable`
-  (`NsViewError::SplitRedeclaration`), because the split projection assigns the
-  block-scope `extern` from its lexical scope (`Real(legacy)`) rather than the
-  enclosing function's moved semantic side; identity views still return
-  `Ok(Real(legacy))`. Under explicit `NsCounterfactual` views, block-scope
+  namespace do not create a second owner. A namespace member whose only
+  declarations within the namespace are unqualified friend declarations
+  follows their lexical namespace when they agree ([namespace.memdef]/3).
+  A block-scope `extern` inside a declaration written outside follows the
+  projected owner of its enclosing namespace member. It refuses with
+  `QualifierUnstable` (`NsViewError::SplitRedeclaration`) when that scope
+  differs from the owner of its own entity. Under explicit `NsCounterfactual`
+  views, block-scope
   `extern` enclosers resolve through template patterns and specializations,
   class-template member specializations, lambda `closure_owner` links, and
   inline friend definitions to their top-level namespace member, refusing
@@ -7548,6 +7546,34 @@ Ownership projection fails closed:
   incomplete-evidence inputs refuse with their corresponding closed
   `RequalReason` (`NoNameToken`, `DependentName`, `InjectedClassName`,
   `NoEvidence`, `FriendDeclares`, `DeclaratorId`).
+
+###### Declarations written outside their namespace (WP-5168)
+
+A qualified declarator-id, class-head-name or specialization target is written
+outside its namespace when its projected lexical namespace does not project
+from its semantic namespace. The namespace member is the declaration itself
+or its outermost enclosing class, function or variable that is a namespace
+member. The search follows a lambda's closure owner and a block-scope
+declaration's enclosing function.
+
+In a split session, lookup within such a declaration uses the projected owner
+of its namespace member. This applies from the declarator-id onward, including
+the initializer, base clause, member declarations and body. The leading return
+type, the nested-name-specifier of the declarator-id, and other names before it
+use the lexical scope of the site. When the projected owner is undefined,
+lookup within the declaration refuses with `QualifierUnstable`.
+
+The plan supplies no placement for declarations written outside their namespace.
+The replacement and declarator form queries require their spelling to name
+an earlier declaration of the entity in a namespace that the lexical namespace
+of the site encloses. For a member declarator, the namespace portion follows
+the first class component. A class whose owning declarations all move carries
+its out-of-line members with it. A moving declarator also requires the
+interior lookup check from WP-5205. An interior name can have a valid
+separate edit while its current spelling still prevents certification of
+the declarator. A block-scope extern must remain attached to the same
+projected entity as its owning declarations. An entity that stays continues
+to use the retained namespace.
 
 ###### Split redeclaration detail queries (WP-5198)
 
@@ -7615,8 +7641,9 @@ unqualified friends, block-scope `extern`s, nested class redeclarations,
 skipping `DeclFlags::INVALID` and `is_split_instantiation_backing`), and
 per-declaration side/span placement all share the exact same
 `split_decl_file_spans` and `OpeningSplit::decl_scope` rules used by the cut
-straddle scan and `projected_owner`, so the detail query never disagrees with
-the split decision.
+straddle scan and `projected_owner`. A block-scope `extern` participates on
+the side of the projected owner of its enclosing namespace member. The
+query site retains its lexical side for filtering the result.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`

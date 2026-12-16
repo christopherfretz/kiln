@@ -1682,13 +1682,10 @@ fn block_scope_extern_counterfactual_unresolvable_encloser_fails_closed() {
     }
 }
 
-/// Pinning test for conservative fail-closed refusal in split sessions when a
-/// block-scope `extern` sits inside an out-of-line qualified definition at a
-/// different lexical namespace (spec/ast.md §4.3.1): moving the opening with
-/// `with_retained_openings` returns `Err(QualifierUnstable)`, while identity
-/// returns `Ok(Real(legacy))`.
+/// A block-scope extern follows its out-of-line enclosing function. The
+/// projected owner agrees with the ordinary declaration when both move.
 #[test]
-fn block_scope_extern_out_of_line_qualified_def_split_fails_closed() {
+fn block_scope_extern_follows_its_out_of_line_definition_in_a_split() {
     let source = concat!(
         "namespace legacy { int le(); int user(); }\n",
         "namespace legacy { int stayed(); }\n",
@@ -1713,8 +1710,11 @@ fn block_scope_extern_out_of_line_qualified_def_split_fails_closed() {
                 &[],
             )
             .unwrap();
+            let user = decl_by_name(fe, "user", DeclKind::Function)[0];
+            let moved = split.projected_owner(user).unwrap();
+            assert!(matches!(moved, NsRef::New(_)));
             for &d in &le_decls {
-                assert_eq!(split.projected_owner(d), Err(R::QualifierUnstable));
+                assert_eq!(split.projected_owner(d), Ok(moved));
             }
 
             let id =

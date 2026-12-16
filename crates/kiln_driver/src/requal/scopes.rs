@@ -124,6 +124,30 @@ impl Frame {
             ScopeRule::Both
         }
     }
+
+    fn nominated_scope(
+        self,
+        session: &RequalSession<'_, '_>,
+        enclosing: DeclId,
+        unrooted_leaders: &[Option<Symbol>],
+    ) -> Result<DeclId, RequalReason> {
+        let target = self.nominated.ok_or(RequalReason::NoEvidence)?;
+        let ast = session.ast;
+        if function_parameter_shadow(ast, self.declarator, unrooted_leaders) {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        if scope_reaches(ast, enclosing, target) {
+            Ok(enclosing)
+        } else if !session.opening_split {
+            Ok(target)
+        } else if scope_reaches(ast, self.declarator, target) {
+            // Rule Q projects the declarator and its owner. A bare
+            // namespace would lose which side of a split the entity uses.
+            Ok(self.declarator)
+        } else {
+            Err(RequalReason::NoEvidence)
+        }
+    }
 }
 
 /// The end of the written declarator qualifier, with aliases resolved and
@@ -333,14 +357,13 @@ pub(super) fn scope_set(
     };
     // Rooted lookup does not need a nominated class scope. Still use
     // the written scope when checking ownership of a declarative head.
-    if both_rooted {
-        return if declared_head.is_some() {
-            lexical().map(ScopeSet::one)
-        } else {
-            Ok(ScopeSet::one(enclosing))
-        };
+    if both_rooted && declared_head.is_some() {
+        return lexical().map(ScopeSet::one);
     }
-    let nominated = || nominated_scope(session, frame, enclosing, unrooted_leaders);
+    if both_rooted && !session.opening_split {
+        return Ok(ScopeSet::one(enclosing));
+    }
+    let nominated = || frame.nominated_scope(session, enclosing, unrooted_leaders);
     match frame.lookup_rule(ast, sm, at) {
         ScopeRule::Lexical => Ok(ScopeSet::one(lexical()?)),
         ScopeRule::Nominated => Ok(ScopeSet::one(nominated()?)),
@@ -350,26 +373,6 @@ pub(super) fn scope_set(
             Ok(ScopeSet { first, second: (second != first).then_some(second) })
         }
     }
-}
-
-fn nominated_scope(
-    session: &RequalSession<'_, '_>,
-    frame: Frame,
-    enclosing: DeclId,
-    unrooted_leaders: &[Option<Symbol>],
-) -> Result<DeclId, RequalReason> {
-    let ast = session.ast;
-    let target = frame.nominated.ok_or(RequalReason::NoEvidence)?;
-    if function_parameter_shadow(ast, frame.declarator, unrooted_leaders) {
-        return Err(RequalReason::QualifierUnstable);
-    }
-    Ok(if scope_reaches(ast, enclosing, target) {
-        enclosing
-    } else if session.opening_split && scope_reaches(ast, frame.declarator, target) {
-        frame.declarator
-    } else {
-        target
-    })
 }
 
 fn scope_reaches(ast: &Ast, mut context: DeclId, target: DeclId) -> bool {
