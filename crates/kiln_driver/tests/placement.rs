@@ -14,6 +14,14 @@ mod wp5311;
 mod wp5312;
 #[path = "placement/wp5315.rs"]
 mod wp5315;
+#[path = "placement/wp5319.rs"]
+mod wp5319;
+#[path = "placement/wp5319_annotation.rs"]
+mod wp5319_annotation;
+#[path = "placement/wp5319_arms.rs"]
+mod wp5319_arms;
+#[path = "placement/wp5319_matrix.rs"]
+mod wp5319_matrix;
 #[path = "placement/wp5332.rs"]
 mod wp5332;
 #[path = "placement/wp5333.rs"]
@@ -12998,24 +13006,24 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
                 verdict("NON_NEUTRAL"),
                 ExternalMacroNeutrality::NonNeutral(p) if p.reason == NonNeutralMacroReason::ScopeKeyword
             ));
-            for options in [
-                PlacementOptions::off(),
-                PlacementOptions::off().with_a6_observed_configurations(true),
-            ] {
-                let ev = external_macro_neutrality_with_options(
-                    u.ast,
-                    u.sm,
-                    u.pp,
-                    "SKIPPED_ROOT",
-                    &options,
-                );
-                assert_eq!(
-                    ev.verdict,
-                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                );
-                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
-            }
+            let file = u.sm.file_name(u.main);
+            // The live call closes on a literal suffix. Only the skipped
+            // alternative stands between this root and head neutrality.
+            assert_wp5319_query_credit(
+                &u,
+                "SKIPPED_ROOT",
+                [
+                    wp5296_fallback_arm(&u, src, 1, "#if 0"),
+                    wp5319_skipped_define(
+                        file,
+                        src,
+                        1,
+                        0,
+                        "SKIPPED_ROOT",
+                        "#define SKIPPED_ROOT namespace unseen {",
+                    ),
+                ],
+            );
         });
     }
 }
@@ -13056,6 +13064,42 @@ fn wp5296_system_fixture(dir: &std::path::Path) -> std::path::PathBuf {
     )
     .unwrap();
     system
+}
+
+fn assert_wp5319_query_credit(u: &Unit<'_>, name: &str, expected: [WaivedArmTarget; 2]) {
+    let query = |opts: &PlacementOptions| {
+        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, name, opts)
+    };
+    let off = query(&PlacementOptions::off());
+    assert_eq!(
+        off.verdict,
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+    );
+    assert_eq!(off.assumptions, PlacementAssumptions::NONE);
+    assert_eq!(off.assumed_observed_arms, AssumedObservedArms::None);
+    let on = query(&PlacementOptions::with_a6());
+    assert_eq!(on.verdict, ExternalMacroNeutrality::HeadNeutral);
+    assert_eq!(on.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    assert_eq!(on.assumed_observed_arms, AssumedObservedArms::Known(expected.into()));
+}
+
+fn wp5319_skipped_define(
+    file: &str,
+    source: &str,
+    chain_id: u32,
+    arm_index: u32,
+    name: &str,
+    line: &str,
+) -> WaivedArmTarget {
+    WaivedArmTarget::SkippedDefinition {
+        arm_file: file.to_owned(),
+        file: file.to_owned(),
+        chain_id,
+        arm_index,
+        byte_range: wp5296_directive_range(source, line),
+        macro_name: name.to_owned(),
+        kind: kiln_driver::SkippedDefinitionKind::Define,
+    }
 }
 
 fn wp5296_directive_range(source: &str, text: &str) -> (u32, u32) {
@@ -13855,19 +13899,41 @@ fn wp5301_entered_header_integer_fallback_receipts() {
         ] {
             std::fs::write(&header, &body).unwrap();
             with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
-                let ev = external_macro_neutrality_with_options(
-                    u.ast,
-                    u.sm,
-                    u.pp,
-                    "LIMIT",
-                    &PlacementOptions::with_a6(),
-                );
-                assert_eq!(
-                    ev.verdict,
-                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                    "{compat}\n{body}\n{source}",
-                );
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                if source == main {
+                    // Numeric equivalence could not prove the alternative,
+                    // but excluding the whole arm leaves the live suffix call.
+                    let file = u.sm.file_name(u.file("fallback.h"));
+                    let line = body.lines().nth(1).unwrap();
+                    assert_wp5319_query_credit(
+                        &u,
+                        "LIMIT",
+                        [
+                            WaivedArmTarget::ConditionalArm {
+                                file: file.to_owned(),
+                                chain_id: 0,
+                                arm_index: 0,
+                                byte_range: wp5296_directive_range(&body, arm),
+                                condition_text: arm.to_owned(),
+                            },
+                            wp5319_skipped_define(file, &body, 0, 0, "LIMIT", line),
+                        ],
+                    );
+                } else {
+                    // The same arm is live in the first inclusion.
+                    for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "LIMIT", &options,
+                        );
+                        assert_eq!(
+                            ev.verdict,
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::SkippedDefine
+                            ),
+                            "{compat}\n{body}\n{source}",
+                        );
+                        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                    }
+                }
             });
         }
     }
@@ -13916,7 +13982,8 @@ fn wp5301_resource_only_integer_fallback_receipt() {
                     WaivedArmTarget::ConditionalArm { file, condition_text, .. } => {
                         Some((file.as_str(), condition_text.as_str()))
                     }
-                    WaivedArmTarget::SkippedInclude { .. } => None,
+                    WaivedArmTarget::SkippedInclude { .. }
+                    | WaivedArmTarget::SkippedDefinition { .. } => None,
                 })
                 .collect();
             let [(wrapper, "#else")] = arm_targets.as_slice() else {
@@ -15340,6 +15407,30 @@ fn wp5297_other_arm(src: &str, body: &str) -> String {
     )
 }
 
+fn wp5319_call_arms(u: &Unit<'_>, src: &str) -> AssumedObservedArms {
+    let file = u.sm.file_name(u.main);
+    let forward = src.contains("#if defined(USE_MS2)");
+    let terminal = src.lines().find(|line| line.starts_with("#define TERMINAL ")).unwrap();
+    let mut arms = BTreeSet::from([
+        wp5296_fallback_arm(u, src, 0, "#if defined(TERMINAL)"),
+        WaivedArmTarget::ConditionalArm {
+            file: file.to_owned(),
+            chain_id: 0,
+            arm_index: 1,
+            byte_range: wp5296_directive_range(src, "#elif defined(USE_MS)"),
+            condition_text: "#elif defined(USE_MS)".to_owned(),
+        },
+        wp5319_skipped_define(file, src, 0, 1, "TERMINAL", terminal),
+        wp5296_fallback_arm(u, src, if forward { 3 } else { 2 }, "#if CHECKS"),
+    ]);
+    if forward {
+        let line = src.lines().find(|line| line.starts_with("#define RUN(msg) ")).unwrap();
+        arms.insert(wp5296_fallback_arm(u, src, 1, "#if defined(USE_MS2)"));
+        arms.insert(wp5319_skipped_define(file, src, 1, 0, "RUN", line));
+    }
+    AssumedObservedArms::Known(arms)
+}
+
 fn assert_wp5297_other_arms(dir: &std::path::Path, compat: &str, src: &str) {
     let discover = PlacementOptions::with_a5_discover_all();
     let combined = discover.clone().with_a6_observed_configurations(true);
@@ -15349,19 +15440,23 @@ fn assert_wp5297_other_arms(dir: &std::path::Path, compat: &str, src: &str) {
         for twin in [src.replace("__assume(false)", body), wp5297_other_arm(src, body)] {
             with_front_end(dir, compat, &[], &twin, PpRecordScope::Full, |u| {
                 let at = before(&twin, "int stay();");
-                for options in [
-                    &PlacementOptions::off(),
-                    &PlacementOptions::with_a6(),
-                    &discover,
-                    &combined,
-                    &allow,
-                    &replay,
-                ] {
+                for options in
+                    [&PlacementOptions::off(), &PlacementOptions::with_a6(), &discover, &allow]
+                {
                     assert!(
                         matches!(u.at_opts(at, options), Err(R::ConditionalArmChangesScope { .. })),
                         "{compat} {options:?} {twin}"
                     );
                 }
+                // The live forwarder ends in the recognized builtin. A6
+                // excludes the alternate body, and A5 still owes both names.
+                let ev = u.at_opts(at, &combined).unwrap();
+                assert_eq!(ev.assumed_observed_arms, wp5319_call_arms(&u, &twin));
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known(["TERMINAL".into(), "nodiscard".into()].into())
+                );
+                assert_eq!(u.at_opts(at, &replay), Ok(ev));
             });
         }
     }
@@ -15606,7 +15701,8 @@ namespace legacy {
                         assert_eq!(*byte_range, (ifdef_lo, ifdef_hi));
                         assert_eq!(condition_text, "#ifdef ALT");
                     }
-                    other @ WaivedArmTarget::SkippedInclude { .. } => {
+                    other @ (WaivedArmTarget::SkippedInclude { .. }
+                    | WaivedArmTarget::SkippedDefinition { .. }) => {
                         panic!("{compat} expected ConditionalArm, got {other:?}")
                     }
                 }
@@ -15645,7 +15741,8 @@ namespace legacy {
                         assert_eq!(*byte_range, (else_lo, else_hi));
                         assert_eq!(condition_text, "#else");
                     }
-                    other @ WaivedArmTarget::SkippedInclude { .. } => {
+                    other @ (WaivedArmTarget::SkippedInclude { .. }
+                    | WaivedArmTarget::SkippedDefinition { .. }) => {
                         panic!("{compat} expected ConditionalArm, got {other:?}")
                     }
                 }
@@ -15792,7 +15889,8 @@ namespace legacy {
                             condition_text,
                             ..
                         } => (*chain_id, *arm_index, condition_text.clone()),
-                        other @ WaivedArmTarget::SkippedInclude { .. } => {
+                        other @ (WaivedArmTarget::SkippedInclude { .. }
+                        | WaivedArmTarget::SkippedDefinition { .. }) => {
                             panic!("unexpected {other:?}")
                         }
                     })
@@ -15965,7 +16063,12 @@ UNWRAP
                     .unwrap_or_else(|e| panic!("{compat} -UALT macro: {e:?}"));
                 assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
                 let arms = ev.assumed_observed_arms.known().unwrap();
-                assert_eq!(arms.len(), 1);
+                assert_eq!(arms.len(), 2);
+                assert!(arms.iter().any(|entry| matches!(entry,
+                    WaivedArmTarget::SkippedDefinition {
+                        chain_id: 0, arm_index: 0, macro_name, byte_range, kind: kiln_driver::SkippedDefinitionKind::Define, ..
+                    } if macro_name == "WRAP" && &cond_macro_src[byte_range.0 as usize..byte_range.1 as usize] == "#define WRAP namespace hidden {"
+                )));
                 assert!(matches!(
                     arms.iter().next().unwrap(),
                     WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 0, condition_text, .. }
@@ -15986,7 +16089,12 @@ UNWRAP
                     .unwrap_or_else(|e| panic!("{compat} -DALT macro: {e:?}"));
                 assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
                 let arms = ev.assumed_observed_arms.known().unwrap();
-                assert_eq!(arms.len(), 1);
+                assert_eq!(arms.len(), 2);
+                assert!(arms.iter().any(|entry| matches!(entry,
+                    WaivedArmTarget::SkippedDefinition {
+                        chain_id: 0, arm_index: 1, macro_name, byte_range, kind: kiln_driver::SkippedDefinitionKind::Define, ..
+                    } if macro_name == "WRAP" && &cond_macro_src[byte_range.0 as usize..byte_range.1 as usize] == "#define WRAP"
+                )));
                 assert!(matches!(
                     arms.iter().next().unwrap(),
                     WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 1, condition_text, .. }
@@ -16183,8 +16291,13 @@ namespace legacy {
 
     // 4. Unstable / unidentifiable arm (`<stdin>` buffer without stable file
     //    identity): MUST return `AssumedObservedArms::Unknown` (never partial!).
-    {
-        let stdin_src = "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy {\n  int move();\n  int stay();\n}\n";
+    for stdin_src in [
+        "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy {\n  int move();\n  int stay();\n}\n",
+        // WP-5319 S7 and S10: unnamed directives and uncertified includes
+        // never produce a partial set of otherwise known targets.
+        "#ifdef ALT\n#define M namespace other {\n#else\n#define M\n#endif\nnamespace legacy { M int move(); int stay(); }\n",
+        "#ifdef ALT\n#include UNREAD\n#define M namespace other {\n#else\n#define M\n#endif\nnamespace legacy { M int move(); int stay(); }\n",
+    ] {
         let sm = SourceManager::new();
         let symbols = Arc::new(Interner::new());
         let file = sm.add_virtual("<stdin>", stdin_src.to_owned()).unwrap();
@@ -17062,6 +17175,9 @@ namespace c2 {
                                 WaivedArmTarget::ConditionalArm { condition_text, .. } => {
                                     condition_text.clone()
                                 }
+                                WaivedArmTarget::SkippedDefinition { .. } => {
+                                    panic!("unexpected definition receipt")
+                                }
                                 WaivedArmTarget::SkippedInclude { include_text, .. } => {
                                     include_text.clone()
                                 }
@@ -17100,6 +17216,9 @@ namespace c2 {
                                 .map(|t| match t {
                                     WaivedArmTarget::ConditionalArm { condition_text, .. } => {
                                         condition_text.clone()
+                                    }
+                                    WaivedArmTarget::SkippedDefinition { .. } => {
+                                        panic!("unexpected definition receipt")
                                     }
                                     WaivedArmTarget::SkippedInclude { include_text, .. } => {
                                         include_text.clone()
@@ -17291,6 +17410,9 @@ namespace outer_only {
                     .map(|t| match t {
                         WaivedArmTarget::ConditionalArm { condition_text, .. } => {
                             condition_text.clone()
+                        }
+                        WaivedArmTarget::SkippedDefinition { .. } => {
+                            panic!("unexpected definition receipt")
                         }
                         WaivedArmTarget::SkippedInclude { include_text, .. } => {
                             include_text.clone()
@@ -17582,6 +17704,9 @@ MX int a;
                         WaivedArmTarget::ConditionalArm { condition_text, .. } => {
                             condition_text.clone()
                         }
+                        WaivedArmTarget::SkippedDefinition { .. } => {
+                            panic!("unexpected definition receipt")
+                        }
                         WaivedArmTarget::SkippedInclude { include_text, .. } => {
                             include_text.clone()
                         }
@@ -17701,6 +17826,9 @@ MX int a;
                     .map(|t| match t {
                         WaivedArmTarget::ConditionalArm { condition_text, .. } => {
                             condition_text.clone()
+                        }
+                        WaivedArmTarget::SkippedDefinition { .. } => {
+                            panic!("unexpected definition receipt")
                         }
                         WaivedArmTarget::SkippedInclude { include_text, .. } => {
                             include_text.clone()
@@ -18971,6 +19099,159 @@ public:
             },
         );
     }
+    assert_wp5295_path_arm_receipts(dir.as_ref(), &feature);
+}
+
+fn wp5319_alignment_alternatives(file: &str, compiler: &str) -> [WaivedArmTarget; 2] {
+    let alternatives = [
+        (
+            1,
+            "# define LLVM_ASSUME_ALIGNED(p, a) (((uintptr_t(p) % (a)) == 0) ? (p) : (LLVM_BUILTIN_UNREACHABLE, (p)))",
+        ),
+        (2, "# define LLVM_ASSUME_ALIGNED(p, a) (p)"),
+    ];
+    alternatives.map(|(index, line)| {
+        wp5319_skipped_define(file, compiler, 4, index, "LLVM_ASSUME_ALIGNED", line)
+    })
+}
+
+/// Preserve Path's literal `nodiscard` dependency, the open unreachable
+/// alias, the two alignment alternatives, and the platform split. The
+/// Windows include contributes a scope fragment so it needs a receipt
+/// independently of the alignment arms.
+fn assert_wp5295_path_arm_receipts(dir: &std::path::Path, feature: &str) {
+    let compiler = format!(
+        "{feature}\
+#if __has_builtin(__builtin_unreachable) || defined(__GNUC__)
+# define LLVM_BUILTIN_UNREACHABLE __builtin_unreachable()
+#elif defined(_MSC_VER)
+# define LLVM_BUILTIN_UNREACHABLE __assume(false)
+#endif
+#if __has_builtin(__builtin_assume_aligned) || defined(__GNUC__)
+# define LLVM_ASSUME_ALIGNED(p, a) __builtin_assume_aligned(p, a)
+#elif defined(LLVM_BUILTIN_UNREACHABLE)
+# define LLVM_ASSUME_ALIGNED(p, a) (((uintptr_t(p) % (a)) == 0) ? (p) : (LLVM_BUILTIN_UNREACHABLE, (p)))
+#else
+# define LLVM_ASSUME_ALIGNED(p, a) (p)
+#endif
+"
+    );
+    std::fs::write(dir.join("Compiler.h"), &compiler).unwrap();
+    std::fs::create_dir(dir.join("Windows")).unwrap();
+    std::fs::create_dir(dir.join("Unix")).unwrap();
+    std::fs::write(dir.join("Windows/Path.inc"), "namespace llvm {\n").unwrap();
+    std::fs::write(dir.join("Unix/Path.inc"), "namespace llvm { int unix_file(); }\n").unwrap();
+    let source = "\
+#include \"SmallVector.h\"
+#if !defined(LLVM_BUILTIN_UNREACHABLE)
+#define llvm_unreachable(msg) unreachable_internal()
+#elif LLVM_UNREACHABLE_OPTIMIZE
+#define llvm_unreachable(msg) LLVM_BUILTIN_UNREACHABLE
+#else
+#define llvm_unreachable(msg) LLVM_BUILTIN_UNREACHABLE
+#endif
+inline void impossible() { llvm_unreachable(\"invalid type\"); }
+inline void *aligned(void *p) { return LLVM_ASSUME_ALIGNED(p, 8); }
+namespace llvm { namespace sys { namespace path {
+int stay();
+}}}
+#if defined(LLVM_ON_UNIX)
+#include \"Unix/Path.inc\"
+#endif
+#if defined(_WIN32)
+#include \"Windows/Path.inc\"
+int windows_file();
+}
+#endif
+";
+    let combined = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let cut = before(source, "int stay();");
+    let flags = ["-std=c++17", "-DLLVM_UNREACHABLE_OPTIMIZE=1", "-DLLVM_ON_UNIX", "-U_WIN32"];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir, compat, &flags, source, PpRecordScope::Full, |u| {
+            assert!(u.at(cut).is_err(), "{compat}");
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
+            let found = u.at_opts(cut, &combined).unwrap();
+            assert_eq!(found.placement.opening, u.ns("path"));
+            assert_eq!(found.assumed_external_macros, AssumedExternalMacros::Unknown);
+            let windows_guard = "#if defined(_WIN32)";
+            let windows_include = "#include \"Windows/Path.inc\"";
+            let range = |start: usize, text: &str| {
+                (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap())
+            };
+            let arm =
+                |file, chain_id, arm_index, start, text: &str| WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(file).to_owned(),
+                    chain_id,
+                    arm_index,
+                    byte_range: range(start, text),
+                    condition_text: text.to_owned(),
+                };
+            // WP-5362 proves the body-only builtin call on this command.
+            // Its use of the selected replacement depends on both excluded
+            // alternatives, even when a different name leaves A5 unknown.
+            let compiler_file = u.file("Compiler.h");
+            let compiler_elif = "#elif defined(LLVM_BUILTIN_UNREACHABLE)";
+            let alignment_else = before(&compiler, "#else\n# define LLVM_ASSUME_ALIGNED(p, a) (p)");
+            let expected = [
+                arm(compiler_file, 4, 1, before(&compiler, compiler_elif), compiler_elif),
+                arm(compiler_file, 4, 2, alignment_else, "#else"),
+                arm(u.main, 2, 0, before(source, windows_guard), windows_guard),
+                WaivedArmTarget::SkippedInclude {
+                    file: u.sm.file_name(u.main).to_owned(),
+                    chain_id: 2,
+                    arm_index: 0,
+                    byte_range: range(before(source, windows_include), windows_include),
+                    include_text: windows_include.to_owned(),
+                },
+            ];
+            // The ordinary proof needs no X5 directive credit. The Windows
+            // include still needs its own receipt. An allowlist cannot admit Unknown.
+            assert_eq!(
+                found.assumed_observed_arms,
+                AssumedObservedArms::Known(expected.into()),
+                "{compat}"
+            );
+            let replay =
+                PlacementOptions::with_a5_allowlist(["nodiscard", "LLVM_BUILTIN_UNREACHABLE"])
+                    .with_a6_observed_configurations(true);
+            assert!(u.at_opts(cut, &replay).is_err());
+        });
+
+        wp5319_alignment_credit(dir, compat, &flags, &compiler);
+    }
+}
+
+fn wp5319_alignment_credit(dir: &std::path::Path, compat: &str, flags: &[&str], compiler: &str) {
+    let alignment_else = before(compiler, "#else\n# define LLVM_ASSUME_ALIGNED(p, a) (p)");
+    // Without the other A5 dependencies the same alignment call can
+    // use A6 alone. Both non-live definitions must then be listed.
+    let aligned = "#include \"Compiler.h\"\ninline void *aligned(void *p) { return LLVM_ASSUME_ALIGNED(p, 8); }\nnamespace path { int stay(); }\n";
+    with_front_end(dir, compat, flags, aligned, PpRecordScope::Full, |u| {
+        let at = before(aligned, "int stay();");
+        let ev = u.at_opts(at, &PlacementOptions::with_a6()).unwrap();
+        let file = u.sm.file_name(u.file("Compiler.h"));
+        let arm = |arm_index, start, text: &str| WaivedArmTarget::ConditionalArm {
+            file: file.to_owned(),
+            chain_id: 4,
+            arm_index,
+            byte_range: (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap()),
+            condition_text: text.to_owned(),
+        };
+        let compiler_elif = "#elif defined(LLVM_BUILTIN_UNREACHABLE)";
+        let [alternate, fallback] = wp5319_alignment_alternatives(file, compiler);
+        let expected = [
+            arm(1, before(compiler, compiler_elif), compiler_elif),
+            arm(2, alignment_else, "#else"),
+            alternate,
+            fallback,
+        ];
+        assert_eq!(
+            ev.assumed_observed_arms,
+            AssumedObservedArms::Known(expected.into()),
+            "{compat}"
+        );
+    });
 }
 
 /// WP-5317, spec/ast.md §4.3.1: skipped alias and literal fallbacks nested
@@ -21666,6 +21947,9 @@ fn wp5325_unknown_a5_waiver_precedence_and_keep_unknown_twins() {
             .iter()
             .map(|target| match target {
                 WaivedArmTarget::ConditionalArm { condition_text, .. } => condition_text.clone(),
+                WaivedArmTarget::SkippedDefinition { .. } => {
+                    panic!("unexpected definition receipt")
+                }
                 WaivedArmTarget::SkippedInclude { include_text, .. } => include_text.clone(),
             })
             .collect()
