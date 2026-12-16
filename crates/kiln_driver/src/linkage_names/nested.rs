@@ -2,8 +2,14 @@
 //! externally visible names through their enclosing inline/ODR entity.
 use super::{
     DeclFlags, DeclId, DeclKind, Emission, Linkage, LinkageKind as K, LinkageUnknown,
-    PendingSymbol, Record, Unknown, mangle,
+    PendingSymbol, Record, Unknown, mangle, member_key,
 };
+
+pub(super) struct GroupRows {
+    pub(super) rows: Vec<PendingSymbol>,
+    pub(super) anon_subobject: bool,
+    pub(super) missing_member_key: bool,
+}
 
 pub(super) enum Group {
     Nested(DeclId),
@@ -130,8 +136,10 @@ impl Record<'_> {
         def: Option<DeclId>,
         emission: Emission,
         provider: &super::providers::Provider,
-    ) -> Result<(Vec<PendingSymbol>, bool), LinkageUnknown> {
-        let (mut out, mut anon_subobject) = self.single_names(d, kind, def, emission)?;
+    ) -> Result<GroupRows, LinkageUnknown> {
+        let mut missing_member_key = false;
+        let (mut out, mut anon_subobject) =
+            self.single_names(d, d, kind, def, emission, &mut missing_member_key)?;
         self.assign_providers(&mut out, d, kind, def, emission, provider);
         for (child, k) in self.nested.remove(&d).unwrap_or_default() {
             // The child has its own emission state. Failure invalidates
@@ -140,10 +148,22 @@ impl Record<'_> {
             let child_emission = self.emission(child, k, child_def);
             let start = out.len();
             let (child_rows, child_anon) =
-                self.single_names(child, k, child_def, child_emission)?;
+                self.single_names(d, child, k, child_def, child_emission, &mut missing_member_key)?;
             anon_subobject |= child_anon;
             out.extend(child_rows);
             if out.len() > start {
+                if let Some(child_key) =
+                    member_key::nested_member_key(self.ast, &mut self.tags, d, child, self.key_of)
+                {
+                    for row in &mut out[start..] {
+                        row.symbol.member_key = Some(match row.symbol.member_key.take() {
+                            Some(aux) => member_key::scope_under(&child_key, &aux),
+                            None => child_key.clone(),
+                        });
+                    }
+                } else {
+                    missing_member_key = true;
+                }
                 let body = (k == K::Class)
                     .then(|| self.emit.key_function(child))
                     .flatten()
@@ -160,17 +180,19 @@ impl Record<'_> {
             }
         }
         let start = out.len();
-        self.parameter_objects(d, &mut out);
+        self.parameter_objects(d, &mut out, &mut missing_member_key);
         self.assign_providers(&mut out[start..], d, kind, def, emission, provider);
-        Ok((out, anon_subobject))
+        Ok(GroupRows { rows: out, anon_subobject, missing_member_key })
     }
 
     fn single_names(
         &mut self,
+        owner: DeclId,
         d: DeclId,
         kind: K,
         def: Option<DeclId>,
         emission: Emission,
+        missing_member_key: &mut bool,
     ) -> Result<(Vec<PendingSymbol>, bool), LinkageUnknown> {
         if self.descriptors.unsupported.contains(&d) {
             return Err(LinkageUnknown::Descriptor);
@@ -182,7 +204,7 @@ impl Record<'_> {
             _ => false,
         };
         let rows = match kind {
-            K::Class | K::Enum => self.class_names(d, emission)?,
+            K::Class | K::Enum => self.class_names(owner, d, emission, missing_member_key)?,
             K::Function => self.function_names(d, emission)?,
             _ => self.variable_names(d, def, emission)?,
         };

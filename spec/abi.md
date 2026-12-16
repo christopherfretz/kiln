@@ -2720,11 +2720,26 @@ on the original image with the verification session's `DeclIdentityMove`.
 Store that record with the original shard. Call `linkage_names(fe, None)`
 on the edited image in the existing overlay callback. For a whole
 namespace rename use the same `NamespaceRename` as `decl_identity_key`.
-Projection changes only the key. In particular, a declaration that stays
+Projection changes only the identity keys (`LinkageEntity::key` and
+`LinkageSymbol::member_key`). In particular, a declaration that stays
 in place can acquire a different symbol when a parameter's type moves.
-Compare groups by the opaque key, then compare variant and spelling
-within each group. A `DeclId` is local to one parse. The file offset,
-diagnostic name and position in the vector are not cross-image keys.
+Compare groups by the opaque key, then compare `(member_key, variant)`
+and spelling within each group. `LinkageSymbol::member_key` (`Option<Box<[u8]>>`,
+WP-5388) is `None` for the enclosing entity's own direct symbols and
+`Some(...)` for nested declarations (local classes, local-class members,
+closures, unnamed aggregates) and distinct auxiliary members (thunks,
+static locals, reference temporaries, construction vtables, pointer RTTI
+descriptors, template parameter objects). Each `member_key` encodes
+structural path, declaration-order discriminators, and move-normalized
+referenced declaration keys rather than raw namespace spellings or
+mangled names, so distinct members (such as overloaded local-class
+constructors sharing `C1`/`C2`) never collide and pre- and post-move
+records produce identical `(entity.key, member_key, variant)` keys. If a
+nonempty nested or auxiliary member cannot be given a move-normalized
+`member_key`, the group fails closed with `Err(LinkageUnknown::Identity)`
+(retaining its potential names in the reverse index). A `DeclId` is local
+to one parse. The file offset, diagnostic name and position in the vector
+are not cross-image keys.
 
 The symbol set is either complete or `Err(LinkageUnknown)`. Unsupported
 attribute or mangling evidence, unavailable layout and undecided
@@ -2874,10 +2889,25 @@ selection can differ between implementations and compatibility levels.
 They do not change overload resolution, diagnostics, ABI lowering or
 object emission.
 
-### Template specializations (WP-5342)
+### Template specializations (WP-5342) and local-class members (WP-5388)
 
 The record refines the general emission query after end-of-unit
-instantiations. A direct implicit function specialization with no
+instantiations. By `[class.local]/2`, a member function of a local class
+(including a class nested inside a local class, but not a namespace-scope
+`friend` declaration) cannot be defined outside its class definition. A
+bodiless local-class member function whose raw emission is
+`Elsewhere(NoDefinition)` therefore has no definition in any translation
+unit: if it is never odr-used, not virtual (referenced by the class's
+vtable), and not retained (`[[gnu::used]]` / constructor / destructor),
+it produces `NoSymbol(DeclarationOnly)` and contributes no symbol; if it
+is odr-used, virtual, or retained, it produces `Unknown(Invalid)` (failing
+the enclosing group with `Err(LinkageUnknown::Emission(Unknown::Invalid))`)
+rather than claiming `Elsewhere(NoDefinition)`. Deleted, implicitly
+declared, and explicitly defaulted local-class members retain their
+normal `NoSymbol(Deleted)` and `OnUse(NotUserProvided)` rules, and
+undefined members of non-local classes remain `Elsewhere(NoDefinition)`.
+
+A direct implicit function specialization with no
 definition, odr-use, virtual obligation, retention or module ownership
 may be a deduction candidate or exist only for an unevaluated operand.
 For `OnUse(ImplicitInstantiation)` and `Elsewhere(NoDefinition)` this

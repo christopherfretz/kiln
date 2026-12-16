@@ -7,7 +7,7 @@ use kiln_ast::static_init::{StaticDestruction, StaticInit};
 
 use super::{
     Always, DeclId, Elsewhere, Emission, FxHashMap, LinkageUnknown, LinkageVariant as V, OnUse,
-    PendingSymbol, Record, Symbols, Unknown, mangle, symbol,
+    PendingSymbol, Record, Symbols, Unknown, mangle, member_key, symbol, symbol_with_key,
 };
 
 // A written specialization can be lexically at namespace scope. Its
@@ -235,18 +235,28 @@ impl Record<'_> {
         let ast = self.ast;
         let mut counts = FxHashMap::<String, u32>::default();
         for d in locals {
-            let index = counts.entry(mangle::decl_name(ast, d)).or_default();
-            let name = mangle::mangle_static_local(ast, &mut self.anon, d, *index);
-            out.push(symbol(V::StaticLocal, name, emission, &mut self.anon));
+            let var_name = mangle::decl_name(ast, d);
+            let index = counts.entry(var_name.clone()).or_default();
+            let local_idx = *index;
+            let local_key = member_key::static_local_key(&var_name, local_idx);
+            let name = mangle::mangle_static_local(ast, &mut self.anon, d, local_idx);
+            out.push(symbol_with_key(
+                V::StaticLocal,
+                Some(local_key.clone()),
+                name,
+                emission,
+                &mut self.anon,
+            ));
             if self.needs_init(d)? {
-                out.push(symbol(
+                out.push(symbol_with_key(
                     V::Guard,
-                    mangle::mangle_guard(ast, &mut self.anon, d, *index),
+                    Some(local_key),
+                    mangle::mangle_guard(ast, &mut self.anon, d, local_idx),
                     emission,
                     &mut self.anon,
                 ));
             }
-            self.temporary_names(d, Some(*index), emission, out);
+            self.temporary_names(d, Some((&var_name, local_idx)), emission, out);
             *index += 1;
         }
         Ok(())
