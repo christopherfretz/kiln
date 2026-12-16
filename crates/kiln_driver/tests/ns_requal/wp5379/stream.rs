@@ -84,3 +84,47 @@ fn losing_member_and_hidden_friend_still_count() {
         rejected("", &header(TYPES, INSERT), &sink, "<<");
     }
 }
+
+// A non-inline namespace under std is permitted for losing candidates,
+// but never for the selected inserter ([namespace.def], [over.match.oper]).
+#[test]
+fn selected_inserter_is_not_in_an_implementation_namespace() {
+    let sys = header(TYPES, &format!("namespace impl {{ {INSERT} }}"));
+    rejected("", &sys, &format!("using namespace std::impl; {OS}"), "<<");
+}
+
+#[test]
+fn stream_character_and_declaration_context_are_independent() {
+    // Keep char_traits<char> fixed while changing only the first argument.
+    let wide = TYPES.replace("basic_ostream<char,", "basic_ostream<wchar_t,");
+    rejected("", &header(&wide, INSERT), OS, "<<");
+
+    // Both records have the right names and system provenance. Neither a
+    // class nor an ordinary nested namespace is an inline namespace of std.
+    for wrapper in ["struct Holder", "namespace Holder"] {
+        let nested = format!("{wrapper} {{ {TYPES} }}; using ostream = Holder::ostream;");
+        rejected("", &header(&nested, INSERT), &format!("using namespace std; {OS}"), "<<");
+    }
+}
+
+#[test]
+fn stream_requires_direct_literal_decay() {
+    let dir = Scratch::new();
+    let sys = header(TYPES, INSERT);
+    let file = dir.write("stream.hpp", &format!("#pragma GCC system_header\n{sys}\n"));
+    let decls = format!("#include \"{}\"\n{OS}", file.display());
+    check(&program(&decls, "(os << (#expr), (expr))", RUN), Want::Unknown);
+}
+
+#[test]
+fn stream_receiver_must_be_unqualified_without_a_user_conversion() {
+    let qualified = INSERT.replace("ostream&", "const ostream&");
+    rejected("", &header(TYPES, &qualified), "extern const std::ostream os;", "<<");
+
+    // A derived lvalue may bind directly. Here a user conversion has to
+    // produce the derived lvalue first.
+    let proxy = "using namespace std;
+        struct Derived : std::ostream {};
+        struct Proxy { operator Derived&(); }; extern Proxy os;";
+    rejected("", &header(TYPES, INSERT), proxy, "<<");
+}
