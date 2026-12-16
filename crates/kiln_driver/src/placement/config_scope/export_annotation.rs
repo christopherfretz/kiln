@@ -620,7 +620,7 @@ fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end
 
 /// Definitions alone do not cover a selection in which no arm defines
 /// the name. Charge the untaken alternatives of the live provider too.
-fn selector_receipts(
+pub(super) fn selector_receipts(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -788,43 +788,49 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
-        if entry.is_open()
-            && entry.has_alias_def
-            && !entry.non_annotation_def
-            && !entry.platform_def
-            && !entry.has_undef
-            && !entry.cmdline
-            && !entry.defined_in_prefix
-            && !table.pragma_pushed_or_popped.contains(&sym)
-            && let Some(live) = &entry.live_first_canon
+        if !entry.has_alias_def
+            || entry.platform_def
+            || entry.has_undef
+            || entry.cmdline
+            || entry.defined_in_prefix
+            || table.pragma_pushed_or_popped.contains(&sym)
         {
-            let name = syms.as_str(sym);
-            let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
-            let mut external = super::A5Deps::None;
-            let proof = if live.func_like {
-                deprecated_annotation::prove(
-                    ast,
-                    scope,
-                    pp,
-                    arms,
-                    name,
-                    Some(scratch),
-                    &mut external,
-                )
-            } else if annotation(syms, &live.tokens) == Some(Annotation::Visibility) {
-                prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
-            } else {
-                None
-            };
-            if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
-                entry.has_alias_def = false;
-                let mut evidence = super::A5Deps::Known(
-                    [name.to_owned()].into(),
-                    deps.into_waiver().map(Box::new),
-                );
-                evidence.merge(&external);
-                entry.annotation_deps = Some(Box::new(evidence));
-            }
+            continue;
+        }
+        let Some(live) = &entry.live_first_canon else { continue };
+        let annotation_eligible = entry.is_open() && !entry.non_annotation_def;
+        let body_builtin_eligible =
+            live.func_like && super::body_builtin_call::canon_candidate(syms, live);
+        if !annotation_eligible && !body_builtin_eligible {
+            continue;
+        }
+        let name = syms.as_str(sym);
+        let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+        let mut external = super::A5Deps::None;
+        let proof = if annotation_eligible && live.func_like {
+            deprecated_annotation::prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
+        } else if annotation_eligible
+            && annotation(syms, &live.tokens) == Some(Annotation::Visibility)
+        {
+            prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
+        } else {
+            None
+        };
+        // Only the deprecation proof can certify an annotation in a function head.
+        let proved_deprecation = live.func_like && proof.is_some();
+        let proof = proof.or_else(|| {
+            body_builtin_eligible
+                .then(|| super::body_builtin_call::prove(ast, scope, pp, arms, name, Some(scratch)))
+                .flatten()
+        });
+        if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
+            entry.has_alias_def = false;
+            let names: std::collections::BTreeSet<String> =
+                entry.is_open().then(|| name.to_owned()).into_iter().collect();
+            let mut evidence = super::A5Deps::Known(names, deps.into_waiver().map(Box::new));
+            evidence.merge(&external);
+            entry.proved_deprecation = proved_deprecation;
+            entry.annotation_deps = Some(Box::new(evidence));
         }
     }
 }

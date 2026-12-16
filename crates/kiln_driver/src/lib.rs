@@ -42,8 +42,10 @@ mod host_test;
 pub mod link;
 pub mod linkage_names;
 pub use linkage_names::{
-    LinkageEntity, LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant,
-    TuLinkage, linkage_names, linkage_names_after_move,
+    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, LinkageEntity,
+    LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant, SiteCause,
+    TuLinkage, Undetermined, attributed_linkage_names, attributed_linkage_names_after_move,
+    linkage_names, linkage_names_after_move,
 };
 pub mod llvm;
 mod mason_meta;
@@ -59,8 +61,9 @@ mod placement;
 pub use placement::{
     A5ExternalMacroPolicy, A5UnknownContributor, A7PasteProductPolicy, ArmLiveness,
     AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, ExternalMacroNeutrality,
-    ExternalMacroNeutralityEvidence, ExternalMacroUnknown, MacroNamePresence,
-    MacroNamePresenceKind, MacroNameStatus, MacroNameStatusEvidence, NonNeutralMacroProvenance,
+    ExternalMacroNeutralityEvidence, ExternalMacroUnknown, MacroCommandOrigin, MacroDirectiveKind,
+    MacroDirectiveSite, MacroNamePresence, MacroNamePresenceKind, MacroNameStatus,
+    MacroNameStatusEvidence, MacroUnknownCause, MacroUnknownProvenance, NonNeutralMacroProvenance,
     NonNeutralMacroReason, PasteClosure, PasteProduct, PasteProductClass, PasteSite, PasteSiteKind,
     PasteUnclosed, Placement, PlacementAssumptions, PlacementEvidence, PlacementHazard,
     PlacementHazardArm, PlacementHazardReport, PlacementHazardRule, PlacementOptions,
