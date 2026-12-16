@@ -485,6 +485,7 @@ fn live_missing_header_prevents_numeric_neutrality() {
     });
 }
 
+#[derive(Clone, Copy)]
 enum Credit {
     Neither,
     QueryOnly,
