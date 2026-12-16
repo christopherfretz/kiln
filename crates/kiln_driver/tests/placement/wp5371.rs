@@ -11,6 +11,7 @@ const RESOURCE: &str = include_str!("../../../../resource/include/stdint.h");
 const NAME: &str = "UINT32_MAX";
 const LITERAL: &str = "#define UINT32_MAX (4294967295U)\n";
 const GUARD: &str = "#if !defined(UINT32_MAX)\n#error missing limit\n#endif\n";
+const HELPER_GUARD: &str = "#if !defined(UINT32_C)\n#error missing helper\n#endif\n";
 const ASSERT: &str = "#define assert(c) ((void)(c))\n";
 const ARG: &str =
     "namespace legacy { void f(unsigned n) { assert(n <= UINT32_MAX); } int stay(); }\n";
@@ -25,6 +26,32 @@ fn hosted(
     body: &str,
     inspect: impl Fn(&Unit<'_>, usize) + Sync,
 ) {
+    let src = format!("#include <stdint.h>\n{GUARD}{HELPER_GUARD}{body}");
+    hosted_source(dir, resource, live, extra, Source::unit(&src), inspect);
+}
+
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    file: &'a str,
+    text: &'a str,
+    errors: u32,
+}
+
+impl<'a> Source<'a> {
+    fn unit(text: &'a str) -> Self {
+        Self { file: "unit.cpp", text, errors: 0 }
+    }
+}
+
+fn hosted_source(
+    dir: &Path,
+    resource: &str,
+    live: &str,
+    extra: &[&str],
+    source: Source<'_>,
+    inspect: impl Fn(&Unit<'_>, usize) + Sync,
+) {
+    let Source { file, text: src, errors } = source;
     let wrapper = dir.join("resource/include");
     let system = dir.join("system");
     std::fs::create_dir_all(&wrapper).unwrap();
@@ -39,11 +66,8 @@ fn hosted(
         system.to_str().unwrap(),
     ];
     include_flags.extend(extra);
-    let src = format!(
-        "#include <stdint.h>\n{GUARD}#if !defined(UINT32_C)\n#error missing helper\n#endif\n{body}"
-    );
-    let cut = before(&src, "int stay");
-    std::fs::write(dir.join("unit.cpp"), &src).unwrap();
+    let cut = before(src, "int stay");
+    std::fs::write(dir.join(file), src).unwrap();
     for compat in COMPATS {
         let mut opts = kiln_driver::front_end::FrontEndOptions::default();
         opts.working_directory = Some(dir.to_path_buf());
@@ -56,7 +80,7 @@ fn hosted(
         let argv = ["-std=c++20", compat, "-fsyntax-only"]
             .into_iter()
             .chain(include_flags.iter().copied())
-            .chain(["unit.cpp"])
+            .chain([file])
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let result = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
@@ -69,7 +93,8 @@ fn hosted(
             inspect(&u, cut);
         })
         .unwrap();
-        assert_eq!(result.errors + result.driver_errors, 0, "{compat} {src} {live}");
+        assert_eq!(result.driver_errors, 0, "{compat} {src} {live}");
+        assert_eq!(result.errors, errors, "{compat} {src} {live}");
         assert!(result.value.is_some());
     }
 }
@@ -324,4 +349,86 @@ fn unentered_header_definition_blocks_only_its_own_name() {
             }
         });
     }
+}
+
+#[test]
+fn skipped_operations_and_external_providers_refuse() {
+    let dir = scratch::scratch("wp5371-external");
+    for directive in [
+        "#define UINT32_MAX(x) x",
+        "#define UINT32_MAX _Pragma(\"pack(1)\") 4294967295U",
+        "#undef UINT32_MAX",
+    ] {
+        let src = format!("{BARE}#if 0\n{directive}\n#endif\n");
+        hosted(&dir, RESOURCE, LITERAL, &[], &src, refused);
+    }
+    hosted(&dir, RESOURCE, "", &["-DUINT32_MAX=4294967295U"], BARE, refused);
+    hosted(&dir, RESOURCE, LITERAL, &["-UUINT32_MAX"], BARE, refused);
+
+    // A file included by a forced header also belongs to the prefix.
+    std::fs::write(dir.join("prefix.h"), "#include \"inner.h\"\n").unwrap();
+    std::fs::write(dir.join("inner.h"), LITERAL).unwrap();
+    hosted(&dir, RESOURCE, "", &["-include", "prefix.h"], BARE, refused);
+    std::fs::write(dir.join("prefix.h"), "#include <stdint.h>\n").unwrap();
+    hosted(&dir, RESOURCE, LITERAL, &["-include", "prefix.h"], BARE, refused);
+}
+
+#[test]
+fn only_the_skipped_resource_row_is_in_the_prefix() {
+    let dir = scratch::scratch("wp5371-prefix-arm");
+    std::fs::write(dir.join("prefix.h"), "#include <stdint.h>\n").unwrap();
+    // The ordinary file supplies the only live definition. The resource
+    // arm passes the command proof, but placement also checks its ancestry.
+    for prefix in [false, true] {
+        let (args, include): (&[&str], _) =
+            if prefix { (&["-include", "prefix.h"], "") } else { (&[], "#include \"prefix.h\"\n") };
+        let src = format!("{include}{LITERAL}{GUARD}{HELPER_GUARD}{BARE}");
+        hosted_source(&dir, RESOURCE, "", args, Source::unit(&src), |u, at| {
+            check_query(u, true);
+            let result = u.at_opts(at, &discover());
+            assert_eq!(result.is_err(), prefix, "{result:?}");
+            if let Ok(ev) = result {
+                assert_eq!(ev.assumed_observed_arms, receipt(u));
+            }
+        });
+    }
+}
+
+#[test]
+fn skipped_include_needs_an_identifiable_receipt() {
+    let dir = scratch::scratch("wp5371-unnamed");
+    let src = format!(
+        "#include <stdint.h>\n{GUARD}{HELPER_GUARD}{BARE}#if 0\n#include \"skip.h\"\n#endif\n"
+    );
+    // A real file with the reserved stdin spelling exercises the same
+    // unstable identity as stdin, without reading the test process's input.
+    for file in ["<stdin>", "unit.cpp"] {
+        let input = Source { file, ..Source::unit(&src) };
+        hosted_source(&dir, RESOURCE, LITERAL, &["-x", "c++"], input, |u, at| {
+            assert_eq!(u.sm.file_name(u.main), file);
+            if file == "<stdin>" {
+                refused(u, at);
+            } else {
+                let ev = u.at_opts(at, &discover()).unwrap();
+                let query =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, NAME, &discover());
+                assert_eq!(query.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(ev.assumed_observed_arms, query.assumed_observed_arms);
+                assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 2);
+            }
+        });
+    }
+}
+
+#[test]
+fn live_missing_header_prevents_numeric_neutrality() {
+    let dir = scratch::scratch("wp5371-live-missing");
+    // The command has a recoverable diagnostic after the cut. No skipped
+    // include receipt can account for a live include that was never read.
+    let src = format!("#include <stdint.h>\n{GUARD}{HELPER_GUARD}{BARE}#include \"missing.h\"\n");
+    let input = Source { errors: 1, ..Source::unit(&src) };
+    hosted_source(&dir, RESOURCE, LITERAL, &[], input, |u, at| {
+        assert!(u.pp.incs().iter().any(|i| i.outcome == kiln_pp::IncOutcome::NotFound));
+        refused(u, at);
+    });
 }

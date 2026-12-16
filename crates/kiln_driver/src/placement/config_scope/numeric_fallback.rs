@@ -334,9 +334,17 @@ pub(super) fn index_mentions(
         if !entry.is_effective_open()
             || !entry.hot_a5
             || !entry.paste_star
+            // DEFENSIVE fast rejects for properties also checked on the rows.
+            // prove rejects live and skipped function-like definitions. The
+            // literal check below and the skipped-body checks in prove exclude
+            // a local ## or _Pragma. Stack operations are checked separately
+            // by pragma_pushed_or_popped and macro_state_changes.
             || entry.any_func_like
             || entry.has_paste
             || entry.has_non_inert_pragma
+            // DEFENSIVE: ordinary_file walks prefix ancestry below. In prove,
+            // DefSource::File excludes -D and forced definitions, while
+            // macro_state_changes catches -U and live or skipped #undef.
             || entry.defined_in_prefix
             || entry.has_undef
             || entry.cmdline
@@ -351,6 +359,9 @@ pub(super) fn index_mentions(
         let body: Vec<_> = live.def.body().collect();
         let [number] = unparenthesized(&body) else { continue };
         if integer(sm, index.opts, *number, "").is_none()
+            // DEFENSIVE for the live row: prove rejects ForcedInclude.
+            // Skipped resource rows have no DefSource, so they need their
+            // own ancestry check even when the live definition is ordinary.
             || !ordinary_file(sm, pp, live.hash)
             || pp
                 .skipped_macros()
