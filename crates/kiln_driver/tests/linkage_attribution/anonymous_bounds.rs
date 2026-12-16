@@ -1,7 +1,7 @@
 //! WP-5382. [class.union.anon], [class.copy.ctor], [class.copy.assign].
 //! Conservative dependency bounds and potential ABI spellings for
 //! `Emission::Unknown(Unknown::AnonymousSubobject)` entities and groups.
-use super::{DeclName, compare, parse};
+use super::{DeclName, compare, parse, parse_with_standard};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::linkage_names::{Emission, LinkageUnknown, Unknown};
 use kiln_driver::{
@@ -174,6 +174,74 @@ int f(std::variant<int, std::string> v) { return (int)v.index() + legacy::i; }
             );
             assert!(unresolved_default_ctor <= 1, "unexpected uncertified rows");
         }
+    });
+}
+
+/// [variant.variant], [class.union.anon]. Without `<string>`'s local helper
+/// classes, `std::variant<int, NT>` is `Complete` under C++17 (libstdc++ uses
+/// user-defined union destructors rather than defaulted anonymous-union ops)
+/// and under C++20 certifies every resolved `_Variadic_union`/storage/member
+/// group (30/31 rows), leaving only the single isolated constrained default
+/// constructor `std::variant<int, NT>::variant()` uncertified.
+#[test]
+fn std_variant_nontrivial_member_isolates_constrained_default_ctor() {
+    let src = "\
+#include <variant>
+struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
+namespace legacy { int i = 1; }
+int f(std::variant<int, NT> v) { return (int)v.index() + legacy::i; }
+";
+    parse_with_standard(src, "c++17", true, |fe| {
+        let ast = fe.ast;
+        let legacy = lookup(ast, ast.tu, "legacy");
+        let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
+        let projected = attributed_linkage_names(fe, Some(MOVE));
+        assert!(
+            matches!(
+                projected.symbols_depending_on(&[legacy_key.as_ref()]),
+                DependencyMatches::Complete(_)
+            ),
+            "{:?}",
+            projected.symbols_depending_on(&[legacy_key.as_ref()])
+        );
+    });
+
+    parse_with_standard(src, "c++20", true, |fe| {
+        let ast = fe.ast;
+        let legacy = lookup(ast, ast.tu, "legacy");
+        let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
+        let acme_key = decl_identity_key(ast, fe.sm, legacy, Some(MOVE)).unwrap();
+        let projected = attributed_linkage_names(fe, Some(MOVE));
+
+        let mut variadic_union_certified = 0usize;
+        for u in anon_rows(&projected) {
+            let e = &projected.entities[u.entity];
+            if u.original_names.is_some() {
+                assert_certified_with_names(&projected, u, true);
+                assert!(!u.original_keys.may_depend_on(&[legacy_key.as_ref()]), "{e:?}");
+                assert!(!u.projected_keys.may_depend_on(&[acme_key.as_ref()]), "{e:?}");
+                if e.qualified_name.contains("_Variadic_union") {
+                    variadic_union_certified += 1;
+                }
+            }
+        }
+        assert!(variadic_union_certified > 0);
+
+        let DependencyMatches::Partial { undetermined, .. } =
+            projected.symbols_depending_on(&[legacy_key.as_ref()])
+        else {
+            panic!("expected the single unresolved C++20 constrained variant() row");
+        };
+        assert_eq!(undetermined.len(), 1, "unexpected remaining rows: {undetermined:?}");
+        let only = undetermined[0];
+        let e = &projected.entities[only.entity];
+        assert_eq!(only.cause, ANON_CAUSE);
+        assert_eq!(only.original_keys, DependencyBound::Uncertified);
+        assert_eq!(only.projected_keys, DependencyBound::Uncertified);
+        assert!(only.original_names.is_none());
+        assert_eq!(e.qualified_name.as_ref(), "std::variant<int, NT>::variant");
+        assert_eq!(ast.decls.get(e.decl).kind(), kiln_ast::decl::DeclKind::CXXConstructor);
+        assert!(ast.decls.function(e.decl).is_some_and(|f| ast.lists.len(f.params) == 0));
     });
 }
 
