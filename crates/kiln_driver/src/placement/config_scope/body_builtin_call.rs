@@ -408,10 +408,7 @@ pub(super) fn prove(
         if pp.skipped_inclusions().is_empty() {
             return None;
         }
-        placement
-            .config_scope(|| super::ConfigScopeIndex::build(ast, sm, pp, placement))
-            .skipped_sources
-            .as_deref()
+        super::a7::scope(ast, sm, pp, placement, false).skipped_sources.as_deref()
     });
     let closure = super::macro_record::get(placement, ast, sm, pp, scratch);
     if !closure.spellers(name).is_empty() {
