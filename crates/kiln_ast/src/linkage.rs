@@ -1109,6 +1109,16 @@ impl<'a> LinkageWalk<'a> {
             }
             if let Some(c) = m.context {
                 let ck = ast.decls.get(c).kind();
+                if ck == DeclKind::ParmVar {
+                    // A numbered default-argument closure takes the
+                    // function's linkage, including out-of-line methods
+                    // (kiln_abi::mangle::Vis::compute_tag).
+                    return ast
+                        .decls
+                        .get(c)
+                        .ctx()
+                        .map_or(Linkage::Internal, |f| self.entity_ref_linkage(f));
+                }
                 if matches!(
                     ck,
                     DeclKind::Var

@@ -12,7 +12,7 @@ const SOURCE: &str = include_str!("member_variables.cpp");
 const IMPLICIT: Emission = Emission::OnUse(OnUse::ImplicitInstantiation);
 const EXTERNAL: Emission = Emission::Elsewhere(Elsewhere::NoDefinition);
 
-fn states() -> [(&'static str, Emission, char); 12] {
+fn states() -> [(&'static str, Emission, char); 14] {
     [
         ("_ZN2SM1nIiEE", IMPLICIT, 'V'),
         ("_ZN4Zero1nIiEE", IMPLICIT, 'V'),
@@ -29,6 +29,10 @@ fn states() -> [(&'static str, Emission, char); 12] {
         // [basic.def]/2, [class.static.data]. The out-of-class partial
         // defines storage even without an initializer.
         ("_ZN7Partial1nIPiEE", IMPLICIT, 'V'),
+        // [temp.spec.partial.member]. CT first declares the partial outside
+        // the class. CD also declares it in the class.
+        ("_ZN2CTIiE1mIPlEE", IMPLICIT, 'V'),
+        ("_ZN2CDIiE1mIPlEE", IMPLICIT, 'V'),
         ("_ZN8Selected1nIPiEE", IMPLICIT, 'V'),
     ]
 }
@@ -52,10 +56,14 @@ fn compare_object(path: &Path, compat: u32, native: bool) {
     let actual = nm(&obj);
     let ir = std::fs::read_to_string(ll).unwrap();
     for (name, state, binding) in states() {
-        // Clang 19/22 leave the uninitialized member partial undefined.
-        // Kiln and GCC provide zero-initialized storage for the same source.
+        // Clang 19/22 leave Partial and CT undefined, but emit CD's
+        // in-class-declared partial. Kiln emits all three.
         let (state, binding) =
-            if native && name == "_ZN7Partial1nIPiEE" { (EXTERNAL, 'U') } else { (state, binding) };
+            if native && matches!(name, "_ZN7Partial1nIPiEE" | "_ZN2CTIiE1mIPlEE") {
+                (EXTERNAL, 'U')
+            } else {
+                (state, binding)
+            };
         assert_eq!(actual.get(name), Some(&binding), "{cc} {name}");
         let start = format!("@{name} = ");
         let line = ir.lines().find(|s| s.starts_with(&start)).unwrap();
@@ -95,11 +103,18 @@ fn static_member_variable_template_providers() {
             assert_eq!(entity.emission, state, "{name}");
             assert_eq!(entity.defined_here, binding != 'U', "{name}");
             assert_eq!(entity.provider.is_some(), binding != 'U', "{name}");
-            if matches!(name, "_ZN2SM1nIiEE" | "_ZN7Partial1nIPiEE") {
+            let pattern = match name {
+                "_ZN2SM1nIiEE" => Some(("SM::", "n = 4;")),
+                "_ZN7Partial1nIPiEE" => Some(("Partial::", "n<T*>;")),
+                "_ZN2CTIiE1mIPlEE" => Some(("CT<U>::", "m<T*>;")),
+                "_ZN2CDIiE1mIPlEE" => Some(("CD<U>::", "m<T*>;")),
+                _ => None,
+            };
+            if let Some((owner, member)) = pattern {
                 assert_eq!(entity.definition, entity.provider);
                 let loc = entity.provider.as_ref().unwrap();
-                let pattern = if name == "_ZN2SM1nIiEE" { "n = 4;" } else { "n<T*>;" };
-                assert!(SOURCE[loc.offset as usize..].starts_with(pattern));
+                let expected = SOURCE.find(&format!("{owner}{member}")).unwrap() + owner.len();
+                assert_eq!(loc.offset as usize, expected, "{name}");
             }
             let symbols = entity.symbols.as_deref().unwrap();
             for symbol in symbols {
