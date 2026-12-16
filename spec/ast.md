@@ -4885,6 +4885,22 @@ The position must satisfy each step in order.
        outside every conditional (except that `#pragma once` in the main file
        is not a shield unless the main file is compiled as a header, mirroring
        the preprocessor's `main_is_header` rule).
+       When **A6 (`A6-observed-configurations`)** is enabled (WP-5391) and a
+       confirmed empty, unused whole-file guard whose opener is `Taken` and
+       whose `#define G` stands directly in the guard group fails strict A4
+       stability *solely* because its live `#define G` sits inside one or more
+       enclosing non-guard conditionals on the include stack—with no second
+       `#define` site (including malformed `#define`s), no `#undef` (live,
+       skipped arm, or skipped header), no command-line `-D`/`-U`, no other
+       definedness test, no prefix or platform definition, no `push_macro`/
+       `pop_macro` or `all_unstable` taint, no other live instability, and no
+       unmapped skipped-arm provenance—and the non-taken sibling arms of those
+       enclosing non-guard conditionals yield admissible, conflict-free A6
+       waiver dependencies, Rule E may use that guard's `#define G` as `σ`
+       (and E1's A6 path-entry waiver recognizes its opener as a parent guard),
+       charging those enclosing conditional arms into `assumed_observed_arms`
+       and `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`. When A6 is off,
+       Rule E uses only strict sound guards and unconditional `#pragma once`.
        **E3 (order):** every member of `K(f)` comes after `σ` in this run's
        translation-unit order.
      - A file that fails refuses with `ConditionalEntry { file: f }`.
