@@ -12,6 +12,7 @@ use kiln_source::{FileId, SourceManager};
 
 use super::{KeyCx, MAX_DEPTH, put_bytes, put_u32};
 
+mod expressions;
 mod movement;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
@@ -48,6 +49,8 @@ pub(super) struct IdentityMode<'a> {
     movement: Option<&'a DeclIdentityMove<'a>>,
     /// The entity whose placement prevents a signature comparison.
     unknown_placement: Option<DeclId>,
+    /// Local requires-expression binders, from outermost to innermost.
+    requirements: Vec<kiln_ast::ids::ListId>,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -71,7 +74,12 @@ pub fn decl_identity_key(
     if rename.is_some_and(|r| !valid_rename(r)) {
         return None;
     }
-    encode(ast, sm, d, IdentityMode { rename, movement: None, unknown_placement: None })
+    encode(
+        ast,
+        sm,
+        d,
+        IdentityMode { rename, movement: None, unknown_placement: None, requirements: Vec::new() },
+    )
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -124,6 +132,13 @@ fn encode_overload_signature<'a>(
     Ok(cx.out.into_boxed_slice())
 }
 
+/// A block-scope function or extern variable targets the innermost
+/// namespace ([basic.link]/6, [dcl.meaning.general]). Keep lookup in its
+/// original block while giving the entity its ABI owner.
+fn identity_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    kiln_abi::mangle::local_extern_ns(ast, d).or_else(|| ast.semantic_parent(d))
+}
+
 impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     /// Keep inherited placement, or resolve a new entity's placement when
     /// encoding a selective move. An absent selective rule carries no flag.
@@ -165,11 +180,28 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         let template = ast.template_info(signature_decl);
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let function = ast.decls.get(pattern).kind().is_function();
-        let linkage = ast.language_linkage(pattern);
-        if ast.formal_linkage(pattern) == Linkage::Internal && linkage != LanguageLinkage::C {
+        // [basic.link]/3 excludes variable templates from the namespace
+        // const rule. The Var pattern alone looks like an ordinary const
+        // variable. Ask the template instead, preserving static and unnamed
+        // namespace exclusions. The const pattern alone also lacks the
+        // template's external C++ language linkage.
+        let owner = if kind == DeclKind::VarTemplate {
+            d
+        } else if kind == DeclKind::Var {
+            ast.described_template(d).unwrap_or(pattern)
+        } else {
+            pattern
+        };
+        let formal = ast.formal_linkage(owner);
+        let linkage = if owner != pattern && formal == Linkage::External {
+            LanguageLinkage::Cxx
+        } else {
+            ast.language_linkage(pattern)
+        };
+        if formal == Linkage::Internal && linkage != LanguageLinkage::C {
             return None;
         }
-        let parent = ast.semantic_parent(d)?;
+        let parent = identity_parent(ast, d)?;
         let parent_kind = ast.decls.get(parent).kind();
         if !(matches!(
             parent_kind,
@@ -455,6 +487,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         moved: Option<bool>,
     ) -> Option<()> {
         let ast = self.ast;
+        // An instantiated block declaration names the namespace entity
+        // with this substituted signature, independently of its pattern.
+        if ast.is_block_scope_extern(d) {
+            return self.identity_decl(d, depth, moved);
+        }
         let semantic = ast.semantic_parent(d)?;
         let kind = ast.decls.get(d).kind();
         let owner = if matches!(
@@ -753,6 +790,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
                     self.ty(node.ty()?, depth + 1)?;
                 } else if node.kind() == DeclKind::ParmVar {
+                    if self.requirement_parameter(decl)? {
+                        return Some(());
+                    }
                     let p = ast.decls.param(decl)?;
                     self.out.push(2);
                     self.identity_parameter(

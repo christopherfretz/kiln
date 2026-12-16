@@ -2660,12 +2660,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let saved_enclosing = std::mem::replace(&mut self.enclosing_records, enclosing);
         let outer = self.bound_signature.take();
         if self.anon.trace.is_some()
-            && let Some((t, _)) = self.spec_of(d)
-            && self.ast.template_info(t).is_some_and(|i| i.pattern.is_some())
             && self.ast.decls.get(d).ty().is_some_and(|q| !self.ast.types.is_dependent(q))
         {
-            self.anon.visit(t);
-            self.bound_signature = Some(self.ast.first(d));
+            if let Some((t, _)) = self.spec_of(d) {
+                if self.ast.template_info(t).is_some_and(|i| i.pattern.is_some()) {
+                    self.anon.visit(t);
+                    self.bound_signature = Some(self.ast.first(d));
+                }
+            } else if self.ast.instantiated_from(d).is_some() {
+                // Only a singleton variable-template lookup may use this
+                // path, after checking the originating member and class.
+                self.bound_signature = Some(self.ast.first(d));
+            }
         }
         self.name(d, v);
         self.fn_depth = saved;

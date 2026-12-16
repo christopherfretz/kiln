@@ -14,7 +14,7 @@ use super::{
     SourceManager, TuLinkage, decl_identity_key,
 };
 
-/// A declaration named in one ABI spelling. Multiple substitutions or
+/// A declaration contributing to one ABI spelling. Multiple substitutions or
 /// redeclarations contribute one key and all available spelling sites.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkageDependency {
@@ -68,8 +68,33 @@ pub enum AttributionUnknown {
     MissingWrittenRefs,
 }
 
+/// An upper bound on the declaration keys that can affect a spelling.
+/// Uncertified never proves independence, even for an empty key list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DependencyBound {
+    /// All possible dependencies in this image, sorted and deduplicated.
+    Certified(Arc<[Arc<[u8]>]>),
+    /// Some part of the spelling or its identity walk was unavailable.
+    #[default]
+    Uncertified,
+}
+
+impl DependencyBound {
+    /// False only for a certified bound disjoint from the supplied keys.
+    #[must_use]
+    pub fn may_depend_on(&self, keys: &[&[u8]]) -> bool {
+        match self {
+            Self::Uncertified => true,
+            Self::Certified(bound) => {
+                keys.iter().any(|key| bound.binary_search_by(|item| item.as_ref().cmp(key)).is_ok())
+            }
+        }
+    }
+}
+
 /// One unclassified row, with the same indices as the known matches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Both bounds use the same identity codec as `decl_identity_key`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Undetermined {
     /// Index into [`TuLinkage::entities`].
     pub entity: usize,
@@ -77,6 +102,16 @@ pub struct Undetermined {
     pub symbol: Option<usize>,
     /// Why the row cannot be classified.
     pub cause: AttributionUnknown,
+    /// Keys in the parsed image, before namespace normalization.
+    pub original_keys: DependencyBound,
+    /// Keys after the requested rename or selective move. With no projection
+    /// these are in the parsed image too (post-edit keys on a post-edit parse).
+    pub projected_keys: DependencyBound,
+    /// Exact ABI spellings in the parsed image, when available.
+    pub original_names: Option<Arc<[Box<str>]>>,
+    /// Exact ABI spellings after projection, when independently established.
+    /// An identity projection alone does not remangle an edited declaration.
+    pub projected_names: Option<Arc<[Box<str>]>>,
 }
 
 type Row = (usize, usize);
@@ -91,8 +126,8 @@ pub enum DependencyMatches<'a> {
     Partial {
         /// Matching entity and symbol indices, with duplicates removed.
         dependents: Vec<Row>,
-        /// All rows that could have further matches, shared across queries.
-        undetermined: &'a [Undetermined],
+        /// Remaining rows whose original-image bound cannot exclude a match.
+        undetermined: Vec<&'a Undetermined>,
     },
 }
 
@@ -103,7 +138,13 @@ pub(super) struct ReverseIndex {
 }
 
 impl ReverseIndex {
-    pub(super) fn new(entities: &[LinkageEntity]) -> Self {
+    pub(super) fn new(
+        entities: &[LinkageEntity],
+        fe: &FrontEnd<'_, '_>,
+        mut evidence: super::bounds::EvidenceMap,
+        project: &impl Fn(DeclId) -> Option<Box<[u8]>>,
+        normalized: bool,
+    ) -> Self {
         let mut index = Self::default();
         for (entity, e) in entities.iter().enumerate() {
             match &e.symbols {
@@ -111,6 +152,10 @@ impl ReverseIndex {
                     entity,
                     symbol: None,
                     cause: AttributionUnknown::SymbolSet(*why),
+                    original_keys: DependencyBound::Uncertified,
+                    projected_keys: DependencyBound::Uncertified,
+                    original_names: None,
+                    projected_names: None,
                 }),
                 Ok(rows) => {
                     for (i, row) in rows.iter().enumerate() {
@@ -119,6 +164,10 @@ impl ReverseIndex {
                                 entity,
                                 symbol: Some(i),
                                 cause: *cause,
+                                original_keys: DependencyBound::Uncertified,
+                                projected_keys: DependencyBound::Uncertified,
+                                original_names: Some(Arc::from([row.name.clone()])),
+                                projected_names: None,
                             }),
                             Ok(deps) => {
                                 for dep in deps {
@@ -134,11 +183,22 @@ impl ReverseIndex {
                 }
             }
         }
+        for row in &mut index.undetermined {
+            let owner = entities[row.entity].decl;
+            let visits = evidence.remove(&(owner, row.symbol)).unwrap_or_default();
+            row.bound(fe.ast, fe.sm, owner, visits, project, normalized);
+        }
         index
     }
 }
 
 impl TuLinkage {
+    /// All unclassified rows, including those a particular query can exclude.
+    #[must_use]
+    pub fn undetermined(&self) -> &[Undetermined] {
+        &self.reverse.undetermined
+    }
+
     /// Find all symbol groups whose encoding or implicit-tag trial visits at least one
     /// of the supplied original-image keys. Call on the unmodified record
     /// returned by [`super::attributed_linkage_names`]. Inspect every
@@ -155,10 +215,15 @@ impl TuLinkage {
             dependents.sort_unstable();
             dependents.dedup();
         }
-        if self.reverse.undetermined.is_empty() {
+        let undetermined: Vec<_> = self
+            .undetermined()
+            .iter()
+            .filter(|row| row.original_keys.may_depend_on(keys))
+            .collect();
+        if undetermined.is_empty() {
             DependencyMatches::Complete(dependents)
         } else {
-            DependencyMatches::Partial { dependents, undetermined: &self.reverse.undetermined }
+            DependencyMatches::Partial { dependents, undetermined }
         }
     }
 }
@@ -308,7 +373,7 @@ impl Attributor {
         ast: &Ast,
         sm: &SourceManager,
         owner: DeclId,
-        trace: NameTrace,
+        trace: &NameTrace,
         files: &mut Files,
     ) -> Result<Box<[LinkageDependency]>, AttributionUnknown> {
         if trace.unresolved {
@@ -319,7 +384,7 @@ impl Attributor {
         }
         let mut seen = Vec::new();
         let mut out = Vec::<LinkageDependency>::new();
-        for (raw, position) in trace.declarations {
+        for &(raw, position) in &trace.declarations {
             let d = ast.first(raw);
             if seen.contains(&(d, position)) || ast.is_static_local(d) {
                 continue;
@@ -373,6 +438,31 @@ impl Attributor {
             if !matched && dep.sites == DependencySites::Exact {
                 dep.sites =
                     DependencySites::Incomplete(missing_site(ast, owner, position, collapsed));
+            }
+        }
+        // The mangler sees the target namespace, not the host whose
+        // placement selects that namespace. This is an implicit edge,
+        // never a written occurrence of the host in the signature.
+        for host in super::DeclIdentityMove::block_extern_hosts(ast, owner)
+            .ok_or(AttributionUnknown::Identity)?
+        {
+            let key = self
+                .keys
+                .entry(host)
+                .or_insert_with(|| decl_identity_key(ast, sm, host, None).map(Arc::from))
+                .as_ref()
+                .ok_or(AttributionUnknown::Identity)?
+                .clone();
+            if let Some(dep) = out.iter_mut().find(|dep| dep.key == key) {
+                dep.tag_conditional = false;
+                dep.sites = DependencySites::Incomplete(SiteCause::NotWritten);
+            } else {
+                out.push(LinkageDependency {
+                    key,
+                    tag_conditional: false,
+                    occurrences: Arc::default(),
+                    sites: DependencySites::Incomplete(SiteCause::NotWritten),
+                });
             }
         }
         Ok(out.into_boxed_slice())

@@ -4641,10 +4641,48 @@ The position must satisfy each step in order.
      closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
    - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
      must be hazard-free; any macro-form `#include` operand must contain
-     only Fixed user identifiers; imported header units and BMI images fail
+     only Fixed user identifiers or satisfy the dominating-definition
+     rule below; imported header units and BMI images fail
      closed (`UnknownText`); and any TU-scope system header entered before
      or containing `at` that transitively includes a non-system file
      (`!Inclusion::resolved_system`) refuses with `SystemIncludesUserText`.
+     **Computed operands (WP-5376, R3 and Rule E).** For a live
+     `#include H` the definition need only be fixed whenever this directive
+     runs. This extension requires a complete Full record, no unread skipped
+     user include, a single recorded expansion of the sole identifier `H`,
+     and a single earlier object-like user file definition. It must produce
+     precisely one quoted or angled header name. Use the recorded file
+     entered or skipped by guard/once at the directive. In particular a
+     quoted name is looked up relative to the **includer**, even when the
+     macro is defined in another directory. A3' fixes the search path
+     within a command. Different commands can resolve the same spelling
+     to different files. This proof excludes computed `#include_next H`.
+     Each resulting Rule E refusal identifies `H`. A leading line splice
+     preserves the operand name on the hazard at the physical `#`.
+     A command-line, prefix, platform, pasted or stringized operand,
+     live redefinition, live undefinition or macro-stack change cannot
+     use this proof. Check identifiers in the live body too, including
+     unexpanded pieces of an angled name omitted from the expansion reads.
+     An unstable such identifier or dynamic builtin refuses this route.
+
+     Every taken conditional arm enclosing the definition, including
+     arms around the directives entering its file, must enclose this
+     inclusion in the same instance, except confirmed A4 guards. A
+     similarly spelled condition elsewhere does not suffice. Sharing a
+     live arm needs no receipt. Skipped alternatives use the same definition
+     credit as ordinary macro uses. Each credited definition requires both
+     the exact inactive arm and its `SkippedDefinition` directive under A6,
+     plus the `SkippedInclude` site when read in a lexed skipped header.
+     A preprocessing error anywhere in the command, phase-sensitive
+     directive text, or a skipped `#undef` of the object-like operand
+     precludes this credit. An unidentifiable or live target refuses.
+     An externally open name additionally requires a closed nonempty A5
+     name set admitted by the caller and an exact nonempty A6 set for
+     the alternatives. The normal
+     Fixed rule is unchanged except that stringizing the operand also
+     refuses. `PlacementHazard::include_operand` names the operand
+     independently of any A5 assumption or unknown provenance.
+
    - **R4 (Heads and paste point):** For every enclosing namespace opening
      `O` of `at`, for `at` itself, and for each `#include` site on the
      includer path, over the gap `G` from the previous lexical sibling's end
@@ -4784,7 +4822,11 @@ The position must satisfy each step in order.
        by guard or once, and its operand is a header-name, or a macro form
        whose identifiers, closing over read definitions, are all Fixed and
        include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
-       `__INCLUDE_LEVEL__`, ...). A skipped literal `#include` certified
+       `__INCLUDE_LEVEL__`, ...), or the computed operand proved by R3
+       under the caller's options. Apply that proof at E0 and when
+       excluding the site from `K(f)` for other files, recording its
+       dependencies in either case. The actual target still participates
+       in the single-entry check. A skipped literal `#include` certified
        under R1 (WP-5271) is likewise not *open*: an `A1/A3'-unresolvable`
        site enters no file; an `A2'-platform` site enters at most its
        resolved `SourceManager` file (if any, by A2'(i)); and an
@@ -15000,6 +15042,16 @@ both arms of a conditional expression. A substituted non-type parameter
 encodes its replacement. Unsupported expressions still make the key
 unavailable.
 
+A block-scope function declaration or `extern` variable declaration
+(WP-5356, [basic.link]/6, [dcl.meaning.general]) names an entity of the
+innermost enclosing namespace, including the global namespace. Its
+identity uses that owner even when the first declaration appears inside
+a member function, lambda or nested block. A namespace redeclaration
+and the block declaration share one key in either order. An instantiated
+block declaration uses its substituted signature. The C language linkage
+rule still applies. A block declaration by itself introduces no binding
+into namespace lookup.
+
 A specialization key (WP-5342) contains its kind, its primary template's
 identity and canonical arguments. Type aliases transparently name the
 same type. Each named entity in an argument uses its own semantic
@@ -15016,6 +15068,20 @@ as its owner (WP-5353). Equal signatures can restart numbering in each
 parameter. Renaming that parameter leaves the key unchanged. An
 unnumbered closure has no such identity.
 
+Expression-dependent signatures (WP-5357, [temp.over.link]) retain the
+structure of the return type and associated constraints. A new-expression
+includes the allocated type, global and array forms, optional bound,
+placement arguments and initializer form and operands. A fold records its
+operator, direction and operands. A requires-expression records its
+parameter types and pack flags, followed by its ordered simple, type,
+compound and nested requirements. A compound requirement includes its
+`noexcept` marker and return constraint when present. A reference to a
+local requirement parameter identifies the enclosing requires-expression
+by nesting depth and the parameter by position, independently of its name
+and distinctly from an ordinary function parameter. Named entities in
+these expressions follow the same namespace projection as other signature
+components. An unsupported operand makes the key unavailable.
+
 An unconstrained namespace friend instantiated from a class template
 uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
@@ -15023,6 +15089,19 @@ the class specialization as its pattern owner. A using-shadow also
 identifies the introducer actually found, including its scope, nominated
 scope and target, intermediate shadows, and the alias or indirect namespace
 components of its qualifier.
+
+In expression operands, a cast records its kind, target and operand,
+and a delete-expression records the array and global forms. A resolved
+member access includes the target declaration, base, access operator,
+qualifier and template arguments. A dependent lookup retains its written
+name and any conversion target. Calls retain the callee and ordered
+arguments. Unary and binary operators, subscripts, `sizeof` and `alignof`
+retain their respective opcodes or expression kinds and their typed or
+expression operands. Literals use their value, including floating-point
+bits and the encoding and code units of a string. Function parameter
+references use their slots, independently of source-local parameter names.
+These comparisons do not make an internal-linkage declaration in an
+operand eligible for an external key.
 
 The optional `NamespaceRename` replaces an exact prefix of semantic namespace
 components, including in entities named by signatures and template arguments.
@@ -15047,8 +15126,9 @@ and linkage typedefs. A declaration's position and physical source
 path do not enter its identity. An unnamed record without a linkage
 typedef, or an unnamed enumeration with neither a linkage typedef nor
 an enumerator, has no key. A signature requiring such a type also
-returns `None`. Internal-linkage C++ declarations, block-scope entities
-and unsupported dependent expressions return `None`. The client can handle those cases with its own correspondence evidence.
+returns `None`. Internal-linkage C++ declarations, entities whose target
+scope is a block and unsupported dependent expressions return `None`.
+The client can handle those cases with its own correspondence evidence.
 
 **Selective namespace correspondence (WP-5220).**
 `DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
@@ -15089,7 +15169,17 @@ the target key for `decl_key` and the introduction key for `found_key`.
 Plan construction checks the pre-edit destination paths and names,
 including candidates found through inline namespaces and using-directives.
 It also checks directly recorded declarations hidden from qualified lookup,
-including hidden friends and declarations invisible under module lookup.
+including hidden friends, block-scope extern declarations targeting
+that namespace and declarations invisible under module lookup. Under
+[basic.link]/6 and [dcl.meaning.general], the block declaration targets
+the innermost namespace enclosing its host. Moving the host moves that
+declaration under the anchor and host rules of spec/abi.md,
+“Namespace identities (WP-5356)”. The plan
+checks its destination even though the declaration introduces no binding
+in namespace lookup. A plan that would separate two block declarations
+of one entity, or a block declaration from a namespace redeclaration,
+fails with `ConflictingSelection` because one projected key cannot
+describe both resulting entities.
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],

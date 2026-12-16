@@ -2,16 +2,22 @@
 
 use std::fmt;
 
-use kiln_ast::decl::{DeclKind, PayloadClass};
+use kiln_ast::decl::{DeclKind, FriendKind, PayloadClass};
+use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
+use kiln_ast::names::DeclName;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{
-    IdentityMode, MAX_DEPTH, NamespaceRename, encode, encode_overload_signature, namespace_path,
-    valid_rename,
+    IdentityMode, MAX_DEPTH, NamespaceRename, encode, encode_overload_signature, identity_parent,
+    namespace_path, valid_rename,
 };
+
+/// A block declaration can occupy an identity without introducing a
+/// binding into its target namespace. Index those names for this check only.
+type BlockExterns = FxHashMap<(DeclId, DeclName), Vec<DeclId>>;
 
 /// Why an identity could not be matched under a selective namespace move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +28,7 @@ pub enum DeclIdentityMoveError {
     InvalidSelection(DeclId),
     /// Only specializations can override inherited placement.
     InvalidRetainedSpecialization(DeclId),
-    /// This declaration was selected to move and to stay.
+    /// Conflicting placements, including a split block-extern redeclaration chain.
     ConflictingSelection(DeclId),
     /// A selected specialization's primary or originating partial specialization stays.
     SpecializationWithoutTemplate(DeclId),
@@ -57,6 +63,7 @@ pub struct DeclIdentityMove<'a> {
     pub(super) rename: NamespaceRename<'a>,
     moved: FxHashSet<DeclId>,
     retained: FxHashSet<DeclId>,
+    block_stays: FxHashSet<DeclId>,
 }
 
 impl fmt::Debug for DeclIdentityMove<'_> {
@@ -88,11 +95,17 @@ impl<'a> DeclIdentityMove<'a> {
         if !valid_rename(rename) {
             return Err(DeclIdentityMoveError::InvalidNamespacePath);
         }
-        let mut plan =
-            Self { ast, sm, rename, moved: FxHashSet::default(), retained: FxHashSet::default() };
+        let mut plan = Self {
+            ast,
+            sm,
+            rename,
+            moved: FxHashSet::default(),
+            retained: FxHashSet::default(),
+            block_stays: FxHashSet::default(),
+        };
         for &d in moved {
             let id = plan.selection(d).ok_or(DeclIdentityMoveError::InvalidSelection(d))?;
-            if !plan.namespace_level(id) {
+            if !namespace_level(ast, id) {
                 return Err(DeclIdentityMoveError::InvalidSelection(d));
             }
             plan.moved.insert(id);
@@ -118,8 +131,86 @@ impl<'a> DeclIdentityMove<'a> {
                 }
             }
         }
+        plan.place_block_externs()?;
         plan.validate_destinations()?;
         Ok(plan)
+    }
+
+    /// Immediate placement owners of a declaration. Taking this closure
+    /// accounts for whole-declaration moves, including hidden friends,
+    /// partial specializations, primary templates and their namespaces.
+    /// A missing parent prevents certification.
+    pub fn owners_of(ast: &Ast, d: DeclId) -> Option<Vec<DeclId>> {
+        let mut owners = vec![placement_parent(ast, d)?];
+        // A specialization's selection parent may be a partial. The
+        // primary and the semantic context also control its placement.
+        owners.extend(ast.spec_info(d).map(|(_, s)| s.template));
+        // The implicit friend primary has no body of its own. Both its
+        // instantiated class and the written definition control placement.
+        if let Some((_, written)) = instantiated_friend_definition(ast, d) {
+            owners.push(written);
+        }
+        owners.extend(identity_parent(ast, d));
+        owners.push(canonical_selection(ast, d));
+        owners.extend(Self::block_extern_hosts(ast, d)?);
+        Some(owners)
+    }
+
+    /// Selectable owners containing block declarations of this entity.
+    /// Returns `None` for missing context or an exhausted owner walk.
+    /// The enclosing function, lambda or method does not enter the ABI
+    /// spelling. Its placement determines the target namespace for C++
+    /// names ([basic.link]/6). C language linkage has no host edge.
+    pub fn block_extern_hosts(ast: &Ast, d: DeclId) -> Option<Vec<DeclId>> {
+        let mut hosts = Vec::new();
+        // [dcl.link]: the target namespace does not enter a C name.
+        // Still check that all declarations move together in place_block_externs:
+        // a block declaration can inherit C linkage from a visible redeclaration.
+        for r in ast.redecls_of(d).filter(|&r| ast.is_block_scope_extern(r)) {
+            if ast.language_linkage(d) == LanguageLinkage::C {
+                break;
+            }
+            hosts.extend(block_host(ast, r)?.hosts);
+        }
+        Some(hosts)
+    }
+
+    // A single projected key cannot describe a chain split by the edit.
+    // Decide each written block declaration from its host before adding
+    // inherited selections to the destination collision check.
+    fn place_block_externs(&mut self) -> Result<(), DeclIdentityMoveError> {
+        if self.moved.is_empty() || self.rename.from == self.rename.to {
+            return Ok(());
+        }
+        let ast = self.ast;
+        let mut placements = FxHashMap::default();
+        for d in ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)) {
+            let err = DeclIdentityMoveError::Unkeyable(d);
+            let ns = kiln_abi::mangle::local_extern_ns(ast, d).ok_or(err)?;
+            if !namespace_path(ast, ns).is_some_and(|path| path.starts_with(self.rename.from)) {
+                continue;
+            }
+            let id = canonical_selection(ast, d);
+            let moving = self.is_moved(block_host(ast, d).ok_or(err)?.anchor).ok_or(err)?;
+            if let Some(previous) = placements.insert(id, moving) {
+                if previous != moving {
+                    return Err(DeclIdentityMoveError::ConflictingSelection(id));
+                }
+            } else if (self.moved.contains(&id)
+                || ast.redecls_of(id).any(|r| !ast.is_block_scope_extern(r)))
+                && self.is_moved(id) != Some(moving)
+            {
+                return Err(DeclIdentityMoveError::ConflictingSelection(id));
+            }
+        }
+        for (d, moving) in placements {
+            if moving {
+                self.moved.insert(d);
+            } else {
+                self.block_stays.insert(d);
+            }
+        }
+        Ok(())
     }
 
     /// The pre-edit parse to which selection IDs and query IDs belong.
@@ -179,7 +270,12 @@ impl<'a> DeclIdentityMove<'a> {
     }
 
     fn mode(&self) -> IdentityMode<'_> {
-        IdentityMode { rename: None, movement: Some(self), unknown_placement: None }
+        IdentityMode {
+            rename: None,
+            movement: Some(self),
+            unknown_placement: None,
+            requirements: Vec::new(),
+        }
     }
 
     fn selection(&self, d: DeclId) -> Option<DeclId> {
@@ -192,18 +288,11 @@ impl<'a> DeclIdentityMove<'a> {
         namespace_path(ast, ns)?.starts_with(self.rename.from).then_some(id)
     }
 
-    fn namespace_level(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        ast.semantic_parent(d).is_some_and(|parent| {
-            matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
-        })
-    }
-
     /// Returns `None` if the placement walk cannot reach a decision.
     pub(super) fn is_moved(&self, mut d: DeclId) -> Option<bool> {
         for _ in 0..MAX_DEPTH {
             d = canonical_selection(self.ast, d);
-            if self.retained.contains(&d) {
+            if self.retained.contains(&d) || self.block_stays.contains(&d) {
                 return Some(false);
             }
             if self.moved.contains(&d) {
@@ -220,11 +309,16 @@ impl<'a> DeclIdentityMove<'a> {
             return Ok(());
         }
         let ast = self.ast;
+        let mut incoming = Vec::new();
+        let mut blocks = BlockExterns::default();
         for d in ast.decls.ids() {
+            if let Some(ns) = kiln_abi::mangle::local_extern_ns(ast, d) {
+                blocks.entry((ast.first(ns), ast.decls.get(d).name())).or_default().push(d);
+            }
             // A selected namespace must land at an unoccupied path. Its
             // descendants then cannot compete with a pre-image name there.
             // A defined friend can instead land beside its selected class.
-            if !self.namespace_level(d)
+            if !namespace_level(self.ast, d)
                 || canonical_selection(ast, d) != d
                 || ast.spec_info(d).is_some()
                 || ast.partial_spec_info(d).is_some()
@@ -237,12 +331,19 @@ impl<'a> DeclIdentityMove<'a> {
                     continue;
                 }
             }
-            self.check_destination(d)?;
+            incoming.push(d);
+        }
+        for d in incoming {
+            self.check_destination(d, &blocks)?;
         }
         Ok(())
     }
 
-    fn check_destination(&self, d: DeclId) -> Result<(), DeclIdentityMoveError> {
+    fn check_destination(
+        &self,
+        d: DeclId,
+        blocks: &BlockExterns,
+    ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         let kind = ast.decls.get(d).kind();
         let ns = ast.enclosing_namespace_by_ctx(d);
@@ -255,7 +356,7 @@ impl<'a> DeclIdentityMove<'a> {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming: d, existing });
             }
         } else if let Some(scope) = self.existing_namespace(d, effective)? {
-            self.check_destination_name(d, scope)?;
+            self.check_destination_name(d, scope, blocks)?;
         }
         Ok(())
     }
@@ -298,6 +399,7 @@ impl<'a> DeclIdentityMove<'a> {
         &self,
         incoming: DeclId,
         scope: DeclId,
+        blocks: &BlockExterns,
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         let node = ast.decls.get(incoming);
@@ -311,7 +413,9 @@ impl<'a> DeclIdentityMove<'a> {
         // Hidden friends and module-invisible declarations in the direct
         // scope can occupy an identity even when qualified lookup omits them.
         let local = ast.lookup_local(scope, node.name());
-        let candidates = candidates.into_iter().map(|entry| entry.decl).chain(local.iter());
+        let hidden = blocks.get(&(scope, node.name())).into_iter().flatten().copied();
+        let candidates =
+            candidates.into_iter().map(|entry| entry.decl).chain(local.iter()).chain(hidden);
         let mut seen = FxHashSet::default();
         let mut incoming_shape = None;
         for candidate in candidates {
@@ -324,7 +428,7 @@ impl<'a> DeclIdentityMove<'a> {
             if !overloadable(node.kind()) || !overloadable(kind) {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
             }
-            if ast.semantic_parent(existing).map(|parent| ast.first(parent)) != Some(scope) {
+            if identity_parent(ast, existing).map(|parent| ast.first(parent)) != Some(scope) {
                 return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
             }
             let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
@@ -347,6 +451,136 @@ impl<'a> DeclIdentityMove<'a> {
     }
 }
 
+struct BlockHost {
+    anchor: DeclId,
+    hosts: Vec<DeclId>,
+}
+
+struct Fuel(u32);
+
+impl Fuel {
+    fn step(&mut self) -> Option<()> {
+        self.0 = self.0.checked_sub(1)?;
+        Some(())
+    }
+}
+
+fn is_ns(kind: DeclKind) -> bool {
+    matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit)
+}
+
+fn through_linkage(ast: &Ast, mut ctx: DeclId, fuel: &mut Fuel) -> Option<DeclId> {
+    while matches!(ast.decls.get(ctx).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+        fuel.step()?;
+        ctx = ast.decls.get(ctx).ctx()?;
+    }
+    Some(ctx)
+}
+
+// An instantiated alias can put a closure at a use outside its written
+// owner. Do not infer a placement for such a split context.
+fn reaches(ast: &Ast, mut owner: DeclId, ctx: DeclId, fuel: &mut Fuel) -> Option<()> {
+    let key = ast.entity_key(ctx);
+    loop {
+        fuel.step()?;
+        if ast.entity_key(owner) == key {
+            return Some(());
+        }
+        owner = ast.decls.get(owner).ctx()?;
+    }
+}
+
+// Walk semantic contexts, as local_extern_ns does. Identity parents would
+// jump from a nested block declaration directly to its target namespace.
+fn block_host(ast: &Ast, r: DeclId) -> Option<BlockHost> {
+    use DeclKind as K;
+    let ns = ast.entity_key(kiln_abi::mangle::local_extern_ns(ast, r)?);
+    let mut fuel = Fuel(MAX_DEPTH);
+    let mut cur = ast.semantic_parent(r)?;
+    let mut anchor = None;
+    loop {
+        fuel.step()?;
+        let kind = ast.decls.get(cur).kind();
+        if is_ns(kind) {
+            if ast.entity_key(cur) != ns {
+                return None;
+            }
+            break;
+        }
+        if ast.closure_lambda(cur).is_some() {
+            let owner = ast.closure_owner(cur)?;
+            let ctx = through_linkage(ast, ast.closure_owner_default(cur), &mut fuel)?;
+            if ast.decls.get(ctx).kind().is_function() || ast.closure_lambda(ctx).is_some() {
+                reaches(ast, owner, ctx, &mut fuel)?;
+                cur = ctx;
+                continue;
+            }
+            // A scope-level closure has no enclosing function to select.
+            // Only a known written owner can identify its containing unit.
+            cur = match ast.decls.get(owner).kind() {
+                K::ParmVar => {
+                    ast.decls.get(owner).ctx().filter(|&f| ast.decls.get(f).kind().is_function())?
+                }
+                k if k.is_function() => owner,
+                K::Var
+                | K::VarTemplateSpecialization
+                | K::VarTemplatePartialSpecialization
+                | K::Field
+                | K::TypeAlias
+                | K::Typedef
+                | K::Concept
+                | K::Enum => {
+                    anchor = Some(owner);
+                    ast.semantic_parent(owner)?
+                }
+                k if k.payload() == PayloadClass::Record && ast.closure_lambda(owner).is_none() => {
+                    anchor = Some(owner);
+                    ast.semantic_parent(owner)?
+                }
+                _ => return None,
+            };
+            continue;
+        }
+        if kind.is_function() {
+            anchor = Some(cur);
+        } else if kind.payload() != PayloadClass::Record {
+            return None;
+        }
+        cur = ast.semantic_parent(cur)?;
+    }
+    block_placement(ast, anchor?, ns, &mut fuel)
+}
+
+// Only placement owners at or above the anchor can affect the name.
+// In particular a generic lambda's call specialization is not a host.
+fn block_placement(ast: &Ast, anchor: DeclId, ns: DeclId, fuel: &mut Fuel) -> Option<BlockHost> {
+    if ast.is_block_scope_extern(anchor) {
+        return None;
+    }
+    let mut d = anchor;
+    let mut hosts = Vec::new();
+    loop {
+        fuel.step()?;
+        d = canonical_selection(ast, d);
+        if is_ns(ast.decls.get(d).kind()) {
+            return (d == ns).then_some(BlockHost { anchor, hosts });
+        }
+        let parent = placement_parent(ast, d)?;
+        if ast.spec_info(d).is_some()
+            || ast.partial_spec_info(d).is_some()
+            || is_ns(ast.decls.get(parent).kind())
+            || namespace_level(ast, d)
+        {
+            hosts.push(d);
+        }
+        d = parent;
+    }
+}
+
+fn namespace_level(ast: &Ast, d: DeclId) -> bool {
+    identity_parent(ast, d).is_some_and(|p| is_ns(ast.decls.get(p).kind()))
+}
+
 fn canonical_selection(ast: &Ast, d: DeclId) -> DeclId {
     let d = ast.shadow_using(d).unwrap_or(d);
     let d = ast.described_template(d).unwrap_or(d);
@@ -363,7 +597,7 @@ fn placement_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some((_, s)) = ast.spec_info(d) {
         return Some(if ast.partial_spec_info(s.from).is_some() { s.from } else { s.template });
     }
-    let parent = ast.semantic_parent(d)?;
+    let parent = identity_parent(ast, d)?;
     if matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
         && let Some(owner) = defined_friend_owner(ast, d)
     {
@@ -381,4 +615,30 @@ fn defined_friend_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
         .filter(|f| f.body.is_some())
         .and_then(|_| ast.decls.lexical_ctx(definition))
         .filter(|&owner| ast.decls.get(owner).kind().payload() == PayloadClass::Record)
+        .or_else(|| instantiated_friend_definition(ast, d).map(|(owner, _)| owner))
 }
+
+// [temp.friend] Instantiating a class declares a new namespace template,
+// leaving its body on the source pattern until a specialization needs it.
+// Check the written friend itself: a separate namespace definition does
+// not make a friend *declaration* move with the class.
+fn instantiated_friend_definition(ast: &Ast, d: DeclId) -> Option<(DeclId, DeclId)> {
+    let template = ast.described_template(d).unwrap_or(d);
+    if ast.decls.get(template).kind() != DeclKind::FunctionTemplate {
+        return None;
+    }
+    // A namespace redeclaration can be first in the chain.
+    ast.redecls_of(template).find_map(|member| {
+        let written = ast.instantiated_from(member)?;
+        let pattern = ast.template_info(written)?.pattern?;
+        if ast.decls.get(pattern).misc().friend() == FriendKind::None {
+            return None;
+        }
+        ast.decls.function(pattern)?.body?;
+        let owner = ast.decls.lexical_ctx(member)?;
+        (ast.decls.get(owner).kind().payload() == PayloadClass::Record).then_some((owner, written))
+    })
+}
+
+#[cfg(test)]
+mod host_tests;

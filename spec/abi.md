@@ -2791,6 +2791,83 @@ An explicit instantiation definition supplies a `weak_odr` alias.
 These distinctions follow object generation's decision to create each
 alias while emitting the wrapper body.
 
+### Source providers (WP-5359)
+
+The group’s `provider`, `provider_unit`, `provider_kind` and
+`defined_here` describe its primary entity. Read those fields on **each
+symbol** to check the source of that entry point. The source is the
+physical expansion location of the supplying declaration. An implicit
+member uses its synthesized declaration location, including an anonymous
+member’s own class site or a lambda’s source. A non-dynamic enclosing
+class can therefore have no primary provider while its grouped children
+each have one. A module initializer has a supplying unit and no
+declaration location.
+
+* `ProviderKind::Definition` identifies a specific provider, including
+  an explicit instantiation definition even when its symbol is weak.
+* `ProviderKind::Pattern` identifies reusable source. An eligible TU
+  can supply the symbol by instantiating the pattern or emitting an
+  inline definition ([basic.def.odr], [dcl.inline]). The recorded unit
+  identifies that instance. Other eligible TUs can emit the same name.
+* No provider kind means this query found no provider. A declaration,
+  an extern template or a suppressed definition cannot establish one.
+
+Instantiating a class need not instantiate its members ([temp.inst]/3).
+An uninstantiated implicit member function with a usable body names
+the body on its selected pattern’s redeclaration chain. It retains
+`OnUse(ImplicitInstantiation)`. A passive static data member can likewise
+name an out-of-class pattern while its concrete storage remains
+`Elsewhere(NoDefinition)`. Both have `defined_here = false` and no
+concrete definition. The pattern is never substituted for an explicit
+specialization or an explicit instantiation declaration
+([temp.expl.spec]/14, [temp.explicit]). A concrete implicit instantiation
+can have both a pattern provider and `defined_here = true`. This flag
+describes a concrete definition available in the TU. Both the primary
+entity and each ABI entry have `defined_here = false` for their own
+`Elsewhere` or `NoSymbol(Deleted)` emission, even if `definition` identifies
+a visible suppressed body or a deleted definition. Conditional emission still depends
+on use, including for special members.
+
+For a special member declared implicitly or explicitly defaulted on
+its first declaration, the record follows the corresponding operation
+through bases and non-static data members, including array elements
+([dcl.fct.def.default], [class.copy.ctor], [class.copy.assign], [class.dtor]).
+A named field or a base can itself contain an anonymous struct or union.
+Uncertainty propagates through these subobjects to the containing
+operation. The record caches each class and operation separately.
+A cyclic dependency cannot establish a provider.
+
+Within an anonymous struct or union ([class.union.anon]), a non-trivial,
+user-provided or deleted subobject operation makes the provider uncertain.
+The check accounts for a copy selected in the absence of a move, const
+or reference fields that can delete the operation, and volatile class
+fields whose overload selection cannot be proved. A wrapper's triviality
+alone cannot establish this proof. Trivial anonymous members retain their
+own locations. A named sibling's non-triviality alone does not trigger
+the rule. User-provided operations and explicit deletions on the owner
+retain their own emission and provider rules.
+
+A defaulted comparison uses the same walk whether defaulted in class
+or out of line, including implicit equality, friends and instantiated
+members. The compared operand identifies the class even when a friend
+has an earlier namespace declaration. The walk uses a
+separate cache entry for each comparison operator ([class.compare.default],
+[class.compare.secondary]). Any reachable anonymous struct or union makes
+its provider uncertain, even if all fields are scalar. A direct variant
+member that already causes deletion retains `NoSymbol(Deleted)`. A named
+subobject with no anonymous descendants does not trigger this rule.
+
+An uncertain operation has `Emission::Unknown(AnonymousSubobject)`,
+`defined_here = false`, and no provider, unit or provider kind. Its symbol
+set has `Err(LinkageUnknown::Emission(AnonymousSubobject))`. An anonymous
+child has no separate key, so an uncertain child makes the containing
+symbol set uncertain, including the child's Itanium `Ut_` entries. The
+primary class's emission still describes its own vtable group. These
+answers withhold evidence where anonymous member deletion or move
+selection can differ between implementations and compatibility levels.
+They do not change overload resolution, diagnostics, ABI lowering or
+object emission.
+
 ### Template specializations (WP-5342)
 
 The record refines the general emission query after end-of-unit
@@ -2813,6 +2890,12 @@ attempts. If every attempt failed, keep one empty group at the first
 attempt. An absent key cannot establish equality. Never discard an
 unknown symbol set or independent nested names as a failed attempt.
 The reverse index uses the resulting group positions.
+
+For an expression-dependent signature with a known identity (WP-5357),
+a constrained member can have a candidate linkage name even if no call
+satisfies its constraints. Recording that name under
+`OnUse(ImplicitInstantiation)` does not imply emission. An unsatisfied
+constraint alone does not prove a failed substitution.
 
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
@@ -2851,6 +2934,68 @@ body. Apply that rule to each nested closure, including one in a call
 operator's default argument. A direct call needs no conversion or static
 invoker. A function-pointer conversion can require both helpers along
 with the call operator ([expr.prim.lambda.closure]).
+
+### Namespace identities (WP-5356)
+
+Under [basic.link]/6, a block-scope function declaration or extern
+variable can designate a namespace entity. Its canonical declaration
+chain supplies the same verification identity and ABI name regardless
+of declaration order. A hidden declaration still has block visibility.
+For C++ linkage, the first namespace on the semantic context chain
+determines the name, as in the mangler. The anchor is the outermost
+declaration on that chain outside function bodies and lambdas. It is
+a function or, for a closure at namespace or class scope, the owner
+of the lambda-expression. The latter can be a variable, field, alias,
+concept, enumeration or class, the function for its signature, or the
+function of a parameter for a default argument.
+
+A block declaration moves exactly when its anchor moves under the
+ordinary placement rule (§18.12.9 of spec/ast.md). A specialization
+inside a lambda or function body cannot override that decision. A
+block declaration inside a retained specialization stays even if its
+namespace moves. The reverse index and dependency bounds include the
+selectable hosts of every block redeclaration, even if a namespace
+declaration came first. These hosts are the namespace-level unit,
+specializations and partial specializations on the anchor's placement
+chain, and a friend together with its defining class.
+
+Both walks must reach the mangler's namespace within one depth budget.
+After looking through linkage and export declarations, each context
+must be a function, class, closure or namespace. A nested closure's
+owner must lie within the enclosing function or closure. At namespace
+or class scope the owner must have a listed kind. Otherwise projection
+fails with `Unkeyable`, attribution reports `Identity` and the bound is
+uncertified. This includes a lambda in a default template argument,
+a namespace-scope static assertion, a closure of an alias template
+whose use and owner disagree, and chains past the depth limit. A block
+declaration targeting a namespace outside the moved prefix cannot
+affect the plan and does not prevent projection. A host edge has no written
+signature occurrence (`Incomplete(NotWritten)`).
+
+For C language linkage ([dcl.link]), the target namespace has no effect
+on the symbol spelling. Omit the host edge from both attribution and
+the bound. In both linkage modes, reject selections that split the
+chain before projection (§18.12.9 of spec/ast.md). A split could separate
+a C++ host from the declaration that supplies its C linkage.
+
+A known compatibility difference concerns a block declaration inside
+a lambda in an `extern "C++"` region nested in `extern "C"`. Kiln follows
+the innermost language linkage ([dcl.link]/4) at both levels. Clang 22
+agrees. Clang 19 can instead emit the unqualified C name, losing the
+namespace distinction.
+
+The identity of a retained function includes its parameter types, so
+a selective move of a parameter type can change the projected key and
+the spelling observed in the edited translation unit.
+
+The namespace const rule in [basic.link]/3 excludes variable templates.
+Consult the primary template's linkage before encoding its pattern and
+canonical specialization arguments. A static template or one in an
+unnamed namespace keeps its internal linkage. In C++20 both
+`template<class T> constexpr int n = 1;` and the explicitly inline
+form give an implicit instantiation on use. A constant-expression check
+alone does not require storage. Taking the address of `n<int>` emits
+a weak definition named `_Z1nIiE` at both compatibility levels.
 
 ### Symbol dependencies (WP-5336)
 
@@ -2893,6 +3038,23 @@ requires each key. An unresolved overload, an open lookup or an
 unsupported qualifier remains undetermined. A numbered
 closure contributes its own identity and the declarations in its encoded
 signature.
+
+In a concrete method or constructor instantiated directly from a class
+template (WP-5357), the singleton lookup rule also covers a variable
+template with explicit arguments. The declaring class pattern must match
+both the primary and the specialization's selected origin. Walk the class,
+primary, member pattern and the unique variable template. This rule does
+not turn an unresolved function overload into a direct dependency.
+
+For a zero-argument dot call in a bound function specialization, an
+ordinary parameter of the function pattern can identify the concrete
+object class. Match the parameter by declaration and slot, reject packs,
+and require a unique direct method of the same name in the class and in
+its selected primary pattern. Visit the class and primary, the method
+pattern and the concrete method. A parameter introduced by a nested
+requires-expression does not map to a function argument. Inherited,
+overloaded, qualified and indirect access cannot use this rule. Any
+remaining unresolved visit still prevents a dependency certificate.
 
 A dependency groups the physical spelling starts of references to that
 key within the contributing declaration, across its redeclarations and
@@ -2940,12 +3102,44 @@ keys in the inverted index built with the record. The result contains
 each matching (entity index, symbol index) once in record order.
 `DependencyMatches::Complete` certifies the full result.
 `DependencyMatches::Partial` supplies that same union over known rows
-and a shared list of every undetermined row with its cause. An unknown
-symbol set has only an entity index. Missing identity, an unresolved
-name, or missing written-reference information can invalidate one
-symbol's attribution even when its ABI spelling is known. A caller
-cannot infer independence for any undetermined row. Plain
-`linkage_names` leaves attribution at `NotRequested`.
+and references to the remaining undetermined rows. An unavailable
+group occupies one row with its entity index and cause. Failure of
+one spelling within a known group occupies a row with both indices.
+Neither failure removes a match elsewhere. Plain `linkage_names`
+leaves attribution at `NotRequested`.
+
+#### Bounds for incomplete rows (WP-5356)
+
+`TuLinkage::undetermined()` returns the full inventory before filtering.
+Each row has `original_names` for the actual parsed ABI spelling or
+complete group when known. A failed comparison key does not discard
+a complete mangling. A failed or partial mangling gives no name set.
+`projected_names` holds verified target spellings when available. On
+a normalized pre-edit parse the target spellings require a separate
+post-edit parse. Projecting a key does not synthesize a changed name.
+
+Each bound is explicitly `Certified(keys)` or `Uncertified`. Certification
+requires a complete resolved mangler walk, including the signature,
+template arguments, nested components and implicit ABI-tag trials.
+Take the union over the group for an unavailable entity, add its owner,
+and close transitively over enclosing declarations and namespaces,
+primary templates, selecting partial specializations and their owners.
+An unresolved visit, missing trace, unsupported parent or unavailable
+key in that image prevents a certificate. A subset of the visited keys
+is never a certificate.
+
+`original_keys` uses unnormalized declaration identities of the parsed
+image. `projected_keys` uses that record's requested projection. Each
+bound is evaluated separately. With no projection both use the parsed
+image. In particular, compare pre-edit mover keys with `original_keys`
+on the projected pre-edit parse and actual post-edit mover keys with
+`original_keys` on the unprojected post-edit parse. The latter record's
+two key spaces and two name sets coincide.
+
+`symbols_depending_on` accepts original-image keys. It excludes an
+undetermined row only when the original bound is certified and disjoint.
+An intersection means possible dependence. An uncertified row always
+remains in the partial result, including for an empty query.
 
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
