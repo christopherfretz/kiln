@@ -271,7 +271,7 @@ impl Use<'_> {
         }
         while i < end {
             let args = super::scan_macro_group(
-                events, i, self.syms, live, va_opt, false, None, None, false,
+                events, i, self.syms, live, va_opt, false, None, None, false, None,
             );
             if args.stopped_early
                 || args.end_i <= i
