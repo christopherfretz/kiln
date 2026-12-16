@@ -95,9 +95,18 @@ fn wp5311_conditional_pieces_block_only_related_identifier_pastes() {
         ("skipped malformed", "#if 0\n#if MKA(+)\n#endif"),
     ] {
         let condition = format!("{test}\n#endif\n#define NUMBER(x) 1##x");
-        // None of these tests can form HAVE_W. Each reaches HA and
-        // permits its reuse as HA + HA at a single site (WP-5333).
+        // [cpp.subst] The forwarder prescans VE_Z. This command supplies
+        // no VE_W replacement, and A3' grants no new license on rescan.
         check(label, &condition, "MK(W)", true);
+        if label == "forwarded" {
+            check(
+                "bound forwarder",
+                &format!("#define VE_Z VE_Z\n#define HA HA\n{condition}"),
+                "MK(W)",
+                true,
+            );
+        }
+        // HA + HA remains reachable at one site (WP-5333).
         check(label, &format!("{condition}\n#define PART(x) H##x"), "PART(AHA)", false);
         check(label, &condition, "v = NUMBER(2)", true);
     }

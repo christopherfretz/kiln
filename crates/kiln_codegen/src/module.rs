@@ -2089,8 +2089,7 @@ impl<'a> Cg<'a> {
     }
 
     pub(crate) fn var_is_inline(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        ast.redecls_of(d).any(|r| ast.decls.var(r).is_some_and(|v| v.spec.is_inline()))
+        self.em().var_is_inline(d)
     }
 
     /// clang `getInlineVariableDefinitionKind` → `Strong`: an inline
@@ -2102,58 +2101,11 @@ impl<'a> Cg<'a> {
     /// even when unused, so a unit built as C++14, which refers to the
     /// member without defining it, links (WP-1517).
     pub(crate) fn var_strong_inline(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let first = ast.first(d);
-        let spec = |r: DeclId| ast.decls.var(r).map(|x| x.spec).unwrap_or_default();
-        let written = |r: DeclId| spec(r).is_inline() && !spec(r).is_inline_implied();
-        let record =
-            |c: DeclId| ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record;
-        if !self.var_is_inline(d)
-            || written(first)
-            || !ast.decls.get(first).ctx().is_some_and(record)
-        {
-            return false;
-        }
-        let constexpr_first = spec(first).is_constexpr();
-        ast.redecls_of(d).any(|r| {
-            let file = ast.decls.lexical_ctx(r).is_some_and(|l| {
-                matches!(
-                    ast.decls.get(l).kind(),
-                    DeclKind::Namespace
-                        | DeclKind::TranslationUnit
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
-                )
-            });
-            file && !written(r) && (spec(r).is_constexpr() || constexpr_first)
-        })
+        self.em().var_strong_inline(d)
     }
 
     pub(crate) fn discardable_var(&self, d: DeclId) -> bool {
-        // clang `DeclMustBeEmitted`: a `Strong` inline variable is
-        // emitted where it is defined, internal or not. An instantiated
-        // out-of-class redeclaration (`template<class T> constexpr int B<T>::n;`)
-        // stays discardable until odr-used, whereas a user-written top-level
-        // redundant redeclaration (`constexpr int O<char>::I<int>::c;`) is emitted.
-        let first = self.ast.first(d);
-        let written_redecl = self.ast.redecls_of(first).any(|r| {
-            r != first && !self.ast.is_in_class_static(r) && self.ast.instantiated_from(r).is_none()
-        });
-        if self.var_strong_inline(d)
-            && (self.var_instantiation_linkage(first).is_none() || written_redecl)
-        {
-            return false;
-        }
-        // An explicit instantiation definition is emitted, inline or internal
-        // (clang `DeclMustBeEmitted`: `TSK_ExplicitInstantiationDefinition`).
-        let inst = self.var_instantiation_linkage(first);
-        if inst == Some(Linkage::WeakOdr) {
-            return false;
-        }
-        if mangle::is_internal_symbol(self.ast, d) {
-            return true;
-        }
-        self.var_is_inline(d) || inst == Some(Linkage::LinkOnceOdr)
+        self.em().discardable_var(d)
     }
 
     /// Whether member `m` of a class template specialization is an
@@ -4593,37 +4545,11 @@ impl<'a> Cg<'a> {
     /// implicit instantiation; `None` for an explicit specialization or a
     /// non-templated variable.
     pub(crate) fn var_instantiation_linkage(&self, first: DeclId) -> Option<Linkage> {
-        let ast = self.ast;
-        let explicit = |k: SpecKind| k == SpecKind::ExplicitInstantiationDefinition;
-        match ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, i)) => {
-                let m = ast.templates.member_spec(i)?;
-                if m.kind == SpecKind::ExplicitSpecialization
-                    || ast.has_written_out_of_class_member_def(first)
-                {
-                    return None;
-                }
-                if explicit(m.kind)
-                    || self.explicit_inst_kind(first)
-                        == Some(SpecKind::ExplicitInstantiationDefinition)
-                {
-                    Some(Linkage::WeakOdr)
-                } else {
-                    Some(Linkage::LinkOnceOdr)
-                }
-            }
-            Some((TemplLinkKind::Specialization, _)) => match ast.spec_info(first)?.1.kind {
-                SpecKind::ExplicitSpecialization
-                    if ast.class_scope_specialization_pattern(first).is_some() =>
-                {
-                    Some(Linkage::LinkOnceOdr)
-                }
-                SpecKind::ExplicitSpecialization => None,
-                k if explicit(k) => Some(Linkage::WeakOdr),
-                _ => Some(Linkage::LinkOnceOdr),
-            },
-            _ => None,
-        }
+        use kiln_abi::emission::VariableInstantiation;
+        self.em().var_instantiation_linkage(first).map(|kind| match kind {
+            VariableInstantiation::Implicit => Linkage::LinkOnceOdr,
+            VariableInstantiation::Explicit => Linkage::WeakOdr,
+        })
     }
 
     /// A function-local `static` variable (clang `EmitStaticVarDecl`).

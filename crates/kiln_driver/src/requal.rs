@@ -339,6 +339,46 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
     }
 
+    /// Diagnostic-only multi-hazard query for a TU-wide placement cut using
+    /// this session's configured [`PlacementOptions`] (spec/ast.md §4.3.1,
+    /// WP-5294).
+    #[must_use]
+    pub fn placement_hazards(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> crate::placement::PlacementHazardReport {
+        crate::placement::placement_hazards(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            offset,
+            self.placement_options(),
+        )
+    }
+
+    /// Diagnostic-only multi-hazard query for a scoped placement cut relative
+    /// to `outer` using this session's configured [`PlacementOptions`]
+    /// (spec/ast.md §4.3.1, WP-5294).
+    #[must_use]
+    pub fn placement_hazards_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> crate::placement::PlacementHazardReport {
+        crate::placement::placement_hazards_in(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            offset,
+            outer,
+            self.placement_options(),
+        )
+    }
+
     /// All plain token-paste products assumed absent under A7 by placement,
     /// split-cut and added using-directive checks during session construction.
     /// A numerical or leaf product can use A7 without adding a name. Consult
@@ -3108,15 +3148,17 @@ fn check_split_member_class_placement(
         .projected_owner(record.declaration)
         .map_err(lookup_refusal)?
         .ok_or(R::QualifierUnstable)?;
-    if let Some((_, spec)) = ast.spec_info(record.declaration) {
-        if namespace != NsRef::Real(record.namespace) {
-            return Err(R::MemberSpecialization);
-        }
-        member::check_retained_specialized_owner(
+    // Split projection checks every written specialization against the
+    // primary's projected owner. Separately prove that the untouched class
+    // suffix still selects this particular specialization.
+    if ast.spec_info(record.declaration).is_some()
+        || ast.partial_spec_info(record.declaration).is_some()
+    {
+        member::check_specialized_owner(
             session,
             member_and_class,
             record.declaration,
-            spec,
+            namespace != NsRef::Real(record.namespace),
         )?;
     }
     for &d in &record.definitions {

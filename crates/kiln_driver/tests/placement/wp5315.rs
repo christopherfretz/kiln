@@ -575,7 +575,18 @@ fn wp5315_products_from_headers_are_in_the_receipt() {
     for compat in COMPATS {
         for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
             with_front_end(&dir, compat, &[], &source, scope, |u| {
-                replay(&u, before(&source, "int end"), &[], &["item_One", "item_Two"]);
+                let cut = before(&source, "int end");
+                replay(&u, cut, &[], &["item_One", "item_Two"]);
+                // Receipt propagation follows include hashes. Diagnostics
+                // point into the originating live or scratch header.
+                for (allowed, file) in [("item_One", "other.h"), ("item_Two", "live.h")] {
+                    let opts = PlacementOptions::off().with_a7_allowlist([allowed]);
+                    let report = u.hazards(cut, &opts);
+                    assert_eq!(report.hazards.len(), 1, "{report:?}");
+                    let site = report.hazards[0].raising_site.as_ref().unwrap();
+                    assert!(site.file.ends_with(file), "{report:?}");
+                    assert_eq!(site.byte_range, (4, 6));
+                }
             });
         }
     }
@@ -676,8 +687,8 @@ fn wp5315_name_absence_is_verified_in_each_command() {
 #[test]
 fn wp5315_forwarded_integer_suffix_in_a_condition() {
     let dir = scratch::scratch("wp5315-forwarded-suffix");
-    // WP-5333 keeps pieces local to the test even when helpers forward
-    // non-literals. An unrelated product is still eligible for closure.
+    // Changing the suffix bindings cannot supply item_Info. JOIN and U
+    // still reach a common site, with or without the explicit bindings.
     let helpers = "#define JOIN(a,b) a##b\n#define ADD_U(v,suffix) JOIN(v##U, suffix)\n#define SUFFIX LL\n#define UINT_C(v) ADD_U(v, SUFFIX)\n";
     let use_site = "#if LIMIT > 0\n#endif\n";
     for (label, defs, limit) in [
@@ -693,50 +704,111 @@ fn wp5315_forwarded_integer_suffix_in_a_condition() {
             "UINT_C(2)",
         ),
     ] {
-        // JOIN and U occur together in the reached lists. JOINU must
-        // be refused even though no written identifier spells that name.
-        for (body, arg, product, open) in
-            [("item_##x", "Info", "item_Info", false), ("J##x", "OINU", "JOINU", true)]
-        {
-            let fixed = format!("#define MK(x) {body}\n");
-            let guarded = format!("#if 1\n{fixed}#endif\n");
-            for (definition, conditional) in [(&guarded, true), (&fixed, false)] {
-                let source = format!(
-                    "{defs}#define LIMIT {limit}\n{use_site}{definition}namespace n {{ int MK({arg}); int end(); }}"
-                );
-                let input = source.as_str();
-                native(&dir, input, &[]);
-                for compat in COMPATS {
-                    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
-                        with_front_end(&dir, compat, &[], input, scope, |u| {
-                            let cut = before(input, "int end");
-                            let opts = PlacementOptions::off().with_a7_discover_all();
-                            if open {
-                                assert!(u.at_opts(cut, &opts).is_err(), "{label} {scope:?}");
-                                assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
-                            } else if conditional {
-                                replay(&u, cut, &[], &[product]);
-                            } else {
-                                let baseline = u.at_opts(cut, &PlacementOptions::off()).unwrap();
-                                assert!(baseline.assumed_paste_products.is_none());
-                                assert_eq!(u.at_opts(cut, &opts), Ok(baseline));
-                            }
-                            if scope == PpRecordScope::Full {
-                                let result =
-                                    macro_name_status(u.ast, u.sm, u.pp, &[product], &opts);
-                                let expected = if open {
-                                    MacroNameStatus::Unknown(
-                                        super::UnknownNeutralityReason::DerivedTest,
-                                    )
+        for bound in [false, true] {
+            let defs = if bound {
+                format!(
+                    "#define LL LL\n#define STEM STEM\n#define U U\n#define OTHER_ OTHER_\n{}",
+                    defs.replace(
+                        "#if 1\n#define JOIN(a,b) a##b\n#else",
+                        "#define JOIN(a,b) a##b\n#if 0"
+                    )
+                )
+            } else {
+                defs.clone()
+            };
+            // JOIN and U occur together in the reached lists. JOINU must
+            // be refused even though no written identifier spells that name.
+            for (body, arg, product, open) in
+                [("item_##x", "Info", "item_Info", false), ("J##x", "OINU", "JOINU", true)]
+            {
+                let fixed = format!("#define MK(x) {body}\n");
+                let guarded = format!("#if 1\n{fixed}#endif\n");
+                for (definition, conditional) in [(&guarded, true), (&fixed, false)] {
+                    let source = format!(
+                        "{defs}#define LIMIT {limit}\n{use_site}{definition}namespace n {{ int MK({arg}); int end(); }}"
+                    );
+                    let input = source.as_str();
+                    native(&dir, input, &[]);
+                    for compat in COMPATS {
+                        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                            with_front_end(&dir, compat, &[], input, scope, |u| {
+                                let cut = before(input, "int end");
+                                let opts = PlacementOptions::off().with_a7_discover_all();
+                                if open {
+                                    assert!(u.at_opts(cut, &opts).is_err(), "{label} {scope:?}");
+                                    assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
+                                } else if conditional {
+                                    replay(&u, cut, &[], &[product]);
                                 } else {
-                                    MacroNameStatus::Absent
-                                };
-                                assert_eq!(result[0].verdict, expected, "{label}");
-                            }
-                        });
+                                    let baseline =
+                                        u.at_opts(cut, &PlacementOptions::off()).unwrap();
+                                    assert!(baseline.assumed_paste_products.is_none());
+                                    assert_eq!(u.at_opts(cut, &opts), Ok(baseline));
+                                }
+                                if scope == PpRecordScope::Full {
+                                    let result =
+                                        macro_name_status(u.ast, u.sm, u.pp, &[product], &opts);
+                                    let expected = if open {
+                                        MacroNameStatus::Unknown(
+                                            super::UnknownNeutralityReason::DerivedTest,
+                                        )
+                                    } else {
+                                        MacroNameStatus::Absent
+                                    };
+                                    assert_eq!(result[0].verdict, expected, "{label}");
+                                }
+                            });
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+#[path = "wp5315_c_prime.rs"]
+mod c_prime;
+
+#[path = "wp5315_r4.rs"]
+mod r4;
+
+// [cpp.include], [cpp.concat]. Both skipped includes follow the cut, so
+// only Rule E visits them. MK needs A5 even after A7 closes its paste.
+// Refusing the first product must not hide the second header's diagnostic.
+#[test]
+fn wp5315_rule_e_after_cut() {
+    let dir = scratch::scratch("wp5315-rule-e");
+    std::fs::write(dir.join("one.h"), "int MK(One);\n").unwrap();
+    std::fs::write(dir.join("two.h"), "int MK(Two);\n").unwrap();
+    let src = format!("{OPEN}int end();\n#if 0\n#include \"one.h\"\n#include \"two.h\"\n#endif\n");
+    let cut = before(&src, "int end");
+    native(&dir, &src, &[]);
+    for compat in COMPATS {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(&dir, compat, &[], &src, scope, |u| {
+                replay(&u, cut, &["MK"], &["item_One", "item_Two"]);
+                for (allowed, files) in [
+                    ("other", &["one.h", "two.h"][..]),
+                    ("item_One", &["two.h"][..]),
+                    ("item_Two", &["one.h"][..]),
+                ] {
+                    let opts =
+                        PlacementOptions::with_a5_allowlist(["MK"]).with_a7_allowlist([allowed]);
+                    let report = u.hazards(cut, &opts);
+                    assert_eq!(report.verdict, Err(super::R::UnknownText));
+                    assert_eq!(report.verdict, u.at_opts(cut, &opts));
+                    assert_eq!(report.hazards.len(), files.len(), "{report:?}");
+                    for (row, &file) in report.hazards.iter().zip(files) {
+                        assert_eq!(row.rule, super::PlacementHazardRule::R2UnstableMacro);
+                        assert_eq!(row.reason, super::R::UnknownText);
+                        assert!(row.waived_by.is_empty());
+                        let site = row.raising_site.as_ref().unwrap();
+                        assert!(Path::new(&site.file).ends_with(file), "{report:?}");
+                        assert_eq!(site.byte_range, (4, 6));
+                        assert_eq!(site.line, 1);
+                    }
+                }
+            });
         }
     }
 }

@@ -13,6 +13,7 @@ pub(super) struct Directive {
     arm: CondWitness,
     location: Option<(String, (u32, u32))>,
     kind: SkippedDefinitionKind,
+    phase_sensitive: bool,
 }
 
 impl NameTable {
@@ -25,17 +26,27 @@ impl NameTable {
         arm: Option<CondWitness>,
     ) {
         let Some(arm) = arm else { return };
+        let mut phase_sensitive = false;
         let location = sm.offset_of(hash).and_then(|(file, start)| {
             let path = sm.file_name(file);
             if !CondArmMap::has_stable_file_name(path) {
                 return None;
             }
             let end = directive_line_trimmed_end(sm.text(file), start as usize)?;
+            let written = sm.text(file).get(start as usize..end)?;
+            // The physical line need not be the directive after trigraph
+            // replacement, splicing or a multiline comment ([lex.phases]).
+            phase_sensitive = written.contains("??") || written.contains(['\n', '\r']);
             Some((path.to_owned(), (start, u32::try_from(end).ok()?)))
         });
         let kind =
             if define { SkippedDefinitionKind::Define } else { SkippedDefinitionKind::Undef };
-        self.entries.entry(name).or_default().reduced.push(Directive { arm, location, kind });
+        self.entries.entry(name).or_default().reduced.push(Directive {
+            arm,
+            location,
+            kind,
+            phase_sensitive,
+        });
     }
 }
 
@@ -43,10 +54,26 @@ impl NameEntry {
     // The live annotation still needs the declaration-position and operand
     // checks of WP-5309. Dropping alternate definitions cannot prove either.
     fn needs_annotation_proof(&self, syms: &Interner) -> bool {
+        self.deprecation_candidate
+            || self.is_open()
+                && !self.reduced.is_empty()
+                && self.live_first_canon.as_ref().is_some_and(|def| {
+                    !def.tokens.is_empty() && super::export_annotation::recognized(syms, def)
+                })
+    }
+
+    // WP-5317 owns guarded fallbacks for an open literal. Dropping
+    // another definition cannot establish the guard or audit its body.
+    // A sibling selector, unlike a fallback, also controls the live row.
+    fn independent_literal_fallback(&self, sm: &SourceManager, pp: &PpRecord) -> bool {
         self.is_open()
-            && !self.reduced.is_empty()
-            && self.live_first_canon.as_ref().is_some_and(|def| {
-                !def.tokens.is_empty() && super::export_annotation::recognized(syms, def)
+            && self.live_first_canon.as_ref().is_some_and(|d| {
+                !d.func_like && matches!(d.tokens.as_slice(), [super::CanonTok::PpNumber(_)])
+            })
+            && self.reduced.iter().any(|row| {
+                !self.executed.iter().any(|&(_, hash)| {
+                    pp.cond_at(sm, hash).and_then(|c| pp.cond(c).opener()) == Some(row.arm.0)
+                })
             })
     }
 
@@ -60,6 +87,19 @@ impl NameEntry {
         // The ordinary table can also use a skipped definition without
         // a retry. It needs the same whole-command preprocessing check.
         if !self.reduced.is_empty() && pp.has_preprocessing_error() {
+            return A6Deps::Conflict;
+        }
+        // WP-5313 does not credit phase-sensitive directive text.
+        if self.reduced.iter().any(|row| row.phase_sensitive) {
+            return A6Deps::Conflict;
+        }
+        // WP-5325 checks the order, source and arm of every skipped
+        // undefinition of an object. Keep the function-wrapper retry.
+        if self.reduced.iter().any(|row| row.kind == SkippedDefinitionKind::Undef) {
+            if self.live_first_canon.as_ref().is_some_and(|d| !d.func_like) {
+                return A6Deps::Conflict;
+            }
+        } else if self.independent_literal_fallback(sm, pp) {
             return A6Deps::Conflict;
         }
         let mut deps = if self.a6_macro_arm_unknown { A6Deps::Unknown } else { A6Deps::None };
@@ -230,7 +270,9 @@ impl Use<'_> {
             return None;
         }
         while i < end {
-            let args = super::scan_macro_group(events, i, self.syms, live, va_opt, false);
+            let args = super::scan_macro_group(
+                events, i, self.syms, live, va_opt, false, None, None, false, None,
+            );
             if args.stopped_early
                 || args.end_i <= i
                 || args.end_i > end
@@ -255,11 +297,21 @@ impl Use<'_> {
 /// removed when the table also records an executed user definition.
 pub(super) fn neutrality(
     ast: &super::Ast,
-    sm: &SourceManager,
-    pp: &PpRecord,
+    macro_index: &super::NeutralityIndex<'_>,
     name: &str,
     options: &super::PlacementOptions,
 ) -> Option<A6Deps> {
+    let (sm, pp) = (macro_index.sm, macro_index.pp);
+    // WP-5318 proves the live enumerator target only. A skipped
+    // definition of the alias itself still blocks this route.
+    if macro_index
+        .defs_by_name
+        .get(name)?
+        .iter()
+        .any(|d| super::enum_alias::prove_def(macro_index, name, d))
+    {
+        return None;
+    }
     if pp.has_preprocessing_error() {
         return None;
     }
