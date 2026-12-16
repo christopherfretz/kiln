@@ -10,9 +10,10 @@ use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::super::MAX_DEPTH;
 use super::{
-    IdentityMode, MAX_DEPTH, NamespaceRename, encode, encode_overload_signature, identity_parent,
-    namespace_path, valid_rename,
+    NamespaceRename, encode, encode_overload_signature, identity_parent, namespace_path,
+    valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
@@ -59,7 +60,6 @@ pub enum DeclIdentityMoveError {
 /// entities in signatures and template arguments use their own placement.
 pub struct DeclIdentityMove<'a> {
     ast: &'a Ast,
-    sm: &'a SourceManager,
     pub(super) rename: NamespaceRename<'a>,
     moved: FxHashSet<DeclId>,
     retained: FxHashSet<DeclId>,
@@ -87,7 +87,7 @@ impl<'a> DeclIdentityMove<'a> {
     /// a competing identity, or insufficient identity evidence.
     pub fn new(
         ast: &'a Ast,
-        sm: &'a SourceManager,
+        _sm: &'a SourceManager,
         rename: NamespaceRename<'a>,
         moved: &[DeclId],
         retained_specializations: &[DeclId],
@@ -97,7 +97,6 @@ impl<'a> DeclIdentityMove<'a> {
         }
         let mut plan = Self {
             ast,
-            sm,
             rename,
             moved: FxHashSet::default(),
             retained: FxHashSet::default(),
@@ -266,16 +265,7 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// Returns `Unkeyable` when the declaration lacks identity evidence.
     pub fn declaration_key(&self, d: DeclId) -> Result<Box<[u8]>, DeclIdentityMoveError> {
-        encode(self.ast, self.sm, d, self.mode()).ok_or(DeclIdentityMoveError::Unkeyable(d))
-    }
-
-    fn mode(&self) -> IdentityMode<'_> {
-        IdentityMode {
-            rename: None,
-            movement: Some(self),
-            unknown_placement: None,
-            requirements: Vec::new(),
-        }
+        encode(self.ast, d, None, Some(self)).ok_or(DeclIdentityMoveError::Unkeyable(d))
     }
 
     fn selection(&self, d: DeclId) -> Option<DeclId> {
@@ -432,16 +422,9 @@ impl<'a> DeclIdentityMove<'a> {
                 return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
             }
             let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
-            let existing_shape =
-                encode_overload_signature(ast, self.sm, existing, self.mode(), ambiguity)?;
+            let existing_shape = encode_overload_signature(ast, existing, self, ambiguity)?;
             if incoming_shape.is_none() {
-                incoming_shape = Some(encode_overload_signature(
-                    ast,
-                    self.sm,
-                    incoming,
-                    self.mode(),
-                    ambiguity,
-                )?);
+                incoming_shape = Some(encode_overload_signature(ast, incoming, self, ambiguity)?);
             }
             if incoming_shape.as_ref() == Some(&existing_shape) {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });

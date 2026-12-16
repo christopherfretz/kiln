@@ -208,6 +208,8 @@ fn header_inline_is_a_pattern() {
     }
 }
 
+#[path = "providers/deep_identity.rs"]
+mod deep_identity;
 #[path = "providers/nesting.rs"]
 mod nesting;
 #[path = "providers/variant_members.rs"]

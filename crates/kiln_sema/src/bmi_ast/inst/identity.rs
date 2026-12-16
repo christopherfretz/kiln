@@ -1,17 +1,34 @@
 //! Declaration identities for independently parsed translation units.
 
+use kiln_ast::consts::{ConstValue, MemberKind, PtrBase, Scalar};
 use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass};
 use kiln_ast::expr::{ExprFlags, ExprKind};
-use kiln_ast::ids::{NnsId, RawId, TemplateNameId, TemplateParamListId};
+use kiln_ast::ids::{
+    ArgListId, ListId, NnsId, RawId, StringLitId, TemplateNameId, TemplateParamListId, TypeId,
+};
 use kiln_ast::linkage::{LanguageLinkage, Linkage};
 use kiln_ast::names::{DeclName, DeclNameKind};
-use kiln_ast::types::{ArgView, Nns, TemplateName, TypeView};
-use kiln_ast::{Ast, DeclId, ExprId, QualType};
+use kiln_ast::reflect::Reflectee;
+use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateName, TypeView};
+use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType};
+use kiln_source::SourceManager;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
-use kiln_source::{FileId, SourceManager};
 
-use super::{KeyCx, MAX_DEPTH, put_bytes, put_u32};
+use super::super::{
+    TAG_AGGREGATE_EX, TAG_MEMBER_NULL, TAG_MEMBER_POINTER, TAG_POINTER, TAG_REFLECTION,
+    carried_value, put_bytes, put_u32, put_value, put_var,
+};
+use super::{
+    ARG_PACK, ARG_TEMPLATE, ARG_TYPE, ARG_VALUE, BASE_CONST, BASE_DECL, BASE_FUNCTION,
+    BASE_PARAM_OBJECT, BASE_TEMPORARY, BASE_TYPE_INFO, ENT_MEMBER, ENT_PATTERN, ENT_SPEC, ENT_TU,
+    REFL_ALIAS, REFL_ALIAS_SPEC, REFL_TYPE, TY_ARRAY, TY_ATOMIC, TY_BITINT, TY_BUILTIN, TY_COMPLEX,
+    TY_ENUM, TY_FUNCTION, TY_INCOMPLETE_ARRAY, TY_LREF, TY_MEMBER_POINTER, TY_POINTER, TY_RECORD,
+    TY_RREF, TY_VECTOR,
+};
 
+#[cfg(test)]
+mod cycle_tests;
 mod expressions;
 mod movement;
 mod written;
@@ -19,6 +36,8 @@ pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
 
 const ENT_IDENTITY: u8 = b'I';
 const ENT_NAMESPACE: u8 = b'N';
+/// Canonical post-order back-reference to a previously emitted entity key.
+const ENT_BACKREF: u8 = b'R';
 const TY_DEPENDENT_ARRAY: u8 = 21;
 const TY_PARAMETER: u8 = 14;
 const TY_SPECIALIZATION: u8 = 15;
@@ -41,16 +60,68 @@ pub struct NamespaceRename<'a> {
     pub to: &'a [&'a str],
 }
 
-/// The client variant of the BMI entity encoder. Replay positions have
-/// no meaning across edits, so the declaration leaves need semantic
-/// paths and overload signatures.
-pub(super) struct IdentityMode<'a> {
+/// Active recursion node on the explicit work stack, guarding against cyclic
+/// AST links without imposing an arbitrary nesting depth cap.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum ActiveNode {
+    Decl(DeclId, Option<bool>),
+    Type(TypeId),
+    Args(ArgListId),
+    Nns(NnsId),
+    Expr(ExprId),
+    Value(ConstValueId),
+    Head(TemplateParamListId),
+}
+
+/// One deferred unit of work for the iterative identity encoder.
+pub(super) enum Work {
+    Byte(u8),
+    U32(u32),
+    U64(u64),
+    Var(u64),
+    Sym(Symbol),
+    StringLit(StringLitId),
+    Ent { d: DeclId, moved: Option<bool> },
+    Args(ArgListId),
+    Ty(QualType),
+    Value(ConstValueId),
+    Expr(ExprId),
+    OptExpr(Option<ExprId>),
+    Nns(NnsId),
+    UsingScope(NnsId),
+    Head(TemplateParamListId),
+    TemplateName(TemplateNameId),
+    WrittenName(DeclId),
+    Shadow { d: DeclId, using: DeclId, moved: Option<bool> },
+    Function { pattern: DeclId, templated: bool, moved: Option<bool> },
+    FnSig { pattern: DeclId, templated: bool, overload_only: bool },
+    PtrBase(PtrBase),
+    Reflectee(Reflectee),
+    PopActive(ActiveNode),
+    FinishEntSub { key: (DeclId, Option<bool>), start: usize },
+    PopRequirement,
+}
+
+/// Iterative, cycle-safe client encoder for cross-parse declaration identities.
+/// Replay positions have no meaning across edits, so declaration leaves carry
+/// semantic paths and overload signatures instead of source locations.
+pub(super) struct IdentityCx<'a> {
+    pub(super) ast: &'a Ast,
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
     /// The entity whose placement prevents a signature comparison.
     unknown_placement: Option<DeclId>,
     /// Local requires-expression binders, from outermost to innermost.
-    requirements: Vec<kiln_ast::ids::ListId>,
+    pub(super) requirements: Vec<ListId>,
+    pub(super) out: Vec<u8>,
+    pub(super) work: Vec<Work>,
+    active: FxHashSet<ActiveNode>,
+    /// Memo from `(canonical_decl, effective_moved)` to assigned entity
+    /// substitution id (only read/written while `requirements` is empty).
+    sub_by_decl: FxHashMap<(DeclId, Option<bool>), u32>,
+    /// Canonical byte-level deduplication table for post-order entity keys.
+    sub_by_bytes: FxHashMap<Box<[u8]>, u32>,
+    next_sub: u32,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -66,7 +137,7 @@ pub(super) struct IdentityMode<'a> {
 /// unchanged namespace under the replacement prefix.
 pub fn decl_identity_key(
     ast: &Ast,
-    sm: &SourceManager,
+    _sm: &SourceManager,
     d: DeclId,
     rename: Option<NamespaceRename<'_>>,
 ) -> Option<Box<[u8]>> {
@@ -74,12 +145,7 @@ pub fn decl_identity_key(
     if rename.is_some_and(|r| !valid_rename(r)) {
         return None;
     }
-    encode(
-        ast,
-        sm,
-        d,
-        IdentityMode { rename, movement: None, unknown_placement: None, requirements: Vec::new() },
-    )
+    encode(ast, d, rename, None)
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -90,44 +156,38 @@ fn valid_rename(r: NamespaceRename<'_>) -> bool {
 
 fn encode<'a>(
     ast: &'a Ast,
-    sm: &'a SourceManager,
     d: DeclId,
-    mode: IdentityMode<'a>,
+    rename: Option<NamespaceRename<'a>>,
+    movement: Option<&'a DeclIdentityMove<'a>>,
 ) -> Option<Box<[u8]>> {
     if d.index() as usize > ast.decls.len() {
         return None;
     }
-    let mut cx = KeyCx::key(ast, sm, |_| None, Vec::new());
-    cx.identity = Some(mode);
-    cx.ent(d, 0)?;
-    cx.room(0)?;
+    let mut cx = IdentityCx::new(ast, rename, movement);
+    cx.work.push(Work::Ent { d, moved: None });
+    cx.run()?;
     Some(cx.out.into_boxed_slice())
 }
 
 fn encode_overload_signature<'a>(
     ast: &'a Ast,
-    sm: &'a SourceManager,
     d: DeclId,
-    mode: IdentityMode<'a>,
+    movement: &'a DeclIdentityMove<'a>,
     unavailable: DeclIdentityMoveError,
 ) -> Result<Box<[u8]>, DeclIdentityMoveError> {
-    let mut cx = KeyCx::key(ast, sm, |_| None, Vec::new());
-    cx.identity = Some(mode);
+    let mut cx = IdentityCx::new(ast, None, Some(movement));
     let d = ast.pattern_friend_declared(d).unwrap_or(d);
     let template = ast.template_info(d);
     let pattern = template.and_then(|t| t.pattern).unwrap_or(d);
     cx.out.push(u8::from(template.is_some()));
-    let complete = (|| {
-        if let Some(t) = template {
-            cx.identity_head(t.params, 1)?;
-        }
-        cx.identity_function_signature(pattern, template.is_some(), 1, true)?;
-        cx.room(0)
-    })();
-    complete.ok_or_else(|| {
-        cx.identity
-            .and_then(|mode| mode.unknown_placement)
-            .map_or(unavailable, DeclIdentityMoveError::Unkeyable)
+    let mark = cx.work.len();
+    if let Some(t) = template {
+        cx.work.push(Work::Head(t.params));
+    }
+    cx.work.push(Work::FnSig { pattern, templated: template.is_some(), overload_only: true });
+    cx.reverse_from(mark);
+    cx.run().ok_or_else(|| {
+        cx.unknown_placement.map_or(unavailable, DeclIdentityMoveError::Unkeyable)
     })?;
     Ok(cx.out.into_boxed_slice())
 }
@@ -139,39 +199,170 @@ fn identity_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
     kiln_abi::mangle::local_extern_ns(ast, d).or_else(|| ast.semantic_parent(d))
 }
 
-impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
+impl<'a> IdentityCx<'a> {
+    fn new(
+        ast: &'a Ast,
+        rename: Option<NamespaceRename<'a>>,
+        movement: Option<&'a DeclIdentityMove<'a>>,
+    ) -> Self {
+        Self {
+            ast,
+            rename,
+            movement,
+            unknown_placement: None,
+            requirements: Vec::new(),
+            out: Vec::new(),
+            work: Vec::with_capacity(32),
+            active: FxHashSet::default(),
+            sub_by_decl: FxHashMap::default(),
+            sub_by_bytes: FxHashMap::default(),
+            next_sub: 0,
+        }
+    }
+
+    #[inline]
+    pub(super) fn reverse_from(&mut self, mark: usize) {
+        self.work[mark..].reverse();
+    }
+
+    fn run(&mut self) -> Option<()> {
+        while let Some(item) = self.work.pop() {
+            match item {
+                Work::Byte(b) => self.out.push(b),
+                Work::U32(v) => put_u32(&mut self.out, v),
+                Work::U64(v) => self.out.extend_from_slice(&v.to_le_bytes()),
+                Work::Var(v) => put_var(&mut self.out, v),
+                Work::Sym(s) => self.identity_symbol(s)?,
+                Work::StringLit(id) => {
+                    let (_, bytes) = self.ast.strings.get(id);
+                    put_bytes(&mut self.out, bytes);
+                }
+                Work::Ent { d, moved } => self.step_ent(d, moved)?,
+                Work::Args(l) => self.step_args(l)?,
+                Work::Ty(q) => self.step_ty(q)?,
+                Work::Value(v) => self.step_value(v)?,
+                Work::Expr(e) => self.step_expr(e)?,
+                Work::OptExpr(e) => {
+                    self.out.push(u8::from(e.is_some()));
+                    if let Some(expr) = e {
+                        self.work.push(Work::Expr(expr));
+                    }
+                }
+                Work::Nns(nns) => self.step_nns(nns)?,
+                Work::UsingScope(nns) => self.step_using_scope(nns)?,
+                Work::Head(head) => self.step_head(head)?,
+                Work::TemplateName(name) => self.step_template_name(name)?,
+                Work::WrittenName(d) => self.step_written_name(d)?,
+                Work::Shadow { d, using, moved } => self.step_shadow(d, using, moved)?,
+                Work::Function { pattern, templated, moved } => {
+                    self.step_function(pattern, templated, moved);
+                }
+                Work::FnSig { pattern, templated, overload_only } => {
+                    self.step_function_signature(pattern, templated, overload_only)?;
+                }
+                Work::PtrBase(base) => self.step_ptr_base(base)?,
+                Work::Reflectee(r) => self.step_reflectee(r)?,
+                Work::PopActive(node) => {
+                    self.active.remove(&node);
+                }
+                Work::FinishEntSub { key, start } => {
+                    let bytes = &self.out[start..];
+                    if let Some(&existing) = self.sub_by_bytes.get(bytes) {
+                        self.out.truncate(start);
+                        self.out.push(ENT_BACKREF);
+                        put_var(&mut self.out, u64::from(existing));
+                        self.sub_by_decl.insert(key, existing);
+                    } else {
+                        let id = self.next_sub;
+                        self.next_sub = self.next_sub.checked_add(1)?;
+                        self.sub_by_bytes.insert(Box::<[u8]>::from(bytes), id);
+                        self.sub_by_decl.insert(key, id);
+                    }
+                }
+                Work::PopRequirement => {
+                    self.requirements.pop();
+                }
+            }
+        }
+        Some(())
+    }
+
     /// Keep inherited placement, or resolve a new entity's placement when
     /// encoding a selective move. An absent selective rule carries no flag.
     #[allow(clippy::option_option, reason = "unknown placement vs. no selective move")]
-    pub(super) fn identity_placement(
-        &mut self,
-        d: DeclId,
-        inherited: Option<bool>,
-    ) -> Option<Option<bool>> {
+    fn identity_placement(&mut self, d: DeclId, inherited: Option<bool>) -> Option<Option<bool>> {
         if inherited.is_some() {
             return Some(inherited);
         }
-        let Some(mode) = self.identity.as_mut() else { return Some(None) };
-        let Some(movement) = mode.movement else { return Some(None) };
+        let Some(movement) = self.movement else { return Some(None) };
         let moved = movement.is_moved(d);
         if moved.is_none() {
-            mode.unknown_placement = Some(d);
+            self.unknown_placement = Some(d);
         }
         moved.map(Some)
     }
 
-    pub(super) fn identity_decl(
-        &mut self,
-        d: DeclId,
-        depth: u32,
-        moved: Option<bool>,
-    ) -> Option<()> {
-        self.room(depth)?;
+    fn step_ent(&mut self, d: DeclId, moved: Option<bool>) -> Option<()> {
+        let ast = self.ast;
+        let is_shadow = ast.shadow_using(d).is_some();
+        let canonical = if is_shadow { d } else { ast.entity_key(d) };
+        let moved = self.identity_placement(canonical, moved)?;
+        if !is_shadow && canonical == ast.tu {
+            self.out.push(ENT_TU);
+            return Some(());
+        }
+        let can_sub = self.requirements.is_empty();
+        let sub_key = (canonical, moved);
+        if can_sub && let Some(&id) = self.sub_by_decl.get(&sub_key) {
+            self.out.push(ENT_BACKREF);
+            put_var(&mut self.out, u64::from(id));
+            return Some(());
+        }
+        let active_node = ActiveNode::Decl(canonical, moved);
+        if !self.active.insert(active_node) {
+            return None;
+        }
+        let start = self.out.len();
+        let mark = self.work.len();
+        if is_shadow {
+            self.push_identity_decl(canonical, moved)?;
+        } else if let Some(lambda) = ast.closure_lambda(canonical) {
+            self.push_identity_closure(canonical, lambda)?;
+        } else if ast.partial_spec_info(canonical).is_some() {
+            self.push_identity_partial(canonical, moved)?;
+        } else if let Some((_, s)) = ast.spec_info(canonical) {
+            let (template, args) = (s.template, s.args);
+            self.out.push(ENT_SPEC);
+            self.out.push(ast.decls.get(canonical).kind() as u8);
+            self.work.push(Work::Ent { d: template, moved });
+            self.work.push(Work::Args(ast.types.canonical_args(args)));
+        } else {
+            let inst = ast
+                .member_spec_info(canonical)
+                .map(|(_, m)| (ENT_MEMBER, m.instantiated_from))
+                .or_else(|| {
+                    ast.templates.instantiated_from_map(canonical).map(|p| (ENT_PATTERN, p))
+                });
+            if let Some((tag, pattern)) = inst {
+                self.push_identity_inst_decl(canonical, pattern, tag, moved)?;
+            } else {
+                self.push_identity_decl(canonical, moved)?;
+            }
+        }
+        self.work.push(Work::PopActive(active_node));
+        if can_sub {
+            self.work.push(Work::FinishEntSub { key: sub_key, start });
+        }
+        self.reverse_from(mark);
+        Some(())
+    }
+
+    fn push_identity_decl(&mut self, d: DeclId, moved: Option<bool>) -> Option<()> {
         let ast = self.ast;
         let node = ast.decls.get(d);
         let kind = node.kind();
         if kind == DeclKind::Namespace {
-            return self.identity_namespace(d, moved);
+            return self.write_identity_namespace(d, moved);
         }
         // A pattern friend can anchor a later namespace declaration.
         // Use the ordinary declaration's signature, parameter depths
@@ -226,6 +417,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     | DeclKind::TypeAlias
                     | DeclKind::NamespaceAlias
                     | DeclKind::Using
+                    | DeclKind::BuiltinTemplate
             )
         {
             return None;
@@ -242,39 +434,34 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         ]);
         put_bytes(&mut self.out, ast.module_attachment(pattern).unwrap_or("").as_bytes());
         if linkage != LanguageLinkage::C {
-            self.ent_placed(parent, depth + 1, moved)?;
+            self.work.push(Work::Ent { d: parent, moved });
         }
-        self.written_name(d, depth + 1)?;
+        self.work.push(Work::WrittenName(d));
 
         if let Some(using) = shadow {
-            return self.identity_shadow(d, using, depth + 1, moved);
+            self.work.push(Work::Shadow { d, using, moved });
+            return Some(());
         }
-
         if kind == DeclKind::Using {
-            return self.identity_using_scope(ast.using_qualifier(d)?, depth + 1);
+            self.work.push(Work::UsingScope(ast.using_qualifier(d)?));
+            return Some(());
         }
         if linkage == LanguageLinkage::C {
             return Some(());
         }
         let head =
             template.or_else(|| ast.described_template(pattern).and_then(|t| ast.template_info(t)));
-        self.out.push(u8::from(head.is_some()));
+        self.work.push(Work::Byte(u8::from(head.is_some())));
         if let Some(template) = head {
-            self.identity_head(template.params, depth + 1)?;
+            self.work.push(Work::Head(template.params));
         }
         if function {
-            self.identity_function(pattern, head.is_some(), depth + 1, moved)?;
+            self.work.push(Work::Function { pattern, templated: head.is_some(), moved });
         }
         Some(())
     }
 
-    fn identity_function(
-        &mut self,
-        pattern: DeclId,
-        templated: bool,
-        depth: u32,
-        moved: Option<bool>,
-    ) -> Option<()> {
+    fn step_function(&mut self, pattern: DeclId, templated: bool, moved: Option<bool>) {
         let ast = self.ast;
         let definition = ast.definition(pattern).unwrap_or(pattern);
         // A friend defined in a class template can have that class's
@@ -291,17 +478,18 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                         || ast.partial_spec_info(owner).is_some())
             });
         self.out.push(u8::from(friend_owner.is_some()));
+        let mark = self.work.len();
         if let Some(owner) = friend_owner {
-            self.ent_placed(owner, depth, moved)?;
+            self.work.push(Work::Ent { d: owner, moved });
         }
-        self.identity_function_signature(pattern, templated, depth, false)
+        self.work.push(Work::FnSig { pattern, templated, overload_only: false });
+        self.reverse_from(mark);
     }
 
-    fn identity_function_signature(
+    fn step_function_signature(
         &mut self,
         pattern: DeclId,
         templated: bool,
-        depth: u32,
         overload_only: bool,
     ) -> Option<()> {
         let ast = self.ast;
@@ -322,56 +510,59 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             self.out.extend_from_slice(&info.bits().to_le_bytes());
             self.out.push(u8::from(function.spec.has_explicit_object()));
         }
+        let mark = self.work.len();
         if templated || declaration.kind() == DeclKind::CXXConversion {
-            self.ty(proto.ret(), depth)?;
+            self.work.push(Work::Ty(proto.ret()));
         }
         let params = types.params(&proto);
-        put_u32(&mut self.out, u32::try_from(params.len()).ok()?);
+        self.work.push(Work::U32(u32::try_from(params.len()).ok()?));
         for &param in params {
-            self.ty(param, depth)?;
+            self.work.push(Work::Ty(param));
         }
-        self.identity_optional_expr(ast.templates.trailing_requires.get(pattern).copied(), depth)
-    }
-
-    fn identity_shadow(
-        &mut self,
-        d: DeclId,
-        using: DeclId,
-        depth: u32,
-        moved: Option<bool>,
-    ) -> Option<()> {
-        let ast = self.ast;
-        let target = ast.strip_shadow(d);
-        let using_kind = ast.decls.get(using).kind();
-        self.out.push(using_kind as u8);
-        self.ent_placed(ast.semantic_parent(using)?, depth, moved)?;
-        match using_kind {
-            DeclKind::Using => self.identity_using_scope(ast.using_qualifier(using)?, depth)?,
-            DeclKind::UsingEnum => {}
-            _ => return None,
-        }
-        if target == d {
-            return None;
-        }
-        self.ent(target, depth)?;
-        let named = ast.shadow_named(d);
-        self.out.push(u8::from(named.is_some()));
-        if let Some(named) = named {
-            self.ent(named, depth)?;
-        }
+        self.work.push(Work::OptExpr(ast.templates.trailing_requires.get(pattern).copied()));
+        self.reverse_from(mark);
         Some(())
     }
 
-    fn identity_using_scope(&mut self, nns: NnsId, depth: u32) -> Option<()> {
+    fn step_shadow(&mut self, d: DeclId, using: DeclId, moved: Option<bool>) -> Option<()> {
         let ast = self.ast;
-        self.identity_nns(nns, depth)?;
+        let target = ast.strip_shadow(d);
+        let using_kind = ast.decls.get(using).kind();
+        let parent = ast.semantic_parent(using)?;
+        if target == d {
+            return None;
+        }
+        self.out.push(using_kind as u8);
+        let mark = self.work.len();
+        self.work.push(Work::Ent { d: parent, moved });
+        match using_kind {
+            DeclKind::Using => self.work.push(Work::UsingScope(ast.using_qualifier(using)?)),
+            DeclKind::UsingEnum => {}
+            _ => return None,
+        }
+        self.work.push(Work::Ent { d: target, moved: None });
+        let named = ast.shadow_named(d);
+        self.work.push(Work::Byte(u8::from(named.is_some())));
+        if let Some(named) = named {
+            self.work.push(Work::Ent { d: named, moved: None });
+        }
+        self.reverse_from(mark);
+        Some(())
+    }
+
+    fn step_using_scope(&mut self, nns: NnsId) -> Option<()> {
+        let ast = self.ast;
         // Keep lookup through alias and non-enclosing namespace
         // components. An ordinary namespace ancestor is already in
         // the terminal component's semantic path.
         let mut extra = Vec::new();
+        let mut seen = FxHashSet::default();
         let mut inner = nns;
-        for _ in 0..MAX_DEPTH {
-            let Some(prefix) = ast.types.nns_prefix(inner) else { break };
+        seen.insert(inner);
+        while let Some(prefix) = ast.types.nns_prefix(inner) {
+            if !seen.insert(prefix) {
+                return None;
+            }
             match ast.types.nns_view(prefix) {
                 Nns::Global => {}
                 Nns::Namespace { ns, .. }
@@ -380,13 +571,13 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             }
             inner = prefix;
         }
-        if ast.types.nns_prefix(inner).is_some() {
-            return None;
-        }
-        put_u32(&mut self.out, u32::try_from(extra.len()).ok()?);
+        let mark = self.work.len();
+        self.work.push(Work::Nns(nns));
+        self.work.push(Work::U32(u32::try_from(extra.len()).ok()?));
         for part in extra.into_iter().rev() {
-            self.identity_nns(part, depth + 1)?;
+            self.work.push(Work::Nns(part));
         }
+        self.reverse_from(mark);
         Some(())
     }
 
@@ -401,30 +592,39 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         ast.semantic_parent(decl).map(|p| ast.first(p))
     }
 
-    fn identity_nns(&mut self, nns: NnsId, depth: u32) -> Option<()> {
-        self.room(depth)?;
+    fn step_nns(&mut self, nns: NnsId) -> Option<()> {
+        let active_node = ActiveNode::Nns(nns);
+        if !self.active.insert(active_node) {
+            return None;
+        }
+        let mark = self.work.len();
         match self.ast.types.nns_view(nns) {
             Nns::Global => self.out.push(0),
             Nns::Namespace { ns, .. } => {
                 self.out.push(1);
-                self.ent(ns, depth + 1)?;
+                self.work.push(Work::Ent { d: ns, moved: None });
             }
             Nns::NamespaceAlias { alias, ns, .. } => {
                 self.out.push(2);
-                self.ent(alias, depth + 1)?;
-                self.ent(ns, depth + 1)?;
+                self.work.push(Work::Ent { d: alias, moved: None });
+                self.work.push(Work::Ent { d: ns, moved: None });
             }
             Nns::Type { ty, .. } => {
                 self.out.push(3);
-                self.ty(ty, depth + 1)?;
+                self.work.push(Work::Ty(ty));
             }
             Nns::Identifier { prefix, name } => {
                 self.out.push(4);
-                self.identity_nns(prefix?, depth + 1)?;
-                self.identity_symbol(name)?;
+                self.work.push(Work::Nns(prefix?));
+                self.work.push(Work::Sym(name));
             }
-            Nns::Splice(_) => return None,
+            Nns::Splice(_) => {
+                self.active.remove(&active_node);
+                return None;
+            }
         }
+        self.work.push(Work::PopActive(active_node));
+        self.reverse_from(mark);
         Some(())
     }
 
@@ -432,13 +632,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     // conflates overloads, and the spelling location changes across edits.
     // Recurse through the semantic owner and parameter types so a namespace
     // move can project each of them independently.
-    pub(super) fn identity_closure(
-        &mut self,
-        d: DeclId,
-        lambda: kiln_ast::ids::LambdaId,
-        depth: u32,
-    ) -> Option<()> {
-        self.room(depth)?;
+    fn push_identity_closure(&mut self, d: DeclId, lambda: kiln_ast::ids::LambdaId) -> Option<()> {
         let ast = self.ast;
         let data = ast.exprs.lambdas.get(lambda);
         if data.mangling.number == 0 {
@@ -455,42 +649,42 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             let params = ast.decls.function(owner)?.params;
             let slot = ast.lists.iter::<DeclId>(params).position(|p| p == param)?;
             self.out.push(b'A');
-            self.ent(owner, depth + 1)?;
-            put_u32(&mut self.out, u32::try_from(slot).ok()?);
+            self.work.push(Work::Ent { d: owner, moved: None });
+            self.work.push(Work::U32(u32::try_from(slot).ok()?));
         } else {
             self.out.push(b'L');
-            self.ent(ast.closure_owner(d)?, depth + 1)?;
+            self.work.push(Work::Ent { d: ast.closure_owner(d)?, moved: None });
         }
-        put_u32(&mut self.out, data.mangling.number);
-        self.out.push(u8::from(template.is_some()));
+        self.work.push(Work::U32(data.mangling.number));
+        self.work.push(Work::Byte(u8::from(template.is_some())));
         if let Some(t) = template {
-            self.identity_head(t.params, depth + 1)?;
+            self.work.push(Work::Head(t.params));
             // Itanium §5.1.8 numbers by <lambda-sig>. Only written template
             // parameters appear in that signature, so the same canonical
             // head and ordinal can describe both [](auto) and []<class T>(T).
             // The head above already encodes the length of this sequence.
             let list = ast.templates.param_list(t.params);
             for param in ast.lists.iter::<DeclId>(list.params) {
-                self.out.push(u8::from(ast.decls.get(param).has(DeclFlags::IMPLICIT)));
+                self.work.push(Work::Byte(u8::from(ast.decls.get(param).has(DeclFlags::IMPLICIT))));
             }
         }
         // A lambda's ABI signature omits the result type deduced from the body.
-        self.identity_function_signature(call, false, depth + 1, false)
+        self.work.push(Work::FnSig { pattern: call, templated: false, overload_only: false });
+        Some(())
     }
 
-    pub(super) fn identity_inst_decl(
+    fn push_identity_inst_decl(
         &mut self,
         d: DeclId,
         pattern: DeclId,
         tag: u8,
-        depth: u32,
         moved: Option<bool>,
     ) -> Option<()> {
         let ast = self.ast;
         // An instantiated block declaration names the namespace entity
         // with this substituted signature, independently of its pattern.
         if ast.is_block_scope_extern(d) {
-            return self.identity_decl(d, depth, moved);
+            return self.push_identity_decl(d, moved);
         }
         let semantic = ast.semantic_parent(d)?;
         let kind = ast.decls.get(d).kind();
@@ -503,7 +697,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             // normally in its namespace. Use its instantiated signature
             // regardless of which declaration came first.
             if !self.identity_constrained_friend(pattern) {
-                return self.identity_decl(d, depth, moved);
+                return self.push_identity_decl(d, moved);
             }
             // A constrained friend can instead be a distinct declaration
             // of each specialization, even with the same signature.
@@ -515,8 +709,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             semantic
         };
         self.out.push(tag);
-        self.ent_placed(owner, depth, moved)?;
-        self.ent_placed(pattern, depth, moved)
+        self.work.push(Work::Ent { d: owner, moved });
+        self.work.push(Work::Ent { d: pattern, moved });
+        Some(())
     }
 
     fn identity_constrained_friend(&self, d: DeclId) -> bool {
@@ -537,24 +732,19 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             })
     }
 
-    pub(super) fn identity_partial(
-        &mut self,
-        d: DeclId,
-        depth: u32,
-        moved: Option<bool>,
-    ) -> Option<()> {
+    fn push_identity_partial(&mut self, d: DeclId, moved: Option<bool>) -> Option<()> {
         let ast = self.ast;
         let (_, p) = ast.partial_spec_info(d)?;
         self.out.extend_from_slice(&[b'Q', ast.decls.get(d).kind() as u8]);
-        self.ent_placed(p.template, depth, moved)?;
-        self.identity_head(p.params, depth)?;
-        self.args(p.canonical, depth)
+        self.work.push(Work::Ent { d: p.template, moved });
+        self.work.push(Work::Head(p.params));
+        self.work.push(Work::Args(p.canonical));
+        Some(())
     }
 
-    fn identity_namespace(&mut self, ns: DeclId, moved: Option<bool>) -> Option<()> {
+    fn write_identity_namespace(&mut self, ns: DeclId, moved: Option<bool>) -> Option<()> {
         let path = namespace_path(self.ast, ns)?;
-        let mode = self.identity.as_ref()?;
-        let (prefix, suffix) = match (mode.rename, mode.movement, moved) {
+        let (prefix, suffix) = match (self.rename, self.movement, moved) {
             (_, Some(movement), Some(true)) => {
                 let rename = movement.rename;
                 (rename.to, path.strip_prefix(rename.from)?)
@@ -572,18 +762,18 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     }
 
     fn identity_symbol_text(&mut self, text: &str) -> Option<()> {
-        if text.is_empty() || text.len() > self.limit.saturating_sub(self.out.len()) {
+        if text.is_empty() {
             return None;
         }
         put_bytes(&mut self.out, text.as_bytes());
         Some(())
     }
 
-    fn identity_symbol(&mut self, s: Symbol) -> Option<()> {
+    pub(super) fn identity_symbol(&mut self, s: Symbol) -> Option<()> {
         self.identity_symbol_text(self.ast.symbols().as_str(s))
     }
 
-    fn identity_name(&mut self, name: DeclName) -> Option<()> {
+    pub(super) fn identity_name(&mut self, name: DeclName) -> Option<()> {
         self.out.push(name.kind() as u8);
         match name.kind() {
             DeclNameKind::Identifier => self.identity_symbol(name.as_ident()?)?,
@@ -597,46 +787,196 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
-    fn identity_head(&mut self, head: TemplateParamListId, depth: u32) -> Option<()> {
-        self.room(depth)?;
+    fn step_head(&mut self, head: TemplateParamListId) -> Option<()> {
+        let active_node = ActiveNode::Head(head);
+        if !self.active.insert(active_node) {
+            return None;
+        }
         let ast = self.ast;
         let list = ast.templates.param_list(head);
         let params = ast.lists.iter::<DeclId>(list.params);
         put_u32(&mut self.out, u32::try_from(params.len()).ok()?);
+        let mark = self.work.len();
         for param in params {
-            let p = ast.template_parm(param)?;
+            let Some(p) = ast.template_parm(param) else {
+                self.active.remove(&active_node);
+                return None;
+            };
             let n = ast.decls.get(param);
-            self.out.extend_from_slice(&[n.kind() as u8, u8::from(p.pack)]);
+            self.work.push(Work::Byte(n.kind() as u8));
+            self.work.push(Work::Byte(u8::from(p.pack)));
             match n.kind() {
                 DeclKind::TemplateTypeParm => {}
-                DeclKind::NonTypeTemplateParm => self.ty(n.ty()?, depth + 1)?,
+                DeclKind::NonTypeTemplateParm => self.work.push(Work::Ty(n.ty()?)),
                 DeclKind::TemplateTemplateParm => {
-                    self.out.push(p.ttp_kind as u8);
-                    self.identity_head(p.params?, depth + 1)?;
+                    self.work.push(Work::Byte(p.ttp_kind as u8));
+                    self.work.push(Work::Head(p.params?));
                 }
-                _ => return None,
+                _ => {
+                    self.active.remove(&active_node);
+                    return None;
+                }
             }
-            self.identity_optional_expr(p.constraint, depth + 1)?;
+            self.work.push(Work::OptExpr(p.constraint));
         }
-        self.identity_optional_expr(list.requires, depth + 1)
-    }
-
-    fn identity_optional_expr(&mut self, expr: Option<ExprId>, depth: u32) -> Option<()> {
-        self.out.push(u8::from(expr.is_some()));
-        if let Some(expr) = expr {
-            self.identity_expr(expr, depth)?;
-        }
+        self.work.push(Work::OptExpr(list.requires));
+        self.work.push(Work::PopActive(active_node));
+        self.reverse_from(mark);
         Some(())
     }
 
-    fn identity_parameter(&mut self, depth: u32, index: u32, pack: bool) {
+    pub(super) fn identity_parameter(&mut self, depth: u32, index: u32, pack: bool) {
         put_u32(&mut self.out, depth);
         put_u32(&mut self.out, index);
         self.out.push(u8::from(pack));
     }
 
-    pub(super) fn identity_type(&mut self, ty: TypeView, depth: u32) -> Option<()> {
+    fn step_args(&mut self, l: ArgListId) -> Option<()> {
+        let active_node = ActiveNode::Args(l);
+        if !self.active.insert(active_node) {
+            return None;
+        }
         let ast = self.ast;
+        let args = ast.types.args(l);
+        put_u32(&mut self.out, u32::try_from(args.len()).ok()?);
+        let mark = self.work.len();
+        for a in args {
+            match a.view() {
+                ArgView::Type(q) => {
+                    self.work.push(Work::Byte(ARG_TYPE));
+                    self.work.push(Work::Ty(q));
+                }
+                ArgView::Value { ty, value } => {
+                    self.work.push(Work::Byte(ARG_VALUE));
+                    self.work.push(Work::Ty(ty));
+                    self.work.push(Work::Value(value));
+                }
+                ArgView::Template(n) => {
+                    self.work.push(Work::Byte(ARG_TEMPLATE));
+                    self.work.push(Work::TemplateName(n));
+                }
+                ArgView::Pack(p) => {
+                    self.work.push(Work::Byte(ARG_PACK));
+                    self.work.push(Work::Args(p));
+                }
+                ArgView::Expr { expr, .. } => {
+                    self.work.push(Work::Byte(ARG_EXPRESSION));
+                    self.work.push(Work::Expr(expr));
+                }
+                ArgView::Profile(p) => {
+                    let e = ast.types.profile_expr(p)?;
+                    self.work.push(Work::Byte(ARG_EXPRESSION));
+                    self.work.push(Work::Expr(e));
+                }
+                ArgView::TemplateExpansion { name, num_expansions } => {
+                    self.work.push(Work::Byte(ARG_TEMPLATE_EXPANSION));
+                    self.push_expansion_count(num_expansions);
+                    self.work.push(Work::TemplateName(name));
+                }
+                ArgView::Null => {
+                    self.active.remove(&active_node);
+                    return None;
+                }
+            }
+        }
+        self.work.push(Work::PopActive(active_node));
+        self.reverse_from(mark);
+        Some(())
+    }
+
+    fn step_ty(&mut self, q: QualType) -> Option<()> {
+        let ast = self.ast;
+        let types = &ast.types;
+        let c = types.canonical(q);
+        let active_node = ActiveNode::Type(c.ty());
+        if !self.active.insert(active_node) {
+            return None;
+        }
+        self.out.push(c.quals_bits());
+        let mark = self.work.len();
+        match types.view(c.ty()) {
+            TypeView::Builtin(b) => self.out.extend_from_slice(&[TY_BUILTIN, b as u8]),
+            TypeView::BitInt { signed, width, .. } => {
+                self.out.extend_from_slice(&[TY_BITINT, u8::from(signed)]);
+                put_u32(&mut self.out, width);
+            }
+            TypeView::Pointer(p) => {
+                self.out.push(TY_POINTER);
+                self.work.push(Work::Ty(p));
+            }
+            TypeView::LValueRef(p) => {
+                self.out.push(TY_LREF);
+                self.work.push(Work::Ty(p));
+            }
+            TypeView::RValueRef(p) => {
+                self.out.push(TY_RREF);
+                self.work.push(Work::Ty(p));
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.out.push(TY_MEMBER_POINTER);
+                self.work.push(Work::Ty(pointee));
+                self.work.push(Work::Ty(QualType::unqual(class)));
+            }
+            TypeView::ConstantArray(a) => {
+                self.out.push(TY_ARRAY);
+                self.out.extend_from_slice(&a.size.to_le_bytes());
+                self.work.push(Work::Ty(a.elem));
+            }
+            TypeView::IncompleteArray(e) => {
+                self.out.push(TY_INCOMPLETE_ARRAY);
+                self.work.push(Work::Ty(e));
+            }
+            TypeView::Function(p) => {
+                let exc = match types.exc_spec(&p) {
+                    ExcSpec::None => 0,
+                    ExcSpec::Nothrow => 1,
+                    _ => return None,
+                };
+                if p.info().param_abis() != 0 {
+                    return None;
+                }
+                self.out.push(TY_FUNCTION);
+                self.work.push(Work::Ty(p.ret()));
+                let params = types.params(&p);
+                self.work.push(Work::U32(u32::try_from(params.len()).ok()?));
+                for &t in params {
+                    self.work.push(Work::Ty(t));
+                }
+                self.work.push(Work::U32(p.info().bits()));
+                self.work.push(Work::Byte(exc));
+            }
+            TypeView::Record(r) => {
+                self.out.push(TY_RECORD);
+                self.work.push(Work::Ent { d: r, moved: None });
+            }
+            TypeView::Enum(e) => {
+                self.out.push(TY_ENUM);
+                self.work.push(Work::Ent { d: e, moved: None });
+            }
+            TypeView::Complex(e) => {
+                self.out.push(TY_COMPLEX);
+                self.work.push(Work::Ty(e));
+            }
+            TypeView::Atomic(e) => {
+                self.out.push(TY_ATOMIC);
+                self.work.push(Work::Ty(e));
+            }
+            TypeView::Vector { elem, count, kind, .. } => {
+                self.out.push(TY_VECTOR);
+                self.work.push(Work::Ty(elem));
+                self.work.push(Work::U32(count));
+                self.work.push(Work::Byte(kind as u8));
+            }
+            other => self.push_dependent_ty(other)?,
+        }
+        self.work.push(Work::PopActive(active_node));
+        self.reverse_from(mark);
+        Some(())
+    }
+
+    fn push_dependent_ty(&mut self, ty: TypeView) -> Option<()> {
+        let ast = self.ast;
+        let types = &ast.types;
         match ty {
             TypeView::CanonTemplateTypeParm { depth, index, pack } => {
                 self.out.push(TY_PARAMETER);
@@ -649,37 +989,37 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             }
             TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
                 self.out.push(TY_SPECIALIZATION);
-                self.identity_template_name(name, depth)?;
-                self.args(ast.types.canonical_args(args), depth)?;
+                self.work.push(Work::TemplateName(name));
+                self.work.push(Work::Args(types.canonical_args(args)));
             }
             TypeView::PackExpansion { pattern, num_expansions } => {
                 self.out.push(TY_PACK_EXPANSION);
-                self.identity_expansion_count(num_expansions);
-                self.ty(pattern, depth)?;
+                self.write_expansion_count(num_expansions);
+                self.work.push(Work::Ty(pattern));
             }
             TypeView::DependentSizedArray { elem, size } => {
                 self.out.push(TY_DEPENDENT_ARRAY);
-                self.ty(elem, depth)?;
+                self.work.push(Work::Ty(elem));
                 let bound = match size {
                     kiln_ast::types::ExprOperand::Expr(e) => e,
-                    kiln_ast::types::ExprOperand::Profile(p) => ast.types.profile_expr(p)?,
+                    kiln_ast::types::ExprOperand::Profile(p) => types.profile_expr(p)?,
                 };
-                self.identity_expr(bound, depth)?;
+                self.work.push(Work::Expr(bound));
             }
             TypeView::DependentDecltype(p) => {
                 self.out.push(TY_DECLTYPE);
-                self.identity_expr(ast.types.profile_expr(p)?, depth)?;
+                self.work.push(Work::Expr(types.profile_expr(p)?));
             }
             TypeView::DependentName { keyword, nns, name } => {
                 self.out.extend_from_slice(&[TY_DEPENDENT_NAME, keyword as u8]);
-                self.identity_nns(nns, depth)?;
-                self.identity_symbol(name)?;
+                self.work.push(Work::Nns(nns));
+                self.work.push(Work::Sym(name));
             }
             TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
                 self.out.extend_from_slice(&[TY_DEPENDENT_TEMPLATE, keyword as u8]);
-                self.identity_nns(nns, depth)?;
-                self.identity_symbol(name)?;
-                self.args(ast.types.canonical_args(args), depth)?;
+                self.work.push(Work::Nns(nns));
+                self.work.push(Work::Sym(name));
+                self.work.push(Work::Args(types.canonical_args(args)));
             }
             TypeView::Auto { keyword, deduced, concept, args, pack }
                 if deduced.is_none() || deduced == Some(QualType::DEPENDENT) =>
@@ -691,11 +1031,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.out.extend_from_slice(&[TY_PLACEHOLDER, keyword as u8, u8::from(pack)]);
                 self.out.push(u8::from(concept.is_some()));
                 if let Some(concept) = concept {
-                    self.ent(concept, depth + 1)?;
+                    self.work.push(Work::Ent { d: concept, moved: None });
                     if let Some(args) = args {
-                        self.args(ast.types.canonical_args(args), depth + 1)?;
+                        self.work.push(Work::Args(types.canonical_args(args)));
                     } else {
-                        put_u32(&mut self.out, 0);
+                        self.work.push(Work::U32(0));
                     }
                 } else if args.is_some() {
                     return None;
@@ -706,16 +1046,12 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
-    pub(super) fn identity_template_name(
-        &mut self,
-        name: TemplateNameId,
-        depth: u32,
-    ) -> Option<()> {
+    fn step_template_name(&mut self, name: TemplateNameId) -> Option<()> {
         let types = &self.ast.types;
         match types.template_name_view(types.canonical_template_name(name)) {
             TemplateName::Template(d) => {
                 self.out.push(0);
-                self.ent(d, depth)?;
+                self.work.push(Work::Ent { d, moved: None });
             }
             TemplateName::CanonTemplateTemplateParm { depth, index, pack }
             | TemplateName::TemplateTemplateParm { depth, index, pack, .. } => {
@@ -727,26 +1063,211 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
-    fn identity_expansion_count(&mut self, count: Option<u32>) {
+    fn write_expansion_count(&mut self, count: Option<u32>) {
         self.out.push(u8::from(count.is_some()));
         if let Some(count) = count {
             put_u32(&mut self.out, count);
         }
     }
 
-    pub(super) fn identity_arg(&mut self, arg: ArgView, depth: u32) -> Option<()> {
-        let e = match arg {
-            ArgView::Expr { expr, .. } => expr,
-            ArgView::Profile(p) => self.ast.types.profile_expr(p)?,
-            ArgView::TemplateExpansion { name, num_expansions } => {
-                self.out.push(ARG_TEMPLATE_EXPANSION);
-                self.identity_expansion_count(num_expansions);
-                return self.identity_template_name(name, depth);
+    fn push_expansion_count(&mut self, count: Option<u32>) {
+        self.work.push(Work::Byte(u8::from(count.is_some())));
+        if let Some(count) = count {
+            self.work.push(Work::U32(count));
+        }
+    }
+
+    fn step_value(&mut self, v: ConstValueId) -> Option<()> {
+        let ast = self.ast;
+        let store = &ast.consts;
+        if let Ok(c) = carried_value(store, v) {
+            put_value(&mut self.out, &c);
+            return Some(());
+        }
+        let active_node = ActiveNode::Value(v);
+        if !self.active.insert(active_node) {
+            return None;
+        }
+        let mark = self.work.len();
+        match store.get(v) {
+            ConstValue::Scalar(Scalar::Null { kind, .. }) => {
+                self.out.extend_from_slice(&[TAG_MEMBER_NULL, kind as u8]);
             }
-            _ => return None,
-        };
-        self.out.push(ARG_EXPRESSION);
-        self.identity_expr(e, depth)
+            ConstValue::Scalar(Scalar::Pointer {
+                base, offset, designated, past, unions, ..
+            }) => {
+                self.out.extend_from_slice(&[
+                    TAG_POINTER,
+                    u8::from(past)
+                        | u8::from(designated.is_some()) << 1
+                        | u8::from(!unions.is_none()) << 2,
+                ]);
+                self.work.push(Work::PtrBase(base));
+                self.work.push(Work::Var(offset));
+                if let Some(q) = designated {
+                    self.work.push(Work::Ty(q));
+                }
+                if !unions.is_none() {
+                    let path = store.union_path(unions);
+                    self.work.push(Work::Var(path.len() as u64));
+                    for &f in path {
+                        self.work.push(Work::Ent { d: f, moved: None });
+                    }
+                }
+            }
+            ConstValue::Scalar(Scalar::MemberPtr { member, kind, derived, path, .. }) => {
+                self.out.extend_from_slice(&[
+                    TAG_MEMBER_POINTER,
+                    u8::from(kind == MemberKind::Function) | u8::from(derived) << 1,
+                ]);
+                self.work.push(Work::Ent { d: member, moved: None });
+                self.work.push(Work::Var(path.len() as u64));
+                for &p in path {
+                    self.work.push(Work::Ent { d: p, moved: None });
+                }
+            }
+            ConstValue::Scalar(Scalar::Reflection { id, .. }) => {
+                self.out.push(TAG_REFLECTION);
+                self.work.push(Work::Reflectee(ast.reflections.get(id)));
+            }
+            ConstValue::Scalar(_) => return None,
+            ConstValue::Aggregate(img) => {
+                self.out.push(TAG_AGGREGATE_EX);
+                put_bytes(&mut self.out, img.bytes);
+                put_var(&mut self.out, img.padding.len() as u64);
+                for r in img.padding {
+                    put_var(&mut self.out, u64::from(r.start));
+                    put_var(&mut self.out, u64::from(r.len));
+                }
+                self.work.push(Work::Var(img.relocs.len() as u64));
+                for r in img.relocs {
+                    self.work.push(Work::Var(u64::from(r.at)));
+                    self.work.push(Work::Ty(store.ty(r.value)));
+                    self.work.push(Work::Value(r.value));
+                }
+                self.work.push(Work::Var(img.unions.len() as u64));
+                for u in img.unions {
+                    self.work.push(Work::Var(u64::from(u.at)));
+                    self.work.push(Work::Ent { d: u.field, moved: None });
+                }
+            }
+        }
+        self.work.push(Work::PopActive(active_node));
+        self.reverse_from(mark);
+        Some(())
+    }
+
+    fn step_ptr_base(&mut self, base: PtrBase) -> Option<()> {
+        let ast = self.ast;
+        let store = &ast.consts;
+        let mark = self.work.len();
+        match base {
+            PtrBase::Decl(x) => {
+                if let Some(pv) = ast.templates.param_object_value(x) {
+                    self.out.push(BASE_PARAM_OBJECT);
+                    self.work.push(Work::Ty(store.ty(pv)));
+                    self.work.push(Work::Value(pv));
+                } else {
+                    self.out.push(BASE_DECL);
+                    self.work.push(Work::Ent { d: x, moved: None });
+                }
+            }
+            PtrBase::Function(x) => {
+                self.out.push(BASE_FUNCTION);
+                self.work.push(Work::Ent { d: x, moved: None });
+            }
+            PtrBase::TypeInfo(q) => {
+                self.out.push(BASE_TYPE_INFO);
+                self.work.push(Work::Ty(q));
+            }
+            PtrBase::Const(c) => {
+                self.out.push(BASE_CONST);
+                self.work.push(Work::Ty(store.ty(c)));
+                self.work.push(Work::Value(c));
+            }
+            PtrBase::Temporary(t) => {
+                let l = *ast.decls.lifetime_extended(t)?;
+                self.out.push(BASE_TEMPORARY);
+                self.work.push(Work::Ent { d: l.extending, moved: None });
+                self.work.push(Work::Var(u64::from(l.mangling_index)));
+                self.work.push(Work::Ty(ast.decls.get(t).ty()?));
+                if let Some(v) = l.value {
+                    self.work.push(Work::Byte(1));
+                    self.work.push(Work::Ty(store.ty(v)));
+                    self.work.push(Work::Value(v));
+                } else {
+                    self.work.push(Work::Byte(0));
+                }
+            }
+            // Replay-location or unsupported pointer bases have no edit-stable identity.
+            PtrBase::StringLit { .. }
+            | PtrBase::Label { .. }
+            | PtrBase::Absolute
+            | PtrBase::LabelDiff { .. } => return None,
+        }
+        self.reverse_from(mark);
+        Some(())
+    }
+
+    fn step_reflectee(&mut self, r: Reflectee) -> Option<()> {
+        let ast = self.ast;
+        let store = &ast.consts;
+        self.out.push(r.tag());
+        let mark = self.work.len();
+        match r {
+            Reflectee::Null => {}
+            Reflectee::Type(q) => match ast.types.view(q.ty()) {
+                TypeView::Typedef { decl, .. } if q.quals_bits() == 0 => {
+                    self.out.push(REFL_ALIAS);
+                    self.work.push(Work::Ent { d: decl, moved: None });
+                }
+                TypeView::TemplateSpecialization {
+                    name,
+                    args,
+                    underlying: Some(u),
+                    alias: true,
+                } if q.quals_bits() == 0 => {
+                    let types = &ast.types;
+                    let TemplateName::Template(x) = types.template_name_view(name) else {
+                        return None;
+                    };
+                    if types.canonical_template_name(name) != name
+                        || types.canonical_args(args) != args
+                    {
+                        return None;
+                    }
+                    self.out.push(REFL_ALIAS_SPEC);
+                    self.work.push(Work::Ent { d: x, moved: None });
+                    self.work.push(Work::Args(args));
+                    self.work.push(Work::Ty(u));
+                }
+                TypeView::TemplateSpecialization { .. } => return None,
+                _ => {
+                    self.out.push(REFL_TYPE);
+                    self.work.push(Work::Ty(q));
+                }
+            },
+            Reflectee::Decl(x) | Reflectee::Namespace(x) | Reflectee::NamespaceAlias(x) => {
+                self.work.push(Work::Ent { d: x, moved: None });
+            }
+            Reflectee::Template(n) => {
+                let TemplateName::Template(x) = ast.types.template_name_view(n) else {
+                    return None;
+                };
+                self.work.push(Work::Ent { d: x, moved: None });
+            }
+            Reflectee::Value(c) | Reflectee::Object(c) => {
+                self.work.push(Work::Ty(store.ty(c)));
+                self.work.push(Work::Value(c));
+            }
+            Reflectee::BaseSpec(x, i) | Reflectee::FnParam(x, i) => {
+                self.work.push(Work::Ent { d: x, moved: None });
+                self.work.push(Work::Var(u64::from(i)));
+            }
+            Reflectee::DataMemberSpec(_) | Reflectee::Annotation(_) => return None,
+        }
+        self.reverse_from(mark);
+        Some(())
     }
 
     fn identity_pack(&mut self, pack: DeclId) -> Option<()> {
@@ -765,98 +1286,115 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
-    fn identity_expr(&mut self, expr: ExprId, depth: u32) -> Option<()> {
-        self.room(depth)?;
+    fn step_expr(&mut self, expr: ExprId) -> Option<()> {
+        let active_node = ActiveNode::Expr(expr);
+        if !self.active.insert(active_node) {
+            return None;
+        }
         let ast = self.ast;
         let exprs = &ast.exprs;
         let n = exprs.get(expr);
         let kind = n.kind();
+        let mark = self.work.len();
         if matches!(kind, ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr) {
-            return self.identity_expr(ExprId::try_new(n.a())?, depth + 1);
+            self.work.push(Work::Expr(ExprId::try_new(n.a())?));
+            self.work.push(Work::PopActive(active_node));
+            self.reverse_from(mark);
+            return Some(());
         }
         if kind == ExprKind::SubstNonTypeTemplateParmExpr {
             // Like the canonical type of a substituted type parameter,
             // the argument's value survives, not its sugar.
-            return self.identity_expr(exprs.subst_replacement(expr), depth + 1);
+            self.work.push(Work::Expr(exprs.subst_replacement(expr)));
+            self.work.push(Work::PopActive(active_node));
+            self.reverse_from(mark);
+            return Some(());
         }
         self.out.extend_from_slice(&(kind as u16).to_le_bytes());
         match kind {
-            ExprKind::ParenExpr => self.identity_expr(exprs.operand(expr), depth + 1)?,
-            ExprKind::DeclRefExpr => {
-                let decl = exprs.decl(expr);
-                let node = ast.decls.get(decl);
-                if let Some(p) = ast.template_parm(decl) {
-                    self.out.push(0);
-                    self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
-                    self.ty(node.ty()?, depth + 1)?;
-                } else if node.kind() == DeclKind::ParmVar {
-                    if self.requirement_parameter(decl)? {
-                        return Some(());
-                    }
-                    let p = ast.decls.param(decl)?;
-                    self.out.push(2);
-                    self.identity_parameter(
-                        p.scope_depth(),
-                        p.index.into(),
-                        p.flags & ParamData::PACK != 0,
-                    );
-                    self.ty(node.ty()?, depth + 1)?;
-                } else {
-                    self.out.push(1);
-                    self.ent(decl, depth + 1)?;
-                }
-            }
+            ExprKind::ParenExpr => self.work.push(Work::Expr(exprs.operand(expr))),
+            ExprKind::DeclRefExpr => self.push_decl_ref_expr(expr)?,
             ExprKind::DependentScopeDeclRefExpr => {
                 let nns = ast.types.canonical_nns(NnsId::from_raw(n.a())?);
-                self.identity_nns(nns, depth + 1)?;
-                self.identity_symbol(ast.dependent_scope_ref_name(expr).as_ident()?)?;
+                let name = ast.dependent_scope_ref_name(expr).as_ident()?;
                 let args = ast.templates.expr_targs.get(expr).copied();
-                self.out.push(u8::from(args.is_some()));
+                self.work.push(Work::Nns(nns));
+                self.work.push(Work::Sym(name));
+                self.work.push(Work::Byte(u8::from(args.is_some())));
                 if let Some(args) = args {
-                    self.args(ast.types.canonical_args(args), depth + 1)?;
+                    self.work.push(Work::Args(ast.types.canonical_args(args)));
                 }
             }
             ExprKind::ConceptSpecializationExpr => {
-                self.ent(DeclId::from_raw(n.a())?, depth + 1)?;
-                self.args(ast.types.canonical_args(exprs.concept_spec_args(expr)?), depth + 1)?;
+                self.work.push(Work::Ent { d: DeclId::from_raw(n.a())?, moved: None });
+                self.work
+                    .push(Work::Args(ast.types.canonical_args(exprs.concept_spec_args(expr)?)));
             }
             ExprKind::IntegerLiteral => {
-                self.ty(n.ty(), depth + 1)?;
+                self.work.push(Work::Ty(n.ty()));
                 if n.has(ExprFlags::WIDE) {
-                    self.out.push(1);
-                    self.value(exprs.literal_const(expr)?, depth + 1)?;
+                    self.work.push(Work::Byte(1));
+                    self.work.push(Work::Value(exprs.literal_const(expr)?));
                 } else {
-                    self.out.push(0);
-                    self.out.extend_from_slice(&exprs.int_value(expr)?.to_le_bytes());
+                    self.work.push(Work::Byte(0));
+                    self.work.push(Work::U64(exprs.int_value(expr)?));
                 }
             }
             ExprKind::CXXBoolLiteralExpr => self.out.push(u8::from(exprs.bool_value(expr))),
             ExprKind::CharacterLiteral => {
-                self.ty(n.ty(), depth + 1)?;
-                self.out.push(exprs.char_kind(expr) as u8);
-                put_u32(&mut self.out, exprs.char_value(expr));
+                self.work.push(Work::Ty(n.ty()));
+                self.work.push(Work::Byte(exprs.char_kind(expr) as u8));
+                self.work.push(Work::U32(exprs.char_value(expr)));
             }
             ExprKind::UnaryOperator => {
                 self.out.push(exprs.unary_op(expr) as u8);
-                self.identity_expr(exprs.operand(expr), depth + 1)?;
+                self.work.push(Work::Expr(exprs.operand(expr)));
             }
             ExprKind::BinaryOperator => {
                 self.out.push(exprs.binary_op(expr) as u8);
                 for operand in exprs.operands(expr) {
-                    self.identity_expr(operand, depth + 1)?;
+                    self.work.push(Work::Expr(operand));
                 }
             }
             ExprKind::SizeOfPackExpr => self.identity_pack(DeclId::try_new(n.a())?)?,
             ExprKind::CXXNoexceptExpr => {
-                self.identity_expr(exprs.noexcept_operand(expr), depth + 1)?;
+                self.work.push(Work::Expr(exprs.noexcept_operand(expr)));
             }
             ExprKind::ConditionalOperator => {
-                self.identity_expr(ExprId::try_new(n.a())?, depth + 1)?;
+                self.work.push(Work::Expr(ExprId::try_new(n.a())?));
                 for arm in exprs.cond_arms(expr) {
-                    self.identity_expr(arm, depth + 1)?;
+                    self.work.push(Work::Expr(arm));
                 }
             }
-            _ => self.written_expression(expr, depth + 1)?,
+            _ => self.push_written_expression(expr)?,
+        }
+        self.work.push(Work::PopActive(active_node));
+        self.reverse_from(mark);
+        Some(())
+    }
+
+    fn push_decl_ref_expr(&mut self, expr: ExprId) -> Option<()> {
+        let ast = self.ast;
+        let decl = ast.exprs.decl(expr);
+        let node = ast.decls.get(decl);
+        if let Some(p) = ast.template_parm(decl) {
+            self.out.push(0);
+            self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
+            self.work.push(Work::Ty(node.ty()?));
+        } else if node.kind() == DeclKind::ParmVar {
+            if !self.requirement_parameter(decl)? {
+                let p = ast.decls.param(decl)?;
+                self.out.push(2);
+                self.identity_parameter(
+                    p.scope_depth(),
+                    p.index.into(),
+                    p.flags & ParamData::PACK != 0,
+                );
+                self.work.push(Work::Ty(node.ty()?));
+            }
+        } else {
+            self.out.push(1);
+            self.work.push(Work::Ent { d: decl, moved: None });
         }
         Some(())
     }
@@ -864,8 +1402,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
 
 fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {
     let mut path = Vec::new();
+    let mut seen = FxHashSet::default();
     while ns != ast.tu {
-        if path.len() == MAX_DEPTH as usize {
+        if !seen.insert(ns) {
             return None;
         }
         let n = ast.decls.get(ns);

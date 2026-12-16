@@ -2984,6 +2984,35 @@ the bound. In both linkage modes, reject selections that split the
 chain before projection (§18.12.9 of spec/ast.md). A split could separate
 a C++ host from the declaration that supplies its C linkage.
 
+### Iterative declaration identity encoding and builtin templates (WP-5387)
+
+Cross-parse declaration identity keys (`decl_identity_key`,
+`DeclIdentityMove::declaration_key`, and overload-signature projection)
+use an explicit heap work stack with active-path cycle detection rather
+than a fixed template-nesting depth or byte-size cutoff. Deeply nested
+template instantiations (such as 30-, 60-, or 200-level wrapper nests)
+and repeated sub-entity DAGs therefore produce certified identities and
+exact attribution bounds rather than failing closed with
+`LinkageUnknown::Identity` and `DependencyBound::Uncertified`. Repeated
+entities outside `requires`-expression binder scopes use canonical
+post-order byte-level back-references so DAG-shaped template arguments
+encode in linear space while preserving exact cross-parse key equality
+under both `NamespaceRename` and selective `DeclIdentityMove`. Any
+cyclic declaration, type, argument list, qualifier, expression, or
+constant value still fails closed with `None`.
+
+Builtin templates declared at translation-unit scope
+(`__make_integer_seq`, `__type_pack_element`, `__builtin_common_type`)
+and dependent `__integer_pack(...)` expressions carry stable,
+rename-invariant identities, allowing member function templates whose
+dependent signatures reference `std::index_sequence_for<Args...>` or
+other builtin-template aliases (such as `zippy::begin_impl` and
+`zippy::end_impl`) to certify their identities and dependency bounds
+while keeping genuinely unkeyable entities (local classes, internal
+linkage, unnamed non-linkage records) and unresolved traces
+`Uncertified`. BMI instantiation keys (`entity_key`, `decl_key`,
+`value_bytes`, `subst_key`) retain their fixed BMI format limits.
+
 A known compatibility difference concerns a block declaration inside
 a lambda in an `extern "C++"` region nested in `extern "C"`. Kiln follows
 the innermost language linkage ([dcl.link]/4) at both levels. Clang 22
