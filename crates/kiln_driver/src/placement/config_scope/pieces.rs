@@ -38,6 +38,8 @@ impl Pieces {
     }
 }
 
+/// Pieces of the paste product relevant to expansion-to-`defined`.
+/// One bit per `(start, end)` substring makes union independent of chain length.
 const TARGET: &[u8; 7] = b"defined";
 
 /// One bit per (start, end) substring of `defined`, so union is independent

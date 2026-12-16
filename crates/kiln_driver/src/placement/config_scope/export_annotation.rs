@@ -1,5 +1,8 @@
-//! Narrow object-like export annotations. An open annotation still needs A5:
-//! excluding a skipped platform arm cannot exclude a command-line override.
+//! Narrow object-like export and general attribute annotations. An open
+//! annotation or open attribute operand still needs A5: excluding a skipped
+//! platform arm cannot exclude a command-line override.
+
+use std::collections::BTreeSet;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
@@ -11,59 +14,15 @@ use kiln_source::{Loc, SourceManager};
 use super::annotation_uses::Uses;
 use super::compiler_call::{definition_tests_operand, skipped_define_tokens};
 use super::deprecated_annotation;
-use super::numeric_fallback::{macro_state_changes, range_tokens};
+use super::general_attribute::{self, Annotation};
+use super::numeric_fallback::{live_macro_state_changes, macro_state_changes, range_tokens};
 use super::{
-    A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameTable, NeutralityIndex,
+    A6Deps, ArmTargetLookup, CanonDef, ChainDirList, CondArmMap, NameTable, NeutralityIndex,
     condition_stack, macro_neutrality_record_complete,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Annotation {
-    Empty,
-    Visibility,
-    Dll,
-}
-
-fn annotation(syms: &Interner, body: &[CanonTok]) -> Option<Annotation> {
-    use CanonTok::{Ident, Other, Punct as P};
-    use Punct::{LParen as L, RParen as R};
-    match body {
-        [] => Some(Annotation::Empty),
-        [Ident(head), P(L), Ident(arg), P(R)]
-            if syms.as_str(*head) == "__declspec"
-                && matches!(syms.as_str(*arg), "dllimport" | "dllexport") =>
-        {
-            Some(Annotation::Dll)
-        }
-        [Ident(head), P(L), P(L), Ident(attr), P(L), Other(value), P(R), P(R), P(R)]
-            if syms.as_str(*head) == "__attribute__"
-                && syms.as_str(*attr) == "visibility"
-                && value == "\"default\"" =>
-        {
-            Some(Annotation::Visibility)
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn recognized(syms: &Interner, def: &CanonDef) -> bool {
-    !def.func_like && annotation(syms, &def.tokens).is_some()
-}
-
-fn replacement(
-    sm: &SourceManager,
-    syms: &Interner,
-    tokens: impl Iterator<Item = Token>,
-) -> Option<Annotation> {
-    let body = tokens
-        .map(|t| match t.kind {
-            TokKind::Identifier(sym) => Some(CanonTok::Ident(sym)),
-            TokKind::Punct(p) => Some(CanonTok::Punct(p)),
-            TokKind::StringLit(_) => Some(CanonTok::Other(sm.span_text(t.span)?.to_owned())),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    annotation(syms, &body)
+    !def.func_like && general_attribute::annotation(syms, &def.tokens).is_some()
 }
 
 /// Only a class head or a declaration prefix. In particular, a leading
@@ -152,19 +111,44 @@ impl Context {
 /// opener's context. `TextShape` proves equal exit depths even under an inactive parent.
 struct Branch {
     incoming: Context,
+    incoming_paren_heads: Vec<general_attribute::ParenHead>,
+    exit_paren_heads: Vec<general_attribute::ParenHead>,
     active: bool,
     all_boundaries: bool,
     has_else: bool,
 }
 
+fn diff_paren_heads(
+    exit: &mut [general_attribute::ParenHead],
+    arm: &[general_attribute::ParenHead],
+) {
+    for (slot, &head) in exit.iter_mut().zip(arm) {
+        if *slot != head {
+            *slot = general_attribute::ParenHead::Unknown;
+        }
+    }
+}
+
 fn switch_arm(
+    mode: Mode,
     stack: &mut Vec<Branch>,
     context: &mut Context,
+    paren_heads: &mut Vec<general_attribute::ParenHead>,
     kind: CondKind,
     active: bool,
 ) -> bool {
     if kind.is_opener() {
-        stack.push(Branch { incoming: *context, active, all_boundaries: true, has_else: false });
+        let incoming_paren_heads =
+            if mode == Mode::GeneralAttribute { paren_heads.clone() } else { Vec::new() };
+        let exit_paren_heads = incoming_paren_heads.clone();
+        stack.push(Branch {
+            incoming: *context,
+            incoming_paren_heads,
+            exit_paren_heads,
+            active,
+            all_boundaries: true,
+            has_else: false,
+        });
     } else {
         let Some(branch) = stack.last_mut() else { return false };
         branch.all_boundaries &= context.boundary && context.parens == Some(0);
@@ -172,9 +156,20 @@ fn switch_arm(
             context.boundary = branch.all_boundaries
                 && (branch.has_else
                     || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
-            stack.pop();
+            let Some(mut branch) = stack.pop() else { return false };
+            if mode == Mode::GeneralAttribute {
+                diff_paren_heads(&mut branch.exit_paren_heads, paren_heads);
+                branch
+                    .exit_paren_heads
+                    .resize(paren_heads.len(), general_attribute::ParenHead::Unknown);
+                *paren_heads = branch.exit_paren_heads;
+            }
         } else {
             *context = branch.incoming;
+            if mode == Mode::GeneralAttribute {
+                diff_paren_heads(&mut branch.exit_paren_heads, paren_heads);
+                paren_heads.clone_from(&branch.incoming_paren_heads);
+            }
             branch.has_else = kind == CondKind::Else;
             branch.active = active;
         }
@@ -262,19 +257,31 @@ impl Controls {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Export,
+    Deprecated,
+    GeneralAttribute,
+}
+
 pub(super) struct Request<'a> {
     pub(super) scratch: Option<&'a SourceManager>,
     pub(super) external: &'a mut super::A5Deps,
-    pub(super) deprecated: bool,
+    pub(super) mode: Mode,
 }
 
-struct Sites<'a> {
-    deprecated: bool,
+struct Sites<'a, 'b> {
+    mode: Mode,
     scratch: bool,
+    index: &'a NeutralityIndex<'b>,
+    pp: &'a PpRecord,
+    arms: &'a CondArmMap,
+    deps: &'a mut A6Deps,
     shape: &'a super::text_shape::TextShape,
     syms: &'a Interner,
     sm: &'a SourceManager,
     operand: TokKind,
+    earliest_def: FxHashMap<TokKind, Loc>,
     prefixes: FxHashSet<Loc>,
     conditions: FxHashMap<Loc, &'a Conditional>,
     uses: Uses,
@@ -295,7 +302,7 @@ fn boundary(code: &[TokKind]) -> bool {
     matches!(code.last(), None | Some(TokKind::Punct(Punct::Semi | Punct::LBrace | Punct::RBrace)))
 }
 
-impl Sites<'_> {
+impl Sites<'_, '_> {
     /// A skipped arm has no expansion rows. Recognize a class prefix only
     /// after an earlier empty expansion of that same stable control macro.
     /// Its invocation must itself start at a declaration boundary.
@@ -337,7 +344,7 @@ impl Sites<'_> {
     }
 
     fn literal_kind(&self, tok: Token) -> TokKind {
-        if self.deprecated
+        if self.mode == Mode::Deprecated
             && matches!(tok.kind, TokKind::StringLit(_))
             && !self.sm.span_text(tok.span).is_some_and(|v| v.starts_with('"') && v.ends_with('"'))
         {
@@ -352,23 +359,51 @@ impl Sites<'_> {
         directive: &[TokKind],
         stack: &mut Vec<Branch>,
         context: &mut Context,
+        paren_heads: &mut Vec<general_attribute::ParenHead>,
     ) -> bool {
-        if self.deprecated {
-            if !deprecated_annotation::directive_ok(self.syms, self.operand, directive) {
-                return false;
+        match self.mode {
+            Mode::Deprecated => {
+                if !deprecated_annotation::directive_ok(self.syms, self.operand, directive) {
+                    return false;
+                }
             }
-        } else if !directive_positions(self.syms, directive, self.operand) {
-            return false;
+            Mode::Export => {
+                if !directive_positions(self.syms, directive, self.operand) {
+                    return false;
+                }
+            }
+            Mode::GeneralAttribute => {
+                let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
+                if !general_attribute::directive_ok(
+                    self.syms,
+                    self.index,
+                    self.pp,
+                    directive,
+                    self.operand,
+                    &self.uses.wrappers,
+                    skipped,
+                ) {
+                    return false;
+                }
+            }
         }
         if !self.scratch
             && let Some(row) = self.conditions.get(&hash)
         {
-            return switch_arm(stack, context, row.kind(), row.outcome() == CondOutcome::Taken);
+            return switch_arm(
+                self.mode,
+                stack,
+                context,
+                paren_heads,
+                row.kind(),
+                row.outcome() == CondOutcome::Taken,
+            );
         }
         if let [TokKind::Identifier(word), ..] = directive {
             let name = self.syms.as_str(*word);
             if let Some(kind) = super::text_shape::conditional(name) {
-                return self.scratch && switch_arm(stack, context, kind, false);
+                return self.scratch
+                    && switch_arm(self.mode, stack, context, paren_heads, kind, false);
             }
             if self.scratch && matches!(name, "include" | "include_next" | "import" | "embed") {
                 // No recorded child exit exists in the separate source manager.
@@ -381,12 +416,172 @@ impl Sites<'_> {
         true
     }
 
+    fn check_candidate(
+        &self,
+        code: &[TokKind],
+        i: usize,
+        parsed: bool,
+        skipped: Option<Loc>,
+    ) -> bool {
+        use TokKind::Punct as P;
+        let after = &code[i + 1..];
+        if self.mode == Mode::Deprecated {
+            return deprecated_annotation::site(self.syms, &code[..i], after);
+        }
+        let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+        // The parse only proves the declaration tail. A different
+        // arm can still prepend a specifier to a parsed declaration.
+        if parsed
+            && boundary(before)
+            && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
+        {
+            return true;
+        }
+        declaration(self.syms, before, after)
+    }
+
+    fn check_general_attr_use(
+        &mut self,
+        tok_kind: TokKind,
+        loc: Loc,
+        is_wrapper: bool,
+        skipped: bool,
+        code: &[TokKind],
+        paren_heads: &[general_attribute::ParenHead],
+    ) -> bool {
+        if !skipped
+            && !if is_wrapper {
+                self.uses.calls.remove(&loc)
+            } else {
+                self.uses.direct.remove(&loc)
+            }
+        {
+            return false;
+        }
+        if code == [TokKind::Eod] {
+            return false;
+        }
+        if skipped {
+            if !general_attribute::skipped_parens_ok(self.syms, self.index, self.pp, paren_heads) {
+                return false;
+            }
+            // Binding Closure Rule 3: a skipped spelling needs a live
+            // definition of that name strictly before it in translation order;
+            // otherwise list its outermost non-live arm.
+            let has_prior_def = self.earliest_def.get(&tok_kind).is_some_and(|&def_loc| {
+                kiln_ast::decl_order::tu_cmp(self.sm, def_loc, loc).is_lt()
+            });
+            if !has_prior_def && receipt(self.index, self.pp, self.arms, loc, self.deps).is_none() {
+                return false;
+            }
+        }
+        self.used = true;
+        true
+    }
+
+    fn note_paren_head(
+        &self,
+        kind: TokKind,
+        code: &[TokKind],
+        paren_heads: &mut Vec<general_attribute::ParenHead>,
+        last_closed: &mut Option<general_attribute::ParenHead>,
+    ) {
+        if self.mode != Mode::GeneralAttribute {
+            return;
+        }
+        match kind {
+            TokKind::Punct(Punct::LParen) => {
+                let head = match code.last() {
+                    Some(TokKind::Identifier(id)) => general_attribute::ParenHead::Ident(*id),
+                    Some(TokKind::Punct(Punct::RParen)) => {
+                        last_closed.unwrap_or(general_attribute::ParenHead::Unknown)
+                    }
+                    Some(TokKind::Eod) => general_attribute::ParenHead::Unknown,
+                    _ => general_attribute::ParenHead::None,
+                };
+                paren_heads.push(head);
+                *last_closed = None;
+            }
+            TokKind::Punct(Punct::RParen) => {
+                *last_closed = paren_heads.pop();
+            }
+            _ => {
+                *last_closed = None;
+            }
+        }
+    }
+
+    fn check_token(
+        &mut self,
+        tok: Token,
+        stack: &[Branch],
+        code: &[TokKind],
+        context: Context,
+        paren_heads: &[general_attribute::ParenHead],
+        candidates: &mut Vec<(usize, bool, Option<Loc>)>,
+    ) -> bool {
+        if self.uses.wrappers.contains(&tok.kind) {
+            if self.mode == Mode::GeneralAttribute {
+                let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
+                if !self.check_general_attr_use(
+                    tok.kind,
+                    tok.span.lo,
+                    true,
+                    skipped,
+                    code,
+                    paren_heads,
+                ) {
+                    return false;
+                }
+            } else if context.parens != Some(0)
+                || !context.boundary
+                || (stack.iter().all(|arm| arm.active) && !self.uses.calls.remove(&tok.span.lo))
+            {
+                return false;
+            }
+        }
+        if tok.kind == self.operand {
+            if self.mode == Mode::GeneralAttribute {
+                let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
+                if !self.check_general_attr_use(
+                    tok.kind,
+                    tok.span.lo,
+                    false,
+                    skipped,
+                    code,
+                    paren_heads,
+                ) {
+                    return false;
+                }
+            } else {
+                if context.parens != Some(0)
+                    || (self.mode == Mode::Deprecated && context.brackets != 0)
+                {
+                    return false;
+                }
+                let skipped =
+                    (self.scratch || stack.iter().any(|arm| !arm.active)).then_some(tok.span.lo);
+                if skipped.is_none() && !self.uses.direct.remove(&tok.span.lo) {
+                    return false;
+                }
+                if code == [TokKind::Eod] {
+                    return false;
+                }
+                candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
+                self.used = true;
+            }
+        }
+        true
+    }
+
     fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
         use TokKind::Punct as P;
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
         let mut context = Context { parens: Some(0), brackets: 0, boundary: entry };
         let mut stack: Vec<Branch> = Vec::new();
+        let mut paren_heads: Vec<general_attribute::ParenHead> = Vec::new();
+        let mut last_closed: Option<general_attribute::ParenHead> = None;
         let mut code = Vec::new();
         if !entry {
             code.push(TokKind::Eod);
@@ -397,29 +592,10 @@ impl Sites<'_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
-                if self.uses.wrappers.contains(&tok.kind)
-                    && (context.parens != Some(0)
-                        || !context.boundary
-                        || (stack.iter().all(|arm| arm.active)
-                            && !self.uses.calls.remove(&tok.span.lo)))
-                {
+                if !self.check_token(tok, &stack, &code, context, &paren_heads, &mut candidates) {
                     return false;
                 }
-                if tok.kind == self.operand {
-                    if context.parens != Some(0) || self.deprecated && context.brackets != 0 {
-                        return false;
-                    }
-                    let skipped = (self.scratch || stack.iter().any(|arm| !arm.active))
-                        .then_some(tok.span.lo);
-                    if skipped.is_none() && !self.uses.direct.remove(&tok.span.lo) {
-                        return false;
-                    }
-                    if code.as_slice() == [TokKind::Eod] {
-                        return false;
-                    }
-                    candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
-                    self.used = true;
-                }
+                self.note_paren_head(tok.kind, &code, &mut paren_heads, &mut last_closed);
                 context.token(tok.kind);
                 code.push(self.literal_kind(tok));
                 if !self.scratch && tok.kind == P(Punct::RParen) && context.parens == Some(0) {
@@ -428,23 +604,7 @@ impl Sites<'_> {
                 continue;
             }
             for (i, parsed, skipped) in candidates.drain(..) {
-                let after = &code[i + 1..];
-                if self.deprecated {
-                    if !deprecated_annotation::site(self.syms, &code[..i], after) {
-                        return false;
-                    }
-                    continue;
-                }
-                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
-                // The parse only proves the declaration tail. A different
-                // arm can still prepend a specifier to a parsed declaration.
-                if parsed
-                    && boundary(before)
-                    && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
-                {
-                    continue;
-                }
-                if !declaration(self.syms, before, after) {
+                if !self.check_candidate(&code, i, parsed, skipped) {
                     return false;
                 }
             }
@@ -468,15 +628,34 @@ impl Sites<'_> {
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
-            if !self.directive(tok.span.lo, &directive, &mut stack, &mut context) {
+            if !self.directive(tok.span.lo, &directive, &mut stack, &mut context, &mut paren_heads)
+            {
                 return false;
             }
+            last_closed = None;
             code.clear();
             if !context.boundary {
                 code.push(TokKind::Eod);
             }
         }
     }
+}
+
+fn earliest_live_def(index: &NeutralityIndex<'_>, name: &str) -> Option<Loc> {
+    let sm = index.sm;
+    let defs = index.defs_by_name.get(name)?;
+    let mut best: Option<Loc> = None;
+    for d in defs {
+        if d.source != DefSource::File {
+            continue;
+        }
+        best = Some(match best {
+            None => d.hash,
+            Some(prev) if kiln_ast::decl_order::tu_cmp(sm, d.hash, prev).is_lt() => d.hash,
+            Some(prev) => prev,
+        });
+    }
+    best
 }
 
 pub(super) fn positions(
@@ -487,6 +666,20 @@ pub(super) fn positions(
     arms: &CondArmMap,
     deps: &mut A6Deps,
     request: &mut Request<'_>,
+) -> bool {
+    positions_inner(ast, index, pp, name, arms, deps, request, None)
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn positions_inner(
+    ast: &Ast,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+    request: &mut Request<'_>,
+    wrappers_out: Option<&mut Vec<String>>,
 ) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
@@ -504,32 +697,65 @@ pub(super) fn positions(
         super::a7::scope(ast, sm, pp, placement, false).skipped_sources.as_deref()
     });
     let closure = super::macro_record::get(placement, ast, sm, pp, scratch);
-    let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps, closure) else { return false };
+    let Some(uses) = Uses::read(
+        index,
+        pp,
+        name,
+        &syms,
+        arms,
+        deps,
+        closure,
+        request.mode == Mode::GeneralAttribute,
+    ) else {
+        return false;
+    };
     let shape = placement
         .text_shape(|| super::text_shape::TextShape::build(index, pp, closure, arms, scratch));
     let wrappers = closure.spellers(name);
-    if request.deprecated && (!wrappers.is_empty() || !shape.brackets_balanced(closure))
+    if request.mode == Mode::Deprecated
+        && (!wrappers.is_empty() || !shape.brackets_balanced(closure))
         || !shape.allows(closure, name)
         || wrappers.iter().any(|&m| !shape.allows(closure, closure.name(m)))
     {
         return false;
     }
+    if let Some(out) = wrappers_out {
+        out.extend(wrappers.iter().map(|&m| closure.name(m).to_owned()));
+    }
+    let operand = TokKind::Identifier(syms.intern(name));
+    let mut earliest_def = FxHashMap::default();
+    if request.mode == Mode::GeneralAttribute {
+        if let Some(loc) = earliest_live_def(index, name) {
+            earliest_def.insert(operand, loc);
+        }
+        for &m in wrappers {
+            let wname = closure.name(m);
+            if let Some(loc) = earliest_live_def(index, wname) {
+                earliest_def.insert(TokKind::Identifier(syms.intern(wname)), loc);
+            }
+        }
+    }
+    deps.merge(&shape.exclusions);
+    for ext_name in &shape.external {
+        request.external.merge(&super::A5Deps::single(ext_name));
+    }
     let mut sites = Sites {
-        deprecated: request.deprecated,
+        mode: request.mode,
         scratch: false,
+        index,
+        pp,
+        arms,
+        deps,
         shape,
         uses,
         syms: &syms,
         sm,
-        operand: TokKind::Identifier(syms.intern(name)),
+        operand,
+        earliest_def,
         prefixes: FxHashSet::default(),
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
     };
-    deps.merge(&shape.exclusions);
-    for name in &shape.external {
-        request.external.merge(&super::A5Deps::single(name));
-    }
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
         if kind.is_function() || kind == DeclKind::Var {
@@ -558,10 +784,10 @@ pub(super) fn positions(
             }
         }
     }
-    if !sites.used || !sites.uses.complete() {
+    if (request.mode != Mode::GeneralAttribute && !sites.used) || !sites.uses.complete() {
         return false;
     }
-    if request.deprecated
+    if request.mode == Mode::Deprecated
         && let Some(sm) = scratch
     {
         sites.scratch = true;
@@ -618,6 +844,69 @@ fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end
     })
 }
 
+/// An include guard on a defining path is exempt ONLY IF its macro's sole
+/// definition in the record is the guard's own `#define` inside the guarded
+/// region, with no other live or skipped `#define`, `#undef`, or stack/pragma
+/// event (Binding Closure Rule 2).
+fn is_strict_include_guard(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    syms: &Interner,
+    opener: &Conditional,
+    list: &ChainDirList,
+) -> bool {
+    if !opener.is_guard() || list.explicit_arms.len() != 1 || list.has_else {
+        return false;
+    }
+    let Some(tokens) = range_tokens(index.sm, syms, index.opts, opener.cond, opener.end, true)
+    else {
+        return false;
+    };
+    let guard_name = match (opener.kind(), tokens.as_slice()) {
+        (CondKind::Ifndef, [t]) => match t.kind {
+            TokKind::Identifier(id) => syms.as_str(id),
+            _ => return false,
+        },
+        (CondKind::If, [bang, def_kw, name_tok])
+            if bang.kind == TokKind::Punct(Punct::Exclaim)
+                && matches!(def_kw.kind, TokKind::Identifier(d) if syms.as_str(d) == "defined") =>
+        {
+            match name_tok.kind {
+                TokKind::Identifier(id) => syms.as_str(id),
+                _ => return false,
+            }
+        }
+        (CondKind::If, [bang, def_kw, open, name_tok, close])
+            if bang.kind == TokKind::Punct(Punct::Exclaim)
+                && matches!(def_kw.kind, TokKind::Identifier(d) if syms.as_str(d) == "defined")
+                && open.kind == TokKind::Punct(Punct::LParen)
+                && close.kind == TokKind::Punct(Punct::RParen) =>
+        {
+            match name_tok.kind {
+                TokKind::Identifier(id) => syms.as_str(id),
+                _ => return false,
+            }
+        }
+        _ => return false,
+    };
+    let Some([sole_def]) = index.defs_by_name.get(guard_name).map(Vec::as_slice) else {
+        return false;
+    };
+    let Some((guard_base, _)) = index.sm.entry_bounds(opener.hash) else {
+        return false;
+    };
+    let Some((def_base, _)) = index.sm.entry_bounds(sole_def.hash) else {
+        return false;
+    };
+    // `opener.is_guard()` already establishes that no tokens or directives
+    // precede `opener` or follow its `#endif` in `guard_base`, so a definition
+    // in `guard_base` is necessarily a file definition inside the guarded region.
+    def_base == guard_base
+        && !pp.undefs().iter().any(|r| index.syms.as_str(r.name) == guard_name)
+        && !pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name))
+        && !index.has_push_pop(guard_name)
+}
+
 /// Definitions alone do not cover a selection in which no arm defines
 /// the name. Charge the untaken alternatives of the live provider too.
 pub(super) fn selector_receipts(
@@ -625,62 +914,228 @@ pub(super) fn selector_receipts(
     pp: &PpRecord,
     arms: &CondArmMap,
     name: &str,
-    hash: Loc,
+    at: Loc,
     deps: &mut A6Deps,
 ) -> Option<()> {
+    selector_receipts_inner(index, pp, arms, name, at, deps, true, true)
+}
+
+/// Definitions alone do not cover a selection in which no arm defines the
+/// name, or in which an enclosing conditional around an `#include` on the
+/// path from the main file drops the defining file. Charge every non-live arm
+/// of every non-exempt conditional along the full defining path (Rule 2).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn selector_receipts_inner(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+    mut at: Loc,
+    deps: &mut A6Deps,
+    allow_self_ifndef: bool,
+    require_known: bool,
+) -> Option<()> {
     let sm = index.sm;
-    let (base, _) = sm.entry_bounds(hash)?;
     let syms = Interner::new();
     let mut helpers = FxHashSet::default();
-    for active in condition_stack(sm, pp, base, hash) {
-        let chain = pp.cond(active).opener()?;
-        let opener = pp.cond(chain);
-        let list = arms.chain_arms.get(&chain)?;
-        let end = pp.cond(list.endif?);
-        // The export name itself remains in A5. A guarded override
-        // of that name is not a separate platform choice.
-        if opener.is_guard()
-            || (opener.kind() == CondKind::Ifndef
-                && list.explicit_arms.len() == 1
-                && matches!(range_tokens(sm, &syms, index.opts, opener.cond, opener.end, true)?.as_slice(),
-                    [t] if t.kind == TokKind::Identifier(syms.intern(name))))
-        {
-            continue;
-        }
-        if !list.has_else && adjacent_fallback(index, pp, name, end.end) {
-            for &arm in &list.explicit_arms {
-                if arm != active {
-                    deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
-                }
+    let mut visited_chains = FxHashSet::default();
+    loop {
+        let (base, _) = sm.entry_bounds(at)?;
+        for active in condition_stack(sm, pp, base, at) {
+            let active_row = pp.cond(active);
+            if active_row.outcome() != CondOutcome::Taken {
+                return None;
             }
-        } else {
-            deps.merge(&arms.non_live_arms_of_chain(sm, pp, chain));
-        }
-        for &ix in &list.explicit_arms {
-            let row = pp.cond(ix);
-            if !matches!(row.kind(), CondKind::If | CondKind::Elif) {
+            let chain = active_row.opener()?;
+            if !visited_chains.insert(chain) {
                 continue;
             }
-            let tokens = range_tokens(sm, &syms, index.opts, row.cond, row.end, true)?;
-            for pair in tokens.windows(2) {
-                if let TokKind::Identifier(id) = pair[0].kind
-                    && pair[1].kind == TokKind::Punct(Punct::LParen)
-                    && syms.as_str(id) != "defined"
-                {
-                    helpers.insert(syms.as_str(id));
+            let opener = pp.cond(chain);
+            let list = arms.chain_arms.get(&chain)?;
+            let end = pp.cond(list.endif?);
+            if is_strict_include_guard(index, pp, &syms, opener, list) {
+                continue;
+            }
+            // The export/attribute name itself remains in A5. A guarded
+            // override of that name is not a separate platform choice.
+            if allow_self_ifndef
+                && opener.kind() == CondKind::Ifndef
+                && list.explicit_arms.len() == 1
+                && matches!(
+                    range_tokens(sm, &syms, index.opts, opener.cond, opener.end, true)?.as_slice(),
+                    [t] if t.kind == TokKind::Identifier(syms.intern(name))
+                )
+            {
+                continue;
+            }
+            if allow_self_ifndef && !list.has_else && adjacent_fallback(index, pp, name, end.end) {
+                for &arm in &list.explicit_arms {
+                    if arm != active {
+                        deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
+                    }
+                }
+            } else {
+                let targets = arms.non_live_arms_of_chain(sm, pp, chain);
+                if matches!(targets, A6Deps::Unknown | A6Deps::LiveConflict) {
+                    return None;
+                }
+                deps.merge(&targets);
+            }
+            for &ix in &list.explicit_arms {
+                let row = pp.cond(ix);
+                if !matches!(row.kind(), CondKind::If | CondKind::Elif) {
+                    continue;
+                }
+                let tokens = range_tokens(sm, &syms, index.opts, row.cond, row.end, true)?;
+                for pair in tokens.windows(2) {
+                    if let TokKind::Identifier(id) = pair[0].kind
+                        && pair[1].kind == TokKind::Punct(Punct::LParen)
+                        && syms.as_str(id) != "defined"
+                    {
+                        helpers.insert(syms.as_str(id));
+                    }
                 }
             }
+        }
+        at = sm.include_loc(base);
+        if !at.is_valid() {
+            break;
         }
     }
     for helper in helpers {
-        if macro_state_changes(pp, index.syms, helper) {
-            return None;
+        if require_known {
+            if macro_state_changes(index, pp, helper) {
+                return None;
+            }
+        } else {
+            if live_macro_state_changes(index, pp, helper) {
+                return None;
+            }
+            index.skipped_pragmas.receipt_for(index, pp, arms, helper, deps)?;
         }
         for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(helper)) {
             receipt(index, pp, arms, row.hash, deps)?;
         }
+        if let Some(helper_defs) = index.defs_by_name.get(helper) {
+            for hd in helper_defs {
+                if hd.source != DefSource::File {
+                    continue;
+                }
+                let mut hat = hd.hash;
+                loop {
+                    let (hbase, _) = sm.entry_bounds(hat)?;
+                    for hactive in condition_stack(sm, pp, hbase, hat) {
+                        let hrow = pp.cond(hactive);
+                        if hrow.outcome() != CondOutcome::Taken {
+                            return None;
+                        }
+                        let hchain = hrow.opener()?;
+                        let hopener = pp.cond(hchain);
+                        let hlist = arms.chain_arms.get(&hchain)?;
+                        if !is_strict_include_guard(index, pp, &syms, hopener, hlist) {
+                            let targets = arms.non_live_arms_of_chain(sm, pp, hchain);
+                            if matches!(targets, A6Deps::Unknown | A6Deps::LiveConflict) {
+                                return None;
+                            }
+                            deps.merge(&targets);
+                        }
+                    }
+                    hat = sm.include_loc(hbase);
+                    if !hat.is_valid() {
+                        break;
+                    }
+                }
+            }
+        }
     }
-    matches!(deps, A6Deps::Known(_)).then_some(())
+    if require_known {
+        matches!(deps, A6Deps::Known(_)).then_some(())
+    } else {
+        matches!(deps, A6Deps::Known(_) | A6Deps::None).then_some(())
+    }
+}
+
+fn close_general_binding_closure(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+    parts: &BTreeSet<String>,
+    wrappers: &[String],
+    deps: &mut A6Deps,
+) -> Option<()> {
+    let syms = Interner::new();
+    let mut closure_names: BTreeSet<String> = BTreeSet::new();
+    closure_names.insert(name.to_owned());
+    closure_names.extend(parts.iter().cloned());
+    let mut wrapper_body_idents: BTreeSet<String> = BTreeSet::new();
+    for w in wrappers {
+        closure_names.insert(w.clone());
+        if let Some(wdefs) = index.defs_by_name.get(w.as_str()) {
+            for wd in wdefs {
+                if wd.source != DefSource::File {
+                    return None;
+                }
+                for tok in wd.def.body() {
+                    if let TokKind::Identifier(id) = tok.kind
+                        && !wd.def.params().contains(&id)
+                    {
+                        wrapper_body_idents.insert(index.syms.as_str(id).to_owned());
+                    }
+                }
+                selector_receipts_inner(index, pp, arms, w, wd.hash, deps, false, false)?;
+            }
+        }
+        for row in pp.skipped_macros().iter().filter(|r| r.name() == Some(w.as_str())) {
+            if row.is_define() {
+                let tokens = skipped_define_tokens(index, &syms, row, w)?;
+                for tok in tokens.into_iter().skip(3) {
+                    if let TokKind::Identifier(id) = tok.kind {
+                        wrapper_body_idents.insert(syms.as_str(id).to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let extra_idents: Vec<String> =
+        wrapper_body_idents.iter().filter(|id| !closure_names.contains(*id)).cloned().collect();
+    closure_names.extend(wrapper_body_idents);
+
+    // Rules 1 & 2 over the entire binding closure `N`: live `#undef` / stack
+    // events refuse; skipped `#undef` and skipped `#pragma`/`_Pragma`/`__pragma`
+    // events receipt their outermost non-live arm (or refuse if no fixed arm).
+    for sym_name in &closure_names {
+        if live_macro_state_changes(index, pp, sym_name) {
+            return None;
+        }
+        for row in pp
+            .skipped_macros()
+            .iter()
+            .filter(|r| r.is_undef() && r.name() == Some(sym_name.as_str()))
+        {
+            receipt(index, pp, arms, row.hash, deps)?;
+        }
+        index.skipped_pragmas.receipt_for(index, pp, arms, sym_name, deps)?;
+    }
+
+    // Extra identifiers in wrapper replacement lists (e.g. sibling attribute
+    // macros in an attribute combiner): receipt their skipped `#define`s and
+    // defining paths as well.
+    for extra in &extra_idents {
+        for row in
+            pp.skipped_macros().iter().filter(|r| r.is_define() && r.name() == Some(extra.as_str()))
+        {
+            receipt(index, pp, arms, row.hash, deps)?;
+        }
+        if let Some(edefs) = index.defs_by_name.get(extra.as_str()) {
+            for ed in edefs {
+                if ed.source == DefSource::File {
+                    selector_receipts_inner(index, pp, arms, extra, ed.hash, deps, false, false)?;
+                }
+            }
+        }
+    }
+    Some(())
 }
 
 pub(super) fn prove(
@@ -693,50 +1148,97 @@ pub(super) fn prove(
     external: &mut super::A5Deps,
 ) -> Option<A6Deps> {
     let definitions = index.defs_by_name.get(name)?;
-    if definitions.iter().any(|d| {
-        d.source != DefSource::File
-            || d.def.is_function_like()
-            || d.def.is_builtin()
-            || replacement(index.sm, index.syms, d.def.body()) != Some(Annotation::Visibility)
-    }) || macro_state_changes(pp, index.syms, name)
-    {
+    if live_macro_state_changes(index, pp, name) {
         return None;
     }
+    let mut parts = BTreeSet::new();
+    let mut all_live_visibility = true;
+    let mut has_non_empty = false;
+    let mut has_dll = false;
+    for d in definitions {
+        if d.source != DefSource::File || d.def.is_function_like() || d.def.is_builtin() {
+            return None;
+        }
+        let kind = general_attribute::replacement_with_parts(
+            index.sm,
+            index.syms,
+            d.def.body(),
+            &mut parts,
+        )?;
+        all_live_visibility &= kind == Annotation::Visibility;
+        has_non_empty |= kind != Annotation::Empty;
+        has_dll |= kind == Annotation::Dll;
+    }
     let mut deps = A6Deps::None;
-    let mut dll = false;
+    let mut has_skipped = false;
+    let mut has_skipped_undef = false;
     let syms = Interner::new();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
+        if row.is_undef() {
+            has_skipped_undef = true;
+            receipt(index, pp, arms, row.hash, &mut deps)?;
+            continue;
+        }
         if row.is_function_like() {
             return None;
         }
         let tokens = skipped_define_tokens(index, &syms, row, name)?;
-        dll |= replacement(index.sm, &syms, tokens.into_iter().skip(3))? == Annotation::Dll;
+        let kind = general_attribute::replacement_with_parts(
+            index.sm,
+            &syms,
+            tokens.into_iter().skip(3),
+            &mut parts,
+        )?;
+        has_non_empty |= kind != Annotation::Empty;
+        has_dll |= kind == Annotation::Dll;
+        has_skipped = true;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !dll
-        || !positions(
-            ast,
-            index,
-            pp,
-            name,
-            arms,
-            &mut deps,
-            &mut Request { scratch, external, deprecated: false },
-        )
-    {
+    if !has_non_empty || (has_dll && (!has_skipped || has_skipped_undef)) {
+        return None;
+    }
+    let mode = if has_dll {
+        if !all_live_visibility || macro_state_changes(index, pp, name) {
+            return None;
+        }
+        for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
+            parts.insert(part.to_owned());
+        }
+        Mode::Export
+    } else {
+        Mode::GeneralAttribute
+    };
+    let mut wrappers = Vec::new();
+    if !positions_inner(
+        ast,
+        index,
+        pp,
+        name,
+        arms,
+        &mut deps,
+        &mut Request { scratch, external, mode },
+        Some(&mut wrappers),
+    ) {
         return None;
     }
     for d in definitions {
-        selector_receipts(index, pp, arms, name, d.hash, &mut deps)?;
+        selector_receipts_inner(
+            index,
+            pp,
+            arms,
+            name,
+            d.hash,
+            &mut deps,
+            true,
+            mode == Mode::Export,
+        )?;
     }
-    helpers(
-        index,
-        pp,
-        arms,
-        &mut deps,
-        &["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"],
-    )?;
-    Some(deps)
+    if mode == Mode::GeneralAttribute {
+        close_general_binding_closure(index, pp, arms, name, &parts, &wrappers, &mut deps)?;
+    }
+    let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+    helpers_inner(index, pp, arms, &mut deps, &part_refs, mode == Mode::GeneralAttribute)?;
+    matches!(deps, A6Deps::Known(_)).then_some(deps)
 }
 
 pub(super) fn helpers(
@@ -746,17 +1248,42 @@ pub(super) fn helpers(
     deps: &mut A6Deps,
     parts: &[&str],
 ) -> Option<()> {
+    helpers_inner(index, pp, arms, deps, parts, false)
+}
+
+fn helpers_inner(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+    parts: &[&str],
+    allow_skipped_state_changes: bool,
+) -> Option<()> {
     let syms = Interner::new();
     for &part in parts {
+        let state_blocked = if allow_skipped_state_changes {
+            live_macro_state_changes(index, pp, part)
+        } else {
+            macro_state_changes(index, pp, part)
+        };
         if index.defs_by_name.contains_key(part)
-            || macro_state_changes(pp, index.syms, part)
+            || state_blocked
             || definition_tests_operand(index, pp, part)
+            || (matches!(part, "__declspec" | "__attribute__")
+                && general_attribute::cond_mentions(index, pp, part))
         {
             return None;
         }
         // System headers may carry a legacy empty __attribute__(x) shim.
         // Its exact skipped arm must stay excluded, too.
         for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(part)) {
+            if row.is_undef() {
+                if allow_skipped_state_changes {
+                    receipt(index, pp, arms, row.hash, deps)?;
+                    continue;
+                }
+                return None;
+            }
             let tokens = skipped_define_tokens(index, &syms, row, part)?;
             if part != "__attribute__"
                 || !row.is_function_like()
@@ -788,30 +1315,32 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
-        if !entry.has_alias_def
-            || entry.platform_def
-            || entry.has_undef
-            || entry.cmdline
-            || entry.defined_in_prefix
-            || table.pragma_pushed_or_popped.contains(&sym)
-        {
+        if entry.platform_def || entry.cmdline || entry.defined_in_prefix {
             continue;
         }
         let Some(live) = &entry.live_first_canon else { continue };
-        let annotation_eligible = entry.is_open() && !entry.non_annotation_def;
-        let body_builtin_eligible =
-            live.func_like && super::body_builtin_call::canon_candidate(syms, live);
-        if !annotation_eligible && !body_builtin_eligible {
+        let clean_state = !entry.has_undef && !table.pragma_pushed_or_popped.contains(&sym);
+        let deprecated_eligible =
+            entry.has_alias_def && clean_state && entry.is_open() && !entry.non_annotation_def;
+        let general_attr_eligible = !live.func_like
+            && !entry.non_annotation_def
+            && (entry.has_alias_def
+                || entry.has_undef
+                || table.pragma_pushed_or_popped.contains(&sym))
+            && general_attribute::annotation(syms, &live.tokens).is_some();
+        let body_builtin_eligible = entry.has_alias_def
+            && clean_state
+            && live.func_like
+            && super::body_builtin_call::canon_candidate(syms, live);
+        if !deprecated_eligible && !general_attr_eligible && !body_builtin_eligible {
             continue;
         }
         let name = syms.as_str(sym);
         let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
         let mut external = super::A5Deps::None;
-        let proof = if annotation_eligible && live.func_like {
+        let proof = if deprecated_eligible && live.func_like {
             deprecated_annotation::prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
-        } else if annotation_eligible
-            && annotation(syms, &live.tokens) == Some(Annotation::Visibility)
-        {
+        } else if general_attr_eligible {
             prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
         } else {
             None
@@ -825,7 +1354,7 @@ pub(super) fn close_aliases(
         });
         if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
             entry.has_alias_def = false;
-            let names: std::collections::BTreeSet<String> =
+            let names: BTreeSet<String> =
                 entry.is_open().then(|| name.to_owned()).into_iter().collect();
             let mut evidence = super::A5Deps::Known(names, deps.into_waiver().map(Box::new));
             evidence.merge(&external);
