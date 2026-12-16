@@ -3039,6 +3039,21 @@ form give an implicit instantiation on use. A constant-expression check
 alone does not require storage. Taking the address of `n<int>` emits
 a weak definition named `_Z1nIiE` at both compatibility levels.
 
+For selective moves (WP-5390), `DeclIdentityMove::specializations_without_template`
+is an input-order-independent query that walks every selected specialization
+in `DeclId` order and reports every one whose placement owner stays behind
+together with that staying owner as canonical `(specialization, owner)`
+pairs, while preserving `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)`
+unchanged for existing callers. Its per-specialization owners and selection
+validation errors (`InvalidNamespacePath`, `InvalidSelection`,
+`InvalidRetainedSpecialization`, `ConflictingSelection`) match
+`DeclIdentityMove::new` one-to-one. However, if any selected specialization's
+placement walk exhausts the depth budget, `specializations_without_template`
+returns `Err(DeclIdentityMoveError::Unkeyable(..))` (discarding any pairs
+found), even when `DeclIdentityMove::new` would first report
+`SpecializationWithoutTemplate` for an earlier failing specialization in
+input order.
+
 ### Symbol dependencies (WP-5336)
 
 For planning, retain `FrontEndOptions::written_refs` before parsing the
