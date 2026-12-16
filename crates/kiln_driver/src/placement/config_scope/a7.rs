@@ -10,7 +10,7 @@ use super::super::paste::{
     MacroNameStatus, MacroNameStatusEvidence, PasteClosure, PasteProduct, PasteProductClass,
     PasteSite, PasteSiteKind, PasteUnclosed,
 };
-use super::derived_tests::{Atom, Definition, Inputs, arguments};
+use super::paste_defs::{Atom, Definition, Inputs, arguments};
 use super::{
     A6Deps, AssumedObservedArms, Ast, BTreeSet, CondKind, CondOutcome, ConfigScopeIndex, FxHashMap,
     FxHashSet, HazardCause, HazardSink, InstanceScan, Interner, LexOptions, Lexer, Loc,
@@ -27,6 +27,8 @@ use super::{
 struct Caches {
     strict: OnceLock<ConfigScopeIndex>,
     paste: OnceLock<ConfigScopeIndex>,
+    observed: OnceLock<ConfigScopeIndex>,
+    observed_paste: OnceLock<ConfigScopeIndex>,
 }
 
 pub(super) fn scope<'a>(
@@ -35,17 +37,23 @@ pub(super) fn scope<'a>(
     pp: &PpRecord,
     index: &'a PlacementIndex,
     enabled: bool,
+    observed: bool,
 ) -> &'a ConfigScopeIndex {
     let cache = index.config_scope(Caches::default);
-    let slot = if enabled { &cache.paste } else { &cache.strict };
-    slot.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, enabled))
+    let slot = match (observed, enabled) {
+        (false, false) => &cache.strict,
+        (false, true) => &cache.paste,
+        (true, false) => &cache.observed,
+        (true, true) => &cache.observed_paste,
+    };
+    slot.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, enabled, observed))
 }
 
 fn query<'a>(ast: &'a Ast, sm: &SourceManager, pp: &PpRecord) -> Option<&'a Index> {
     let index = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
         super::super::source_instances(sm, pp)
     })?;
-    let cs = scope(ast, sm, pp, index, true);
+    let cs = scope(ast, sm, pp, index, true, false);
     (!cs.has_bmi_image).then_some(&cs.a7)
 }
 
@@ -55,7 +63,7 @@ type Names = BTreeSet<String>;
 pub(super) struct Index {
     names: FxHashMap<String, MacroNamePresence>,
     taint: bool,
-    paste_sites: Vec<super::pieces::Pieces>,
+    paste_sites: super::pieces::TestSites,
     closures: FxHashMap<String, PasteClosure>,
     receipts: FxHashMap<Loc, Vec<Receipt>>,
 }
@@ -619,7 +627,7 @@ impl Proofs {
         raw: &[RawInstance],
         skipped: &SkippedHeaderCache,
     ) {
-        let ctx = Context { table, inputs: &table.derived_tests, syms, opts };
+        let ctx = Context { table, inputs: &table.paste_defs, syms, opts };
         let mut summaries = FxHashMap::default();
         for (key, file) in &skipped.files {
             let sites = self.file(&ctx, &skipped.scratch_sm, None, &file.events);
@@ -886,6 +894,14 @@ impl Index {
         }
     }
 
+    pub(super) fn add_observed(&mut self, other: Self) {
+        for (base, events) in other.receipts {
+            let sites = self.receipts.entry(base).or_default();
+            sites.extend(events);
+            sites.sort_by_key(|e| e.at);
+        }
+    }
+
     // Only expand a denied summary in CollectAll mode. Each child keeps
     // its own names, so a partial allowlist reports just the denied mentions.
     fn report_denied(
@@ -1065,7 +1081,7 @@ pub fn macro_name_status(
                 )))
             } else if let Some(p) = index.names.get(name) {
                 plain(MacroNameStatus::Present(p.clone()))
-            } else if index.paste_sites.iter().any(|pieces| pieces.can_form(name)) {
+            } else if index.paste_sites.can_form(name) {
                 plain(MacroNameStatus::Unknown(UnknownNeutralityReason::DerivedTest))
             } else {
                 absent.clone()
@@ -1222,3 +1238,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cache_tests;

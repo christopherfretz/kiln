@@ -231,12 +231,11 @@ fn destringize_pragma(inner: &str) -> String {
         if c == '\\' {
             match chars.next() {
                 Some('"') => destringed.push('"'),
-                Some('\\') => destringed.push('\\'),
+                Some('\\') | None => destringed.push('\\'),
                 Some(other) => {
                     destringed.push('\\');
                     destringed.push(other);
                 }
-                None => destringed.push('\\'),
             }
         } else {
             destringed.push(c);
@@ -353,10 +352,10 @@ fn classify_string_literal_op(
     let Some(raw) = sm.span_text(tok.span) else {
         return Some(SkippedPragmaTarget::All);
     };
-    if !raw.contains('\\')
-        && !(opts.trigraphs && raw.contains("??/"))
-        && !raw.contains("push_macro")
-        && !raw.contains("pop_macro")
+    if !(raw.contains('\\')
+        || raw.contains("push_macro")
+        || raw.contains("pop_macro")
+        || (opts.trigraphs && raw.contains("??/")))
     {
         return None;
     }
@@ -521,10 +520,7 @@ fn find_matching_rparen(toks: &[Token], open_idx: usize) -> Option<usize> {
 /// Splits a relexed skipped `#define NAME[(params...)] body` token slice into
 /// `(param_syms, body_slice)`. Returns `None` if a function-like `#define` has
 /// an unclosed parameter list.
-fn split_skipped_define<'a>(
-    tokens: &'a [Token],
-    is_func_like: bool,
-) -> Option<(Vec<Symbol>, &'a [Token])> {
+fn split_skipped_define(tokens: &[Token], is_func_like: bool) -> Option<(Vec<Symbol>, &[Token])> {
     let mut body = tokens.get(3..).unwrap_or(&[]);
     let mut params = Vec::new();
     if is_func_like {
@@ -1091,6 +1087,7 @@ impl ScanCtx<'_> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn collect(
     sm: &SourceManager,
     syms: &Interner,
@@ -1150,7 +1147,8 @@ pub(super) fn collect(
             continue;
         };
         let Some((params, body)) = split_skipped_define(&toks, row.is_function_like()) else {
-            state.record_skipped(arm, SkippedPragmaTarget::All);
+            // A skipped function-like `#define` with an unclosed parameter list
+            // is a hard preprocessing error if entered and cannot define a macro.
             continue;
         };
         if !is_paren_balanced(body) {

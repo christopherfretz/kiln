@@ -1,32 +1,9 @@
-//! Recorded replacement lists for A7 paste-product body proofs (WP-5311).
-//! The former unit-wide derived-test taint is replaced by the per-site
-//! possibly-derived reach of WP-5333.
+//! Replacement lists and single-group argument parsing for A7 paste sites.
+//! Conditional test reach is handled independently by `cond_reach`.
 
-use super::{FxHashMap, Interner, ParsedParams, Punct, SourceManager, Symbol, TokKind, Token};
+use super::{FxHashMap, ParsedParams, Punct, Symbol};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Atom {
-    Ident(Symbol, bool),
-    Number(Symbol),
-    Punct(Punct),
-    Other,
-}
-
-impl Atom {
-    pub(super) fn read(sm: &SourceManager, interner: &Interner, t: Token) -> Self {
-        match t.kind {
-            TokKind::Identifier(id) => {
-                Self::Ident(id, sm.span_text(t.span).is_some_and(|s| !s.contains('\\')))
-            }
-            TokKind::PpNumber => sm
-                .span_text(t.span)
-                .filter(|s| !s.contains('\\'))
-                .map_or(Self::Other, |s| Self::Number(interner.intern(s))),
-            TokKind::Punct(p) => Self::Punct(p),
-            _ => Self::Other,
-        }
-    }
-}
+pub(super) use super::macro_closure::Atom;
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Definition {

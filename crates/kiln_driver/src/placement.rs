@@ -242,6 +242,15 @@ pub enum A5ExternalMacroPolicy {
     DiscoverAll,
 }
 
+/// Kind of an unexecuted macro directive credited under A6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SkippedDefinitionKind {
+    /// A `#define` directive.
+    Define,
+    /// A `#undef` directive.
+    Undef,
+}
+
 /// One non-live conditional arm or skipped `#include` site waived under A6
 /// (`A6-observed-configurations`, spec/ast.md §4.3.1, WP-5282).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -280,6 +289,24 @@ pub enum WaivedArmTarget {
         byte_range: (u32, u32),
         /// Exact trimmed source slice of the skipped `#include ...` directive.
         include_text: String,
+    },
+    /// A macro directive reduced to a bare name on the observed table.
+    /// The same set contains the corresponding `ConditionalArm`.
+    SkippedDefinition {
+        /// File of the outermost non-live conditional arm.
+        arm_file: String,
+        /// File-local chain of the enclosing arm.
+        chain_id: u32,
+        /// Index of the enclosing arm in that chain.
+        arm_index: u32,
+        /// Physical file of the directive, possibly a skipped header.
+        file: String,
+        /// Half-open byte range from the hash through the directive line.
+        byte_range: (u32, u32),
+        /// Spelling of the name that the directive would change.
+        macro_name: String,
+        /// Whether the directive defines or undefines that name.
+        kind: SkippedDefinitionKind,
     },
 }
 
@@ -892,6 +919,8 @@ pub struct PlacementHazard {
     /// All arms of the associated conditional chain (when applicable), each
     /// with its canonical coordinates and liveness in the raising instance.
     pub arms: Vec<PlacementHazardArm>,
+    /// Macro at a computed include site, independent of A5 dependency closure.
+    pub include_operand: Option<String>,
     /// External macro names needed to waive this hazard under A5 (or
     /// [`AssumedExternalMacros::Unknown`] when unclosable; `None` when not A5).
     pub a5_macros: AssumedExternalMacros,
@@ -921,6 +950,7 @@ impl PlacementHazard {
             raising_site: site,
             arms: Vec::new(),
             a5_macros: AssumedExternalMacros::None,
+            include_operand: None,
             a5_unknown_reason: None,
             a5_unknown_macro: None,
             a5_unknown_provenance: Vec::new(),
@@ -946,6 +976,9 @@ impl PlacementHazard {
         }
         if !self.waived_by.is_empty() {
             write!(f, " waived_by={:?}", self.waived_by.tags())?;
+        }
+        if let Some(name) = &self.include_operand {
+            write!(f, " include_operand={name}")?;
         }
         match &self.a5_macros {
             AssumedExternalMacros::None => {}

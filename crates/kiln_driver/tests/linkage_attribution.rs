@@ -1,5 +1,13 @@
 //! WP-5336. The eager symbol walk is the authority for reverse queries.
 #![forbid(unsafe_code)]
+#[path = "linkage_attribution/block_extern.rs"]
+mod block_extern;
+#[path = "linkage_attribution/block_host.rs"]
+mod block_host;
+#[path = "linkage_attribution/block_selection.rs"]
+mod block_selection;
+#[path = "linkage_attribution/bounds.rs"]
+mod bounds;
 #[path = "linkage_attribution/closure_arguments.rs"]
 mod closure_arguments;
 mod scratch;
@@ -12,11 +20,20 @@ use kiln_ast::names::DeclName;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
     AttributionUnknown, DeclIdentityMove, DependencyMatches, LinkageEntity, LinkageSymbol,
-    LinkageVariant, NamespaceRename, TuLinkage, Undetermined, attributed_linkage_names,
+    LinkageVariant, NamespaceRename, TuLinkage, attributed_linkage_names,
     attributed_linkage_names_after_move, decl_identity_key, linkage_names,
 };
 
 fn parse(src: &str, written: bool, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
+    parse_with_standard(src, "c++20", written, check);
+}
+
+fn parse_with_standard(
+    src: &str,
+    standard: &str,
+    written: bool,
+    check: impl Fn(&FrontEnd<'_, '_>) + Sync,
+) {
     let dir = scratch::scratch("abi-dependencies");
     let path = dir.join("client.cpp");
     std::fs::write(&path, src).unwrap();
@@ -32,7 +49,7 @@ fn parse(src: &str, written: bool, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
         opts.static_init_facts = true;
         let args = [
             "-fsyntax-only".into(),
-            "-std=c++20".into(),
+            format!("-std={standard}"),
             format!("-fclang-compat={level}"),
             path.to_str().unwrap().to_owned(),
         ];
@@ -67,16 +84,12 @@ fn compare(tu: &TuLinkage, keys: &[&[u8]]) {
     let mut unknown = Vec::new();
     for (entity, e) in tu.entities.iter().enumerate() {
         match &e.symbols {
-            Err(why) => unknown.push(Undetermined {
-                entity,
-                symbol: None,
-                cause: AttributionUnknown::SymbolSet(*why),
-            }),
+            Err(why) => unknown.push((entity, None, AttributionUnknown::SymbolSet(*why))),
             Ok(symbols) => {
                 for (i, s) in symbols.iter().enumerate() {
                     match &s.attribution {
                         Err(why) => {
-                            unknown.push(Undetermined { entity, symbol: Some(i), cause: *why });
+                            unknown.push((entity, Some(i), *why));
                         }
                         Ok(deps) => {
                             if deps.iter().any(|dep| keys.contains(&dep.key.as_ref())) {
@@ -88,6 +101,10 @@ fn compare(tu: &TuLinkage, keys: &[&[u8]]) {
             }
         }
     }
+    let all: Vec<_> = tu.undetermined().iter().map(|u| (u.entity, u.symbol, u.cause)).collect();
+    assert_eq!(unknown, all);
+    let unknown: Vec<_> =
+        tu.undetermined().iter().filter(|u| u.original_keys.may_depend_on(keys)).collect();
     match tu.symbols_depending_on(keys) {
         DependencyMatches::Complete(v) => {
             assert!(unknown.is_empty());
@@ -584,3 +601,9 @@ X::operator a::Box<a::S>() { return a::Box<a::S>{}; }";
         compare(&tu, &[s]);
     });
 }
+
+#[path = "linkage_attribution/signatures.rs"]
+mod signatures;
+
+#[path = "linkage_attribution/families.rs"]
+mod families;

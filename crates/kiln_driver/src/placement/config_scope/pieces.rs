@@ -38,40 +38,26 @@ impl Pieces {
     }
 }
 
-/// Pieces of the paste product relevant to expansion-to-`defined`.
-/// One bit per `(start, end)` substring makes union independent of chain length.
-const TARGET: &[u8; 7] = b"defined";
+/// Vocabularies freeze when conditional reach completes. Share them with
+/// the observed projection and the post-build A7 absence query without
+/// copying the strings, and never combine pieces from different tests.
+#[derive(Clone, Default)]
+pub(super) struct TestSites(std::sync::Arc<Vec<Pieces>>);
 
-/// One bit per (start, end) substring of `defined`, so union is independent
-/// of paste chain length.
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct DefinedPieces(u64);
-
-impl DefinedPieces {
-    pub(super) fn insert(&mut self, spelling: &str) {
-        let n = spelling.len();
-        // A single complete spelling is not a paste of two or more pieces.
-        if n == 0 || n >= TARGET.len() {
-            return;
-        }
-        for (start, part) in TARGET.windows(n).enumerate() {
-            if part == spelling.as_bytes() {
-                self.0 |= 1 << (start * 8 + start + n);
-            }
-        }
+impl TestSites {
+    pub(super) fn clear(&mut self) {
+        self.building().clear();
     }
 
-    pub(super) fn extend(&mut self, other: Self) {
-        self.0 |= other.0;
+    pub(super) fn push(&mut self, pieces: Pieces) {
+        self.building().push(pieces);
     }
 
-    pub(super) fn can_form_defined(self) -> bool {
-        let mut reachable = 1_u64;
-        for i in 0..TARGET.len() {
-            if reachable & (1 << i) != 0 {
-                reachable |= (self.0 >> (8 * i)) & 0xff;
-            }
-        }
-        reachable & (1 << TARGET.len()) != 0
+    fn building(&mut self) -> &mut Vec<Pieces> {
+        std::sync::Arc::get_mut(&mut self.0).expect("only shared after conditional reach")
+    }
+
+    pub(super) fn can_form(&self, spelling: &str) -> bool {
+        self.0.iter().any(|pieces| pieces.can_form(spelling))
     }
 }

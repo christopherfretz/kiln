@@ -1,6 +1,6 @@
 //! Match each expansion to one checked spelling and invocation. A discarded
 //! argument has a spelling but no expansion. A paste can have the opposite.
-use kiln_lex::{Interner, TokKind};
+use kiln_lex::{Interner, Punct, TokKind};
 use kiln_pp::{DefSource, ExpIx, PpRecord};
 use kiln_source::{
     Loc,
@@ -17,6 +17,8 @@ pub(super) struct Uses {
     pub(super) calls: FxHashSet<Loc>,
     pub(super) wrappers: FxHashSet<TokKind>,
     pub(super) bases: FxHashSet<Loc>,
+    pub(super) pasted: FxHashSet<TokKind>,
+    pub(super) products: FxHashMap<Loc, String>,
     pub(super) bodies: FxHashSet<Loc>,
 }
 
@@ -50,6 +52,7 @@ impl Uses {
             result.wrappers.insert(TokKind::Identifier(syms.intern(outer)));
         }
         let mut wrappers = FxHashMap::default();
+        let mut prefixes = FxHashMap::default();
         // A repeated expansion of one body spelling needs a distinct
         // checked caller for every occurrence.
         for def in pp.defs() {
@@ -68,16 +71,45 @@ impl Uses {
             for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(outer)) {
                 receipt(index, pp, arms, row.hash, deps)?;
             }
+            if def.def.body().any(|t| t.kind == TokKind::Punct(Punct::HashHash)) {
+                let [param] = def.def.params() else { return None };
+                let mut body = def.def.body().map(|t| t.kind);
+                let prefix =
+                    body.by_ref().take_while(|&t| t != TokKind::Punct(Punct::HashHash)).last()?;
+                let TokKind::Identifier(id) = prefix else { return None };
+                if id == *param
+                    || body.next()? != TokKind::Identifier(*param)
+                    || body.any(|t| t == TokKind::Punct(Punct::HashHash))
+                {
+                    return None;
+                }
+                prefixes.insert(def.def.name(), index.syms.as_str(id));
+                result.pasted.insert(TokKind::Identifier(syms.intern(outer)));
+            }
             result.bodies.insert(site.span.lo);
             wrappers.insert(def.def.name(), site.span.lo);
         }
         let mut expected = FxHashMap::default();
         let mut observed = FxHashMap::default();
-        for e in pp.exps() {
+        for (i, e) in pp.exps().iter().enumerate() {
             let id = pp.def(e.def).def.name();
             if let Some(&site) = wrappers.get(&id) {
                 if !e.name.is_file() || !result.calls.insert(e.name) {
                     return None;
+                }
+                if let Some(prefix) = prefixes.get(&id) {
+                    let mut args = pp.args(ExpIx::from_index(i));
+                    let arg = args.next()?;
+                    if args.next().is_some() || arg.toks.len() != 1 {
+                        return None;
+                    }
+                    let suffix = sm.span_text(arg.span)?;
+                    if !suffix.is_ascii()
+                        || !suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        return None;
+                    }
+                    result.products.insert(e.name, format!("{prefix}{suffix}"));
                 }
                 result.bases.insert(sm.entry_bounds(e.name)?.0);
                 expected.insert(e.name, site);
@@ -161,7 +193,7 @@ pub(super) fn empty_control(
                     Id(warning2),
                     P(L),
                     Id(disable),
-                    P(kiln_lex::Punct::Colon),
+                    P(Punct::Colon),
                     Id(arg),
                     P(R),
                     P(R),

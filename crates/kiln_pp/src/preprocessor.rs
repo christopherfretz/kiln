@@ -1695,7 +1695,14 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     }
 
     pub(crate) fn emit(&self, d: Diag) {
+        let default_error = d.id().is_some_and(DiagId::is_default_error);
+        let before = self.diags.error_count();
         d.emit(self.diags);
+        if (self.diags.error_count() > before || (self.diags.has_fatal() && default_error))
+            && let Some(r) = self.record.as_deref()
+        {
+            r.mark_preprocessing_error();
+        }
     }
 
     pub(crate) fn enabled(&self, id: DiagId) -> bool {

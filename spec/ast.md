@@ -3330,8 +3330,8 @@ The position must satisfy each step in order.
        receipt. This proves only per-command head-neutrality. It grants
        no annotation or placement waiver and leaves any independent
        unread-header and transitive paste obligations intact.
-       A skipped definition of the queried macro otherwise causes a refusal
-       unless the following A6 guarded-fallback proof applies (WP-5296,
+       Before trying the A6 observed table (WP-5319) for a skipped
+       definition of the queried macro, try the A6 guarded-fallback proof (WP-5296,
        WP-5301, WP-5317, WP-5325). The full record must show one object-like
        file definition and no live `#undef` or macro-stack (`push_macro` /
        `pop_macro`) change for the name. The live definition must precede
@@ -3843,7 +3843,7 @@ The position must satisfy each step in order.
      Every certified answer records `AssumedObservedArms` (`None`,
      `Known(BTreeSet<WaivedArmTarget>)`, or `Unknown`) alongside
      `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS` (set if and only if an
-     A6 waiver was relied upon). Each `WaivedArmTarget` is either:
+     A6 waiver was relied upon). Each `WaivedArmTarget` identifies one of these sites:
      - `WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, byte_range, condition_text }`:
        a non-live conditional arm identified by its source file name, 0-based
        file-local conditional chain index in physical source order, 0-based arm
@@ -3858,10 +3858,82 @@ The position must satisfy each step in order.
        the `#include` site's file, enclosing non-live `(chain_id, arm_index)`,
        byte range, and exact directive text.
 
-     If an A6-waived arm or skipped `#include` site cannot be stably identified
+     - `WaivedArmTarget::SkippedDefinition { arm_file, chain_id, arm_index, file, byte_range, macro_name, kind }`
+       identifies a credited macro directive (`SkippedDefinitionKind::Define`
+       or `Undef`). The half-open byte range starts at the hash and ends
+       before the terminating newline of the logical directive. The file
+       can differ from `arm_file` when a skipped header supplies the directive.
+       Each entry has a matching `ConditionalArm` in the same set.
+
+     If a waived arm, skipped include or credited directive cannot be stably identified
      (for example due to an unnamed / `<stdin>` buffer, non-file location, or
      incomplete conditional linkage), kiln returns
      `AssumedObservedArms::Unknown` rather than a partial set.
+
+     **Observed table and definition credit (WP-5319).** An A6 query first
+     checks the ordinary table. A blocked use can then be checked with the
+     same rules and configured A5 and A7 policies on the observed table.
+     In that table each non-guard conditional contributes its live group.
+     A skipped `#define` or `#undef` contributes a bare entry, including
+     when found through a skipped include. It contributes no replacement,
+     body references, instability or paste properties. A live definition
+     keeps its text and position but enclosing conditionals alone do not
+     make it unstable. All names keep their definedness tests (even inside
+     skipped arms), platform and command-line marks and macro-stack effects.
+     A7 still sees bare entries in absence checks. A1 still applies to the
+     whole unit. A preprocessing error anywhere in the command,
+     including an entered header, a forced prefix or text after the cut,
+     disables this retry and skipped-definition credit on either table.
+     This also applies to external neutrality queries. A terminated
+     chain alone does not establish that evaluation succeeded.
+
+     Credit records the directives reduced for the observed closure and
+     argument groups of the blocked mention or its controlling tests.
+     In a selected `#elif` or `#else`, these include every earlier test
+     of that chain up to and including the selected arm. Later alternatives
+     did not decide the selection. An unterminated chain cannot supply
+     credit, even when the last directive follows the cut. Each
+     credited directive lists the outermost non-live arm that contains it,
+     plus the include site for a skipped header. A live definition treated
+     as unconditional requires all non-live siblings of every enclosing
+     non-guard chain, including implicit alternatives and the includer
+     path. No credit is needed for an ordinary proof or an unaffected name.
+     A5 names and A7 products remain separate obligations. In a command
+     that takes none of the listed arms the credited directives do not
+     execute and the required live alternatives remain selected
+     (`[cpp.cond]`). A conflicting live arm in another instance therefore
+     invalidates this proof. External neutrality likewise examines a name
+     before asking for definition credit. An open live export annotation
+     still requires the declaration position and operand proof of WP-5309.
+     Excluding another definition cannot establish either property.
+     The retry cannot replace more specific checks. It gives no
+     definition credit for a directive spanning physical lines or
+     containing a potential trigraph (WP-5313), a skipped `#undef`
+     of a live object-like macro (WP-5325), or an independent fallback
+     for an open plain numeric literal (WP-5317). A sibling selected by
+     the same chain as the live definition is not an independent fallback.
+     A skipped definition of an enumerator alias still blocks neutrality
+     under WP-5318. A deprecation annotation in any alternative still
+     requires WP-5312's position and operand checks, even with an empty
+     live definition.
+
+     The nested GoogleTest `GTEST_API_` selector and the trailing
+     `#ifndef GTEST_API_` fallback require this proof and therefore
+     `PpRecordScope::Full`. At `Structure` they refuse. The flat
+     `_MSC_VER` selector without the fallback can still obtain credit
+     at either scope.
+
+     A one-parameter wrapper may put an export annotation immediately
+     before `extern` in a namespace definition and paste an identifier
+     prefix with the parameter to declare one variable. The type must
+     be a possibly qualified identifier and the paste must be the entire
+     declarator-id, followed by a semicolon and the namespace close.
+     The shared position proof checks the wrapper's boundary and argument
+     context, matches each expansion to its spelling, and requires the
+     resulting identifier to be the parsed variable name at that call.
+     A skipped call cannot supply this evidence. A paste in the type,
+     qualifier or a second declarator does not qualify. Placement still
+     checks the products at use under A7.
 
      **Live-arm, move-invariance, and A5-composition invariants:**
      - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
@@ -4296,6 +4368,17 @@ The position must satisfy each step in order.
    A conditional definition stays unstable for H3. An open macro still
    needs A5. An unread skipped include anywhere in the unit precludes A7.
 
+   Static closure, A7 and the A6 observed table use the same conditional
+   reach and per-site paste pieces (WP-5333). An identifier that can be
+   formed at any one test site cannot be plain, even when it occurs only
+   as a paste product. Reducing skipped directives preserves all test
+   sites and their pieces. For example, `JOIN(HA,1) || JOIN(W,Z)` can
+   contribute `HA`, `1` and `Z` at one site, blocking `HA1Z` but leaving
+   `HA2Z` unrelated. Forwarding a literal or identifier in a test follows
+   the same rule. A forwarded numeric suffix does not by itself block
+   unrelated identifier products or grant permission to forward arguments
+   at a running-text paste site.
+
    A read user paste name is *regular* when it has no prefix definition or
    macro-stack operation, its definitions agree on object-like form or
    function-like arity, and each pasting definition is nonvariadic and
@@ -4351,9 +4434,11 @@ The position must satisfy each step in order.
    accepts precisely when the required set is a subset of the allowlist
    and preserves the receipt. The two full-record queries also have
    `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
-   a witness, or `Unknown` for incomplete evidence, unexamined headers, an
-   A1 `defined` refusal in the unit, or a name that some test site's paste
-   pieces can form (`DerivedTest`). A6 can cover never-entered skipped includes with
+   a witness, or `Unknown` for incomplete evidence, unexamined headers or
+   a possible derived test. In the absence of a stronger presence witness,
+   a name that can be formed by a test site's pieces, or an incomplete
+   conditional reach proof under A1, gives `Unknown(DerivedTest)`.
+   A6 can cover never-entered skipped includes with
    the same receipt as external neutrality. `paste_closure` reports every
    direct site in the command and its products or failure. Its product
    set is unavailable if any site fails. The options-aware external
@@ -4712,10 +4797,48 @@ The position must satisfy each step in order.
      closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
    - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
      must be hazard-free; any macro-form `#include` operand must contain
-     only Fixed user identifiers; imported header units and BMI images fail
+     only Fixed user identifiers or satisfy the dominating-definition
+     rule below; imported header units and BMI images fail
      closed (`UnknownText`); and any TU-scope system header entered before
      or containing `at` that transitively includes a non-system file
      (`!Inclusion::resolved_system`) refuses with `SystemIncludesUserText`.
+     **Computed operands (WP-5376, R3 and Rule E).** For a live
+     `#include H` the definition need only be fixed whenever this directive
+     runs. This extension requires a complete Full record, no unread skipped
+     user include, a single recorded expansion of the sole identifier `H`,
+     and a single earlier object-like user file definition. It must produce
+     precisely one quoted or angled header name. Use the recorded file
+     entered or skipped by guard/once at the directive. In particular a
+     quoted name is looked up relative to the **includer**, even when the
+     macro is defined in another directory. A3' fixes the search path
+     within a command. Different commands can resolve the same spelling
+     to different files. This proof excludes computed `#include_next H`.
+     Each resulting Rule E refusal identifies `H`. A leading line splice
+     preserves the operand name on the hazard at the physical `#`.
+     A command-line, prefix, platform, pasted or stringized operand,
+     live redefinition, live undefinition or macro-stack change cannot
+     use this proof. Check identifiers in the live body too, including
+     unexpanded pieces of an angled name omitted from the expansion reads.
+     An unstable such identifier or dynamic builtin refuses this route.
+
+     Every taken conditional arm enclosing the definition, including
+     arms around the directives entering its file, must enclose this
+     inclusion in the same instance, except confirmed A4 guards. A
+     similarly spelled condition elsewhere does not suffice. Sharing a
+     live arm needs no receipt. Skipped alternatives use the same definition
+     credit as ordinary macro uses. Each credited definition requires both
+     the exact inactive arm and its `SkippedDefinition` directive under A6,
+     plus the `SkippedInclude` site when read in a lexed skipped header.
+     A preprocessing error anywhere in the command, phase-sensitive
+     directive text, or a skipped `#undef` of the object-like operand
+     precludes this credit. An unidentifiable or live target refuses.
+     An externally open name additionally requires a closed nonempty A5
+     name set admitted by the caller and an exact nonempty A6 set for
+     the alternatives. The normal
+     Fixed rule is unchanged except that stringizing the operand also
+     refuses. `PlacementHazard::include_operand` names the operand
+     independently of any A5 assumption or unknown provenance.
+
    - **R4 (Heads and paste point):** For every enclosing namespace opening
      `O` of `at`, for `at` itself, and for each `#include` site on the
      includer path, over the gap `G` from the previous lexical sibling's end
@@ -4855,7 +4978,11 @@ The position must satisfy each step in order.
        by guard or once, and its operand is a header-name, or a macro form
        whose identifiers, closing over read definitions, are all Fixed and
        include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
-       `__INCLUDE_LEVEL__`, ...). A skipped literal `#include` certified
+       `__INCLUDE_LEVEL__`, ...), or the computed operand proved by R3
+       under the caller's options. Apply that proof at E0 and when
+       excluding the site from `K(f)` for other files, recording its
+       dependencies in either case. The actual target still participates
+       in the single-entry check. A skipped literal `#include` certified
        under R1 (WP-5271) is likewise not *open*: an `A1/A3'-unresolvable`
        site enters no file; an `A2'-platform` site enters at most its
        resolved `SourceManager` file (if any, by A2'(i)); and an
@@ -6079,6 +6206,14 @@ with a certified header plan, an enclosing non-inline named namespace opening
 of a renamed root delivered in the same expansion is exempt when it is the
 renamed root itself or when its name does not collide with the row's name or
 any unrooted qualifier leader (`[namespace.def]`, `[basic.lookup.unqual]`).
+The same exemption applies to an untouched (`Retained`, not listed in
+`edited_openings`) non-inline named namespace opening of the split's old root
+and its nested non-inline named namespaces when the root opening sits directly
+at translation-unit scope, the opening and every ancestor up to that root start
+and close wholly inside the same outermost macro invocation (still open at the
+row), the opening's name satisfies the same non-shadowing guard, and every
+token of the written reference comes from macro argument text (`Place::Arg`,
+never a replacement-list body token; WP-5378).
 Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
@@ -7076,7 +7211,12 @@ redeclaration in the chain individually carries C language linkage
 (`Ast::all_redecls_c_language_linkage`, `[dcl.link]/6-7`, WP-4731) and no
 redeclaration of the entity in the translation unit carries a default argument
 (`Ast::c_language_linkage_entity_has_default_arg`, `[dcl.fct.default]/4`), in
-which case both sides continue to name the same C-linkage entity. A projected namespace
+which case both sides continue to name the same C-linkage entity. Direct lookup of a class, function, or variable template primary on one side
+also refuses with `SplitRedeclaration` when any explicit specialization,
+partial specialization, or explicit instantiation of that template lands on the
+opposite side (`[temp.expl.spec]/2`, `[temp.class.spec]/5`, `[temp.explicit]`,
+WP-5378; alias templates cannot be specialized or explicitly instantiated,
+`[temp.alias]`). A projected namespace
 exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit
@@ -15058,6 +15198,16 @@ both arms of a conditional expression. A substituted non-type parameter
 encodes its replacement. Unsupported expressions still make the key
 unavailable.
 
+A block-scope function declaration or `extern` variable declaration
+(WP-5356, [basic.link]/6, [dcl.meaning.general]) names an entity of the
+innermost enclosing namespace, including the global namespace. Its
+identity uses that owner even when the first declaration appears inside
+a member function, lambda or nested block. A namespace redeclaration
+and the block declaration share one key in either order. An instantiated
+block declaration uses its substituted signature. The C language linkage
+rule still applies. A block declaration by itself introduces no binding
+into namespace lookup.
+
 A specialization key (WP-5342) contains its kind, its primary template's
 identity and canonical arguments. Type aliases transparently name the
 same type. Each named entity in an argument uses its own semantic
@@ -15074,6 +15224,20 @@ as its owner (WP-5353). Equal signatures can restart numbering in each
 parameter. Renaming that parameter leaves the key unchanged. An
 unnumbered closure has no such identity.
 
+Expression-dependent signatures (WP-5357, [temp.over.link]) retain the
+structure of the return type and associated constraints. A new-expression
+includes the allocated type, global and array forms, optional bound,
+placement arguments and initializer form and operands. A fold records its
+operator, direction and operands. A requires-expression records its
+parameter types and pack flags, followed by its ordered simple, type,
+compound and nested requirements. A compound requirement includes its
+`noexcept` marker and return constraint when present. A reference to a
+local requirement parameter identifies the enclosing requires-expression
+by nesting depth and the parameter by position, independently of its name
+and distinctly from an ordinary function parameter. Named entities in
+these expressions follow the same namespace projection as other signature
+components. An unsupported operand makes the key unavailable.
+
 An unconstrained namespace friend instantiated from a class template
 uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
@@ -15081,6 +15245,19 @@ the class specialization as its pattern owner. A using-shadow also
 identifies the introducer actually found, including its scope, nominated
 scope and target, intermediate shadows, and the alias or indirect namespace
 components of its qualifier.
+
+In expression operands, a cast records its kind, target and operand,
+and a delete-expression records the array and global forms. A resolved
+member access includes the target declaration, base, access operator,
+qualifier and template arguments. A dependent lookup retains its written
+name and any conversion target. Calls retain the callee and ordered
+arguments. Unary and binary operators, subscripts, `sizeof` and `alignof`
+retain their respective opcodes or expression kinds and their typed or
+expression operands. Literals use their value, including floating-point
+bits and the encoding and code units of a string. Function parameter
+references use their slots, independently of source-local parameter names.
+These comparisons do not make an internal-linkage declaration in an
+operand eligible for an external key.
 
 The optional `NamespaceRename` replaces an exact prefix of semantic namespace
 components, including in entities named by signatures and template arguments.
@@ -15105,8 +15282,9 @@ and linkage typedefs. A declaration's position and physical source
 path do not enter its identity. An unnamed record without a linkage
 typedef, or an unnamed enumeration with neither a linkage typedef nor
 an enumerator, has no key. A signature requiring such a type also
-returns `None`. Internal-linkage C++ declarations, block-scope entities
-and unsupported dependent expressions return `None`. The client can handle those cases with its own correspondence evidence.
+returns `None`. Internal-linkage C++ declarations, entities whose target
+scope is a block and unsupported dependent expressions return `None`.
+The client can handle those cases with its own correspondence evidence.
 
 **Selective namespace correspondence (WP-5220).**
 `DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
@@ -15147,7 +15325,17 @@ the target key for `decl_key` and the introduction key for `found_key`.
 Plan construction checks the pre-edit destination paths and names,
 including candidates found through inline namespaces and using-directives.
 It also checks directly recorded declarations hidden from qualified lookup,
-including hidden friends and declarations invisible under module lookup.
+including hidden friends, block-scope extern declarations targeting
+that namespace and declarations invisible under module lookup. Under
+[basic.link]/6 and [dcl.meaning.general], the block declaration targets
+the innermost namespace enclosing its host. Moving the host moves that
+declaration under the anchor and host rules of spec/abi.md,
+“Namespace identities (WP-5356)”. The plan
+checks its destination even though the declaration introduces no binding
+in namespace lookup. A plan that would separate two block declarations
+of one entity, or a block declaration from a namespace redeclaration,
+fails with `ConflictingSelection` because one projected key cannot
+describe both resulting entities.
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
