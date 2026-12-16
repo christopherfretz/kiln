@@ -757,8 +757,9 @@ impl Record<'_> {
         } else {
             &[Structor::Complete]
         };
+        let mut seen = FxHashSet::default();
         for &(method, th) in &layout.method_thunks {
-            if ast.first(method) != d {
+            if ast.first(method) != d || !seen.insert((th.this, th.ret)) {
                 continue;
             }
             for &v in variants {

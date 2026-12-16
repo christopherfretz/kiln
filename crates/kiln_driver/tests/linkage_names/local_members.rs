@@ -558,3 +558,216 @@ void use() { std_like::push(legacy::S{1}); }
         assert!(ord_keys.contains(&None));
     }
 }
+
+fn parse_with_std<R: Send>(
+    path: &Path,
+    std_flag: &str,
+    compat: u32,
+    check: impl FnOnce(&kiln_driver::front_end::FrontEnd<'_, '_>) -> R + Send,
+) -> R {
+    let args = [
+        std_flag.to_owned(),
+        "-fsyntax-only".into(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
+    let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+    opts.static_init_facts = true;
+    let report = kiln_driver::front_end::run_front_end("kiln++", &args, opts, check).unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    report.value.unwrap()
+}
+
+fn assert_all_ok_groups_unique(tu: &TuLinkage, label: &str) -> usize {
+    let mut ok_count = 0usize;
+    for e in &tu.entities {
+        let Ok(syms) = e.symbols.as_deref() else { continue };
+        ok_count += 1;
+        let mut seen = std::collections::HashSet::with_capacity(syms.len());
+        for s in syms {
+            assert!(
+                seen.insert((s.member_key.as_deref(), s.variant)),
+                "{label}: duplicate (member_key, variant) in {}: {s:?} (all rows: {syms:?})",
+                e.qualified_name
+            );
+        }
+    }
+    ok_count
+}
+
+fn assert_ostream_dtor_thunks_unique(tu: &TuLinkage, label: &str) {
+    let dtor = tu
+        .entities
+        .iter()
+        .find(|e| {
+            e.symbols
+                .as_deref()
+                .is_ok_and(|syms| syms.iter().any(|s| s.name.as_ref() == "_ZTv0_n24_NSoD1Ev"))
+        })
+        .unwrap_or_else(|| panic!("{label}: missing std::basic_ostream<char>::~basic_ostream"));
+    let syms = dtor.symbols.as_deref().unwrap();
+    let d1: Vec<_> = syms.iter().filter(|s| s.name.as_ref() == "_ZTv0_n24_NSoD1Ev").collect();
+    let d0: Vec<_> = syms.iter().filter(|s| s.name.as_ref() == "_ZTv0_n24_NSoD0Ev").collect();
+    assert_eq!(d1.len(), 1, "{label}: expected _ZTv0_n24_NSoD1Ev exactly once, got {d1:?}");
+    assert_eq!(d0.len(), 1, "{label}: expected _ZTv0_n24_NSoD0Ev exactly once, got {d0:?}");
+    assert_eq!(d1[0].variant, V::Thunk);
+    assert_eq!(d0[0].variant, V::Thunk);
+    assert!(d1[0].member_key.is_some());
+    assert!(d0[0].member_key.is_some());
+    assert_ne!(d1[0].member_key, d0[0].member_key);
+}
+
+/// Virtual-base destructor thunks are deduplicated so every `Ok` group in
+/// `<iostream>` has unique `(member_key, variant)` rows across `-std=c++17` /
+/// `-std=c++20` and compat 19 / 22, while distinct thunks (different `this` or
+/// `return` adjustments, D1 vs D0) remain distinct with separate `member_key`s.
+#[test]
+fn wp5388_iostream_thunk_dedup_and_distinct_thunks() {
+    let dir = scratch::scratch("wp5388-iostream-thunks");
+    let io_path = dir.join("io.cpp");
+    std::fs::write(&io_path, "#include <iostream>\nint main() { std::cout << 1; }\n").unwrap();
+
+    for std_flag in ["-std=c++17", "-std=c++20"] {
+        for compat in [19, 22] {
+            let label = format!("iostream {std_flag} compat={compat}");
+            let tu = parse_with_std(&io_path, std_flag, compat, |fe| linkage_names(fe, None));
+            let ok_groups = assert_all_ok_groups_unique(&tu, &label);
+            assert!(ok_groups > 0, "{label}: expected Ok groups");
+            assert_ostream_dtor_thunks_unique(&tu, &label);
+        }
+    }
+
+    // Distinct thunks (virtual base + non-virtual secondary base + covariant return)
+    // must all be preserved with distinct member_keys and match clang nm parity.
+    let multi_path = dir.join("multi_thunk.cpp");
+    std::fs::write(
+        &multi_path,
+        "struct VBase { int v = 0; virtual ~VBase(); virtual VBase* clone(); };
+VBase::~VBase() {}
+VBase* VBase::clone() { return this; }
+struct Other { int o = 0; virtual ~Other(); virtual int tag(); };
+Other::~Other() {}
+int Other::tag() { return 1; }
+struct Mid : virtual VBase { int m = 0; ~Mid() override; };
+Mid::~Mid() {}
+struct Derived : Other, Mid {
+  int d = 0;
+  ~Derived() override;
+  Derived* clone() override;
+  int tag() override;
+};
+Derived::~Derived() {}
+Derived* Derived::clone() { return this; }
+int Derived::tag() { return 2; }
+",
+    )
+    .unwrap();
+
+    for compat in [19, 22] {
+        let label = format!("multi-thunk compat={compat}");
+        let tu = parse_with_std(&multi_path, "-std=c++17", compat, |fe| linkage_names(fe, None));
+        assert_all_ok_groups_unique(&tu, &label);
+
+        let obj = dir.join(format!("multi_{compat}.o"));
+        let clang_syms = clang_nm_cpp17(&multi_path, &obj, compat);
+        let clang_thunks: BTreeSet<&str> = clang_syms
+            .iter()
+            .filter_map(|(name, kind)| {
+                (matches!(kind, 'T' | 'W')
+                    && (name.starts_with("_ZTh")
+                        || name.starts_with("_ZTv")
+                        || name.starts_with("_ZTc")))
+                .then_some(name.as_str())
+            })
+            .collect();
+        let kiln_thunks: BTreeSet<&str> = tu
+            .entities
+            .iter()
+            .filter_map(|e| e.symbols.as_deref().ok())
+            .flatten()
+            .filter(|s| s.variant == V::Thunk)
+            .map(|s| s.name.as_ref())
+            .collect();
+        assert_eq!(
+            kiln_thunks, clang_thunks,
+            "{label}: Kiln thunk set must match clang nm exactly"
+        );
+        // Covariant return thunk (_ZTc) is preserved with a distinct Some(member_key).
+        let clone_thunks: Vec<_> = row(&tu, "Derived::clone")
+            .symbols
+            .as_deref()
+            .unwrap()
+            .iter()
+            .filter(|s| s.variant == V::Thunk)
+            .collect();
+        assert_eq!(
+            clone_thunks.len(),
+            1,
+            "{label}: expected 1 covariant return thunk: {clone_thunks:?}"
+        );
+        assert!(clone_thunks[0].name.starts_with("_ZTc"));
+        assert!(clone_thunks[0].member_key.is_some());
+        // Derived::~Derived has both a non-virtual base thunk (_ZTh) and a virtual-base
+        // thunk (_ZTv), each with D1 and D0 variants (4 distinct thunks total).
+        let derived_dtor = row(&tu, "Derived::~Derived");
+        let dtor_thunks: Vec<_> = derived_dtor
+            .symbols
+            .as_deref()
+            .unwrap()
+            .iter()
+            .filter(|s| s.variant == V::Thunk)
+            .collect();
+        assert_eq!(
+            dtor_thunks.len(),
+            4,
+            "{label}: expected 4 distinct thunks on Derived::~Derived, got {dtor_thunks:?}"
+        );
+        let dtor_keys: BTreeSet<_> = dtor_thunks.iter().map(|s| s.member_key.clone()).collect();
+        assert_eq!(dtor_keys.len(), 4);
+    }
+}
+
+/// Heavy libstdc++ translation unit (`<vector>`, `<map>`, `<regex>`,
+/// `<iostream>`, `<sstream>`, `<fstream>`): every `Ok` entity group guarantees
+/// unique `(member_key, variant)` across `-std=c++17` / `-std=c++20` and
+/// compat 19 / 22.
+#[test]
+fn wp5388_heavy_libstdcxx_member_key_uniqueness() {
+    let dir = scratch::scratch("wp5388-heavy-libstdcxx");
+    let path = dir.join("heavy.cpp");
+    std::fs::write(
+        &path,
+        "#include <fstream>
+#include <iostream>
+#include <map>
+#include <regex>
+#include <sstream>
+#include <vector>
+
+int main() {
+  std::vector<int> v;
+  v.push_back(1);
+  std::map<int, int> m;
+  m[1] = 2;
+  std::regex re(\"a+\");
+  std::ostringstream oss;
+  oss << v.size() << m[1] << std::regex_match(\"aaa\", re);
+  std::ifstream ifs;
+  (void)ifs.is_open();
+  std::cout << oss.str() << '\\n';
+  return 0;
+}
+",
+    )
+    .unwrap();
+
+    for std_flag in ["-std=c++17", "-std=c++20"] {
+        for compat in [19, 22] {
+            let label = format!("heavy-libstdcxx {std_flag} compat={compat}");
+            let tu = parse_with_std(&path, std_flag, compat, |fe| linkage_names(fe, None));
+            let ok_groups = assert_all_ok_groups_unique(&tu, &label);
+            assert!(ok_groups > 100, "{label}: expected >100 Ok groups, got {ok_groups}");
+            assert_ostream_dtor_thunks_unique(&tu, &label);
+        }
+    }
+}

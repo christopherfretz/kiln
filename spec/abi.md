@@ -2734,7 +2734,13 @@ structural path, declaration-order discriminators, and move-normalized
 referenced declaration keys rather than raw namespace spellings or
 mangled names, so distinct members (such as overloaded local-class
 constructors sharing `C1`/`C2`) never collide and pre- and post-move
-records produce identical `(entity.key, member_key, variant)` keys. If a
+records produce identical `(entity.key, member_key, variant)` keys.
+Identical adjustment-thunk entries for the same `(method, this, return)`
+adjustment (such as duplicate virtual-base destructor thunks produced
+across vtable layout paths) are deduplicated before emission while
+distinct adjustments and destructor variants remain separate, so every
+`Ok` entity group guarantees unique `(member_key, variant)` pairs across
+all rows. If a
 nonempty nested or auxiliary member cannot be given a move-normalized
 `member_key`, the group fails closed with `Err(LinkageUnknown::Identity)`
 (retaining its potential names in the reverse index). A `DeclId` is local
