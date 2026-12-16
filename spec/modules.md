@@ -6228,7 +6228,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 222 (WP-5084) carries lambda
+**Versioning and the fingerprint.** Version 223 (WP-5379) carries the
+written-attribute flag in bit 26 of each function's specifiers. A previous
+image cannot distinguish a discarded attribute from an unannotated
+redeclaration, so it cannot prove a stringized argument safe to respell.
+Version 222 (WP-5084) carries lambda
 body evidence and misses from required evaluations inside constexpr
 bodies in `body_miss` (spec/ast.md §18.14.11). Provisional versions 219 and
 220 can lack the latter evidence.

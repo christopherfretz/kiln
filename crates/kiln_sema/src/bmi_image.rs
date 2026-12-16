@@ -287,7 +287,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 222 (WP-5084) carries lambda body evidence and misses from required
 /// evaluations inside constexpr bodies in `body_miss`. Provisional versions
 /// 219 and 220 can lack the latter evidence and must replay the source capsule.
-pub const IMAGE_VERSION: u32 = 222;
+/// Version 223 (WP-5379) preserves attribute syntax on function declarations
+/// even when semantic analysis discarded the attribute. Older images cannot
+/// establish the absence of attributes on redeclarations.
+pub const IMAGE_VERSION: u32 = 223;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -1234,7 +1237,8 @@ const DEF_BITS: u64 = {
 /// implicit), `constexpr`/`consteval`, explicitly defaulted, deleted,
 /// `explicit`, trivial, immediate-escalating, escalated, `...`, inherited
 /// storage, not selected ([special]/6, WP-1109), deduced return type,
-/// computed exception specification (WP-2505); since WP-1120 virtual
+/// computed exception specification (WP-2505), written attribute syntax
+/// (WP-5379); since WP-1120 virtual
 /// (semantic and written), pure, `override` and `final`. Anything else (implicitly defaulted, coroutine, contracts,
 /// explicit object parameter, ...) is not carried yet.
 fn fn_spec(bits: u32) -> Option<FnSpec> {
@@ -1273,7 +1277,8 @@ fn fn_spec(bits: u32) -> Option<FnSpec> {
         .with_storage_inherited(bit(22))
         .with_not_selected(bit(23))
         .with_return_deduced(bit(24))
-        .with_exc_spec_computed(bit(25));
+        .with_exc_spec_computed(bit(25))
+        .with_written_attrs(bit(26));
     (spec.bits() == bits).then_some(spec)
 }
 
@@ -8801,7 +8806,9 @@ mod tests {
         // A computed exception specification (WP-2505).
         let computed = FnSpec::new().with_exc_spec_computed(true);
         assert_eq!(fn_spec(computed.bits()), Some(computed));
-        assert_eq!(fn_spec(1 << 26), None, "an uncarried bit");
+        let spec = spec.with_written_attrs(true);
+        assert_eq!(fn_spec(spec.bits()), Some(spec));
+        assert_eq!(fn_spec(1 << 27), None, "an uncarried bit");
         let mut img = class_sample();
         set_bits(&mut img, nontrivial | B::TRIVIAL_DEFAULT_CTOR.bits());
         if let Payload::Function { spec: s, .. } = &mut img.decls[13].payload {

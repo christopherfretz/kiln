@@ -618,7 +618,7 @@ fn d3_constructor_chain_checks_attributes_on_the_definition() {
 
 #[test]
 fn d1_format_on_a_redeclaration_refuses() {
-    let decls = r#"int report(const char*, ...);
-        __attribute__((format(printf, 1, 2))) int report(const char*, ...) { return 1; }"#;
+    let decls = "int report(const char*, ...);
+        __attribute__((format(printf, 1, 2))) int report(const char*, ...) { return 1; }";
     check(&program(decls, "(report(\"%s\", #expr), (expr))", RUN), Want::Unknown);
 }
