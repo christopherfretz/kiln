@@ -233,7 +233,7 @@ fn alternatives(
     }
     match deps {
         A6Deps::None | A6Deps::Known(_) => Some(deps),
-        A6Deps::Unknown | A6Deps::LiveConflict => None,
+        A6Deps::Unknown | A6Deps::Conflict => None,
     }
 }
 
