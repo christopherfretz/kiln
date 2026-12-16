@@ -18912,21 +18912,58 @@ fn assert_wp5293_live_external_operand(
     name: &str,
 ) {
     let [strict, a6, qualified, discover] = wp5293_llvm_macro_policies(name);
-    for policy in [&strict, &a6] {
-        let check = u.check_opts(cut.0, cut.1, policy);
-        let Err(R::ConditionalArmChangesScope { chain, arm }) = check else {
-            panic!("{}: {policy:?}: {check:?}", u.sm.file_name(cut.0));
-        };
-        assert_eq!(chain, arm);
-        assert_eq!(u.pp.cond(arm).outcome(), kiln_pp::CondOutcome::Taken);
-        assert_eq!(
-            u.sm.offset_of(u.pp.cond(arm).hash),
-            Some((witness.0, u32::try_from(witness.1).unwrap()))
-        );
-    }
+    // With A6 OFF, the `#ifndef`-guarded feature-test wrapper keeps its operand
+    // open: strict refuses at `witness`, and A5-only certifies via `name`.
+    let check = u.check_opts(cut.0, cut.1, &strict);
+    let Err(R::ConditionalArmChangesScope { chain, arm }) = check else {
+        panic!("{}: {strict:?}: {check:?}", u.sm.file_name(cut.0));
+    };
+    assert_eq!(chain, arm);
+    assert_eq!(u.pp.cond(arm).outcome(), kiln_pp::CondOutcome::Taken);
+    assert_eq!(
+        u.sm.offset_of(u.pp.cond(arm).hash),
+        Some((witness.0, u32::try_from(witness.1).unwrap()))
+    );
+    let a5_only = u.check_opts(cut.0, cut.1, &PlacementOptions::with_a5_allowlist([name])).unwrap();
+    let a5_discover =
+        u.check_opts(cut.0, cut.1, &PlacementOptions::with_a5_discover_all()).unwrap();
+    assert_eq!(a5_only, a5_discover);
+    assert_eq!(
+        a5_only.assumed_external_macros,
+        AssumedExternalMacros::Known(BTreeSet::from([name.to_owned()]))
+    );
+    assert!(a5_only.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+    assert!(!a5_only.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+    assert_eq!(a5_only.assumed_observed_arms, AssumedObservedArms::None);
+
+    // With A6 ON alone (`A5 = Off`), the `#ifndef LLVM_HAS_CPP_ATTRIBUTE`-guarded
+    // feature-test/0 wrapper keeps its operand out of `E` without A5 while
+    // charging the guard's untaken implicit `#else` arm in `Compiler.h` (WP-5380).
+    let a6_ev = u.check_opts(cut.0, cut.1, &a6).unwrap();
+    assert_eq!(a6_ev.assumed_external_macros, AssumedExternalMacros::None);
+    assert!(!a6_ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+    assert!(a6_ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+    assert!(a6_ev.assumptions.contains(PlacementAssumptions::A3_FEATURE_TEST_OPERAND));
+    let compiler_file = u.file("Compiler.h");
+    let guard_endif = WP5293_FEATURE_WRAPPER.rfind("#endif").unwrap();
+    let expected_arm = WaivedArmTarget::ConditionalArm {
+        file: u.sm.file_name(compiler_file).to_owned(),
+        chain_id: 0,
+        arm_index: 1,
+        byte_range: (
+            u32::try_from(guard_endif).unwrap(),
+            u32::try_from(guard_endif + "#endif".len()).unwrap(),
+        ),
+        condition_text: "implicit #else".to_owned(),
+    };
+    assert_eq!(a6_ev.assumed_observed_arms, AssumedObservedArms::Known([expected_arm].into()));
+
+    // With A5 enabled (with or without A6), the strict index succeeds directly
+    // via `name` without needing A6 observed-arm waivers.
     let qualified = u.check_opts(cut.0, cut.1, &qualified).unwrap();
     let discovered = u.check_opts(cut.0, cut.1, &discover).unwrap();
     assert_eq!(qualified, discovered);
+    assert_eq!(qualified, a5_only);
     assert_eq!(
         qualified.assumed_external_macros,
         AssumedExternalMacros::Known(BTreeSet::from([name.to_owned()]))

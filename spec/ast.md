@@ -3706,17 +3706,35 @@ The position must satisfy each step in order.
          `#include <...>` (`SkippedIncResolution::Found(_)`) classified as
          `PlatformSystem` by `SkippedIncludeLookup::resolve_skipped` is exempt
          under A2' (which assumes platform system headers leave user macros
-         alone and do not define absent non-open names). The lookup is always
+         alone and do not define absent non-open names). The same A2' exemption
+         applies under A6 for the audited `<stdint.h>` integer-limit macros
+         (`INT64_MAX`, `INT64_MIN`, `UINT32_MAX`, `UINT64_MAX`) in numeric
+         fallback proofs (both neutrality and placement direct-mention proofs)
+         when: (i) the sole live definition is a matching integer constant in an
+         entered system `<stdint.h>` (or its system sub-headers) with no live or
+         skipped `#undef` or macro-stack event, (ii) `<stdint.h>` resolves to
+         `PlatformSystem` via `SkippedIncludeLookup::resolve_skipped` (not
+         shadowed by `-I`), (iii) the macro is not named on the command line
+         (`-D`/`-U`), (iv) every skipped alternative passes numeric fallback
+         verification, and (v) in placement, the skipped-header cache has no
+         unread skipped user header and no skipped user header touches the macro.
+         The lookup is always
          consulted without short-circuiting on whether the includer is a system
-         header, so a `-I` user directory shadowing `<cfg.h>` inside a `-isystem`
-         header is never dropped. This exemption is **never silent**: it applies
+         header, so a `-I` user directory shadowing `<cfg.h>` or `<stdint.h>`
+         inside a `-isystem` header is never dropped. This exemption is **never
+         silent**: it applies
          only when `options.a6_observed_configurations` is `true` (so plain
          `external_macro_neutrality` with A6 off never silently assumes A2')
          and always records `PlacementAssumptions::A2_PLATFORM` in the returned
-         evidence. Open names with no read definition (e.g. `#ifdef ERROR`,
+         evidence. When the exemption relied on an A6 conditional
+         `#ifndef`-guarded feature-test wrapper to keep a name or body operand
+         out of **E**, the guard's untaken arm(s) are charged into
+         `assumed_observed_arms` alongside `A2_PLATFORM`. Open names with no
+         read definition (e.g. `#ifdef ERROR`,
          `-UERROR`, or an identifier reached through a live or skipped `#if`
          definition chain), live user macros referencing an open undefined body
-         identifier (e.g. `-UMYTRAP`), system-defined macros (and user macros
+         identifier (e.g. `-UMYTRAP`), system-defined macros outside the audited
+         `<stdint.h>` integer limits (and user macros
          transitively referencing them), `#include_next` directives, `NotFound`
          headers, and non-platform user headers never take this exemption and
          retain their A6 `SkippedInclude` receipts.
@@ -4173,7 +4191,21 @@ The position must satisfy each step in order.
      by `-D`/`-U`. For a single-definition unconditional wrapper macro, every
      configuration `C'` expands the wrapper identically to the underlying
      feature-test operator, preserving the same guarantee; if the wrapper
-     itself is `#ifndef`-tested (open), the exemption does not apply without A5.
+     itself is `#ifndef`-tested (open), the exemption does not apply without A5
+     or A6. Under **A6 (`a6_observed_configurations == true`, WP-5380)**, a
+     conditional non-variadic user wrapper macro `W` whose read definitions
+     (live and skipped) all sit inside one taken `#ifndef W` / `#if !defined(W)`
+     guard (outside any non-guard conditional), cover every arm of every inner
+     conditional chain with an explicit `#else`, and are each either a pure
+     feature-test wrapper of matching arity (at least one) or constant `0` of
+     the same arity—with no `-D`/`-U`, no live or skipped `#undef`, no
+     `push_macro`/`pop_macro`, no unread or defining skipped user header, and
+     all calls occurring in entered files strictly after the guard's `#endif`—
+     likewise keeps its operands out of **E**, while consistently charging the
+     `#ifndef W` guard's untaken arm(s) into `assumed_observed_arms` in both
+     placement (at mentions of the operand or macros referencing it) and
+     neutrality (when the A2' platform exemption relies on the operand staying
+     out of **E**). With A6 off, the operand remains open.
    - *platform*: has a read definition, all in platform text (TU-scope system
      headers and `<built-in>` before `<command line>`), and is not open; a
      name defined in both platform and user text is a user name.

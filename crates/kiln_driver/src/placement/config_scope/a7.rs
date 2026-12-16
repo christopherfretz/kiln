@@ -12,15 +12,15 @@ use super::super::paste::{
 };
 use super::paste_defs::{Atom, Definition, Inputs, arguments};
 use super::{
-    A6Deps, AssumedObservedArms, Ast, BTreeSet, CondKind, CondOutcome, ConfigScopeIndex, FxHashMap,
-    FxHashSet, HazardCause, HazardSink, InstanceScan, Interner, LexOptions, Lexer, Loc,
-    MacroA6Provenance, NameTable, PlacementAssumptions, PlacementHazardRule, PlacementIndex,
-    PlacementOptions, PlacementReason, PpRecord, PpRecordScope, Punct, RawInstance, ScanEvent,
-    SkippedChildEdge, SkippedHeaderCache, SkippedIncSiteResolution, SourceManager, Span,
-    Step7Evidence, Symbol, TokKind, UnknownNeutralityReason,
-    check_skipped_inclusions_for_neutrality, collect_entered_files, has_live_never_entered_header,
-    is_fixed_builtin_macro, is_pp_cond_builtin_op, is_scope_keyword, is_type_head_keyword,
-    lex_paste, macro_neutrality_record_complete, simple_hazard, site_of_span,
+    A2NeutralityMode, A6Deps, AssumedObservedArms, Ast, BTreeSet, CondKind, CondOutcome,
+    ConfigScopeIndex, FxHashMap, FxHashSet, HazardCause, HazardSink, InstanceScan, Interner,
+    LexOptions, Lexer, Loc, MacroA6Provenance, NameTable, PlacementAssumptions,
+    PlacementHazardRule, PlacementIndex, PlacementOptions, PlacementReason, PpRecord,
+    PpRecordScope, Punct, RawInstance, ScanEvent, SkippedChildEdge, SkippedHeaderCache,
+    SkippedIncSiteResolution, SourceManager, Span, Step7Evidence, Symbol, TokKind,
+    UnknownNeutralityReason, check_skipped_inclusions_for_neutrality, collect_entered_files,
+    has_live_never_entered_header, is_fixed_builtin_macro, is_pp_cond_builtin_op, is_scope_keyword,
+    is_type_head_keyword, lex_paste, macro_neutrality_record_complete, simple_hazard, site_of_span,
 };
 
 #[derive(Default)]
@@ -50,25 +50,20 @@ pub(super) fn scope<'a>(
     slot.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, enabled, observed))
 }
 
-/// Returns any already-cached `ConfigScopeIndex` slot for `index`, or builds
-/// and caches the strict slot. Suitable for read-only fields like `open_names`
-/// whose values are computed from the full `NameTable` identically across slots.
-pub(super) fn any_cached_or_strict<'a>(
+/// Returns any already-cached observed (`A6`) `ConfigScopeIndex` slot for
+/// `index`, or builds and caches the `observed` slot. Shared between A6
+/// placement queries and A6 neutrality A2' open-name / wrapper checks so the
+/// unit's `ConfigScopeIndex` is built at most once.
+pub(super) fn any_observed_or_build<'a>(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
     index: &'a PlacementIndex,
 ) -> &'a ConfigScopeIndex {
     let cache = index.config_scope(Caches::default);
-    cache
-        .strict
-        .get()
-        .or_else(|| cache.observed.get())
-        .or_else(|| cache.paste.get())
-        .or_else(|| cache.observed_paste.get())
-        .unwrap_or_else(|| {
-            cache.strict.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, false, false))
-        })
+    cache.observed.get().or_else(|| cache.observed_paste.get()).unwrap_or_else(|| {
+        cache.observed.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, false, true))
+    })
 }
 
 /// Returns the cached `CondArmMap` for `index`, building it once on demand.
@@ -1098,7 +1093,7 @@ pub fn macro_name_status(
             pp,
             &entered,
             options,
-            None,
+            A2NeutralityMode::None,
         ) {
             Err(()) => plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader)),
             Ok((A6Deps::None, _)) => plain(MacroNameStatus::Absent),

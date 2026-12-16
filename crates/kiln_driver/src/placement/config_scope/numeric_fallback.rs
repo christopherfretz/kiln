@@ -11,9 +11,9 @@ use kiln_source::fx::FxHashSet;
 use kiln_source::{Loc, SourceManager};
 
 use super::{
-    A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
-    check_skipped_inclusions_for_neutrality, collect_entered_files, has_live_never_entered_header,
-    is_scope_keyword, is_type_head_keyword, short_range_tokens,
+    A2NeutralityMode, A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementAssumptions,
+    PlacementOptions, check_skipped_inclusions_for_neutrality, collect_entered_files,
+    has_live_never_entered_header, is_scope_keyword, is_type_head_keyword, short_range_tokens,
 };
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
@@ -599,13 +599,63 @@ pub(super) fn prove_definitions(
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }
 
+/// Returns `true` iff `name` is one of the audited `<stdint.h>` integer-limit
+/// macros in [`RESOURCE_STDINT_ALTERNATIVES`] whose sole live definition is a
+/// matching integer constant in an entered `PlatformSystem` `<stdint.h>` (not
+/// shadowed by a `-I` user directory and not named by `-D`/`-U`).
+fn is_audited_platform_stdint_macro(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+    is_cmdline: impl FnOnce() -> Option<bool>,
+) -> bool {
+    let sm = index.sm;
+    let Some(&(_, expected_value, _)) =
+        RESOURCE_STDINT_ALTERNATIVES.iter().find(|&&(n, _, _)| n == name)
+    else {
+        return false;
+    };
+    if macro_state_changes(pp, index.syms, name) {
+        return false;
+    }
+    let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else {
+        return false;
+    };
+    if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
+        return false;
+    }
+    let body: Vec<_> = live.def.body().collect();
+    if live_constant(index, pp, &body) != Some(expected_value) || !ordinary_file(sm, pp, live.hash)
+    {
+        return false;
+    }
+    // Live definition must come from an entered system `<stdint.h>` (or its
+    // system sub-headers), never shadowed by a `-I` user directory.
+    let IncContext::Inclusion(live_inc_ix) = pp.inclusion_of(sm, live.hash) else {
+        return false;
+    };
+    let in_stdint = std::iter::successors(Some(live_inc_ix), |&ix| pp.inc(ix).parent())
+        .take_while(|&ix| pp.inc(ix).resolved_system)
+        .any(|ix| &*pp.inc(ix).written == "<stdint.h>");
+    if !in_stdint {
+        return false;
+    }
+    is_cmdline() == Some(false)
+}
+
 pub(super) fn prove<'a>(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
-) -> Option<A6Deps> {
-    prove_with_policy(index, pp, arms, name, FallbackPolicy::HeadNeutral)
+) -> Option<(A6Deps, PlacementAssumptions)> {
+    prove_with_policy(index, pp, arms, name, FallbackPolicy::HeadNeutral, || {
+        let pindex = index.ast.placement_index(index.sm, std::ptr::from_ref(pp).addr(), || {
+            super::super::source_instances(index.sm, pp)
+        })?;
+        let cs = super::a7::any_observed_or_build(index.ast, index.sm, pp, pindex);
+        cs.cmdline_names.as_ref().map(|c| c.contains(name))
+    })
 }
 
 fn prove_with_policy<'a>(
@@ -614,7 +664,8 @@ fn prove_with_policy<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
     policy: FallbackPolicy,
-) -> Option<A6Deps> {
+    is_cmdline: impl FnOnce() -> Option<bool>,
+) -> Option<(A6Deps, PlacementAssumptions)> {
     // A matching fallback may be in the main file or an entered
     // header. The audited resource stdint.h alternative can also be the
     // sole target. None of these cases bypasses the shared checks below
@@ -624,16 +675,21 @@ fn prove_with_policy<'a>(
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
+    let a2_mode = if is_audited_platform_stdint_macro(index, pp, name, is_cmdline) {
+        A2NeutralityMode::AuditedStdint
+    } else {
+        A2NeutralityMode::None
+    };
     // Keep the map lazy until both the fallback shape and the cheap
     // inclusion conflicts have been checked, even for a resource-only row.
     let arms = std::cell::LazyCell::new(arms);
-    let (mut deps, _) = check_skipped_inclusions_for_neutrality(
+    let (mut deps, assumptions) = check_skipped_inclusions_for_neutrality(
         || *arms,
         index,
         pp,
         &entered,
         &PlacementOptions::with_a6(),
-        None,
+        a2_mode,
     )
     .ok()?;
     for (chain, arm) in targets {
@@ -642,7 +698,7 @@ fn prove_with_policy<'a>(
         };
         deps.insert_lookup(target);
     }
-    matches!(&deps, A6Deps::Known(_)).then_some(deps)
+    matches!(&deps, A6Deps::Known(_)).then_some((deps, assumptions))
 }
 
 /// A direct mention can ignore the paste reached through the resource arm
@@ -660,6 +716,7 @@ pub(super) fn index_mentions(
     if table.all_unstable
         || pp.scope() != kiln_pp::PpRecordScope::Full
         || !super::macro_neutrality_record_complete(pp)
+        || skipped.has_any_unread_include()
     {
         return;
     }
@@ -711,9 +768,12 @@ pub(super) fn index_mentions(
         }
         // An excluded identifier can be head-neutral without demonstrating
         // that every nested definition spells the same integer.
-        if let Some(arms) = prove_with_policy(&index, pp, || arms, name, FallbackPolicy::EqualValue)
+        // `!entry.cmdline` was already checked above, so avoid re-entering
+        // `ConfigScopeIndex::build`'s `OnceLock`.
+        if let Some(proof) =
+            prove_with_policy(&index, pp, || arms, name, FallbackPolicy::EqualValue, || Some(false))
         {
-            table.numeric_mentions.insert(sym, arms);
+            table.numeric_mentions.insert(sym, proof);
         }
     }
 }

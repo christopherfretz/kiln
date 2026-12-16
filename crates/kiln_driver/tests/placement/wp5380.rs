@@ -1086,3 +1086,577 @@ fn wp5380_hermetic_skipped_include_next_in_isystem_stays_charged() {
         });
     }
 }
+
+/// Placement direct-mention numeric fallback (`UINT32_MAX`) exempts unrelated
+/// skipped platform headers under A2' while still rejecting a skipped user
+/// header that defines a differing `UINT32_MAX` value.
+#[test]
+fn wp5380_stdint_numeric_mention_exempts_platform_header_and_blocks_differing_user_header() {
+    let dir = scratch::scratch("wp5380-stdint-placement");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir(&sys_dir).unwrap();
+    std::fs::write(sys_dir.join("plat_extra.h"), "int plat_unused();\n").unwrap();
+    std::fs::write(dir.join("diff_u32.h"), "#define UINT32_MAX 42U\n").unwrap();
+
+    let clean_src = "\
+#include <stdint.h>
+#if !defined(UINT32_C)
+#error missing helper
+#endif
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#if 0
+#include <plat_extra.h>
+#endif
+namespace n { unsigned v = UINT32_MAX; int stay(); }
+";
+    let diff_src = "\
+#include <stdint.h>
+#if !defined(UINT32_C)
+#error missing helper
+#endif
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#if 0
+#include \"diff_u32.h\"
+#endif
+namespace n { unsigned v = UINT32_MAX; int stay(); }
+";
+    let flags = ["-isystem", sys_dir.to_str().unwrap()];
+    let opts = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &flags, clean_src, |u| {
+            let cut = u32::try_from(before(clean_src, "int stay();")).unwrap();
+            let ev =
+                placement_admissible_with_options(u.ast, u.sm, u.pp, u.main, cut, &opts).unwrap();
+            assert!(
+                ev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat} must record A2_PLATFORM: {ev:?}"
+            );
+            let arms = ev.assumed_observed_arms.known().unwrap();
+            assert!(
+                arms.iter().all(|a| !matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text.contains("plat_extra.h")
+                )),
+                "{compat} must exempt <plat_extra.h> from placement arms: {arms:?}"
+            );
+        });
+
+        with_resolved_front_end(&dir, compat, &flags, diff_src, |u| {
+            let cut = u32::try_from(before(diff_src, "int stay();")).unwrap();
+            assert!(
+                placement_admissible_with_options(u.ast, u.sm, u.pp, u.main, cut, &opts).is_err(),
+                "{compat} skipped user header with differing UINT32_MAX must refuse"
+            );
+        });
+    }
+}
+
+/// Audited `<stdint.h>` integer-limit macros (`UINT64_MAX`, `UINT32_MAX`,
+/// `INT64_MAX`, `INT64_MIN`) exempt skipped `PlatformSystem` headers under A2'
+/// in neutrality, while `-I` shadowing `<stdint.h>`, `-UUINT64_MAX`, and a
+/// differing skipped fallback value refuse or retain the skipped include.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5380_stdint_neutrality_a2_exemption_and_shadowing_undef_value_twins() {
+    let dir = scratch::scratch("wp5380-stdint-neutrality");
+    let sys_dir = dir.join("sd");
+    let shadow_dir = dir.join("shadow");
+    std::fs::create_dir(&sys_dir).unwrap();
+    std::fs::create_dir(&shadow_dir).unwrap();
+    std::fs::write(sys_dir.join("plat_extra.h"), "int plat_unused();\n").unwrap();
+    std::fs::write(sys_dir.join("other_limits.h"), "#define UINT64_MAX 18446744073709551615ULL\n")
+        .unwrap();
+    std::fs::write(shadow_dir.join("stdint.h"), "#define UINT64_MAX 18446744073709551615ULL\n")
+        .unwrap();
+
+    let ok_src = "\
+#include <stdint.h>
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#if !defined(INT64_MAX)
+#define INT64_MAX 9223372036854775807LL
+#endif
+#if !defined(INT64_MIN)
+#define INT64_MIN ((-INT64_MAX)-1)
+#endif
+#if 0
+#include <plat_extra.h>
+#endif
+";
+    let diff_val_src = "\
+#include <stdint.h>
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 42ULL
+#endif
+#if 0
+#include <plat_extra.h>
+#endif
+";
+    let shadow_src = "\
+#include <stdint.h>
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 18446744073709551615ULL
+#endif
+#if 0
+#include <plat_extra.h>
+#endif
+";
+    let non_stdint_src = "\
+#include <other_limits.h>
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 18446744073709551615ULL
+#endif
+#if 0
+#include <plat_extra.h>
+#endif
+";
+    let isys = ["-isystem", sys_dir.to_str().unwrap()];
+    let isys_u = ["-isystem", sys_dir.to_str().unwrap(), "-UUINT64_MAX"];
+    let isys_shadow = ["-I", shadow_dir.to_str().unwrap(), "-isystem", sys_dir.to_str().unwrap()];
+
+    for compat in COMPATS {
+        // Positive: all four audited `<stdint.h>` macros exempt `<plat_extra.h>` and record A2'.
+        with_resolved_front_end(&dir, compat, &isys, ok_src, |u| {
+            for mac in ["UINT64_MAX", "UINT32_MAX", "INT64_MAX", "INT64_MIN"] {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    mac,
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{mac} {compat}");
+                assert!(
+                    nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                    "{mac} {compat} must record A2_PLATFORM: {nev:?}"
+                );
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                assert!(
+                    arms.iter().all(|a| !matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text.contains("plat_extra.h")
+                    )),
+                    "{mac} {compat} must exempt <plat_extra.h>: {arms:?}"
+                );
+            }
+        });
+
+        // Twin 1: `-I` shadowing `<stdint.h>` AND non-`<stdint.h>` system header
+        // both keep `<plat_extra.h>` and omit A2'.
+        for (label, flags, src) in [
+            ("shadow", isys_shadow.as_slice(), shadow_src),
+            ("non_stdint", isys.as_slice(), non_stdint_src),
+        ] {
+            with_resolved_front_end(&dir, compat, flags, src, |u| {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "UINT64_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{label} {compat}");
+                assert!(
+                    !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                    "{label} {compat} must not assume A2_PLATFORM: {nev:?}"
+                );
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                assert!(
+                    arms.iter().any(|a| matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text == "#include <plat_extra.h>"
+                    )),
+                    "{label} {compat} must keep SkippedInclude(<plat_extra.h>): {arms:?}"
+                );
+            });
+        }
+
+        // Twin 2 (`-UUINT64_MAX`) and Twin 3 (differing fallback value): refuse with no A2'.
+        for (label, flags, src) in [
+            ("cmdline_undef", isys_u.as_slice(), ok_src),
+            ("diff_val", isys.as_slice(), diff_val_src),
+        ] {
+            with_resolved_front_end(&dir, compat, flags, src, |u| {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "UINT64_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    nev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{label} {compat}: {nev:?}"
+                );
+                assert!(
+                    !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                    "{label} {compat} must not assume A2_PLATFORM: {nev:?}"
+                );
+            });
+        }
+    }
+}
+
+/// Under A6, a conditional `#ifndef`-guarded feature-test/0 wrapper keeps its
+/// operand out of `E` while consistently charging the `#ifndef` guard's untaken
+/// implicit `#else` arm in BOTH placement and neutrality; under A6 OFF, the
+/// operand remains open.
+#[test]
+fn wp5380_conditional_feature_test_wrapper_a6_charges_guard_arm() {
+    let dir = scratch::scratch("wp5380-cond-ft-wrapper");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir(&sys_dir).unwrap();
+    std::fs::write(sys_dir.join("winstuff.h"), "#define nodiscard extern \"C\" {\n").unwrap();
+    let isys = ["-isystem", sys_dir.to_str().unwrap()];
+
+    let src = "\
+#ifndef MY_HAS_CPP_ATTR
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#define MY_HAS_CPP_ATTR(x) __has_cpp_attribute(x)
+#else
+#define MY_HAS_CPP_ATTR(x) 0
+#endif
+#endif
+#if MY_HAS_CPP_ATTR(nodiscard) >= 201907L
+#define MY_NODISCARD [[nodiscard]]
+#else
+#define MY_NODISCARD
+#endif
+#ifdef _WIN32
+#include <winstuff.h>
+#endif
+namespace n { struct S { [[nodiscard]] bool empty() const { return false; } }; int moved(); }
+";
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &isys, src, |u| {
+            let cut = u32::try_from(before(src, "int moved();")).unwrap();
+            // A6 OFF: operand remains open so strict placement refuses without A5.
+            assert!(
+                placement_admissible_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    u.main,
+                    cut,
+                    &PlacementOptions::off()
+                )
+                .is_err(),
+                "{compat} A6 OFF must keep nodiscard open"
+            );
+
+            // A6 ON: placement certifies WITHOUT needing A5=nodiscard and
+            // explicitly charges the `#ifndef MY_HAS_CPP_ATTR` untaken arm.
+            let ev = placement_admissible_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                u.main,
+                cut,
+                &PlacementOptions::with_a6(),
+            )
+            .unwrap();
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None, "{compat}: {ev:?}");
+            let p_arms = ev.assumed_observed_arms.known().unwrap();
+            assert!(
+                p_arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::ConditionalArm { condition_text, .. }
+                        if condition_text == "implicit #else"
+                )),
+                "{compat} placement must charge #ifndef MY_HAS_CPP_ATTR implicit #else: {p_arms:?}"
+            );
+
+            // Neutrality with A6 ON: exempts `<winstuff.h>` under A2' AND
+            // charges the exact same `#ifndef MY_HAS_CPP_ATTR` untaken arm!
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "nodiscard",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}: {nev:?}");
+            assert!(
+                nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat} neutrality must record A2_PLATFORM: {nev:?}"
+            );
+            assert!(
+                nev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                "{compat} neutrality must record A6: {nev:?}"
+            );
+            let n_arms = nev.assumed_observed_arms.known().unwrap();
+            assert!(
+                n_arms.iter().all(|a| !matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include <winstuff.h>"
+                )),
+                "{compat} neutrality must exempt <winstuff.h>: {n_arms:?}"
+            );
+            assert!(
+                n_arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::ConditionalArm { condition_text, .. }
+                        if condition_text == "implicit #else"
+                )),
+                "{compat} neutrality must charge #ifndef MY_HAS_CPP_ATTR implicit #else: {n_arms:?}"
+            );
+        });
+    }
+}
+
+/// Refused twins for conditional `#ifndef`-guarded feature-test/0 wrappers:
+/// a non-`0`/non-feature-test skipped body, a command-line `-D` of the wrapper,
+/// `#pragma push_macro` on the wrapper, or an inner `#if` missing `#else` MUST
+/// keep the operand open and retain `SkippedInclude(<winstuff.h>)` with no A2'.
+#[test]
+fn wp5380_conditional_feature_test_wrapper_refused_twins() {
+    let dir = scratch::scratch("wp5380-cond-ft-refused");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir(&sys_dir).unwrap();
+    std::fs::write(sys_dir.join("winstuff.h"), "#define nodiscard extern \"C\" {\n").unwrap();
+    let isys = ["-isystem", sys_dir.to_str().unwrap()];
+    let isys_d =
+        ["-isystem", sys_dir.to_str().unwrap(), "-DMY_HAS_CPP_ATTR(x)=__has_cpp_attribute(x)"];
+
+    let bad_skipped_src = "\
+#ifndef MY_HAS_CPP_ATTR
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#define MY_HAS_CPP_ATTR(x) __has_cpp_attribute(x)
+#else
+#define MY_HAS_CPP_ATTR(x) x
+#endif
+#endif
+#if MY_HAS_CPP_ATTR(nodiscard) >= 201907L
+int a();
+#endif
+#ifdef _WIN32
+#include <winstuff.h>
+#endif
+";
+    let base_src = "\
+#ifndef MY_HAS_CPP_ATTR
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#define MY_HAS_CPP_ATTR(x) __has_cpp_attribute(x)
+#else
+#define MY_HAS_CPP_ATTR(x) 0
+#endif
+#endif
+#if MY_HAS_CPP_ATTR(nodiscard) >= 201907L
+int a();
+#endif
+#ifdef _WIN32
+#include <winstuff.h>
+#endif
+";
+    let push_pop_src = format!(
+        "#pragma push_macro(\"MY_HAS_CPP_ATTR\")\n{base_src}#pragma pop_macro(\"MY_HAS_CPP_ATTR\")\n"
+    );
+    let missing_else_src = "\
+#ifndef MY_HAS_CPP_ATTR
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#define MY_HAS_CPP_ATTR(x) __has_cpp_attribute(x)
+#endif
+#endif
+#if MY_HAS_CPP_ATTR(nodiscard) >= 201907L
+int a();
+#endif
+#ifdef _WIN32
+#include <winstuff.h>
+#endif
+";
+
+    for compat in COMPATS {
+        for (label, flags, src) in [
+            ("bad_skipped_body", isys.as_slice(), bad_skipped_src),
+            ("cmdline_define", isys_d.as_slice(), base_src),
+            ("push_macro", isys.as_slice(), push_pop_src.as_str()),
+            ("missing_inner_else", isys.as_slice(), missing_else_src),
+        ] {
+            with_resolved_front_end(&dir, compat, flags, src, |u| {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "nodiscard",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    nev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat}: {nev:?}"
+                );
+                assert!(
+                    !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                    "{label} {compat} must not assume A2_PLATFORM: {nev:?}"
+                );
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                assert!(
+                    arms.iter().any(|a| matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text == "#include <winstuff.h>"
+                    )),
+                    "{label} {compat} must keep SkippedInclude(<winstuff.h>): {arms:?}"
+                );
+            });
+        }
+    }
+}
+
+/// Live-vs-skipped pairs for `<stdarg.h>` sub-headers and `<sys/stat.h>`:
+/// when skipped, A2' exempts the angled platform include and records
+/// `A2_PLATFORM`; when entered live, the verdict comes from the entered header
+/// content with no skipped-include A2' exemption for that header.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5380_live_vs_skipped_stdarg_and_sys_stat_pairs() {
+    let dir = scratch::scratch("wp5380-live-vs-skipped");
+    let sys_dir = dir.join("sd");
+    std::fs::create_dir(&sys_dir).unwrap();
+    std::fs::write(sys_dir.join("plat_benign.h"), "int plat_benign_fn();\n").unwrap();
+    std::fs::write(sys_dir.join("plat_scope.h"), "#define BAD extern \"C\" {\n").unwrap();
+    let isys = ["-isystem", sys_dir.to_str().unwrap()];
+
+    // Pair 1: `<stdarg.h>` skipped sub-headers (`<stdio.h>` only) vs live `<stdarg.h>`.
+    let stdarg_skipped = "#include <stdio.h>\n#define STOP __builtin_unreachable()\n";
+    let stdarg_live = "#include <stdarg.h>\n#define STOP __builtin_unreachable()\n";
+    // Pair 2: `<sys/stat.h>` skipped vs entered live, plus hermetic `-isystem` live vs skipped.
+    let stat_skipped =
+        "#if 0\n#include <sys/stat.h>\n#endif\n#define STOP __builtin_unreachable()\n";
+    let stat_live = "#include <sys/stat.h>\n#define STOP __builtin_unreachable()\n";
+    let hermetic_skipped =
+        "#if 0\n#include <plat_benign.h>\n#endif\n#define STOP __builtin_unreachable()\n";
+    let hermetic_live_benign = "#include <plat_benign.h>\n#define STOP __builtin_unreachable()\n";
+    let hermetic_live_scope = "#include <plat_scope.h>\n";
+
+    for compat in COMPATS {
+        with_resolved_front_end(&dir, compat, &[], stdarg_skipped, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "STOP",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert!(
+                nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat}: {nev:?}"
+            );
+            if let Some(arms) = nev.assumed_observed_arms.known() {
+                assert!(
+                    arms.iter().all(|a| !matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text.contains("__stdarg_")
+                    )),
+                    "{compat} skipped <stdarg.h> sub-headers must be A2'-exempt: {arms:?}"
+                );
+            }
+        });
+        with_resolved_front_end(&dir, compat, &[], stdarg_live, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "STOP",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            if let Some(arms) = nev.assumed_observed_arms.known() {
+                assert!(
+                    arms.iter().all(|a| !matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text.contains("__stdarg_")
+                    )),
+                    "{compat} live <stdarg.h> has no skipped __stdarg_ arms: {arms:?}"
+                );
+            }
+        });
+
+        with_resolved_front_end(&dir, compat, &[], stat_skipped, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "STOP",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert_eq!(nev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            assert_eq!(nev.assumptions, PlacementAssumptions::A2_PLATFORM, "{compat}");
+        });
+        with_resolved_front_end(&dir, compat, &[], stat_live, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "STOP",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            if let Some(arms) = nev.assumed_observed_arms.known() {
+                assert!(
+                    arms.iter().all(|a| !matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text.contains("sys/stat.h")
+                    )),
+                    "{compat} live <sys/stat.h> must not appear as SkippedInclude: {arms:?}"
+                );
+            }
+        });
+
+        with_resolved_front_end(&dir, compat, &isys, hermetic_skipped, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "STOP",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert_eq!(nev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            assert_eq!(nev.assumptions, PlacementAssumptions::A2_PLATFORM, "{compat}");
+        });
+        with_resolved_front_end(&dir, compat, &isys, hermetic_live_benign, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "STOP",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert_eq!(nev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            assert_eq!(nev.assumptions, PlacementAssumptions::NONE, "{compat}");
+        });
+        with_resolved_front_end(&dir, compat, &isys, hermetic_live_scope, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "BAD",
+                &PlacementOptions::with_a6(),
+            );
+            assert!(
+                matches!(nev.verdict, ExternalMacroNeutrality::NonNeutral(_)),
+                "{compat} live entered platform header defining BAD must be NonNeutral: {nev:?}"
+            );
+            assert_eq!(nev.assumptions, PlacementAssumptions::NONE, "{compat}");
+        });
+    }
+}
