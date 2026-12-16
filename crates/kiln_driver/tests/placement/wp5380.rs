@@ -1322,6 +1322,7 @@ fn wp5380_conditional_feature_test_wrapper_a6_charges_guard_arm() {
     let sys_dir = dir.join("sd");
     std::fs::create_dir(&sys_dir).unwrap();
     std::fs::write(sys_dir.join("winstuff.h"), "#define nodiscard extern \"C\" {\n").unwrap();
+    std::fs::write(dir.join("evil_wrapper.h"), "#define MY_HAS_CPP_ATTR(x) 0\n").unwrap();
     let isys = ["-isystem", sys_dir.to_str().unwrap()];
 
     let src = "\
@@ -1468,6 +1469,68 @@ namespace n { struct S { [[nodiscard]] bool empty() const { return false; } }; i
                 "{compat} unread twin must charge unread skipped include: {p_arms:?}"
             );
         });
+
+        // Skipped transitive re-inclusion of the wrapper's own verified header
+        // (e.g. a skipped platform header that also `#include`s `wrapper_hdr.h`)
+        // still keeps the operand out of `E` while retaining the skipped user
+        // header receipt.
+        let wrapper_hdr = "\
+#ifndef WRAPPER_HDR_H
+#define WRAPPER_HDR_H
+#ifndef MY_HAS_CPP_ATTR
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#define MY_HAS_CPP_ATTR(x) __has_cpp_attribute(x)
+#else
+#define MY_HAS_CPP_ATTR(x) 0
+#endif
+#endif
+#if MY_HAS_CPP_ATTR(nodiscard) >= 201907L
+#define MY_NODISCARD [[nodiscard]]
+#else
+#define MY_NODISCARD
+#endif
+#endif
+";
+        std::fs::write(dir.join("wrapper_hdr.h"), wrapper_hdr).unwrap();
+        std::fs::write(dir.join("win_reinc.h"), "#include \"wrapper_hdr.h\"\n").unwrap();
+        let reinc_src = "\
+#include \"wrapper_hdr.h\"
+#ifdef _WIN32
+#include \"win_reinc.h\"
+#include <winstuff.h>
+#endif
+";
+        with_resolved_front_end(&dir, compat, &isys, reinc_src, |u| {
+            let nev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "nodiscard",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}: {nev:?}");
+            assert!(
+                nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                "{compat} skipped re-inclusion of wrapper header must keep A2_PLATFORM: {nev:?}"
+            );
+            let n_arms = nev.assumed_observed_arms.known().unwrap();
+            assert!(
+                n_arms.iter().all(|a| !matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include <winstuff.h>"
+                )),
+                "{compat} must exempt <winstuff.h>: {n_arms:?}"
+            );
+            assert!(
+                n_arms.iter().any(|a| matches!(
+                    a,
+                    WaivedArmTarget::SkippedInclude { include_text, .. }
+                        if include_text == "#include \"win_reinc.h\""
+                )),
+                "{compat} must retain skipped user header receipt: {n_arms:?}"
+            );
+        });
     }
 }
 
@@ -1481,6 +1544,7 @@ fn wp5380_conditional_feature_test_wrapper_refused_twins() {
     let sys_dir = dir.join("sd");
     std::fs::create_dir(&sys_dir).unwrap();
     std::fs::write(sys_dir.join("winstuff.h"), "#define nodiscard extern \"C\" {\n").unwrap();
+    std::fs::write(dir.join("evil_wrapper.h"), "#define MY_HAS_CPP_ATTR(x) 0\n").unwrap();
     let isys = ["-isystem", sys_dir.to_str().unwrap()];
     let isys_d =
         ["-isystem", sys_dir.to_str().unwrap(), "-DMY_HAS_CPP_ATTR(x)=__has_cpp_attribute(x)"];
@@ -1532,12 +1596,16 @@ int a();
 #endif
 ";
 
+    let distinct_skipped_hdr_src =
+        format!("{base_src}#ifdef ALT\n#include \"evil_wrapper.h\"\n#endif\n");
+
     for compat in COMPATS {
         for (label, flags, src) in [
             ("bad_skipped_body", isys.as_slice(), bad_skipped_src),
             ("cmdline_define", isys_d.as_slice(), base_src),
             ("push_macro", isys.as_slice(), push_pop_src.as_str()),
             ("missing_inner_else", isys.as_slice(), missing_else_src),
+            ("distinct_skipped_hdr", isys.as_slice(), distinct_skipped_hdr_src.as_str()),
         ] {
             with_resolved_front_end(&dir, compat, flags, src, |u| {
                 let nev = external_macro_neutrality_with_options(

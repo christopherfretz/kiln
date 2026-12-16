@@ -12479,11 +12479,7 @@ fn find_conditional_ft_wrapper_guard(
         || e.has_undef
         || e.cmdline
         || table.pragma_pushed_or_popped.contains(&sym)
-        || skipped_cache.files.values().any(|f| f.macro_ops.iter().any(|&(n, _)| n == sym))
     {
-        return None;
-    }
-    if deferred.skipped_bare_if_idents.iter().any(|&(s, _)| s == sym) {
         return None;
     }
     let name = interner.as_str(sym);
@@ -12558,6 +12554,18 @@ fn find_conditional_ft_wrapper_guard(
     }
 
     let guard_opener = guard_opener?;
+    let (guard_file, _) = sm.offset_of(pp.cond(guard_opener).hash)?;
+    // Reject any OTHER skipped user header that defines or undefs `sym`; a
+    // skipped transitive re-inclusion of `guard_file` itself (e.g. a skipped
+    // platform header that also `#include`s `Compiler.h`) is the same already-
+    // verified file.
+    if skipped_cache
+        .files
+        .values()
+        .any(|f| f.sm_file != Some(guard_file) && f.macro_ops.iter().any(|&(n, _)| n == sym))
+    {
+        return None;
+    }
     // Locate the guard's closing `#endif`.
     let mut cur = guard_opener;
     let guard_endif = loop {
@@ -12605,15 +12613,21 @@ fn find_conditional_ft_wrapper_guard(
     }
 
     // Verify all calls to `sym` occur in live files strictly after `guard_endif`
-    // and match `arity`.
+    // (or in a skipped re-inclusion of `guard_file` itself) and match `arity`.
     let guard_end_hash = pp.cond(guard_endif).hash;
     let mut saw_call = false;
     for call in &deferred.wrapper_calls {
         if call.wrapper != sym {
             continue;
         }
-        if call.skipped_key.is_some() || call.arity != arity {
+        if call.arity != arity {
             return None;
+        }
+        if let Some(ref key) = call.skipped_key {
+            if skipped_cache.files.get(key).is_none_or(|f| f.sm_file != Some(guard_file)) {
+                return None;
+            }
+            continue;
         }
         let (_, call_hash) = call.live_site?;
         if kiln_ast::decl_order::tu_cmp(sm, guard_end_hash, call_hash) != std::cmp::Ordering::Less {

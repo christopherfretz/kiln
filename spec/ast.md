@@ -4199,8 +4199,10 @@ The position must satisfy each step in order.
      conditional chain with an explicit `#else`, and are each either a pure
      feature-test wrapper of matching arity (at least one) or constant `0` of
      the same arity—with no `-D`/`-U`, no live or skipped `#undef`, no
-     `push_macro`/`pop_macro`, no read skipped user header touching `W`, and
-     all calls occurring in entered files strictly after the guard's `#endif`—
+     `push_macro`/`pop_macro`, no distinct read skipped user header touching
+     `W` (a skipped transitive re-inclusion of `W`'s own verified header is
+     ignored), and all calls occurring in entered files strictly after the
+     guard's `#endif` (or in a skipped re-inclusion of `W`'s own header)—
      likewise keeps its operands out of **E**, while consistently charging the
      `#ifndef W` guard's untaken arm(s) into `assumed_observed_arms` in both
      placement (at mentions of the operand or macros referencing it; any unread
