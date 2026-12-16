@@ -1262,13 +1262,18 @@ fn scan_type(ast: &Ast, q: QualType, depth: u32, out: &mut Vec<DeclId>) -> Resul
                 scan_expr(ast, e, 0, out)?;
             }
         }
-        TypeView::DependentBitInt { width, .. } => scan_expr_operand(ast, width, out)?,
+        TypeView::DependentBitInt { width: operand, .. } | TypeView::Splice { operand, .. } => {
+            scan_expr_operand(ast, operand, out)?;
+        }
         TypeView::ConstantArray(a) => scan_type(ast, a.elem, next, out)?,
         TypeView::VariableArray { elem, size } => {
             scan_type(ast, elem, next, out)?;
             scan_expr(ast, size, 0, out)?;
         }
-        TypeView::DependentSizedArray { elem, size } => {
+        TypeView::DependentSizedArray { elem, size }
+        | TypeView::DependentVector { elem, size, .. }
+        | TypeView::DependentAddrSpace { pointee: elem, space: size }
+        | TypeView::PackIndexing { pattern: elem, index: size, .. } => {
             scan_type(ast, elem, next, out)?;
             scan_expr_operand(ast, size, out)?;
         }
@@ -1277,14 +1282,6 @@ fn scan_type(ast: &Ast, q: QualType, depth: u32, out: &mut Vec<DeclId>) -> Resul
             if let Some(e) = size_expr {
                 scan_expr(ast, e, 0, out)?;
             }
-        }
-        TypeView::DependentVector { elem, size, .. } => {
-            scan_type(ast, elem, next, out)?;
-            scan_expr_operand(ast, size, out)?;
-        }
-        TypeView::DependentAddrSpace { pointee, space } => {
-            scan_type(ast, pointee, next, out)?;
-            scan_expr_operand(ast, space, out)?;
         }
         TypeView::QualifiedArray { base, .. } => {
             scan_type(ast, QualType::new(base, 0), next, out)?;
@@ -1345,14 +1342,9 @@ fn scan_type(ast: &Ast, q: QualType, depth: u32, out: &mut Vec<DeclId>) -> Resul
         TypeView::DeducedTemplateSpecialization { name, .. } => {
             scan_template_name(ast, name, next, out)?;
         }
-        TypeView::PackIndexing { pattern, index, .. } => {
-            scan_type(ast, pattern, next, out)?;
-            scan_expr_operand(ast, index, out)?;
-        }
         TypeView::SubstTemplateTypeParmPack { pack, .. } => {
             scan_args(ast, pack, 0, next, out)?;
         }
-        TypeView::Splice { operand, .. } => scan_expr_operand(ast, operand, out)?,
     }
     Ok(())
 }
