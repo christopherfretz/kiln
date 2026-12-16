@@ -8,6 +8,8 @@ mod block_host;
 mod block_selection;
 #[path = "linkage_attribution/bounds.rs"]
 mod bounds;
+#[path = "linkage_attribution/closure_arguments.rs"]
+mod closure_arguments;
 mod scratch;
 #[path = "linkage_attribution/sites.rs"]
 mod sites;
