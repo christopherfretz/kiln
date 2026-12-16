@@ -413,10 +413,22 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             return None;
         }
         let call = data.call_op?;
-        let owner = ast.closure_owner(d)?;
         let template = ast.described_template(call).and_then(|t| ast.template_info(t));
-        self.out.push(b'L');
-        self.ent(owner, depth + 1)?;
+        if let Some(param) = data.mangling.context
+            && ast.decls.get(param).kind() == DeclKind::ParmVar
+        {
+            // Numbering restarts in each default argument (Itanium §5.1.8).
+            // Parameter names can change or be absent on a redeclaration.
+            let owner = ast.decls.get(param).ctx()?;
+            let params = ast.decls.function(owner)?.params;
+            let slot = ast.lists.iter::<DeclId>(params).position(|p| p == param)?;
+            self.out.push(b'A');
+            self.ent(owner, depth + 1)?;
+            put_u32(&mut self.out, u32::try_from(slot).ok()?);
+        } else {
+            self.out.push(b'L');
+            self.ent(ast.closure_owner(d)?, depth + 1)?;
+        }
         put_u32(&mut self.out, data.mangling.number);
         self.out.push(u8::from(template.is_some()));
         if let Some(t) = template {

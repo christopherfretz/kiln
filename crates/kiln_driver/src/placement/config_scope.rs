@@ -18,6 +18,7 @@ mod skipped_definition;
 mod text_shape;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
 use kiln_ast::{Ast, DeclId};
@@ -46,8 +47,8 @@ use super::{
 // Building diagnostic evidence must not trigger conditional reach (or vice versa).
 #[derive(Default)]
 struct RecordFacts {
-    reach: std::sync::OnceLock<compiler_call::ResultForUnit>,
-    directives: std::sync::OnceLock<provenance::RecordSites>,
+    reach: OnceLock<compiler_call::ResultForUnit>,
+    directives: OnceLock<provenance::RecordSites>,
 }
 
 fn record_facts(pp: &PpRecord) -> Option<&RecordFacts> {
@@ -947,6 +948,12 @@ struct MentionRecord {
     /// conditional arms / skipped includes in `deps` are waived under A6
     /// (admitted by H3 iff `options.a6_observed_configurations`, WP-5282).
     a6_deps: Option<Box<A6Deps>>,
+    /// When `Some((name, a5_deps))`, this bare mention passed the whole-unit
+    /// `NameTable` candidate filter and has a skipped `#define` in an entered
+    /// file. R4 H3 lazily evaluates `NeutralityIndex` + `numeric_fallback::prove_definitions`
+    /// on first gap hit when `m.lo >= g_lo`, A6 is enabled, and `options.a5`
+    /// admits `A5Deps::Known` `a5_deps` (WP-5304).
+    numeric_fallback_waiver: Option<Box<(String, A5Deps)>>,
 }
 
 /// A directive location recorded in an instance (for R4 / H1).
@@ -3344,6 +3351,18 @@ pub(crate) struct ConfigScopeIndex {
     /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop
     /// taint, mapped to all their read `#define` sites.
     pure_split_closers: FxHashMap<String, Vec<SplitMacroDefSite>>,
+    /// Candidate macro names for lazy R4 H3 numeric-fallback proofs (empty if
+    /// no candidate exists or if unread skipped-include receipts could not be
+    /// formed fail-closed).
+    numeric_fallback_candidates: FxHashSet<String>,
+    /// Unread user skipped-include A6 receipts merged into every numeric-fallback
+    /// proof (`A6Deps::None` when no unread skipped includes exist,
+    /// `A6Deps::LiveConflict` when an unread site or its enclosing arm was live
+    /// elsewhere).
+    numeric_fallback_unread_inc_a6: A6Deps,
+    /// Lazily built R4 H3 numeric-fallback proofs, initialized via
+    /// `NeutralityIndex::new` only on the first R4 H3 gap hit for a candidate.
+    numeric_fallback_proofs: OnceLock<FxHashMap<String, A6Deps>>,
     conditional_members: FxHashMap<String, conditional_last_member::ClosedChain>,
 }
 
@@ -3459,6 +3478,7 @@ struct SkippedHeaderCache {
     files_lexed: usize,
     bytes_lexed: usize,
     tokens_lexed: usize,
+    any_budget_exceeded: bool,
 }
 
 impl SkippedHeaderCache {
@@ -3471,6 +3491,7 @@ impl SkippedHeaderCache {
             files_lexed: 0,
             bytes_lexed: 0,
             tokens_lexed: 0,
+            any_budget_exceeded: false,
         }
     }
 
@@ -3608,12 +3629,15 @@ impl SkippedHeaderCache {
             || self.bytes_lexed.saturating_add(hdr.text.len()) > MAX_SKIPPED_BYTES
             || self.tokens_lexed >= MAX_SKIPPED_TOKENS
         {
+            self.any_budget_exceeded = true;
             return false;
         }
         let Ok(sfid) = self.scratch_sm.add_virtual(&hdr.search_name, hdr.text.to_string()) else {
+            self.any_budget_exceeded = true;
             return false;
         };
         let Some(len) = self.scratch_sm.file_len(sfid) else {
+            self.any_budget_exceeded = true;
             return false;
         };
         let sbase = self.scratch_sm.loc(sfid, 0);
@@ -3652,6 +3676,7 @@ impl SkippedHeaderCache {
                 self.tokens_lexed += 1;
                 if self.tokens_lexed > MAX_SKIPPED_TOKENS {
                     budget_exceeded = true;
+                    self.any_budget_exceeded = true;
                     break;
                 }
                 if tok.kind == TokKind::Punct(Punct::Hash)
@@ -3985,11 +4010,63 @@ impl SkippedHeaderCache {
     /// not be lexed into `NameTable` (`Opaque` or `budget_exceeded`), meaning
     /// unread `#define`s could exist outside the unit's macro table.
     fn has_any_unread_include(&self) -> bool {
-        self.sites.values().any(|r| matches!(r, SkippedIncSiteResolution::Opaque))
+        self.any_budget_exceeded
+            || self.sites.values().any(|r| matches!(r, SkippedIncSiteResolution::Opaque))
             || self.files.values().any(|raw| {
                 raw.budget_exceeded
                     || raw.child_edges.iter().any(|e| matches!(e, SkippedChildEdge::Opaque))
             })
+    }
+
+    fn has_any_budget_exceeded(&self) -> bool {
+        self.any_budget_exceeded || self.files.values().any(|raw| raw.budget_exceeded)
+    }
+
+    fn has_site(&self, site_hash: Loc) -> bool {
+        self.sites.contains_key(&site_hash)
+    }
+
+    fn file_reaches_unread(
+        &self,
+        key: &SkippedTargetKey,
+        seen: &mut FxHashSet<SkippedTargetKey>,
+    ) -> bool {
+        if !seen.insert(key.clone()) {
+            return false;
+        }
+        let Some(raw) = self.files.get(key) else {
+            return true;
+        };
+        if raw.budget_exceeded {
+            return true;
+        }
+        raw.child_edges.iter().any(|edge| match edge {
+            SkippedChildEdge::Opaque => true,
+            SkippedChildEdge::UserHeader(ckey) => self.file_reaches_unread(ckey, seen),
+            SkippedChildEdge::NotFound | SkippedChildEdge::PlatformSystem { .. } => false,
+        })
+    }
+
+    /// Returns the hash `Loc` of every skipped `#include` site in `self.sites`
+    /// that is directly `Opaque` or transitively reaches an `Opaque` edge or
+    /// budget-exceeded skipped file.
+    fn unread_site_hashes(&self) -> FxHashSet<Loc> {
+        let mut unread = FxHashSet::default();
+        for (&site_hash, res) in &self.sites {
+            let is_unread = match res {
+                SkippedIncSiteResolution::Opaque => true,
+                SkippedIncSiteResolution::UserHeader { root } => {
+                    let mut seen = FxHashSet::default();
+                    self.file_reaches_unread(root, &mut seen)
+                }
+                SkippedIncSiteResolution::NotFound
+                | SkippedIncSiteResolution::PlatformSystem { .. } => false,
+            };
+            if is_unread {
+                unread.insert(site_hash);
+            }
+        }
+        unread
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -5632,6 +5709,9 @@ impl ConfigScopeIndex {
                 pragma_pushed_or_popped: FxHashSet::default(),
                 pure_split_openers: FxHashMap::default(),
                 pure_split_closers: FxHashMap::default(),
+                numeric_fallback_candidates: FxHashSet::default(),
+                numeric_fallback_unread_inc_a6: A6Deps::None,
+                numeric_fallback_proofs: OnceLock::new(),
                 conditional_members: FxHashMap::default(),
             };
         };
@@ -6267,6 +6347,42 @@ impl ConfigScopeIndex {
                 },
             );
         }
+        let mut numeric_fallback_candidate_syms: FxHashSet<Symbol> = FxHashSet::default();
+        let mut numeric_fallback_candidates: FxHashSet<String> = FxHashSet::default();
+        let mut numeric_fallback_unread_inc_a6 = A6Deps::None;
+        if !table.all_unstable
+            && pp.scope() == PpRecordScope::Full
+            && macro_neutrality_record_complete(pp)
+            && let Some(unread_inc_a6) = collect_unread_skipped_include_receipts(
+                sm,
+                pp,
+                &skipped_cache,
+                &deferred.skipped_inc_sites,
+                &cond_arm_map,
+            )
+        {
+            for row in pp.skipped_macros() {
+                if row.is_define()
+                    && !row.function_like
+                    && let Some(name) = row.name()
+                {
+                    let sym = interner.intern(name);
+                    if let Some(entry) = table.entries.get(&sym)
+                        && entry.unstable
+                        && !entry.hot_a5
+                        && !entry.any_func_like
+                        && !entry.unclosable_paste
+                        && !table.pragma_pushed_or_popped.contains(&sym)
+                        && numeric_fallback_candidate_syms.insert(sym)
+                    {
+                        numeric_fallback_candidates.insert(name.to_owned());
+                    }
+                }
+            }
+            if !numeric_fallback_candidates.is_empty() {
+                numeric_fallback_unread_inc_a6 = unread_inc_a6;
+            }
+        }
         // Build A5+A6 closure proofs for macros whose only A5-Unknown alias
         // definitions or `#undef`s lie inside audited non-taken conditional
         // guards (WP-5317, WP-5325).
@@ -6353,6 +6469,7 @@ impl ConfigScopeIndex {
                 &guarded_alias_proofs,
                 &paired_macro_openers,
                 &paired_macro_closers,
+                &numeric_fallback_candidate_syms,
                 ft_sites,
                 &instances,
                 raw,
@@ -6475,9 +6592,136 @@ impl ConfigScopeIndex {
             pragma_pushed_or_popped: table.pragma_pushed_or_popped,
             pure_split_openers,
             pure_split_closers,
+            numeric_fallback_candidates,
+            numeric_fallback_unread_inc_a6,
+            numeric_fallback_proofs: OnceLock::new(),
             conditional_members,
         }
     }
+
+    /// Lazily computes and caches R4 H3 integer-fallback A6 receipts via
+    /// `NeutralityIndex` + `numeric_fallback::prove_definitions` on the first
+    /// gap hit for an admitted candidate macro (WP-5304).
+    ///
+    /// Keeps the fail-closed live-provider check (`has_unconditional_or_guarded_live_def`)
+    /// on the R4 H3 gap path without altering per-command neutrality (`numeric_fallback::prove`).
+    fn numeric_fallback_proof(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        name: &str,
+    ) -> Option<&A6Deps> {
+        if !self.numeric_fallback_candidates.contains(name) {
+            return None;
+        }
+        let proofs = self.numeric_fallback_proofs.get_or_init(|| {
+            let mut neutrality_index = NeutralityIndex::new(ast, sm, pp);
+            let mut proved = FxHashMap::default();
+            for cand in &self.numeric_fallback_candidates {
+                if let Some(&interned) = neutrality_index.all_macro_names.get(cand.as_str())
+                    && neutrality_index.eval_local_root(interned)
+                        == ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                    && has_unconditional_or_guarded_live_def(&neutrality_index, pp, cand)
+                    && let Some(mut deps) = numeric_fallback::prove_definitions(
+                        &neutrality_index,
+                        pp,
+                        &self.cond_arm_map,
+                        cand,
+                    )
+                {
+                    deps.merge(&self.numeric_fallback_unread_inc_a6);
+                    if !deps.is_none() {
+                        proved.insert(cand.clone(), deps);
+                    }
+                }
+            }
+            proved
+        });
+        proofs.get(name)
+    }
+}
+
+/// Returns true iff `name` has a single live file definition whose enclosing
+/// conditionals within its own instance are all `Taken` include guards that do
+/// not mention `name` itself. Kept on the R4 H3 gap path so a conditionally
+/// provided or self-guarded live definition stays fail-closed in gaps without
+/// restricting per-command `numeric_fallback::prove` (WP-5304).
+fn has_unconditional_or_guarded_live_def(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
+    let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else {
+        return false;
+    };
+    let Some((base, _)) = index.sm.entry_bounds(live.hash) else {
+        return false;
+    };
+    let syms = Interner::new();
+    let name_kind = TokKind::Identifier(syms.intern(name));
+    for arm in condition_stack(index.sm, pp, base, live.hash) {
+        let cond = pp.cond(arm);
+        if cond.outcome() != CondOutcome::Taken
+            || !cond.is_guard()
+            || numeric_fallback::range_tokens(
+                index.sm, &syms, index.opts, cond.cond, cond.end, true,
+            )
+            .is_none_or(|tokens| tokens.iter().any(|token| token.kind == name_kind))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Collects exact `WaivedArmTarget::SkippedInclude` receipts for every unread
+/// user skipped `#include` site (direct `Opaque`, skipped `#include_next` /
+/// `#import`, or skipped user header transitively reaching an `Opaque` edge).
+/// Fails closed (`None`) on any skipped-header lexing budget overflow, live
+/// never-entered header, unidentifiable site/arm, or unrepresented unread site;
+/// propagates `LiveElsewhere` into `A6Deps::LiveConflict` so callers fail
+/// closed on `is_admissible()`.
+fn collect_unread_skipped_include_receipts(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    skipped_cache: &SkippedHeaderCache,
+    skipped_inc_sites: &[(Loc, Loc, Option<CondWitness>)],
+    cond_arm_map: &CondArmMap,
+) -> Option<A6Deps> {
+    if skipped_cache.has_any_budget_exceeded() {
+        return None;
+    }
+    let entered_files = collect_entered_files(pp);
+    if has_live_never_entered_header(pp, &entered_files) {
+        return None;
+    }
+    let mut unread_sites = skipped_cache.unread_site_hashes();
+    let mut deps = A6Deps::None;
+    for &(_parent_base, hash, opt_non_live_arm) in skipped_inc_sites {
+        let is_unread = unread_sites.remove(&hash) || !skipped_cache.has_site(hash);
+        if !is_unread {
+            continue;
+        }
+        let (chain, arm) = opt_non_live_arm?;
+        let arm_lookup = cond_arm_map.arm_target(sm, pp, chain, arm);
+        let inc_lookup = cond_arm_map.skipped_include_target(sm, chain, arm, hash);
+        match (arm_lookup, inc_lookup) {
+            (ArmTargetLookup::Unidentifiable, _) | (_, ArmTargetLookup::Unidentifiable) => {
+                return None;
+            }
+            (ArmTargetLookup::LiveElsewhere, _) | (_, ArmTargetLookup::LiveElsewhere) => {
+                deps.insert_lookup(ArmTargetLookup::LiveElsewhere);
+            }
+            (ArmTargetLookup::Target(_), target @ ArmTargetLookup::Target(_)) => {
+                deps.insert_lookup(target);
+            }
+        }
+    }
+    if !unread_sites.is_empty() {
+        return None;
+    }
+    Some(deps)
 }
 
 /// Verifies per-configuration 1-to-1 conditional-arm pairing with identical
@@ -6908,6 +7152,7 @@ fn check_config_scope(
         })
         .flatten();
     evidence.merge(&check_gap_r4(
+        ast,
         sm,
         pp,
         index,
@@ -6990,6 +7235,7 @@ fn check_config_scope(
         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
         evidence.merge(&check_gap_r4(
+            ast,
             sm,
             pp,
             index,
@@ -8757,6 +9003,7 @@ fn check_enclosing_openings_r4(
         // extend `g_hi` past the invocation so H3 inspects that mention too.
         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
         evidence.merge(&check_gap_r4(
+            ast,
             sm,
             pp,
             index,
@@ -8867,6 +9114,7 @@ fn is_guard_reentry_guaranteed_skipped(
 /// Checks R4 rules H2, H3, and H4 on gap `[g_lo, g_hi)` within instance `base`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn check_gap_r4(
+    ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
@@ -9058,6 +9306,43 @@ fn check_gap_r4(
                         a5_unknown_provenance: Vec::new(),
                         a6_receipt: deps.to_public(),
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    });
+                }
+                continue;
+            }
+            if m.lo >= g_lo
+                && options.a6_observed_configurations
+                && let Some((name, a5_deps)) = m.numeric_fallback_waiver.as_deref()
+                && matches!(a5_deps, A5Deps::Known(names, _) if !names.is_empty())
+                && a5_policy_admits(options, a5_deps)
+                && let Some(a6_deps) = cs.numeric_fallback_proof(ast, sm, pp, name)
+                && a6_deps.is_admissible()
+            {
+                evidence.record_a5(a5_deps, options);
+                evidence.record_a6(a6_deps);
+                if let Some(sink) = sink.as_deref_mut() {
+                    let raising_site = site_of_span(sm, m.lo, m.hi);
+                    let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                        (
+                            site_of_cond(sm, pp, chain),
+                            cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        )
+                    } else {
+                        (raising_site.clone(), Vec::new())
+                    };
+                    sink.push_hazard(PlacementHazard {
+                        reason: reason_for(m.witness),
+                        rule: PlacementHazardRule::R4H3GapMacro,
+                        chain_opener,
+                        raising_site,
+                        arms,
+                        a5_macros: a5_deps.to_public(),
+                        a5_unknown_reason: None,
+                        a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
+                        a6_receipt: a6_deps.to_public(),
+                        waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                            .union(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
                     });
                 }
                 continue;
@@ -12706,6 +12991,7 @@ fn analyze_instance(
     guarded_alias_proofs: &FxHashMap<Symbol, (A5Deps, A6Deps)>,
     paired_macro_openers: &FxHashMap<Symbol, PairedMacroSig>,
     paired_macro_closers: &FxHashMap<Symbol, PairedMacroSig>,
+    numeric_fallback_candidates: &FxHashSet<Symbol>,
     ft_assumption_sites: &[Loc],
     done_children: &FxHashMap<Loc, InstanceScan>,
     raw: &RawInstance,
@@ -14435,6 +14721,7 @@ fn analyze_instance(
                                     .then(|| Box::new(pair_a5_deps)),
                                 guaranteed_boundary: false,
                                 a6_deps: mention_a6,
+                                numeric_fallback_waiver: None,
                             });
                             at_boundary = boundary_ok;
                             if all_live {
@@ -14497,6 +14784,7 @@ fn analyze_instance(
                             matched_paired_closer_a5: None,
                             guaranteed_boundary: false,
                             a6_deps: opener_a6.map(Box::new),
+                            numeric_fallback_waiver: None,
                         });
                         // Opener expands either to `{` (boundary) or empty (preserves `at_boundary`).
                         i = next_i;
@@ -14627,6 +14915,23 @@ fn analyze_instance(
                 let mention_a6_opt = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
                     .then(|| Box::new(mention_a6_deps.clone()));
 
+                let numeric_fallback_waiver = if is_unstable
+                    && num_groups == 0
+                    && !arg_hot
+                    && !arg_unstable
+                    && !arg_stopped
+                    && !entry.hot_a5
+                    && !entry.any_func_like
+                    && !entry.unclosable_paste
+                    && !table.all_unstable
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && numeric_fallback_candidates.contains(&sym)
+                {
+                    Some(Box::new((interner.as_str(sym).to_owned(), mention_a5_deps.clone())))
+                } else {
+                    None
+                };
+
                 mentions.push(MentionRecord {
                     lo: span.lo,
                     hi: mention_hi,
@@ -14636,6 +14941,7 @@ fn analyze_instance(
                     matched_paired_closer_a5: None,
                     guaranteed_boundary,
                     a6_deps: mention_a6_opt,
+                    numeric_fallback_waiver,
                 });
 
                 // R1: check `Hot` mention inside any non-guard conditional arm.
@@ -15971,6 +16277,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
         }
@@ -16009,6 +16316,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
         }
@@ -17502,6 +17810,9 @@ mod tests {
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
             pure_split_closers: FxHashMap::default(),
+            numeric_fallback_candidates: FxHashSet::default(),
+            numeric_fallback_unread_inc_a6: A6Deps::None,
+            numeric_fallback_proofs: OnceLock::new(),
             conditional_members: FxHashMap::default(),
         };
         let default_opts = PlacementOptions::off();
@@ -17585,6 +17896,286 @@ mod tests {
         assert!(scan.first_hazard_in(base, early_at).is_none());
     }
 
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn r4_h3_numeric_fallback_boundary_and_dep_guards() {
+        let src = "int a = 0;\nint b = 0;\n";
+        let sm = SourceManager::new();
+        let interner = std::sync::Arc::new(Interner::new());
+        let main = sm.add_virtual("nf_guard.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+
+        let mut ast =
+            Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+        ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
+        let index = ast
+            .placement_index(&sm, std::ptr::from_ref(&rec).addr(), || {
+                crate::placement::source_instances(&sm, &rec)
+            })
+            .unwrap();
+
+        let base = sm.loc(main, 0);
+        let m_lo = base.with_offset(4);
+        let m_hi = base.with_offset(9);
+        let arm = WaivedArmTarget::ConditionalArm {
+            file: "nf_guard.cpp".to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (0, 5),
+            condition_text: "#if !defined(LIMIT)".to_owned(),
+        };
+        let discover_a6 =
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+
+        let make_cs = |a5_deps: A5Deps, a6_deps: Option<A6Deps>| {
+            let mention = MentionRecord {
+                lo: m_lo,
+                hi: m_hi,
+                unstable: true,
+                witness: None,
+                matched_paired_closer: false,
+                matched_paired_closer_a5: None,
+                guaranteed_boundary: false,
+                a6_deps: None,
+                numeric_fallback_waiver: Some(Box::new(("LIMIT".to_owned(), a5_deps))),
+            };
+            let scan = InstanceScan {
+                row_mismatch: false,
+                hazards: Vec::new(),
+                unterminated: Vec::new(),
+                dirs: Vec::new(),
+                cond_rows: Vec::new(),
+                cond_boundary: FxHashMap::default(),
+                cond_boundary_a6: FxHashMap::default(),
+                closed_chains: Vec::new(),
+                mentions: vec![mention],
+                entered_children: Vec::new(),
+                entered_sys_children: Vec::new(),
+                skipped_guard_children: Vec::new(),
+                ends_at_boundary: true,
+                live_ends_at_boundary: true,
+                live_boundary_a6_deps: A6Deps::None,
+                top_brace_depth: 0,
+                top_brace_min: 0,
+                has_opaque_top_hot: false,
+                sound_guard_opener: None,
+                shield_at: None,
+                dead_ifndef_guard: None,
+                macro_ops: Vec::new(),
+                all_macro_ops: FxHashSet::default(),
+                has_opaque_macro_effect: false,
+                assumptions: Vec::new(),
+                all_assumptions: PlacementAssumptions::NONE,
+            };
+            let mut instances = FxHashMap::default();
+            instances.insert(base, scan);
+            let mut candidates = FxHashSet::default();
+            candidates.insert("LIMIT".to_owned());
+            let proofs = OnceLock::new();
+            if let Some(deps) = a6_deps {
+                let mut map = FxHashMap::default();
+                map.insert("LIMIT".to_owned(), deps);
+                let _ = proofs.set(map);
+            }
+            ConfigScopeIndex {
+                macro_sites: provenance::Index::default(),
+                skipped_sources: None,
+                has_bmi_image: false,
+                any_unread_skipped_include: false,
+                defined_in_macro: DefinedInMacro::Absent,
+                cond_arm_map: CondArmMap::default(),
+                instances,
+                tu_system_instances: FxHashSet::default(),
+                system_includes_user: FxHashSet::default(),
+                prefix_bases: FxHashSet::default(),
+                prefix_order: Vec::new(),
+                inc_sites: Vec::new(),
+                known_entered_bases: FxHashSet::default(),
+                file_ends_at_boundary: FxHashMap::default(),
+                file_live_ends_at_boundary: FxHashMap::default(),
+                file_live_boundary_a6_deps: FxHashMap::default(),
+                file_assumptions: FxHashMap::default(),
+                file_live_shielded_instances: FxHashMap::default(),
+                rule_e_skipped_assumptions: Vec::new(),
+                rule_e_a5_skipped_sites: Vec::new(),
+                all_unstable: false,
+                pragma_pushed_or_popped: FxHashSet::default(),
+                pure_split_openers: FxHashMap::default(),
+                pure_split_closers: FxHashMap::default(),
+                numeric_fallback_candidates: candidates,
+                numeric_fallback_unread_inc_a6: A6Deps::None,
+                numeric_fallback_proofs: proofs,
+                conditional_members: FxHashMap::default(),
+            }
+        };
+
+        // Strictly inside gap (`m.lo >= g_lo`): certifies with exact A5 + A6.
+        let cs_ok = make_cs(A5Deps::single("LIMIT"), Some(A6Deps::Known([arm.clone()].into())));
+        let ev = check_gap_r4(
+            &ast,
+            &sm,
+            &rec,
+            index,
+            &cs_ok,
+            base,
+            m_lo,
+            base.with_offset(12),
+            &[],
+            &discover_a6,
+            None,
+            None,
+        )
+        .expect("strictly inside gap must certify");
+        assert_eq!(
+            ev.assumed_external_macros,
+            AssumedExternalMacros::Known(["LIMIT".to_owned()].into())
+        );
+        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([arm.clone()].into()));
+
+        // Mention supplying the previous sibling's final token (`m.lo < g_lo && m.hi == g_lo`)
+        // must be refused even when proved.
+        assert!(
+            check_gap_r4(
+                &ast,
+                &sm,
+                &rec,
+                index,
+                &cs_ok,
+                base,
+                m_hi,
+                m_hi,
+                &[],
+                &discover_a6,
+                None,
+                None,
+            )
+            .is_err(),
+            "previous-sibling boundary mention (`m.lo < g_lo`) must refuse"
+        );
+
+        // Non-`Known` A5 deps (`None` or `Unknown`) must be refused even under DiscoverAll + A6.
+        for bad_a5 in
+            [A5Deps::None, A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())]
+        {
+            let cs_bad = make_cs(bad_a5, Some(A6Deps::Known([arm.clone()].into())));
+            assert!(
+                check_gap_r4(
+                    &ast,
+                    &sm,
+                    &rec,
+                    index,
+                    &cs_bad,
+                    base,
+                    m_lo,
+                    base.with_offset(12),
+                    &[],
+                    &discover_a6,
+                    None,
+                    None,
+                )
+                .is_err(),
+                "non-Known A5 deps must refuse"
+            );
+        }
+
+        // Inadmissible A6 deps (`None` or `LiveConflict`) must be refused.
+        for bad_a6 in [A6Deps::None, A6Deps::LiveConflict] {
+            let cs_bad = make_cs(A5Deps::single("LIMIT"), Some(bad_a6));
+            assert!(
+                check_gap_r4(
+                    &ast,
+                    &sm,
+                    &rec,
+                    index,
+                    &cs_bad,
+                    base,
+                    m_lo,
+                    base.with_offset(12),
+                    &[],
+                    &discover_a6,
+                    None,
+                    None,
+                )
+                .is_err(),
+                "inadmissible A6 deps must refuse"
+            );
+        }
+
+        // Lazy proof initialization: A6 OFF never initializes `numeric_fallback_proofs`.
+        let cs_lazy = make_cs(A5Deps::single("LIMIT"), None);
+        assert!(cs_lazy.numeric_fallback_proofs.get().is_none());
+        assert!(
+            check_gap_r4(
+                &ast,
+                &sm,
+                &rec,
+                index,
+                &cs_lazy,
+                base,
+                m_lo,
+                base.with_offset(12),
+                &[],
+                &PlacementOptions::off(),
+                None,
+                None,
+            )
+            .is_err()
+        );
+        assert!(cs_lazy.numeric_fallback_proofs.get().is_none());
+    }
+
+    #[test]
+    fn numeric_fallback_candidates_filter_excludes_hot_a5_and_paste() {
+        let cases = [
+            (
+                "hot_a5.cpp",
+                "#define LIMIT 1ULL\n#if !defined(LIMIT)\n#define LIMIT 1ULL\n#endif\n#if 0\n#define LIMIT namespace evil {\n#endif\nint x = 0;\n",
+            ),
+            (
+                "paste.cpp",
+                "#define P(x) x ## ULL\n#define LIMIT 1ULL\n#if !defined(LIMIT)\n#define LIMIT 1ULL\n#endif\n#if 0\n#define LIMIT P(1)\n#endif\nint x = 0;\n",
+            ),
+        ];
+        for (fname, src) in cases {
+            let sm = SourceManager::new();
+            let interner = std::sync::Arc::new(Interner::new());
+            let main = sm.add_virtual(fname, src.to_owned()).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx20);
+            opts.pp_record = true;
+            opts.pp_record_scope = PpRecordScope::Full;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(main);
+            while !pp.next().is_eof() {}
+            let rec = pp.take_record().unwrap();
+
+            let mut ast =
+                Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+            ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
+            let index = ast
+                .placement_index(&sm, std::ptr::from_ref(&rec).addr(), || {
+                    crate::placement::source_instances(&sm, &rec)
+                })
+                .unwrap();
+            let cs = ConfigScopeIndex::build(&ast, &sm, &rec, index);
+            assert!(
+                !cs.numeric_fallback_candidates.contains("LIMIT"),
+                "{fname}: candidate filter must exclude hot_a5/unclosable_paste macros"
+            );
+            assert!(
+                cs.numeric_fallback_proofs.get().is_none(),
+                "{fname}: NeutralityIndex must stay lazy"
+            );
+        }
+    }
+
     /// WP-5325, spec/ast.md §4.3.1: an `Unknown` standalone A5 waiver yields to
     /// an admissible exact `A5(Known) + non-empty A6(Known)` pair route when A6
     /// is enabled, in both `try_waive_hazard` and `evaluate_instance_hazard`
@@ -17636,6 +18227,9 @@ mod tests {
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
             pure_split_closers: FxHashMap::default(),
+            numeric_fallback_candidates: FxHashSet::default(),
+            numeric_fallback_unread_inc_a6: A6Deps::None,
+            numeric_fallback_proofs: OnceLock::new(),
             conditional_members: FxHashMap::default(),
         };
 
