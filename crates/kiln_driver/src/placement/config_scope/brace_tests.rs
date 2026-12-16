@@ -58,7 +58,7 @@ fn inspect(source: &str, header: &str, edge: Edge) {
             let index = ast
                 .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
                 .unwrap();
-            let cs = ConfigScopeIndex::build(ast, sm, pp, index);
+            let cs = ConfigScopeIndex::build(ast, sm, pp, index, false);
             let ix = pp
                 .conds()
                 .iter()

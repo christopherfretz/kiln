@@ -8,8 +8,12 @@ mod wp5277;
 mod wp5301_includes;
 #[path = "placement/wp5309_r4.rs"]
 mod wp5309_r4;
+#[path = "placement/wp5311.rs"]
+mod wp5311;
 #[path = "placement/wp5312.rs"]
 mod wp5312;
+#[path = "placement/wp5315.rs"]
+mod wp5315;
 #[path = "placement/wp5332.rs"]
 mod wp5332;
 #[path = "placement/wp5333.rs"]
@@ -20,6 +24,10 @@ mod wp5350;
 mod wp5352;
 #[path = "placement/wp5354.rs"]
 mod wp5354;
+#[path = "placement/wp5362.rs"]
+mod wp5362;
+#[path = "placement/wp5364.rs"]
+mod wp5364;
 #[path = "placement/wp5371.rs"]
 mod wp5371;
 
@@ -15288,6 +15296,12 @@ namespace legacy { int move(); int stay(); }
     let refused = [
         ("unrecognized_call", src.replace("__assume(false)", "unknown_call(false)")),
         ("open_call", format!("#if defined(__builtin_unreachable)\n#endif\n{src}")),
+        // A pasted test opens the same terminal before A5 processes alias
+        // bodies, even though the macro name is absent from the directive.
+        (
+            "derived_open_call",
+            format!("#define TEST(x) __builtin_##x\n#if TEST(unreachable)\n#endif\n{src}"),
+        ),
         ("skipped_rewrite", format!("#if 0\n#define __assume(x) x\n#endif\n{src}")),
         ("open_forwarder", format!("#if defined(RUN)\n#endif\n{src}")),
     ];
@@ -22115,3 +22129,573 @@ fn wp5313_sibling_proof_preserves_unread_include_obligation() {
 
 #[path = "placement/wp5314.rs"]
 mod wp5314;
+
+/// WP-5318: An object-like file macro aliasing a preceding file-scope unscoped
+/// enumerator (`[dcl.enum]`) in the same inclusion instance proves
+/// `HeadNeutral` in `external_macro_neutrality` /
+/// `external_macro_neutrality_with_options` when untested in `[cpp.cond]`,
+/// agreeing with A5+A6 placement for system headers while preserving A6-off
+/// never-entered-header checks and conservative user-alias placement.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5318_enumerator_alias_neutrality_and_placement() {
+    let dir = scratch::scratch("wp5318-enum-alias");
+    let a6_on = PlacementOptions::with_a6();
+    let a6_off = PlacementOptions::off();
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["RLIMIT_RSS"]).with_a6_observed_configurations(true);
+    let empty_allow =
+        PlacementOptions::with_a5_allowlist([] as [&str; 0]).with_a6_observed_configurations(true);
+
+    // 1. System-header enumerator aliases (glibc-style, parenthesized,
+    //    extern "C"-wrapped) and numeric literal control agree across
+    //    placement A5+A6 and external-macro neutrality.
+    let system = dir.join("sys");
+    std::fs::create_dir(&system).unwrap();
+    let sys_args = ["-isystem", system.to_str().unwrap()];
+    let program = "\
+#include <resource_fixture.h>
+#define MY_RSS RLIMIT_RSS
+static int memory_limit() {
+#ifdef RLIMIT_RSS
+  return RLIMIT_RSS;
+#else
+  return 0;
+#endif
+}
+namespace legacy {
+int move();
+int stay();
+}
+";
+    let cut = before(program, "int stay();");
+    for (label, header) in [
+        (
+            "glibc-style",
+            "enum __rlimit_resource {\n  __RLIMIT_RSS = 5,\n#define RLIMIT_RSS __RLIMIT_RSS\n};\n",
+        ),
+        (
+            "parenthesized",
+            "enum __rlimit_resource {\n  __RLIMIT_RSS = 5,\n};\n#define RLIMIT_RSS (__RLIMIT_RSS)\n",
+        ),
+        (
+            "extern-c",
+            "extern \"C\" {\nenum __rlimit_resource {\n  __RLIMIT_RSS = 5,\n#define RLIMIT_RSS __RLIMIT_RSS\n};\n}\n",
+        ),
+        ("numeric-control", "#define RLIMIT_RSS 5\n"),
+    ] {
+        std::fs::write(system.join("resource_fixture.h"), header).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &sys_args, program, PpRecordScope::Full, |u| {
+                for refused in [&a6_off, &a6_on, &empty_allow] {
+                    assert!(u.at_opts(cut, refused).is_err(), "{label} {compat} {refused:?}");
+                }
+                let found = u.at_opts(cut, &discover).unwrap();
+                assert_eq!(found.placement.opening, u.ns("legacy"), "{label} {compat}");
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(["RLIMIT_RSS".to_owned()].into()),
+                    "{label} {compat}"
+                );
+                assert_eq!(found.assumed_observed_arms, AssumedObservedArms::None);
+                assert_eq!(u.at_opts(cut, &allow), Ok(found), "{label} {compat}");
+
+                for query in ["RLIMIT_RSS", "MY_RSS"] {
+                    assert_eq!(
+                        external_macro_neutrality(u.ast, u.sm, u.pp, query),
+                        ExternalMacroNeutrality::HeadNeutral,
+                        "{label} {compat} {query} A6 off"
+                    );
+                    let ev =
+                        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, query, &a6_on);
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::HeadNeutral,
+                        "{label} {compat} {query} A6 on"
+                    );
+                    assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                }
+            });
+        }
+    }
+
+    // 2. Header-free user enum control + value-context use: neutrality proves
+    //    `HeadNeutral`, while user-defined alias placement stays conservative.
+    std::fs::write(
+        dir.join("user_resource.h"),
+        "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+    )
+    .unwrap();
+    let user_prog = "\
+#include \"user_resource.h\"
+static int memory_limit() {
+#ifdef RLIMIT_RSS
+  return RLIMIT_RSS;
+#else
+  return 0;
+#endif
+}
+static int direct_value = RLIMIT_RSS;
+namespace legacy {
+int move();
+int stay();
+}
+";
+    let user_cut = before(user_prog, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], user_prog, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                ExternalMacroNeutrality::HeadNeutral,
+                "{compat} user enum control A6 off"
+            );
+            let ev =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_on);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} A6 on");
+            assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+
+            // User-defined alias in value context stays conservative in placement.
+            let found = u.at_opts(user_cut, &discover).unwrap();
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Unknown,
+                "{compat} user value-context alias stays Unknown in placement"
+            );
+            assert!(u.at_opts(user_cut, &allow).is_err(), "{compat} allowlist refuses Unknown");
+        });
+    }
+
+    // 3. Never-entered skipped `#include` stays `Unknown(NeverEnteredHeader)`
+    //    under A6 OFF and certifies with exact `SkippedInclude` receipt under A6 ON.
+    let with_skipped_inc = "\
+#if 0
+#include \"missing_optional_header.h\"
+#endif
+enum __rlimit_resource {
+  __RLIMIT_RSS = 5,
+#define RLIMIT_RSS __RLIMIT_RSS
+};
+int x = RLIMIT_RSS;
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], with_skipped_inc, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader),
+                "{compat} A6 off must refuse never-entered header"
+            );
+            let off_ev =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_off);
+            assert_eq!(
+                off_ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader),
+                "{compat} explicit A6 off must refuse never-entered header"
+            );
+            assert_eq!(off_ev.assumptions, PlacementAssumptions::NONE);
+            assert_eq!(off_ev.assumed_observed_arms, AssumedObservedArms::None);
+
+            let on_ev =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_on);
+            assert_eq!(on_ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} A6 on");
+            assert_eq!(on_ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            let arms = on_ev.assumed_observed_arms.known().expect("known skipped-include receipt");
+            assert_eq!(arms.len(), 1);
+            assert!(arms.iter().any(|arm| matches!(
+                arm,
+                WaivedArmTarget::SkippedInclude { include_text, .. }
+                    if include_text == "#include \"missing_optional_header.h\""
+            )));
+        });
+    }
+
+    // 4. File-scope namespace enumerators (named, inline, and anonymous
+    //    namespaces) certify `HeadNeutral` under both A6 off and A6 on.
+    for (label, src) in [
+        (
+            "named-namespace-enum",
+            "namespace ns { enum E { __RLIMIT_RSS = 5 }; }\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+        ),
+        (
+            "inline-namespace-enum",
+            "inline namespace inl { enum E { __RLIMIT_RSS = 5 }; }\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+        ),
+        (
+            "anon-namespace-enum",
+            "namespace { enum E { __RLIMIT_RSS = 5 }; }\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+        ),
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat} A6 off"
+                );
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_on);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat} A6 on"
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE, "{label} {compat}");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+            });
+        }
+    }
+}
+
+/// WP-5318: Fail-closed twins for enumerator-alias external-macro neutrality
+/// covering `[cpp.cond]` conditional tests (direct, expanded, pasted, and
+/// unevaluated), `[lex.name]` UTF-8 identifiers, `[lex.trigraph]` trigraph
+/// line splices, and `[dcl.enum]` scoping and ordering constraints.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5318_enumerator_alias_fail_closed_twins() {
+    let dir = scratch::scratch("wp5318-fail-closed");
+    std::fs::write(dir.join("enum_only.h"), "enum { __RLIMIT_RSS = 5 };\n").unwrap();
+    std::fs::write(dir.join("alias_only.h"), "#define RLIMIT_RSS __RLIMIT_RSS\n").unwrap();
+
+    let a6_on = PlacementOptions::with_a6();
+    let unknown_alias = ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias);
+
+    let unknown_cases: &[(&str, &[&str], &str, ExternalMacroNeutrality)] = &[
+        (
+            "live-unknown-macro-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#define __RLIMIT_RSS OTHER_UNDEF\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "skipped-macro-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#define __RLIMIT_RSS 5\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "live-undef-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#undef __RLIMIT_RSS\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "skipped-undef-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#undef __RLIMIT_RSS\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "push-macro-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#pragma push_macro(\"__RLIMIT_RSS\")\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "ifdef-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#ifdef __RLIMIT_RSS\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "if-defined-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if defined(__RLIMIT_RSS)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "elif-defined-target-evaluated",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#elif defined(__RLIMIT_RSS)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "elif-defined-target-unevaluated",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 1\n#elif defined(__RLIMIT_RSS)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "line-spliced-ifdef-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#ifdef __\\\nRLIMIT_RSS\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "line-spliced-skipped-ifdef-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#ifdef __\\\nRLIMIT_RSS\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "utf8-enumerator-skipped-ifdef",
+            &["-std=c++23"],
+            "enum E { ét = 5 };\n#define RLIMIT_RSS ét\n#if 0\n#ifdef ét\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "trigraph-spliced-skipped-ifdef",
+            &["-std=c++14"],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#if 0\n#ifdef __??/\nR\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-live-if",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define ARG __R\n#if CHK(ARG)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-uneval-elif",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define ARG __R\n#if 1\n#elif CHK(ARG)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-skipped-group",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define ARG __R\n#if 0\n#if CHK(ARG)\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-paste-arg",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define CAT(a, b) a##b\n#if CHK(CAT(__, R))\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-skipped-paste-arg",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define CAT(a, b) a##b\n#if 0\n#if CHK(CAT(__, R))\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "pasted-defined-skipped-group",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CAT(a, b) a##b\n#define ARG __R\n#if 0\n#if CAT(def, ined)(ARG)\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-value-if-target",
+            &[],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#define X __R\n#if X\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-value-eq-zero-target",
+            &[],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#define X __R\n#if X == 0\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-value-func-arg-target",
+            &[],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#define V(x) (x + 1)\n#define ARG __R\n#if V(ARG)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "live-macro-tests-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#define CHK defined(__RLIMIT_RSS)\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "skipped-macro-tests-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#define CHK defined(__RLIMIT_RSS)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        ("undeclared-ident", &[], "#define RLIMIT_RSS NOT_AN_ENUMERATOR\n", unknown_alias.clone()),
+        (
+            "scoped-enum-class",
+            &[],
+            "enum class E { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "enum-after-define",
+            &[],
+            "#define RLIMIT_RSS __RLIMIT_RSS\nenum { __RLIMIT_RSS = 5 };\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "different-file",
+            &[],
+            "#include \"enum_only.h\"\n#include \"alias_only.h\"\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "conditional-not-enclosing-define",
+            &[],
+            "#if 1\nenum { __RLIMIT_RSS = 5 };\n#endif\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "function-like-alias",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS(x) __RLIMIT_RSS\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "call-shaped-alias",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS()\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "cmdline-define",
+            &["-DRLIMIT_RSS=__RLIMIT_RSS"],
+            "enum { __RLIMIT_RSS = 5 };\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "macro-expanded-enumerator",
+            &[],
+            "#define MK(x) enum { x = 5 };\nMK(__RLIMIT_RSS)\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "function-local-enum",
+            &[],
+            "void f() { enum { __RLIMIT_RSS = 5 }; }\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "class-member-enum",
+            &[],
+            "struct S { enum { __RLIMIT_RSS = 5 }; };\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "skipped-self-define",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#define RLIMIT_RSS 5\n#endif\n",
+            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+        ),
+    ];
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (label, flags, src, expected) in unknown_cases {
+            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                    *expected,
+                    "{label} {compat} A6 off"
+                );
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_on);
+                assert_eq!(ev.verdict, *expected, "{label} {compat} A6 on");
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE, "{label} {compat}");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+            });
+        }
+
+        // Live non-neutral macro target and scope-changing keyword bodies must report `NonNeutral`.
+        for (label, src, expected_reason) in [
+            (
+                "live-non-neutral-macro-target",
+                "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#define __RLIMIT_RSS namespace bad {\n",
+                NonNeutralMacroReason::ScopeKeyword,
+            ),
+            (
+                "scope-keyword-namespace",
+                "#define RLIMIT_RSS namespace\n",
+                NonNeutralMacroReason::ScopeKeyword,
+            ),
+            (
+                "scope-keyword-extern",
+                "#define RLIMIT_RSS extern\n",
+                NonNeutralMacroReason::ScopeKeyword,
+            ),
+            (
+                "unbalanced-struct-brace",
+                "#define RLIMIT_RSS struct {\n",
+                NonNeutralMacroReason::UnbalancedBracesOrRuleB,
+            ),
+        ] {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                for verdict in [
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_on)
+                        .verdict,
+                ] {
+                    match verdict {
+                        ExternalMacroNeutrality::NonNeutral(prov) => {
+                            assert_eq!(prov.reason, expected_reason, "{label} {compat}");
+                        }
+                        other => panic!("{label} {compat}: expected NonNeutral, got {other:?}"),
+                    }
+                }
+            });
+        }
+
+        // Existing transitive closure: when the target is itself a live neutral macro,
+        // the alias closes to `HeadNeutral`.
+        let live_neutral_target =
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#define __RLIMIT_RSS 5\n";
+        with_front_end(dir.as_ref(), compat, &[], live_neutral_target, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                ExternalMacroNeutrality::HeadNeutral,
+                "{compat} live neutral macro target"
+            );
+        });
+    }
+}
+
+/// WP-5318: Real hosted glibc `<sys/resource.h>` (`#define RLIMIT_RSS __RLIMIT_RSS`,
+/// an unscoped `[dcl.enum]` enumerator alias tested in `[cpp.cond]`) agrees
+/// across A5+A6 placement and `external_macro_neutrality_with_options`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5318_glibc_rlimit_rss_neutrality_and_placement() {
+    let dir = scratch::scratch("wp5318-glibc-rlimit-rss");
+    let source = "\
+#include <sys/resource.h>
+static void set_rss_limit() {
+  struct rlimit r = {};
+#ifdef RLIMIT_RSS
+  getrlimit(RLIMIT_RSS, &r);
+  setrlimit(RLIMIT_RSS, &r);
+#endif
+}
+namespace legacy {
+int move();
+int stay();
+}
+";
+    let cut = before(source, "int stay();");
+    let a6_on = PlacementOptions::with_a6();
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["RLIMIT_RSS"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+            let found = u.at_opts(cut, &discover).unwrap();
+            assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["RLIMIT_RSS".to_owned()].into()),
+                "{compat}"
+            );
+            assert_eq!(found.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            assert_eq!(u.at_opts(cut, &allow), Ok(found), "{compat}");
+
+            let on_ev =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_on);
+            assert_eq!(on_ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            if on_ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS) {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader),
+                    "{compat} A6 off must stay Unknown(NeverEnteredHeader) when skipped includes exist"
+                );
+            }
+        });
+    }
+}
+
+#[path = "placement/wp5334.rs"]
+mod wp5334;

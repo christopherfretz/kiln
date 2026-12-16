@@ -1,7 +1,7 @@
 //! Over-approximate identifier products of token pastes in a token fragment.
 use kiln_source::fx::FxHashSet;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Pieces(FxHashSet<Box<str>>);
 
 impl Pieces {

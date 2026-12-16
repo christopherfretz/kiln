@@ -24,9 +24,9 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
 use crate::placement::{
-    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementOptions,
-    PlacementReason, check_placement_config_scope_exempt, placement_admissible_lexical,
-    placement_admissible_with_options,
+    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, PlacementAssumptions,
+    PlacementOptions, PlacementReason, check_placement_config_scope_exempt,
+    placement_admissible_lexical, placement_admissible_with_options,
 };
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
@@ -621,12 +621,12 @@ fn append_holder_cut_segments(
 
 /// Accumulated step-7 certification evidence for a set of split cuts or
 /// directive sites.
-type Step7SiteEvidence = (PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms);
+type Step7SiteEvidence =
+    (PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts);
 
 /// Validates every explicit cut boundary on every explicitly segmented opening,
 /// returning one certified close/reopen plan per distinct boundary alongside
-/// accumulated split-cut assumptions, assumed external macro names, and assumed
-/// non-live conditional arms.
+/// accumulated split-cut assumptions and their A5, A6 and A7 receipts.
 fn validate_cut_boundaries(
     session: &RequalSession<'_, '_>,
     opts: kiln_lex::LexOptions,
@@ -639,22 +639,27 @@ fn validate_cut_boundaries(
     let mut split_cut_assumptions = PlacementAssumptions::NONE;
     let mut split_cut_assumed = AssumedExternalMacros::None;
     let mut split_cut_arms = AssumedObservedArms::None;
+    let mut split_cut_products = AssumedPasteProducts::None;
     for &op in order {
         let segs = &by_opening[&op];
         for pair in segs.windows(2) {
             let b = pair[1].start.expect("validated cut boundary");
             let offending = pair[0].input_idx.or(pair[1].input_idx);
-            let (chain, (cut_assumptions, cut_assumed, cut_arms)) =
+            let (chain, (cut_assumptions, cut_assumed, cut_arms, cut_products)) =
                 validate_cut_boundary(session, opts, op, (b, pair[1].side), roots, offending)?;
             split_cut_assumptions.insert(cut_assumptions);
             split_cut_assumed.merge(&cut_assumed);
             split_cut_arms.merge(&cut_arms);
+            split_cut_products.merge(&cut_products);
             if seen_boundaries.insert(b) {
                 reopen_chains.push(chain);
             }
         }
     }
-    Ok((reopen_chains, (split_cut_assumptions, split_cut_assumed, split_cut_arms)))
+    Ok((
+        reopen_chains,
+        (split_cut_assumptions, split_cut_assumed, split_cut_arms, split_cut_products),
+    ))
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -696,14 +701,16 @@ pub(super) fn build_split_session<'a, 'c>(
     )?;
     session.header_plan = Some(Box::new(headers));
 
-    let (mut reopen_chains, (split_cut_assumptions, split_cut_assumed, split_cut_arms)) =
-        validate_cut_boundaries(
-            &session,
-            opts,
-            &order,
-            &by_opening,
-            (old_root_primary, old_root, new_root),
-        )?;
+    let (
+        mut reopen_chains,
+        (split_cut_assumptions, split_cut_assumed, split_cut_arms, split_cut_products),
+    ) = validate_cut_boundaries(
+        &session,
+        opts,
+        &order,
+        &by_opening,
+        (old_root_primary, old_root, new_root),
+    )?;
 
     let (effective, segmented_openings) =
         build_effective_segments(ast, sm, opts, old_root_primary, &by_opening)?;
@@ -716,14 +723,20 @@ pub(super) fn build_split_session<'a, 'c>(
     let (
         directives,
         mut directive_meta,
-        (mut directive_assumptions, mut directive_assumed, mut directive_arms),
+        (
+            mut directive_assumptions,
+            mut directive_assumed,
+            mut directive_arms,
+            mut directive_products,
+        ),
     ) = validate_added_directives(&session, added, &effective)?;
     if let Some(pair) = pair {
-        let (guard_assumptions, guard_assumed, guard_arms) =
+        let (guard_assumptions, guard_assumed, guard_arms, guard_products) =
             validate_directive_pair(&session, pair, &effective, &mut directive_meta)?;
         directive_assumptions.insert(guard_assumptions);
         directive_assumed.merge(&guard_assumed);
         directive_arms.merge(&guard_arms);
+        directive_products.merge(&guard_products);
     }
 
     let lowered: Vec<_> = segments
@@ -757,6 +770,8 @@ pub(super) fn build_split_session<'a, 'c>(
         && directive_assumed.is_none()
         && split_cut_arms.is_none()
         && directive_arms.is_none()
+        && split_cut_products.is_none()
+        && directive_products.is_none()
     {
         None
     } else {
@@ -766,6 +781,8 @@ pub(super) fn build_split_session<'a, 'c>(
             directive_assumed,
             split_cut_or_paste_observed_arms: split_cut_arms,
             directive_observed_arms: directive_arms,
+            split_cut_or_paste_products: split_cut_products,
+            directive_products,
         }))
     };
     let session = RequalSession {
@@ -846,8 +863,9 @@ fn validate_directive_pair(
     let mut assumptions = PlacementAssumptions::NONE;
     let mut assumed_macros = AssumedExternalMacros::None;
     let mut assumed_arms = AssumedObservedArms::None;
+    let mut products = AssumedPasteProducts::None;
     if let Some(guard) = pair.guard {
-        let (validated, sites, (guard_assumptions, guard_assumed, guard_arms)) =
+        let (validated, sites, (guard_assumptions, guard_assumed, guard_arms, guard_products)) =
             validate_added_directives(
                 session,
                 &[AddedUsingDirective {
@@ -872,8 +890,9 @@ fn validate_directive_pair(
         assumptions.insert(guard_assumptions);
         assumed_macros.merge(&guard_assumed);
         assumed_arms.merge(&guard_arms);
+        products.merge(&guard_products);
     }
-    Ok((assumptions, assumed_macros, assumed_arms))
+    Ok((assumptions, assumed_macros, assumed_arms, products))
 }
 
 fn finalize_reopen_chains(
@@ -1359,6 +1378,7 @@ fn validate_added_directives<'d>(
     let mut assumptions = PlacementAssumptions::NONE;
     let mut assumed_macros = AssumedExternalMacros::None;
     let mut assumed_arms = AssumedObservedArms::None;
+    let mut products = AssumedPasteProducts::None;
     for directive in added {
         let at = directive.at;
         let site_err =
@@ -1379,6 +1399,7 @@ fn validate_added_directives<'d>(
         assumptions.insert(ev.assumptions);
         assumed_macros.merge(&ev.assumed_external_macros);
         assumed_arms.merge(&ev.assumed_observed_arms);
+        products.merge(&ev.assumed_paste_products);
         let seg_idx = if let Some(segs) = effective.get(&placement.opening) {
             if let Some(pair) = segs.windows(2).find(|pair| pair[1].start == Some(at)) {
                 match directive.at_boundary {
@@ -1422,7 +1443,7 @@ fn validate_added_directives<'d>(
             at_boundary: directive.at_boundary,
         });
     }
-    Ok((directives, directive_meta, (assumptions, assumed_macros, assumed_arms)))
+    Ok((directives, directive_meta, (assumptions, assumed_macros, assumed_arms, products)))
 }
 
 fn validate_new_root(
