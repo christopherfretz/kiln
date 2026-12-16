@@ -354,14 +354,40 @@ fn unentered_header_definition_blocks_only_its_own_name() {
 #[test]
 fn skipped_operations_and_external_providers_refuse() {
     let dir = scratch::scratch("wp5371-external");
-    for directive in [
-        "#define UINT32_MAX(x) x",
-        "#define UINT32_MAX _Pragma(\"pack(1)\") 4294967295U",
-        "#undef UINT32_MAX",
-    ] {
+    for directive in
+        ["#define UINT32_MAX(x) x", "#define UINT32_MAX _Pragma(\"pack(1)\") 4294967295U"]
+    {
         let src = format!("{BARE}#if 0\n{directive}\n#endif\n");
         hosted(&dir, RESOURCE, LITERAL, &[], &src, refused);
     }
+    // WP-5325 lets the command query exclude this #undef. The placement
+    // proof still requires the name to have no undefinitions anywhere.
+    let src = format!("{BARE}#if 0\n#undef UINT32_MAX\n#endif\n");
+    hosted(&dir, RESOURCE, LITERAL, &[], &src, |u, at| {
+        let mut expected = receipt(u).known().unwrap().clone();
+        let start = u32::try_from(before(u.sm.text(u.main), "#if 0")).unwrap();
+        expected.insert(WaivedArmTarget::ConditionalArm {
+            file: u.sm.file_name(u.main).to_owned(),
+            chain_id: 2,
+            arm_index: 0,
+            byte_range: (start, start + 5),
+            condition_text: "#if 0".to_owned(),
+        });
+        let expected = AssumedObservedArms::Known(expected);
+        for options in [PlacementOptions::with_a6(), discover()] {
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, NAME, &options);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{ev:?}");
+            assert_eq!(ev.assumed_observed_arms, expected);
+            assert_eq!(ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        }
+        check_query_off(u);
+        for options in [
+            discover(),
+            PlacementOptions::with_a5_allowlist([NAME]).with_a6_observed_configurations(true),
+        ] {
+            assert!(u.at_opts(at, &options).is_err(), "skipped #undef: {options:?}");
+        }
+    });
     hosted(&dir, RESOURCE, "", &["-DUINT32_MAX=4294967295U"], BARE, refused);
     hosted(&dir, RESOURCE, LITERAL, &["-UUINT32_MAX"], BARE, refused);
 
@@ -371,6 +397,32 @@ fn skipped_operations_and_external_providers_refuse() {
     hosted(&dir, RESOURCE, "", &["-include", "prefix.h"], BARE, refused);
     std::fs::write(dir.join("prefix.h"), "#include <stdint.h>\n").unwrap();
     hosted(&dir, RESOURCE, LITERAL, &["-include", "prefix.h"], BARE, refused);
+}
+
+// [cpp.include]. The live definition and command receipt are identical.
+// Only ordinary include ancestry qualifies the mention for placement.
+#[test]
+fn imported_live_definition_cannot_supply_the_pair() {
+    let dir = scratch::scratch("wp5371-import");
+    std::fs::write(dir.join("lim.h"), LITERAL).unwrap();
+    for directive in ["#include", "#import"] {
+        let src =
+            format!("#include <stdint.h>\n{directive} \"lim.h\"\n{GUARD}{HELPER_GUARD}{BARE}");
+        hosted_source(&dir, RESOURCE, "", &[], Source::unit(&src), |u, at| {
+            check_query(u, true);
+            let result = u.at_opts(at, &discover());
+            if directive == "#import" {
+                assert!(result.is_err(), "imported live definition: {result:?}");
+            } else {
+                let ev = result.unwrap();
+                assert_eq!(ev.assumed_observed_arms, receipt(u));
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known([NAME.to_owned()].into())
+                );
+            }
+        });
+    }
 }
 
 #[test]

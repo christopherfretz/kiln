@@ -3698,13 +3698,20 @@ The position must satisfy each step in order.
        above with **both** A5 for that name and A6 for every exclusion in
        the integer proof. The full command record must have exactly one
        live file definition, an object-like integer literal with optional
-       parentheses. No live helper call qualifies here. Every other read
+       parentheses. No live helper call qualifies here. The live definition
+       and every skipped definition must be in the main file or reached
+       only through ordinary `#include` or `#include_next` directives.
+       A definition reached through `#import` can pass the per-command
+       query but cannot supply the placement proof. Every other read
        definition must be an equal-value guarded fallback or the audited
        resource row. The name cannot have its own paste, a function-like
        definition, a prefix or command-line definition, an operation in a
-       lexed but never-entered header, an `#undef`, or macro-stack or pragma
-       taint. The per-command query supplies the same arm and skipped-include
-       receipts. Unknown receipts and an arm live in any instance refuse.
+       lexed but never-entered header, or macro-stack or pragma taint.
+       Placement refuses any `#undef` of the name, live or skipped, even
+       when the per-command query returns head-neutral with an A6 receipt
+       for the skipped arm (WP-5325). For qualifying mentions the query
+       supplies the same arm and skipped-include receipts. Unknown receipts
+       and an arm live in any instance refuse.
        The proof excludes the freestanding arm, never a live provider's
        include guard.
        An argument can carry the pair only through stable, non-hot enclosing

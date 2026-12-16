@@ -628,15 +628,17 @@ pub(super) fn index_mentions(
             // prove rejects live and skipped function-like definitions. The
             // literal check below and the skipped-body checks in prove exclude
             // a local ## or _Pragma. Stack operations are checked separately
-            // by pragma_pushed_or_popped and macro_state_changes.
+            // by pragma_pushed_or_popped and live_macro_state_changes.
             || entry.any_func_like
             || entry.has_paste
             || entry.has_non_inert_pragma
-            // DEFENSIVE: ordinary_file walks prefix ancestry below. In prove,
-            // DefSource::File excludes -D and forced definitions, while
-            // macro_state_changes catches -U and live or skipped #undef.
+            // DEFENSIVE. ordinary_file checks prefix ancestry below.
             || entry.defined_in_prefix
+            // Only this check bars a skipped #undef from placement. The
+            // command query can instead return the inactive arm's receipt.
             || entry.has_undef
+            // DEFENSIVE. DefSource::File excludes -D, and
+            // live_macro_state_changes catches -U.
             || entry.cmdline
             || table.pragma_pushed_or_popped.contains(&sym)
             || skipped.files.values().any(|file| file.macro_ops.iter().any(|&(n, _)| n == sym))
@@ -649,10 +651,11 @@ pub(super) fn index_mentions(
         let body: Vec<_> = live.def.body().collect();
         let [number] = unparenthesized(&body) else { continue };
         if integer(sm, index.opts, *number, "").is_none()
-            // DEFENSIVE for the live row: prove rejects ForcedInclude.
+            // This is the only check that excludes a live #import. Its
+            // definition can pass the command proof as DefSource::File.
+            || !ordinary_file(sm, pp, live.hash)
             // Skipped resource rows have no DefSource, so they need their
             // own ancestry check even when the live definition is ordinary.
-            || !ordinary_file(sm, pp, live.hash)
             || pp
                 .skipped_macros()
                 .iter()
