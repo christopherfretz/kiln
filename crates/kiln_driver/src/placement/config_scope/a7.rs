@@ -1055,11 +1055,14 @@ pub fn macro_name_status(
         plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
     } else {
         let neutrality = super::NeutralityIndex::new(ast, sm, pp);
-        let arms = std::cell::LazyCell::new(|| {
-            super::CondArmMap::build(sm, pp, &super::cond_rows_by_instance(sm, pp))
-        });
-        match check_skipped_inclusions_for_neutrality(|| &*arms, &neutrality, pp, &entered, options)
-        {
+        let arms = super::LazyCondArmMap::new(sm, pp);
+        match check_skipped_inclusions_for_neutrality(
+            || arms.get(),
+            &neutrality,
+            pp,
+            &entered,
+            options,
+        ) {
             Err(()) => plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader)),
             Ok(A6Deps::None) => plain(MacroNameStatus::Absent),
             Ok(deps) => MacroNameStatusEvidence {

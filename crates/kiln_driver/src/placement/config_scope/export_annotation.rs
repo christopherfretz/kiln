@@ -972,8 +972,8 @@ fn is_strict_include_guard(
         && !pp.undefs().iter().any(|r| index.syms.as_str(r.name) == guard_name)
         && !pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name))
         && !index.has_live_push_pop(guard_name)
-        && !index.skipped_pragmas.has_unconditional(guard_name)
-        && !index.skipped_pragmas.has_named_skipped(guard_name)
+        && !index.skipped_pragmas().has_unconditional(guard_name)
+        && !index.skipped_pragmas().has_named_skipped(guard_name)
 }
 
 /// Definitions alone do not cover a selection in which no arm defines
@@ -1080,7 +1080,7 @@ fn selector_receipts_inner(
             if live_macro_state_changes(index, pp, helper) {
                 return None;
             }
-            index.skipped_pragmas.receipt_for(index, pp, arms, helper, deps)?;
+            index.skipped_pragmas().receipt_for(index, pp, arms, helper, deps)?;
         }
         for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(helper)) {
             receipt(index, pp, arms, row.hash, deps)?;
@@ -1184,7 +1184,7 @@ fn close_general_binding_closure(
         {
             receipt(index, pp, arms, row.hash, deps)?;
         }
-        index.skipped_pragmas.receipt_for(index, pp, arms, sym_name, deps)?;
+        index.skipped_pragmas().receipt_for(index, pp, arms, sym_name, deps)?;
     }
 
     // Extra identifiers in wrapper replacement lists (e.g. sibling attribute

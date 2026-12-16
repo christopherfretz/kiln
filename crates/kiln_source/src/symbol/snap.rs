@@ -3,6 +3,7 @@
 //!
 //! | field | class | how |
 //! |---|---|---|
+//! | `id` | transient | fresh monotonic instance id on restore |
 //! | `arena` | state | the strings in symbol order |
 //! | `map` | rebuilt | by interning the strings in order into a fresh interner |
 //! | `INTERN_CACHE` (thread-local) | transient | hints verified on use; nothing to carry |
@@ -19,7 +20,7 @@ use super::{Arena, Interner};
 /// before anything else interns (spec/source.md "Snapshots").
 impl Snap for Interner {
     fn put(&self, w: &mut Writer) {
-        let Interner { map: _, arena } = self;
+        let Interner { id: _, map: _, arena } = self;
         let Arena { len, chunks: _ } = arena;
         let n = len.load(Ordering::Acquire);
         w.length(n as usize);

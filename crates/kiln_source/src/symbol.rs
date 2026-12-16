@@ -15,7 +15,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use kiln_snap::Snap;
@@ -167,8 +167,15 @@ fn cache_slot(hash: u64) -> usize {
     i & (CACHE_SLOTS - 1)
 }
 
+static NEXT_INTERNER_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_interner_id() -> u64 {
+    NEXT_INTERNER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// A thread-safe string interner, shared through `&Interner`.
 pub struct Interner {
+    id: u64,
     map: Mutex<HashMap<Arc<str>, Symbol, FxBuild>>,
     arena: Arena,
 }
@@ -176,7 +183,14 @@ pub struct Interner {
 impl Interner {
     /// Creates an empty interner.
     pub fn new() -> Self {
-        Self { map: Mutex::new(HashMap::default()), arena: Arena::new() }
+        Self { id: next_interner_id(), map: Mutex::new(HashMap::default()), arena: Arena::new() }
+    }
+
+    /// Process-unique monotonic identifier of this interner instance, suitable
+    /// for ABA-free cache keying across queries.
+    #[inline]
+    pub fn instance_id(&self) -> u64 {
+        self.id
     }
 
     /// Interns `s`, returning its symbol (allocating only the first time
@@ -347,5 +361,18 @@ mod tests {
             }
         });
         assert_eq!(i.len(), 103);
+    }
+
+    #[test]
+    fn instance_id_is_monotonic_and_fresh_on_snap_restore() {
+        let a = Interner::new();
+        let b = Interner::new();
+        assert_eq!(a.instance_id(), a.instance_id());
+        assert!(b.instance_id() > a.instance_id());
+        a.intern("alpha");
+        let bytes = kiln_snap::to_bytes(&a);
+        let restored: Interner = kiln_snap::from_bytes(&bytes).unwrap();
+        assert!(restored.instance_id() > b.instance_id());
+        assert_ne!(restored.instance_id(), a.instance_id());
     }
 }

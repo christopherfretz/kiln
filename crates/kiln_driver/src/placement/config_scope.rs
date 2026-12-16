@@ -56,16 +56,111 @@ use super::{
     PlacementReason, PlacementSite, UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
-// Both indexes follow the same PpRecord mutation and restore lifetime.
-// Building diagnostic evidence must not trigger conditional reach (or vice versa).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PragmaOpsCacheKey {
+    sm_id: u64,
+    sm_files: usize,
+    sm_expansions: u32,
+    syms_id: u64,
+    opts: LexOptions,
+    record_shape: (Option<FileId>, usize, usize, usize, usize, usize, usize, usize),
+}
+
+impl PragmaOpsCacheKey {
+    fn of(sm: &SourceManager, syms: &Interner, pp: &PpRecord, opts: LexOptions) -> Self {
+        Self {
+            sm_id: sm.instance_id(),
+            sm_files: sm.file_count(),
+            sm_expansions: sm.expansion_count(),
+            syms_id: syms.instance_id(),
+            opts,
+            record_shape: (
+                pp.main_file(),
+                pp.prefix_main_files().len(),
+                pp.defs().len(),
+                pp.undefs().len(),
+                pp.skipped_macros().len(),
+                pp.stack_events().len(),
+                pp.incs().len(),
+                pp.conds().len(),
+            ),
+        }
+    }
+}
+
+struct CachedSkippedPragmas {
+    key: PragmaOpsCacheKey,
+    state: SkippedPragmaState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CondArmMapCacheKey {
+    sm_id: u64,
+    sm_files: usize,
+    sm_expansions: u32,
+    incs_len: usize,
+    conds_len: usize,
+}
+
+impl CondArmMapCacheKey {
+    fn of(sm: &SourceManager, pp: &PpRecord) -> Self {
+        Self {
+            sm_id: sm.instance_id(),
+            sm_files: sm.file_count(),
+            sm_expansions: sm.expansion_count(),
+            incs_len: pp.incs().len(),
+            conds_len: pp.conds().len(),
+        }
+    }
+}
+
+struct CachedCondArmMap {
+    key: CondArmMapCacheKey,
+    map: CondArmMap,
+}
+
+// Per-PpRecord derived summaries that follow the same PpRecord mutation and
+// restore lifetime. Building one summary must not trigger another.
 #[derive(Default)]
 struct RecordFacts {
     reach: OnceLock<compiler_call::ResultForUnit>,
     directives: OnceLock<provenance::RecordSites>,
+    skipped_pragmas: OnceLock<CachedSkippedPragmas>,
+    cond_arms: OnceLock<CachedCondArmMap>,
 }
 
 fn record_facts(pp: &PpRecord) -> Option<&RecordFacts> {
     pp.cached_condition_reach(|| Box::<RecordFacts>::default()).downcast_ref()
+}
+
+/// Lazily borrows the cached per-record [`CondArmMap`], falling back to a
+/// local build if the cache key mismatches.
+struct LazyCondArmMap<'a> {
+    sm: &'a SourceManager,
+    pp: &'a PpRecord,
+    fallback: OnceCell<CondArmMap>,
+}
+
+impl<'a> LazyCondArmMap<'a> {
+    fn new(sm: &'a SourceManager, pp: &'a PpRecord) -> Self {
+        Self { sm, pp, fallback: OnceCell::new() }
+    }
+
+    fn get(&self) -> &CondArmMap {
+        let key = CondArmMapCacheKey::of(self.sm, self.pp);
+        if let Some(facts) = record_facts(self.pp) {
+            let entry = facts.cond_arms.get_or_init(|| CachedCondArmMap {
+                key,
+                map: CondArmMap::build(self.sm, self.pp, &cond_rows_by_instance(self.sm, self.pp)),
+            });
+            if entry.key == key {
+                return &entry.map;
+            }
+        }
+        self.fallback.get_or_init(|| {
+            CondArmMap::build(self.sm, self.pp, &cond_rows_by_instance(self.sm, self.pp))
+        })
+    }
 }
 
 /// Step-7 certification evidence: assumption bitset paired with the complete
@@ -252,12 +347,25 @@ fn live_include_site(sm: &SourceManager, inc: &kiln_pp::Inclusion) -> Option<(Fi
     sm.offset_of(inc.hash)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static COND_ARM_MAP_BUILD_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn take_cond_arm_map_build_calls() -> usize {
+    COND_ARM_MAP_BUILD_CALLS.with(|c| c.replace(0))
+}
+
 impl CondArmMap {
     fn build(
         sm: &SourceManager,
         pp: &PpRecord,
         conds_by_base: &FxHashMap<Loc, Vec<CondIx>>,
     ) -> Self {
+        #[cfg(test)]
+        COND_ARM_MAP_BUILD_CALLS.with(|c| c.set(c.get() + 1));
+
         let mut chain_id = FxHashMap::default();
         let mut arm_index = FxHashMap::default();
         let mut chain_arms = FxHashMap::default();
@@ -19001,7 +19109,7 @@ struct NeutralityIndex<'a> {
     pp: &'a PpRecord,
     skipped_defines: FxHashMap<&'a str, Vec<&'a SkippedMacro>>,
     push_pop_names: FxHashSet<&'a str>,
-    skipped_pragmas: SkippedPragmaState,
+    skipped_pragmas_fallback: OnceCell<SkippedPragmaState>,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
     enumerator_locs: OnceCell<FxHashMap<Symbol, Vec<Loc>>>,
@@ -19057,7 +19165,6 @@ impl<'a> NeutralityIndex<'a> {
             push_pop_names.insert(ename);
             literal_suffix_helpers.remove(ename);
         }
-        let skipped_pragmas = pragma_ops::collect(sm, syms, pp, opts, &all_macro_names);
         Self {
             ast,
             sm,
@@ -19067,7 +19174,7 @@ impl<'a> NeutralityIndex<'a> {
             pp,
             skipped_defines,
             push_pop_names,
-            skipped_pragmas,
+            skipped_pragmas_fallback: OnceCell::new(),
             all_macro_names,
             literal_suffix_helpers,
             enumerator_locs: OnceCell::new(),
@@ -19078,12 +19185,34 @@ impl<'a> NeutralityIndex<'a> {
         }
     }
 
+    pub(super) fn skipped_pragmas(&self) -> &SkippedPragmaState {
+        let key = PragmaOpsCacheKey::of(self.sm, self.syms, self.pp, self.opts);
+        if let Some(facts) = record_facts(self.pp) {
+            let entry = facts.skipped_pragmas.get_or_init(|| CachedSkippedPragmas {
+                key,
+                state: pragma_ops::collect(
+                    self.sm,
+                    self.syms,
+                    self.pp,
+                    self.opts,
+                    &self.all_macro_names,
+                ),
+            });
+            if entry.key == key {
+                return &entry.state;
+            }
+        }
+        self.skipped_pragmas_fallback.get_or_init(|| {
+            pragma_ops::collect(self.sm, self.syms, self.pp, self.opts, &self.all_macro_names)
+        })
+    }
+
     pub(super) fn has_live_push_pop(&self, name: &str) -> bool {
         self.push_pop_names.contains(name)
     }
 
     pub(super) fn has_push_pop(&self, name: &str) -> bool {
-        self.push_pop_names.contains(name) || self.skipped_pragmas.has_any_for(name)
+        self.push_pop_names.contains(name) || self.skipped_pragmas().has_any_for(name)
     }
 
     fn eval_local_root(&mut self, name: &'a str) -> ExternalMacroNeutrality {
@@ -19464,8 +19593,7 @@ pub(crate) fn external_macro_neutrality_with_options(
     }
     // The same command supplies both the fallback and skipped-include
     // receipts. Index its arms only after the cheap checks succeed.
-    let arms =
-        std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
+    let arms = LazyCondArmMap::new(sm, pp);
     let mut index = NeutralityIndex::new(ast, sm, pp);
     index.a7 = a7::enabled(ast, sm, pp, options).map(|proofs| (proofs, &options.a7));
     let mut fallback = None;
@@ -19487,12 +19615,14 @@ pub(crate) fn external_macro_neutrality_with_options(
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
-                let mut visibility =
-                    || export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external);
+                let mut visibility = || {
+                    export_annotation::prove(ast, &index, pp, arms.get(), name, None, &mut external)
+                };
                 let proof = match reason {
                     _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
-                        if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
+                        if let Some(deps) = numeric_fallback::prove(&index, pp, || arms.get(), name)
+                        {
                             return ExternalMacroNeutralityEvidence {
                                 unknown_provenance: Vec::new(),
                                 verdict: ExternalMacroNeutrality::HeadNeutral,
@@ -19504,9 +19634,11 @@ pub(crate) fn external_macro_neutrality_with_options(
                         visibility().or_else(|| observed::neutrality(ast, &index, name, options))
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name).or_else(visibility).or_else(
-                            || body_builtin_call::prove(ast, &index, pp, &arms, name, None),
-                        )
+                        compiler_call::prove(&index, pp, arms.get(), name)
+                            .or_else(visibility)
+                            .or_else(|| {
+                                body_builtin_call::prove(ast, &index, pp, arms.get(), name, None)
+                            })
                     }
                     UnknownNeutralityReason::PushPopMacro => {
                         if index.has_live_push_pop(name) {
@@ -19516,16 +19648,20 @@ pub(crate) fn external_macro_neutrality_with_options(
                                 ast,
                                 &index,
                                 pp,
-                                &arms,
+                                arms.get(),
                                 name,
                                 None,
                                 &mut external,
                             )
                             .or_else(|| {
                                 let mut deps = A6Deps::None;
-                                index
-                                    .skipped_pragmas
-                                    .receipt_for(&index, pp, &arms, name, &mut deps)?;
+                                index.skipped_pragmas().receipt_for(
+                                    &index,
+                                    pp,
+                                    arms.get(),
+                                    name,
+                                    &mut deps,
+                                )?;
                                 matches!(deps, A6Deps::Known(_)).then_some(deps)
                             })
                         }
@@ -19533,7 +19669,15 @@ pub(crate) fn external_macro_neutrality_with_options(
                     _ => unreachable!("checked fallback reason"),
                 };
                 let Some(deps) = proof.or_else(|| {
-                    deprecated_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
+                    deprecated_annotation::prove(
+                        ast,
+                        &index,
+                        pp,
+                        arms.get(),
+                        name,
+                        None,
+                        &mut external,
+                    )
                 }) else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
@@ -19558,7 +19702,13 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
-    match check_skipped_inclusions_for_neutrality(|| &arms, &index, pp, &entered_files, options) {
+    match check_skipped_inclusions_for_neutrality(
+        || arms.get(),
+        &index,
+        pp,
+        &entered_files,
+        options,
+    ) {
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
@@ -21738,5 +21888,275 @@ mod tests {
                 "live site before a6_sound_guard shield must fail E3"
             );
         }
+    }
+
+    /// WP-5397: `pragma_ops::collect` is lazy and cached on `PpRecord`, and
+    /// `CondArmMap::build` is cached on `PpRecord` across neutrality queries.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn wp5397_neutrality_lazy_and_cached_work_counts() {
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::Std;
+        use kiln_pp::{PpOptions, Preprocessor};
+
+        let src = r#"#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (UINT64_C(18446744073709551615))
+#define PLAIN_CONST 42
+#define PUSHED_M 1
+#if !defined(UINT32_MAX)
+#define UINT32_MAX 0xffffffffU
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#if 0
+#pragma push_macro("PUSHED_M")
+#endif
+int sentinel = UINT32_MAX;
+"#;
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("unit.cpp", src.to_owned()).unwrap();
+        let interner = std::sync::Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp_opts = PpOptions::new(Std::Cxx20);
+        pp_opts.pp_record = true;
+        pp_opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().expect("full pp record");
+        let mut ast =
+            Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+        ast.placement_lex_options = Some(LexOptions::new(Std::Cxx20));
+
+        // Reset thread-local counters before probing.
+        let _ = pragma_ops::take_collect_calls();
+        let _ = take_cond_arm_map_build_calls();
+
+        // 1. A6 OFF on UINT32_MAX: short-circuits on SkippedDefine with zero
+        //    `pragma_ops::collect` and zero `CondArmMap::build`.
+        let a6_off = PlacementOptions::off();
+        for _ in 0..3 {
+            let ev = external_macro_neutrality_with_options(&ast, &sm, &rec, "UINT32_MAX", &a6_off);
+            assert_eq!(
+                ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+        }
+        assert_eq!(pragma_ops::take_collect_calls(), 0, "A6 OFF UINT32_MAX must stay lazy");
+        assert_eq!(take_cond_arm_map_build_calls(), 0, "A6 OFF UINT32_MAX must not build arms");
+
+        // 2. A6 ON on plain literal UINT32_MAX (5x): `pragma_ops::collect` stays
+        //    lazy (0 calls); `CondArmMap::build` runs exactly once on Call 1.
+        let a6_on = PlacementOptions::with_a6();
+        let mut u32_first = None;
+        for _ in 0..5 {
+            let ev = external_macro_neutrality_with_options(&ast, &sm, &rec, "UINT32_MAX", &a6_on);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            if let Some(ref prev) = u32_first {
+                assert_eq!(prev, &ev);
+            } else {
+                u32_first = Some(ev);
+            }
+        }
+        assert_eq!(
+            pragma_ops::take_collect_calls(),
+            0,
+            "plain literal UINT32_MAX must not trigger pragma_ops::collect"
+        );
+        assert_eq!(
+            take_cond_arm_map_build_calls(),
+            1,
+            "CondArmMap::build must run once across 5 UINT32_MAX calls"
+        );
+
+        // 3. A6 ON on helper-backed UINT64_MAX (5x): `pragma_ops::collect` runs
+        //    exactly once (for UINT64_C check), then hits cache on Calls 2-5;
+        //    `CondArmMap::build` is reused (0 additional builds).
+        let mut u64_first = None;
+        for _ in 0..5 {
+            let ev = external_macro_neutrality_with_options(&ast, &sm, &rec, "UINT64_MAX", &a6_on);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            if let Some(ref prev) = u64_first {
+                assert_eq!(prev, &ev);
+            } else {
+                u64_first = Some(ev);
+            }
+        }
+        assert_eq!(
+            pragma_ops::take_collect_calls(),
+            1,
+            "pragma_ops::collect must run once across 5 UINT64_MAX calls"
+        );
+        assert_eq!(take_cond_arm_map_build_calls(), 0, "UINT64_MAX must reuse cached CondArmMap");
+
+        // 4. Subsequent queries for direct neutral macro, skipped push_macro
+        //    macro, and `non_neutral_external_macros` all hit the caches.
+        for _ in 0..5 {
+            let ev = external_macro_neutrality_with_options(&ast, &sm, &rec, "PLAIN_CONST", &a6_on);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+        }
+        for _ in 0..3 {
+            let ev = external_macro_neutrality_with_options(&ast, &sm, &rec, "PUSHED_M", &a6_on);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+        let non_neutral = non_neutral_external_macros(&ast, &sm, &rec);
+        assert!(non_neutral.is_empty());
+        assert_eq!(
+            pragma_ops::take_collect_calls(),
+            0,
+            "follow-up neutrality queries must reuse cached SkippedPragmaState"
+        );
+        assert_eq!(
+            take_cond_arm_map_build_calls(),
+            0,
+            "follow-up neutrality queries must reuse cached CondArmMap"
+        );
+    }
+
+    /// WP-5397: mismatching any key component (`opts`, `sm_id`, `sm_files`,
+    /// `sm_expansions`, `syms_id`) bypasses the `RecordFacts` cache and
+    /// recomputes exact results.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn wp5397_cache_key_mismatch_bypasses_and_recomputes() {
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::Std;
+        use kiln_pp::{PpOptions, Preprocessor};
+
+        // Trigraph line splice turns `#pragma push_??/\nmacro("M")` into
+        // `#pragma push_macro("M")` only when `LexOptions::trigraphs` is true.
+        let src = "#define M 1\n#if 0\n#pragma push_??/\nmacro(\"M\")\n#endif\nint x = M;\n";
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("tri.cpp", src.to_owned()).unwrap();
+        let interner = std::sync::Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp_opts = PpOptions::new(Std::Cxx20);
+        pp_opts.pp_record = true;
+        pp_opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts.clone());
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().expect("full pp record");
+
+        let mut ast =
+            Ast::new(std::sync::Arc::clone(&interner), kiln_ast::types::TypeContext::default());
+        let mut opts_no_tri = LexOptions::new(Std::Cxx20);
+        opts_no_tri.trigraphs = false;
+        let mut opts_tri = opts_no_tri;
+        opts_tri.trigraphs = true;
+        ast.placement_lex_options = Some(opts_no_tri);
+
+        let _ = pragma_ops::take_collect_calls();
+        let _ = take_cond_arm_map_build_calls();
+
+        // Prime both caches (`skipped_pragmas` + `cond_arms`) with `opts_no_tri`.
+        let ev_no_tri =
+            external_macro_neutrality_with_options(&ast, &sm, &rec, "M", &PlacementOptions::off());
+        assert_eq!(ev_no_tri.verdict, ExternalMacroNeutrality::HeadNeutral);
+        assert_eq!(pragma_ops::take_collect_calls(), 1);
+        let _ = LazyCondArmMap::new(&sm, &rec).get();
+        assert_eq!(take_cond_arm_map_build_calls(), 1);
+        // Same key hits both caches.
+        let _ = LazyCondArmMap::new(&sm, &rec).get();
+        assert_eq!(take_cond_arm_map_build_calls(), 0);
+        let ev_hit =
+            external_macro_neutrality_with_options(&ast, &sm, &rec, "M", &PlacementOptions::off());
+        assert_eq!(ev_hit.verdict, ExternalMacroNeutrality::HeadNeutral);
+        assert_eq!(pragma_ops::take_collect_calls(), 0);
+
+        // 1. `opts` mismatch (trigraphs toggled) must bypass cache AND change verdict.
+        ast.placement_lex_options = Some(opts_tri);
+        let ev_tri =
+            external_macro_neutrality_with_options(&ast, &sm, &rec, "M", &PlacementOptions::off());
+        assert_eq!(
+            ev_tri.verdict,
+            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro)
+        );
+        assert_eq!(pragma_ops::take_collect_calls(), 1, "opts mismatch must recompute pragma_ops");
+        ast.placement_lex_options = Some(opts_no_tri);
+
+        // 2. `sm_id` mismatch (distinct SourceManager with matching file_count/expansion_count).
+        let sm_other = SourceManager::new();
+        let main_other = sm_other.add_virtual("tri.cpp", src.to_owned()).unwrap();
+        let engine_other = DiagEngine::new(&sm_other, &DiagOptions::default(), MemorySink::new());
+        let mut pp_other = Preprocessor::new(&sm_other, &engine_other, &interner, pp_opts.clone());
+        pp_other.enter_main_file(main_other);
+        while !pp_other.next().is_eof() {}
+        assert_ne!(sm_other.instance_id(), sm.instance_id());
+        assert_eq!(sm_other.file_count(), sm.file_count());
+        assert_eq!(sm_other.expansion_count(), sm.expansion_count());
+        let _ = LazyCondArmMap::new(&sm_other, &rec).get();
+        assert_eq!(take_cond_arm_map_build_calls(), 1, "sm_id mismatch must recompute CondArmMap");
+        let idx_other_sm = NeutralityIndex::new(&ast, &sm_other, &rec);
+        let _ = idx_other_sm.skipped_pragmas();
+        assert_eq!(pragma_ops::take_collect_calls(), 1, "sm_id mismatch must recompute pragma_ops");
+
+        // 3. `syms_id` mismatch (distinct Interner with identical symbols in identical order).
+        let interner2 = std::sync::Arc::new(Interner::new());
+        for i in 0..u32::try_from(interner.len()).unwrap() {
+            let sym = Symbol::from_index(i);
+            let sym2 = interner2.intern(interner.as_str(sym));
+            assert_eq!(sym2, sym);
+        }
+        assert_ne!(interner2.instance_id(), interner.instance_id());
+        let mut ast2 = Ast::new(interner2, kiln_ast::types::TypeContext::default());
+        ast2.placement_lex_options = Some(opts_no_tri);
+        let idx_other_syms = NeutralityIndex::new(&ast2, &sm, &rec);
+        let _ = idx_other_syms.skipped_pragmas();
+        assert_eq!(
+            pragma_ops::take_collect_calls(),
+            1,
+            "syms_id mismatch must recompute pragma_ops"
+        );
+
+        // 4. `sm_files` mismatch (adding a file to the same SourceManager).
+        let _ = sm.add_virtual("extra.h", "int e;\n".to_owned()).unwrap();
+        let _ = LazyCondArmMap::new(&sm, &rec).get();
+        assert_eq!(
+            take_cond_arm_map_build_calls(),
+            1,
+            "sm_files mismatch must recompute CondArmMap"
+        );
+        let idx_extra_file = NeutralityIndex::new(&ast, &sm, &rec);
+        let _ = idx_extra_file.skipped_pragmas();
+        assert_eq!(
+            pragma_ops::take_collect_calls(),
+            1,
+            "sm_files mismatch must recompute pragma_ops"
+        );
+
+        // 5. `sm_expansions` mismatch (adding an expansion to the same SourceManager).
+        let sm_exp = SourceManager::new();
+        let f_exp = sm_exp.add_virtual("exp.cpp", "#define K 1\n#if 0\n#endif\n".into()).unwrap();
+        let engine_exp = DiagEngine::new(&sm_exp, &DiagOptions::default(), MemorySink::new());
+        let mut pp_exp = Preprocessor::new(&sm_exp, &engine_exp, &interner, pp_opts);
+        pp_exp.enter_main_file(f_exp);
+        while !pp_exp.next().is_eof() {}
+        let rec_exp = pp_exp.take_record().expect("full pp record");
+        let _ = pragma_ops::take_collect_calls();
+        let _ = take_cond_arm_map_build_calls();
+        let _ = LazyCondArmMap::new(&sm_exp, &rec_exp).get();
+        let _ = NeutralityIndex::new(&ast, &sm_exp, &rec_exp).skipped_pragmas();
+        assert_eq!(take_cond_arm_map_build_calls(), 1);
+        assert_eq!(pragma_ops::take_collect_calls(), 1);
+        let loc0 = sm_exp.loc(f_exp, 0);
+        sm_exp
+            .add_expansion(loc0, 1, Span::new(loc0, loc0.with_offset(1)), ExpansionKind::MacroArg)
+            .unwrap();
+        let _ = LazyCondArmMap::new(&sm_exp, &rec_exp).get();
+        assert_eq!(
+            take_cond_arm_map_build_calls(),
+            1,
+            "sm_expansions mismatch must recompute CondArmMap"
+        );
+        let _ = NeutralityIndex::new(&ast, &sm_exp, &rec_exp).skipped_pragmas();
+        assert_eq!(
+            pragma_ops::take_collect_calls(),
+            1,
+            "sm_expansions mismatch must recompute pragma_ops"
+        );
     }
 }

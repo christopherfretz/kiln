@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::{error, fmt, fs, io};
 
@@ -779,9 +779,16 @@ struct RangeBoundaryIndex {
 /// and reads are lock-free (except presumed-location lookup, which takes a
 /// read lock).
 ///
+static NEXT_SOURCE_MANAGER_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_source_manager_id() -> u64 {
+    NEXT_SOURCE_MANAGER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Methods taking a [`FileId`] panic if the id was not created by this
 /// manager; methods taking a [`Loc`] treat unknown locations as invalid.
 pub struct SourceManager {
+    id: u64,
     files: AppendVec<FileEntry>,
     /// Every file location range, in allocation (and so `start`) order.
     ranges: AppendVec<FileRange>,
@@ -1273,6 +1280,7 @@ impl SourceManager {
     /// Creates an empty manager.
     pub fn new() -> Self {
         Self {
+            id: next_source_manager_id(),
             files: AppendVec::new(),
             ranges: AppendVec::new(),
             expansions: AppendVec::new(),
@@ -1300,6 +1308,13 @@ impl SourceManager {
             partial_bases: RwLock::new(Vec::new()),
             volatile_locs: RwLock::new(Vec::new()),
         }
+    }
+
+    /// Process-unique monotonic identifier of this source manager instance,
+    /// suitable for ABA-free cache keying across queries.
+    #[inline]
+    pub fn instance_id(&self) -> u64 {
+        self.id
     }
 
     /// Sets the working directory every relative path this manager opens
@@ -4362,5 +4377,18 @@ mod tests {
         assert_eq!(overlay.contains(&upper_file), is_alias);
         assert_eq!(overlay.contains(&upper.join("created.h")), is_alias);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn instance_id_is_monotonic_and_fresh_on_snap_restore() {
+        let a = SourceManager::new();
+        let b = SourceManager::new();
+        assert_eq!(a.instance_id(), a.instance_id());
+        assert!(b.instance_id() > a.instance_id());
+        a.add_virtual("a.cpp", "int x;\n".to_owned()).unwrap();
+        let bytes = kiln_snap::to_bytes(&a);
+        let restored: SourceManager = kiln_snap::from_bytes(&bytes).unwrap();
+        assert!(restored.instance_id() > b.instance_id());
+        assert_ne!(restored.instance_id(), a.instance_id());
     }
 }
