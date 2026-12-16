@@ -311,12 +311,19 @@ pub(super) struct OpeningSplit {
     /// Written directives and namespace aliases that require a respelling
     /// to find their projected target.
     renamed: RefCell<HashSet<DeclId>>,
+    /// Memoized `check_template_specs_owner` verdicts keyed by
+    /// `(primary_template, expected_owner)`.
+    template_specs_owners: RefCell<HashMap<(DeclId, NsRef), Result<(), NsViewError>>>,
+    /// Cached lexical member sets (`ast.members(ctx)`) for O(1) membership
+    /// checks when scanning template specialization redeclarations.
+    lexical_members: RefCell<HashMap<DeclId, HashSet<DeclId>>>,
 }
 
 impl OpeningSplit {
     pub(super) fn clear_lookup_memos(&mut self) {
         self.written_targets.get_mut().clear();
         self.renamed.get_mut().clear();
+        self.template_specs_owners.get_mut().clear();
     }
 
     pub(super) fn is_bounded(&self) -> bool {
@@ -577,6 +584,8 @@ impl OpeningSplit {
             written_targets: RefCell::new(HashMap::new()),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
+            template_specs_owners: RefCell::new(HashMap::new()),
+            lexical_members: RefCell::new(HashMap::new()),
         };
 
         let mut affected = HashSet::new();
@@ -1585,6 +1594,13 @@ impl OpeningSplit {
         Ok(Some(owner))
     }
 
+    fn is_lexical_member(&self, ast: &Ast, decl: DeclId) -> bool {
+        let Some(ctx) = ast.decls.lexical_ctx(decl) else { return false };
+        let mut cache = self.lexical_members.borrow_mut();
+        let members = cache.entry(ctx).or_insert_with(|| ast.members(ctx).collect());
+        members.contains(&decl)
+    }
+
     fn check_spec_redecls_owner(
         &self,
         ast: &Ast,
@@ -1597,7 +1613,7 @@ impl OpeningSplit {
                 || is_split_instantiation_backing(ast, r)
                 || (!ast.decls.get(r).misc().expl_inst_directive()
                     && ast.decl_extent(r).is_none()
-                    && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
+                    && !self.is_lexical_member(ast, r))
             {
                 continue;
             }
@@ -1623,6 +1639,22 @@ impl OpeningSplit {
         primary: DeclId,
         expected: NsRef,
     ) -> Result<(), NsViewError> {
+        if let Some(cached) = self.template_specs_owners.borrow().get(&(primary, expected)).copied()
+        {
+            return cached;
+        }
+        let result = self.check_template_specs_owner_uncached(ast, sm, primary, expected);
+        self.template_specs_owners.borrow_mut().insert((primary, expected), result);
+        result
+    }
+
+    fn check_template_specs_owner_uncached(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        primary: DeclId,
+        expected: NsRef,
+    ) -> Result<(), NsViewError> {
         for &spec in ast.templates.specs_of(primary) {
             let Some((_, info)) = ast.spec_info(spec) else { continue };
             if !matches!(
@@ -1637,8 +1669,7 @@ impl OpeningSplit {
                 let decl = ast.decls.get(r);
                 if decl.has(DeclFlags::INVALID)
                     || is_split_instantiation_backing(ast, r)
-                    || (!decl.misc().expl_inst_directive()
-                        && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
+                    || (!decl.misc().expl_inst_directive() && !self.is_lexical_member(ast, r))
                 {
                     continue;
                 }
@@ -1652,9 +1683,7 @@ impl OpeningSplit {
         for &idx in ast.templates.partials_of(primary) {
             let Some(partial) = ast.templates.partial(idx) else { continue };
             for r in ast.redecls_of(partial.partial) {
-                if ast.decls.get(r).has(DeclFlags::INVALID)
-                    || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
-                {
+                if ast.decls.get(r).has(DeclFlags::INVALID) || !self.is_lexical_member(ast, r) {
                     continue;
                 }
                 let r_home = semantic_namespace(ast, r);
@@ -2085,6 +2114,19 @@ impl OpeningSplit {
                     || ast.c_language_linkage_entity_has_default_arg(raw))
             {
                 view.refuse(NsViewError::SplitRedeclaration(raw));
+            } else if !forwarder_function
+                // Alias templates cannot be specialized or explicitly
+                // instantiated (`[temp.alias]`).
+                && matches!(
+                    ast.decls.get(raw).kind(),
+                    DeclKind::FunctionTemplate
+                        | DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                )
+                && let Err(err) =
+                    self.check_template_specs_owner(ast, exact.sm, ast.first(raw), holder)
+            {
+                view.refuse(err);
             } else if visible.is_none() {
                 view.refuse(NsViewError::Unanswerable(raw));
             } else if ast.shadow_using(raw).is_some() {
