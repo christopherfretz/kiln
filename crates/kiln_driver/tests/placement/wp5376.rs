@@ -388,11 +388,11 @@ fn wp5376_definition_source_and_header_shape() {
     }
 }
 
-fn named_rows(result: &PlacementHazardReport, rule: PlacementHazardRule, count: usize) {
+fn named_rows(result: &PlacementHazardReport, rule: PlacementHazardRule, count: usize, name: &str) {
     let rows = result.blocking_hazards().filter(|h| h.rule == rule).collect::<Vec<_>>();
     assert_eq!(rows.len(), count, "{result}");
     for row in rows {
-        assert_eq!(row.include_operand.as_deref(), Some(NAME), "{result}");
+        assert_eq!(row.include_operand.as_deref(), Some(name), "{result}");
     }
 }
 
@@ -410,7 +410,7 @@ fn wp5376_include_next_reports_operand_on_every_entry() {
             for opts in policies() {
                 let result = report(u, &opts);
                 refused(&result, NAME);
-                named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3);
+                named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3, NAME);
             }
         });
     }
@@ -427,8 +427,38 @@ fn wp5376_spliced_include_keeps_the_operand_on_the_inactive_branch() {
             inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
                 let result = report(u, &PlacementOptions::off());
                 refused(&result, NAME);
-                named_rows(&result, PlacementHazardRule::R1InactiveBranch, 1);
-                named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3);
+                named_rows(&result, PlacementHazardRule::R1InactiveBranch, 1, NAME);
+                named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3, NAME);
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5376_unconditional_stringize_refuses_direct_and_transitive_operands() {
+    let dir = super::scratch::scratch("wp5376-fixed-stringize");
+    // Both definitions precede the conditional. Only reaching the stringize
+    // operator makes these operands open, even through the object-like H.
+    for compat in LEVELS {
+        for (operand, name) in
+            [("STR(extra.h)", Some("STR")), ("H", Some("H")), ("\"extra.h\"", None)]
+        {
+            let inc = format!("#include \"Demangle.h\"\n#include {operand}\n");
+            setup(dir.as_ref(), "", &inc);
+            let main = format!("#define STR(x) #x\n#define H STR(extra.h)\n{MAIN}");
+            fs::write(dir.join("Signals.cpp"), main).unwrap();
+            inspect(dir.as_ref(), compat, &[], PpRecordScope::Full, |u| {
+                for opts in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                    let result = report(u, &opts);
+                    if let Some(name) = name {
+                        refused(&result, name);
+                        named_rows(&result, PlacementHazardRule::RuleEConditionalEntry, 3, name);
+                    } else {
+                        let ev = result.verdict.unwrap();
+                        assert_eq!(ev.placement.opening, u.ns("legacy"));
+                        assert!(ev.assumptions.is_empty());
+                    }
+                }
             });
         }
     }
