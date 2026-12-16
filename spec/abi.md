@@ -2684,9 +2684,11 @@ external or module linkage, inline/ODR flag, source sites, provider and
 module information. Physical locations pair a file spelling with a
 zero-based byte offset, following macro expansion to the caller. Nested
 symbol rows inherit the group's metadata, with their own ABI variant,
-spelling and emission state. Internal and no-linkage declarations have
-no independent group. The ABI can still give an enclosing inline or
-instantiated entity externally visible names. Collect those names using
+spelling and emission state. Internal declarations have no independent
+group. Declarations without linkage normally belong to their enclosing
+ABI group, with the template-default exception below. The ABI can give
+an enclosing inline or instantiated entity externally visible names.
+Collect those names using
 the object generator's visibility rules and the semantic owner chain.
 This includes closure call operators in inline variable initializers,
 local class members, structors, virtual tables, RTTI, static locals and
@@ -2724,12 +2726,14 @@ Compare groups by the opaque key, then compare variant and spelling
 within each group. A `DeclId` is local to one parse. The file offset,
 diagnostic name and position in the vector are not cross-image keys.
 
-The symbol set is either complete or `Err(LinkageUnknown)`. Missing
-identity, unsupported attribute or mangling evidence, unavailable
-layout, and undecided initialization invalidate the entire group. A
-primary `NoSymbol` contributes no primary name. Independently emitted
-nested names still belong to its group. Preserve unknown results when replaying
-a shard. Treating an unknown set as empty can mask a missing provider.
+The symbol set is either complete or `Err(LinkageUnknown)`. Unsupported
+attribute or mangling evidence, unavailable layout and undecided
+initialization invalidate the entire group. A primary `NoSymbol`
+contributes no primary name. Independent descriptor obligations, nested
+names and template parameter objects still belong to its group. An empty
+group needs no comparison key. Every nonempty group requires one.
+Preserve unknown results when replaying a shard.
+Treating an unknown set as empty can mask a missing provider.
 
 Names come from `kiln_abi::mangle` with the command's compatibility
 level, module ownership, language linkage, assembler labels and ABI tags.
@@ -2757,7 +2761,11 @@ discardable inline variable, static data member or implicit instantiation
 can supply storage in the importer. The importer records its own
 emission, guard and shared reference temporary as it would for a local
 definition. Its `provider_unit` then identifies the current TU while
-`module` still identifies the attachment. Unavailable initializer
+`module` still identifies the attachment. For a static member variable
+template instantiated from an out-of-class definition, the record uses
+the concrete specialization for emission and static initialization.
+The definition and provider locations point to the selected written
+pattern ([temp.inst]/7, spec/ast.md §29.1). Unavailable initializer
 evidence invalidates the group.
 
 TLS entry points are distinct from their storage. An initializer with
@@ -2782,6 +2790,162 @@ the on-use initialization entry carries `OnUse::ImplicitInstantiation`.
 An explicit instantiation definition supplies a `weak_odr` alias.
 These distinctions follow object generation's decision to create each
 alias while emitting the wrapper body.
+
+### Template specializations (WP-5342)
+
+The record refines the general emission query after end-of-unit
+instantiations. A direct implicit function specialization with no
+definition, odr-use, virtual obligation, retention or module ownership
+may be a deduction candidate or exist only for an unevaluated operand.
+For `OnUse(ImplicitInstantiation)` and `Elsewhere(NoDefinition)` this
+case yields `NoSymbol(DeclarationOnly)`. An invalid candidate yields
+`NoSymbol(FailedSubstitution)` only when each declaration is invalid
+and records a trapped function-signature or explicit-specifier
+substitution failure. An inherited deleted or defaulted marker does not
+define a specialization that failed to form. An invalid flag alone proves
+neither outcome.
+
+A failed deduction and a subsequent successful deduction can have
+separate first declarations in the arena. For a given specialization
+key, keep the formed group's declaration, emission, provider, symbol
+set and attribution in declaration order. Omit its proven-empty failed
+attempts. If every attempt failed, keep one empty group at the first
+attempt. An absent key cannot establish equality. Never discard an
+unknown symbol set or independent nested names as a failed attempt.
+The reverse index uses the resulting group positions.
+
+Explicit instantiation requests, definitions and variable templates
+keep their usual provider, initialization and retention rules.
+
+A specialization taking a numbered closure from a function's default
+argument has its own group when externally visible (WP-5353,
+spec/ast.md §29.4). This includes member functions, in-class friend
+definitions and lambda call operators. The local name includes the
+enclosing function and the default-argument discriminator. A reverse
+query on the function or its enclosing class therefore includes the
+specialization. An unavailable identity, including an unsupported
+constraint expression, keeps the group explicitly undetermined.
+
+A closure in a default template argument can have externally visible
+members even when the template is an alias or its class emits no
+symbols. A template parameter has no ABI group. This also applies to
+a parameter of a template template parameter. Use the instantiated
+closure's semantic context, which can be a namespace, a class
+specialization or the function that instantiated an alias. A member
+visible outside the object file gets its own group with that context's
+external or module linkage ([basic.link], [temp.param]).
+
+When following a closure's written owners yields no attributable group,
+each externally visible member still needs a record. This includes an
+instantiated lambda in the defining type of an alias template, even
+without a default argument. A dependent pattern omitted from the record
+cannot stand in for an emitted member. Give the member an explicit
+`Identity` unknown so a reverse query cannot report a complete result
+that silently omits it. This also applies when the template parameter
+prevents identity encoding.
+
+The code generator's visibility test excludes internal members. For
+closure members recorded separately, an implicit member emitted only on
+use contributes no group if every redeclaration lacks both a use and a
+body. Apply that rule to each nested closure, including one in a call
+operator's default argument. A direct call needs no conversion or static
+invoker. A function-pointer conversion can require both helpers along
+with the call operator ([expr.prim.lambda.closure]).
+
+### Symbol dependencies (WP-5336)
+
+For planning, retain `FrontEndOptions::written_refs` before parsing the
+original image and call `attributed_linkage_names(fe, None)` in the same
+callback. Use `static_init_facts` as for the verification record. Each
+symbol gets its own attribution, independent of its emission state.
+`attributed_linkage_names_after_move` projects the verification identities
+just as `linkage_names_after_move` does. In both APIs, the keys inside
+`LinkageDependency` are always `decl_identity_key(ast, sm, d, None)` on
+the input AST. The plan can therefore use its original keys even for a
+split move.
+
+The Itanium mangler records declarations as it encodes the name. This
+includes scope prefixes, the selected declaration, encoded parameter
+and return types, template names and arguments, and the types searched
+for derived ABI tags. An ordinary function result or a variable type
+can acquire a tag when a declaration moves into a tagged namespace.
+The attributed walk keeps these type visits even when the original TU
+has no tags or the original variable has a plain global name. A key
+reached only by such a visit has `LinkageDependency::tag_conditional`
+set. The reverse query includes these keys. A direct visit to the same
+key takes precedence and supplies the spelling sites. A trial for
+attribution alone leaves ordinary mangling state unchanged.
+Substitutions share a table within one symbol. A back-reference uses the
+original candidate, whose constituent names have already been visited.
+The standard short forms also record their implicit namespace and fixed
+template arguments. A guard, thunk, TLS auxiliary or class descriptor
+uses the visits of its own encoding. A fixed assembler label has no
+declaration-derived spelling.
+
+In the template head and signature of a bound function specialization,
+a literal member identifier after a type qualifier (for example,
+`Traits<T>::type` or `Traits<T>::value`) is part of the primary pattern.
+The walker attributes the specialization, primary and encoded argument
+and qualifier declarations. A dependent template-id may retain one
+ordinary lookup candidate. The walker visits that template only if
+the name agrees and argument-dependent lookup is disabled. It still
+requires each key. An unresolved overload, an open lookup or an
+unsupported qualifier remains undetermined. A numbered
+closure contributes its own identity and the declarations in its encoded
+signature.
+
+A dependency groups the physical spelling starts of references to that
+key within the contributing declaration, across its redeclarations and
+the originating pattern where available. The walk distinguishes name
+prefixes, template arguments, parameters, encoded results and tag trials.
+Only spellings in a matching position contribute. For example, the
+return type of a static member does not supply a class prefix site.
+The parser's argument-list spans attach references in a declarator-id
+to the specialization's template arguments. An argument of its class
+qualifier belongs to the prefix. An ordinary conversion-type-id contributes to
+the operator name. The operand of an explicit-specifier does not.
+For a conversion template the concrete type can instead supply a
+deduced template argument. A written parameter or result of an
+explicit specialization can spell a substituted argument. A parameter
+excludes its default argument. An explicit instantiation supplies
+written and deduced template argument sites in its own signature
+even when it inherits an earlier definition. When a specialization
+encodes a dependent result such as `T::type`, its concrete return type
+can enter only through the tag trial. Its site is the written return
+type of the directive. A repeated spelling can
+have several sites even when the ABI compresses later mentions into
+substitutions.
+
+`LinkageDependency::occurrences` holds only matching physical spellings.
+The implementation never substitutes a referenced type's declaration
+for a missing use. `sites` is `DependencySites::Exact` when every retained
+visit has matching evidence. Otherwise it is `Incomplete(cause)`, and
+the list can still contain independently proven sites. The first unmatched visit determines the
+cause. A candidate for that target and signature position can share
+a macro expansion point with a body, a default argument or an
+initializer. When this prevents identifying its spelling, the cause is
+`MacroExpansion`. The declaration's macro origin alone does not imply
+that a spelling was lost. For a written explicit specialization or
+explicit instantiation, an unmatched template argument supplied by
+a conversion-type-id gives `ConversionTemplate`. An unmatched result
+in such a signature gives `SpecializationResult`. Other missing
+spellings, including implicit prefixes and unwritten arguments or
+results of implicit instantiations, give `NotWritten`.
+These locations are diagnostic.
+The mangler determines dependency keys. Incomplete sites leave the
+key, tag condition and reverse lookup unchanged.
+
+`TuLinkage::symbols_depending_on(keys)` looks up a union of original
+keys in the inverted index built with the record. The result contains
+each matching (entity index, symbol index) once in record order.
+`DependencyMatches::Complete` certifies the full result.
+`DependencyMatches::Partial` supplies that same union over known rows
+and a shared list of every undetermined row with its cause. An unknown
+symbol set has only an entity index. Missing identity, an unresolved
+name, or missing written-reference information can invalidate one
+symbol's attribution even when its ABI spelling is known. A caller
+cannot infer independence for any undetermined row. Plain
+`linkage_names` leaves attribution at `NotRequested`.
 
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a

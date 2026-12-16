@@ -1,6 +1,6 @@
 //! Declaration identities for independently parsed translation units.
 
-use kiln_ast::decl::{DeclKind, ParamData, PayloadClass};
+use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{NnsId, RawId, TemplateNameId, TemplateParamListId};
 use kiln_ast::linkage::{LanguageLinkage, Linkage};
@@ -396,6 +396,56 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
+    // Numbering is per context and lambda signature. The number alone
+    // conflates overloads, and the spelling location changes across edits.
+    // Recurse through the semantic owner and parameter types so a namespace
+    // move can project each of them independently.
+    pub(super) fn identity_closure(
+        &mut self,
+        d: DeclId,
+        lambda: kiln_ast::ids::LambdaId,
+        depth: u32,
+    ) -> Option<()> {
+        self.room(depth)?;
+        let ast = self.ast;
+        let data = ast.exprs.lambdas.get(lambda);
+        if data.mangling.number == 0 {
+            return None;
+        }
+        let call = data.call_op?;
+        let template = ast.described_template(call).and_then(|t| ast.template_info(t));
+        if let Some(param) = data.mangling.context
+            && ast.decls.get(param).kind() == DeclKind::ParmVar
+        {
+            // Numbering restarts in each default argument (Itanium §5.1.8).
+            // Parameter names can change or be absent on a redeclaration.
+            let owner = ast.decls.get(param).ctx()?;
+            let params = ast.decls.function(owner)?.params;
+            let slot = ast.lists.iter::<DeclId>(params).position(|p| p == param)?;
+            self.out.push(b'A');
+            self.ent(owner, depth + 1)?;
+            put_u32(&mut self.out, u32::try_from(slot).ok()?);
+        } else {
+            self.out.push(b'L');
+            self.ent(ast.closure_owner(d)?, depth + 1)?;
+        }
+        put_u32(&mut self.out, data.mangling.number);
+        self.out.push(u8::from(template.is_some()));
+        if let Some(t) = template {
+            self.identity_head(t.params, depth + 1)?;
+            // Itanium §5.1.8 numbers by <lambda-sig>. Only written template
+            // parameters appear in that signature, so the same canonical
+            // head and ordinal can describe both [](auto) and []<class T>(T).
+            // The head above already encodes the length of this sequence.
+            let list = ast.templates.param_list(t.params);
+            for param in ast.lists.iter::<DeclId>(list.params) {
+                self.out.push(u8::from(ast.decls.get(param).has(DeclFlags::IMPLICIT)));
+            }
+        }
+        // A lambda's ABI signature omits the result type deduced from the body.
+        self.identity_function_signature(call, false, depth + 1, false)
+    }
+
     pub(super) fn identity_inst_decl(
         &mut self,
         d: DeclId,
@@ -662,6 +712,22 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         self.identity_expr(e, depth)
     }
 
+    fn identity_pack(&mut self, pack: DeclId) -> Option<()> {
+        if let Some(p) = self.ast.template_parm(pack) {
+            self.out.push(0);
+            self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
+        } else {
+            let p = self.ast.decls.param(pack)?;
+            self.out.push(1);
+            self.identity_parameter(
+                p.scope_depth(),
+                p.index.into(),
+                p.flags & ParamData::PACK != 0,
+            );
+        }
+        Some(())
+    }
+
     fn identity_expr(&mut self, expr: ExprId, depth: u32) -> Option<()> {
         self.room(depth)?;
         let ast = self.ast;
@@ -670,6 +736,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         let kind = n.kind();
         if matches!(kind, ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr) {
             return self.identity_expr(ExprId::try_new(n.a())?, depth + 1);
+        }
+        if kind == ExprKind::SubstNonTypeTemplateParmExpr {
+            // Like the canonical type of a substituted type parameter,
+            // the argument's value survives, not its sugar.
+            return self.identity_expr(exprs.subst_replacement(expr), depth + 1);
         }
         self.out.extend_from_slice(&(kind as u16).to_le_bytes());
         match kind {
@@ -733,6 +804,16 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.out.push(exprs.binary_op(expr) as u8);
                 for operand in exprs.operands(expr) {
                     self.identity_expr(operand, depth + 1)?;
+                }
+            }
+            ExprKind::SizeOfPackExpr => self.identity_pack(DeclId::try_new(n.a())?)?,
+            ExprKind::CXXNoexceptExpr => {
+                self.identity_expr(exprs.noexcept_operand(expr), depth + 1)?;
+            }
+            ExprKind::ConditionalOperator => {
+                self.identity_expr(ExprId::try_new(n.a())?, depth + 1)?;
+                for arm in exprs.cond_arms(expr) {
+                    self.identity_expr(arm, depth + 1)?;
                 }
             }
             _ => self.written_expression(expr, depth + 1)?,

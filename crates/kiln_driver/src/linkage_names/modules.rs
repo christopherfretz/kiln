@@ -1,7 +1,8 @@
 //! Semantic attachment and the ABI entities named by module imports.
 use super::{
-    Always, Arc, Ast, DeclId, DeclKind, Elsewhere, Emission, LanguageLinkage, Linkage,
-    LinkageEntity, LinkageKind, LinkageVariant, Record, decl_identity_key, mangle, symbol,
+    Always, Arc, Ast, AttributionUnknown, DeclId, DeclKind, Elsewhere, Emission, LanguageLinkage,
+    Linkage, LinkageEntity, LinkageKind, LinkageSymbol, LinkageVariant, Record, decl_identity_key,
+    mangle,
 };
 
 /// The module prefix comes from the template, or from the enclosing type
@@ -64,7 +65,17 @@ impl Record<'_> {
         } else {
             Emission::Elsewhere(Elsewhere::ImportedModuleUnit)
         };
-        let symbol = symbol(LinkageVariant::ModuleInitializer, name, emission);
+        let symbol = LinkageSymbol {
+            variant: LinkageVariant::ModuleInitializer,
+            name: name.into(),
+            emission,
+            // The module-unit name is independent of declaration identities.
+            attribution: if self.attribution.is_some() {
+                Ok(Box::new([]))
+            } else {
+                Err(AttributionUnknown::NotRequested)
+            },
+        };
         LinkageEntity {
             decl: ast.tu,
             key: Some(key.into_boxed_slice()),
