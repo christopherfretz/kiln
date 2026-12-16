@@ -1427,9 +1427,84 @@ fn wp5380_stdint_open_platform_and_closure_twins() {
     std::fs::write(sys_dir.join("plat_lex_err.h"), "\"unterminated\n").unwrap();
     std::fs::write(sys_dir.join("plat_missing_child.h"), "#include \"no_such_child.h\"\n").unwrap();
     std::fs::write(sys_dir.join("plat_computed_child.h"), "#include COMPUTED_HDR\n").unwrap();
-    std::fs::write(sys_dir.join("plat_sys_child.h"), "#include <plat_leaf.h>\n").unwrap();
+    std::fs::write(sys_dir.join("plat_inc_next_child.h"), "#include_next <plat_leaf.h>\n").unwrap();
     std::fs::write(sys_dir.join("plat_nested_bad.h"), "#include \"plat_undef_u32.h\"\n").unwrap();
     std::fs::write(sys_dir.join("plat_undef_helper.h"), "#undef MY_SUF\n").unwrap();
+
+    // Non-leaf `PlatformSystem` closure headers (grandchild recursion, cycles,
+    // `#pragma once` / include-guard already-entered no-op skipping, and all
+    // refusal twins).
+    std::fs::write(
+        sys_dir.join("plat_features.h"),
+        "#ifndef _PLAT_FEATURES_H\n#define _PLAT_FEATURES_H 1\n\
+         #if 0\n#include <no_such_guarded_target.h>\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_once_hdr.h"),
+        "#pragma once\n#if 0\n#include <no_such_once_target.h>\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_cond_once.h"),
+        "#ifdef __cplusplus\n#pragma once\n#endif\n\
+         #if 0\n#include <no_such_cond_once.h>\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_inner_guard.h"),
+        "#ifndef _PLAT_INNER_H\n#ifdef __cplusplus\n#define _PLAT_INNER_H 1\n#endif\n\
+         #if 0\n#include <no_such_inner.h>\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_unguarded.h"),
+        "typedef int plat_unguarded_t;\n#if 0\n#include <no_such_unguarded.h>\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_partial_guard.h"),
+        "#ifndef _PLAT_PARTIAL_G\n#define _PLAT_PARTIAL_G 1\n#endif\n\
+         #if 0\n#include <no_such_after_partial.h>\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(sys_dir.join("plat_stat_partial.h"), "#include <plat_partial_guard.h>\n")
+        .unwrap();
+    std::fs::write(sys_dir.join("plat_struct_stat.h"), "struct plat_stat_s { int x; };\n").unwrap();
+    std::fs::write(sys_dir.join("plat_bits_stat.h"), "#include <plat_struct_stat.h>\n").unwrap();
+    std::fs::write(
+        sys_dir.join("plat_stat.h"),
+        "#include <plat_features.h>\n#include <plat_bits_stat.h>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_stat_once.h"),
+        "#include <plat_once_hdr.h>\n#include <plat_bits_stat.h>\n",
+    )
+    .unwrap();
+    std::fs::write(sys_dir.join("plat_stat_cond_once.h"), "#include <plat_cond_once.h>\n").unwrap();
+    std::fs::write(sys_dir.join("plat_stat_inner_guard.h"), "#include <plat_inner_guard.h>\n")
+        .unwrap();
+    std::fs::write(sys_dir.join("plat_stat_unguarded.h"), "#include <plat_unguarded.h>\n").unwrap();
+    std::fs::write(
+        sys_dir.join("plat_stat_undef_guard.h"),
+        "#undef _PLAT_FEATURES_H\n#include <plat_features.h>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_stat_push_guard.h"),
+        "_Pragma(\"push_macro(\\\"_PLAT_FEATURES_H\\\")\")\n#include <plat_features.h>\n",
+    )
+    .unwrap();
+    std::fs::write(sys_dir.join("plat_cycle_a.h"), "#include <plat_cycle_b.h>\n").unwrap();
+    std::fs::write(sys_dir.join("plat_cycle_b.h"), "#include <plat_cycle_a.h>\n").unwrap();
+    std::fs::write(sys_dir.join("plat_gc_undef_mid.h"), "#include <plat_undef_u32.h>\n").unwrap();
+    std::fs::write(sys_dir.join("plat_gc_undef_root.h"), "#include <plat_gc_undef_mid.h>\n")
+        .unwrap();
+    std::fs::write(sys_dir.join("plat_gc_missing_mid.h"), "#include <no_such_grandchild.h>\n")
+        .unwrap();
+    std::fs::write(sys_dir.join("plat_gc_missing_root.h"), "#include <plat_gc_missing_mid.h>\n")
+        .unwrap();
 
     let isys = ["-isystem", sys_dir.to_str().unwrap()];
     let isys_win = ["-isystem", sys_dir.to_str().unwrap(), "-D_WIN32"];
@@ -1614,8 +1689,10 @@ namespace n { int moved(); }
             "plat_lex_err.h",
             "plat_missing_child.h",
             "plat_computed_child.h",
-            "plat_sys_child.h",
+            "plat_inc_next_child.h",
             "plat_nested_bad.h",
+            "plat_gc_undef_root.h",
+            "plat_gc_missing_root.h",
         ] {
             let src = open_u32_with(hdr);
             let expected_inc = format!("#include <{hdr}>");
@@ -1681,6 +1758,291 @@ namespace n { int moved(); }
                 "skipped header undefing suffix helper MY_SUF must stay charged: {arms:?}"
             );
         });
+
+        // 6. Non-leaf `PlatformSystem` closures (grandchild recursion, cycles,
+        //    real `<sys/stat.h>`, and already-entered `#pragma once` / include-
+        //    guard no-op skipping) exempt with ZERO `A2_PLATFORM`.
+        let nonleaf_guarded_src = "\
+#include <stdint.h>
+#include <plat_features.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat.h>
+#endif
+namespace n { int moved(); }
+";
+        let nonleaf_once_src = "\
+#include <stdint.h>
+#include <plat_once_hdr.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_once.h>
+#endif
+namespace n { int moved(); }
+";
+        let real_sys_stat_src = "\
+#include <stdint.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef HAVE_SYS_STAT_H
+#include <sys/stat.h>
+#endif
+namespace n { int moved(); }
+";
+        let cycle_src = open_u32_with("plat_cycle_a.h");
+        for (label, flags, src, skipped_inc) in [
+            ("nonleaf_guarded", isys.as_slice(), nonleaf_guarded_src, "#include <plat_stat.h>"),
+            ("nonleaf_once", isys.as_slice(), nonleaf_once_src, "#include <plat_stat_once.h>"),
+            ("real_sys_stat", [].as_slice(), real_sys_stat_src, "#include <sys/stat.h>"),
+            ("cycle", isys.as_slice(), cycle_src.as_str(), "#include <plat_cycle_a.h>"),
+        ] {
+            with_resolved_front_end(&dir, compat, flags, src, |u| {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "UINT32_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{label} {compat}");
+                assert!(
+                    !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                    "{label} {compat} closure must not assume A2_PLATFORM: {nev:?}"
+                );
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                assert!(
+                    arms.iter().all(|a| !matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text == skipped_inc
+                    )),
+                    "{label} {compat} must exempt {skipped_inc} via transitive closure: {arms:?}"
+                );
+            });
+        }
+
+        // 7. Already-entered child refusal twins: unguarded entered child,
+        //    guard `#undef`'d live or in a skipped arm, guard `push_macro`'d
+        //    live, guard `#undef`'d or `push_macro`'d inside the skipped header
+        //    itself, guarded/`#pragma once` child entered only AFTER the
+        //    skipped include, conditional `#pragma once`, guard `#define` in an
+        //    inner conditional, and `-D`-predefined guard MUST all keep the
+        //    skipped include charged with no A2'.
+        let unguarded_src = "\
+#include <stdint.h>
+#include <plat_unguarded.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_unguarded.h>
+#endif
+namespace n { int moved(); }
+";
+        let partial_guard_src = "\
+#include <stdint.h>
+#include <plat_partial_guard.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_partial.h>
+#endif
+namespace n { int moved(); }
+";
+        let guard_live_undef_src = "\
+#include <stdint.h>
+#include <plat_features.h>
+#undef _PLAT_FEATURES_H
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat.h>
+#endif
+namespace n { int moved(); }
+";
+        let guard_live_push_src = "\
+#include <stdint.h>
+#include <plat_features.h>
+#pragma push_macro(\"_PLAT_FEATURES_H\")
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat.h>
+#endif
+namespace n { int moved(); }
+";
+        let guard_skipped_undef_src = "\
+#include <stdint.h>
+#include <plat_features.h>
+#ifdef NEVER
+#undef _PLAT_FEATURES_H
+#endif
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat.h>
+#endif
+namespace n { int moved(); }
+";
+        let guard_undef_in_closure_src = "\
+#include <stdint.h>
+#include <plat_features.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_undef_guard.h>
+#endif
+namespace n { int moved(); }
+";
+        let guard_push_in_closure_src = "\
+#include <stdint.h>
+#include <plat_features.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_push_guard.h>
+#endif
+namespace n { int moved(); }
+";
+        let guard_entered_after_src = "\
+#include <stdint.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat.h>
+#endif
+#include <plat_features.h>
+namespace n { int moved(); }
+";
+        let once_entered_after_src = "\
+#include <stdint.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_once.h>
+#endif
+#include <plat_once_hdr.h>
+namespace n { int moved(); }
+";
+        let cond_once_src = "\
+#include <stdint.h>
+#include <plat_cond_once.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_cond_once.h>
+#endif
+namespace n { int moved(); }
+";
+        let inner_guard_def_src = "\
+#include <stdint.h>
+#include <plat_inner_guard.h>
+#if !defined(UINT32_MAX)
+#error missing
+#endif
+#ifdef _WIN32
+#include <plat_stat_inner_guard.h>
+#endif
+namespace n { int moved(); }
+";
+        let isys_cmd_guard = ["-isystem", sys_dir.to_str().unwrap(), "-D_PLAT_FEATURES_H=1"];
+        for (label, flags, src, skipped_inc) in [
+            (
+                "unguarded_entered",
+                isys.as_slice(),
+                unguarded_src,
+                "#include <plat_stat_unguarded.h>",
+            ),
+            (
+                "partial_guard_entered",
+                isys.as_slice(),
+                partial_guard_src,
+                "#include <plat_stat_partial.h>",
+            ),
+            ("guard_live_undef", isys.as_slice(), guard_live_undef_src, "#include <plat_stat.h>"),
+            ("guard_live_push", isys.as_slice(), guard_live_push_src, "#include <plat_stat.h>"),
+            (
+                "guard_skipped_undef",
+                isys.as_slice(),
+                guard_skipped_undef_src,
+                "#include <plat_stat.h>",
+            ),
+            (
+                "guard_undef_in_closure",
+                isys.as_slice(),
+                guard_undef_in_closure_src,
+                "#include <plat_stat_undef_guard.h>",
+            ),
+            (
+                "guard_push_in_closure",
+                isys.as_slice(),
+                guard_push_in_closure_src,
+                "#include <plat_stat_push_guard.h>",
+            ),
+            (
+                "guard_entered_after",
+                isys.as_slice(),
+                guard_entered_after_src,
+                "#include <plat_stat.h>",
+            ),
+            (
+                "once_entered_after",
+                isys.as_slice(),
+                once_entered_after_src,
+                "#include <plat_stat_once.h>",
+            ),
+            ("cond_once", isys.as_slice(), cond_once_src, "#include <plat_stat_cond_once.h>"),
+            (
+                "inner_guard_def",
+                isys.as_slice(),
+                inner_guard_def_src,
+                "#include <plat_stat_inner_guard.h>",
+            ),
+            (
+                "cmdline_guard_def",
+                isys_cmd_guard.as_slice(),
+                nonleaf_guarded_src,
+                "#include <plat_stat.h>",
+            ),
+        ] {
+            with_resolved_front_end(&dir, compat, flags, src, |u| {
+                let nev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "UINT32_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(nev.verdict, ExternalMacroNeutrality::HeadNeutral, "{label} {compat}");
+                assert!(
+                    !nev.assumptions.contains(PlacementAssumptions::A2_PLATFORM),
+                    "{label} {compat} must not assume A2_PLATFORM: {nev:?}"
+                );
+                let arms = nev.assumed_observed_arms.known().unwrap();
+                assert!(
+                    arms.iter().any(|a| matches!(
+                        a,
+                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                            if include_text == skipped_inc
+                    )),
+                    "{label} {compat} must keep {skipped_inc} charged: {arms:?}"
+                );
+            });
+        }
     }
 }
 

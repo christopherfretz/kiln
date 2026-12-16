@@ -4380,8 +4380,14 @@ enum SkippedIncSiteResolution {
 enum SkippedChildEdge {
     Opaque,
     NotFound,
-    PlatformSystem { sm_file: Option<FileId> },
+    PlatformSystem {
+        sm_file: Option<FileId>,
+    },
     UserHeader(SkippedTargetKey),
+    /// Already-entered child whose re-inclusion at the skipped site is
+    /// provably a no-op (`#pragma once` or confirmed include guard whose guard
+    /// macro is live-defined and untouched before the site; closure proofs only).
+    GuardedNoop,
 }
 
 /// Pass-1 raw lex output for one unique skipped non-platform header (memoized
@@ -4531,6 +4537,8 @@ impl SkippedHeaderCache {
                     table,
                     deferred,
                     0,
+                    None,
+                    None,
                 ) {
                     self.record_skipped_sites(&root, site_hash, witness, table);
                     SkippedIncSiteResolution::UserHeader { root }
@@ -4612,6 +4620,8 @@ impl SkippedHeaderCache {
         table: &mut NameTable,
         deferred: &mut Pass1Deferred,
         depth: usize,
+        closure_noop_files: Option<&FxHashMap<FileId, Option<String>>>,
+        mut relied_guards: Option<&mut FxHashSet<String>>,
     ) -> bool {
         if self.files.contains_key(&hdr.key) {
             let mut seen = FxHashSet::default();
@@ -4966,32 +4976,50 @@ impl SkippedHeaderCache {
 
         if !budget_exceeded {
             for (edge_idx, cname, cangled) in pending_children {
-                let edge = match lookup.resolve_skipped(sm, &cname, cangled, Some(&hdr.search_name))
-                {
+                let lookup_res = if closure_noop_files.is_some() {
+                    lookup.resolve_skipped_readable(sm, &cname, cangled, Some(&hdr.search_name))
+                } else {
+                    lookup.resolve_skipped(sm, &cname, cangled, Some(&hdr.search_name))
+                };
+                let edge = match lookup_res {
                     SkippedLookupResult::NotFound => SkippedChildEdge::NotFound,
                     SkippedLookupResult::PlatformSystem { sm_file } => {
                         SkippedChildEdge::PlatformSystem { sm_file }
                     }
                     SkippedLookupResult::Opaque => SkippedChildEdge::Opaque,
                     SkippedLookupResult::Found(chdr) => {
-                        let ckey = chdr.key.clone();
-                        if self.lex_transitive(
-                            sm,
-                            lookup,
-                            interner,
-                            opts,
-                            chdr,
-                            witness,
-                            outer_non_live,
-                            site_hash,
-                            file_guard_sites,
-                            table,
-                            deferred,
-                            depth + 1,
-                        ) {
-                            SkippedChildEdge::UserHeader(ckey)
+                        if let Some(noop_map) = closure_noop_files
+                            && let Some(cfid) = chdr.sm_file
+                            && let Some(guard_opt) = noop_map.get(&cfid)
+                        {
+                            if let (Some(guard_name), Some(out_guards)) =
+                                (guard_opt, relied_guards.as_deref_mut())
+                            {
+                                out_guards.insert(guard_name.clone());
+                            }
+                            SkippedChildEdge::GuardedNoop
                         } else {
-                            SkippedChildEdge::Opaque
+                            let ckey = chdr.key.clone();
+                            if self.lex_transitive(
+                                sm,
+                                lookup,
+                                interner,
+                                opts,
+                                chdr,
+                                witness,
+                                outer_non_live,
+                                site_hash,
+                                file_guard_sites,
+                                table,
+                                deferred,
+                                depth + 1,
+                                closure_noop_files,
+                                relied_guards.as_deref_mut(),
+                            ) {
+                                SkippedChildEdge::UserHeader(ckey)
+                            } else {
+                                SkippedChildEdge::Opaque
+                            }
                         }
                     }
                 };
@@ -5054,7 +5082,9 @@ impl SkippedHeaderCache {
         raw.child_edges.iter().any(|edge| match edge {
             SkippedChildEdge::Opaque => true,
             SkippedChildEdge::UserHeader(ckey) => self.file_reaches_unread(ckey, seen),
-            SkippedChildEdge::NotFound | SkippedChildEdge::PlatformSystem { .. } => false,
+            SkippedChildEdge::NotFound
+            | SkippedChildEdge::PlatformSystem { .. }
+            | SkippedChildEdge::GuardedNoop => false,
         })
     }
 
@@ -5141,7 +5171,8 @@ impl SkippedHeaderCache {
                                 SkippedChildEdge::NotFound => direct_not_found = true,
                                 SkippedChildEdge::UserHeader(ck) => top_children.push(ck),
                                 SkippedChildEdge::Opaque
-                                | SkippedChildEdge::PlatformSystem { .. } => {}
+                                | SkippedChildEdge::PlatformSystem { .. }
+                                | SkippedChildEdge::GuardedNoop => {}
                             }
                         }
                     }
@@ -6020,6 +6051,7 @@ fn eval_skipped_file_local(
                             }
                         }
                     }
+                    SkippedChildEdge::GuardedNoop => {}
                     SkippedChildEdge::UserHeader(ck) => {
                         let child_imp = impossible_map.get(ck).copied().unwrap_or(false);
                         if child_imp {
@@ -12394,28 +12426,26 @@ fn zero_wrapper_arity(canon: &CanonDef) -> Option<usize> {
 
 /// Returns `true` iff `cond` is a `Taken` `#ifndef name` / `#if !defined(name)`
 /// / `#if !defined name` directive.
-fn is_taken_ifndef_guard_for(
+/// Extracts the guard macro name `M` from a taken `#ifndef M`, `#if !defined M`,
+/// or `#if !defined(M)` directive.
+fn taken_ifndef_guard_name(
     sm: &SourceManager,
     opts: LexOptions,
     cond: &kiln_pp::Conditional,
-    name: &str,
-) -> bool {
+) -> Option<String> {
     if cond.outcome() != CondOutcome::Taken {
-        return false;
+        return None;
     }
     let syms = Interner::new();
-    let Some(toks) = short_range_tokens(sm, &syms, opts, cond.cond, cond.end, true) else {
-        return false;
-    };
-    let name_kind = TokKind::Identifier(syms.intern(name));
+    let toks = short_range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
     let defined = TokKind::Identifier(syms.intern("defined"));
     let kinds: Vec<_> = toks.iter().map(|t| t.kind).collect();
-    match (cond.kind(), kinds.as_slice()) {
-        (CondKind::Ifndef, [id]) if *id == name_kind => true,
-        (CondKind::If, [TokKind::Punct(Punct::Exclaim), d, id])
-            if *d == defined && *id == name_kind =>
+    let id = match (cond.kind(), kinds.as_slice()) {
+        (CondKind::Ifndef, [TokKind::Identifier(id)]) => *id,
+        (CondKind::If, [TokKind::Punct(Punct::Exclaim), d, TokKind::Identifier(id)])
+            if *d == defined =>
         {
-            true
+            *id
         }
         (
             CondKind::If,
@@ -12423,12 +12453,22 @@ fn is_taken_ifndef_guard_for(
                 TokKind::Punct(Punct::Exclaim),
                 d,
                 TokKind::Punct(Punct::LParen),
-                id,
+                TokKind::Identifier(id),
                 TokKind::Punct(Punct::RParen),
             ],
-        ) if *d == defined && *id == name_kind => true,
-        _ => false,
-    }
+        ) if *d == defined => *id,
+        _ => return None,
+    };
+    Some(syms.as_str(id).to_owned())
+}
+
+fn is_taken_ifndef_guard_for(
+    sm: &SourceManager,
+    opts: LexOptions,
+    cond: &kiln_pp::Conditional,
+    name: &str,
+) -> bool {
+    taken_ifndef_guard_name(sm, opts, cond).as_deref() == Some(name)
 }
 
 /// Under A6 (`observed == true`), checks whether `sym` is a conditional
@@ -19473,28 +19513,102 @@ fn skipped_include_is_a2_platform(
     )
 }
 
-/// Proves without relying on A2' that a resolved skipped `Found(fid)` header's
-/// full transitive include closure (lexed via [`SkippedHeaderCache`]) cannot
-/// define, `#undef`, or `push_macro`/`pop_macro` any macro in `watched_names`.
-fn skipped_include_closure_is_inert_for(
+/// Returns the map of already-entered files whose re-inclusion at `sinc_hash`
+/// is provably a no-op:
+/// - `fid -> None` when `fid` executed an unconditional (or guard-only)
+///   `#pragma once` strictly before `sinc_hash`; OR
+/// - `fid -> Some(guard_name)` when `fid` has a confirmed single-arm include
+///   guard (`cond.is_guard()`) whose guard macro `guard_name` has its sole live
+///   `DefSource::File` `#define` directly under that guard strictly before
+///   `sinc_hash`, with no live `#undef`, `-U`, `push_macro`/`pop_macro`, or
+///   skipped `#define`/`#undef` touching `guard_name`.
+fn already_entered_noop_files(
     sm: &SourceManager,
     pp: &PpRecord,
-    opts: LexOptions,
+    index: &NeutralityIndex<'_>,
+    sinc_hash: Loc,
+) -> FxHashMap<FileId, Option<String>> {
+    let mut noop: FxHashMap<FileId, Option<String>> = FxHashMap::default();
+    for &once_loc in pp.onces() {
+        let Some((fid, _)) = sm.offset_of(once_loc) else {
+            continue;
+        };
+        if kiln_ast::decl_order::tu_cmp(sm, once_loc, sinc_hash) != std::cmp::Ordering::Less {
+            continue;
+        }
+        if !pp.cond_at(sm, once_loc).is_none_or(|c| pp.cond(c).is_guard()) {
+            continue;
+        }
+        noop.insert(fid, None);
+    }
+    for (idx, cond) in pp.conds().iter().enumerate() {
+        // `cond.is_guard()` (set by the preprocessor's multiple-include
+        // optimizer) guarantees a single-arm file-wide guard closing at EOF.
+        if !cond.is_guard() || cond.outcome() != CondOutcome::Taken {
+            continue;
+        }
+        let Some((fid, _)) = sm.offset_of(cond.hash) else {
+            continue;
+        };
+        if noop.contains_key(&fid) {
+            continue;
+        }
+        let Some(guard_name) = taken_ifndef_guard_name(sm, index.opts, cond) else {
+            continue;
+        };
+        let cix = CondIx::from_index(idx);
+        let Some([live_def]) = index.defs_by_name.get(guard_name.as_str()).map(Vec::as_slice)
+        else {
+            continue;
+        };
+        // `pp.cond_at(sm, live_def.hash) == Some(cix)` guarantees `live_def` is
+        // a `DefSource::File` `#define` inside `fid` directly under `cix`.
+        if pp.cond_at(sm, live_def.hash) != Some(cix)
+            || kiln_ast::decl_order::tu_cmp(sm, live_def.hash, sinc_hash)
+                != std::cmp::Ordering::Less
+        {
+            continue;
+        }
+        if pp.undefs().iter().any(|u| index.syms.as_str(u.name) == guard_name)
+            || pp.stack_events().iter().any(|s| index.syms.as_str(s.name) == guard_name)
+            || pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name.as_str()))
+        {
+            continue;
+        }
+        noop.insert(fid, Some(guard_name));
+    }
+    noop
+}
+
+/// Proves without relying on A2' that a resolved skipped `Found(fid)` header's
+/// full transitive include closure (recursing through both user and
+/// `PlatformSystem` children via [`SkippedHeaderCache`], skipping only
+/// already-entered children whose re-inclusion at `sinc_hash` is provably a
+/// no-op) cannot define, `#undef`, or `push_macro`/`pop_macro` any macro in
+/// `watched_names`, nor `#undef` / push-pop any relied-upon include guard.
+#[allow(clippy::too_many_lines)]
+fn skipped_include_closure_is_inert_for(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    sinc_hash: Loc,
     fid: FileId,
     watched_names: &[&str],
 ) -> bool {
+    let sm = index.sm;
     let Some(lookup) = pp.skipped_include_lookup() else {
         return false;
     };
     let path = sm.include_search_name(fid);
     let SkippedLookupResult::Found(hdr) =
-        lookup.resolve_skipped(sm, path, path.starts_with('/'), None)
+        lookup.resolve_skipped_readable(sm, path, path.starts_with('/'), None)
     else {
         return false;
     };
     if hdr.sm_file != Some(fid) {
         return false;
     }
+    let noop_files = already_entered_noop_files(sm, pp, index, sinc_hash);
+    let mut relied_guards: FxHashSet<String> = FxHashSet::default();
     let interner = Interner::new();
     let watched: FxHashSet<Symbol> = watched_names.iter().map(|n| interner.intern(n)).collect();
     let pragma_op_sym = interner.intern("_Pragma");
@@ -19508,7 +19622,7 @@ fn skipped_include_closure_is_inert_for(
         sm,
         lookup.as_ref(),
         &interner,
-        opts,
+        index.opts,
         hdr,
         None,
         None,
@@ -19517,12 +19631,17 @@ fn skipped_include_closure_is_inert_for(
         &mut table,
         &mut deferred,
         0,
+        Some(&noop_files),
+        Some(&mut relied_guards),
     ) {
         return false;
     }
+    let relied_guard_syms: FxHashSet<Symbol> =
+        relied_guards.iter().map(|n| interner.intern(n)).collect();
     if cache.any_budget_exceeded
         || table.all_unstable
         || watched.iter().any(|s| table.pragma_pushed_or_popped.contains(s))
+        || relied_guard_syms.iter().any(|s| table.pragma_pushed_or_popped.contains(s))
         || table
             .entries
             .values()
@@ -19542,7 +19661,9 @@ fn skipped_include_closure_is_inert_for(
         if raw.has_lex_error {
             return false;
         }
-        if raw.macro_ops.iter().any(|&(sym, _)| watched.contains(&sym)) {
+        if raw.macro_ops.iter().any(|&(sym, is_def)| {
+            watched.contains(&sym) || (!is_def && relied_guard_syms.contains(&sym))
+        }) {
             return false;
         }
         for (idx, ev) in raw.events.iter().enumerate() {
@@ -19568,6 +19689,7 @@ fn skipped_include_closure_is_inert_for(
         for edge in &raw.child_edges {
             match edge {
                 SkippedChildEdge::UserHeader(ckey) => stack.push(ckey.clone()),
+                SkippedChildEdge::GuardedNoop => {}
                 SkippedChildEdge::Opaque
                 | SkippedChildEdge::NotFound
                 | SkippedChildEdge::PlatformSystem { .. } => return false,
@@ -19623,7 +19745,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
                 A2NeutralityMode::StdintClosure(watched) => {
                     if skipped_include_is_a2_platform(sm, pp, sinc)
                         && let SkippedIncResolution::Found(fid) = sinc.resolution
-                        && skipped_include_closure_is_inert_for(sm, pp, index.opts, fid, watched)
+                        && skipped_include_closure_is_inert_for(index, pp, sinc.hash, fid, watched)
                     {
                         continue;
                     }

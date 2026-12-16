@@ -3730,15 +3730,23 @@ The position must satisfy each step in order.
          `UINT32_MAX` or `UINT64_MAX` with no user `#define`), an angled
          `PlatformSystem` skipped `Found` `#include` is still exempt **without**
          recording `A2_PLATFORM` only when its full transitive include closure
-         in the skipped-header cache lexes cleanly within budget with every
-         nested `#include` resolved and lexed (rejecting `NotFound`, `Opaque`,
-         unread `PlatformSystem`, `#include_next`, `#import`, and computed
-         `#include`), contains no `#define`, `#undef`, or `push_macro`/`pop_macro`
-         naming the queried macro or any identifier in its live constant body,
-         contains no non-inert directive, contains no `__pragma` (in running
-         text or `#define` bodies), and contains no `_Pragma` whose operand is
-         not a plain string literal (including non-inert `_Pragma` inside
-         `#define` bodies).
+         in the skipped-header cache—recursing through both user and
+         `PlatformSystem` child `#include` edges (with cycle tracking) and
+         skipping an already-entered child only when its re-inclusion at the
+         skipped site is provably a no-op (either an unconditional/guard-only
+         `#pragma once` before the site, or a confirmed single-arm include guard
+         whose guard macro has its sole live `DefSource::File` `#define`
+         directly under that guard before the site, with no live/skipped
+         `#undef`, `-U`, skipped `#define`, or `push_macro`/`pop_macro` in the
+         unit or inside the closure itself)—lexes cleanly within budget with
+         every reached `#include` resolved (rejecting `NotFound`, `Opaque`,
+         `#include_next`, `#import`, and computed `#include`), contains no
+         `#define`, `#undef`, or `push_macro`/`pop_macro` naming the queried
+         macro or any identifier in its live constant body, contains no
+         non-inert directive, contains no `__pragma` (in running text or
+         `#define` bodies), and contains no `_Pragma` whose operand is not a
+         plain string literal (including non-inert `_Pragma` inside `#define`
+         bodies).
          The lookup is always
          consulted without short-circuiting on whether the includer is a system
          header, so a `-I` user directory shadowing `<cfg.h>` or `<stdint.h>`
