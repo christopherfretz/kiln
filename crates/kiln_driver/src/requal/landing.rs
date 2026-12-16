@@ -27,6 +27,8 @@ use kiln_source::{Loc, Span};
 use super::{RequalReason, RequalSession, check_root_boundary, check_spelling, is_live};
 use crate::placement::precedes_line_splice;
 
+mod decay;
+pub use decay::{StringizedKind, stringized_literal_kind};
 mod header;
 pub(super) use header::HeaderPlan;
 pub use header::RenamedHeader;
@@ -44,6 +46,10 @@ pub enum LandingReason {
     Unrecorded,
     /// A copy of the bytes was stringized.
     Stringized,
+    /// No proof of a direct runtime decay for this delivered literal.
+    StringizedUnknown,
+    /// The array bound of this delivered literal can be observed.
+    LengthObserved,
     /// A copy of the bytes was joined by `##`, or the edit's own token is
     /// one `##` made.
     Pasted,
@@ -105,8 +111,10 @@ pub struct Landing {
     /// the made token. The stringized argument query gives the delivered
     /// location.
     pub stringized_at: Option<Loc>,
-    /// The landing's verdict. In the stringized argument query, a
-    /// stringized copy is accepted under the caller's literal check.
+    /// The delivered literal's use in a stringized argument certificate.
+    /// Ordinary certificates and nonliteral landings leave this absent.
+    pub stringized_kind: Option<StringizedKind>,
+    /// The landing's verdict, including the literal-use check when requested.
     pub verdict: Result<(), RequalReason>,
 }
 
@@ -122,11 +130,14 @@ pub struct PlacementCertificate {
 
 impl PlacementCertificate {
     /// `Ok` when every landing is certified, else the first refusal in
-    /// landing order.
+    /// landing order. Structural failures precede literal-use checks.
     ///
     /// # Errors
     /// The first refused landing's reason.
     pub fn admissible(&self) -> Result<(), RequalReason> {
+        // Keep structural failures (e.g. a pasted copy) ahead of the
+        // opt-in classification of any delivered stringized copies.
+        self.landings.iter().filter(|l| l.stringized_kind.is_none()).try_for_each(|l| l.verdict)?;
         self.landings.iter().try_for_each(|l| l.verdict)
     }
 }
@@ -157,14 +168,13 @@ pub fn placement_certificate(
     certificate(session, &edit, (replaced, target, rooted, true), None)
 }
 
-/// Certifies a macro argument respelling while leaving the effects of its
-/// stringized copies to the caller. Each made literal must be delivered
-/// unchanged exactly once. The returned certificate identifies the
-/// received literal through [`Landing::stringized_at`].
+/// Certifies ordinary landings and requires a direct runtime decay at
+/// every delivered stringized copy. The caller remains responsible for
+/// the effect of changing the runtime message contents.
 ///
 /// # Errors
-/// The edit is outside argument text, has no delivered name, or fails
-/// a site or landing check.
+/// The edit fails a site or landing check. Use
+/// [`stringized_argument_certificate`] to inspect individual refusals.
 pub fn respell_stringized_argument_admissible(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
@@ -172,6 +182,26 @@ pub fn respell_stringized_argument_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<(Vec<Symbol>, PlacementCertificate), RequalReason> {
+    let cert = stringized_argument_certificate(session, row, replaced, target, rooted)?;
+    cert.admissible()?;
+    let _mode = MacroMode::enter(session);
+    let path = check_spelling(session, row, replaced, target, rooted, true, None)?;
+    Ok((path, cert))
+}
+
+/// Inspect the stringized copies of an argument before aggregating their
+/// verdicts. A literal must be delivered exactly once ([cpp.stringize]).
+/// The ordinary [`placement_certificate`] still refuses every such copy.
+///
+/// # Errors
+/// The site cannot be certified or is outside argument text.
+pub fn stringized_argument_certificate(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+) -> Result<PlacementCertificate, RequalReason> {
     let mut cert = placement_certificate(session, row, replaced, target, rooted)?;
     if !matches!(cert.site.place, Place::Arg { .. }) {
         return Err(RequalReason::UnsupportedForm);
@@ -185,7 +215,17 @@ pub fn respell_stringized_argument_admissible(
                 && fates.len() == 0
             {
                 landing.stringized_at = Some(at);
-                landing.verdict = Ok(());
+                let kind = stringized_literal_kind(session, at);
+                landing.stringized_kind = Some(kind);
+                landing.verdict = match kind {
+                    StringizedKind::Decays => Ok(()),
+                    StringizedKind::Unknown => {
+                        Err(RequalReason::Landing(LandingReason::StringizedUnknown))
+                    }
+                    StringizedKind::LengthObserved => {
+                        Err(RequalReason::Landing(LandingReason::LengthObserved))
+                    }
+                };
             } else {
                 let reason = first
                     .into_iter()
@@ -196,10 +236,7 @@ pub fn respell_stringized_argument_admissible(
             }
         }
     }
-    cert.admissible()?;
-    let _mode = MacroMode::enter(session);
-    let path = check_spelling(session, row, replaced, target, rooted, true, None)?;
-    Ok((path, cert))
+    Ok(cert)
 }
 
 /// The memo key of a certificate: site bytes, replaced, target, rooted,
@@ -210,6 +247,7 @@ pub(super) type CertKey =
 /// Per-session KM-3 state.
 #[derive(Default)]
 pub(super) struct LandingState {
+    literals: OnceCell<decay::Index>,
     /// Nesting depth of certified queries: inside one, a row written in a
     /// macro is read from its rows, not refused.
     depth: Cell<u32>,
@@ -453,12 +491,19 @@ fn build(
             row: None,
             before: None,
             stringized_at,
+            stringized_kind: None,
             verdict: Err(RequalReason::Landing(reason)),
         };
         landings.push(match fate_end(fate) {
-            Ok(at) => {
-                Landing { at, exp, row: None, before: None, stringized_at: None, verdict: Ok(()) }
-            }
+            Ok(at) => Landing {
+                at,
+                exp,
+                row: None,
+                before: None,
+                stringized_at: None,
+                stringized_kind: None,
+                verdict: Ok(()),
+            },
             Err(reason) => {
                 let stringized_at = match (site.place, fate) {
                     (Place::Arg { .. }, Fate::Stringized { made }) => Some(made),
@@ -995,6 +1040,7 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
                 row: None,
                 before: None,
                 stringized_at: None,
+                stringized_kind: None,
                 verdict: Ok(()),
             },
             Err(reason) => Landing {
@@ -1003,6 +1049,7 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
                 row: None,
                 before: None,
                 stringized_at: None,
+                stringized_kind: None,
                 verdict: Err(RequalReason::Landing(reason)),
             },
         }));
