@@ -2085,6 +2085,18 @@ impl OpeningSplit {
                     || ast.c_language_linkage_entity_has_default_arg(raw))
             {
                 view.refuse(NsViewError::SplitRedeclaration(raw));
+            } else if !forwarder_function
+                && matches!(
+                    ast.decls.get(raw).kind(),
+                    DeclKind::FunctionTemplate
+                        | DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate
+                )
+                && let Err(err) =
+                    self.check_template_specs_owner(ast, exact.sm, ast.first(raw), holder)
+            {
+                view.refuse(err);
             } else if visible.is_none() {
                 view.refuse(NsViewError::Unanswerable(raw));
             } else if ast.shadow_using(raw).is_some() {
