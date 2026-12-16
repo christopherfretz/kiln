@@ -4025,25 +4025,54 @@ The position must satisfy each step in order.
        report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
        `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
        An admitted standalone `A5 = Unknown` waiver yields only when A6 is
-       enabled and the same hazard also admits an exact combined A5+A6 pair
-       waiver (an exact `A5Deps::Known` set admitted by `options.a5` paired with
-       a non-empty `A6Deps::Known` arm set; WP-5317, WP-5325); an admitted
-       standalone `A5 = Known` waiver always takes precedence for its own
-       hazard. When standalone `A5 = Unknown` yields, both the placement walk
-       and the diagnostic `placement_hazards` report keep the `Ok` verdict
-       unchanged while recording the exact `Known` A5 macro set and A6 arm
-       receipts instead of `Unknown`. Standalone `A5 = Unknown` retains
-       precedence whenever A6 is off, `options.a5` does not admit the pair's
-       macro set, the pair's A6 receipt is incomplete or hits `LiveConflict`,
-       the pair itself has `Unknown` A5, or no exact combined A5+A6 pair exists
-       (for example when only a standalone A6 waiver coexists with
-       `A5 = Unknown`). A6 contributes no arm for a hazard already covered by a
-       winning standalone A5 waiver. An independent hazard that requires A6
-       still contributes its full receipt, even when an earlier hazard made the
-       aggregate A5 set unknown. For example, if H1 admits standalone A5 with
-       unknown names or standalone A6 with arm X (with no exact A5+A6 pair), and
-       H2 admits only A6 with arm Y, combined discovery reports A5 `Unknown` and
-       exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+       enabled and the same hazard also admits either an exact combined A5+A6
+       pair waiver (an exact `A5Deps::Known` set admitted by `options.a5`
+       paired with a non-empty `A6Deps::Known` arm set; WP-5317, WP-5325) or a
+       conflict-free pure A6 waiver carrying a non-empty `A6Deps::Known` arm
+       set (zero A5 assumptions; WP-5392); an admitted standalone `A5 = Known`
+       waiver always takes precedence for its own hazard, and sibling
+       A5-discovered `Known` macro names remain reported. When standalone
+       `A5 = Unknown` yields, both the placement walk and the diagnostic
+       `placement_hazards` report keep the `Ok` verdict unchanged while
+       recording the exact `Known` A5 macro set (for a combined pair) or no A5
+       macro requirement (for pure A6) alongside the exact A6 arm receipts
+       instead of `Unknown`. Standalone `A5 = Unknown` retains precedence
+       whenever A6 is off, neither an admitted exact A5+A6 pair nor a
+       conflict-free pure A6 waiver with a non-empty `A6Deps::Known` arm set
+       exists, or the candidate A6 receipt is incomplete (`A6Deps::Unknown`),
+       empty, or hits `LiveConflict`. In particular, a hazard carrying
+       `A5Deps::Unknown` with no exact conflict-free pure A6 waiver
+       (for example, `a6_receipt: None` or a live-arm macro-alias chain)
+       remains `A5Deps::Unknown` under `DiscoverAll + A6` and is out of scope
+       of the route-ordering / wholly-skipped-arm rule. For nested
+       conditionals, a chain wholly enclosed inside a non-live arm (every arm
+       skipped) receives an exact (`Known`) enclosing-arm pure A6 waiver only
+       when that enclosing arm is identifiable and conflict-free: a partly live
+       chain or one inside a `LiveConflict` enclosing arm receives no pure
+       enclosing-arm waiver, while a chain inside an unidentifiable enclosing
+       arm (`ArmTargetLookup::Unidentifiable`) turns its enclosing-arm `A6Deps`
+       into `A6Deps::Unknown`, so it does not receive an exact (`Known`)
+       enclosing-arm waiver (under `DiscoverAll + A6` it cannot override
+       `A5Deps::Unknown` and remains `A5Deps::Unknown`, whereas under
+       `Allowlist + A6` `try_waive_hazard` still accepts `is_admissible()` and
+       records `AssumedObservedArms::Unknown`). When summarizing uncancelled
+       hazards for an entered child header (`summarize_uncancelled_hazards`),
+       `Either` (A5-or-A6) hazards are partitioned into three buckets—`Known`
+       A5, `Unknown` A5 with exact conflict-free `Known` A6, and `Unknown` A5
+       with inexact admissible A6 (while missing or conflicting A6 stays in
+       `A5`-only / `A5`-or-both)—so sibling hazards cannot taint one another;
+       with A6 off and an `Allowlist`, the first refusal witness therefore
+       names the earliest `Unknown`-A5 hazard that actually refuses rather than
+       an earlier `Known`-A5 hazard waived by the allowlist. A6 contributes no
+       arm for a hazard already covered by a winning standalone A5 waiver. An
+       independent hazard that requires A6 still contributes its full receipt,
+       even when an earlier hazard made the aggregate A5 set unknown. For example, if H1 admits standalone A5
+       with unknown names and exact pure A6 arm X, combined discovery takes
+       pure A6 arm X without collapsing A5 to `Unknown`; if H1 has no exact
+       pure A6 or exact A5+A6 waiver (for instance its A6 receipt is
+       conflicting or incomplete), and H2 admits only A6 with arm Y, combined
+       discovery reports A5 `Unknown` and exactly arm Y. With that H1 alone it
+       reports A5 `Unknown` and no arms.
      - **Hosted integer mentions (WP-5371).** A conditional test opens the
        name even if its arm ends in `#error`. The error grants no waiver.
        For R1 and R2, a bare mention of an open `UINT32_MAX` or `UINT64_MAX`

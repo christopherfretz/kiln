@@ -336,10 +336,49 @@ fn wp5362_refused_namespace_scope_declarator_and_template_arg_uses() {
                         &discover(),
                     );
                     if let Ok(ev) = &report.verdict {
+                        if tag == "open" {
+                            assert_eq!(
+                                ev.assumed_external_macros,
+                                AssumedExternalMacros::Unknown,
+                                "{tag} case {i} expected Unknown A5:\n{src}"
+                            );
+                        } else {
+                            // WP-5392: for non-open `BASE_DEFS`, pure A6
+                            // independently excludes both alternative arms
+                            // instead of collapsing `DiscoverAll + A6` to
+                            // `Unknown`.
+                            assert_eq!(
+                                ev.assumed_external_macros,
+                                AssumedExternalMacros::None,
+                                "{tag} case {i} expected pure A6 waiver:\n{src}"
+                            );
+                            let arms = ev.assumed_observed_arms.known().unwrap_or_else(|| {
+                                panic!("{tag} case {i} expected A6 arms:\n{src}")
+                            });
+                            assert!(
+                                arms.iter().any(|arm| matches!(
+                                    arm,
+                                    WaivedArmTarget::ConditionalArm { condition_text, .. }
+                                        if condition_text == "#elif defined(TEST_UNREACHABLE)"
+                                )),
+                                "{tag} case {i} missing #elif arm in {arms:?}"
+                            );
+                        }
+                    }
+                    // With A6 OFF, both `base` and `open` still collapse to `Unknown`.
+                    let report_no_a6 = placement_hazards(
+                        u.ast,
+                        u.sm,
+                        u.pp,
+                        u.main,
+                        u32::try_from(cut).unwrap(),
+                        &PlacementOptions::with_a5_discover_all(),
+                    );
+                    if let Ok(ev) = &report_no_a6.verdict {
                         assert_eq!(
                             ev.assumed_external_macros,
                             AssumedExternalMacros::Unknown,
-                            "{tag} case {i} expected Unknown A5:\n{src}"
+                            "{tag} case {i} A6 OFF expected Unknown A5:\n{src}"
                         );
                     }
                     if tag == "open" {
@@ -655,13 +694,39 @@ fn check_lambda_local_class(site: &str) {
                     u32::try_from(cut).unwrap(),
                     &discover(),
                 );
+                // WP-5392: A6 independently excludes both alternative arms of
+                // non-open `BASE_DEFS`, taking pure A6 over `Unknown` A5.
                 let ev = report.verdict.unwrap();
-                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
-                let cause = report.first_unknown_a5.unwrap();
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
+                let arms = ev.assumed_observed_arms.known().expect("expected pure A6 arms");
+                for expected_cond in ["#elif defined(TEST_UNREACHABLE)", "#else"] {
+                    assert!(
+                        arms.iter().any(|arm| matches!(
+                            arm,
+                            WaivedArmTarget::ConditionalArm { condition_text, .. }
+                                if condition_text == expected_cond
+                        )),
+                        "missing `{expected_cond}` in {arms:?}"
+                    );
+                }
+                assert!(report.first_unknown_a5.is_none());
+
+                // With A6 OFF, `DiscoverAll` still collapses to `Unknown(MacroAlias)`
+                // and `Allowlist(["TEST_UNREACHABLE"])` refuses.
+                let report_no_a6 = placement_hazards(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    u.main,
+                    u32::try_from(cut).unwrap(),
+                    &PlacementOptions::with_a5_discover_all(),
+                );
+                let ev_no_a6 = report_no_a6.verdict.unwrap();
+                assert_eq!(ev_no_a6.assumed_external_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(ev_no_a6.assumed_observed_arms, AssumedObservedArms::None);
+                let cause = report_no_a6.first_unknown_a5.unwrap();
                 assert_eq!(cause.reason, super::ExternalMacroUnknown::MacroAlias);
                 assert_eq!(cause.macro_name.as_deref(), Some("ASSUME_ALIGNED"));
-                // A6 can independently exclude both alternative arms.
                 let allow = PlacementOptions::with_a5_allowlist(["TEST_UNREACHABLE"]);
                 assert!(u.at_opts(cut, &allow).is_err());
             });

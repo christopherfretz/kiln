@@ -44,6 +44,8 @@ mod wp5376;
 mod wp5386;
 #[path = "placement/wp5391.rs"]
 mod wp5391;
+#[path = "placement/wp5392.rs"]
+mod wp5392;
 #[path = "placement/wp5393.rs"]
 mod wp5393;
 #[path = "placement/wp5394.rs"]
@@ -22277,12 +22279,29 @@ int moved();
             PpRecordScope::Full,
             |u| {
                 let cut = before(a6_only_coexist_src, "int moved();");
+                // WP-5392: standalone conflict-free pure A6 yields zero A5 assumptions
+                // rather than collapsing DiscoverAll+A6 to AssumedExternalMacros::Unknown.
                 let ev = u.at_opts(cut, &discover_a6).expect("A6-only coexist DiscoverAll+A6 Ok");
-                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown, "{compat}");
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
-                assert!(!ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None, "{compat}");
                 assert_eq!(
-                    u.hazards(cut, &discover_a6).first_unknown_a5.as_ref().map(|c| c.reason),
+                    arm_conditions(&ev.assumed_observed_arms),
+                    BTreeSet::from(["#ifdef ALT".to_owned()]),
+                    "{compat}"
+                );
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert!(!ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+                assert!(u.hazards(cut, &discover_a6).first_unknown_a5.is_none(), "{compat}");
+
+                // With A6 OFF, DiscoverAll still reports Unknown(MacroAlias).
+                let ev_no_a6 = u.at_opts(cut, &discover_no_a6).expect("A6-only DiscoverAll no A6");
+                assert_eq!(
+                    ev_no_a6.assumed_external_macros,
+                    AssumedExternalMacros::Unknown,
+                    "{compat}"
+                );
+                assert_eq!(ev_no_a6.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+                assert_eq!(
+                    u.hazards(cut, &discover_no_a6).first_unknown_a5.as_ref().map(|c| c.reason),
                     Some(ExternalMacroUnknown::MacroAlias),
                     "{compat}"
                 );
