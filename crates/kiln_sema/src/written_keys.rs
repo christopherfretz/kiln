@@ -6367,6 +6367,11 @@ impl Sema<'_, '_> {
                 holder = ExtentHolder::None;
             }
         }
+        if std::env::var_os("KILN_TRACE_JTHREAD").is_some()
+            && tees.iter().any(|id| self.qualified_decl_name(self.key_scopes.scopes[id.0 as usize].template).contains("jthread"))
+        {
+            eprintln!("JTHREAD tee={tee} {event:?} holder={holder:?} expr={expr:?}\n{}", std::backtrace::Backtrace::force_capture());
+        }
         if tee {
             self.tee_deduction_charge(&tees, expr);
         }
@@ -6426,6 +6431,12 @@ impl Sema<'_, '_> {
             && (expr.is_none() || !matches!(target.holder, ExtentHolder::Key(_)))
         {
             self.watch_trait_init_target(target, ReaderCharge::Event(event));
+        }
+        if std::env::var_os("KILN_TRACE_JTHREAD").is_some()
+            && let ExtentHolder::Key(id) = target.holder
+            && self.qualified_decl_name(self.key_scopes.scopes[id.0 as usize].template).contains("jthread")
+        {
+            eprintln!("JTHREAD direct {event:?} expr={expr:?}\n{}", std::backtrace::Backtrace::force_capture());
         }
         let charged = match target.holder {
             ExtentHolder::Key(id) => {
