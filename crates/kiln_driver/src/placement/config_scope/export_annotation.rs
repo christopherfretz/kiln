@@ -112,28 +112,19 @@ impl Context {
 struct Branch {
     incoming: Context,
     incoming_paren_heads: Vec<general_attribute::ParenHead>,
-    joined_paren_heads: Option<Vec<general_attribute::ParenHead>>,
+    exit_paren_heads: Vec<general_attribute::ParenHead>,
     active: bool,
     all_boundaries: bool,
     has_else: bool,
 }
 
-fn merge_paren_heads(
-    joined: &mut Option<Vec<general_attribute::ParenHead>>,
+fn diff_paren_heads(
+    exit: &mut [general_attribute::ParenHead],
     arm: &[general_attribute::ParenHead],
 ) {
-    match joined {
-        None => *joined = Some(arm.to_vec()),
-        Some(acc) => {
-            let common = acc.len().min(arm.len());
-            for i in 0..common {
-                if acc[i] != arm[i] {
-                    acc[i] = general_attribute::ParenHead::Unknown;
-                }
-            }
-            if arm.len() > acc.len() {
-                acc.resize(arm.len(), general_attribute::ParenHead::Unknown);
-            }
+    for (slot, &head) in exit.iter_mut().zip(arm) {
+        if *slot != head {
+            *slot = general_attribute::ParenHead::Unknown;
         }
     }
 }
@@ -149,10 +140,11 @@ fn switch_arm(
     if kind.is_opener() {
         let incoming_paren_heads =
             if mode == Mode::GeneralAttribute { paren_heads.clone() } else { Vec::new() };
+        let exit_paren_heads = incoming_paren_heads.clone();
         stack.push(Branch {
             incoming: *context,
             incoming_paren_heads,
-            joined_paren_heads: None,
+            exit_paren_heads,
             active,
             all_boundaries: true,
             has_else: false,
@@ -164,25 +156,18 @@ fn switch_arm(
             context.boundary = branch.all_boundaries
                 && (branch.has_else
                     || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
+            let Some(mut branch) = stack.pop() else { return false };
             if mode == Mode::GeneralAttribute {
-                merge_paren_heads(&mut branch.joined_paren_heads, paren_heads);
-                if !branch.has_else {
-                    merge_paren_heads(&mut branch.joined_paren_heads, &branch.incoming_paren_heads);
-                }
-                if let Some(mut merged) = branch.joined_paren_heads.take() {
-                    for (i, slot) in merged.iter_mut().enumerate() {
-                        if branch.incoming_paren_heads.get(i) != Some(slot) {
-                            *slot = general_attribute::ParenHead::Unknown;
-                        }
-                    }
-                    *paren_heads = merged;
-                }
+                diff_paren_heads(&mut branch.exit_paren_heads, paren_heads);
+                branch
+                    .exit_paren_heads
+                    .resize(paren_heads.len(), general_attribute::ParenHead::Unknown);
+                *paren_heads = branch.exit_paren_heads;
             }
-            stack.pop();
         } else {
             *context = branch.incoming;
             if mode == Mode::GeneralAttribute {
-                merge_paren_heads(&mut branch.joined_paren_heads, paren_heads);
+                diff_paren_heads(&mut branch.exit_paren_heads, paren_heads);
                 paren_heads.clone_from(&branch.incoming_paren_heads);
             }
             branch.has_else = kind == CondKind::Else;
@@ -916,14 +901,10 @@ fn is_strict_include_guard(
     let Some((def_base, _)) = index.sm.entry_bounds(sole_def.hash) else {
         return false;
     };
-    let Some(endif) = list.endif.map(|ix| pp.cond(ix)) else {
-        return false;
-    };
-    sole_def.source == DefSource::File
-        && def_base == guard_base
-        && sole_def.hash > opener.end
-        && sole_def.hash < endif.hash
-        && !index.skipped_defines.contains_key(guard_name)
+    // `opener.is_guard()` already establishes that no tokens or directives
+    // precede `opener` or follow its `#endif` in `guard_base`, so a definition
+    // in `guard_base` is necessarily a file definition inside the guarded region.
+    def_base == guard_base
         && !pp.undefs().iter().any(|r| index.syms.as_str(r.name) == guard_name)
         && !pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name))
         && !index.has_push_pop(guard_name)
@@ -1238,11 +1219,7 @@ pub(super) fn prove(
     }
     let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
     helpers_inner(index, pp, arms, &mut deps, &part_refs, mode == Mode::GeneralAttribute)?;
-    match deps {
-        A6Deps::Known(_) => Some(deps),
-        A6Deps::None if mode == Mode::GeneralAttribute => Some(deps),
-        _ => None,
-    }
+    matches!(deps, A6Deps::Known(_)).then_some(deps)
 }
 
 pub(super) fn helpers(

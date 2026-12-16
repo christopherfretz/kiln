@@ -3456,7 +3456,11 @@ The position must satisfy each step in order.
        `[[gnu::...]]` for those same attributes, or `__declspec(arg)` for
        `noinline`, `noreturn`, `restrict`, `noalias`, `nothrow`, `novtable`,
        `empty_bases`, `selectany`, or `deprecated`, with at least one non-empty
-       definition.
+       definition. Because live standard and GNU attribute definitions without
+       skipped definitions, skipped `#undef`/pragma events, or a skipped
+       `__attribute__` shim already close directly as `HeadNeutral`, every
+       general-attribute proof invoked by the A6 fallback carries at least one
+       inactive-arm receipt (`A6Deps::Known`).
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
        nested definitions it excludes. Cover all other choices of each
@@ -3573,10 +3577,22 @@ The position must satisfy each step in order.
            the outermost such arm (or the `SkippedInclude` site for an
            unentered inclusion), preferring receipts over refusals so skipped
            platform blocks such as `_MSC_VER` `push_macro`/`#undef`/`pop_macro`
-           arms and `#if 0` blocks remain answerable. An event with no fixed
-           arm — including `_Pragma`/`__pragma` in a live read replacement list
-           or a macro-argument pragma wrapper that can spell `push_macro` or
-           `pop_macro`, or an unidentifiable or live-elsewhere arm — refuses.
+           arms and `#if 0` blocks remain answerable. Skipped `#define`
+           directives whose bodies contain a `push_macro`/`pop_macro` pragma
+           target are recorded unconditionally without a referenced-name filter
+           so paste-formed invocations cannot bypass receipting; a skipped
+           `#define` with an unparsed `_Pragma("push_macro")` therefore also
+           requires an A6 receipt of its enclosing skipped arm for sibling
+           macros in the same translation unit. An event with no fixed arm —
+           including `_Pragma`/`__pragma` in a live read replacement list, an
+           unidentifiable or live-elsewhere arm, or any live or skipped
+           invocation (across main, included, or `-include` files) of a
+           **transitive pragma wrapper** (any macro whose replacement list
+           transitively reaches `_Pragma` with a non-literal operand or
+           `__pragma` with a dynamic/macro/parameterized operand) whose
+           argument is not provably free of `#`/`##`, `push_macro`/`pop_macro`,
+           pragma push/pop string targets, known macro names, and function-like
+           calls `ident(...)` — refuses unconditionally.
          - *Rule 2 (No live event can drop out):* any live `#undef` or live
            `push_macro`/`pop_macro` stack event on a name in `N` refuses. For
            each live `#define` of a name in `N`, walk the full defining path up
@@ -3584,9 +3600,11 @@ The position must satisfy each step in order.
            site) and list every non-live arm (including implicit final arms) of
            every conditional chain on that path. An include guard on that path
            is exempt only when the opener is a recorded include guard whose
-           macro's sole definition in the record is that guard's `#define`
-           inside the guarded region, with no other live or skipped `#define`,
-           `#undef`, or `push_macro`/`pop_macro` event on the guard macro.
+           macro's sole definition in the record lies in that same guarded file
+           entry (which together with `is_guard()` already ensures a file
+           definition strictly inside the guarded region), with no other live
+           or skipped `#define`, `#undef`, or `push_macro`/`pop_macro` event on
+           the guard macro.
          - *Rule 3 (Every use follows its binding):* every live use requires
            its recorded expansion (Rule L below). Every skipped-text spelling
            of `M` or a wrapper `W` requires a live definition of that name
@@ -3609,9 +3627,12 @@ The position must satisfy each step in order.
          or open (mentioned in a conditional directive); otherwise it is
          accepted. A group that directly follows a closed group takes that
          group's head. A head that differs between the arms of a conditional,
-         or from the entering state, is unknown. Parenthesis underflow is
-         already ruled out by step 1's `TextShape` check, and skipped-header-only
-         macro definitions are already excluded by the skipped-include receipt.
+         or from the entering state, is unknown (because step 1's `TextShape`
+         already guarantees equal sibling exit depths, diffing each arm's
+         heads against the entering heads and filling newly opened slots with
+         unknown suffices). Parenthesis underflow is already ruled out by step
+         1's `TextShape` check, and skipped-header-only macro definitions are
+         already excluded by the skipped-include receipt.
        Non-definition directives (other than definedness tests), replacements
        manufacturing a definedness test, conditional-directive mentions of
        `__declspec` or `__attribute__`, function-like, parenthesized, or

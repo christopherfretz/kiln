@@ -6,7 +6,7 @@ use kiln_pp::{CondOutcome, DefSource, MacroDef, SkippedMacro};
 use kiln_source::symbol::Symbol;
 
 use super::compiler_call::skipped_define_tokens;
-use super::numeric_fallback::macro_state_changes;
+use super::numeric_fallback::live_macro_state_changes;
 use super::{NeutralityIndex, analyze_replacement, is_non_alias_cpp_keyword};
 
 /// Match the exact, non-variadic parameter list, including parameter names.
@@ -48,7 +48,8 @@ pub(super) fn prove(index: &NeutralityIndex<'_>, name: &str, rows: &[&SkippedMac
             || d.def.is_variadic()
             || d.def.is_function_like() != live.is_function_like()
             || d.def.params() != live.params()
-    }) || macro_state_changes(index, index.pp, name)
+    }) || live_macro_state_changes(index, index.pp, name)
+        || index.pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
     {
         return false;
     }

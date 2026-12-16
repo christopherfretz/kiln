@@ -16529,12 +16529,67 @@ fn scan_pragma_tokens_for_targets(
     }
 }
 
+fn find_matching_rparen(toks: &[Token], open_idx: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (j, t) in toks.get(open_idx..)?.iter().enumerate() {
+        match t.kind {
+            TokKind::Punct(Punct::LParen) => depth += 1,
+            TokKind::Punct(Punct::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open_idx + j);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Coarse fail-closed check for an argument token list passed to a transitive
+/// `_Pragma`/`__pragma` wrapper. Returns `true` only when the argument contains
+/// no `#`/`##`, no `push_macro`/`pop_macro` spelling or pragma string target,
+/// no enclosing macro parameter, no known macro name, and no function-like call
+/// `ident(...)`.
+fn pragma_arg_is_safe(
+    sm: &SourceManager,
+    syms: &Interner,
+    args: &[Token],
+    opts: LexOptions,
+    all_macro_names: &FxHashSet<&str>,
+    params: &[&str],
+) -> bool {
+    for (i, tok) in args.iter().enumerate() {
+        match tok.kind {
+            TokKind::Punct(Punct::Hash | Punct::HashHash) => return false,
+            TokKind::Identifier(id) => {
+                let name = syms.as_str(id);
+                if matches!(name, "push_macro" | "pop_macro")
+                    || params.contains(&name)
+                    || all_macro_names.contains(name)
+                    || args.get(i + 1).is_some_and(|n| n.kind == TokKind::Punct(Punct::LParen))
+                {
+                    return false;
+                }
+            }
+            TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
+                if classify_pragma_string_target(sm, *tok, opts).is_some() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 fn scan_skipped_running_pragmas(
     sm: &SourceManager,
     syms: &Interner,
     toks: &[Token],
     opts: LexOptions,
-    live_pragma_wrappers: &FxHashSet<String>,
+    pragma_wrappers: &FxHashSet<String>,
+    all_macro_names: &FxHashSet<&str>,
     state: &mut SkippedPragmaState,
 ) {
     let mut k = 0usize;
@@ -16573,39 +16628,30 @@ fn scan_skipped_running_pragmas(
                     state.record_skipped(loc, SkippedPragmaTarget::All);
                 }
             }
-            TokKind::Identifier(id) if live_pragma_wrappers.contains(syms.as_str(id)) => {
-                // Live `_Pragma`/`__pragma` wrapper invoked in skipped text: if
-                // its argument list can spell `push_macro`/`pop_macro`, refuse
-                // unconditionally (event originates in a live replacement list).
-                if toks.get(k + 1).map(|t| t.kind) == Some(TokKind::Punct(Punct::LParen)) {
-                    let mut depth = 0usize;
-                    let mut end = None;
-                    for (j, t) in toks[k + 1..].iter().enumerate() {
-                        match t.kind {
-                            TokKind::Punct(Punct::LParen) => depth += 1,
-                            TokKind::Punct(Punct::RParen) => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    end = Some(k + 1 + j);
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
+            TokKind::Identifier(id) if pragma_wrappers.contains(syms.as_str(id)) => {
+                // Coarse fail-closed rule: any invocation of a transitive
+                // `_Pragma`/`__pragma` wrapper whose argument is not provably
+                // safe (no `#`/`##`, no macro name, no function-like call, no
+                // `push_macro`/`pop_macro`) refuses unconditionally.
+                if toks.get(k + 1).map(|t| t.kind) == Some(TokKind::Punct(Punct::LParen))
+                    && let Some(close_idx) = find_matching_rparen(toks, k + 1)
+                {
+                    if !pragma_arg_is_safe(
+                        sm,
+                        syms,
+                        &toks[k + 2..close_idx],
+                        opts,
+                        all_macro_names,
+                        &[],
+                    ) {
+                        state.record_unconditional(SkippedPragmaTarget::All);
+                        return;
                     }
-                    if let Some(close_idx) = end {
-                        scan_pragma_tokens_for_targets(
-                            sm,
-                            syms,
-                            &toks[k + 2..close_idx],
-                            opts,
-                            |target| state.record_unconditional(target),
-                        );
-                        k = close_idx + 1;
-                        continue;
-                    }
-                    state.record_unconditional(SkippedPragmaTarget::All);
+                    k = close_idx + 1;
+                    continue;
                 }
+                state.record_unconditional(SkippedPragmaTarget::All);
+                return;
             }
             TokKind::Identifier(id) if matches!(syms.as_str(id), "push_macro" | "pop_macro") => {
                 state.record_skipped(loc, SkippedPragmaTarget::All);
@@ -16628,7 +16674,6 @@ fn scan_skipped_directive_pragmas(
     opts: LexOptions,
     arm_loc: Loc,
     state: &mut SkippedPragmaState,
-    skipped_def_targets: &mut Vec<(Option<String>, Loc, SkippedPragmaTarget)>,
 ) {
     let Some(first) = dir_toks.first() else { return };
     let TokKind::Identifier(id) = first.kind else { return };
@@ -16648,83 +16693,24 @@ fn scan_skipped_directive_pragmas(
             }
         }
         "define" => {
-            let def_name = dir_toks.get(1).and_then(|t| match t.kind {
-                TokKind::Identifier(name_id) => Some(syms.as_str(name_id).to_owned()),
-                _ => None,
-            });
+            // Unconditionally record any skipped `#define` carrying a
+            // `push_macro`/`pop_macro` pragma target (no referenced-name filter,
+            // so paste-formed invocations cannot bypass receipting).
             scan_pragma_tokens_for_targets(sm, syms, &dir_toks[1..], opts, |target| {
-                skipped_def_targets.push((def_name.clone(), arm_loc, target));
+                state.record_skipped(arm_loc, target);
             });
         }
         _ => {}
     }
 }
 
-fn skipped_def_is_referenced(
+fn body_wraps_dynamic_pragma(
     sm: &SourceManager,
     syms: &Interner,
-    pp: &PpRecord,
-    opts: LexOptions,
-    def_name: &str,
+    toks: &[Token],
+    params: &[&str],
+    all_macro_names: &FxHashSet<&str>,
 ) -> bool {
-    let local_syms = Interner::new();
-    let target = local_syms.intern(def_name);
-    for file in collect_entered_files(pp) {
-        if !sm.text(file).contains(def_name) {
-            continue;
-        }
-        let mut lex = Lexer::new(sm, &local_syms, file, sm.loc(file, 0), opts);
-        lex.set_keep_comments(false);
-        lex.set_record_comments(false);
-        loop {
-            let tok = lex.next();
-            if tok.is_eof() {
-                break;
-            }
-            if tok.kind == TokKind::Punct(Punct::Hash) && tok.has(TokFlags::START_OF_LINE) {
-                lex.set_in_directive(true);
-                let first = lex.next();
-                if matches!(first.kind, TokKind::Eod | TokKind::Eof) {
-                    lex.set_in_directive(false);
-                    continue;
-                }
-                let is_define = matches!(
-                    first.kind,
-                    TokKind::Identifier(d) if local_syms.as_str(d) == "define"
-                );
-                let second = lex.next();
-                if matches!(second.kind, TokKind::Eod | TokKind::Eof) {
-                    lex.set_in_directive(false);
-                    continue;
-                }
-                if !is_define && second.kind == TokKind::Identifier(target) {
-                    return true;
-                }
-                loop {
-                    let t = lex.next();
-                    if matches!(t.kind, TokKind::Eod | TokKind::Eof) {
-                        break;
-                    }
-                    if t.kind == TokKind::Identifier(target) {
-                        return true;
-                    }
-                }
-                lex.set_in_directive(false);
-                continue;
-            }
-            if tok.kind == TokKind::Identifier(target) {
-                return true;
-            }
-        }
-    }
-    pp.defs().iter().any(|d| {
-        d.def
-            .body()
-            .any(|t| matches!(t.kind, TokKind::Identifier(id) if syms.as_str(id) == def_name))
-    })
-}
-
-fn body_wraps_dynamic_pragma(sm: &SourceManager, syms: &Interner, toks: &[Token]) -> bool {
     for (k, tok) in toks.iter().enumerate() {
         let TokKind::Identifier(id) = tok.kind else { continue };
         match syms.as_str(id) {
@@ -16740,11 +16726,257 @@ fn body_wraps_dynamic_pragma(sm: &SourceManager, syms: &Interner, toks: &[Token]
                     return true;
                 }
             }
-            "__pragma" => return true,
+            "__pragma" => {
+                let is_static_non_macro = matches!(
+                    toks.get(k + 1..),
+                    Some([open, first, ..])
+                        if open.kind == TokKind::Punct(Punct::LParen)
+                            && matches!(
+                                first.kind,
+                                TokKind::Identifier(fid)
+                                    if !params.contains(&syms.as_str(fid))
+                                        && !matches!(syms.as_str(fid), "push_macro" | "pop_macro")
+                                        && !all_macro_names.contains(syms.as_str(fid))
+                            )
+                );
+                if !is_static_non_macro {
+                    return true;
+                }
+            }
             _ => {}
         }
     }
     false
+}
+
+fn body_propagates_pragma_wrapper(
+    sm: &SourceManager,
+    syms: &Interner,
+    toks: &[Token],
+    params: &[&str],
+    opts: LexOptions,
+    all_macro_names: &FxHashSet<&str>,
+    wrappers: &FxHashSet<String>,
+) -> bool {
+    for (k, tok) in toks.iter().enumerate() {
+        let TokKind::Identifier(id) = tok.kind else { continue };
+        if !wrappers.contains(syms.as_str(id)) {
+            continue;
+        }
+        if toks.get(k + 1).map(|t| t.kind) == Some(TokKind::Punct(Punct::LParen))
+            && let Some(close_idx) = find_matching_rparen(toks, k + 1)
+        {
+            if !pragma_arg_is_safe(sm, syms, &toks[k + 2..close_idx], opts, all_macro_names, params)
+            {
+                return true;
+            }
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// Splits a relexed skipped `#define NAME[(params...)] body` token slice into
+/// `(param_names, body_slice)`.
+fn split_skipped_define_params_and_body<'a>(
+    syms: &'a Interner,
+    tokens: &'a [Token],
+    is_func_like: bool,
+) -> (Vec<&'a str>, &'a [Token]) {
+    let mut body = tokens.get(3..).unwrap_or(&[]);
+    let mut params = Vec::new();
+    if is_func_like
+        && body.first().is_some_and(|t| {
+            t.kind == TokKind::Punct(Punct::LParen) && !t.has(TokFlags::LEADING_SPACE)
+        })
+        && let Some(close) = find_matching_rparen(body, 0)
+    {
+        for t in &body[1..close] {
+            if let TokKind::Identifier(id) = t.kind {
+                params.push(syms.as_str(id));
+            }
+        }
+        body = &body[close + 1..];
+    }
+    (params, body)
+}
+
+/// Backward transitive closure of macros (live or skipped) whose replacement
+/// list reaches `_Pragma`/`__pragma` with a non-literal operand.
+fn collect_pragma_wrappers(
+    sm: &SourceManager,
+    syms: &Interner,
+    pp: &PpRecord,
+    opts: LexOptions,
+    all_macro_names: &FxHashSet<&str>,
+) -> FxHashSet<String> {
+    let mut wrappers = FxHashSet::default();
+    let mut live_defs: Vec<(String, Vec<&str>, Vec<Token>)> = Vec::new();
+    for d in pp.defs() {
+        if d.def.is_builtin() {
+            continue;
+        }
+        let name = syms.as_str(d.def.name()).to_owned();
+        let params: Vec<&str> = d.def.params().iter().map(|&p| syms.as_str(p)).collect();
+        let body: Vec<Token> = d.def.body().collect();
+        if body_wraps_dynamic_pragma(sm, syms, &body, &params, all_macro_names) {
+            wrappers.insert(name);
+        } else {
+            live_defs.push((name, params, body));
+        }
+    }
+    let skipped_syms = Interner::new();
+    for row in pp.skipped_macros() {
+        if !row.is_define() {
+            continue;
+        }
+        let Some(name) = row.name() else { continue };
+        let Some(raw) = sm.span_text(Span::new(row.hash, row.end)) else { continue };
+        if !raw.contains("Pragma") && !raw.contains("pragma") {
+            continue;
+        }
+        let Some(toks) =
+            numeric_fallback::range_tokens(sm, &skipped_syms, opts, row.hash, row.end, true)
+        else {
+            continue;
+        };
+        let (params, body) =
+            split_skipped_define_params_and_body(&skipped_syms, &toks, row.is_function_like());
+        if body_wraps_dynamic_pragma(sm, &skipped_syms, body, &params, all_macro_names) {
+            wrappers.insert(name.to_owned());
+        }
+    }
+    if wrappers.is_empty() {
+        return wrappers;
+    }
+    loop {
+        let mut changed = false;
+        for (name, params, body) in &live_defs {
+            if !wrappers.contains(name)
+                && body_propagates_pragma_wrapper(
+                    sm,
+                    syms,
+                    body,
+                    params,
+                    opts,
+                    all_macro_names,
+                    &wrappers,
+                )
+            {
+                wrappers.insert(name.clone());
+                changed = true;
+            }
+        }
+        for row in pp.skipped_macros() {
+            if !row.is_define() {
+                continue;
+            }
+            let Some(name) = row.name() else { continue };
+            if wrappers.contains(name) {
+                continue;
+            }
+            let Some(raw) = sm.span_text(Span::new(row.hash, row.end)) else { continue };
+            if !wrappers.iter().any(|w| raw.contains(w.as_str())) {
+                continue;
+            }
+            let Some(toks) =
+                numeric_fallback::range_tokens(sm, &skipped_syms, opts, row.hash, row.end, true)
+            else {
+                continue;
+            };
+            let (params, body) =
+                split_skipped_define_params_and_body(&skipped_syms, &toks, row.is_function_like());
+            if body_propagates_pragma_wrapper(
+                sm,
+                &skipped_syms,
+                body,
+                &params,
+                opts,
+                all_macro_names,
+                &wrappers,
+            ) {
+                wrappers.insert(name.to_owned());
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    wrappers
+}
+
+fn check_live_pragma_wrapper_exps(
+    sm: &SourceManager,
+    syms: &Interner,
+    pp: &PpRecord,
+    opts: LexOptions,
+    pragma_wrappers: &FxHashSet<String>,
+    all_macro_names: &FxHashSet<&str>,
+    state: &mut SkippedPragmaState,
+) {
+    if pragma_wrappers.is_empty() {
+        return;
+    }
+    let local_syms = Interner::new();
+    for e in pp.exps() {
+        if !e.name.is_file() {
+            continue;
+        }
+        let def = &pp.def(e.def).def;
+        let w = syms.as_str(def.name());
+        if !pragma_wrappers.contains(w) {
+            continue;
+        }
+        if !def.is_function_like() {
+            state.record_unconditional(SkippedPragmaTarget::All);
+            return;
+        }
+        let Some((file, lo)) = sm.offset_of(e.name) else {
+            state.record_unconditional(SkippedPragmaTarget::All);
+            return;
+        };
+        let Some((end_file, hi)) = sm.offset_of(e.end) else {
+            state.record_unconditional(SkippedPragmaTarget::All);
+            return;
+        };
+        let Some((base, _)) = sm.entry_bounds(e.name) else {
+            state.record_unconditional(SkippedPragmaTarget::All);
+            return;
+        };
+        if file != end_file || hi < lo {
+            state.record_unconditional(SkippedPragmaTarget::All);
+            return;
+        }
+        let end_off = (hi + 1).min(u32::try_from(sm.text(file).len()).unwrap_or(u32::MAX));
+        let mut lex = Lexer::new_in_range(sm, &local_syms, file, lo..end_off, base, opts);
+        lex.set_keep_comments(false);
+        lex.set_record_comments(false);
+        let mut call_toks = Vec::new();
+        loop {
+            let t = lex.next();
+            if t.is_eof() {
+                break;
+            }
+            call_toks.push(t);
+        }
+        let safe = call_toks.get(1).is_some_and(|t| t.kind == TokKind::Punct(Punct::LParen))
+            && find_matching_rparen(&call_toks, 1).is_some_and(|close_idx| {
+                pragma_arg_is_safe(
+                    sm,
+                    &local_syms,
+                    &call_toks[2..close_idx],
+                    opts,
+                    all_macro_names,
+                    &[],
+                )
+            });
+        if !safe {
+            state.record_unconditional(SkippedPragmaTarget::All);
+            return;
+        }
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -16753,9 +16985,9 @@ fn collect_skipped_pragmas(
     syms: &Interner,
     pp: &PpRecord,
     opts: LexOptions,
+    all_macro_names: &FxHashSet<&str>,
 ) -> SkippedPragmaState {
     let mut state = SkippedPragmaState::default();
-    let mut live_pragma_wrappers = FxHashSet::default();
     let mut body_buf = Vec::new();
     for d in pp.defs() {
         if d.def.is_builtin() {
@@ -16763,9 +16995,6 @@ fn collect_skipped_pragmas(
         }
         body_buf.clear();
         body_buf.extend(d.def.body());
-        if body_wraps_dynamic_pragma(sm, syms, &body_buf) {
-            live_pragma_wrappers.insert(syms.as_str(d.def.name()).to_owned());
-        }
         scan_pragma_tokens_for_targets(sm, syms, &body_buf, opts, |target| {
             state.record_unconditional(target);
         });
@@ -16773,10 +17002,22 @@ fn collect_skipped_pragmas(
             return state;
         }
     }
+    let pragma_wrappers = collect_pragma_wrappers(sm, syms, pp, opts, all_macro_names);
+    check_live_pragma_wrapper_exps(
+        sm,
+        syms,
+        pp,
+        opts,
+        &pragma_wrappers,
+        all_macro_names,
+        &mut state,
+    );
+    if state.unconditional_all {
+        return state;
+    }
     let local_syms = Interner::new();
     let mut dir_toks = Vec::new();
     let mut run_toks = Vec::new();
-    let mut skipped_def_targets = Vec::new();
     for (i, row) in pp.conds().iter().enumerate() {
         if !matches!(row.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated) {
             continue;
@@ -16789,7 +17030,7 @@ fn collect_skipped_pragmas(
             continue;
         }
         let slice = &sm.text(file)[lo as usize..hi as usize];
-        let maybe_wrapper = live_pragma_wrappers.iter().any(|w| slice.contains(w.as_str()));
+        let maybe_wrapper = pragma_wrappers.iter().any(|w| slice.contains(w.as_str()));
         if !maybe_wrapper
             && !slice.contains("pragma")
             && !slice.contains("Pragma")
@@ -16814,7 +17055,8 @@ fn collect_skipped_pragmas(
                     &local_syms,
                     &run_toks,
                     opts,
-                    &live_pragma_wrappers,
+                    &pragma_wrappers,
+                    all_macro_names,
                     &mut state,
                 );
                 run_toks.clear();
@@ -16838,7 +17080,6 @@ fn collect_skipped_pragmas(
                     opts,
                     tok.span.lo,
                     &mut state,
-                    &mut skipped_def_targets,
                 );
                 if state.unconditional_all {
                     return state;
@@ -16852,25 +17093,12 @@ fn collect_skipped_pragmas(
             &local_syms,
             &run_toks,
             opts,
-            &live_pragma_wrappers,
+            &pragma_wrappers,
+            all_macro_names,
             &mut state,
         );
         if state.unconditional_all {
             return state;
-        }
-    }
-    if !skipped_def_targets.is_empty() {
-        let mut referenced_cache: FxHashMap<String, bool> = FxHashMap::default();
-        for (def_name, arm_loc, target) in skipped_def_targets {
-            let is_ref = match def_name {
-                None => true,
-                Some(name) => *referenced_cache
-                    .entry(name.clone())
-                    .or_insert_with(|| skipped_def_is_referenced(sm, syms, pp, opts, &name)),
-            };
-            if is_ref {
-                state.record_skipped(arm_loc, target);
-            }
         }
     }
     state
@@ -16936,7 +17164,7 @@ impl<'a> NeutralityIndex<'a> {
             push_pop_names.insert(ename);
             literal_suffix_helpers.remove(ename);
         }
-        let skipped_pragmas = collect_skipped_pragmas(sm, syms, pp, opts);
+        let skipped_pragmas = collect_skipped_pragmas(sm, syms, pp, opts, &all_macro_names);
         Self {
             sm,
             syms,
@@ -17370,7 +17598,26 @@ pub(crate) fn external_macro_neutrality_with_options(
                         })
                     }
                     UnknownNeutralityReason::PushPopMacro => {
-                        export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
+                        if index.has_live_push_pop(name) {
+                            None
+                        } else {
+                            export_annotation::prove(
+                                ast,
+                                &index,
+                                pp,
+                                &arms,
+                                name,
+                                None,
+                                &mut external,
+                            )
+                            .or_else(|| {
+                                let mut deps = A6Deps::None;
+                                index
+                                    .skipped_pragmas
+                                    .receipt_for(&index, pp, &arms, name, &mut deps)?;
+                                matches!(deps, A6Deps::Known(_)).then_some(deps)
+                            })
+                        }
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
