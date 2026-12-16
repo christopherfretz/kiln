@@ -43,6 +43,7 @@ impl IdentityCx<'_> {
         for (up, &params) in self.requirements.iter().rev().enumerate() {
             if let Some(slot) = ast.lists.iter::<DeclId>(params).position(|p| p == d) {
                 // Distinct from a template, global or ordinary parameter reference.
+                self.unmemoizable_hits = self.unmemoizable_hits.saturating_add(1);
                 self.out.push(3);
                 put_u32(&mut self.out, u32::try_from(up).ok()?);
                 put_u32(&mut self.out, u32::try_from(slot).ok()?);

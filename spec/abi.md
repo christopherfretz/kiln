@@ -2988,17 +2988,19 @@ a C++ host from the declaration that supplies its C linkage.
 
 Cross-parse declaration identity keys (`decl_identity_key`,
 `DeclIdentityMove::declaration_key`, and overload-signature projection)
-use an explicit heap work stack with active-path cycle detection and
-fail-closed output-byte (128 KiB) and work-item (32,768 steps) budgets
-rather than a fixed 48-level nesting depth cutoff, keeping the encoded
-key byte representation unchanged below those budgets. Deeply nested
-linear template instantiations (such as 30-, 60-, or 200-level wrapper
-nests) therefore produce certified identities and exact attribution
-bounds rather than failing closed with `LinkageUnknown::Identity` and
-`DependencyBound::Uncertified`, while exponential-shape type or
-expression DAGs and cyclic declaration, type, argument list, qualifier,
-expression, or constant-value graphs fail closed with `None` within
-milliseconds.
+use an explicit heap work stack with active-path cycle detection,
+byte-exact subtree span memoization for context-independent
+declarations and types, and fail-closed budgets of 32 KiB output bytes,
+16,384 work steps, and 2,048 queued work items (with immediate exit on
+output-byte overflow) rather than a fixed 48-level nesting depth
+cutoff, keeping the encoded key byte representation unchanged below
+those budgets. Deeply nested linear template instantiations (such as
+30-, 60-, or 200-level wrapper nests) therefore produce certified
+identities and exact attribution bounds rather than failing closed with
+`LinkageUnknown::Identity` and `DependencyBound::Uncertified`, while
+exponential-shape type or expression DAGs and cyclic declaration, type,
+argument list, qualifier, expression, or constant-value graphs fail
+closed with `None` in bounded linear work.
 
 Builtin templates declared at translation-unit scope
 (`__make_integer_seq`, `__type_pack_element`, `__builtin_common_type`)

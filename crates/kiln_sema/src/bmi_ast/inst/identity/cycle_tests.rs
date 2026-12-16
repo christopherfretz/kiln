@@ -9,14 +9,14 @@ use kiln_ast::decl::{
 };
 use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
-use kiln_ast::types::TypeContext;
+use kiln_ast::types::{ExcSpec, FuncInfo, TemplateArg, TemplateName, TypeContext};
 use kiln_ast::{Ast, DeclHead, DeclId, QualType};
 use kiln_source::symbol::Interner;
 use kiln_source::{Loc, SourceManager};
 
 use super::{
-    IdentityCx, MAX_CLIENT_KEY_BYTES, MAX_CLIENT_WORK_STEPS, NamespaceRename, Work,
-    decl_identity_key,
+    IdentityCx, MAX_CLIENT_KEY_BYTES, MAX_CLIENT_WORK_QUEUE, MAX_CLIENT_WORK_STEPS,
+    NamespaceRename, Work, decl_identity_key,
 };
 
 fn empty_ast() -> (Ast, SourceManager, Arc<Interner>) {
@@ -153,25 +153,121 @@ fn output_byte_budget_fails_closed() {
     cx.work.push(Work::Ent { d: huge_rec, moved: None });
     assert!(cx.run().is_none());
     assert!(cx.steps < 64, "expected byte-budget abort, took {} steps", cx.steps);
+    assert!(cx.peak_work < 64, "expected byte-budget abort, peak_work={}", cx.peak_work);
+    assert!(cx.out.len() > MAX_CLIENT_KEY_BYTES);
 }
 
 #[test]
 fn work_step_budget_fails_closed() {
     let (mut ast, _, _) = empty_ast();
+    // Build a shallow ParenListExpr of 64 distinct chains of ConstantExprs so
+    // peak queue stays well below MAX_CLIENT_WORK_QUEUE and output bytes stay
+    // tiny, isolating MAX_CLIENT_WORK_STEPS from the byte and queue caps.
+    let mut arms = Vec::with_capacity(64);
+    for _ in 0..64 {
+        let mut expr = ast.builder().bool_literal(QualType::BOOL, true, Loc::INVALID);
+        for _ in 0..160 {
+            expr = ast.builder().constant_expr(expr, None);
+        }
+        arms.push(expr);
+    }
+    let root = ast.builder().paren_list(&arms, Loc::INVALID, Loc::INVALID);
+    let mut cx = IdentityCx::new(&ast, None, None);
+    cx.work.push(Work::Expr(root));
+    assert!(cx.run().is_none());
+    assert!(
+        cx.out.len() < 1024,
+        "expected work-step abort before byte cap, got {} bytes",
+        cx.out.len()
+    );
+    assert!(
+        cx.peak_work < MAX_CLIENT_WORK_QUEUE,
+        "expected work-step abort before queue cap, peak_work={}",
+        cx.peak_work
+    );
+    assert!(cx.steps > MAX_CLIENT_WORK_STEPS);
+}
+
+#[test]
+fn work_queue_budget_fails_closed() {
+    let (mut ast, _, _) = empty_ast();
     let mut expr = ast.builder().bool_literal(QualType::BOOL, true, Loc::INVALID);
-    // Each ConstantExpr emits zero output bytes while scheduling two work items
-    // (sub-expression + PopActive), isolating the work-step cap from the byte cap.
-    for _ in 0..(MAX_CLIENT_WORK_STEPS / 2 + 16) {
+    // A single deep chain of ConstantExprs pushes one PopActive per level with
+    // zero output bytes and far fewer steps than MAX_CLIENT_WORK_STEPS,
+    // isolating MAX_CLIENT_WORK_QUEUE.
+    for _ in 0..(MAX_CLIENT_WORK_QUEUE + 16) {
         expr = ast.builder().constant_expr(expr, None);
     }
     let mut cx = IdentityCx::new(&ast, None, None);
     cx.work.push(Work::Expr(expr));
     assert!(cx.run().is_none());
+    assert!(cx.out.len() < 64, "expected queue abort before byte cap, got {} bytes", cx.out.len());
     assert!(
-        cx.out.len() < 64,
-        "expected work-step abort before byte cap, got {} bytes",
-        cx.out.len()
+        cx.steps < MAX_CLIENT_WORK_STEPS,
+        "expected queue abort before step cap, got {} steps",
+        cx.steps
     );
+    assert!(cx.peak_work > MAX_CLIENT_WORK_QUEUE);
+}
+
+#[test]
+fn exponential_dags_hit_budget_deterministically() {
+    let (mut ast, _, interner) = empty_ast();
+    let tu = ast.tu;
+    let p_sym = interner.intern("Pair");
+    let p_decl = ast.builder().record(
+        DeclHead::new(tu, DeclName::ident(p_sym), Loc::INVALID),
+        TagKind::Struct,
+        None,
+    );
+    let p_name = ast.types.template_name(TemplateName::Template(p_decl));
+
+    for n in [20usize, 30] {
+        // 1. Exponential function-pointer DAG: F0 = void(*)(int), Fk = void(*)(F{k-1}, F{k-1}).
+        let f0_fn = ast.types.function(
+            QualType::VOID,
+            &[QualType::INT],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let mut cur_fn = ast.types.pointer_to(f0_fn);
+        for _ in 1..=n {
+            let fn_ty = ast.types.function(
+                QualType::VOID,
+                &[cur_fn, cur_fn],
+                FuncInfo::default(),
+                ExcSpec::None,
+            );
+            cur_fn = ast.types.pointer_to(fn_ty);
+        }
+        let mut cx = IdentityCx::new(&ast, None, None);
+        cx.work.push(Work::Ty(cur_fn));
+        assert!(cx.run().is_none(), "fn-ptr DAG n={n} must abort on budget");
+        assert!(
+            cx.loop_iters < 2048,
+            "fn-ptr DAG n={n} should abort in bounded linear iterations, took {}",
+            cx.loop_iters
+        );
+        assert!(cx.out.len() <= MAX_CLIENT_KEY_BYTES);
+
+        // 2. Exponential binary template-specialization DAG: T0 = Pair<int, int>, Tk = Pair<T{k-1}, T{k-1}>.
+        let t0_args =
+            ast.types.arg_list(&[TemplateArg::ty(QualType::INT), TemplateArg::ty(QualType::INT)]);
+        let mut cur_pair = ast.types.template_specialization(p_name, t0_args, None, false);
+        for _ in 1..=n {
+            let args = ast.types.arg_list(&[TemplateArg::ty(cur_pair), TemplateArg::ty(cur_pair)]);
+            cur_pair = ast.types.template_specialization(p_name, args, None, false);
+        }
+        let mut cx = IdentityCx::new(&ast, None, None);
+        cx.work.push(Work::Ty(cur_pair));
+        assert!(cx.run().is_none(), "Pair DAG n={n} must abort on budget");
+        assert!(
+            cx.loop_iters < 2048,
+            "Pair DAG n={n} should abort in bounded linear iterations, took {}",
+            cx.loop_iters
+        );
+        assert!(cx.out.len() <= MAX_CLIENT_KEY_BYTES);
+    }
 }
 
 #[test]

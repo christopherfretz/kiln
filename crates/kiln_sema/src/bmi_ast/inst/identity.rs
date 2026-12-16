@@ -12,7 +12,7 @@ use kiln_ast::reflect::Reflectee;
 use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateName, TypeView};
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType};
 use kiln_source::SourceManager;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
 use super::super::{
@@ -47,13 +47,21 @@ const TY_PLACEHOLDER: u8 = 20;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 
-/// Fail-closed output byte cap for cross-parse client identity keys (128 KiB).
-/// Sized comfortably above deeply nested linear template instantiations
-/// (200+ wrapper levels) while aborting exponential-shape DAGs in
-/// milliseconds.
-const MAX_CLIENT_KEY_BYTES: usize = 1 << 17;
+/// Fail-closed output byte cap for cross-parse client identity keys (32 KiB).
+/// Sized to ~2-4x the heaviest real-world template/libstdc++ identities
+/// while preserving byte-exact output and failing closed on exponential DAGs.
+const MAX_CLIENT_KEY_BYTES: usize = 1 << 15;
 /// Fail-closed work-item cap for the iterative client identity encoder.
-const MAX_CLIENT_WORK_STEPS: usize = 1 << 15;
+const MAX_CLIENT_WORK_STEPS: usize = 1 << 14;
+/// Fail-closed peak work-queue cap for the iterative client identity encoder.
+const MAX_CLIENT_WORK_QUEUE: usize = 1 << 11;
+
+#[derive(Clone, Copy)]
+struct MemoSpan {
+    start: usize,
+    len: usize,
+    steps: usize,
+}
 
 /// Replace one semantic namespace-path prefix while encoding declaration
 /// identities. Paths start in the global namespace, omit the leading
@@ -87,7 +95,10 @@ pub(super) enum Work {
     Var(u64),
     Sym(Symbol),
     StringLit(StringLitId),
-    Ent { d: DeclId, moved: Option<bool> },
+    Ent {
+        d: DeclId,
+        moved: Option<bool>,
+    },
     Args(ArgListId),
     Ty(QualType),
     Value(ConstValueId),
@@ -98,12 +109,36 @@ pub(super) enum Work {
     Head(TemplateParamListId),
     TemplateName(TemplateNameId),
     WrittenName(DeclId),
-    Shadow { d: DeclId, using: DeclId, moved: Option<bool> },
-    Function { pattern: DeclId, templated: bool, moved: Option<bool> },
-    FnSig { pattern: DeclId, templated: bool, overload_only: bool },
+    Shadow {
+        d: DeclId,
+        using: DeclId,
+        moved: Option<bool>,
+    },
+    Function {
+        pattern: DeclId,
+        templated: bool,
+        moved: Option<bool>,
+    },
+    FnSig {
+        pattern: DeclId,
+        templated: bool,
+        overload_only: bool,
+    },
     PtrBase(PtrBase),
     Reflectee(Reflectee),
     PopActive(ActiveNode),
+    FinishMemoDecl {
+        key: (DeclId, Option<bool>),
+        start: usize,
+        start_steps: usize,
+        start_unmemo: u32,
+    },
+    FinishMemoType {
+        key: QualType,
+        start: usize,
+        start_steps: usize,
+        start_unmemo: u32,
+    },
     PushInstAncestor(DeclId),
     PopInstAncestor,
     PopRequirement,
@@ -124,6 +159,15 @@ pub(super) struct IdentityCx<'a> {
     pub(super) out: Vec<u8>,
     pub(super) work: Vec<Work>,
     active: FxHashSet<ActiveNode>,
+    /// Exact previously emitted byte spans for completed context-independent
+    /// declarations and types, copied verbatim (no format change) to avoid
+    /// redundant DAG re-walks and fail closed immediately on budget overflow.
+    memo_decl: FxHashMap<(DeclId, Option<bool>), MemoSpan>,
+    memo_type: FxHashMap<QualType, MemoSpan>,
+    /// Monotonic counter incremented when context-dependent features
+    /// (`requires`-expression parameters or `DeclKind::BuiltinTemplate`) are
+    /// encoded so enclosing frames skip memoization.
+    pub(super) unmemoizable_hits: u32,
     /// Enclosing instantiated member declarations whose uninstantiated primary
     /// pattern is currently being encoded.
     inst_ancestors: Vec<DeclId>,
@@ -133,8 +177,11 @@ pub(super) struct IdentityCx<'a> {
     /// Disabled during substituted-signature verification probes so
     /// `DeclKind::BuiltinTemplate` is rejected unconditionally there.
     allow_inst_builtin: bool,
-    #[cfg(test)]
     pub(super) steps: usize,
+    #[cfg(test)]
+    pub(super) peak_work: usize,
+    #[cfg(test)]
+    pub(super) loop_iters: usize,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -227,11 +274,17 @@ impl<'a> IdentityCx<'a> {
             out: Vec::new(),
             work: Vec::with_capacity(32),
             active: FxHashSet::default(),
+            memo_decl: FxHashMap::default(),
+            memo_type: FxHashMap::default(),
+            unmemoizable_hits: 0,
             inst_ancestors: Vec::new(),
             verified_inst_decls: FxHashSet::default(),
             allow_inst_builtin: true,
-            #[cfg(test)]
             steps: 0,
+            #[cfg(test)]
+            peak_work: 0,
+            #[cfg(test)]
+            loop_iters: 0,
         }
     }
 
@@ -241,65 +294,94 @@ impl<'a> IdentityCx<'a> {
     }
 
     pub(super) fn run(&mut self) -> Option<()> {
-        let mut steps = 0usize;
         while let Some(item) = self.work.pop() {
-            steps += 1;
             #[cfg(test)]
             {
-                self.steps = steps;
-            }
-            if steps > MAX_CLIENT_WORK_STEPS
-                || self.out.len() > MAX_CLIENT_KEY_BYTES
-                || self.work.len() > MAX_CLIENT_WORK_STEPS
-            {
-                return None;
+                self.loop_iters += 1;
+                if self.work.len() > self.peak_work {
+                    self.peak_work = self.work.len();
+                }
             }
             match item {
-                Work::Byte(b) => self.out.push(b),
-                Work::U32(v) => put_u32(&mut self.out, v),
-                Work::U64(v) => self.out.extend_from_slice(&v.to_le_bytes()),
-                Work::Var(v) => put_var(&mut self.out, v),
-                Work::Sym(s) => self.identity_symbol(s)?,
-                Work::StringLit(id) => {
-                    let (_, bytes) = self.ast.strings.get(id);
-                    put_bytes(&mut self.out, bytes);
-                }
-                Work::Ent { d, moved } => self.step_ent(d, moved)?,
-                Work::Args(l) => self.step_args(l)?,
-                Work::Ty(q) => self.step_ty(q)?,
-                Work::Value(v) => self.step_value(v)?,
-                Work::Expr(e) => self.step_expr(e)?,
-                Work::OptExpr(e) => {
-                    self.out.push(u8::from(e.is_some()));
-                    if let Some(expr) = e {
-                        self.work.push(Work::Expr(expr));
+                Work::FinishMemoDecl { key, start, start_steps, start_unmemo } => {
+                    if self.unmemoizable_hits == start_unmemo {
+                        let len = self.out.len() - start;
+                        let sub_steps = self.steps.saturating_sub(start_steps);
+                        self.memo_decl.insert(key, MemoSpan { start, len, steps: sub_steps });
                     }
                 }
-                Work::Nns(nns) => self.step_nns(nns)?,
-                Work::UsingScope(nns) => self.step_using_scope(nns)?,
-                Work::Head(head) => self.step_head(head)?,
-                Work::TemplateName(name) => self.step_template_name(name)?,
-                Work::WrittenName(d) => self.step_written_name(d)?,
-                Work::Shadow { d, using, moved } => self.step_shadow(d, using, moved)?,
-                Work::Function { pattern, templated, moved } => {
-                    self.step_function(pattern, templated, moved);
+                Work::FinishMemoType { key, start, start_steps, start_unmemo } => {
+                    if self.unmemoizable_hits == start_unmemo {
+                        let len = self.out.len() - start;
+                        let sub_steps = self.steps.saturating_sub(start_steps);
+                        self.memo_type.insert(key, MemoSpan { start, len, steps: sub_steps });
+                    }
                 }
-                Work::FnSig { pattern, templated, overload_only } => {
-                    self.step_function_signature(pattern, templated, overload_only)?;
-                }
-                Work::PtrBase(base) => self.step_ptr_base(base)?,
-                Work::Reflectee(r) => self.step_reflectee(r)?,
-                Work::PopActive(node) => {
-                    self.active.remove(&node);
-                }
-                Work::PushInstAncestor(d) => {
-                    self.inst_ancestors.push(d);
-                }
-                Work::PopInstAncestor => {
-                    self.inst_ancestors.pop();
-                }
-                Work::PopRequirement => {
-                    self.requirements.pop();
+                other => {
+                    self.steps = self.steps.saturating_add(1);
+                    if self.steps > MAX_CLIENT_WORK_STEPS || self.out.len() > MAX_CLIENT_KEY_BYTES {
+                        return None;
+                    }
+                    match other {
+                        Work::Byte(b) => self.out.push(b),
+                        Work::U32(v) => put_u32(&mut self.out, v),
+                        Work::U64(v) => self.out.extend_from_slice(&v.to_le_bytes()),
+                        Work::Var(v) => put_var(&mut self.out, v),
+                        Work::Sym(s) => self.identity_symbol(s)?,
+                        Work::StringLit(id) => {
+                            let (_, bytes) = self.ast.strings.get(id);
+                            put_bytes(&mut self.out, bytes);
+                        }
+                        Work::Ent { d, moved } => self.step_ent(d, moved)?,
+                        Work::Args(l) => self.step_args(l)?,
+                        Work::Ty(q) => self.step_ty(q)?,
+                        Work::Value(v) => self.step_value(v)?,
+                        Work::Expr(e) => self.step_expr(e)?,
+                        Work::OptExpr(e) => {
+                            self.out.push(u8::from(e.is_some()));
+                            if let Some(expr) = e {
+                                self.work.push(Work::Expr(expr));
+                            }
+                        }
+                        Work::Nns(nns) => self.step_nns(nns)?,
+                        Work::UsingScope(nns) => self.step_using_scope(nns)?,
+                        Work::Head(head) => self.step_head(head)?,
+                        Work::TemplateName(name) => self.step_template_name(name)?,
+                        Work::WrittenName(d) => self.step_written_name(d)?,
+                        Work::Shadow { d, using, moved } => self.step_shadow(d, using, moved)?,
+                        Work::Function { pattern, templated, moved } => {
+                            self.step_function(pattern, templated, moved);
+                        }
+                        Work::FnSig { pattern, templated, overload_only } => {
+                            self.step_function_signature(pattern, templated, overload_only)?;
+                        }
+                        Work::PtrBase(base) => self.step_ptr_base(base)?,
+                        Work::Reflectee(r) => self.step_reflectee(r)?,
+                        Work::PopActive(node) => {
+                            self.active.remove(&node);
+                        }
+                        Work::PushInstAncestor(d) => {
+                            self.inst_ancestors.push(d);
+                        }
+                        Work::PopInstAncestor => {
+                            self.inst_ancestors.pop();
+                        }
+                        Work::PopRequirement => {
+                            self.requirements.pop();
+                        }
+                        Work::FinishMemoDecl { .. } | Work::FinishMemoType { .. } => unreachable!(),
+                    }
+                    #[cfg(test)]
+                    {
+                        if self.work.len() > self.peak_work {
+                            self.peak_work = self.work.len();
+                        }
+                    }
+                    if self.out.len() > MAX_CLIENT_KEY_BYTES
+                        || self.work.len() > MAX_CLIENT_WORK_QUEUE
+                    {
+                        return None;
+                    }
                 }
             }
         }
@@ -321,6 +403,18 @@ impl<'a> IdentityCx<'a> {
         moved.map(Some)
     }
 
+    #[inline]
+    fn replay_memo(&mut self, span: MemoSpan) -> Option<()> {
+        self.steps = self.steps.saturating_add(span.steps);
+        if self.steps > MAX_CLIENT_WORK_STEPS
+            || self.out.len().saturating_add(span.len) > MAX_CLIENT_KEY_BYTES
+        {
+            return None;
+        }
+        self.out.extend_from_within(span.start..span.start + span.len);
+        Some(())
+    }
+
     fn step_ent(&mut self, d: DeclId, moved: Option<bool>) -> Option<()> {
         let ast = self.ast;
         let is_shadow = ast.shadow_using(d).is_some();
@@ -330,10 +424,17 @@ impl<'a> IdentityCx<'a> {
             self.out.push(ENT_TU);
             return Some(());
         }
+        let memo_key = (canonical, moved);
+        if let Some(&span) = self.memo_decl.get(&memo_key) {
+            return self.replay_memo(span);
+        }
         let active_node = ActiveNode::Decl(canonical, moved);
         if !self.active.insert(active_node) {
             return None;
         }
+        let start = self.out.len();
+        let start_steps = self.steps;
+        let start_unmemo = self.unmemoizable_hits;
         let mark = self.work.len();
         if is_shadow {
             self.push_identity_decl(canonical, moved)?;
@@ -361,6 +462,7 @@ impl<'a> IdentityCx<'a> {
             }
         }
         self.work.push(Work::PopActive(active_node));
+        self.work.push(Work::FinishMemoDecl { key: memo_key, start, start_steps, start_unmemo });
         self.reverse_from(mark);
         Some(())
     }
@@ -411,6 +513,7 @@ impl<'a> IdentityCx<'a> {
         }
 
         if kind == DeclKind::BuiltinTemplate {
+            self.unmemoizable_hits = self.unmemoizable_hits.saturating_add(1);
             let &inst = self.inst_ancestors.first()?;
             if !self.allow_inst_builtin || !self.inst_signature_free_of_builtin_template(inst) {
                 return None;
@@ -955,18 +1058,33 @@ impl<'a> IdentityCx<'a> {
         let ast = self.ast;
         let types = &ast.types;
         let c = types.canonical(q);
+        let view = types.view(c.ty());
+        match view {
+            TypeView::Builtin(b) => {
+                self.out.extend_from_slice(&[c.quals_bits(), TY_BUILTIN, b as u8]);
+                return Some(());
+            }
+            TypeView::BitInt { signed, width, .. } => {
+                self.out.extend_from_slice(&[c.quals_bits(), TY_BITINT, u8::from(signed)]);
+                put_u32(&mut self.out, width);
+                return Some(());
+            }
+            _ => {}
+        }
+        if let Some(&span) = self.memo_type.get(&c) {
+            return self.replay_memo(span);
+        }
         let active_node = ActiveNode::Type(c.ty());
         if !self.active.insert(active_node) {
             return None;
         }
+        let start = self.out.len();
+        let start_steps = self.steps;
+        let start_unmemo = self.unmemoizable_hits;
         self.out.push(c.quals_bits());
         let mark = self.work.len();
-        match types.view(c.ty()) {
-            TypeView::Builtin(b) => self.out.extend_from_slice(&[TY_BUILTIN, b as u8]),
-            TypeView::BitInt { signed, width, .. } => {
-                self.out.extend_from_slice(&[TY_BITINT, u8::from(signed)]);
-                put_u32(&mut self.out, width);
-            }
+        match view {
+            TypeView::Builtin(_) | TypeView::BitInt { .. } => unreachable!(),
             TypeView::Pointer(p) => {
                 self.out.push(TY_POINTER);
                 self.work.push(Work::Ty(p));
@@ -993,25 +1111,7 @@ impl<'a> IdentityCx<'a> {
                 self.out.push(TY_INCOMPLETE_ARRAY);
                 self.work.push(Work::Ty(e));
             }
-            TypeView::Function(p) => {
-                let exc = match types.exc_spec(&p) {
-                    ExcSpec::None => 0,
-                    ExcSpec::Nothrow => 1,
-                    _ => return None,
-                };
-                if p.info().param_abis() != 0 {
-                    return None;
-                }
-                self.out.push(TY_FUNCTION);
-                self.work.push(Work::Ty(p.ret()));
-                let params = types.params(&p);
-                self.work.push(Work::U32(u32::try_from(params.len()).ok()?));
-                for &t in params {
-                    self.work.push(Work::Ty(t));
-                }
-                self.work.push(Work::U32(p.info().bits()));
-                self.work.push(Work::Byte(exc));
-            }
+            TypeView::Function(p) => self.push_function_ty(p)?,
             TypeView::Record(r) => {
                 self.out.push(TY_RECORD);
                 self.work.push(Work::Ent { d: r, moved: None });
@@ -1037,7 +1137,30 @@ impl<'a> IdentityCx<'a> {
             other => self.push_dependent_ty(other)?,
         }
         self.work.push(Work::PopActive(active_node));
+        self.work.push(Work::FinishMemoType { key: c, start, start_steps, start_unmemo });
         self.reverse_from(mark);
+        Some(())
+    }
+
+    fn push_function_ty(&mut self, p: kiln_ast::types::FuncProto) -> Option<()> {
+        let types = &self.ast.types;
+        let exc = match types.exc_spec(&p) {
+            ExcSpec::None => 0,
+            ExcSpec::Nothrow => 1,
+            _ => return None,
+        };
+        if p.info().param_abis() != 0 {
+            return None;
+        }
+        self.out.push(TY_FUNCTION);
+        self.work.push(Work::Ty(p.ret()));
+        let params = types.params(&p);
+        self.work.push(Work::U32(u32::try_from(params.len()).ok()?));
+        for &t in params {
+            self.work.push(Work::Ty(t));
+        }
+        self.work.push(Work::U32(p.info().bits()));
+        self.work.push(Work::Byte(exc));
         Some(())
     }
 

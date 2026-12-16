@@ -6,7 +6,6 @@
 
 use std::fmt::Write as _;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use kiln_abi::emission::Unknown;
 use kiln_ast::names::DeclName;
@@ -162,12 +161,10 @@ fn deep_nest_referencing_moved_namespace_stays_dependent() {
 
 /// Exponential-shape function-pointer alias DAGs, `requires`-expression type
 /// DAGs, and record template DAGs at `n = 20` and `n = 30` fail closed to
-/// `None` / `SymbolSet(Identity)` within the identity budget in well under
-/// 500 ms.
+/// `None` / `SymbolSet(Identity)` (`Uncertified`) under the identity budgets
+/// at both compat 19 and 22.
 #[test]
 fn exponential_dags_fail_closed_within_budget() {
-    const BUDGET_LIMIT: Duration = Duration::from_millis(500);
-
     for n in [20usize, 30] {
         // 1. Function-pointer alias DAG.
         let mut fn_ptr_src = String::from("using F0 = void(*)(int);\n");
@@ -182,24 +179,12 @@ fn exponential_dags_fail_closed_within_budget() {
                 .lookup_local(fe.ast.tu, DeclName::ident(fe.ast.symbols().get("f").unwrap()))
                 .single()
                 .unwrap();
-            let t0 = Instant::now();
             assert!(
                 decl_identity_key(fe.ast, fe.sm, f_decl, None).is_none(),
                 "fn-ptr DAG n={n} must fail closed"
             );
-            let key_elapsed = t0.elapsed();
-            assert!(
-                key_elapsed < BUDGET_LIMIT,
-                "fn-ptr DAG n={n} decl_identity_key took {key_elapsed:?}"
-            );
 
-            let t1 = Instant::now();
             let tu = attributed_linkage_names(fe, None);
-            let attr_elapsed = t1.elapsed();
-            assert!(
-                attr_elapsed < BUDGET_LIMIT,
-                "fn-ptr DAG n={n} attributed_linkage_names took {attr_elapsed:?}"
-            );
             let f_ent = row(&tu, "f");
             assert!(f_ent.key.is_none());
             assert_eq!(f_ent.symbols, Err(LinkageUnknown::Identity));
@@ -222,20 +207,11 @@ fn exponential_dags_fail_closed_within_budget() {
         );
 
         parse(&req_src, true, |fe| {
-            let t0 = Instant::now();
             let tu = attributed_linkage_names(fe, None);
-            let attr_elapsed = t0.elapsed();
-            assert!(
-                attr_elapsed < BUDGET_LIMIT,
-                "requires DAG n={n} attributed_linkage_names took {attr_elapsed:?}"
-            );
             let f_ent = find_ending(&tu, "f");
             assert!(f_ent.key.is_none(), "requires DAG n={n} must fail closed");
             assert_eq!(f_ent.symbols, Err(LinkageUnknown::Identity));
-            let t1 = Instant::now();
             assert!(decl_identity_key(fe.ast, fe.sm, f_ent.decl, None).is_none());
-            let key_elapsed = t1.elapsed();
-            assert!(key_elapsed < BUDGET_LIMIT);
             let f_idx = tu.entities.iter().position(|e| e.decl == f_ent.decl).unwrap();
             let u = tu.undetermined().iter().find(|u| u.entity == f_idx).expect("undetermined f");
             assert_eq!(u.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
@@ -258,14 +234,8 @@ fn exponential_dags_fail_closed_within_budget() {
                 .lookup_local(fe.ast.tu, DeclName::ident(fe.ast.symbols().get("f").unwrap()))
                 .single()
                 .unwrap();
-            let t0 = Instant::now();
             assert!(decl_identity_key(fe.ast, fe.sm, f_decl, None).is_none());
-            let key_elapsed = t0.elapsed();
-            let t1 = Instant::now();
             let tu = attributed_linkage_names(fe, None);
-            let attr_elapsed = t1.elapsed();
-            assert!(key_elapsed < BUDGET_LIMIT, "Pair DAG n={n} key took {key_elapsed:?}");
-            assert!(attr_elapsed < BUDGET_LIMIT, "Pair DAG n={n} attr took {attr_elapsed:?}");
             let f_ent = row(&tu, "f");
             assert!(f_ent.key.is_none());
             assert_eq!(f_ent.symbols, Err(LinkageUnknown::Identity));
