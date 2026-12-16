@@ -61,8 +61,9 @@ mod placement;
 pub use placement::{
     A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
     AssumedObservedArms, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
-    ExternalMacroUnknown, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
-    PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
+    ExternalMacroUnknown, MacroCommandOrigin, MacroDirectiveKind, MacroDirectiveSite,
+    MacroUnknownCause, MacroUnknownProvenance, NonNeutralMacroProvenance, NonNeutralMacroReason,
+    Placement, PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
     PlacementHazardReport, PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite,
     UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
     external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,

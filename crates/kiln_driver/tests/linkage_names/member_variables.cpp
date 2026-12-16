@@ -23,6 +23,12 @@ int const *p = &Const::n<int>;
 struct Partial { template<class T> static int n; };
 template<class T> int Partial::n<T*>;
 int read_partial() { return Partial::n<int*>; }
+template<class U> struct CT { template<class T> static int m; };
+template<class U> template<class T> int CT<U>::m<T*>;
+int r_ct() { return CT<int>::m<long*>; }
+template<class U> struct CD { template<class T> static int m; template<class T> static int m<T*>; };
+template<class U> template<class T> int CD<U>::m<T*>;
+int r_cd() { return CD<int>::m<long*>; }
 struct Selected { template<class T> static int n; };
 template<class T> int Selected::n<T*> = 8;
 int read_selected() { return Selected::n<int*>; }
