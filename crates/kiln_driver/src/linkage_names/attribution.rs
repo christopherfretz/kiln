@@ -107,7 +107,10 @@ pub struct Undetermined {
     /// Keys after the requested rename or selective move. With no projection
     /// these are in the parsed image too (post-edit keys on a post-edit parse).
     pub projected_keys: DependencyBound,
-    /// Exact ABI spellings in the parsed image, when available.
+    /// Exact ABI spellings in the parsed image, when available. For an
+    /// `Emission::Unknown(Unknown::AnonymousSubobject)` entity or group, this
+    /// holds the group's potential ABI spellings (a conservative superset of
+    /// what codegen emits; deleted defaulted operations emit no symbol).
     pub original_names: Option<Arc<[Box<str>]>>,
     /// Exact ABI spellings after projection, when independently established.
     /// An identity projection alone does not remangle an edited declaration.
