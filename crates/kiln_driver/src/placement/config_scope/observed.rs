@@ -334,7 +334,14 @@ pub(super) fn neutrality(
     if scope.has_bmi_image || scope.defined_in_macro != super::DefinedInMacro::Absent {
         return None;
     }
-    scope.definition_credits.get(name).cloned()
+    let mut credit = scope.definition_credits.get(name)?.clone();
+    if !scope.hosted_stdint_a6_deps.is_none() {
+        if !scope.hosted_stdint_a6_deps.is_admissible() {
+            return None;
+        }
+        credit.merge(&scope.hosted_stdint_a6_deps);
+    }
+    Some(credit)
 }
 
 impl NameTable {

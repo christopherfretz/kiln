@@ -1491,6 +1491,9 @@ enum DefinedInMacro {
 struct NameTable {
     /// After closure, only for direct uses in running text.
     numeric_mentions: FxHashMap<Symbol, A6Deps>,
+    /// A6 receipts for shipped resource `<stdint.h>` freestanding `#else`
+    /// definitions excluded during conditional reachability (WP-5393).
+    hosted_stdint_a6_deps: A6Deps,
     macro_sites: provenance::Sites,
     /// Second view of the same names, created only for A6 queries.
     observed: Option<Box<NameTable>>,
@@ -1533,6 +1536,7 @@ impl NameTable {
     fn new() -> Self {
         Self {
             numeric_mentions: FxHashMap::default(),
+            hosted_stdint_a6_deps: A6Deps::None,
             macro_sites: provenance::Sites::default(),
             observed: None,
             a7: None,
@@ -4319,6 +4323,9 @@ pub(crate) struct ConfigScopeIndex {
     /// Lazily built R4 H3 numeric-fallback proofs, initialized via
     /// `NeutralityIndex::new` only on the first R4 H3 gap hit for a candidate.
     numeric_fallback_proofs: OnceLock<FxHashMap<String, A6Deps>>,
+    /// A6 receipts for shipped resource `<stdint.h>` freestanding `#else`
+    /// definitions excluded during Step 7 conditional reachability (WP-5393).
+    hosted_stdint_a6_deps: A6Deps,
     conditional_members: FxHashMap<String, conditional_last_member::ClosedChain>,
 }
 
@@ -6729,6 +6736,7 @@ impl ConfigScopeIndex {
                 numeric_fallback_candidates: FxHashSet::default(),
                 numeric_fallback_unread_inc_a6: A6Deps::None,
                 numeric_fallback_proofs: OnceLock::new(),
+                hosted_stdint_a6_deps: A6Deps::None,
                 conditional_members: FxHashMap::default(),
             };
         };
@@ -7055,6 +7063,8 @@ impl ConfigScopeIndex {
                     wrappers: &ft_wrappers,
                     systems: &tu_system_instances,
                     scratch: Some(&skipped_cache.scratch_sm),
+                    arms: &cond_arm_map,
+                    allow_hosted_stdint_a6: enable_observed,
                 },
             );
             ft_wrappers.retain(|id, _| !table.entries[id].is_open());
@@ -7693,6 +7703,7 @@ impl ConfigScopeIndex {
             numeric_fallback_candidates,
             numeric_fallback_unread_inc_a6,
             numeric_fallback_proofs: OnceLock::new(),
+            hosted_stdint_a6_deps: table.hosted_stdint_a6_deps,
             conditional_members,
         }
     }
@@ -8266,6 +8277,20 @@ fn check_index(
     };
 
     let mut evidence = Step7Evidence::default();
+    if !cs.hosted_stdint_a6_deps.is_none() {
+        if !options.a6_observed_configurations || !cs.hosted_stdint_a6_deps.is_admissible() {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(simple_hazard(
+                    PlacementReason::UnknownText,
+                    PlacementHazardRule::Step7Precheck,
+                    site_of_loc(sm, at),
+                ));
+                return Ok(Step7Evidence::default());
+            }
+            return Err((PlacementReason::UnknownText, HazardCause::Other));
+        }
+        evidence.record_a6(&cs.hosted_stdint_a6_deps);
+    }
 
     // R1 + R2 + R3 for `[floor.unwrap_or(base), at)` in the queried instance.
     evidence.merge(&check_instance_in_span_exempt(
@@ -19648,6 +19673,7 @@ mod tests {
             numeric_fallback_candidates: FxHashSet::default(),
             numeric_fallback_unread_inc_a6: A6Deps::None,
             numeric_fallback_proofs: OnceLock::new(),
+            hosted_stdint_a6_deps: A6Deps::None,
             conditional_members: FxHashMap::default(),
         };
         let default_opts = PlacementOptions::off();
@@ -19974,6 +20000,7 @@ mod tests {
                 numeric_fallback_candidates: candidates,
                 numeric_fallback_unread_inc_a6: A6Deps::None,
                 numeric_fallback_proofs: proofs,
+                hosted_stdint_a6_deps: A6Deps::None,
                 conditional_members: FxHashMap::default(),
             }
         };
@@ -20195,6 +20222,7 @@ mod tests {
             numeric_fallback_candidates: FxHashSet::default(),
             numeric_fallback_unread_inc_a6: A6Deps::None,
             numeric_fallback_proofs: OnceLock::new(),
+            hosted_stdint_a6_deps: A6Deps::None,
             conditional_members: FxHashMap::default(),
         };
 

@@ -4044,22 +4044,29 @@ The position must satisfy each step in order.
        the live platform definitions preceding the site. Otherwise use all
        read user and platform definitions, live and skipped, including
        this command's object-like and function-like `-D` replacements
-       (WP-5364) — except that definitions strictly inside the freestanding
+       (WP-5364) — except that under observed-configuration assumption A6
+       (`PlacementOptions::a6_observed_configurations`, with no preprocessing
+       errors), definitions strictly inside the untaken freestanding
        `#else..#endif` arm of the shipped resource `<stdint.h>` wrapper are
-       excluded when that arm is provably unreachable under A2' + A3'
-       (WP-5393): `__STDC_HOSTED__` has only `<built-in>` definition(s) and
-       is closed and unmutated (no user test, `-D`/`-U`, `#undef`,
-       `push_macro`/`pop_macro`, invalidation, or prefix definition),
+       excluded from reach when `__STDC_HOSTED__` has only `<built-in>`
+       definition(s) and is closed and unmutated (no user test, `-D`/`-U`,
+       `#undef`, `push_macro`/`pop_macro`, invalidation, or prefix definition),
        `__has_include_next` is likewise closed and unmutated with no
        definitions, the file text matches the shipped resource `<stdint.h>`
        wrapper verbatim, and across all recorded conditional rows in that
        file the hosted dispatch `#if __STDC_HOSTED__ && __has_include_next(<stdint.h>)`
-       was taken at least once (with `#else` `NotTaken` and `#endif` `Closes`)
-       and never had `#else` `Taken` or `#if` `NotTaken`. Under freestanding
-       compilation or any mutation/test of `__STDC_HOSTED__` or
-       `__has_include_next`, the `#else` definitions remain in reach (so
-       two-level suffix pasting such as `__int_c(v, __int64_c_suffix)` still
-       reaches and opens the suffix token). They contribute identifiers and paste pieces through
+       was taken at least once (with `#else` `NotTaken`, `#endif` `Closes`,
+       and a stably identified non-live arm target) and never had `#else`
+       `Taken` or `#if` `NotTaken` (WP-5393). Whenever reach actually skips
+       such a definition under A6, that untaken `#else` arm is recorded in
+       `AssumedObservedArms` (matching `numeric_fallback`'s receipt of the
+       same arm) and sets `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`
+       on both placement and `observed::neutrality` answers. With A6 off, or
+       under freestanding compilation or any mutation/test of
+       `__STDC_HOSTED__` or `__has_include_next`, the `#else` definitions
+       remain in reach (so two-level suffix pasting such as
+       `__int_c(v, __int64_c_suffix)` still reaches and opens the suffix
+       token). They contribute identifiers and paste pieces through
        aliases and pasted names too. Neither `-D` nor `-U` binds a name.
        When the complete test is the bare name of a command-line macro
        and all its definitions are function-like, the name is tested but

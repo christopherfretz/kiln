@@ -6,8 +6,9 @@ use std::path::Path;
 use std::process::Command;
 
 use super::{
-    AssumedExternalMacros, AssumedObservedArms, PlacementHazardRule, PlacementOptions,
-    PpRecordScope, Unit, WaivedArmTarget, before, compile_with_clang, placement_hazards, scratch,
+    AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality, PlacementAssumptions,
+    PlacementHazardRule, PlacementOptions, PpRecordScope, R, Unit, WaivedArmTarget, before,
+    compile_with_clang, external_macro_neutrality_with_options, placement_hazards, scratch,
 };
 
 const RESOURCE_STDINT: &str = include_str!("../../../../resource/include/stdint.h");
@@ -100,12 +101,36 @@ fn run_hosted_unit(
     }
 }
 
+fn assert_no_r2_hazards(u: &Unit<'_>, cut: usize, po: &PlacementOptions) {
+    let report = placement_hazards(u.ast, u.sm, u.pp, u.main, u32::try_from(cut).unwrap(), po);
+    assert_eq!(report.blocking_hazards().count(), 0);
+    assert_eq!(
+        report.hazards.iter().filter(|h| h.rule == PlacementHazardRule::R2UnstableMacro).count(),
+        0
+    );
+}
+
+fn assert_has_resource_stdint_else(arms: &AssumedObservedArms, ctx: &str) {
+    let AssumedObservedArms::Known(set) = arms else {
+        panic!("{ctx}: expected Known A6 arms containing resource stdint.h #else, got {arms:?}");
+    };
+    assert!(
+        set.iter().any(|t| matches!(
+            t,
+            WaivedArmTarget::ConditionalArm { file, condition_text, .. }
+            if file.ends_with("resource/include/stdint.h") && condition_text == "#else"
+        )),
+        "{ctx}: expected resource stdint.h #else arm in A6 receipt: {set:?}"
+    );
+}
+
 /// Positive twin: skipped `#include` before `<stdint.h>` transitively reaches
 /// `#if SIZE_MAX > UINT32_MAX` and rescans an already-entered `data_types.h`
-/// fallback `#define UINT64_MAX`. Under hosted mode with closed
-/// `__STDC_HOSTED__`, `L` stays closed (`INT64_C(1)` has zero `R2UnstableMacro`
-/// hazards), and `numeric_fallback::index_mentions` deduplicates the rescanned
-/// `data_types.h` fallback site.
+/// fallback `#define UINT64_MAX`. Under A6 with hosted resource `<stdint.h>`,
+/// `L` stays closed (`INT64_C(1)` has zero `R2UnstableMacro` hazards),
+/// `AssumedObservedArms` receipts the resource `<stdint.h>` `#else` arm, and
+/// `numeric_fallback::index_mentions` deduplicates the rescanned `data_types.h`
+/// fallback site. With A6 off, the cut stays refused.
 #[test]
 fn wp5393_hosted_skipped_header_limits_and_suffix_admit() {
     let dir = scratch::scratch("wp5393-admit");
@@ -122,7 +147,7 @@ fn wp5393_hosted_skipped_header_limits_and_suffix_admit() {
     )
     .unwrap();
 
-    // Case A: pure hosted reachability pruning (both Structure and Full).
+    // Case A: hosted reachability pruning under A6 (both Structure and Full).
     let src_a = r#"#define SKIP_OPT
 #include "opt_loader.h"
 #include "data_types.h"
@@ -135,23 +160,25 @@ int stay();
 "#;
     for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
         run_hosted_unit(&dir, RESOURCE_STDINT, &[], src_a, scope, |u, cut| {
+            // With A6 OFF, resource stdint `#else` is NOT excluded, so `L` opens and refuses.
+            let a6_off = u.at_opts(cut, &PlacementOptions::with_a5_discover_all());
+            assert!(
+                matches!(a6_off, Err(R::ConditionalArmChangesScope { .. })),
+                "Case A {scope:?} A6 off must refuse: {a6_off:?}"
+            );
+
             let po = discover();
             let ev = u.at_opts(cut, &po).unwrap_or_else(|e| panic!("Case A {scope:?}: {e:?}"));
             assert_eq!(ev.placement.opening, u.ns("legacy"));
+            assert!(
+                ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                "Case A {scope:?}: expected A6 assumption"
+            );
+            assert_has_resource_stdint_else(&ev.assumed_observed_arms, "Case A");
             if let AssumedExternalMacros::Known(names) = &ev.assumed_external_macros {
                 assert!(!names.contains("L"), "L must stay closed: {names:?}");
             }
-            let report =
-                placement_hazards(u.ast, u.sm, u.pp, u.main, u32::try_from(cut).unwrap(), &po);
-            assert_eq!(report.blocking_hazards().count(), 0);
-            assert_eq!(
-                report
-                    .hazards
-                    .iter()
-                    .filter(|h| h.rule == PlacementHazardRule::R2UnstableMacro)
-                    .count(),
-                0
-            );
+            assert_no_r2_hazards(u, cut, &po);
         });
     }
 
@@ -199,16 +226,7 @@ int stay();
             )),
             "expected resource stdint.h #else arm in A6 receipt: {arms:?}"
         );
-        let report = placement_hazards(u.ast, u.sm, u.pp, u.main, u32::try_from(cut).unwrap(), &po);
-        assert_eq!(report.blocking_hazards().count(), 0);
-        assert_eq!(
-            report
-                .hazards
-                .iter()
-                .filter(|h| h.rule == PlacementHazardRule::R2UnstableMacro)
-                .count(),
-            0
-        );
+        assert_no_r2_hazards(u, cut, &po);
     });
 }
 
@@ -484,4 +502,143 @@ int stay();
     run("undef_types.h", false, "skipped_undef");
     run("func_types.h", false, "function_like_shape");
     run("diff_body_types.h", false, "different_body");
+}
+
+/// Minimal A6-off vs A6-on twin: hostedness (`-ffreestanding`) is not pinned
+/// by A2'/A3', so with `PlacementOptions::default()` (A6 off) the skipped
+/// `#if SIZE_MAX > UINT32_MAX` before `<stdint.h>` still opens `L` and refuses
+/// `INT64_C(1)` with `ConditionalArmChangesScope` / `R2UnstableMacro`, whereas
+/// with `PlacementOptions::with_a6()` (and `discover()`) it admits `Ok` and
+/// receipts the resource `<stdint.h>` `#else` arm in `AssumedObservedArms`.
+#[test]
+fn wp5393_a6_gate_and_resource_stdint_else_receipt() {
+    let dir = scratch::scratch("wp5393-a6-gate");
+    std::fs::write(
+        dir.join("small_vec.h"),
+        "#ifndef SV_H\n#define SV_H\n#include <stdint.h>\n#if SIZE_MAX > UINT32_MAX\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("opt_loader.h"),
+        "#ifndef SKIP_OPT\n#include \"small_vec.h\"\n#endif\n",
+    )
+    .unwrap();
+    let src = r#"#define SKIP_OPT
+#include "opt_loader.h"
+#include <stdint.h>
+namespace legacy {
+int64_t a() { return INT64_C(1); }
+int stay();
+}
+"#;
+
+    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+        run_hosted_unit(&dir, RESOURCE_STDINT, &[], src, scope, |u, cut| {
+            // A6 OFF: must refuse with ConditionalArmChangesScope + R2UnstableMacro.
+            let off_opts = PlacementOptions::default();
+            let off_res = u.at_opts(cut, &off_opts);
+            assert!(
+                matches!(off_res, Err(R::ConditionalArmChangesScope { .. })),
+                "{scope:?} A6 off must refuse with ConditionalArmChangesScope, got {off_res:?}"
+            );
+            let off_report = placement_hazards(
+                u.ast,
+                u.sm,
+                u.pp,
+                u.main,
+                u32::try_from(cut).unwrap(),
+                &off_opts,
+            );
+            assert!(
+                off_report
+                    .blocking_hazards()
+                    .any(|h| h.rule == PlacementHazardRule::R2UnstableMacro),
+                "{scope:?} A6 off must report blocking R2UnstableMacro: {:?}",
+                off_report.hazards
+            );
+
+            // A6 ON (both standalone `with_a6()` and `discover()`): must admit
+            // and receipt the resource `<stdint.h>` `#else` arm.
+            for (label, po) in [("with_a6", PlacementOptions::with_a6()), ("discover", discover())]
+            {
+                let ev = u
+                    .at_opts(cut, &po)
+                    .unwrap_or_else(|e| panic!("{scope:?} {label} must admit: {e:?}"));
+                assert_eq!(ev.placement.opening, u.ns("legacy"));
+                assert!(
+                    ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                    "{scope:?} {label}: missing A6 assumption"
+                );
+                assert_has_resource_stdint_else(&ev.assumed_observed_arms, label);
+                let report =
+                    placement_hazards(u.ast, u.sm, u.pp, u.main, u32::try_from(cut).unwrap(), &po);
+                assert_eq!(report.blocking_hazards().count(), 0);
+                assert_eq!(
+                    report
+                        .hazards
+                        .iter()
+                        .filter(|h| h.rule == PlacementHazardRule::R2UnstableMacro)
+                        .count(),
+                    0
+                );
+            }
+        });
+    }
+}
+
+/// Per-command neutrality twin: when `observed::neutrality` certifies a user
+/// macro under A6 on a TU whose `cond_reach` excluded the resource `<stdint.h>`
+/// `#else` arm, `external_macro_neutrality_with_options` refuses with A6 off
+/// and charges the resource `<stdint.h>` `#else` arm in `AssumedObservedArms`
+/// with A6 on.
+#[test]
+fn wp5393_observed_neutrality_charges_resource_stdint_else_arm() {
+    let dir = scratch::scratch("wp5393-neutrality");
+    std::fs::write(dir.join("small_vec.h"), SMALL_VEC_H).unwrap();
+    std::fs::write(
+        dir.join("opt_loader.h"),
+        "#ifndef SKIP_OPT\n#include \"small_vec.h\"\n#endif\n",
+    )
+    .unwrap();
+    let src = r#"#define SKIP_OPT
+#include "opt_loader.h"
+#include <stdint.h>
+#if 1
+#define USER_TAG 1
+#else
+#define USER_TAG namespace evil {
+#endif
+namespace legacy {
+int64_t a() { return INT64_C(1); }
+int v = USER_TAG;
+int stay();
+}
+"#;
+    run_hosted_unit(&dir, RESOURCE_STDINT, &[], src, PpRecordScope::Full, |u, _cut| {
+        let off = external_macro_neutrality_with_options(
+            u.ast,
+            u.sm,
+            u.pp,
+            "USER_TAG",
+            &PlacementOptions::default(),
+        );
+        assert!(
+            matches!(off.verdict, ExternalMacroNeutrality::Unknown(_)),
+            "USER_TAG with A6 off must be Unknown, got {off:?}"
+        );
+        let on = external_macro_neutrality_with_options(
+            u.ast,
+            u.sm,
+            u.pp,
+            "USER_TAG",
+            &PlacementOptions::with_a6(),
+        );
+        assert_eq!(
+            on.verdict,
+            ExternalMacroNeutrality::HeadNeutral,
+            "USER_TAG with A6 on must be HeadNeutral: {on:?}"
+        );
+        assert!(on.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        assert_has_resource_stdint_else(&on.assumed_observed_arms, "observed::neutrality USER_TAG");
+    });
 }
