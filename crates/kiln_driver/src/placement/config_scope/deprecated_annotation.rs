@@ -51,7 +51,7 @@ pub(super) fn live_candidate(syms: &Interner, def: &MacroDef) -> bool {
 /// close without observed-arm credit. The full proof still checks for
 /// helper exclusions and all direct and indirect uses.
 pub(super) fn direct_candidate(index: &NeutralityIndex<'_>, name: &str) -> bool {
-    !index.skipped_define_names.contains(name)
+    !index.skipped_defines.contains_key(name)
         && index.defs_by_name.get(name).is_some_and(|defs| {
             defs.iter().any(|d| !d.def.is_builtin() && live_candidate(index.syms, &d.def))
         })

@@ -8,7 +8,7 @@ use super::{
     FxHashMap, FxHashSet, Interner, Punct, SourceManager, Symbol, TokKind, Token, pieces::Pieces,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Atom {
     Ident(Symbol, bool),
     Number(Symbol),
@@ -116,7 +116,7 @@ impl PieceSet {
         }
     }
 
-    fn ids(&self) -> impl Iterator<Item = PieceId> + '_ {
+    pub(super) fn ids(&self) -> impl Iterator<Item = PieceId> + '_ {
         self.0.iter().enumerate().flat_map(|(i, &word)| {
             let mut bits = word;
             std::iter::from_fn(move || {
@@ -273,6 +273,8 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn finish(self) -> MacroClosure {
+        #[cfg(test)]
+        super::cond_reach::counts::GRAPHS.with(|c| c.set(c.get() + 1));
         let (names, mut nodes): (Vec<_>, Vec<_>) = self.nodes.into_iter().unzip();
         let mut spellers = vec![Vec::new(); self.vocab.spellings.len()];
         let mut all_flags = Flags::empty();
@@ -412,6 +414,10 @@ impl MacroClosure {
         self.names.binary_search_by(|s| s.as_ref().cmp(name)).ok().map(|i| MacroId(i as u32))
     }
 
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(AsRef::as_ref)
+    }
+
     pub(super) fn name(&self, m: MacroId) -> &str {
         &self.names[m.0 as usize]
     }
@@ -502,13 +508,28 @@ impl MacroClosure {
     /// A later piece can enable a split anywhere in a candidate name.
     pub(super) fn names_containing(&self, p: PieceId) -> &[MacroId] {
         let rows = self.substrings.get_or_init(|| {
+            // Only lengths represented at this leading byte can contribute
+            // a piece. Most positions in long predefine names have none.
+            let mut lengths = vec![Vec::new(); 256];
+            for piece in &self.vocab.spellings {
+                if let Some(&first) = piece.as_bytes().first() {
+                    lengths[usize::from(first)].push(piece.len());
+                }
+            }
+            for list in &mut lengths {
+                list.sort_unstable();
+                list.dedup();
+            }
             let mut rows = vec![Vec::new(); self.vocab.spellings.len()];
             for (i, name) in self.names.iter().enumerate() {
                 let m = MacroId(i as u32);
                 for (start, _) in name.char_indices() {
-                    for (offset, c) in name[start..].char_indices() {
-                        let end = start + offset + c.len_utf8();
-                        if let Some(id) = self.piece_id(&name[start..end]) {
+                    let tail = &name[start..];
+                    for &len in &lengths[usize::from(tail.as_bytes()[0])] {
+                        if len > tail.len() {
+                            break;
+                        }
+                        if let Some(id) = tail.get(..len).and_then(|s| self.piece_id(s)) {
                             let row = &mut rows[id.0 as usize];
                             if row.last() != Some(&m) {
                                 row.push(m);
@@ -533,6 +554,8 @@ impl MacroClosure {
         seen: &mut Seen,
         mut f: impl FnMut(MacroId),
     ) {
+        #[cfg(test)]
+        super::cond_reach::counts::TRAVERSALS.with(|c| c.set(c.get() + 1));
         let mut pending = FxHashSet::default();
         for p in set.ids() {
             pending.extend(self.names_containing(p).iter().copied());

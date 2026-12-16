@@ -923,7 +923,7 @@ fn is_strict_include_guard(
         && def_base == guard_base
         && sole_def.hash > opener.end
         && sole_def.hash < endif.hash
-        && !index.skipped_define_names.contains(guard_name)
+        && !index.skipped_defines.contains_key(guard_name)
         && !pp.undefs().iter().any(|r| index.syms.as_str(r.name) == guard_name)
         && !pp.skipped_macros().iter().any(|r| r.name() == Some(guard_name))
         && !index.has_push_pop(guard_name)

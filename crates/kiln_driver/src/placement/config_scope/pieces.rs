@@ -1,4 +1,4 @@
-//! Over-approximate identifier products of token pastes.
+//! Over-approximate identifier products of token pastes in a token fragment.
 use kiln_source::fx::FxHashSet;
 
 #[derive(Default)]
@@ -9,12 +9,10 @@ impl Pieces {
         self.0.insert(spelling.into());
     }
 
-    #[allow(dead_code, reason = "Used by the shared macro closure")]
     pub(super) fn contains(&self, spelling: &str) -> bool {
         self.0.contains(spelling)
     }
 
-    #[allow(dead_code, reason = "Used by the shared macro closure")]
     pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(AsRef::as_ref)
     }
@@ -44,6 +42,8 @@ impl Pieces {
 /// One bit per `(start, end)` substring makes union independent of chain length.
 const TARGET: &[u8; 7] = b"defined";
 
+/// One bit per (start, end) substring of `defined`, so union is independent
+/// of paste chain length.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DefinedPieces(u64);
 
