@@ -130,7 +130,12 @@ fn symbol_sets_match_objects() {
         assert_eq!(row(&tu, "Base").holds_key_function, Some(true));
         assert_eq!(row(&tu, "D").holds_key_function, Some(true));
         assert_eq!(row(&tu, "header").emission, Emission::Elsewhere(Elsewhere::GnuInline));
-        assert!(row(&tu, "header").defined_here);
+        assert!(row(&tu, "header").definition.is_some());
+        assert!(!row(&tu, "header").defined_here);
+        assert_eq!(actual["_Z6headeri"], 'U');
+        if let Some(native) = &clang {
+            assert_eq!(native["_Z6headeri"], 'U');
+        }
         assert!(row(&tu, "header").provider.is_none());
         assert_eq!(row(&tu, "client").provider_unit, tu.main_file);
         assert_eq!(row(&tu, "variable").emission, Emission::Always(Always::Retained));
@@ -205,6 +210,8 @@ fn symbol_sets_match_objects() {
 
 #[path = "linkage_names/member_variables.rs"]
 mod member_variables;
+#[path = "linkage_names/providers.rs"]
+mod providers;
 
 #[path = "linkage_names/tls.rs"]
 mod tls;
@@ -259,8 +266,20 @@ fn gnu_inline_c_body_is_not_a_definition_provider() {
             ),
             "{f:?}"
         );
-        assert!(f.defined_here);
+        assert!(f.definition.is_some() && !f.defined_here);
         assert_eq!(names(f), BTreeSet::from(["f"]));
+        let [symbol] = f.symbols.as_deref().unwrap() else { panic!("{f:?}") };
+        assert!(!symbol.defined_here && symbol.provider.is_none());
+        let obj = path.with_extension("o");
+        let compile = |cmd: &mut Command| {
+            run(cmd.args(["-std=gnu89", "-O0", "-c"]).arg(&path).arg("-o").arg(&obj));
+            assert_eq!(nm(&obj)["f"], 'U');
+        };
+        compile(Command::new(env!("CARGO_BIN_EXE_kiln")).arg(format!("-fclang-compat={compat}")));
+        let clang = format!("clang-{compat}");
+        if Command::new(&clang).arg("--version").output().is_ok() {
+            compile(&mut Command::new(clang));
+        }
     }
 }
 
@@ -487,5 +506,53 @@ fn check_instantiations(tu: &TuLinkage) {
             tu.entities.iter().any(|e| e.emission == state && names(e).contains(name)),
             "{name}"
         );
+    }
+}
+
+/// WP-5357, [temp.inst], [temp.constr.decl] and Itanium ABI §5.1.
+/// The unsatisfied member still has a candidate name. Only the called
+/// constrained members and function specializations occur in the object.
+#[test]
+fn expression_dependent_signatures_match_objects() {
+    let dir = scratch::scratch("dependent-signatures");
+    let path = dir.join("fixture.cpp");
+    let obj = dir.join("fixture.o");
+    std::fs::write(&path, include_str!("linkage_attribution/signatures.cpp")).unwrap();
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["-std=c++20", "-O0", "-c"])
+            .arg(format!("-fclang-compat={compat}"))
+            .arg(&path)
+            .arg("-o")
+            .arg(&obj));
+        let actual = nm(&obj);
+        let clang = format!("clang++-{compat}");
+        let reference = Command::new(&clang).arg("--version").output().ok().map(|_| {
+            run(Command::new(&clang)
+                .args(["-std=c++20", "-O0", "-c"])
+                .arg(&path)
+                .arg("-o")
+                .arg(&obj));
+            nm(&obj)
+        });
+        let mut checked = 0;
+        for e in &tu.entities {
+            let name = e.qualified_name.as_ref();
+            if !matches!(name, "construct" | "eq") && !name.ends_with(">::f") {
+                continue;
+            }
+            assert!(e.key.is_some(), "{name}");
+            let syms = e.symbols.as_ref().unwrap();
+            assert_eq!(syms.len(), 1);
+            let symbol = syms[0].name.as_ref();
+            let expected = if name == "W<int>::f" { None } else { Some(&'W') };
+            assert_eq!(actual.get(symbol), expected, "{name}: {symbol}");
+            if let Some(external) = &reference {
+                assert_eq!(external.get(symbol), expected, "{name}: {symbol}");
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
     }
 }

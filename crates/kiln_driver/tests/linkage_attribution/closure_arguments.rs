@@ -9,9 +9,17 @@ use kiln_ast::types::ArgView;
 use kiln_driver::linkage_names::{Emission, Linkage, LinkageUnknown, OnUse};
 
 use super::{
-    AttributionUnknown, DependencyMatches, Undetermined, attributed_linkage_names, compare,
-    decl_identity_key, key, meets, parse,
+    AttributionUnknown, DependencyMatches, attributed_linkage_names, compare, decl_identity_key,
+    key, meets, parse,
 };
+
+fn identity_row(entity: usize) -> (usize, Option<usize>, AttributionUnknown) {
+    (entity, None, AttributionUnknown::SymbolSet(LinkageUnknown::Identity))
+}
+
+fn rows(unknown: &[&kiln_driver::Undetermined]) -> Vec<(usize, Option<usize>, AttributionUnknown)> {
+    unknown.iter().map(|u| (u.entity, u.symbol, u.cause)).collect()
+}
 
 const K: &str = "template<class T> int k(T) { return 0; }\n";
 const DEFAULTS: &str = "struct S {
@@ -185,11 +193,13 @@ fn constrained_functions_cannot_silently_disappear() {
             else {
                 panic!("missing constrained specialization")
             };
-            assert!(undetermined.contains(&Undetermined {
+            // Clang emits f<int> with the lambda in the constraint.
+            // The failed mangling takes precedence over a missing key.
+            assert!(rows(&undetermined).contains(&(
                 entity,
-                symbol: None,
-                cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity)
-            }));
+                None,
+                AttributionUnknown::SymbolSet(LinkageUnknown::Mangling)
+            )));
         });
     }
 }
@@ -337,11 +347,7 @@ fn template_default_operators_are_visible_to_namespace_queries() {
                 assert_eq!(tu.entities[entity].linkage, Linkage::External);
                 assert!(tu.entities[entity].key.is_none());
                 assert!(
-                    undetermined.contains(&Undetermined {
-                        entity,
-                        symbol: None,
-                        cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity)
-                    }),
+                    rows(&undetermined).contains(&identity_row(entity)),
                     "{expected} for {declaration}"
                 );
             }
@@ -410,14 +416,7 @@ fn template_template_defaults_have_a_call_operator_group() {
                 else {
                     panic!("omitted operator in {expression}")
                 };
-                assert_eq!(
-                    undetermined,
-                    [Undetermined {
-                        entity: *entity,
-                        symbol: None,
-                        cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity),
-                    }]
-                );
+                assert_eq!(rows(&undetermined), [identity_row(*entity)]);
             }
         });
     }
@@ -483,7 +482,7 @@ fn template_default_conversion_helpers_require_a_use() {
 
 /// Check the whole reverse result. Extra implicit conversion operators,
 /// invokers or destructors would make an otherwise exact query partial.
-fn check_closure_operators(source: &str, linkage: Linkage, count: usize) {
+fn check_closure_operators(source: &str, linkage: Linkage, count: usize, alias_in_u: bool) {
     parse(source, true, |fe| {
         let tu = attributed_linkage_names(fe, None);
         let name = DeclName::ident(fe.ast.symbols().get("n").unwrap());
@@ -498,20 +497,24 @@ fn check_closure_operators(source: &str, linkage: Linkage, count: usize) {
             assert_eq!(op.emission, Emission::OnUse(OnUse::Inline));
             assert_eq!(op.symbols.as_ref().unwrap_err(), &LinkageUnknown::Identity);
             assert!(op.key.is_none());
-            expected.push(Undetermined {
-                entity,
-                symbol: None,
-                cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity),
-            });
+            expected.push(identity_row(entity));
         }
         assert_eq!(expected.len(), count, "{source}: {expected:?}");
         for mover in [&*ns_key, key(&tu, "u")] {
             compare(&tu, &[mover]);
+            // Clang 19 and 22 mangle the alias lambda in u, with no n
+            // component. Renaming n preserves both _ZZ1uvENKUliE_clEi
+            // and its module counterpart _ZZW1m1uvENKUliE_clEi.
+            if alias_in_u && mover == &*ns_key {
+                assert!(matches!(tu.symbols_depending_on(&[mover]),
+                    DependencyMatches::Complete(ref deps) if deps.is_empty()));
+                continue;
+            }
             let DependencyMatches::Partial { undetermined, .. } = tu.symbols_depending_on(&[mover])
             else {
                 panic!("missing operator in {source}");
             };
-            assert_eq!(undetermined, expected, "{source}");
+            assert_eq!(rows(&undetermined), expected, "{source}");
         }
     });
 }
@@ -549,6 +552,7 @@ fn module_linkage_does_not_hide_template_default_operators() {
             ),
             linkage,
             1,
+            false,
         );
     }
 }
@@ -570,6 +574,7 @@ fn nested_closures_omit_unused_implicit_members() {
             ),
             Linkage::External,
             count,
+            false,
         );
     }
 }
@@ -590,6 +595,7 @@ fn unowned_instantiated_alias_operator_is_explicitly_undetermined() {
             ),
             linkage,
             1,
+            true,
         );
     }
 }

@@ -2314,7 +2314,16 @@ fn check_namespace_spelling_impl(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
-    check_in_expansion(session, &original, row.enclosing, replaced, target, rooted, proposed)?;
+    check_in_expansion(
+        session,
+        &original,
+        row.range.hi,
+        row.enclosing,
+        replaced,
+        target,
+        rooted,
+        proposed,
+    )?;
     if matches!(session.ast.names.view(original.name), DeclNameView::Conversion(_)) {
         if !declarative {
             return Err(R::DeclarativeRow);
@@ -2377,7 +2386,7 @@ fn check_namespace_spelling_impl(
         let new_leader = (!rooted).then(|| qualifier.first().copied()).flatten();
         landing::check_expansion_order(
             session,
-            original.written,
+            Span::new(original.written, row.range.hi),
             row.enclosing,
             &qualifier,
             &[orig_leader, new_leader],
@@ -2709,9 +2718,11 @@ fn is_local_or_class_scoped_ref(ast: &Ast, row: &WrittenRef) -> bool {
 /// KM-3: the lookup of a name received from a macro expansion runs at the
 /// outermost invocation, where what the same expansion wrote before the
 /// name is not visible ([`landing::check_expansion_order`]).
+#[expect(clippy::too_many_arguments, reason = "forwards written-name span and query parameters")]
 fn check_in_expansion(
     session: &RequalSession<'_, '_>,
     original: &WrittenName,
+    written_hi: Loc,
     enclosing: Option<DeclId>,
     replaced: u8,
     target: NsRef,
@@ -2731,7 +2742,7 @@ fn check_in_expansion(
     let new_leader = (!rooted).then(|| added.first().or_else(|| suffix.first()).copied()).flatten();
     landing::check_expansion_order(
         session,
-        original.written,
+        Span::new(original.written, written_hi),
         enclosing,
         &components,
         &[orig_leader, new_leader],

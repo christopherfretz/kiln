@@ -40,6 +40,9 @@ fn check_units(module: &TuLinkage, client: &TuLinkage) {
         let names = owner.symbols.as_deref().unwrap();
         assert_eq!(names.len(), 1);
         assert_eq!(names[0].variant, V::ModuleInitializer);
+        assert_eq!(names[0].provider_kind, Some(kiln_driver::ProviderKind::Definition));
+        assert_eq!(names[0].provider_unit, owner.provider_unit);
+        assert_eq!(names[0].defined_here, owner.defined_here);
         assert_eq!(names[0].name.as_ref(), "_ZGIW1m");
         assert_eq!(names[0].emission, expected);
         assert_eq!(owner.emission, expected);
