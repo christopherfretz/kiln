@@ -2862,12 +2862,13 @@ An uncertain operation has `Emission::Unknown(AnonymousSubobject)`,
 set has `Err(LinkageUnknown::Emission(AnonymousSubobject))`. An anonymous
 child has no separate key, so an uncertain child makes the containing
 symbol set uncertain, including the child's Itanium `Ut_` entries. The
-primary class's emission still describes its own vtable group. Under
-attributed linkage queries (`attributed_linkage_names` and
+primary class's emission still describes its own vtable group. Under attributed linkage queries (`attributed_linkage_names` and
 `attributed_linkage_names_after_move`), these rows retain this uncertain
 emission and symbol-set contract while supplying conservative potential
-ABI spellings and dependency bounds when every row in the group mangles
-with a complete trace (see "Bounds for incomplete rows (WP-5356, WP-5382)").
+ABI spellings in `original_names` whenever the entire group mangles
+cleanly and certified dependency bounds when every row in the group also
+carries a complete, resolved `NameTrace` (see "Bounds for incomplete rows
+(WP-5356, WP-5382)").
 These answers withhold evidence where anonymous member deletion or move
 selection can differ between implementations and compatibility levels.
 They do not change overload resolution, diagnostics, ABI lowering or
@@ -3119,15 +3120,16 @@ leaves attribution at `NotRequested`.
 Each row has `original_names` for the actual parsed ABI spelling or
 complete group when known. A failed comparison key does not discard
 a complete mangling. On an `Emission::Unknown(AnonymousSubobject)` entity
-or group under attributed linkage queries, `original_names` and the
-dependency bounds record the group's **potential ABI spellings**—a
-conservative superset of what codegen emits (deleted defaulted operations
-emit no symbol). Group evidence for `AnonymousSubobject` is stored only
-when every row in the group mangles cleanly with a complete, resolved
-`NameTrace`; any mangling failure, unsupported descriptor, layout error,
-other `Emission::Unknown` error, or unresolved trace in the group
-withholds all evidence (`Uncertified` bounds and `original_names = None`,
-never a partial group). A failed or partial mangling gives no name set.
+or group, `original_names` records the group's **potential ABI
+spellings**—a conservative superset of what codegen emits (deleted
+defaulted operations emit no symbol)—whenever the entire group mangles
+cleanly. Certified dependency bounds additionally require every row in
+the group to carry a complete, resolved `NameTrace`; an unresolved trace
+or unattributed query preserves `original_names` while leaving both
+bounds `Uncertified`. Any mangling failure, unsupported descriptor,
+layout error, or other `Emission::Unknown` error in the group withholds
+all evidence (`Uncertified` bounds and `original_names = None`, never a
+partial group). A failed or partial mangling gives no name set.
 `projected_names` holds verified target spellings when available. On
 a normalized pre-edit parse the target spellings require a separate
 post-edit parse. Projecting a key does not synthesize a changed name.
@@ -3135,6 +3137,14 @@ post-edit parse. Projecting a key does not synthesize a changed name.
 Each bound is explicitly `Certified(keys)` or `Uncertified`. Certification
 requires a complete resolved mangler walk, including the signature,
 template arguments, nested components and implicit ABI-tag trials.
+In the bound signature or constraint of a concrete function template
+specialization or a non-template member of a primary class template
+instantiation, a dependent member identifier after a resolved type
+qualifier (`Nns::Type`) encodes literally from the primary signature
+after recording the qualifier's declarations and the concrete class,
+primary template, and member pattern; any unresolved qualifier,
+partial-specialization member, or unqualified lookup still marks the
+trace unresolved.
 Take the union over the group for an unavailable entity, add its owner,
 and close transitively over enclosing declarations and namespaces,
 primary templates, selecting partial specializations and their owners.

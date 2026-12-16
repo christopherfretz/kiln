@@ -590,12 +590,9 @@ impl Record<'_> {
             symbols = Err(LinkageUnknown::Mangling);
         } else if anon_subobject && let Ok(rows) = &symbols {
             // Every row in the group mangled cleanly. Record potential ABI
-            // spellings and conservative owner bounds only when every row
-            // carries a complete NameTrace; keep the symbol set unknown for
-            // AnonymousSubobject (WP-5382).
-            if !rows.is_empty()
-                && rows.iter().all(|row| row.trace.as_ref().is_some_and(|t| !t.unresolved))
-            {
+            // spellings; Evidence::group withholds certified bounds whenever
+            // any row lacks a complete, resolved NameTrace (WP-5382).
+            if !rows.is_empty() {
                 self.evidence.insert((d, None), bounds::Evidence::group(rows));
             }
             symbols = Err(LinkageUnknown::Emission(Unknown::AnonymousSubobject));

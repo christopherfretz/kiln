@@ -539,13 +539,27 @@ impl Mangler<'_, '_> {
 
     // An identifier after a dependent *type* qualifier is a member of
     // that type, not an independently movable namespace declaration.
-    // A concrete specialization encodes the identifier literally from
+    // A concrete specialization (or primary class-template member whose
+    // concrete origins are visited) encodes the identifier literally from
     // its primary signature. Its actual arguments and the qualifier are
     // still walked normally and every visited key must be available.
-    fn bound_member(&self, nns: NnsId) -> bool {
-        self.in_bound_signature()
-            && self.bound_signature.is_some_and(|d| self.spec_of(d).is_some())
-            && matches!(self.ast.types.nns_view(nns), Nns::Type { .. })
+    fn bound_member(&mut self, nns: NnsId) -> bool {
+        if !self.in_bound_signature() {
+            return false;
+        }
+        let nns = self.ast.types.canonical_nns(nns);
+        if !matches!(self.ast.types.nns_view(nns), Nns::Type { .. }) {
+            return false;
+        }
+        let Some(member) = self.bound_signature else { return false };
+        if self.spec_of(member).is_some() {
+            return true;
+        }
+        let Some(origins) = self.class_member_origins(member) else { return false };
+        for origin in origins {
+            self.anon.visit(origin);
+        }
+        true
     }
 
     fn in_bound_signature(&self) -> bool {

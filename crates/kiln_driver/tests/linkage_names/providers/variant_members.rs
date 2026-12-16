@@ -581,7 +581,12 @@ fn out_of_line_defaulted_friend_with_prior_namespace_declaration() {
     });
 }
 
-fn check_anonymous_nm_parity(label: &str, src: &str, expect_deleted_superset: bool) {
+fn check_anonymous_nm_parity(
+    label: &str,
+    src: &str,
+    expect_deleted_superset: bool,
+    must_emit_anon: Option<&str>,
+) {
     use std::collections::BTreeSet;
     let dir = scratch::scratch(&format!("abi-anon-parity-{label}"));
     let path = dir.join("unit.cpp");
@@ -642,6 +647,16 @@ fn check_anonymous_nm_parity(label: &str, src: &str, expect_deleted_superset: bo
                         "{label} compat={compat} {compiler}: expected emitted AnonymousSubobject symbol in nm"
                     );
                 }
+                if let Some(required) = must_emit_anon {
+                    assert!(
+                        syms.get(required).is_some_and(|b| *b != 'U'),
+                        "{label} compat={compat} {compiler}: expected {required} in nm"
+                    );
+                    assert!(
+                        anon_potential.contains(required),
+                        "{label} compat={compat} {compiler}: expected {required} in original_names"
+                    );
+                }
             };
 
             let compat_flag = format!("-fclang-compat={compat}");
@@ -672,6 +687,7 @@ namespace fixed {
 namespace legacy { int i = 1; }
 ",
         true,
+        None,
     );
     check_anonymous_nm_parity(
         "repro1-emitted",
@@ -684,6 +700,7 @@ namespace fixed {
 namespace legacy { int i = 1; }
 ",
         false,
+        None,
     );
     check_anonymous_nm_parity(
         "repro2-variant",
@@ -695,5 +712,18 @@ int f(std::variant<int, std::string> v) { return (int)v.index() + legacy::i; }
 int g() { std::variant<int, std::string> v(std::in_place_index<0>, 7); return f(v); }
 ",
         false,
+        None,
+    );
+    check_anonymous_nm_parity(
+        "repro2-variant-default-ctor",
+        "\
+#include <variant>
+#include <string>
+std::variant<int, std::string> make() { return {}; }
+",
+        false,
+        Some(
+            "_ZNSt7variantIJiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEEC2EvQ26is_default_constructible_vINSt9_Nth_typeILm0EJDpT_EE4typeEE",
+        ),
     );
 }

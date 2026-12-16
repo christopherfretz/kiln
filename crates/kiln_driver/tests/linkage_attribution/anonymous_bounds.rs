@@ -114,21 +114,22 @@ namespace legacy { int i = 1; }
             );
         }
 
-        // Plain non-attributed linkage_names keeps the exact WP-5359 contract
-        // without fabricating traced bounds.
+        // Plain non-attributed linkage_names keeps the exact WP-5359 contract:
+        // potential spellings are recorded when mangling succeeds, while bounds
+        // stay Uncertified without a NameTrace.
         let unattributed = linkage_names(fe, None);
         for u in anon_rows(&unattributed) {
             assert_eq!(u.original_keys, DependencyBound::Uncertified);
             assert_eq!(u.projected_keys, DependencyBound::Uncertified);
-            assert!(u.original_names.is_none());
+            assert!(u.original_names.as_ref().is_some_and(|n| !n.is_empty()));
         }
     });
 }
 
 /// [variant.variant], [class.union.anon]. Standard `std::variant<int, std::string>`
-/// storage and special-member groups certify and exclude an unrelated namespace
-/// move. Any defaulted operation whose signature carries an unresolved dependent
-/// member lookup remains fail-closed (`Uncertified` / `original_names: None`).
+/// storage and special-member groups—including C++20's constrained defaulted
+/// `variant()` constructor—certify with zero uncertified `AnonymousSubobject`
+/// rows and exclude unrelated namespace moves at both C++17 and C++20.
 #[test]
 fn std_variant_untouched_storage_and_special_members_certify() {
     let src = "\
@@ -137,86 +138,70 @@ fn std_variant_untouched_storage_and_special_members_certify() {
 namespace legacy { int i = 1; }
 int f(std::variant<int, std::string> v) { return (int)v.index() + legacy::i; }
 ";
-    parse(src, true, |fe| {
-        let ast = fe.ast;
-        let legacy = lookup(ast, ast.tu, "legacy");
-        let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
-        let acme_key = decl_identity_key(ast, fe.sm, legacy, Some(MOVE)).unwrap();
+    for standard in ["c++17", "c++20"] {
+        parse_with_standard(src, standard, true, |fe| {
+            let ast = fe.ast;
+            let legacy = lookup(ast, ast.tu, "legacy");
+            let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
+            let acme_key = decl_identity_key(ast, fe.sm, legacy, Some(MOVE)).unwrap();
 
-        let before = attributed_linkage_names(fe, None);
-        let projected = attributed_linkage_names(fe, Some(MOVE));
+            let before = attributed_linkage_names(fe, None);
+            let projected = attributed_linkage_names(fe, Some(MOVE));
 
-        for (tu, normalized) in [(&before, false), (&projected, true)] {
-            let mut variadic_union_certified = 0usize;
-            let mut unresolved_default_ctor = 0usize;
-            for u in anon_rows(tu) {
-                let e = &tu.entities[u.entity];
-                if u.original_names.is_some() {
+            for (tu, normalized) in [(&before, false), (&projected, true)] {
+                let mut variadic_union_certified = 0usize;
+                let mut default_ctor_certified = 0usize;
+                for u in anon_rows(tu) {
+                    let e = &tu.entities[u.entity];
                     assert_certified_with_names(tu, u, normalized);
-                    assert!(!u.original_keys.may_depend_on(&[&legacy_key]), "{e:?}");
-                    assert!(!u.projected_keys.may_depend_on(&[&acme_key]), "{e:?}");
+                    assert!(!u.original_keys.may_depend_on(&[&legacy_key]), "{standard}: {e:?}");
+                    assert!(!u.projected_keys.may_depend_on(&[&acme_key]), "{standard}: {e:?}");
                     if e.qualified_name.contains("_Variadic_union") {
                         variadic_union_certified += 1;
                     }
-                } else {
-                    // C++20 constrained `variant() requires is_default_constructible_v<typename _Nth_type<0, _Types...>::type> = default;`
-                    // leaves an unresolved dependent member lookup in its NameTrace
-                    // and must stay fail-closed without partial evidence.
-                    assert_eq!(u.original_keys, DependencyBound::Uncertified, "{e:?}");
-                    assert_eq!(u.projected_keys, DependencyBound::Uncertified, "{e:?}");
-                    assert!(e.qualified_name.ends_with("::variant"), "{e:?}");
-                    unresolved_default_ctor += 1;
+                    if e.qualified_name.ends_with("::variant")
+                        && ast.decls.function(e.decl).is_some_and(|f| ast.lists.len(f.params) == 0)
+                    {
+                        default_ctor_certified += 1;
+                    }
+                }
+                if standard == "c++20" {
+                    assert!(
+                        variadic_union_certified > 0,
+                        "expected certified _Variadic_union rows in C++20 std::variant"
+                    );
+                    assert_eq!(
+                        default_ctor_certified, 1,
+                        "expected constrained C++20 variant() default ctor to certify"
+                    );
                 }
             }
-            assert!(
-                variadic_union_certified > 0,
-                "expected certified _Variadic_union rows in std::variant"
-            );
-            assert!(unresolved_default_ctor <= 1, "unexpected uncertified rows");
-        }
-    });
+        });
+    }
 }
 
-/// [variant.variant], [class.union.anon]. Without `<string>`'s local helper
-/// classes, `std::variant<int, NT>` is `Complete` under C++17 (libstdc++ uses
-/// user-defined union destructors rather than defaulted anonymous-union ops)
-/// and under C++20 certifies every resolved `_Variadic_union`/storage/member
-/// group (30/31 rows), leaving only the single isolated constrained default
-/// constructor `std::variant<int, NT>::variant()` uncertified.
+/// [variant.variant], [class.union.anon]. `std::variant<int, NT>` certifies
+/// every row and answers `DependencyMatches::Complete` for an unrelated
+/// namespace move at both `-std=c++17` and `-std=c++20` (compat 19 & 22).
 #[test]
-fn std_variant_nontrivial_member_isolates_constrained_default_ctor() {
+fn std_variant_nontrivial_member_certifies_complete_at_cpp17_and_cpp20() {
     let src = "\
 #include <variant>
 struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
 namespace legacy { int i = 1; }
 int f(std::variant<int, NT> v) { return (int)v.index() + legacy::i; }
 ";
-    parse_with_standard(src, "c++17", true, |fe| {
-        let ast = fe.ast;
-        let legacy = lookup(ast, ast.tu, "legacy");
-        let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
-        let projected = attributed_linkage_names(fe, Some(MOVE));
-        assert!(
-            matches!(
-                projected.symbols_depending_on(&[legacy_key.as_ref()]),
-                DependencyMatches::Complete(_)
-            ),
-            "{:?}",
-            projected.symbols_depending_on(&[legacy_key.as_ref()])
-        );
-    });
+    for standard in ["c++17", "c++20"] {
+        parse_with_standard(src, standard, true, |fe| {
+            let ast = fe.ast;
+            let legacy = lookup(ast, ast.tu, "legacy");
+            let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
+            let acme_key = decl_identity_key(ast, fe.sm, legacy, Some(MOVE)).unwrap();
+            let projected = attributed_linkage_names(fe, Some(MOVE));
 
-    parse_with_standard(src, "c++20", true, |fe| {
-        let ast = fe.ast;
-        let legacy = lookup(ast, ast.tu, "legacy");
-        let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
-        let acme_key = decl_identity_key(ast, fe.sm, legacy, Some(MOVE)).unwrap();
-        let projected = attributed_linkage_names(fe, Some(MOVE));
-
-        let mut variadic_union_certified = 0usize;
-        for u in anon_rows(&projected) {
-            let e = &projected.entities[u.entity];
-            if u.original_names.is_some() {
+            let mut variadic_union_certified = 0usize;
+            for u in anon_rows(&projected) {
+                let e = &projected.entities[u.entity];
                 assert_certified_with_names(&projected, u, true);
                 assert!(!u.original_keys.may_depend_on(&[legacy_key.as_ref()]), "{e:?}");
                 assert!(!u.projected_keys.may_depend_on(&[acme_key.as_ref()]), "{e:?}");
@@ -224,25 +209,19 @@ int f(std::variant<int, NT> v) { return (int)v.index() + legacy::i; }
                     variadic_union_certified += 1;
                 }
             }
-        }
-        assert!(variadic_union_certified > 0);
-
-        let DependencyMatches::Partial { undetermined, .. } =
-            projected.symbols_depending_on(&[legacy_key.as_ref()])
-        else {
-            panic!("expected the single unresolved C++20 constrained variant() row");
-        };
-        assert_eq!(undetermined.len(), 1, "unexpected remaining rows: {undetermined:?}");
-        let only = undetermined[0];
-        let e = &projected.entities[only.entity];
-        assert_eq!(only.cause, ANON_CAUSE);
-        assert_eq!(only.original_keys, DependencyBound::Uncertified);
-        assert_eq!(only.projected_keys, DependencyBound::Uncertified);
-        assert!(only.original_names.is_none());
-        assert_eq!(e.qualified_name.as_ref(), "std::variant<int, NT>::variant");
-        assert_eq!(ast.decls.get(e.decl).kind(), kiln_ast::decl::DeclKind::CXXConstructor);
-        assert!(ast.decls.function(e.decl).is_some_and(|f| ast.lists.len(f.params) == 0));
-    });
+            if standard == "c++20" {
+                assert!(variadic_union_certified > 0);
+            }
+            assert!(
+                matches!(
+                    projected.symbols_depending_on(&[legacy_key.as_ref()]),
+                    DependencyMatches::Complete(_)
+                ),
+                "{standard}: {:?}",
+                projected.symbols_depending_on(&[legacy_key.as_ref()])
+            );
+        });
+    }
 }
 
 /// [class.union.anon], [temp.spec]. Moving the enclosing wrapper itself or a
@@ -293,6 +272,31 @@ namespace legacy {
             assert_certified_with_names(&selective, u, true);
             assert!(u.original_keys.may_depend_on(&[&w_orig]));
             assert!(u.projected_keys.may_depend_on(&[&w_sel_proj]));
+        }
+    });
+
+    // Post-move parse of `acme::W`: all 4 AnonymousSubobject rows certify and
+    // record the moved `acme::W` potential ABI spellings.
+    let post_move = "\
+struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
+namespace acme { struct W { union { NT a; int x; }; }; int use(W *w) { return w->x; } }
+namespace legacy { int i = 1; }
+";
+    parse(post_move, true, |fe| {
+        let ast = fe.ast;
+        let legacy = lookup(ast, ast.tu, "legacy");
+        let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
+        let after = attributed_linkage_names(fe, None);
+        let rows = anon_rows(&after);
+        assert_eq!(rows.len(), 4);
+        let mut recorded: Vec<&str> = Vec::new();
+        for u in &rows {
+            assert_certified_with_names(&after, u, false);
+            assert!(!u.original_keys.may_depend_on(&[&legacy_key]));
+            recorded.extend(u.original_names.as_deref().unwrap().iter().map(AsRef::as_ref));
+        }
+        for expected in ["_ZN4acme1WC1ERKS0_", "_ZN4acme1WD2Ev", "_ZN4acme1WUt_C1ERKS1_"] {
+            assert!(recorded.contains(&expected), "missing {expected} in {recorded:?}");
         }
     });
 
@@ -521,21 +525,25 @@ namespace fixed {
     });
 }
 
-/// [temp.constr.decl], [class.union.anon]. Any unresolved `NameTrace`,
-/// mangling failure, descriptor error, or other `Emission::Unknown` error
-/// within the same group must withhold group evidence completely (staying
-/// `Uncertified` with `original_names: None`, never storing a partial group).
+/// [temp.constr.decl], [class.union.anon]. A genuinely unresolved `NameTrace`
+/// keeps its exact potential spellings in `original_names` while staying
+/// `Uncertified`, a resolved dependent-member qualifier keeps its qualifier
+/// keys in the certified bound, and a mangling error within the same group
+/// withholds both names and bounds (never storing a partial group).
 #[test]
 fn partial_failure_group_stays_uncertified_without_names() {
-    // 1. Unresolved NameTrace inside an AnonymousSubobject operation: a
-    // constrained defaulted constructor with a dependent member lookup.
+    // 1. Genuinely unresolved NameTrace inside an AnonymousSubobject operation:
+    // an overloaded unqualified lookup (`probe(T{})`) in a requires-clause.
+    // Mangling succeeds, so exact potential spellings stay in `original_names`,
+    // while both dependency bounds stay Uncertified.
     let unresolved_trace = "\
 struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
-template<class T> struct Holder { static constexpr bool ok = true; };
+template<class T> constexpr bool probe(T) { return true; }
+template<class T> constexpr bool probe(T, int) { return true; }
 namespace fixed {
   template<class T> struct Box {
     union { NT a; int x; };
-    Box() requires (Holder<T>::ok) = default;
+    Box() requires (probe(T{})) = default;
   };
   int use(Box<int> *b) { return b->x; }
 }
@@ -560,14 +568,84 @@ namespace legacy { int i = 1; }
             .expect("missing constrained default ctor");
         assert_eq!(ctor.original_keys, DependencyBound::Uncertified, "{ctor:?}");
         assert_eq!(ctor.projected_keys, DependencyBound::Uncertified, "{ctor:?}");
-        assert!(ctor.original_names.is_none(), "{ctor:?}");
+        assert!(
+            ctor.original_names.as_ref().is_some_and(|names| !names.is_empty()),
+            "clean mangling must preserve original_names even when trace is unresolved: {ctor:?}"
+        );
         assert!(matches!(
             projected.symbols_depending_on(&[&legacy_key]),
             DependencyMatches::Partial { undetermined, .. } if undetermined.contains(&ctor)
         ));
     });
 
-    // 2. A group containing both an AnonymousSubobject child (`Ut_`) and a
+    // 2. A dependent member under a resolved qualifier (`legacy::Holder<T>::ok`)
+    // in a primary class-template member constraint certifies while keeping the
+    // qualifier's original and projected keys in the bound; a partial
+    // specialization member keeps original_names while staying Uncertified.
+    let bound_member_and_partial = "\
+struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
+namespace legacy { template<class T> struct Holder { static constexpr bool ok = true; }; }
+namespace fixed {
+  template<class T> struct Primary {
+    union { NT a; int x; };
+    Primary() requires (legacy::Holder<T>::ok) = default;
+  };
+  template<class T> struct Partial;
+  template<class T> struct Partial<T*> {
+    union { NT a; int x; };
+    Partial() requires (legacy::Holder<T>::ok) = default;
+  };
+  int use(Primary<int> *p, Partial<int*> *q) { return p->x + q->x; }
+}
+";
+    parse(bound_member_and_partial, true, |fe| {
+        let ast = fe.ast;
+        let legacy = lookup(ast, ast.tu, "legacy");
+        let holder = lookup(ast, legacy, "Holder");
+        let legacy_key = decl_identity_key(ast, fe.sm, legacy, None).unwrap();
+        let acme_key = decl_identity_key(ast, fe.sm, legacy, Some(MOVE)).unwrap();
+        let holder_orig = decl_identity_key(ast, fe.sm, holder, None).unwrap();
+        let holder_proj = decl_identity_key(ast, fe.sm, holder, Some(MOVE)).unwrap();
+        let projected = attributed_linkage_names(fe, Some(MOVE));
+
+        let primary_ctor = anon_rows(&projected)
+            .into_iter()
+            .find(|u| {
+                let e = &projected.entities[u.entity];
+                e.qualified_name.as_ref() == "fixed::Primary<int>::Primary"
+                    && ast.decls.function(e.decl).is_some_and(|f| ast.lists.len(f.params) == 0)
+            })
+            .expect("missing Primary<int>::Primary");
+        let primary_pattern =
+            ast.instantiated_from(projected.entities[primary_ctor.entity].decl).unwrap();
+        let primary_pattern_key = decl_identity_key(ast, fe.sm, primary_pattern, None).unwrap();
+        assert_certified_with_names(&projected, primary_ctor, true);
+        assert!(primary_ctor.original_keys.may_depend_on(&[&primary_pattern_key]));
+        assert!(primary_ctor.original_keys.may_depend_on(&[&legacy_key]));
+        assert!(primary_ctor.original_keys.may_depend_on(&[&holder_orig]));
+        assert!(primary_ctor.projected_keys.may_depend_on(&[&acme_key]));
+        assert!(primary_ctor.projected_keys.may_depend_on(&[&holder_proj]));
+
+        let partial_ctor = anon_rows(&projected)
+            .into_iter()
+            .find(|u| {
+                let e = &projected.entities[u.entity];
+                e.qualified_name.as_ref() == "fixed::Partial<int *>::Partial"
+                    && ast.decls.function(e.decl).is_some_and(|f| ast.lists.len(f.params) == 0)
+            })
+            .expect("missing Partial<int *>::Partial");
+        assert_eq!(partial_ctor.original_keys, DependencyBound::Uncertified, "{partial_ctor:?}");
+        assert_eq!(partial_ctor.projected_keys, DependencyBound::Uncertified, "{partial_ctor:?}");
+        assert!(partial_ctor.original_names.as_ref().is_some_and(|n| !n.is_empty()));
+    });
+}
+
+/// [class.union.anon], [temp.constr.decl]. A mangling failure within the same
+/// group as an `AnonymousSubobject` child must withhold both names and bounds
+/// (no partial group).
+#[test]
+fn mangling_failure_in_anonymous_group_withholds_all_evidence() {
+    // A group containing both an AnonymousSubobject child (`Ut_`) and a
     // nested member whose mangling fails (unmangleable constraint/lambda).
     // The whole group must report Mangling with no partial names or bounds.
     let mangling_failure_in_group = "\
