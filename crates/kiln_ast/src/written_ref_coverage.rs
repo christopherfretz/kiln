@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::{Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, Loc, SourceManager, Span};
 
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -27,6 +27,40 @@ struct FileEntry {
     root_rank: u8,
 }
 
+/// Where a token's characters were spelled (spec/ast.md §4.3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TokenOrigin {
+    /// Spelled directly in ordinary file text (not inside a macro expansion).
+    File(Loc),
+    /// Spelled in a macro argument (file text), reaching its spelling file
+    /// location solely through `ExpansionKind::MacroArg` links.
+    MacroArg(Loc),
+    /// Spelled inside a `#define` replacement list.
+    MacroBody(Loc),
+}
+
+impl TokenOrigin {
+    /// The file location where the token's characters were written.
+    pub const fn file_loc(self) -> Loc {
+        match self {
+            Self::File(loc) | Self::MacroArg(loc) | Self::MacroBody(loc) => loc,
+        }
+    }
+}
+
+/// One macro expansion entry recorded in [`TuLocOrder`].
+#[derive(Clone, Copy, Debug)]
+struct ExpansionLocEntry {
+    base: Loc,
+    end: Loc,
+    outermost_exp_loc: Loc,
+    file_spelling: Loc,
+    /// `Some(true)` if every spelling step from `base` to `file_spelling` is
+    /// `ExpansionKind::MacroArg`; `Some(false)` if it passes through a
+    /// `Macro` replacement list; `None` for `#embed` or incomplete chains.
+    is_macro_arg: Option<bool>,
+}
+
 /// Self-contained snapshot of [`SourceManager`]'s file inclusion order and
 /// macro-expansion mappings, stored on transient `NsLayout` so `View` queries
 /// without a `&SourceManager` can still evaluate expansion-mapped TU order
@@ -35,8 +69,30 @@ struct FileEntry {
 pub struct TuLocOrder {
     /// Known file entries sorted by `base`.
     files: Vec<FileEntry>,
-    /// Macro expansion entries `(base, end, outermost_exp_loc)` sorted by `base`.
-    expansions: Vec<(Loc, Loc, Loc)>,
+    /// Macro expansion entries sorted by `base`.
+    expansions: Vec<ExpansionLocEntry>,
+}
+
+fn is_macro_arg_to_file(sm: &SourceManager, mut loc: Loc) -> Option<bool> {
+    if !loc.is_macro() {
+        return Some(false);
+    }
+    for _ in 0..1024 {
+        let info = sm.expansion_info(loc)?;
+        match info.kind {
+            ExpansionKind::MacroArg => {
+                loc = sm.immediate_spelling_loc(loc);
+                if !loc.is_macro() {
+                    return loc.is_file().then_some(true);
+                }
+            }
+            ExpansionKind::Macro { .. } => {
+                return sm.spelling_loc(loc).is_file().then_some(false);
+            }
+            ExpansionKind::Embed => return None,
+        }
+    }
+    None
 }
 
 impl TuLocOrder {
@@ -47,16 +103,18 @@ impl TuLocOrder {
         reason = "position: TU include chain for expansion-mapped written-ref coverage"
     )]
     pub fn build(ast: &Ast, sm: &SourceManager) -> Self {
-        let mut expansions: Vec<(Loc, Loc, Loc)> = sm
+        let mut expansions: Vec<ExpansionLocEntry> = sm
             .expansion_entries(0)
             .map(|entry| {
                 let base = entry.info.base;
                 let end = base.with_offset(entry.info.len);
-                let exp = sm.expansion_loc(base);
-                (base, end, exp)
+                let outermost_exp_loc = sm.expansion_loc(base);
+                let file_spelling = sm.spelling_loc(base);
+                let is_macro_arg = is_macro_arg_to_file(sm, base);
+                ExpansionLocEntry { base, end, outermost_exp_loc, file_spelling, is_macro_arg }
             })
             .collect();
-        expansions.sort_unstable_by_key(|&(base, _, _)| base);
+        expansions.sort_unstable_by_key(|e| e.base);
 
         let mut seen_bases: FxHashSet<Loc> = FxHashSet::default();
         let mut files: Vec<FileEntry> = Vec::new();
@@ -105,8 +163,9 @@ impl TuLocOrder {
                 record_file_loc(ast.begin_loc(arg));
             }
         }
-        for &(_, _, exp) in &expansions {
-            record_file_loc(exp);
+        for e in &expansions {
+            record_file_loc(e.outermost_exp_loc);
+            record_file_loc(e.file_spelling);
         }
         if let Some(layout) = ast.written_refs.ns_layout.as_deref() {
             for u in &layout.uses {
@@ -133,17 +192,57 @@ impl TuLocOrder {
         (loc <= e.end).then_some(e)
     }
 
+    fn find_expansion(&self, loc: Loc) -> Option<ExpansionLocEntry> {
+        if !loc.is_macro() {
+            return None;
+        }
+        let i = self.expansions.partition_point(|e| e.base <= loc).checked_sub(1)?;
+        let e = self.expansions[i];
+        (loc <= e.end).then_some(e)
+    }
+
     /// Maps `loc` to its outermost expansion file location.
     pub fn expansion_loc(&self, loc: Loc) -> Loc {
         if !loc.is_macro() {
             return loc;
         }
-        let Some(i) = self.expansions.partition_point(|&(base, _, _)| base <= loc).checked_sub(1)
-        else {
+        self.find_expansion(loc).map_or(Loc::INVALID, |e| e.outermost_exp_loc)
+    }
+
+    /// Maps `loc` to the file location where its characters were spelled.
+    pub fn spelling_loc(&self, loc: Loc) -> Loc {
+        if !loc.is_macro() {
+            return loc;
+        }
+        let Some(e) = self.find_expansion(loc) else {
             return Loc::INVALID;
         };
-        let (_, end, exp) = self.expansions[i];
-        if loc <= end { exp } else { Loc::INVALID }
+        if !e.file_spelling.is_file() {
+            return Loc::INVALID;
+        }
+        e.file_spelling.with_offset(loc.to_raw() - e.base.to_raw())
+    }
+
+    /// Classifies `loc` as plain file text, macro-argument file text, or
+    /// macro replacement-list text, together with its file spelling location.
+    /// Returns `None` when expansion evidence is incomplete or unmapped.
+    pub fn token_origin(&self, loc: Loc) -> Option<TokenOrigin> {
+        if !loc.is_valid() {
+            return None;
+        }
+        if !loc.is_macro() {
+            return self.is_known_file_loc(loc).then_some(TokenOrigin::File(loc));
+        }
+        let e = self.find_expansion(loc)?;
+        let is_arg = e.is_macro_arg?;
+        if !e.file_spelling.is_file() {
+            return None;
+        }
+        let spelled = e.file_spelling.with_offset(loc.to_raw() - e.base.to_raw());
+        if !self.is_known_file_loc(spelled) {
+            return None;
+        }
+        Some(if is_arg { TokenOrigin::MacroArg(spelled) } else { TokenOrigin::MacroBody(spelled) })
     }
 
     /// True if `loc` is a file location in a known file entry.

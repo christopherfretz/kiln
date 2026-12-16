@@ -63,6 +63,7 @@ mod default_reach;
 
 #[path = "ns_rename.rs"]
 mod rename;
+pub use crate::ns_macro_openings::{MacroOpening, MacroPin, PinWhy, ns_macro_openings};
 use rename::RenameLayout;
 pub use rename::{NsMerge, NsTokenAction, NsTokenRewrites, rename_rewrites};
 
@@ -238,6 +239,8 @@ pub(crate) mod rule {
     pub const INLINE_ANCESTOR: &str = "-L1:inline-ancestor";
     /// A declaration's text cannot be cut or pasted as one file run.
     pub const NOT_PLAIN_TEXT: &str = "-layout:plain-text";
+    /// A re-homed namespace opening is produced by macro expansion.
+    pub const MACRO_OPENING: &str = "-layout:macro-opening";
     pub const MACRO_STATE: &str = "-layout:macro-state";
     pub const POSITION_BUILTIN: &str = "-layout:position-builtin";
     pub const MACRO_STATE_UNKNOWN: &str = "-layout:macro-state-unknown";
@@ -712,6 +715,21 @@ pub enum NsViewError {
     /// file-text run. The source evidence is absent, or a directive,
     /// inclusion or partial macro invocation crosses its extent.
     NotPlainText(DeclId),
+    /// An opening of an effectively re-homed namespace lacks a plain
+    /// file-text run because its `namespace` keyword, name, or brace is
+    /// produced by macro expansion (its extent starts or ends strictly
+    /// inside an outermost invocation; spec/ast.md §4.3.1).
+    MacroProducedOpening {
+        /// The opening of the re-homed namespace (first in TU order).
+        opening: DeclId,
+        /// Macro invoked at the outermost expansion site.
+        macro_name: Symbol,
+        /// File location of that invocation.
+        site: Loc,
+        /// Spelling location of the opening's name/keyword/brace token
+        /// (inside the `#define` that wrote it).
+        spelled: Loc,
+    },
     /// The macro's definition or undefined state differs at an eligible paste.
     MacroStateDiffers(Symbol),
     /// The edit would change a counter or an unverified position builtin.
@@ -804,6 +822,14 @@ impl std::fmt::Display for NsViewError {
             NsViewError::ParentCycle(r) => write!(f, "namespace parent cycle through {r:?}"),
             NsViewError::NotPlainText(d) => {
                 write!(f, "no verified plain file-text run for declaration {}", d.index())
+            }
+            NsViewError::MacroProducedOpening { opening, macro_name, site, spelled } => {
+                write!(
+                    f,
+                    "namespace opening {} is produced by macro {macro_name:?} at {site:?} \
+                     (spelled {spelled:?})",
+                    opening.index()
+                )
             }
             NsViewError::MacroStateDiffers(name) => {
                 write!(f, "macro state differs at a paste point for {name:?}")
@@ -2954,14 +2980,46 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         for &(primary, _) in &rehomes {
-            for o in ast.redecls_of(primary) {
-                if ast.decls.get(o).has(DeclFlags::IMPLICIT) {
-                    continue;
+            let mut openings: Vec<DeclId> = ast
+                .redecls_of(primary)
+                .filter(|&o| !ast.decls.get(o).has(DeclFlags::IMPLICIT))
+                .collect();
+            openings.sort_by(|&a, &b| {
+                let loc_a = ast
+                    .decl_extent(a)
+                    .map(|e| table.loc_order.expansion_loc(e.full.lo))
+                    .filter(|l| table.loc_order.is_known_file_loc(*l));
+                let loc_b = ast
+                    .decl_extent(b)
+                    .map(|e| table.loc_order.expansion_loc(e.full.lo))
+                    .filter(|l| table.loc_order.is_known_file_loc(*l));
+                match (loc_a, loc_b) {
+                    (Some(la), Some(lb)) => {
+                        table.loc_order.cmp_in_tu(la, lb).then_with(|| a.cmp(&b))
+                    }
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => a.cmp(&b),
                 }
+            });
+            let mut first_not_plain: Option<DeclId> = None;
+            for o in openings {
                 if ast.decl_extent(o).and_then(|e| table.plain_run(e.full)).is_none() {
-                    tally(rule::NOT_PLAIN_TEXT);
-                    return Err(NsViewError::NotPlainText(o));
+                    if let Some(cause) = table.macro_opening(o) {
+                        tally(rule::MACRO_OPENING);
+                        return Err(NsViewError::MacroProducedOpening {
+                            opening: o,
+                            macro_name: cause.macro_name,
+                            site: cause.site,
+                            spelled: cause.spelled,
+                        });
+                    }
+                    first_not_plain.get_or_insert(o);
                 }
+            }
+            if let Some(o) = first_not_plain {
+                tally(rule::NOT_PLAIN_TEXT);
+                return Err(NsViewError::NotPlainText(o));
             }
         }
         Ok(())

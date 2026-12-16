@@ -6020,7 +6020,8 @@ namespace dst {}
         );
     }
     {
-        // Macro invocation crossing `A`'s extent boundary (expands two namespaces) -> PP1 refuses.
+        // Macro invocation crossing `A`'s extent boundary (expands two namespaces) -> PP1 refuses
+        // with `MacroProducedOpening` (`-layout:macro-opening`).
         let src = "\
 #define TWO_NS namespace A { int x; } namespace Z { int z; }
 TWO_NS
@@ -6029,14 +6030,22 @@ namespace dst {}
         let u = parse(src);
         let a = u.ns("A");
         let dst = u.ns("dst");
+        let def = u.ast.namespace_def(a).expect("namespace def for A");
+        let name_lo = def.name.expect("name span for A").lo;
+        let expected = NsViewError::MacroProducedOpening {
+            opening: a,
+            macro_name: u.i.intern("TWO_NS"),
+            site: u.sm.expansion_loc(name_lo),
+            spelled: u.sm.spelling_loc(name_lo),
+        };
         let cf = NsCounterfactual { rehome_ns: &[(a, NsRef::Real(dst))], ..Default::default() };
         assert_all_four_views_refuse(
             &u,
             "dst",
             dst,
             &cf,
-            NsViewError::NotPlainText(a),
-            "-layout:plain-text",
+            expected,
+            "-layout:macro-opening",
             "rehome_pp1_macro_boundary",
         );
     }
