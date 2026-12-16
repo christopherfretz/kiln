@@ -1,7 +1,7 @@
 //! Transient source evidence for namespace views (spec/ast.md §4.3.1).
 
 use super::{RefUdirPath, WrittenRefs};
-use crate::decl::{ConstexprKind, DeclKind, VarStorage};
+use crate::decl::{ConstexprKind, DeclFlags, DeclKind, VarStorage};
 use crate::expr_extent::WrittenExtents;
 use crate::ids::DeclId;
 use crate::names::DeclName;
@@ -10,7 +10,7 @@ use kiln_lex::LexOptions;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::macro_history::{MacroHazard, MacroHistory, MacroState, PositionUse};
 use kiln_source::symbol::{Interner, Symbol};
-use kiln_source::{FileId, Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::written_ref_coverage::{TuLocOrder, WrittenRefCoverage};
@@ -72,6 +72,19 @@ pub(crate) struct MacroDestination {
 type MacroNames = Arc<[Symbol]>;
 type DestinationCache = Arc<Mutex<FxHashMap<DeclId, Option<Arc<MacroDestination>>>>>;
 
+/// Provenance of a namespace opening produced by a macro expansion
+/// (spec/ast.md §4.3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct MacroOpeningCause {
+    /// Macro invoked at the outermost expansion site.
+    pub macro_name: Symbol,
+    /// File location of that outermost invocation.
+    pub site: Loc,
+    /// Spelling location of the opening's name, keyword, or brace token inside
+    /// the `#define` that wrote it.
+    pub spelled: Loc,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct NsLayout {
     /// Sorted by invocation or spelling site after parsing.
@@ -81,6 +94,10 @@ pub(crate) struct NsLayout {
     /// Spans that are not plain runs, or whose full macro invocations
     /// must be substituted for their endpoints.
     runs: FxHashMap<Span, Option<Span>>,
+    /// Namespace openings with no plain run because their extent starts or
+    /// ends strictly inside an outermost macro invocation whose body/arg
+    /// supplies their `namespace` keyword, name, or brace.
+    macro_openings: FxHashMap<DeclId, MacroOpeningCause>,
     /// File locations of declaration extents that use macro locations
     /// or cross an inclusion. Containment uses invocation ranges.
     file_ranges: FxHashMap<Span, Option<Span>>,
@@ -140,6 +157,21 @@ impl NsLayout {
             return None;
         }
         self.runs.get(&extent).copied().unwrap_or(Some(extent))
+    }
+
+    /// True when every outermost macro expansion had a usable file range.
+    pub fn runs_known(&self) -> bool {
+        self.runs_known
+    }
+
+    /// Macro-produced opening provenance for `opening`, when its extent lacked
+    /// a plain run because its `namespace` keyword, name, or brace came from a
+    /// macro expansion whose invocation did not coincide with the opening.
+    pub fn macro_opening(&self, opening: DeclId) -> Option<MacroOpeningCause> {
+        if !self.runs_known {
+            return None;
+        }
+        self.macro_openings.get(&opening).copied()
     }
 
     pub fn macro_names(&self, extent: Span, history: &MacroHistory) -> Arc<[Symbol]> {
@@ -286,10 +318,17 @@ impl crate::Ast {
                 hi = hi.max(span.hi);
                 span.hi = hi;
             }
-            for (_, row) in self.decl_extents.iter() {
+            for (d, row) in self.decl_extents.iter() {
                 let file = plain_run(sm, row.full, &directives, &expansions);
                 if file != Some(row.full) {
                     table.runs.insert(row.full, file);
+                }
+                if file.is_none()
+                    && self.decls.get(d).kind() == DeclKind::Namespace
+                    && !self.decls.get(d).has(DeclFlags::IMPLICIT)
+                    && let Some(cause) = detect_macro_opening(self, sm, interner, d, row.full)
+                {
+                    table.macro_openings.insert(d, cause);
                 }
             }
         }
@@ -631,4 +670,122 @@ fn plain_run(sm: &SourceManager, span: Span, directives: &[Loc], macros: &[Span]
         return None;
     }
     Some(Span::new(lo, hi))
+}
+
+/// True when `loc` is produced by a `#define` replacement list (i.e. walking
+/// `immediate_spelling_loc` through any `MacroArg` layers reaches a `Macro`
+/// entry rather than file text).
+fn is_macro_body_token(sm: &SourceManager, mut loc: Loc) -> bool {
+    if !loc.is_macro() {
+        return false;
+    }
+    for _ in 0..1024 {
+        let Some(info) = sm.expansion_info(loc) else { return false };
+        match info.kind {
+            ExpansionKind::Macro { .. } => return true,
+            ExpansionKind::MacroArg => {
+                loc = sm.immediate_spelling_loc(loc);
+                if !loc.is_macro() {
+                    return false;
+                }
+            }
+            ExpansionKind::Embed => return false,
+        }
+    }
+    false
+}
+
+/// Resolves the outermost macro invocation `(macro_name, site)` that expanded
+/// `loc`, walking outward from `loc` until reaching a file location.
+fn outermost_macro_invocation(
+    sm: &SourceManager,
+    interner: &Interner,
+    mut loc: Loc,
+) -> Option<(Symbol, Loc)> {
+    let mut last_macro: Option<(Span, Loc)> = None;
+    for _ in 0..1024 {
+        if !loc.is_macro() {
+            break;
+        }
+        let info = sm.expansion_info(loc)?;
+        if let ExpansionKind::Macro { name } = info.kind {
+            last_macro = Some((name, info.expansion.lo));
+        }
+        loc = info.expansion.lo;
+    }
+    if loc.is_macro() || !loc.is_file() {
+        return None;
+    }
+    let (name_span, site_lo) = last_macro?;
+    let site = if site_lo.is_file() { site_lo } else { loc };
+    if !site.is_file() {
+        return None;
+    }
+    let name_text = sm.span_text(name_span).or_else(|| {
+        let sp = Span::new(sm.spelling_loc(name_span.lo), sm.spelling_loc(name_span.hi));
+        sm.span_text(sp)
+    })?;
+    if name_text.is_empty() {
+        return None;
+    }
+    Some((interner.intern(name_text), site))
+}
+
+/// Records the macro-produced opening cause for namespace opening `decl` whose
+/// `full` extent has no plain run (spec/ast.md §4.3.1): `full` must start or
+/// end strictly inside an outermost macro invocation, and the opening's
+/// `namespace` keyword, name, or brace must be produced by that invocation.
+fn detect_macro_opening(
+    ast: &crate::Ast,
+    sm: &SourceManager,
+    interner: &Interner,
+    decl: DeclId,
+    full: Span,
+) -> Option<MacroOpeningCause> {
+    let starts_in_macro = full.lo.is_macro() && sm.file_loc_at_macro_start(full.lo).is_none();
+    let ends_in_macro = full.hi.is_macro() && sm.file_loc_at_macro_end(full.hi).is_none();
+    if !starts_in_macro && !ends_in_macro {
+        return None;
+    }
+    let def = ast.namespace_def(decl)?;
+    let head_tokens = [def.name.map(|s| s.lo), Some(def.namespace_kw), Some(def.lbrace)];
+
+    let chosen = if starts_in_macro {
+        let boundary_site = sm.expansion_loc(full.lo);
+        let matching_body = head_tokens.into_iter().flatten().find(|&tok| {
+            tok.is_macro() && is_macro_body_token(sm, tok) && sm.expansion_loc(tok) == boundary_site
+        });
+        matching_body
+            .or_else(|| {
+                head_tokens
+                    .into_iter()
+                    .flatten()
+                    .find(|&tok| tok.is_macro() && sm.expansion_loc(tok) == boundary_site)
+            })
+            .or_else(|| {
+                head_tokens
+                    .into_iter()
+                    .flatten()
+                    .find(|&tok| tok.is_macro() && is_macro_body_token(sm, tok))
+            })
+            .or_else(|| head_tokens.into_iter().flatten().find(|tok| tok.is_macro()))
+    } else {
+        // Only the closing boundary lies strictly inside an outermost invocation.
+        let rbrace = def.rbrace.filter(|rb| rb.is_macro())?;
+        let end_site = sm.expansion_loc(rbrace);
+        head_tokens
+            .into_iter()
+            .flatten()
+            .find(|&tok| {
+                tok.is_macro() && is_macro_body_token(sm, tok) && sm.expansion_loc(tok) == end_site
+            })
+            .or(Some(rbrace))
+    }?;
+
+    let (macro_name, site) = outermost_macro_invocation(sm, interner, chosen)?;
+    let spelled = sm.spelling_loc(chosen);
+    if !spelled.is_file() {
+        return None;
+    }
+    Some(MacroOpeningCause { macro_name, site, spelled })
 }

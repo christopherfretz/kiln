@@ -375,3 +375,5 @@ mod wp5282;
 mod wp5315;
 #[path = "ns_requal_in_place/wp5366.rs"]
 mod wp5366;
+#[path = "ns_requal_in_place/wp5374.rs"]
+mod wp5374;

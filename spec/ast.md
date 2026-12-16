@@ -1047,9 +1047,18 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
                        InvalidRename(DeclId), OverlappingRename(DeclId),
                        MacroNamespaceName { decl: DeclId, at: Loc },
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
-                       NotPlainText(DeclId), MacroStateDiffers(Symbol),
+                       NotPlainText(DeclId),
+                       MacroProducedOpening { opening: DeclId, macro_name: Symbol,
+                                              site: Loc, spelled: Loc },
+                       MacroStateDiffers(Symbol),
                        PositionBuiltin, MacroStateUnknown, Unanswerable(DeclId),
                        UsingNamesNothing(DeclId) }
+pub fn ns_macro_openings(ast: &Ast, ns: DeclId) -> Result<Vec<MacroOpening>, NsViewError>;
+pub struct MacroOpening { pub opening: DeclId, pub macro_name: Symbol,
+                          pub site: Loc, pub spelled: Loc,
+                          pub members: Vec<DeclId>, pub pins: Vec<MacroPin> }
+pub struct MacroPin { pub decl: DeclId, pub why: PinWhy, pub at: Loc }
+pub enum PinWhy { Specializes, Redeclares, NamedByBody, NamedByArgument }
 impl Ast {
     pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState>;
 }
@@ -1226,6 +1235,50 @@ pub enum MacroState { Undefined, Defined(u32) }
     `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
     comments or literals are ordinary text. PP1 uses the preprocessor's
     directive sites and the source manager's outermost macro invocations.
+    For an opening `o` of an effectively re-homed namespace that lacks a
+    plain run because its extent starts or ends strictly inside an outermost
+    macro invocation whose expansion supplies `o`'s `namespace` keyword,
+    name, or brace, PP1 raises `MacroProducedOpening { opening, macro_name,
+    site, spelled }` (`-layout:macro-opening`) in place of `NotPlainText`
+    for the first such opening in TU order (`macro_name` and `site` name
+    the outermost invocation at the file site; `spelled` locates the
+    opening's body token inside the `#define` that wrote it). Directive or
+    inclusion crossings without a macro-produced opening and missing
+    evidence stay `NotPlainText` / `MacroStateUnknown`, and an opening that
+    coincides with one complete outermost invocation keeps its plain run.
+    Because `[namespace.def]` and `[temp.expl.spec]` exclude re-homing a
+    namespace whose macro-produced openings remain unedited, a re-home with
+    a macro-produced opening is answered only by a split.
+  - The per-TU read-only query `ns_macro_openings(ast, ns)` reports every
+    macro-produced opening `o` of `ns` (and of namespaces nested in `ns`)
+    in TU order as `MacroOpening { opening, macro_name, site, spelled,
+    members, pins }`, governed by rules R1–R7 (WP-5374):
+    - **R1 (`members`):** every non-implicit, non-invalid declaration
+      lexically in `o` (which stays in the retained namespace).
+    - **R2 (`PinWhy::Specializes`):** an explicit or partial specialization
+      or explicit instantiation lexically in `o` pins its primary template
+      (for a member specialization, the outermost enclosing namespace-scope
+      primary template) when declared in `ns` outside the macro openings.
+    - **R3 (`PinWhy::Redeclares`):** a member lexically in `o` that
+      redeclares or defines an entity first declared elsewhere in `ns`
+      outside the macro openings (including out-of-line member definitions
+      `X::f`, which pin `X`) pins that entity.
+    - **R4 (`PinWhy::NamedByBody` / `PinWhy::NamedByArgument`):** a written
+      reference inside `o` (excluding specialization/redeclaration declarator
+      heads already accounted for by R2/R3) resolving to a declaration of
+      `ns` (inline set and nested namespaces included) outside the macro
+      openings pins that declaration as `NamedByBody` when spelled in a
+      macro replacement list, or `NamedByArgument` at the file token when
+      spelled in a macro argument (file text) so callers may instead
+      requalify the argument.
+    - **R5:** names resolving outside `ns` are not pins.
+    - **R6:** closure over other declarations of a pinned entity is not
+      computed by this query; every declaration of a pinned entity must
+      stay retained (enforced by `SplitRedeclaration` in split sessions).
+    - **R7:** fails closed with `MacroStateUnknown` when written-reference
+      recording or layout/expansion evidence is missing or incomplete, or
+      when a semantic reference inside `o` lacks a covering
+      written-reference row.
   - Every identifier subject to macro lookup in pasted text needs the same
     macro state as in the original extent at every placement (L-pp, PP2).
     This includes identifiers evaluated for expansion in the text, macro names
