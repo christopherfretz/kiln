@@ -10,13 +10,14 @@ mod project;
 mod wp5364;
 pub(super) use super::macro_closure::Atom;
 use super::macro_closure::{Builder, DefOrigin, Flags, MacroClosure, PieceSet, Seen};
+use super::numeric_fallback::{RESOURCE_STDINT_HOSTED_COND, RESOURCE_STDINT_TEXT};
 use super::pieces::Pieces;
 pub(super) use platform::Platform;
 
 use super::{
-    Ast, CondIx, CondKind, CondWitness, FileId, FxHashMap, FxHashSet, Interner, Loc, NameTable,
-    ParsedParams, PlacementIndex, PpRecord, Punct, SourceManager, Symbol, TokKind, condition_stack,
-    is_pp_cond_builtin_op, is_pp_cond_keyword, tu_cmp_paths_order, tu_path,
+    Ast, CondIx, CondKind, CondOutcome, CondWitness, FileId, FxHashMap, FxHashSet, Interner, Loc,
+    NameTable, ParsedParams, PlacementIndex, PpRecord, Punct, SourceManager, Symbol, TokKind,
+    condition_stack, is_pp_cond_builtin_op, is_pp_cond_keyword, tu_cmp_paths_order, tu_path,
 };
 
 type Path = Vec<(Loc, Loc)>;
@@ -571,8 +572,107 @@ struct Lists<'a> {
     project: Option<project::Project<'a>>,
     instances: FxHashMap<FileId, Vec<Loc>>,
     errors: FxHashSet<CondIx>,
+    hosted_stdint_else: FxHashMap<FileId, std::ops::Range<u32>>,
     bindings: FxHashMap<Symbol, Vec<Binding>>,
     summaries: FxHashMap<(Symbol, usize, Option<Symbol>), Summary>,
+}
+
+fn resource_stdint_else_range(cx: &Context<'_>, fid: FileId) -> Option<std::ops::Range<u32>> {
+    let mut range: Option<std::ops::Range<u32>> = None;
+    let mut any_hosted_taken = false;
+    for row in cx.pp.conds() {
+        let Some((f, _)) = cx.sm.offset_of(row.hash) else { continue };
+        if f != fid || row.kind() != CondKind::If {
+            continue;
+        }
+        let Some(cond_text) = cx.sm.span_text(row.condition()) else { continue };
+        if cond_text.trim() != RESOURCE_STDINT_HOSTED_COND {
+            continue;
+        }
+        let alt = cx.pp.cond(row.next()?);
+        let endif = cx.pp.cond(alt.next()?);
+        if alt.kind() != CondKind::Else || endif.kind() != CondKind::Endif {
+            return None;
+        }
+        let (af, else_off) = cx.sm.offset_of(alt.hash)?;
+        let (ef, endif_off) = cx.sm.offset_of(endif.hash)?;
+        if af != fid || ef != fid || else_off >= endif_off {
+            return None;
+        }
+        let r = else_off..endif_off;
+        if range.as_ref().is_some_and(|prev| *prev != r) {
+            return None;
+        }
+        range = Some(r);
+        match (row.outcome(), alt.outcome(), endif.outcome()) {
+            (CondOutcome::Taken, CondOutcome::NotTaken, CondOutcome::Closes) => {
+                any_hosted_taken = true;
+            }
+            (CondOutcome::Dead, CondOutcome::Dead, CondOutcome::Dead) => {}
+            _ => return None,
+        }
+    }
+    any_hosted_taken.then_some(range).flatten()
+}
+
+/// Identifies the byte range of the freestanding `#else..#endif` arm inside the
+/// shipped Clang resource `<stdint.h>` wrapper whenever that arm is provably
+/// unreachable in every alternate configuration `C'` under A2' + A3' (WP-5393):
+/// `__STDC_HOSTED__` is a closed `<built-in>` macro, `__has_include_next` is
+/// closed and unmutated, the file matches `RESOURCE_STDINT_TEXT` verbatim, and
+/// across all `pp.conds()` rows in that file the hosted dispatch `#if` was
+/// taken at least once while its `#else` arm was never taken.
+fn hosted_resource_stdint_else_ranges(
+    inputs: &Inputs,
+    table: &NameTable,
+    cx: &Context<'_>,
+    instances: &FxHashMap<FileId, Vec<Loc>>,
+) -> FxHashMap<FileId, std::ops::Range<u32>> {
+    let mut ranges = FxHashMap::default();
+    let hosted_sym = cx.syms.intern("__STDC_HOSTED__");
+    let has_inc_next_sym = cx.syms.intern("__has_include_next");
+    let closed_unmutated = |sym: Symbol, require_builtin: bool| -> bool {
+        if !inputs.stable(sym, table) || inputs.removals.contains_key(&sym) {
+            return false;
+        }
+        if table.entries.get(&sym).is_some_and(|e| e.tested || e.defined_in_prefix) {
+            return false;
+        }
+        match inputs.defs.get(&sym) {
+            Some(defs) if require_builtin => {
+                !defs.is_empty()
+                    && defs.iter().all(|d| matches!(d.origin, Origin::Platform(Platform::Builtin)))
+            }
+            Some(defs) => defs.is_empty(),
+            None => !require_builtin,
+        }
+    };
+    if !closed_unmutated(hosted_sym, true) || !closed_unmutated(has_inc_next_sym, false) {
+        return ranges;
+    }
+
+    for &fid in instances.keys() {
+        if cx.sm.text(fid) == RESOURCE_STDINT_TEXT
+            && let Some(r) = resource_stdint_else_range(cx, fid)
+        {
+            ranges.insert(fid, r);
+        }
+    }
+    ranges
+}
+
+fn is_unreachable_hosted_stdint_def(
+    hosted_stdint_else: &FxHashMap<FileId, std::ops::Range<u32>>,
+    sm: &SourceManager,
+    def: &Definition,
+) -> bool {
+    let Origin::Platform(Platform::Header(hash)) = def.origin else {
+        return false;
+    };
+    let Some((file, off)) = sm.offset_of(hash) else {
+        return false;
+    };
+    hosted_stdint_else.get(&file).is_some_and(|r| r.contains(&off))
 }
 
 impl<'a> Lists<'a> {
@@ -582,11 +682,14 @@ impl<'a> Lists<'a> {
             .iter()
             .filter_map(|&loc| cx.position(loc, None).arms.last().copied())
             .collect();
+        let instances = cx.instances();
+        let hosted_stdint_else = hosted_resource_stdint_else_ranges(inputs, table, cx, &instances);
         Self {
             inputs,
             project: cx.graph.map(|_| project::Project::new(inputs, table, cx)),
-            instances: cx.instances(),
+            instances,
             errors,
+            hosted_stdint_else,
             bindings: FxHashMap::default(),
             summaries: FxHashMap::default(),
         }
@@ -675,7 +778,9 @@ impl<'a> Lists<'a> {
             return depth.filter(|_| stable);
         }
         for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
-            if !platform_only || origin.at(cx, at) {
+            if (!platform_only || origin.at(cx, at))
+                && !is_unreachable_hosted_stdint_def(&self.hosted_stdint_else, cx.sm, def)
+            {
                 let numeric =
                     def.params.first().copied().filter(|_| reach.numeric_first.contains(&sym));
                 let summary = self
@@ -983,5 +1088,34 @@ impl Reach {
                 site.at
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod wp5393_tests {
+    use super::{Definition, Origin, Platform, is_unreachable_hosted_stdint_def};
+    use crate::placement::config_scope::{FxHashMap, SourceManager};
+
+    #[test]
+    fn wp5393_hosted_stdint_else_range_bounds() {
+        let sm = SourceManager::new();
+        let resource_fid = sm.add_virtual("resource/stdint.h", "x".repeat(200)).unwrap();
+        let other_fid = sm.add_virtual("system/stdint.h", "y".repeat(200)).unwrap();
+        let mut ranges = FxHashMap::default();
+        ranges.insert(resource_fid, 50u32..150u32);
+
+        let check = |origin: Origin| {
+            let def = Definition { func_like: false, origin, params: Vec::new(), body: Vec::new() };
+            is_unreachable_hosted_stdint_def(&ranges, &sm, &def)
+        };
+
+        assert!(!check(Origin::Platform(Platform::Builtin)));
+        assert!(!check(Origin::Other));
+        assert!(!check(Origin::User(sm.loc(resource_fid, 100))));
+        assert!(!check(Origin::Platform(Platform::Header(sm.loc(other_fid, 100)))));
+        assert!(!check(Origin::Platform(Platform::Header(sm.loc(resource_fid, 49)))));
+        assert!(check(Origin::Platform(Platform::Header(sm.loc(resource_fid, 50)))));
+        assert!(check(Origin::Platform(Platform::Header(sm.loc(resource_fid, 149)))));
+        assert!(!check(Origin::Platform(Platform::Header(sm.loc(resource_fid, 150)))));
     }
 }

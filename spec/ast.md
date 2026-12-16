@@ -3860,6 +3860,17 @@ The position must satisfy each step in order.
        placement. The name cannot have its own paste, a function-like
        definition, a prefix or command-line definition, an operation in a
        lexed but never-entered header, or macro-stack or pragma taint.
+       When a skipped `#include` transitively rescans a header already
+       entered live (WP-5393), a `#define` operation on the name in that
+       rescanned header deduplicates against the observed unit only when the
+       rescanned header had no lex error or budget overflow, maps to an
+       already-loaded `FileId`, and every operation on the name is an
+       object-like `#define` matching an already-observed ordinary-file
+       object-like `#define` at the exact same physical
+       `(FileId, byte_offset)` with identical replacement tokens (and
+       matching event count); any `#undef`, never-entered header, differing
+       file or offset, function-like shape, or differing replacement body
+       still fails closed.
        Placement refuses any `#undef` of the name, live or skipped, even
        when the per-command query returns head-neutral with an A6 receipt
        for the skipped arm (WP-5325). For qualifying mentions the query
@@ -4033,7 +4044,22 @@ The position must satisfy each step in order.
        the live platform definitions preceding the site. Otherwise use all
        read user and platform definitions, live and skipped, including
        this command's object-like and function-like `-D` replacements
-       (WP-5364). They contribute identifiers and paste pieces through
+       (WP-5364) — except that definitions strictly inside the freestanding
+       `#else..#endif` arm of the shipped resource `<stdint.h>` wrapper are
+       excluded when that arm is provably unreachable under A2' + A3'
+       (WP-5393): `__STDC_HOSTED__` has only `<built-in>` definition(s) and
+       is closed and unmutated (no user test, `-D`/`-U`, `#undef`,
+       `push_macro`/`pop_macro`, invalidation, or prefix definition),
+       `__has_include_next` is likewise closed and unmutated with no
+       definitions, the file text matches the shipped resource `<stdint.h>`
+       wrapper verbatim, and across all recorded conditional rows in that
+       file the hosted dispatch `#if __STDC_HOSTED__ && __has_include_next(<stdint.h>)`
+       was taken at least once (with `#else` `NotTaken` and `#endif` `Closes`)
+       and never had `#else` `Taken` or `#if` `NotTaken`. Under freestanding
+       compilation or any mutation/test of `__STDC_HOSTED__` or
+       `__has_include_next`, the `#else` definitions remain in reach (so
+       two-level suffix pasting such as `__int_c(v, __int64_c_suffix)` still
+       reaches and opens the suffix token). They contribute identifiers and paste pieces through
        aliases and pasted names too. Neither `-D` nor `-U` binds a name.
        When the complete test is the bare name of a command-line macro
        and all its definitions are function-like, the name is tested but
