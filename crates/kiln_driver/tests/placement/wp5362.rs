@@ -627,3 +627,59 @@ fn wp5362_declaration_forming_alternative_needs_elif_receipt() {
         });
     }
 }
+
+// [expr.prim.lambda], [class.local]. L::f has a record as its immediate
+// parent, but its body cannot certify a call inside an enclosing lambda.
+fn check_lambda_local_class(site: &str) {
+    let dir = scratch::scratch("wp5362-lambda-local");
+    // The review witness also calls the macro in an ordinary function.
+    // Check the local method on its own as well.
+    for extra in [DIRECT_USE, ""] {
+        let src = format!("{BASE_DEFS}{site}\n{extra}{CUT}");
+        for (compat, clang) in COMPATS.into_iter().zip(["clang++-19", "clang++-22"]) {
+            super::compile_with_clang(clang, &dir, &src, &[]);
+            super::compile_with_clang(
+                clang,
+                &dir,
+                &src,
+                &["-U__GNUC__", "-D__has_builtin(x)=0", "-DTEST_UNREACHABLE=0"],
+            );
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                check_unknown_call(&u, &src);
+                let cut = before(&src, "int moved");
+                let report = placement_hazards(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    u.main,
+                    u32::try_from(cut).unwrap(),
+                    &discover(),
+                );
+                let ev = report.verdict.unwrap();
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                let cause = report.first_unknown_a5.unwrap();
+                assert_eq!(cause.reason, super::ExternalMacroUnknown::MacroAlias);
+                assert_eq!(cause.macro_name.as_deref(), Some("ASSUME_ALIGNED"));
+                // A6 can independently exclude both alternative arms.
+                let allow = PlacementOptions::with_a5_allowlist(["TEST_UNREACHABLE"]);
+                assert!(u.at_opts(cut, &allow).is_err());
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5362_local_class_in_namespace_initializer_lambda_refuses() {
+    check_lambda_local_class(
+        "auto lam2 = [] { struct L { static void *f(void *p) { return ASSUME_ALIGNED(p, 8); } }; return &L::f; }();",
+    );
+}
+
+#[test]
+fn wp5362_local_class_in_template_argument_lambda_refuses() {
+    check_lambda_local_class(
+        "template <int N> struct T2 {};
+T2<[] { struct L { static void *f(void *p) { return ASSUME_ALIGNED(p, 8); } }; return 1; }()> t2;",
+    );
+}

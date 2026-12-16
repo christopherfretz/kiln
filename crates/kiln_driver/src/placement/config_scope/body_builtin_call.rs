@@ -129,19 +129,19 @@ fn collect_function_body_spans(ast: &Ast, sm: &SourceManager) -> Vec<(Loc, Loc)>
         if !node.kind().is_function() || node.flags().contains(DeclFlags::IMPLICIT) {
             continue;
         }
-        // Exclude lambda closure call operators so a lambda inside a
-        // namespace-scope declarator or template argument never counts as a
-        // function body.
-        if let Some(parent) = node.ctx()
-            && (ast.closure_lambda(parent).is_some()
+        let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
+        // A local class can intervene between a method and a lambda in a
+        // namespace initializer or template argument. Its method must not
+        // supply an independent body span inside that lambda.
+        if std::iter::successors(node.ctx(), |&ctx| ast.decls.get(ctx).ctx()).any(|ctx| {
+            ast.closure_lambda(ctx).is_some()
                 || ast
                     .decls
-                    .record(ast.first(parent))
-                    .is_some_and(|rec| rec.defn.contains(DefinitionBits::LAMBDA)))
-        {
+                    .record(ast.first(ctx))
+                    .is_some_and(|rec| rec.defn.contains(DefinitionBits::LAMBDA))
+        }) {
             continue;
         }
-        let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
         push_body_spans(ast, sm, body, &mut spans);
     }
     spans.sort_unstable_by_key(|&(lo, hi)| (lo.to_raw(), hi.to_raw()));

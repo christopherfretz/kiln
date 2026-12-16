@@ -3550,6 +3550,9 @@ The position must satisfy each step in order.
           compound-statement body (or function-try-block / catch body) of an
           explicit non-lambda function, member function, constructor,
           destructor, conversion function, or function template pattern.
+          A function with a lambda anywhere in its declaration context
+          chain contributes no body span. This includes methods of local
+          classes declared in a lambda.
           Mentions in skipped conditional arms require exact A6 arm receipts;
           un-invoked live mentions, non-test directive mentions, and any use
           at namespace scope, in a declarator, in a constructor
