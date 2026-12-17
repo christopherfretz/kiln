@@ -8,11 +8,12 @@
 use std::process::Command;
 
 use kiln_driver::{
-    LandingReason, MacroDefinitionWitness, PlacementCertificate, placement_certificate,
+    LandingReason, OpeningWrapSegment, PlacementCertificate, SplitSide, placement_certificate,
+    projected_respell_target, respell_admissible_projected,
 };
-use kiln_source::hash::content_hash;
 
 use super::*;
+use crate::macro_witness::expected;
 
 const DECLS: &str = "namespace lib { namespace Detail { struct E {}; \
                      inline E operator&(E, E) { return {}; } \
@@ -41,26 +42,6 @@ fn unit<T: Send>(
     let report = run_front_end("kiln++", &args, options(), check).unwrap();
     assert_eq!(report.errors, 0, "{:?}", report.first_error);
     report.value.expect("no translation unit")
-}
-
-/// The witness a `#define` on the line holding byte `site` of `text` must
-/// have, computed from the text alone; `None` when that line is not a
-/// `#define` (file or argument text).
-fn expected(path: &Path, text: &str, site: usize) -> Option<MacroDefinitionWitness> {
-    let start = text[..site].rfind('\n').map_or(0, |n| n + 1);
-    let end = text[site..].find('\n').map_or(text.len(), |n| site + n);
-    if !text[start..].starts_with("#define ") {
-        return None;
-    }
-    let name = start + "#define ".len();
-    Some(MacroDefinitionWitness {
-        path: std::fs::canonicalize(path).unwrap(),
-        file_len: u32::try_from(text.len()).unwrap(),
-        file_hash: content_hash(text.as_bytes()),
-        define_offset: u32::try_from(start).unwrap(),
-        name_offset: u32::try_from(name).unwrap(),
-        content_id: content_hash(&text.as_bytes()[name..end]),
-    })
 }
 
 /// Rows whose first token is spelled at byte `offset` of the file named
@@ -132,6 +113,22 @@ fn lib_certificate(
     placement_certificate(&session, lib, 1, acme, rooted)
 }
 
+/// `placement_certificate` and `respell_admissible` on one query: they
+/// must give the same answer, down to the refusal reason.
+fn agree(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+) -> Result<(), RequalReason> {
+    let cert = placement_certificate(session, row, replaced, target, rooted)
+        .and_then(|cert| cert.admissible());
+    let respell = respell_admissible(session, row, replaced, target, rooted).map(|_| ());
+    assert_eq!(cert, respell, "certificate and spelling query disagree on {row:?}");
+    respell
+}
+
 fn compiles(dir: &Scratch, compat: u8, name: &str, files: &[(&str, &str)]) {
     for &(file, text) in files {
         dir.write(file, text);
@@ -194,6 +191,9 @@ fn using_declaration_prefix_rows_certify_every_expansion() {
                         Ok(cert.clone())
                     );
                     // The certificate agrees with the spelling query.
+                    for row in [lib, detail, using] {
+                        assert_eq!(agree(&session, row, 1, acme, rooted), Ok(()));
+                    }
                     let path = respell_admissible(&session, lib, 1, acme, rooted).unwrap();
                     let spelled = spell(fe.ast, &path, rooted);
                     assert_eq!(spelled, if rooted { "::acme::" } else { "acme::" });
@@ -246,11 +246,14 @@ fn using_declaration_copies_with_different_targets_refuse() {
                 assert_eq!(cert.landings.len(), 2, "{cert:?}");
                 assert!(cert.admissible().is_err(), "{cert:?}");
                 assert_eq!(cert.landings[0].verdict, Ok(()), "{cert:?}");
-                assert!(cert.landings[1].verdict.is_err(), "{cert:?}");
-                eprintln!(
-                    "PIN different-targets {compat} {rooted}: {:?}",
-                    cert.landings[1].verdict
-                );
+                assert_eq!(cert.landings[1].verdict, Err(RequalReason::QualifierUnstable));
+                // The spelling query refuses for the same reason, on both rows.
+                for row in [detail, using] {
+                    assert_eq!(
+                        agree(&session, row, 0, acme, rooted),
+                        Err(RequalReason::QualifierUnstable)
+                    );
+                }
             }
         });
     }
@@ -275,6 +278,22 @@ fn using_declaration_copy_where_the_new_name_finds_something_else_refuses() {
             assert_eq!(unrooted.landings[1].verdict, Err(RequalReason::QualifierUnstable));
             let rooted = lib_certificate(fe, "h.h", &header, true).unwrap();
             assert_eq!(rooted.admissible(), Ok(()), "{rooted:?}");
+            // The spelling query agrees on the reason, on every row.
+            let session = whole_root(fe).unwrap();
+            let at = header.find("lib::Detail::operator&").unwrap();
+            let lib = first(fe, "h.h", at, RefRole::Nns);
+            let (acme, _) = acme(&session, lib);
+            for row in [
+                lib,
+                first(fe, "h.h", at + "lib::".len(), RefRole::Nns),
+                first(fe, "h.h", at + "lib::Detail::".len(), RefRole::UsingDecl),
+            ] {
+                assert_eq!(
+                    agree(&session, row, 1, acme, false),
+                    Err(RequalReason::QualifierUnstable)
+                );
+                assert_eq!(agree(&session, row, 1, acme, true), Ok(()));
+            }
         });
     }
 }
@@ -566,6 +585,256 @@ fn init_pass_with_a_redefinition_refuses() {
                 placement_certificate(&session, lib, 1, target, true),
                 Err(RequalReason::Landing(LandingReason::MacroRedefined))
             );
+        });
+    }
+}
+
+/// The using-declaration body expanded twice under `lib`, in a header that
+/// declares `lib::Detail` and a main file whose `lib` opening is cut
+/// between the two expansions.
+/// `ENABLE_IN_NS` with one using-declaration, so one certified edit
+/// rewrites the whole body.
+const ENABLE_ONE: &str = "#define ENABLE_IN_NS using ::lib::Detail::operator&;\n";
+
+const SPLIT_MAIN: &str = "#include \"h.h\"\n\
+                          namespace lib { namespace a { ENABLE_IN_NS } /*cut*/ \
+                          namespace b { ENABLE_IN_NS } }\n";
+
+/// The rows of the first `using` of `ENABLE_IN_NS` in `h.h`: `lib`,
+/// `Detail` and the using-declaration.
+fn using_rows(fe: &FrontEnd<'_, '_>, header: &str) -> [WrittenRefId; 3] {
+    let at = header.find("lib::Detail::operator&").unwrap();
+    [
+        first(fe, "h.h", at, RefRole::Nns),
+        first(fe, "h.h", at + "lib::".len(), RefRole::Nns),
+        first(fe, "h.h", at + "lib::Detail::".len(), RefRole::UsingDecl),
+    ]
+}
+
+/// (b) An opening split (`with_split_segments`): the header's `lib`
+/// opening moves whole and the main file's opening is cut, so one
+/// expansion stays in `lib` and one moves to `acme`. Both need
+/// `acme::Detail`, and every row of the name gives the one certificate the
+/// spelling query agrees with.
+#[test]
+fn using_declaration_prefix_rows_certify_in_an_opening_split() {
+    let header = format!("{DECLS}{ENABLE_ONE}");
+    for compat in [19, 22] {
+        let dir = Scratch::new();
+        dir.write("h.h", &header);
+        let main = dir.write("main.cpp", SPLIT_MAIN);
+        let site = unit(&main, &[], compat, |fe| {
+            let lib = ns(fe.ast, &["lib"]);
+            let openings: Vec<_> = fe
+                .ast
+                .namespace_defs()
+                .filter(|d| d.parent == fe.ast.tu && fe.ast.primary_context(d.decl) == lib)
+                .map(|d| d.decl)
+                .collect();
+            let [in_header, in_main] = openings[..] else { panic!("{openings:?}") };
+            let cut = fe.sm.loc(
+                fe.main_file.unwrap(),
+                u32::try_from(SPLIT_MAIN.find("/*cut*/").unwrap()).unwrap(),
+            );
+            let segment =
+                |opening, start, end, side| OpeningWrapSegment { opening, start, end, side };
+            let session = RequalSession::with_split_segments(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &openings,
+                &[
+                    segment(in_header, None, None, SplitSide::Moved),
+                    segment(in_main, None, Some(cut), SplitSide::Retained),
+                    segment(in_main, Some(cut), None, SplitSide::Moved),
+                ],
+                fe.ast.symbols().intern("acme"),
+                &[],
+            )
+            .unwrap();
+            let [lib_row, detail_row, using_row] = using_rows(fe, &header);
+            let (acme, acme_detail) = acme(&session, using_row);
+            assert_eq!(
+                session.projected_ref_owner(lib_row),
+                session.projected_ref_owner(using_row)
+            );
+            let mut site = None;
+            for rooted in [false, true] {
+                let cert = placement_certificate(&session, lib_row, 1, acme, rooted).unwrap();
+                assert_eq!(cert.admissible(), Ok(()), "{cert:?}");
+                assert_eq!(cert.landings.len(), 2, "{cert:?}");
+                assert_eq!(&header[cert.site.lo as usize..cert.site.hi as usize], "::lib::Detail");
+                assert!(cert.definition.is_some());
+                for row in [lib_row, detail_row, using_row] {
+                    assert_eq!(
+                        placement_certificate(&session, row, 1, acme, rooted),
+                        Ok(cert.clone())
+                    );
+                    assert_eq!(agree(&session, row, 1, acme, rooted), Ok(()));
+                }
+                assert_eq!(agree(&session, using_row, 2, acme_detail, rooted), Ok(()));
+                let path = respell_admissible(&session, lib_row, 1, acme, rooted).unwrap();
+                assert_eq!(
+                    spell(fe.ast, &path, rooted),
+                    if rooted { "::acme::" } else { "acme::" }
+                );
+                site = Some(cert.site.lo as usize..cert.site.hi as usize);
+            }
+            site.unwrap()
+        });
+        let mut edited = header.clone();
+        edited.replace_range(site, "::acme::Detail");
+        let edited = edited.replace("namespace lib", "namespace acme");
+        let main = SPLIT_MAIN.replace("/*cut*/", "} namespace acme {")
+            + "int use() { acme::Detail::E e; (void)(e & e); return 0; }\n";
+        compiles(&dir, compat, "main.cpp", &[("h.h", &edited), ("main.cpp", &main)]);
+    }
+}
+
+/// (b) A non-split session (`RequalSession::new` with a counterfactual
+/// rename of `lib` to `mason`): the macro-written prefix rows answer as
+/// the using-declaration, so the certificate and the spelling query
+/// certify on every row, and refuse for one shared reason where an
+/// expansion finds a local `mason`.
+#[test]
+fn using_declaration_prefix_rows_certify_in_a_counterfactual_rename() {
+    let header = format!("{DECLS}{ENABLE_ONE}");
+    let uses = "#include \"h.h\"\n\
+                namespace lib { namespace a { ENABLE_IN_NS } }\n\
+                namespace lib { namespace b { ENABLE_IN_NS } }\n";
+    let shadowed =
+        format!("{uses}namespace lib {{ namespace c {{ namespace mason {{}} ENABLE_IN_NS }} }}\n");
+    for compat in [19, 22] {
+        for (main_text, copies) in [(uses.to_owned(), 2), (shadowed.clone(), 3)] {
+            let dir = Scratch::new();
+            dir.write("h.h", &header);
+            let main = dir.write("main.cpp", &main_text);
+            let edited = unit(&main, &[], compat, |fe| {
+                let lib = ns(fe.ast, &["lib"]);
+                let mason = [fe.ast.symbols().intern("mason")];
+                let cf =
+                    NsCounterfactual { rename_ns: &[(lib, &mason[..])], ..NsCounterfactual::NONE };
+                let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                let rows = using_rows(fe, &header);
+                let detail = NsRef::Real(ns(fe.ast, &["lib", "Detail"]));
+                let target = NsRef::Real(lib);
+                assert_eq!(session.projected_ref_owner(rows[2]), Ok(detail));
+                // Each prefix row's own target for its components is the
+                // target the member takes for the same `replaced`.
+                assert_eq!(projected_respell_target(&session, rows[0], 1), Ok(target));
+                assert_eq!(projected_respell_target(&session, rows[1], 1), Ok(target));
+                let mut edits = None;
+                for rooted in [false, true] {
+                    let cert = placement_certificate(&session, rows[0], 1, target, rooted).unwrap();
+                    assert_eq!(cert.landings.len(), copies, "{cert:?}");
+                    assert_eq!(
+                        &header[cert.site.lo as usize..cert.site.hi as usize],
+                        "::lib::Detail"
+                    );
+                    for row in rows {
+                        assert_eq!(
+                            placement_certificate(&session, row, 1, target, rooted),
+                            Ok(cert.clone())
+                        );
+                    }
+                    let shadow = copies == 3 && !rooted;
+                    let want = if shadow { Err(RequalReason::QualifierUnstable) } else { Ok(()) };
+                    for row in rows {
+                        assert_eq!(agree(&session, row, 1, target, rooted), want);
+                    }
+                    for row in &rows[..2] {
+                        assert_eq!(
+                            respell_admissible_projected(&session, *row, 1, rooted).map(|_| ()),
+                            want
+                        );
+                    }
+                    assert_eq!(agree(&session, rows[2], 2, detail, rooted), want);
+                    if shadow {
+                        assert_eq!(cert.landings[2].verdict, Err(RequalReason::QualifierUnstable));
+                    } else {
+                        let path =
+                            respell_admissible(&session, rows[0], 1, target, rooted).unwrap();
+                        let spelled = spell(fe.ast, &path, rooted);
+                        assert_eq!(spelled, if rooted { "::mason::" } else { "mason::" });
+                        if rooted {
+                            edits = Some(cert.site.lo as usize..cert.site.hi as usize);
+                        }
+                    }
+                }
+                edits.unwrap()
+            });
+            let mut text = header.clone();
+            text.replace_range(edited, "::mason::Detail");
+            let text = text.replace("namespace lib", "namespace mason");
+            let main = main_text.replace("namespace lib", "namespace mason")
+                + "int use() { mason::Detail::E e; (void)(e & e); return 0; }\n";
+            compiles(&dir, compat, "main.cpp", &[("h.h", &text), ("main.cpp", &main)]);
+        }
+    }
+}
+
+/// (d) negative twin: an opening split that moves only the namespace
+/// declaring `initializeFooPass`. Replacing `lib::` with `acme::` is right
+/// for the `Foo` expansion and finds no `initializeBarPass` for the `Bar`
+/// expansion, so the certificate, on the declarator and on the `lib` row,
+/// and the spelling query refuse with `QualifierUnstable`.
+#[test]
+fn init_pass_in_a_partial_split_refuses() {
+    let src = "namespace lib { void initializeFooPass(int); }\n\
+               namespace lib { void initializeBarPass(int); }\n\
+               #define INIT_PASS(name) void lib::initialize##name##Pass(int) {}\n\
+               INIT_PASS(Foo)\nINIT_PASS(Bar)\n";
+    for compat in [19, 22] {
+        let dir = Scratch::new();
+        let main = dir.write("main.cpp", src);
+        unit(&main, &[], compat, |fe| {
+            let lib = ns(fe.ast, &["lib"]);
+            let openings: Vec<_> = fe
+                .ast
+                .namespace_defs()
+                .filter(|d| d.parent == fe.ast.tu && fe.ast.primary_context(d.decl) == lib)
+                .map(|d| d.decl)
+                .collect();
+            let session = RequalSession::with_retained_openings(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &openings[..1],
+                fe.ast.symbols().intern("acme"),
+                &[],
+            )
+            .unwrap();
+            let at = src.find("lib::initialize").unwrap();
+            let lib_row = first(fe, "main.cpp", at, RefRole::Nns);
+            let decl = fe
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| {
+                    (r.role == RefRole::Redecl
+                        && r.qualifier.link() == kiln_ast::written_refs::QualLink::Entry(lib_row))
+                    .then_some(id)
+                })
+                .unwrap();
+            let target = session.projected_ref_owner(decl).unwrap();
+            assert_eq!(target, NsRef::New(0));
+            for rooted in [false, true] {
+                for row in [decl, lib_row] {
+                    let cert = placement_certificate(&session, row, 1, target, rooted).unwrap();
+                    assert_eq!(cert.admissible(), Err(RequalReason::QualifierUnstable));
+                    let verdicts: Vec<_> =
+                        cert.landings.iter().map(|l| l.verdict.clone()).collect();
+                    assert_eq!(verdicts, [Ok(()), Err(RequalReason::QualifierUnstable)]);
+                    assert_eq!(
+                        respell_admissible(&session, row, 1, target, rooted),
+                        Err(RequalReason::QualifierUnstable)
+                    );
+                    assert_eq!(
+                        agree(&session, row, 1, target, rooted),
+                        Err(RequalReason::QualifierUnstable)
+                    );
+                }
+            }
         });
     }
 }

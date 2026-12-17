@@ -8,8 +8,8 @@ use kiln_pp::IncOutcome;
 use kiln_source::{FileId, Loc};
 
 use super::member::clang;
-use super::wp5418::expected;
 use super::*;
+use crate::macro_witness::expected;
 
 use RequalReason as R;
 use SplitSide::{Moved, Retained};

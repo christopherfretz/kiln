@@ -4,33 +4,13 @@
 //! (`RenamedHeader::definition`) so a client can require the same
 //! definition in every unit ([cpp.replace], [namespace.def]).
 
-use kiln_driver::{LandingReason, MacroDefinitionWitness, RenamedHeader};
-use kiln_source::hash::content_hash;
+use kiln_driver::{LandingReason, RenamedHeader};
 
 use super::member::clang;
 use super::*;
+use crate::macro_witness::expected;
 
 const NS_MACROS: &str = "#define NS_BEGIN namespace lib { namespace yaml {\n#define NS_END }}\n";
-
-/// The witness a `#define` on the line holding byte `site` of `text` must
-/// have, computed from the text alone; `None` when that line is not a
-/// `#define` (file or argument text).
-pub(super) fn expected(path: &Path, text: &str, site: usize) -> Option<MacroDefinitionWitness> {
-    let start = text[..site].rfind('\n').map_or(0, |n| n + 1);
-    let end = text[site..].find('\n').map_or(text.len(), |n| site + n);
-    if !text[start..].starts_with("#define ") {
-        return None;
-    }
-    let name = start + "#define ".len();
-    Some(MacroDefinitionWitness {
-        path: std::fs::canonicalize(path).unwrap(),
-        file_len: u32::try_from(text.len()).unwrap(),
-        file_hash: content_hash(text.as_bytes()),
-        define_offset: u32::try_from(start).unwrap(),
-        name_offset: u32::try_from(name).unwrap(),
-        content_id: content_hash(&text.as_bytes()[name..end]),
-    })
-}
 
 fn lib_openings(fe: &FrontEnd<'_, '_>) -> Vec<DeclId> {
     let lib = fe.interner.intern("lib");

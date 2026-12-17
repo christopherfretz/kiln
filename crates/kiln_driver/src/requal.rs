@@ -1743,19 +1743,22 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     }
 
     /// The member step a namespace `RefRole::Nns` prefix row answers as
-    /// ([`Self::namespace_nns_member_step`]): always in an opening split,
-    /// otherwise only for a declarative query of a selected-route
-    /// reference. Shared by the spelling query and the placement
-    /// certificate so both certify the same row (WP-5418).
+    /// ([`Self::namespace_nns_member_step`]) for a spelling query: always in
+    /// an opening split; otherwise for a declarative query of a
+    /// selected-route reference (WP-5202) or of a prefix written in a macro
+    /// expansion (WP-5418). A macro-written prefix has no edit of its own
+    /// once `replaced` reaches its own components: its edit is the member's
+    /// edit of the same leading components, and the member's certificate
+    /// checks it at every landing. Shared by the spelling query and the
+    /// placement certificate so both certify the same row and agree on
+    /// every refusal.
     fn delegated_nns_row(&self, row: WrittenRefId, declarative: bool) -> Option<WrittenRefId> {
         let member_step = self.namespace_nns_member_step(row)?;
+        let refs = &self.ast.written_refs;
         (self.opening_split
             || (declarative
-                && is_qualified_selected_route_ref(
-                    self,
-                    member_step,
-                    self.ast.written_refs.get(member_step),
-                )))
+                && (is_qualified_selected_route_ref(self, member_step, refs.get(member_step))
+                    || !refs.get(row).range.lo.is_file())))
         .then_some(member_step)
     }
 

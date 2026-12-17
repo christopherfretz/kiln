@@ -6674,13 +6674,26 @@ target, rooted)` covers it for `respell_admissible`, `requal_admissible`
 and the unrooted forms of `respell_member_declarator_admissible` and
 `respell_namespace_declarator_admissible`; rooted and parenthesized
 declarator forms keep `InsideMacroInvocation`. A namespace prefix row
-(`RefRole::Nns`) is certified as the member step it qualifies wherever the
-spelling query answers it that way: always in an opening split, otherwise
-for a declarative query of a selected-route reference. So
-`placement_certificate` on the `lib` or `Detail` row of a
-using-declaration `using ::lib::Detail::operator&;` written in a
+(`RefRole::Nns`) written in a macro expansion is certified as the member
+step it qualifies, in every session kind (WP-5418). In a split session
+(`with_split_segments`, and `with_retained_openings`, which lowers to whole
+`Moved` segments) a prefix row always answers as its member step. In a
+non-split session (`RequalSession::new` with an `NsCounterfactual`, such as
+a plain `rename_ns` of the root) a macro-written prefix row answers as its
+member step for `respell_admissible` and `placement_certificate`, as a
+selected-route prefix does. `projected_ref_owner` and
+`projected_respell_target` keep the prefix's own answer. A target names the
+namespace the first `replaced` components denote, which is the same for the
+prefix and the member. This is sound because replacing the prefix's first
+`replaced` components rewrites the same bytes as the member's edit with the
+same `replaced`, keeping the rest byte for byte. The
+member's certificate checks the whole respelled name at every landing,
+and the rows that share those bytes at a landing are that name's
+qualifier chain. So `placement_certificate` on the `lib` or `Detail` row
+of a using-declaration `using ::lib::Detail::operator&;` written in a
 replacement list gives the certificate of the using-declaration row with
-the same `replaced` (WP-5418, [namespace.udecl]). A name that starts or
+the same `replaced` ([namespace.udecl]). `respell_admissible` gives the
+same path or the same refusal reason. A name that starts or
 ends in file text, such as `OWNER::get` with `OWNER` an object-like
 macro, keeps the file-text refusals. The edit extent runs from
 the insertion point, or the replaced leading `::`, through the first kept
@@ -6695,9 +6708,13 @@ The certificate reports this prefix as its site, leaving the paste and its
 operands in place. Each landing still checks the lookup of its own pasted
 terminal. Made tokens in the rewritten prefix still give
 `Landing(Pasted)`. For example, in
-`#define INIT_PASS(name) void lib::initialize##name##Pass(int) {}`, replacing
-`lib::` is certified at those five bytes for every expansion, on the
-declarator row and on the `lib` row alike (WP-5418). A directive gives `Landing(Directive)`.
+`#define INIT_PASS(name) void lib::initialize##name##Pass(int) {}`, the
+certificate for replacing `lib::` reports those five bytes as its site, on
+the declarator row and on the `lib` row alike (WP-5418). It is admissible
+only when every landing's pasted declarator-id is found in the target,
+as in a rename of the whole root. When an opening split moves only the
+namespace declaring `initializeFooPass`, the `Bar` landing gives
+`QualifierUnstable`, and so does the certificate. A directive gives `Landing(Directive)`.
 Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
 `Full` (`Landing(NoRecord)`) and not restored from a PCH
 (`Landing(Restored)`). `TRUNCATED` or `LOC_SPACE_EXHAUSTED` gives
@@ -7036,6 +7053,10 @@ step (`written_member_after_ns`): in split sessions (and for qualified
 selected-route references in counterfactual sessions), prefix rows delegate to
 the member step so both `projected_ref_owner` and `respell_admissible` /
 `respell_admissible_projected` certify or refuse identically to the terminal.
+In a counterfactual session a prefix written in a macro expansion also
+answers `respell_admissible` (and `placement_certificate`) as its member step,
+while `projected_ref_owner` keeps its own owner (WP-5418, "Placement
+certificates").
 For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
