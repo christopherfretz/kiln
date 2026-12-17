@@ -679,3 +679,53 @@ fn candidate_rows_are_found_by_the_range_of_the_name_alone() {
         });
     }
 }
+
+// A using-declaration added to the qualifying namespace after the template
+// definition is not in the set: non-dependent qualified lookup binds at the
+// definition ([temp.res.general]/1). `clang++-19`, `clang++-22` and GCC 16.1
+// call `N::f(int)` and `N::g(int)` from `a('c')`, and `M::g(char)` from the
+// generic lambda written after the using-declarations.
+const LATER_USING: &str = "namespace M { void f(char); void g(char); }
+namespace N { void f(int); void g(int); void g(long); }
+template <class T> void a(T t) { N::f(t); N::g(t); }
+namespace N { using M::f; using M::g; }
+auto lam = [](auto x) { N::f(x); };
+int main() { a('c'); lam('c'); }
+";
+
+#[test]
+fn using_declarations_after_the_definition_are_not_in_the_set() {
+    let dir = scratch("candidate-later-using");
+    let path = dir.join("later.cpp");
+    std::fs::write(&path, LATER_USING).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let ast = fe.ast;
+            let key = |d| decl_identity_key(ast, fe.sm, d, None).unwrap();
+            let n = lookup(ast, ast.tu, "N");
+            // The declarations of `name` in `N` itself, not its using-shadows.
+            let own = |name: &str| -> Vec<Box<[u8]>> {
+                let name = DeclName::ident(ast.symbols().intern(name));
+                let all = ast.lookup_local(n, name).to_vec();
+                let mut keys: Vec<_> =
+                    all.into_iter().filter(|&d| ast.strip_shadow(d) == d).map(key).collect();
+                keys.sort_unstable();
+                keys
+            };
+            let f = at(fe, LATER_USING, "N::f(t);", "f", None);
+            let DefinitionCandidates::Resolved(f) = f else { panic!("{f:?}") };
+            assert_eq!(vec![f.decl_key.clone()], own("f"));
+            assert_eq!(f.decl_key, f.found_key);
+            let g = closed(at(fe, LATER_USING, "N::g(t);", "g", None));
+            assert_eq!(g.len(), 2);
+            assert!(g.iter().all(|(decl, found)| decl == found));
+            assert_eq!(g.into_iter().map(|c| c.0).collect::<Vec<_>>(), own("g"));
+            // Written after the using-declaration, the generic lambda's set
+            // has it.
+            let later = closed(at(fe, LATER_USING, "N::f(x);", "f", None));
+            assert_eq!(later.len(), 2);
+            assert_eq!(later.iter().filter(|(decl, found)| decl != found).count(), 1);
+            assert!(later.iter().any(|(decl, _)| own("f").contains(decl)));
+        });
+    }
+}

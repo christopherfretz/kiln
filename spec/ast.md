@@ -15900,8 +15900,17 @@ or calls of members of the current instantiation. Overloads declared after
 the definition, in `N` or in the target namespace of a using-declaration in
 `N`, are not elements ([temp.res.general]/1, [namespace.udecl]/11), and no
 instantiation selects them: `clang++-19`, `clang++-22` and GCC 16.1 call
-the earlier overload. The set is the one the found set records (§18.12.2);
-the query runs no lookup. A single non-template function is `Resolved`.
+the earlier overload. Non-dependent qualified lookup binds at the
+definition, so a using-declaration added to the qualifying namespace after
+the definition is not in the set either: with `namespace N { void f(int); }`,
+then `template <class T> void a(T t) { N::f(t); }`, then
+`namespace N { using M::f; }` (`M::f(char)`), `N::f(t)` is `Resolved` to
+`N::f(int)`, which the three compilers call from `a('c')`; with several
+overloads in `N` before the definition, `Closed` holds exactly those. A
+call written after the using-declaration (a generic lambda's `N::f(x)`)
+has it as an element, with the using-shadow as `found`. The set is the one
+the found set records (§18.12.2); the query runs no lookup. A single
+non-template function is `Resolved`.
 The test is reduced from real code, whose sites `lib::sort(r, lambda)`,
 `lib::bit_width<T>(v - 1u)` and `lib::make_range(begin(), end())` in a
 class template member all answer `Closed`.
@@ -15915,8 +15924,9 @@ and `Open` with `dependent_base` and `unresolved_using` for a name a
 dependent using-declarator introduces, qualified by the current
 instantiation (`D::f(t)`) or not (`f(t)`). Tests:
 `qualified_dependent_calls_answer_their_namespace_overload_sets`,
-`class_and_dependent_qualifiers_keep_their_answers` and
-`candidate_rows_are_found_by_the_range_of_the_name_alone` in
+`class_and_dependent_qualifiers_keep_their_answers`,
+`candidate_rows_are_found_by_the_range_of_the_name_alone` and
+`using_declarations_after_the_definition_are_not_in_the_set` in
 `crates/kiln_driver/tests/definition_candidates.rs`.
 
 This reads the same definition records as the projection query in WP-5132.
