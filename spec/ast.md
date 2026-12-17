@@ -22875,14 +22875,23 @@ A witness names the lookup (`DirectiveLookup`), the declaration that
 lookup found (including a using-shadow), the moved declaration, the
 directives on the route in lookup order, and whether the row selected the
 found declaration. A definition-time candidate is never selected; its
-specialization rows report the selection. A witness also carries `key`, the
+specialization rows report the selection. An unselected candidate of a
+call or operator (below) is not selected either. A witness also carries `key`, the
 `decl_identity_key` of the moved declaration (§18.12.9) under the namespace
 rule of `MovedDeclarations::Keys`, or under no rule for
 `MovedDeclarations::Decls`. It is `None` when the declaration has no key.
 The key comes from the index's cache, so it costs no further lookup and
 can be matched against the client's own keys. A found declaration denotes a moved declaration when
 its first declaration, the template it describes, the namespace it aliases,
-or a using-declaration of its shadow chain is moved. If no candidate is
+or a using-declaration of its shadow chain is moved. An enumerator of an
+unscoped enumeration is declared in the enclosing scope but moves with its
+enumeration ([dcl.enum]/11), so it also denotes that enumeration. A member
+of an anonymous union (`static union { int u; };`) is a member of the
+enclosing scope but moves with the union ([class.union.anon]/1), so it
+also denotes the anonymous union and any anonymous record between them.
+The moved set needs to hold only the enumeration or the union; the
+witness then names the enumerator or member as `found` and the
+enumeration or union as `moved`. If no candidate is
 moved and one has no identity key, the lookup is a gap
 (`Unkeyable`).
 
@@ -22944,6 +22953,8 @@ every case it cannot settle is a gap:
 
 - an incomplete route set or a fail-closed path whose names can reach a
   moved declaration (`IncompleteRoutes`, `FailClosedPath`);
+- an unselected candidate of a call or operator (`UnrecordedCandidates`,
+  described next);
 - a resolved row that found a moved declaration of a namespace the
   directive reaches without a recorded route (`NoRouteEvidence`). The row
   is clear when it was qualified by a class, or by a namespace whose lookup
@@ -22973,6 +22984,56 @@ Each keeps its meaning, so a client that counts gaps by reason can rely on
 the counts. A new kind of missing evidence gets a new reason rather than
 changing the meaning of an existing one.
 
+**Unselected candidates.** The complete route set of a resolved call,
+operator or literal operator holds only the selection's routes
+(§18.16.4). Its unqualified lookup stops at the first scope that declares
+the name, and every declaration of the name there is a candidate, so a
+moved declaration found through the directive matters even when overload
+resolution selects another one. It hides the declarations of outer scopes,
+which may have been better matches ([basic.lookup.unqual],
+[over.match.call]). Non-member operator lookup ignores class members, so a
+selected member operator does not stop it ([over.match.oper]/3.2). For each
+such row the query takes every moved declaration (or one without a key)
+that the directive reaches under the looked-up names. Hidden friends are
+left out, because only argument-dependent lookup sees them
+([namespace.memdef]/3). Range-for
+`begin`/`end` and structured-binding `get` use only argument-dependent
+lookup, and qualified rows record every candidate, so neither has
+unselected candidates here. A dependent call's candidates are its
+definition-time lookups.
+
+- If an ordinary route of the selection found it through the directive,
+  in the namespace whose lookup table holds the moved declaration, and
+  the moved declaration is declared before the use, it was found at the
+  same step. It is a witness with `selected: false`, with the route's
+  path. A class or enumeration name in that namespace is hidden by the
+  function found there ([basic.scope.hiding]/2) and is not a candidate.
+- A moved declaration of the nominated namespace, declared before the use,
+  is also a witness with `selected: false` and the path `[directive]` when
+  the lookup provably reached the namespace where the directive's names
+  appear (the nearest namespace enclosing the directive and the nominated
+  namespace, [namespace.udir]/2). This holds when the use is inside the
+  directive's namespace, and every scope of the use inside that namespace
+  cannot stop the lookup. Such a namespace declares no name of the lookup
+  before the use and holds no directive nominating another namespace. A
+  class scope is skipped, because operator lookup ignores members
+  ([over.match.oper]/3.2) and a call that ran argument-dependent lookup
+  found no member ([basic.lookup.argdep]/3). A block scope declares no
+  name of the lookup, or the call ran argument-dependent lookup.
+- The row is clear when the lookup stopped before the directive's names
+  appear. An ordinary route of the selection can show this: it stopped in
+  a block scope, or in a namespace scope (the rule for
+  `NoRouteEvidence`). A name can show it too: an enclosing namespace of
+  the use, strictly enclosed by every scope of the use that can follow the
+  directive, declares the name before the use. An unqualified call that
+  selected a class member stopped in the class. The row is also clear when
+  the scopes of the use cannot follow the directive, or when no
+  declaration of the moved one comes before the use.
+- Otherwise the row is a gap (`UnrecordedCandidates`). An example is a
+  call that argument-dependent lookup resolved while ordinary lookup may
+  have found a moved, non-viable function through the directive of an
+  unnamed namespace, from outside that namespace.
+
 A gap that names no row (`lookup: None`) applies to the whole unit. A
 declaration that is not a using-directive is `NotUsingDirective`. A parse without written references is `NotRecorded`.
 A unit that took names from a precompiled prefix or a module image without
@@ -22984,8 +23045,15 @@ directive gives an exact answer.
 query walks the namespaces the directive reaches and the scopes that can
 see it, then scans each row once. It runs no lookup and instantiates
 nothing. Names are checked with one local table probe per reached namespace
-and are cached for the query. Identity keys are cached in the index, so a
-query for each directive of a unit computes each key once.
+and are cached for the query, and so are the moved declarations the
+directive reaches under each name. Identity keys are cached in the index,
+so a query for each directive of a unit computes each key once. Witnesses
+and gaps are deduplicated through hash sets, so a query is linear in its
+rows and witnesses. On a unit of N functions that each write `Item a;
+return count(a);` through one directive, with both moved (2N witnesses),
+a debug build answered the query in 22 ms for N = 4000, 44 ms for 8000,
+81 ms for 16000 and 168 ms for 32000. A list scan for duplicates took
+about 18 s at 64000 witnesses.
 
 The tests are in `using_declaration_routes/directive_witness.rs`.
 

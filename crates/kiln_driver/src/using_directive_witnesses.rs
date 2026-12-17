@@ -8,7 +8,8 @@ use kiln_ast::ids::DeclId;
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::written_refs::{
     QualLink, QualStep, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup, RefRole, RefUdirPath,
-    Route, RouteSetId, RouteState, SpecRefId, SubstKeyId, TokenLessId, Unrecorded, WrittenRefId,
+    Route, RouteKind, RouteSetId, RouteState, SpecRefId, SubstKeyId, TokenLessId, TokenLessRole,
+    Unrecorded, WrittenRefId,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
@@ -34,7 +35,7 @@ pub enum MovedDeclarations<'a> {
 }
 
 /// One lookup of the unit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DirectiveLookup {
     /// The lookup of a written reference.
     Written(WrittenRefId),
@@ -67,13 +68,17 @@ pub struct DirectiveWitness {
     /// The declaration as lookup found it, including a using-shadow.
     pub found: DeclId,
     /// The moved declaration that `found` denotes, names as a
-    /// using-declaration, or targets as a namespace alias.
+    /// using-declaration, or targets as a namespace alias. An enumerator
+    /// of an unscoped enumeration denotes its enumeration, and a member of
+    /// an anonymous union denotes the union ([dcl.enum]/11,
+    /// [class.union.anon]/1).
     pub moved: DeclId,
     /// The using-directives of the route, in lookup order. The queried
     /// directive is one of them.
     pub path: Vec<DeclId>,
     /// Whether the row selected `found`. A definition-time candidate is
     /// never selected, and the specialization rows report its selection.
+    /// An unselected candidate of a call or operator is not selected.
     pub selected: bool,
     /// The identity key of `moved` ([`decl_identity_key`]), under the
     /// namespace rule of [`MovedDeclarations::Keys`] (none for
@@ -83,7 +88,7 @@ pub struct DirectiveWitness {
 
 /// Why a lookup may have reached a moved declaration through the directive
 /// without a recorded route.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DirectiveWitnessUnknown {
     /// The declaration is not a namespace using-directive.
     NotUsingDirective,
@@ -110,10 +115,15 @@ pub enum DirectiveWitnessUnknown {
     /// global deallocation lookup of a destructor or a lookup in `std`,
     /// can see the directive and a moved declaration through it.
     ImplicitLookup,
+    /// Overload resolution of a call or operator selected another
+    /// declaration. Only the selection's routes are recorded, and a moved
+    /// declaration of the looked-up name that the directive can reach may
+    /// have been an unselected candidate found through it.
+    UnrecordedCandidates,
 }
 
 /// One reason that a witness list cannot be exact.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DirectiveWitnessGap {
     /// The lookup without enough evidence. `None` for the whole unit.
     pub lookup: Option<DirectiveLookup>,
@@ -191,12 +201,28 @@ struct Row<'r> {
     routes: Option<RouteSetId>,
     path: PathEvidence<'r>,
     names: &'r [DeclName],
+    /// Where the lookup ran.
+    at: Option<Loc>,
+    call: Call,
 }
 
 impl Row<'_> {
     fn resolved(&self) -> bool {
         !self.unresolved && (self.entity.is_some() || self.how == RefLookup::Builtin)
     }
+}
+
+/// Whether a row's lookup fed overload resolution, whose complete route
+/// set holds only the selection's routes (spec/ast.md §18.16).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Call {
+    /// Not a call, or a lookup whose route set holds every candidate.
+    No,
+    /// An unqualified name that can name a function.
+    Name,
+    /// The non-member lookup of an operator or literal operator, which
+    /// ignores class members ([over.match.oper]/3.2, [over.literal]).
+    Operator,
 }
 
 /// The scope a row's name is looked up in.
@@ -223,6 +249,10 @@ struct Query {
     /// Where the directive is declared.
     at: Loc,
     holder: DeclId,
+    nominee: DeclId,
+    /// The namespace where the directive's names appear to unqualified
+    /// lookup, for a namespace-scope directive.
+    appear: Option<DeclId>,
     /// Namespaces whose members lookup through the directive can find.
     reach: FxHashSet<DeclId>,
     /// Scopes whose lookups can use the directive.
@@ -230,14 +260,20 @@ struct Query {
     names: FxHashMap<(DeclName, bool), bool>,
     any: [Option<bool>; 2],
     qualified: FxHashMap<DeclId, bool>,
+    /// The moved declarations (or ones without a key) that the directive
+    /// reaches under each name, with the namespaces whose tables hold them.
+    candidates: FxHashMap<DeclName, Vec<(DeclId, Vec<DeclId>)>>,
     witnesses: Vec<DirectiveWitness>,
+    /// The witnesses so far, by lookup, found, moved and path.
+    witnessed: FxHashSet<(DirectiveLookup, DeclId, DeclId, Vec<DeclId>)>,
     gaps: Vec<DirectiveWitnessGap>,
+    gapped: FxHashSet<DirectiveWitnessGap>,
 }
 
 impl Query {
     fn gap(&mut self, lookup: Option<DirectiveLookup>, reason: DirectiveWitnessUnknown) {
         let gap = DirectiveWitnessGap { lookup, reason };
-        if !self.gaps.contains(&gap) {
+        if self.gapped.insert(gap) {
             self.gaps.push(gap);
         }
     }
@@ -294,13 +330,18 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             directive,
             at: ast.decls.get(directive).loc(),
             holder,
+            nominee,
+            appear: self.appears_in(holder, nominee),
             reach: self.forward(nominee),
             seen: self.seen(holder),
             names: FxHashMap::default(),
             any: [None; 2],
             qualified: FxHashMap::default(),
+            candidates: FxHashMap::default(),
             witnesses: Vec::new(),
+            witnessed: FxHashSet::default(),
             gaps: Vec::new(),
+            gapped: FxHashSet::default(),
         };
         self.scan_entries(&mut q);
         self.scan_specs(&mut q);
@@ -329,6 +370,8 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 routes: refs.route_set_id(id),
                 path: PathEvidence::of(refs.ref_udir_path_status(id), refs.ref_udir_path(id)),
                 names: refs.lookup_names(id),
+                at: Some(r.range.lo),
+                call: self.entry_call(id),
             };
             if row.dependent {
                 self.dependent_entry(q, &row, id);
@@ -355,6 +398,8 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 routes: r.routes,
                 path: PathEvidence::of(ast.spec_udir_path_status(r), ast.spec_udir_path(r)),
                 names: refs.spec_lookup_names(r),
+                at: Some(entry.range.lo),
+                call: self.entry_call(r.entry),
             };
             self.row(q, &row, &|route| refs.spec_route_selected(r, route));
         }
@@ -381,6 +426,8 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                     routes: r.routes,
                     path: PathEvidence::of(ast.subst_udir_path_status(r), ast.subst_udir_path(r)),
                     names: refs.subst_lookup_names(r),
+                    at: Some(entry.range.lo),
+                    call: self.entry_call(r.entry),
                 };
                 self.row(q, &row, &|route| refs.subst_route_selected(r, route));
             }
@@ -403,6 +450,23 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 routes: r.routes,
                 path: PathEvidence::Absent,
                 names: refs.token_less_lookup_names(r),
+                at: Some(r.loc),
+                // Range-for `begin`/`end` and structured-binding `get` use
+                // argument-dependent lookup only ([stmt.ranged]/1,
+                // [dcl.struct.bind]/4); the other selections are member or
+                // `std` lookups.
+                call: match r.role {
+                    TokenLessRole::RangeNe
+                    | TokenLessRole::RangeInc
+                    | TokenLessRole::RangeDeref
+                    | TokenLessRole::OperatorCoAwait
+                    | TokenLessRole::DefaultedCmpMember
+                        if !r.is_dependent() =>
+                    {
+                        Call::Operator
+                    }
+                    _ => Call::No,
+                },
             };
             let selected = r.found.or(r.entity).map(|d| ast.first(ast.strip_shadow(d)));
             self.row(q, &row, &|route| {
@@ -469,6 +533,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                         let selected = selects(route);
                         self.route(q, row.lookup, route, selected);
                     }
+                    self.unselected_candidates(q, row, set);
                 }
                 return;
             }
@@ -516,6 +581,293 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             };
             q.gap(Some(row.lookup), reason);
         }
+    }
+
+    /// How the lookup of a non-dependent entry feeds overload resolution.
+    /// A dependent entry's definition-time candidates are its
+    /// [`DirectiveLookup::Definition`] lookups.
+    fn entry_call(&self, id: WrittenRefId) -> Call {
+        let r = self.ast.written_refs.get(id);
+        if r.flags & (REF_DEPENDENT | REF_MEMBER) != 0 {
+            return Call::No;
+        }
+        match r.role {
+            RefRole::Expr | RefRole::Template => Call::Name,
+            RefRole::Operator | RefRole::UdSuffix => Call::Operator,
+            _ => Call::No,
+        }
+    }
+
+    /// The unselected candidates of a resolved call or operator row with a
+    /// complete route set, which holds only the selection's routes
+    /// (spec/ast.md §18.16.7).
+    ///
+    /// Unqualified lookup of the name stops at the first scope with a
+    /// declaration of it, and every declaration of the name there is a
+    /// candidate ([basic.lookup.unqual], [over.match.call]). A moved
+    /// declaration that the directive reaches under the name, declared
+    /// before the lookup in the namespace where an ordinary route of the
+    /// selection found it through the directive, was such a candidate: it
+    /// is a witness that is not selected. Any other moved declaration
+    /// that the lookup may have found is a gap, unless an ordinary route
+    /// shows that the lookup stopped before the directive's names.
+    fn unselected_candidates(&mut self, q: &mut Query, row: &Row<'_>, set: RouteSetId) {
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        // A lookup before the directive cannot use it.
+        if row.call == Call::No
+            || !row.resolved()
+            || row.at.is_some_and(|at| is_before_in_tu(self.sm, at, q.at))
+        {
+            return;
+        }
+        if row.call == Call::Name {
+            // A class member, built-in or qualified selection: lookup
+            // stopped in a class, or the route set lists every candidate.
+            if !matches!(row.how, RefLookup::Unqualified | RefLookup::Adl | RefLookup::Both) {
+                return;
+            }
+            let Some(selected) = row.found.or(row.entity) else { return };
+            // Lookup that finds no function has one result and performs
+            // no argument-dependent lookup ([basic.lookup.argdep]/3), and
+            // ordinary lookup that selected a class member stopped in the
+            // class.
+            if !self.function_like(selected)
+                || (row.how == RefLookup::Unqualified && self.home_namespace(selected).is_none())
+            {
+                return;
+            }
+        }
+        if !matches!(self.qualifier(row), Qualifier::None | Qualifier::Unknown) {
+            return;
+        }
+        if !self.sees(q, row.context) {
+            return;
+        }
+        let routes = refs.routes_of(set);
+        for route in routes {
+            let RouteKind::Ordinary { scope, .. } = route.kind else { continue };
+            if !matches!(
+                ast.decls.get(scope).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                // Lookup stopped in a block scope.
+                return;
+            }
+            if self
+                .home_namespace(route.found)
+                .is_some_and(|home| self.scope_stops_first(q, row.context, home))
+            {
+                return;
+            }
+        }
+        let names = match self.names(row) {
+            Names::List(names) => names,
+            Names::Any => {
+                if self.any_hit(q, false) {
+                    q.gap(Some(row.lookup), DirectiveWitnessUnknown::UnrecordedCandidates);
+                }
+                return;
+            }
+        };
+        let sm = self.sm;
+        let same = |a: DeclId, b: DeclId| {
+            a == b || ast.first(ast.strip_shadow(a)) == ast.first(ast.strip_shadow(b))
+        };
+        for name in names {
+            let candidates = self.candidates(q, name);
+            if candidates.is_empty() || self.name_stops_first(q, row, name) {
+                continue;
+            }
+            let reaches = self.name_reaches_directive(q, row, name);
+            for (cand, tables) in candidates {
+                if routes.iter().any(|route| same(route.found, cand)) {
+                    continue;
+                }
+                let before = |d: DeclId| {
+                    row.at.is_none_or(|at| is_before_in_tu(sm, ast.decls.get(d).loc(), at))
+                };
+                let declared = before(cand);
+                if !declared && !before(ast.first(ast.strip_shadow(cand))) {
+                    continue;
+                }
+                // A class or enumeration name is hidden by the function
+                // found in the same scope ([basic.scope.hiding]/2).
+                let hidden = is_type(ast.decls.get(ast.strip_shadow(cand)).kind());
+                let proof = routes
+                    .iter()
+                    .find_map(|route| {
+                        (declared
+                            && matches!(route.kind, RouteKind::Ordinary { .. })
+                            && self
+                                .home_namespace(route.found)
+                                .is_some_and(|ns| tables.contains(&ns)))
+                        .then(|| self.route_path(q, route))
+                        .flatten()
+                    })
+                    .or_else(|| {
+                        (declared && reaches && tables.contains(&q.nominee))
+                            .then(|| vec![q.directive])
+                    });
+                match proof {
+                    Some(_) if hidden => {}
+                    Some(path) => self.witness(q, row.lookup, cand, path, false),
+                    None => q.gap(Some(row.lookup), DirectiveWitnessUnknown::UnrecordedCandidates),
+                }
+            }
+        }
+    }
+
+    /// The nearest namespace that encloses both a namespace-scope
+    /// directive's scope and its nominated namespace, where the nominated
+    /// names appear to unqualified lookup ([namespace.udir]/2).
+    fn appears_in(&self, holder: DeclId, nominee: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        if !matches!(ast.decls.get(holder).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            return None;
+        }
+        let mut nominee_scopes = vec![nominee];
+        let mut ns = nominee;
+        for _ in 0..MAX_WALK {
+            let Some(parent) = self.parent_namespace(ns) else { break };
+            nominee_scopes.push(parent);
+            ns = parent;
+        }
+        let mut ns = holder;
+        for _ in 0..MAX_WALK {
+            if nominee_scopes.contains(&ns) {
+                return Some(ns);
+            }
+            ns = self.parent_namespace(ns)?;
+        }
+        None
+    }
+
+    /// Whether the unqualified lookup of `name` for a call or operator
+    /// row provably reaches the namespace where the directive's names
+    /// appear: the use is in the directive's namespace, and no scope of the
+    /// use inside that namespace can hold a declaration of `name` or
+    /// another directive's names. Class members are ignored by the
+    /// non-member operator lookup, and a call that ran argument-dependent
+    /// lookup found no class member and no block-scope function
+    /// ([over.match.oper]/3.2, [basic.lookup.argdep]/3).
+    fn name_reaches_directive(&self, q: &Query, row: &Row<'_>, name: DeclName) -> bool {
+        let ast = self.ast;
+        let (Some(at), Some(appear)) = (row.at, q.appear) else { return false };
+        let ignores_classes =
+            row.call == Call::Operator || matches!(row.how, RefLookup::Adl | RefLookup::Both);
+        let mut cur = row.context;
+        let mut inside_holder = false;
+        for _ in 0..MAX_WALK {
+            let Some(d) = cur else { return false };
+            let s = self.scope_of(d);
+            if s == q.holder {
+                inside_holder = true;
+            }
+            if s == appear {
+                return inside_holder;
+            }
+            let declared = ast.lookup.lookup_local(s, name);
+            match ast.decls.get(s).kind() {
+                DeclKind::Namespace => {
+                    let visible = declared.iter_ordinary().any(|d| {
+                        is_before_in_tu(self.sm, ast.decls.get(d).loc(), at)
+                            || is_before_in_tu(self.sm, ast.decls.get(ast.first(d)).loc(), at)
+                    });
+                    let nominee = ast.primary_context(q.nominee);
+                    if visible
+                        || ast
+                            .lookup
+                            .using_directives(s)
+                            .iter()
+                            .any(|&n| ast.primary_context(n) != nominee)
+                    {
+                        return false;
+                    }
+                }
+                DeclKind::TranslationUnit => return false,
+                DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                    if ignores_classes => {}
+                // A block or template parameter scope: a call that ran
+                // argument-dependent lookup found nothing there, and an
+                // operator lookup finds no declaration of the name.
+                _ if (row.call == Call::Name && ignores_classes) || declared.is_empty() => {}
+                _ => return false,
+            }
+            cur = ast.decls.lexical_ctx(d);
+        }
+        false
+    }
+
+    /// Whether `d` is a function or function template, or a using-shadow
+    /// of one.
+    fn function_like(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let d = ast.strip_shadow(d);
+        matches!(
+            ast.decls.get(d).kind(),
+            DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+                | DeclKind::CXXConversion
+                | DeclKind::FunctionTemplate
+        ) || ast
+            .described_template(d)
+            .is_some_and(|t| ast.decls.get(t).kind() == DeclKind::FunctionTemplate)
+    }
+
+    /// The moved declarations, or ones without a key, that ordinary lookup
+    /// through the directive reaches under `name`, each with the
+    /// namespaces whose tables hold it (an inline namespace's member is
+    /// also in its enclosing namespace's table). A hidden friend is visible
+    /// only to argument-dependent lookup.
+    fn candidates(&mut self, q: &mut Query, name: DeclName) -> Vec<(DeclId, Vec<DeclId>)> {
+        if let Some(found) = q.candidates.get(&name) {
+            return found.clone();
+        }
+        let ast = self.ast;
+        let mut decls: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
+        for &ns in &q.reach {
+            for d in ast.lookup.lookup_local(ns, name).iter_ordinary() {
+                match decls.iter_mut().find(|(seen, _)| *seen == d) {
+                    Some((_, tables)) => tables.push(ns),
+                    None => decls.push((d, vec![ns])),
+                }
+            }
+        }
+        decls.retain(|&(d, _)| !matches!(self.moved_hit(d), Ok(None)));
+        q.candidates.insert(name, decls.clone());
+        decls
+    }
+
+    /// Whether the unqualified lookup of `name` for the row stops in a
+    /// namespace scope of the use before the directive's names appear: a
+    /// namespace that every scope of the use that can follow the directive
+    /// strictly encloses, and that declares `name` visibly before the use
+    /// ([basic.lookup.unqual]/2, [namespace.udir]/2).
+    fn name_stops_first(&self, q: &Query, row: &Row<'_>, name: DeclName) -> bool {
+        let ast = self.ast;
+        let Some(at) = row.at else { return false };
+        let Some((lexical, seeing)) = self.lookup_scopes(q, row.context) else { return false };
+        if seeing.is_empty() {
+            return true;
+        }
+        lexical
+            .iter()
+            .filter(|&&s| {
+                matches!(ast.decls.get(s).kind(), DeclKind::Namespace)
+                    && seeing.iter().all(|&h| self.strictly_encloses(h, s))
+            })
+            .any(|&s| {
+                ast.lookup
+                    .lookup_local(s, name)
+                    .iter_ordinary()
+                    .any(|d| is_before_in_tu(self.sm, ast.decls.get(d).loc(), at))
+            })
     }
 
     /// Resolved lookups that search no namespace through a directive.
@@ -693,6 +1045,13 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     }
 
     fn route(&mut self, q: &mut Query, lookup: DirectiveLookup, route: &Route, selected: bool) {
+        if let Some(path) = self.route_path(q, route) {
+            self.witness(q, lookup, route.found, path, selected);
+        }
+    }
+
+    /// The written directives of a route, if they hold the queried one.
+    fn route_path(&self, q: &Query, route: &Route) -> Option<Vec<DeclId>> {
         let refs = &self.ast.written_refs;
         let mut path: Vec<DeclId> = refs
             .qual_steps(route)
@@ -705,9 +1064,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         if path.is_empty() {
             path = refs.route_udirs(route).iter().map(|&d| self.written_directive(d)).collect();
         }
-        if path.contains(&q.directive) {
-            self.witness(q, lookup, route.found, path, selected);
-        }
+        path.contains(&q.directive).then_some(path)
     }
 
     /// The written directive of a block-scope directive that an
@@ -740,10 +1097,16 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     ) {
         match self.moved_hit(found) {
             Ok(Some(moved)) => {
-                let key = self.key(moved).map(Box::from);
-                let witness = DirectiveWitness { lookup, found, moved, path, selected, key };
-                if !q.witnesses.contains(&witness) {
-                    q.witnesses.push(witness);
+                if q.witnessed.insert((lookup, found, moved, path.clone())) {
+                    let key = self.key(moved).map(Box::from);
+                    q.witnesses.push(DirectiveWitness {
+                        lookup,
+                        found,
+                        moved,
+                        path,
+                        selected,
+                        key,
+                    });
                 }
             }
             Ok(None) => {}
@@ -862,6 +1225,31 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             visible.push(parent);
             ns = parent;
         }
+        let Some((lexical, seeing)) = self.lookup_scopes(q, context) else { return false };
+        if seeing.is_empty() {
+            return true;
+        }
+        lexical
+            .iter()
+            .filter(|s| visible.contains(s))
+            .any(|&s| seeing.iter().all(|&h| self.strictly_encloses(h, s)))
+    }
+
+    /// Whether an unqualified lookup from `context` can follow the
+    /// directive.
+    fn sees(&self, q: &Query, context: Option<DeclId>) -> bool {
+        self.lookup_scopes(q, context).is_none_or(|(_, seeing)| !seeing.is_empty())
+    }
+
+    /// The lexical scopes of an unqualified lookup from `context`, inner
+    /// first, and the scopes of the lookup that can follow the directive.
+    /// `None` when the walk did not reach the translation unit.
+    fn lookup_scopes(
+        &self,
+        q: &Query,
+        context: Option<DeclId>,
+    ) -> Option<(Vec<DeclId>, Vec<DeclId>)> {
+        let ast = self.ast;
         let mut lexical = Vec::new();
         let mut seeing = Vec::new();
         let mut cur = context;
@@ -880,7 +1268,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             cur = ast.decls.lexical_ctx(d);
         }
         if cur.is_some() {
-            return false;
+            return None;
         }
         if lexical.last() != Some(&ast.tu) {
             lexical.push(ast.tu);
@@ -888,13 +1276,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         if q.seen.contains(&ast.tu) && !seeing.contains(&ast.tu) {
             seeing.push(ast.tu);
         }
-        if seeing.is_empty() {
-            return true;
-        }
-        lexical
-            .iter()
-            .filter(|s| visible.contains(s))
-            .any(|&s| seeing.iter().all(|&h| self.strictly_encloses(h, s)))
+        Some((lexical, seeing))
     }
 
     fn scope_of(&self, d: DeclId) -> DeclId {
@@ -929,10 +1311,21 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// The namespace whose scope holds `found` for ordinary lookup, or
     /// `None` for a block, class or template parameter scope, where lookup
     /// stops before any namespace.
+    ///
+    /// An enumeration and an anonymous union declare their members in the
+    /// enclosing scope ([dcl.enum]/11, [class.union.anon]/1).
     fn home_namespace(&self, found: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let mut parent = ast.semantic_parent(found)?;
         if ast.decls.get(parent).kind() == DeclKind::Enum {
+            parent = ast.semantic_parent(parent)?;
+        }
+        for _ in 0..MAX_WALK {
+            if !(ast.decls.get(parent).kind() == DeclKind::CXXRecord
+                && ast.is_anonymous_record(parent))
+            {
+                break;
+            }
             parent = ast.semantic_parent(parent)?;
         }
         matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
@@ -942,6 +1335,12 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// The moved declaration that `found` denotes, names through its
     /// using-declarations, or targets as an alias. `Err` names a
     /// declaration without a key when none matched.
+    ///
+    /// An enumerator of an unscoped enumeration is declared in the
+    /// enclosing scope and moves with its enumeration ([dcl.enum]/11), and
+    /// a member of an anonymous union is a member of the enclosing scope
+    /// that moves with the union ([class.union.anon]/1), so each also
+    /// denotes its enumeration or anonymous record.
     fn moved_hit(&mut self, found: DeclId) -> Result<Option<DeclId>, DeclId> {
         let ast = self.ast;
         let entity = ast.first(ast.strip_shadow(found));
@@ -949,8 +1348,39 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         if let Some(template) = ast.described_template(entity) {
             candidates.push(ast.first(template));
         }
-        if ast.decls.get(entity).kind() == DeclKind::NamespaceAlias {
-            candidates.push(ast.first(ast.resolve_alias(entity)));
+        match ast.decls.get(entity).kind() {
+            DeclKind::NamespaceAlias => candidates.push(ast.first(ast.resolve_alias(entity))),
+            DeclKind::EnumConstant => {
+                if let Some(en) = ast.semantic_parent(entity)
+                    && ast.decls.get(en).kind() == DeclKind::Enum
+                    && !ast.is_scoped_enum(en)
+                {
+                    candidates.push(ast.first(en));
+                }
+            }
+            DeclKind::IndirectField => {
+                for field in ast.lists.iter::<DeclId>(ast.indirect_field_chain(entity)) {
+                    if let Some(record) = ast.semantic_parent(field)
+                        && ast.is_anonymous_record(record)
+                    {
+                        candidates.push(ast.first(record));
+                    }
+                }
+            }
+            DeclKind::Field => {
+                let mut parent = ast.semantic_parent(entity);
+                for _ in 0..MAX_WALK {
+                    let Some(record) = parent else { break };
+                    if !(ast.decls.get(record).kind() == DeclKind::CXXRecord
+                        && ast.is_anonymous_record(record))
+                    {
+                        break;
+                    }
+                    candidates.push(ast.first(record));
+                    parent = ast.semantic_parent(record);
+                }
+            }
+            _ => {}
         }
         let mut raw = found;
         for _ in 0..MAX_WALK {
