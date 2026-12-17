@@ -8053,6 +8053,84 @@ establish the site, binding, or pre/post declaration set refuses (fails
 closed). Clients use the declarator form queries to check the other
 requirements of a complete declarator edit.
 
+###### Per-file certification of kept qualified written references (WP-5403)
+
+`RequalSession::check_kept_qualified_refs_in_file(&self, file: FileId) ->
+Vec<KeptQualifiedRefCheck>` certifies every kept qualified written reference
+whose expansion location belongs to `file` in a single pass reusing the
+session's cached lookup views and indices (in deterministic `WrittenRefId`
+order). A written reference row is included iff its expansion location lies in
+`file` and its written qualifier is non-empty (`row.qualifier.link() !=
+QualLink::None`, covering both named qualifiers `a::b` and rooted global
+qualifiers `::b`).
+
+For each included row, `KeptQualifiedRefCheck::verdict` certifies (`Ok(())`)
+when the spelling as written still binds to the same entity in the post-edit
+session, and otherwise returns `Err(KeptQualifiedRefRefusal { reason, witness })`
+with the closed `RequalReason` and an optional post-edit lookup witness
+(`KeptQualifiedRefWitness`, backed by
+`NamespaceLookupAt::probe_qualified_lookup`):
+
+- For a namespace-qualified reference whose immediate qualifier is a namespace,
+  namespace alias, or `::`, as well as any declarative row (`Redecl`,
+  `SpecTarget`, `UsingDirective`, `NamespaceAlias`, friend `Elaborated`),
+  operator/user-defined-literal row, destructor tilde row, or dependent row,
+  the verdict matches `respell_admissible(self, row, 0, NsRef::Real(ast.tu),
+  false)`.
+- For a kept non-declarative, non-dependent member, enumerator, or nested-type
+  row (or intermediate class/enum `Nns` step) reached through a class, enum,
+  type-alias, or template-id qualifier step (such as `detail::S::x`,
+  `detail::S::A`, `detail::S::T`, `detail::Col::Red`, `detail::Box<int>::v`,
+  `detail::S::Inner::y`, or unqualified `S::x`), the batch walks back to the
+  first non-namespace qualifier step (`detail::S`, `detail::Col`,
+  `detail::Box`, or `S`), certifies that step via `respell_admissible` (and
+  for template-id steps in a file, also verifies every nested written
+  reference inside the template argument list between that step and the
+  terminal), and reports the resulting verdict and witness directly on the
+  terminal row. Dependent member rows (such as `detail::Box<T>::v`) and
+  macro-expanded template-id steps remain checked directly by
+  `respell_admissible` (failing closed with `DependentName` or
+  `UnsupportedForm`).
+
+- `AmbiguousQualifier { component_index, component, candidates }`: post-edit
+  lookup of qualifier component `component` at 0-based index `component_index`
+  matched conflicting candidates (`KeptLookupCandidate::Namespace(NsRef)` for
+  real or synthesized namespaces, `KeptLookupCandidate::Decl(DeclId)` for
+  competing non-namespace declarations);
+- `MissingQualifier { component_index, component }`: post-edit lookup of
+  `component` found no match;
+- `ReboundQualifier { component_index, component, expected, actual }`:
+  post-edit lookup of `component` resolved unambiguously to a hiding
+  non-namespace declaration or a different namespace than in the original
+  program;
+- `AmbiguousTerminal { candidates }`: every qualifier component resolved to a
+  single namespace, and terminal lookup there was ambiguous;
+- `MissingTerminal { namespace }`: every qualifier component resolved to a
+  single namespace, and the terminal name was absent there;
+- `ReboundTerminal { namespace, found }`: every qualifier component resolved to
+  a single namespace, and terminal lookup found a different candidate set or
+  failed declarative ownership;
+- `TemplateArgument { argument_row }`: a nested template argument inside an
+  intermediate template-id qualifier step (type or non-type, such as `Arg` in
+  `detail::Box<Arg>::v`, `n` in `detail::B3<n>::v`, or the callee `k` in
+  `detail::B2<k(0)>::v`) failed post-edit certification; `argument_row` names
+  the failing argument's `WrittenRefId` (or the failing written reference
+  inside a compound non-type argument expression), not a qualifier component of
+  the outer row (if an argument-derived refusal has no written-reference row,
+  `witness` is `None`).
+
+For unrooted qualified lookups (`!original.qualifier.is_empty() && !rooted`),
+`respell_admissible` (and `check_kept_qualified_refs_in_file`) projects active
+enclosing block-scope `using`-directives per `[namespace.udir]/2` via
+`NamespaceLookupAt::lookup_with_block_directives`. When an enclosing
+block-scope `using`-directive lies at an unmoved site,
+`NamespaceLookupAt::prove_no_local_shadow_with_opts` processes active
+block-scope directives in translation-unit order and re-verifies each
+directive's written nomination (or retained split-pair path) against the
+post-edit namespace view rather than assuming its pre-edit target remains
+valid, failing closed with `NsViewError::Unanswerable` if the directive itself
+becomes ambiguous, shadowed, or missing.
+
 ###### Unresolved-opening independence for guarded directive pairs (WP-5254, WP-5398)
 
 `RequalSession::split_directive_pair_independence(unresolved_openings,

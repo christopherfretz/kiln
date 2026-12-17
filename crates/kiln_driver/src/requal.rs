@@ -50,6 +50,7 @@ mod dependent_site_respell;
 mod forwarder;
 mod in_place;
 mod introductions;
+mod kept_qualified;
 mod landing;
 mod member;
 mod namespace_declarator;
@@ -79,6 +80,9 @@ pub use in_place::{
 pub use introductions::{
     NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
     NamespaceIntroductionsError, NamespacePrimaryVisibility, namespace_introductions,
+};
+pub use kept_qualified::{
+    KeptLookupCandidate, KeptQualifiedRefCheck, KeptQualifiedRefRefusal, KeptQualifiedRefWitness,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
@@ -945,6 +949,24 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         watched_heads: &[WrittenRefId],
     ) -> SplitOpeningIndependence {
         split::split_directive_pair_independence(self, unresolved_openings, watched_heads)
+    }
+
+    /// Certifies every kept qualified written reference in `file` under this
+    /// session's post-edit view, returning one [`KeptQualifiedRefCheck`] per
+    /// qualified written reference whose expansion location belongs to `file`,
+    /// in deterministic `WrittenRefId` order (WP-5403).
+    ///
+    /// A row is included iff its expansion location belongs to `file` and its
+    /// written qualifier is non-empty (`row.qualifier.link() != QualLink::None`,
+    /// covering both named qualifiers `a::b` and rooted global qualifiers
+    /// `::b`). Each row's `verdict` certifies (`Ok(())`) iff
+    /// [`respell_admissible`]`(self, row, 0, NsRef::Real(ast.tu), false)`
+    /// certifies the spelling as written, and otherwise returns a closed
+    /// [`KeptQualifiedRefRefusal`] with the exact [`RequalReason`] and an
+    /// optional post-edit lookup witness.
+    #[must_use]
+    pub fn check_kept_qualified_refs_in_file(&self, file: FileId) -> Vec<KeptQualifiedRefCheck> {
+        kept_qualified::check_kept_qualified_refs_in_file(self, file)
     }
 
     /// Returns the certified close/reopen plans for every distinct cut boundary
@@ -2588,6 +2610,7 @@ fn check_namespace_spelling_impl(
             (name, kind),
             member,
             (&path, suffix.is_empty(), whole_nns, target),
+            !original.qualifier.is_empty() && !qualifier.is_empty() && !rooted,
         )
         .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
         default_args::check_default_argument_scope(session, (id, row), name, &after)?;
@@ -3082,6 +3105,33 @@ fn check_namespace_token(
     Ok(())
 }
 
+fn lookup_written_original(
+    lookup: &NamespaceLookupAt<'_, '_>,
+    original: &WrittenName,
+    enclosing: DeclId,
+    kind: LookupKind,
+) -> Result<Option<PositionedLookup>, NsViewError> {
+    if !original.qualifier.is_empty() && !original.rooted {
+        lookup.lookup_with_block_directives(
+            original.start,
+            enclosing,
+            &original.qualifier,
+            false,
+            original.name,
+            kind,
+        )
+    } else {
+        lookup.lookup(
+            original.start,
+            enclosing,
+            &original.qualifier,
+            original.rooted,
+            original.name,
+            kind,
+        )
+    }
+}
+
 fn check_original_namespace_found(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -3091,15 +3141,7 @@ fn check_original_namespace_found(
     expected: &[FoundKey],
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
-    let before = lookup
-        .lookup(
-            original.start,
-            enclosing,
-            &original.qualifier,
-            original.rooted,
-            original.name,
-            kind,
-        )
+    let before = lookup_written_original(lookup, original, enclosing, kind)
         .map_err(|_| R::NoEvidence)?
         .ok_or(R::QualifierUnstable)?;
     if positioned_found_set(ast, lookup, kind, &before).as_deref() != Some(expected) {
@@ -3108,6 +3150,7 @@ fn check_original_namespace_found(
     Ok(())
 }
 
+#[expect(clippy::too_many_arguments, reason = "exact post-edit lookup helper")]
 fn lookup_edited_namespace(
     (ast, lookup): (&Ast, &NamespaceLookupAt<'_, '_>),
     (at, enclosing): (Loc, DeclId),
@@ -3116,10 +3159,14 @@ fn lookup_edited_namespace(
     (name, kind): (DeclName, LookupKind),
     member: Option<DeclId>,
     (path, no_suffix, whole_nns, target): (&[Symbol], bool, bool, NsRef),
+    allow_block_directives: bool,
 ) -> Result<PositionedLookup, RequalReason> {
     let after = match member {
         Some(member) => {
             lookup.lookup_member_declarator(member, at, enclosing, qualifier, rooted, name)
+        }
+        None if allow_block_directives => {
+            lookup.lookup_with_block_directives(at, enclosing, qualifier, false, name, kind)
         }
         None => lookup.lookup(at, enclosing, qualifier, rooted, name, kind),
     }
@@ -3994,15 +4041,7 @@ fn original_found_set_with_selection(
             Err(R::NoEvidence)
         }
         RouteState::Incomplete | RouteState::NotInScope => {
-            let before = lookup
-                .lookup(
-                    original.start,
-                    enclosing,
-                    &original.qualifier,
-                    original.rooted,
-                    original.name,
-                    kind,
-                )
+            let before = lookup_written_original(lookup, original, enclosing, kind)
                 .map_err(|_| R::NoEvidence)?
                 .ok_or(R::NoEvidence)?;
             let original_set =
@@ -4294,15 +4333,7 @@ fn closed_call_found_set(
         }
         RouteState::Incomplete | RouteState::NotInScope => {}
     }
-    let before = lookup
-        .lookup(
-            original.start,
-            enclosing,
-            &original.qualifier,
-            original.rooted,
-            original.name,
-            kind,
-        )
+    let before = lookup_written_original(lookup, original, enclosing, kind)
         .map_err(|_| R::NoEvidence)?
         .ok_or(R::NoEvidence)?;
     if positioned_found_set(ast, lookup, kind, &before).as_deref() != Some(recorded.as_slice()) {

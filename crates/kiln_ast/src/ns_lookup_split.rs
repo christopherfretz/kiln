@@ -2542,6 +2542,10 @@ impl OpeningSplit {
         self.by_original.get(&primary).copied().filter(|&ns| starts(ns))
     }
 
+    pub(super) fn retained_directive_path(&self, decl: DeclId) -> Option<&[Symbol]> {
+        self.retained_directives.iter().find(|(id, _)| *id == decl).map(|(_, path)| path.as_slice())
+    }
+
     pub(super) fn namespace(
         &self,
         lookup: &NamespaceLookupAt<'_, '_>,
@@ -3409,7 +3413,7 @@ impl NamespaceLookupAt<'_, '_> {
         Ok(())
     }
 
-    fn resolve_split_nomination(
+    pub(super) fn resolve_split_nomination(
         &self,
         scope: NsRef,
         at: Loc,
