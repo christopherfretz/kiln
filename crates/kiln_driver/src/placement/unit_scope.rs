@@ -15,6 +15,7 @@ use kiln_pp::{CondIx, CondKind, CondOutcome, IncContext, PpRecord};
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager};
 
+use super::unknown_text::{Refusal, UnknownTextClass as Utc};
 use super::{
     ArmLiveness, PlacementHazardArm, PlacementReason, PlacementSite, check_record_flags,
     condition_stack, is_live, source_instances,
@@ -255,7 +256,7 @@ pub fn position_liveness(
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
-    liveness_in(sm, pp, index, file, offset)
+    liveness_in(sm, pp, index, file, offset).map_err(|r| r.reason())
 }
 
 /// The observation of an A8 answer for a cut that passed steps 1 to 6 in
@@ -272,24 +273,24 @@ pub(super) fn observe(
     base: Loc,
     opening: DeclId,
     outer: DeclId,
-) -> Result<ObservedPlacement, PlacementReason> {
+) -> Result<ObservedPlacement, Refusal> {
     if pp.has_preprocessing_error() {
-        return Err(PlacementReason::UnknownText);
+        return Err(Refusal::structural(Utc::PreprocessingError, None));
     }
     let name = sm.file_name(file);
     if !has_stable_name(sm, file) {
-        return Err(PlacementReason::UnknownText);
+        return Err(Refusal::structural(Utc::UnstableFileName, None));
     }
     let liveness = liveness_in(sm, pp, index, file, offset)?;
     let counts = InstanceCounts::new(sm, index);
-    let instance =
-        instance_key(sm, pp, index, &counts, base).ok_or(PlacementReason::UnknownText)?;
+    let instance = instance_key(sm, pp, index, &counts, base)
+        .ok_or_else(|| Refusal::structural(Utc::NoInstanceKey, None))?;
     let unique = {
         let mut live = liveness.live_instances();
         live.next().is_some_and(|i| i.instance == instance) && live.next().is_none()
     };
     if !unique {
-        return Err(PlacementReason::UnknownText);
+        return Err(Refusal::structural(Utc::InstanceNotUnique, None));
     }
     let witness = ScopeWitness {
         file: name.to_owned(),
@@ -317,7 +318,7 @@ fn liveness_in(
     index: &PlacementIndex,
     file: FileId,
     offset: u32,
-) -> Result<PositionLiveness, PlacementReason> {
+) -> Result<PositionLiveness, Refusal> {
     let len = sm.file_len(file).ok_or(PlacementReason::NotInUnit)?;
     let content = FileContentId::of(sm, file).ok_or(PlacementReason::NotInUnit)?;
     let origin = sm.loc(file, 0);
@@ -335,8 +336,8 @@ fn liveness_in(
             precompiled = true;
             continue;
         }
-        let instance =
-            instance_key(sm, pp, index, &counts, base).ok_or(PlacementReason::UnknownText)?;
+        let instance = instance_key(sm, pp, index, &counts, base)
+            .ok_or_else(|| Refusal::structural(Utc::NoInstanceKey, None))?;
         let at = base.with_offset(offset.min(len));
         let live = is_live(sm, pp, base, at);
         let dead_arm = if live {
@@ -345,8 +346,9 @@ fn liveness_in(
             let arm = condition_stack(sm, pp, base, at)
                 .filter(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
                 .last()
-                .ok_or(PlacementReason::UnknownText)?;
-            let arm = hazard_arm(sm, pp, base, arm).ok_or(PlacementReason::UnknownText)?;
+                .ok_or_else(|| Refusal::structural(Utc::UnidentifiableArm, None))?;
+            let arm = hazard_arm(sm, pp, base, arm)
+                .ok_or_else(|| Refusal::structural(Utc::UnidentifiableArm, None))?;
             Some(ArmObservation { instance: instance.clone(), arm, order: CutOrder::Encloses })
         };
         instances.push(InstanceLiveness { instance, live, dead_arm });
@@ -514,10 +516,12 @@ fn witness_openings(
     base: Loc,
     opening: DeclId,
     outer: DeclId,
-) -> Result<Vec<WitnessOpening>, PlacementReason> {
-    use PlacementReason as R;
+) -> Result<Vec<WitnessOpening>, Refusal> {
+    // Every refusal of the walk: an opening that is not physical text of
+    // instance `base`.
+    let unknown = || Refusal::structural(Utc::OpeningOutsideInstance, None);
     let in_base = |loc: Loc| loc.is_file() && sm.entry_bounds(loc).is_some_and(|(b, _)| b == base);
-    let offset = |loc: Loc| sm.offset_of(loc).map(|(_, o)| o).ok_or(R::UnknownText);
+    let offset = |loc: Loc| sm.offset_of(loc).map(|(_, o)| o).ok_or_else(unknown);
     let mut chain = Vec::new();
     let mut cur = opening;
     while cur != ast.tu {
@@ -525,17 +529,17 @@ fn witness_openings(
         if cur == outer {
             break;
         }
-        cur = ast.decls.lexical_ctx(cur).filter(|&p| p != cur).ok_or(R::UnknownText)?;
+        cur = ast.decls.lexical_ctx(cur).filter(|&p| p != cur).ok_or_else(unknown)?;
     }
     if outer != ast.tu && chain.last() != Some(&outer) {
-        return Err(R::UnknownText);
+        return Err(unknown());
     }
     chain
         .into_iter()
         .rev()
         .map(|decl| {
-            let def = ast.namespace_def(decl).ok_or(R::UnknownText)?;
-            let first = ast.namespace_def(def.first_decl).ok_or(R::UnknownText)?;
+            let def = ast.namespace_def(decl).ok_or_else(unknown)?;
+            let first = ast.namespace_def(def.first_decl).ok_or_else(unknown)?;
             let head = first.inline_kw.unwrap_or(first.namespace_kw);
             if !in_base(head)
                 || !in_base(def.namespace_kw)
@@ -544,7 +548,7 @@ fn witness_openings(
                 || head > def.namespace_kw
                 || def.namespace_kw >= def.lbrace
             {
-                return Err(R::UnknownText);
+                return Err(unknown());
             }
             let name =
                 ast.decls.get(decl).name().as_ident().map(|s| ast.symbols().as_str(s).to_owned());

@@ -27,6 +27,8 @@ mod skipped_definition;
 mod text_shape;
 #[cfg(test)]
 mod wp5319_headers;
+#[cfg(test)]
+mod wp5420_census;
 
 use pragma_ops::SkippedPragmaState;
 
@@ -48,6 +50,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
+use super::unknown_text::{self, UnknownTextClass as Utc};
 use super::{
     A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
     AssumedObservedArms, AssumedPasteProducts, ExternalMacroNeutrality,
@@ -8379,6 +8382,38 @@ impl<'a> HazardSink<'a> {
         self.record_refusal(h.reason);
         self.push_hazard(h, origin);
     }
+
+    /// [`Self::push_blocking`] with an explicit `UnknownText` class
+    /// (WP-5420): structural, or `PasteProduct` with the token at the
+    /// origin. A hazard with another reason is pushed unchanged.
+    fn push_blocking_as(&mut self, class: Utc, h: PlacementHazard, origin: HazardOrigin) {
+        let witness = if class == Utc::PasteProduct {
+            let at = origin.at.filter(|_| !origin.instance && !origin.unentered);
+            unknown_text::step7_token(self.sm, h.rule, class, at)
+        } else {
+            unknown_text::step7_structural(h.rule, class)
+        };
+        self.push_blocking(h.with_unknown_text(Some(witness)), origin);
+    }
+
+    /// [`Self::push_hazard`] with an explicit structural `UnknownText`
+    /// class (WP-5420).
+    fn push_hazard_as(&mut self, class: Utc, h: PlacementHazard, origin: HazardOrigin) {
+        let witness = unknown_text::step7_structural(h.rule, class);
+        self.push_hazard(h.with_unknown_text(Some(witness)), origin);
+    }
+
+    /// Gives every `UnknownText` hazard without an explicit class its
+    /// witness: the token at its raising location classified by its rule
+    /// (WP-5420). `origins` must still match `hazards` index for index.
+    fn complete_unknown_text(&mut self) {
+        for (h, origin) in self.hazards.iter_mut().zip(&self.origins) {
+            if h.reason == PlacementReason::UnknownText && h.unknown_text.is_none() {
+                let at = origin.at.filter(|_| !origin.instance && !origin.unentered);
+                h.unknown_text = Some(unknown_text::step7_witness(self.sm, h.rule, at));
+            }
+        }
+    }
 }
 
 fn simple_hazard(
@@ -8400,6 +8435,7 @@ fn simple_hazard(
         a6_receipt: AssumedObservedArms::None,
         waived_by: PlacementAssumptions::NONE,
         observed: None,
+        unknown_text: None,
     }
 }
 
@@ -8501,6 +8537,7 @@ pub(crate) fn collect_config_scope_hazards(
         Step7Evidence::default()
     });
     sink.origins.resize(sink.hazards.len(), HazardOrigin::NONE);
+    sink.complete_unknown_text();
     if options.scope == super::ScopeClaim::ObservedUnit {
         // A8 (WP-5416): the same findings, kept apart per instance, each
         // demoted where fleet scope would refuse and given its record.
@@ -8605,7 +8642,8 @@ fn check_index(
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     if cs.has_bmi_image {
         if let Some(sink) = sink.as_deref_mut() {
-            sink.push_blocking(
+            sink.push_blocking_as(
+                Utc::BmiImage,
                 simple_hazard(
                     PlacementReason::UnknownText,
                     PlacementHazardRule::Step7Precheck,
@@ -8628,7 +8666,8 @@ fn check_index(
             } else {
                 (None, site_of_loc(sm, at), Vec::new())
             };
-            sink.push_blocking(
+            sink.push_blocking_as(
+                Utc::DefinedInMacro,
                 PlacementHazard {
                     reason: reason_for(witness),
                     rule: PlacementHazardRule::Step7Precheck,
@@ -8643,6 +8682,7 @@ fn check_index(
                     a6_receipt: AssumedObservedArms::None,
                     observed: None,
                     waived_by: PlacementAssumptions::NONE,
+                    unknown_text: None,
                 },
                 HazardOrigin::chain(witness),
             );
@@ -8697,7 +8737,8 @@ fn check_index(
         };
         let Some(ext) = ast.decl_extents.get(first_decl) else {
             if let Some(sink) = sink.as_deref_mut() {
-                sink.push_blocking(
+                sink.push_blocking_as(
+                    Utc::NoExtentRow,
                     PlacementHazard::gap_or_boundary(
                         PlacementReason::UnknownText,
                         site_of_loc(sm, at),
@@ -8730,7 +8771,8 @@ fn check_index(
     if !cs.hosted_stdint_a6_deps.is_none() {
         if !options.a6_observed_configurations || !cs.hosted_stdint_a6_deps.is_admissible() {
             if let Some(sink) = sink.as_deref_mut() {
-                sink.push_blocking(
+                sink.push_blocking_as(
+                    Utc::HostedStdintArm,
                     simple_hazard(
                         PlacementReason::UnknownText,
                         PlacementHazardRule::Step7Precheck,
@@ -9335,6 +9377,7 @@ fn evaluate_instance_hazard(
         a6_receipt,
         observed: None,
         waived_by,
+        unknown_text: None,
     })
 }
 
@@ -9930,6 +9973,7 @@ fn check_rule_e_on_includer_path(
                     observed: None,
                     waived_by: admitted
                         .map_or(PlacementAssumptions::NONE, include_operand::Binding::assumptions),
+                    unknown_text: None,
                 };
                 if admitted.is_some() {
                     sink.push_hazard(
@@ -10035,6 +10079,7 @@ fn check_rule_e_on_includer_path(
                             a6_receipt: proof.a6.to_public(),
                             observed: None,
                             waived_by: proof.assumptions(),
+                            unknown_text: None,
                         },
                         HazardOrigin::at(site.hash),
                     );
@@ -10192,6 +10237,7 @@ fn check_rule_e_on_includer_path(
                         a6_receipt,
                         observed: None,
                         waived_by: PlacementAssumptions::NONE,
+                        unknown_text: None,
                     },
                     k_origin,
                 );
@@ -10228,6 +10274,7 @@ fn check_rule_e_on_includer_path(
                         a6_receipt: merged_a6.to_public(),
                         observed: None,
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                        unknown_text: None,
                     },
                     k_origin,
                 );
@@ -10287,6 +10334,7 @@ fn check_rule_e_on_includer_path(
                         a6_receipt: AssumedObservedArms::None,
                         observed: None,
                         waived_by: PlacementAssumptions::NONE,
+                        unknown_text: None,
                     },
                     k_origin,
                 );
@@ -10331,6 +10379,7 @@ fn check_rule_e_on_includer_path(
                     a6_receipt: used_a6.to_public(),
                     observed: None,
                     waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    unknown_text: None,
                 },
                 k_origin,
             );
@@ -10359,7 +10408,8 @@ fn check_prefix_instance(
             evidence.record_a6(&inst.live_boundary_a6_deps);
             if let Some(sink) = sink {
                 let site = site_of_loc(sink.sm, base);
-                sink.push_hazard(
+                sink.push_hazard_as(
+                    Utc::PrefixBoundary,
                     PlacementHazard {
                         reason: PlacementReason::UnknownText,
                         rule: PlacementHazardRule::PrefixBoundary,
@@ -10374,6 +10424,7 @@ fn check_prefix_instance(
                         a6_receipt: inst.live_boundary_a6_deps.to_public(),
                         observed: None,
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                        unknown_text: None,
                     },
                     HazardOrigin::instance(base),
                 );
@@ -10385,7 +10436,8 @@ fn check_prefix_instance(
             } else {
                 PlacementHazardRule::PrefixBoundary
             };
-            sink.push_blocking(
+            sink.push_blocking_as(
+                Utc::PrefixBoundary,
                 PlacementHazard {
                     reason: PlacementReason::UnknownText,
                     rule,
@@ -10400,6 +10452,7 @@ fn check_prefix_instance(
                     a6_receipt: inst.live_boundary_a6_deps.to_public(),
                     observed: None,
                     waived_by: PlacementAssumptions::NONE,
+                    unknown_text: None,
                 },
                 HazardOrigin::instance(base),
             );
@@ -10449,7 +10502,8 @@ fn check_instance_in_span_exempt(
     }
     let Some(inst) = cs.instances.get(&base) else {
         if let Some(sink) = sink {
-            sink.push_blocking(
+            sink.push_blocking_as(
+                Utc::InstanceNotScanned,
                 simple_hazard(
                     PlacementReason::UnknownText,
                     PlacementHazardRule::Step7Precheck,
@@ -10486,7 +10540,8 @@ fn check_instance_in_span_exempt(
 
     if inst.row_mismatch {
         let site = site_of_loc(sink.sm, base);
-        sink.push_blocking(
+        sink.push_blocking_as(
+            Utc::RowMismatch,
             PlacementHazard {
                 reason: PlacementReason::UnknownText,
                 rule: PlacementHazardRule::Step7Precheck,
@@ -10501,6 +10556,7 @@ fn check_instance_in_span_exempt(
                 a6_receipt: AssumedObservedArms::None,
                 observed: None,
                 waived_by: PlacementAssumptions::NONE,
+                unknown_text: None,
             },
             HazardOrigin::instance(base),
         );
@@ -10732,7 +10788,8 @@ fn check_enclosing_openings_r4(
         }
         let Some(ext) = ast.decl_extents.get(cur) else {
             if let Some(sink) = sink.as_deref_mut() {
-                sink.push_blocking(
+                sink.push_blocking_as(
+                    Utc::NoExtentRow,
                     PlacementHazard::gap_or_boundary(PlacementReason::UnknownText, None),
                     HazardOrigin::NONE,
                 );
@@ -10749,7 +10806,8 @@ fn check_enclosing_openings_r4(
         let lbrace_hi = opening_edge(sm, def.lbrace, true);
         let Some((o_base, _)) = sm.entry_bounds(head_lo) else {
             if let Some(sink) = sink.as_deref_mut() {
-                sink.push_blocking(
+                sink.push_blocking_as(
+                    Utc::OpeningOutsideInstance,
                     PlacementHazard::gap_or_boundary(
                         PlacementReason::UnknownText,
                         site_of_loc(sm, head_lo),
@@ -10783,7 +10841,8 @@ fn check_enclosing_openings_r4(
         }
         let Some(inst) = cs.instances.get(&o_base) else {
             if let Some(sink) = sink.as_deref_mut() {
-                sink.push_blocking(
+                sink.push_blocking_as(
+                    Utc::InstanceNotScanned,
                     simple_hazard(
                         PlacementReason::UnknownText,
                         PlacementHazardRule::Step7Precheck,
@@ -10801,7 +10860,8 @@ fn check_enclosing_openings_r4(
         };
         if inst.row_mismatch {
             if let Some(sink) = sink.as_deref_mut() {
-                sink.push_blocking(
+                sink.push_blocking_as(
+                    Utc::RowMismatch,
                     simple_hazard(
                         PlacementReason::UnknownText,
                         PlacementHazardRule::Step7Precheck,
@@ -10849,6 +10909,7 @@ fn check_enclosing_openings_r4(
                         a6_receipt: AssumedObservedArms::None,
                         observed: None,
                         waived_by: PlacementAssumptions::NONE,
+                        unknown_text: None,
                     },
                     HazardOrigin::cond(d.witness, d.hash),
                 );
@@ -11010,7 +11071,8 @@ fn check_gap_r4(
     }
     let Some(inst) = cs.instances.get(&base) else {
         if let Some(sink) = sink.as_deref_mut() {
-            sink.push_blocking(
+            sink.push_blocking_as(
+                Utc::InstanceNotScanned,
                 simple_hazard(
                     PlacementReason::UnknownText,
                     PlacementHazardRule::Step7Precheck,
@@ -11024,7 +11086,8 @@ fn check_gap_r4(
     };
     if inst.row_mismatch {
         if let Some(sink) = sink.as_deref_mut() {
-            sink.push_blocking(
+            sink.push_blocking_as(
+                Utc::RowMismatch,
                 simple_hazard(
                     PlacementReason::UnknownText,
                     PlacementHazardRule::Step7Precheck,
@@ -11101,6 +11164,7 @@ fn check_gap_r4(
                             a6_receipt,
                             observed: None,
                             waived_by,
+                            unknown_text: None,
                         },
                         HazardOrigin::cond(m.witness, m.lo),
                     );
@@ -11151,6 +11215,7 @@ fn check_gap_r4(
                                 a6_receipt: a6_deps.to_public(),
                                 observed: None,
                                 waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                                unknown_text: None,
                             },
                             HazardOrigin::cond(m.witness, m.lo),
                         );
@@ -11192,6 +11257,7 @@ fn check_gap_r4(
                             a6_receipt,
                             observed: None,
                             waived_by: PlacementAssumptions::NONE,
+                            unknown_text: None,
                         },
                         HazardOrigin::cond(m.witness, m.lo),
                     );
@@ -11241,6 +11307,7 @@ fn check_gap_r4(
                             a6_receipt,
                             observed: None,
                             waived_by: PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER,
+                            unknown_text: None,
                         },
                         HazardOrigin::cond(m.witness, m.lo),
                     );
@@ -11282,6 +11349,7 @@ fn check_gap_r4(
                             a6_receipt: deps.to_public(),
                             observed: None,
                             waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                            unknown_text: None,
                         },
                         HazardOrigin::cond(m.witness, m.lo),
                     );
@@ -11324,6 +11392,7 @@ fn check_gap_r4(
                             observed: None,
                             waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
                                 .union(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                            unknown_text: None,
                         },
                         HazardOrigin::cond(m.witness, m.lo),
                     );
@@ -11366,6 +11435,7 @@ fn check_gap_r4(
                         a6_receipt,
                         observed: None,
                         waived_by: PlacementAssumptions::NONE,
+                        unknown_text: None,
                     },
                     HazardOrigin::cond(m.witness, m.lo),
                 );
@@ -11425,6 +11495,7 @@ fn check_gap_r4(
                                     .map_or(AssumedObservedArms::None, A6Deps::to_public),
                                 observed: None,
                                 waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                                unknown_text: None,
                             },
                             HazardOrigin::cond(Some((chain, c)), pp.cond(c).hash),
                         );
@@ -11452,6 +11523,7 @@ fn check_gap_r4(
                                 .map_or(AssumedObservedArms::None, A6Deps::to_public),
                             observed: None,
                             waived_by: PlacementAssumptions::NONE,
+                            unknown_text: None,
                         },
                         HazardOrigin::cond(Some((chain, c)), pp.cond(c).hash),
                     );
@@ -11479,7 +11551,8 @@ fn check_gap_r4(
         let Some(child) = cs.instances.get(&ch.child_base) else {
             if let Some(sink) = sink.as_deref_mut() {
                 let site = site_of_directive_line(sm, ch.hash);
-                sink.push_blocking(
+                sink.push_blocking_as(
+                    Utc::InstanceNotScanned,
                     PlacementHazard {
                         reason: PlacementReason::UnknownText,
                         rule: PlacementHazardRule::R4H4GapInclude,
@@ -11494,6 +11567,7 @@ fn check_gap_r4(
                         a6_receipt: AssumedObservedArms::None,
                         observed: None,
                         waived_by: PlacementAssumptions::NONE,
+                        unknown_text: None,
                     },
                     HazardOrigin::at(ch.hash),
                 );
@@ -11524,6 +11598,7 @@ fn check_gap_r4(
                             a6_receipt: child.live_boundary_a6_deps.to_public(),
                             observed: None,
                             waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                            unknown_text: None,
                         },
                         HazardOrigin::at(ch.hash),
                     );
@@ -11550,6 +11625,7 @@ fn check_gap_r4(
                         a6_receipt: child.live_boundary_a6_deps.to_public(),
                         observed: None,
                         waived_by: PlacementAssumptions::NONE,
+                        unknown_text: None,
                     },
                     HazardOrigin::at(ch.hash),
                 );
@@ -11619,6 +11695,7 @@ fn check_gap_r4(
                         a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                         observed: None,
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                        unknown_text: None,
                     },
                     HazardOrigin::at(hash),
                 );
@@ -11647,6 +11724,7 @@ fn check_gap_r4(
                     a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                     observed: None,
                     waived_by: PlacementAssumptions::NONE,
+                    unknown_text: None,
                 },
                 HazardOrigin::at(hash),
             );

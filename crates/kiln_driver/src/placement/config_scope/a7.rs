@@ -989,7 +989,8 @@ impl Index {
                 return;
             }
         };
-        sink.push_blocking(
+        sink.push_blocking_as(
+            super::Utc::PasteProduct,
             simple_hazard(PlacementReason::UnknownText, PlacementHazardRule::R2UnstableMacro, site),
             origin,
         );

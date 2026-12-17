@@ -6,11 +6,14 @@ pub use config_scope::{macro_name_status, paste_closure};
 mod paste;
 pub use paste::*;
 mod unit_scope;
+mod unknown_text;
 pub use unit_scope::{
     ArmObservation, ChainObservation, CutOrder, FileContentId, InstanceKey, InstanceLiveness,
     ObservedHazard, ObservedObligation, ObservedPlacement, PositionLiveness, ScopeWitness,
     WitnessOpening, position_liveness,
 };
+use unknown_text::{Refusal, UnknownTextClass as Utc};
+pub use unknown_text::{UnknownTextClass, UnknownTextToken, UnknownTextWitness};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -992,6 +995,9 @@ pub struct PlacementHazard {
     /// admitted [`ScopeClaim::ObservedUnit`] report; `None` under fleet scope
     /// and on the single hazard of a refused A8 report.
     pub observed: Option<ObservedHazard>,
+    /// Why this hazard's text is unknown: `Some` exactly when `reason` is
+    /// [`PlacementReason::UnknownText`] (WP-5420).
+    pub unknown_text: Option<UnknownTextWitness>,
 }
 
 impl PlacementHazard {
@@ -1012,7 +1018,17 @@ impl PlacementHazard {
             a6_receipt: AssumedObservedArms::None,
             waived_by: PlacementAssumptions::NONE,
             observed: None,
+            unknown_text: None,
         }
+    }
+
+    /// This hazard with its `UnknownText` witness (WP-5420).
+    #[must_use]
+    pub(crate) fn with_unknown_text(mut self, witness: Option<UnknownTextWitness>) -> Self {
+        if self.reason == PlacementReason::UnknownText {
+            self.unknown_text = witness;
+        }
+        self
     }
 
     /// Formats this hazard with a caller-chosen status label (e.g. `"BLOCKING"`,
@@ -1069,6 +1085,9 @@ impl PlacementHazard {
         if let Some(observed) = &self.observed {
             write!(f, " observed={observed}")?;
         }
+        if let Some(witness) = &self.unknown_text {
+            write!(f, " unknown_text={witness}")?;
+        }
         for arm in &self.arms {
             write!(f, "\n  arm: {arm}")?;
         }
@@ -1111,6 +1130,19 @@ impl PlacementHazardReport {
     /// Iterates over every hazard waived under the caller's [`PlacementOptions`].
     pub fn waived_hazards(&self) -> impl Iterator<Item = &PlacementHazard> {
         self.hazards.iter().filter(|h| !h.waived_by.is_empty())
+    }
+
+    /// The witness of an [`PlacementReason::UnknownText`] verdict: that of
+    /// the first blocking hazard refusing with `UnknownText`, in evaluation
+    /// order (WP-5420). `None` for any other verdict.
+    #[must_use]
+    pub fn unknown_text_witness(&self) -> Option<&UnknownTextWitness> {
+        if self.verdict != Err(PlacementReason::UnknownText) {
+            return None;
+        }
+        self.blocking_hazards()
+            .filter(|h| h.reason == PlacementReason::UnknownText)
+            .find_map(|h| h.unknown_text.as_ref())
     }
 }
 
@@ -1343,16 +1375,27 @@ pub fn placement_hazards_in(
     outer: DeclId,
     options: &PlacementOptions,
 ) -> PlacementHazardReport {
-    let single_early = |reason: PlacementReason| {
+    let single_early = |refusal: Refusal| {
+        let reason = refusal.reason;
         let site = sm.file_len(file).map(|len| {
             let off = offset.min(len);
             let loc = sm.loc(file, off);
             let line = sm.line_col(loc).map_or(0, |lc| lc.line);
             PlacementSite { file: sm.file_name(file).to_owned(), byte_range: (off, off), line }
         });
+        let witness = refusal.witness.map(|w| *w).or_else(|| {
+            (reason == PlacementReason::UnknownText).then(|| UnknownTextWitness {
+                rule: PlacementHazardRule::GapOrBoundary,
+                class: Utc::Unattributed,
+                gap: None,
+                token: None,
+            })
+        });
         PlacementHazardReport {
             verdict: Err(reason),
-            hazards: vec![PlacementHazard::gap_or_boundary(reason, site)],
+            hazards: vec![
+                PlacementHazard::gap_or_boundary(reason, site).with_unknown_text(witness),
+            ],
             first_unknown_a5: None,
         }
     };
@@ -1360,28 +1403,25 @@ pub fn placement_hazards_in(
     // so the report's verdict is the `_with_options` verdict. A refusal is
     // answered by its reason alone, and no record is computed for it.
     let verdict = if options.scope == ScopeClaim::ObservedUnit {
-        match placement_admissible_in_with_evidence_and_base(
-            ast, sm, pp, file, offset, outer, options,
-        ) {
+        match admissible_in_refusal(ast, sm, pp, file, offset, outer, options) {
             Ok((ev, _)) => Some(ev),
-            Err(reason) => return single_early(reason),
+            Err(refusal) => return single_early(refusal),
         }
     } else {
         None
     };
-    let (placement, base, at, gap_lo) =
-        match placement_admissible_lexical(ast, sm, pp, file, offset) {
-            Ok(v) => v,
-            Err(reason) => return single_early(reason),
-        };
+    let (placement, base, at, gap_lo) = match lexical_refusal(ast, sm, pp, file, offset) {
+        Ok(v) => v,
+        Err(refusal) => return single_early(refusal),
+    };
     let outer_first = match outer_first_decl(ast, sm, base, at, placement.opening, outer) {
         Ok(v) => v,
-        Err(reason) => return single_early(reason),
+        Err(reason) => return single_early(reason.into()),
     };
     let Some(index) =
         ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
     else {
-        return single_early(PlacementReason::NoRecord);
+        return single_early(PlacementReason::NoRecord.into());
     };
     let mut report = config_scope::collect_config_scope_hazards(
         ast,
@@ -1402,6 +1442,41 @@ pub fn placement_hazards_in(
         report.verdict = Ok(verdict);
     }
     report
+}
+
+/// The witness of a TU-wide cut that refuses with
+/// [`PlacementReason::UnknownText`] under `options` (spec/ast.md §4.3.1,
+/// WP-5420). `None` when [`placement_admissible_with_options`] admits the
+/// cut or refuses it for another reason.
+///
+/// Diagnostic only: equal to
+/// [`PlacementHazardReport::unknown_text_witness`] of [`placement_hazards`].
+#[must_use]
+pub fn placement_unknown_text_witness(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    options: &PlacementOptions,
+) -> Option<UnknownTextWitness> {
+    placement_unknown_text_witness_in(ast, sm, pp, file, offset, ast.tu, options)
+}
+
+/// Like [`placement_unknown_text_witness`], for a cut relative to `outer`
+/// (WP-5420). `None` unless [`placement_admissible_in_with_options`]
+/// refuses with [`PlacementReason::UnknownText`].
+#[must_use]
+pub fn placement_unknown_text_witness_in(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+    options: &PlacementOptions,
+) -> Option<UnknownTextWitness> {
+    placement_hazards_in(ast, sm, pp, file, offset, outer, options).unknown_text_witness().cloned()
 }
 
 /// Evaluates whether external macro `name` is head-neutral across the compile
@@ -1515,6 +1590,7 @@ pub(crate) fn observe_lexical_cut(
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
     unit_scope::observe(ast, sm, pp, index, file, offset, base, opening, ast.tu)
+        .map_err(|r| r.reason())
 }
 
 fn placement_admissible_in_with_evidence_and_base(
@@ -1526,7 +1602,23 @@ fn placement_admissible_in_with_evidence_and_base(
     outer: DeclId,
     options: &PlacementOptions,
 ) -> Result<(PlacementEvidence, Loc), PlacementReason> {
-    let (placement, base, at, gap_lo) = placement_admissible_lexical(ast, sm, pp, file, offset)?;
+    admissible_in_refusal(ast, sm, pp, file, offset, outer, options).map_err(|r| r.reason())
+}
+
+/// [`placement_admissible_in_with_evidence_and_base`] with the
+/// `UnknownText` witness of steps 1 to 6 and of the A8 observation
+/// (WP-5420). Step 7 refusals carry none here; the hazard report names
+/// them.
+fn admissible_in_refusal(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+    options: &PlacementOptions,
+) -> Result<(PlacementEvidence, Loc), Refusal> {
+    let (placement, base, at, gap_lo) = lexical_refusal(ast, sm, pp, file, offset)?;
     let outer_first = outer_first_decl(ast, sm, base, at, placement.opening, outer)?;
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
@@ -1561,7 +1653,7 @@ fn placement_admissible_in_with_evidence_and_base(
         &[],
         options,
     )
-    .map_err(|(reason, _)| reason)?;
+    .map_err(|(reason, _)| Refusal::from(reason))?;
     Ok((
         PlacementEvidence {
             placement,
@@ -1584,6 +1676,18 @@ pub(crate) fn placement_admissible_lexical(
     file: FileId,
     offset: u32,
 ) -> Result<(Placement, Loc, Loc, Loc), PlacementReason> {
+    lexical_refusal(ast, sm, pp, file, offset).map_err(|r| r.reason())
+}
+
+/// [`placement_admissible_lexical`] with the `UnknownText` witness
+/// (WP-5420).
+fn lexical_refusal(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<(Placement, Loc, Loc, Loc), Refusal> {
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
@@ -1602,7 +1706,7 @@ pub(crate) fn placement_admissible_lexical(
             saw_source = true;
             let at = base.with_offset(offset.min(len));
             if is_live(sm, pp, base, at) && live.replace((base, at)).is_some() {
-                return Err(R::MultipleInstances);
+                return Err(R::MultipleInstances.into());
             }
         }
     }
@@ -1613,7 +1717,7 @@ pub(crate) fn placement_admissible_lexical(
                 pp.inclusion_of(sm, origin),
                 IncContext::Imported { .. } | IncContext::Builtin
             );
-        return Err(if precompiled { R::NotEditable } else { R::NotInUnit });
+        return Err(if precompiled { R::NotEditable } else { R::NotInUnit }.into());
     }
     let (base, at) = live.ok_or(R::SkippedGroup)?;
     let source = source.expect("a live instance belongs to a source file");
@@ -1621,35 +1725,43 @@ pub(crate) fn placement_admissible_lexical(
         && !source.once
         && !condition_stack(sm, pp, base, at).any(|c| pp.cond(c).is_guard())
     {
-        return Err(R::OutsideIncludeGuard);
+        return Err(R::OutsideIncludeGuard.into());
     }
     let (macro_split, inside_macro) = index.macro_position(at);
     if inside_macro {
-        return Err(R::InsideMacroInvocation);
+        return Err(R::InsideMacroInvocation.into());
     }
     check_scope_of_inclusions(ast, sm, index, base)?;
     let (opening, body) = match index.scope_at(at) {
         Some(PlacementScope::Namespace(opening, body)) => (opening, body),
-        Some(PlacementScope::LinkageOrExport) => return Err(R::InsideLinkageOrExport),
-        Some(PlacementScope::SpansFiles) => return Err(R::OpeningSpansFiles),
+        Some(PlacementScope::LinkageOrExport) => return Err(R::InsideLinkageOrExport.into()),
+        Some(PlacementScope::SpansFiles) => return Err(R::OpeningSpansFiles.into()),
         None => (ast.tu, Span::new(base, base.with_offset(len))),
     };
     let (prev, next) = index.neighbours(opening, base, at);
     if prev.is_some_and(|m| at < m.span.hi) {
-        return Err(R::NotMemberBoundary);
+        return Err(R::NotMemberBoundary.into());
     }
     let text = sm.text(file);
-    if offset > len
-        || !text.is_char_boundary(offset as usize)
-        || (offset == 0 && text.starts_with('\u{feff}'))
-        || !ast.decl_extents.is_on()
-    {
-        return Err(R::UnknownText);
+    let structural = if offset > len {
+        Some(Utc::OffsetPastEnd)
+    } else if !text.is_char_boundary(offset as usize) {
+        Some(Utc::NotCharBoundary)
+    } else if offset == 0 && text.starts_with('\u{feff}') {
+        Some(Utc::ByteOrderMark)
+    } else if !ast.decl_extents.is_on() {
+        Some(Utc::NoDeclExtents)
+    } else {
+        None
+    };
+    if let Some(class) = structural {
+        return Err(Refusal::structural(class, None));
     }
     let gap = Span::new(prev.map_or(body.lo, |m| m.span.hi), next.map_or(body.hi, |m| m.span.lo));
-    check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
-    let (prev, next) =
-        index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
+    check_gap(ast, sm, pp, index, opening, gap, at, index.empty_macros_in(gap, macro_split))?;
+    let (prev, next) = index
+        .paste_neighbours(opening, base, at, prev, next)
+        .ok_or(Refusal::from(R::InsideDirective))?;
     Ok((Placement { opening, prev, next }, base, at, gap.lo))
 }
 
@@ -1936,6 +2048,33 @@ impl crate::front_end::FrontEnd<'_, '_> {
         placement_hazards_in(self.ast, self.sm, pp, file, offset, outer, options)
     }
 
+    /// The witness of a TU-wide cut refused with
+    /// [`PlacementReason::UnknownText`] (WP-5420). See
+    /// [`placement_unknown_text_witness`].
+    #[must_use]
+    pub fn placement_unknown_text_witness(
+        &self,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+    ) -> Option<UnknownTextWitness> {
+        self.placement_unknown_text_witness_in(file, offset, self.ast.tu, options)
+    }
+
+    /// The witness of a cut relative to `outer` refused with
+    /// [`PlacementReason::UnknownText`] (WP-5420). See
+    /// [`placement_unknown_text_witness_in`].
+    #[must_use]
+    pub fn placement_unknown_text_witness_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+        options: &PlacementOptions,
+    ) -> Option<UnknownTextWitness> {
+        self.placement_hazards_in(file, offset, outer, options).unknown_text_witness().cloned()
+    }
+
     /// Evaluates whether external macro `name` is head-neutral across this
     /// compile command (spec/ast.md §4.3.1, WP-5278). Returns
     /// [`ExternalMacroNeutrality::Unknown`] with
@@ -2104,23 +2243,36 @@ fn check_scope_of_inclusions(
     Ok(())
 }
 
+/// The source gap check of steps 1 to 6: every live token in `gap` outside
+/// directives and empty macro invocations is unknown text, except a `;`
+/// that does not straddle `at`. An `UnknownText` refusal carries its
+/// witness (WP-5420): the gap, and the first unaccounted live token with
+/// its class, or the structural cause.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn check_gap(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
+    index: &PlacementIndex,
+    opening: DeclId,
     gap: Span,
     at: Loc,
     empty_macros: impl Iterator<Item = Span>,
-) -> Result<(), PlacementReason> {
+) -> Result<(), Refusal> {
     use PlacementReason as R;
-    if !(gap.lo <= at && at <= gap.hi) || sm.same_entry_distance(gap.lo, gap.hi).is_none() {
-        return Err(R::UnknownText);
+    let gap_site = || unknown_text::site_of(sm, gap.lo, gap.hi);
+    if !(gap.lo <= at && at <= gap.hi) {
+        return Err(Refusal::structural(Utc::AtOutsideGap, gap_site()));
     }
-    let (file, lo) = sm.offset_of(gap.lo).ok_or(R::UnknownText)?;
-    let (_, hi) = sm.offset_of(gap.hi).ok_or(R::UnknownText)?;
+    if sm.same_entry_distance(gap.lo, gap.hi).is_none() {
+        return Err(Refusal::structural(Utc::GapCrossesFiles, gap_site()));
+    }
+    let (Some((file, lo)), Some((_, hi))) = (sm.offset_of(gap.lo), sm.offset_of(gap.hi)) else {
+        return Err(Refusal::structural(Utc::GapCrossesFiles, gap_site()));
+    };
     let text = sm.text(file);
     if !text.is_char_boundary(lo as usize) || !text.is_char_boundary(hi as usize) {
-        return Err(R::UnknownText);
+        return Err(Refusal::structural(Utc::NotCharBoundary, gap_site()));
     }
     let base = Loc::from_raw(gap.lo.to_raw() - lo);
     let opts = ast.placement_lex_options.ok_or(R::NoRecord)?;
@@ -2137,7 +2289,8 @@ fn check_gap(
     let mut directive_name = false;
     let mut empty_until = Loc::INVALID;
     let mut empty_macros = empty_macros.peekable();
-    let mut unknown = false;
+    // The first unaccounted live token: `(lo, hi, spelling, invalid)`.
+    let mut unknown: Option<(Loc, Loc, String, bool)> = None;
     let at_splice_start = |loc| {
         sm.offset_of(loc)
             .is_some_and(|(_, o)| precedes_line_splice(text, o as usize, opts.trigraphs))
@@ -2146,7 +2299,7 @@ fn check_gap(
         let token = lexer.next();
         if lexer.take_comments().into_iter().any(|span| comment_covers_at(sm, text, opts, span, at))
         {
-            return Err(R::InsideComment);
+            return Err(R::InsideComment.into());
         }
         if token.kind == TokKind::Eof {
             break;
@@ -2159,7 +2312,7 @@ fn check_gap(
                     || (eod < at && at <= end)
                     || (at == eod && at_splice_start(eod))
                 {
-                    return Err(R::InsideDirective);
+                    return Err(R::InsideDirective.into());
                 }
                 directive = None;
                 directive_name = false;
@@ -2194,22 +2347,47 @@ fn check_gap(
             lexer.set_in_directive(true);
             directive_name = true;
             directive = Some((token.span.lo, tok_lo));
-        } else if !unknown
+        } else if unknown.is_none()
             && !(token.kind == TokKind::Punct(Punct::Semi) && (at <= tok_lo || at >= token.span.hi))
             && is_live(sm, pp, base, tok_lo)
         {
-            unknown = true;
+            let invalid = matches!(token.kind, TokKind::Other(_) | TokKind::Unknown);
+            unknown = Some((tok_lo, token.span.hi, lexer.spelling(&token).into_owned(), invalid));
         }
     }
-    let invalid_tokens = lexer.take_diagnostics().into_iter().any(|diag| {
+    let invalid_token = lexer.take_diagnostics().into_iter().find(|diag| {
         diag.kind.severity() == kiln_lex::LexSeverity::Error && is_live(sm, pp, base, diag.span.lo)
     });
     let at_off = sm.offset_of(at).map_or(lo, |(_, o)| o) as usize;
-    if unknown || invalid_tokens || is_inside_line_splice(text, lo as usize, at_off, opts.trigraphs)
-    {
-        Err(R::UnknownText)
+    let token = |lo: Loc, hi: Loc, spelling: String| {
+        unknown_text::site_of(sm, lo, hi).map(|site| UnknownTextToken { site, spelling })
+    };
+    let witness = if let Some((tok_lo, tok_hi, spelling, invalid)) = unknown {
+        let class = unknown_text::classify_gap_token(
+            ast,
+            sm,
+            index,
+            opening,
+            gap.hi,
+            (tok_lo, &spelling, invalid),
+        );
+        Some((class, token(tok_lo, tok_hi, spelling)))
+    } else if let Some(diag) = invalid_token {
+        let spelling = sm.span_text(diag.span).unwrap_or_default().to_owned();
+        Some((Utc::InvalidToken, token(diag.span.lo, diag.span.hi, spelling)))
+    } else if is_inside_line_splice(text, lo as usize, at_off, opts.trigraphs) {
+        Some((Utc::LineSplice, None))
     } else {
-        Ok(())
+        None
+    };
+    match witness {
+        Some((class, token)) => Err(Refusal::unknown(UnknownTextWitness {
+            rule: PlacementHazardRule::GapOrBoundary,
+            class,
+            gap: gap_site(),
+            token,
+        })),
+        None => Ok(()),
     }
 }
 
