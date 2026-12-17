@@ -26,15 +26,15 @@ use super::{
     placement_admissible_with_options, placement_hazards_in, scratch,
 };
 
-const COMPATS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
+pub(super) const COMPATS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
 
-fn a8() -> PlacementOptions {
+pub(super) fn a8() -> PlacementOptions {
     PlacementOptions::off().with_observed_unit_scope()
 }
 
 /// Runs `unit.cpp` (with `files` beside it) and hands the front end to
 /// `inspect`. `errors_ok` lets a unit with diagnostics through.
-fn run<T: Send>(
+pub(super) fn run<T: Send>(
     name: &str,
     compat: &str,
     args: &[&str],
@@ -71,7 +71,7 @@ fn run<T: Send>(
     res.value.unwrap_or_else(|| panic!("{name} {compat}: callback did not run"))
 }
 
-fn file_of(fe: &FrontEnd<'_, '_>, name: &str) -> Option<FileId> {
+pub(super) fn file_of(fe: &FrontEnd<'_, '_>, name: &str) -> Option<FileId> {
     fe.sm.file_ids().find(|&id| {
         let n = fe.sm.file_name(id);
         n == name || n.ends_with(&format!("/{name}"))
@@ -89,12 +89,16 @@ fn ns(fe: &FrontEnd<'_, '_>, name: &str) -> DeclId {
         .decl
 }
 
-fn off32(at: usize) -> u32 {
+pub(super) fn off32(at: usize) -> u32 {
     u32::try_from(at).unwrap()
 }
 
 /// The fleet answer, which carries no observation.
-fn fleet(fe: &FrontEnd<'_, '_>, file: FileId, at: usize) -> Result<PlacementEvidence, R> {
+pub(super) fn fleet(
+    fe: &FrontEnd<'_, '_>,
+    file: FileId,
+    at: usize,
+) -> Result<PlacementEvidence, R> {
     let pp = fe.pp.record().unwrap();
     let res = placement_admissible_with_options(
         fe.ast,
@@ -115,7 +119,7 @@ fn fleet(fe: &FrontEnd<'_, '_>, file: FileId, at: usize) -> Result<PlacementEvid
 /// The A8 answer for `(file, at)` relative to `outer` (`None`: the unit),
 /// checked against the `FrontEnd` forms, the hazard report and the
 /// liveness query, and against A8 with A5, A6 and A7 on.
-fn observed(
+pub(super) fn observed(
     fe: &FrontEnd<'_, '_>,
     file: FileId,
     at: usize,

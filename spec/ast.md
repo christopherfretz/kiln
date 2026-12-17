@@ -3046,7 +3046,11 @@ live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
 `observed` is `None` under fleet scope. `position_liveness(ast, sm, pp, file,
 offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
 a position in every entered instance of its file, for refused cuts too, and
-return `NoRecord` or `UnknownText` where an A8 answer would fail closed. A
+return `NoRecord` or `UnknownText` where an A8 answer would fail closed. Under
+A8 every finding of an admitted hazard report carries
+`PlacementHazard::observed: Some(ObservedHazard)` (instance, `CutOrder`,
+`ObservedObligation`, `demoted`; WP-5416, §4.3.1); it is `None` under fleet
+scope and on a refused report. A
 `RequalSession` given A8 options still certifies with the fleet claim.
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
@@ -4799,6 +4803,44 @@ The position must satisfy each step in order.
    directive or comment. Nothing is transferred between commands.
    `placement_hazards` under A8 reports the A8 verdict and keeps the step-7
    findings as records waived by `A8-observed-unit`.
+
+   *Records (WP-5416).* On an admitted A8 cut the report runs the fleet
+   step-7 walk with the caller's A5, A6 and A7 policies and gives every
+   finding `PlacementHazard::observed: Some(ObservedHazard)`. A finding the
+   fleet claim refuses on is *demoted*: its `waived_by` becomes
+   `A8-observed-unit` and `demoted` is true; a finding the fleet claim
+   waives keeps its waiver and receipt. `instance` is the `InstanceKey` of
+   the instance that raised the finding: for a site in a header kiln lexed
+   but the command never entered, a key with `entered: false` whose path
+   starts at the skipped include in its entered includer; an inclusion that
+   a guard or `#pragma once` skips is no instance, and a finding there
+   belongs to the includer; `None` for a finding about the whole command
+   (an image, a command-line or prefix check). `order` is the `CutOrder` of
+   the raising site in unit order: `Encloses` for an include directive on
+   the cut's includer path, for an instance on that path, for a chain whose
+   opener precedes the cut and whose `#endif` does not (a cut at the `#` of
+   the `#endif` lies in the group), and for any site of such a chain;
+   `Before` for a site, an instance or a chain that ends before the cut;
+   `After` at or after it. A guard-skipped re-entry is ordered at its
+   include directive. `obligation` is the narrowest observation the finding
+   depends on, never narrower than what the command observed:
+   `ChainState` when the finding's conditional is closed, every arm is
+   identifiable and listed with its liveness in the raising instance (not
+   command-wide), the instance is anchored, the file name is stable, the
+   chain is not `After` and its A6 receipt names no target outside the
+   chain; `IncludeState` for an include directive that read nothing, in an
+   anchored instance, whose receipt names only that site; otherwise
+   `Agreement`. A finding ordered `After` has no narrower obligation; an
+   `Unknown` A5 or A6 dependency gives `Agreement` unless the raising
+   instance did not take the finding's arm. There is one obligation per
+   finding: a finding whose receipt spans several include sites records
+   `Agreement`. Under A8 two findings of different instances are never
+   merged, and A5 provenance names are read from the finding's own chain.
+   Records never change a verdict: the report verdict equals the
+   `_with_options` verdict. A refused A8 report has the single refusing
+   finding and no record (`observed: None`), and kiln computes none; under
+   fleet scope `observed` is `None` and the report, `Display` included, is
+   unchanged.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,

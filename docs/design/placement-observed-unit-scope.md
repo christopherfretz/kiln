@@ -505,6 +505,10 @@ site after the cut is `After` and gets no narrower obligation; the report verdic
 command-wide instead of in the raising instance. Order wrong for guard-skipped re-entries and for
 the includer path (`Encloses`).
 
+*As built (WP-5416).* One obligation per hazard: a hazard whose receipt spans several include
+sites records `Agreement`, so the rows 2 to 6 shape gives `Agreement`, not `IncludeState`; per-site
+include state is a possible follow-up. Records are computed only for admitted cuts.
+
 ### Package 4 (rank 4): instance waivers for fleet-scope A6
 
 *Unblocks, under fleet scope:* row 1, rows 2 to 6 at `raw_ostream.h` cuts and row 7. Row 7 is one of
