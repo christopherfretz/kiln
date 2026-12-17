@@ -7,8 +7,9 @@ mod paste;
 pub use paste::*;
 mod unit_scope;
 pub use unit_scope::{
-    ArmObservation, CutOrder, FileContentId, InstanceKey, InstanceLiveness, ObservedPlacement,
-    PositionLiveness, ScopeWitness, WitnessOpening, position_liveness,
+    ArmObservation, ChainObservation, CutOrder, FileContentId, InstanceKey, InstanceLiveness,
+    ObservedHazard, ObservedObligation, ObservedPlacement, PositionLiveness, ScopeWitness,
+    WitnessOpening, position_liveness,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -986,6 +987,11 @@ pub struct PlacementHazard {
     /// Assumptions that waived this hazard under the caller's [`PlacementOptions`].
     /// Empty ([`PlacementAssumptions::NONE`]) iff this hazard is still blocking.
     pub waived_by: PlacementAssumptions,
+    /// The A8 record of this finding: its instance, its order relative to
+    /// the cut and its obligation (WP-5416). `Some` for every finding of an
+    /// admitted [`ScopeClaim::ObservedUnit`] report; `None` under fleet scope
+    /// and on the single hazard of a refused A8 report.
+    pub observed: Option<ObservedHazard>,
 }
 
 impl PlacementHazard {
@@ -1005,6 +1011,7 @@ impl PlacementHazard {
             a5_unknown_provenance: Vec::new(),
             a6_receipt: AssumedObservedArms::None,
             waived_by: PlacementAssumptions::NONE,
+            observed: None,
         }
     }
 
@@ -1058,6 +1065,9 @@ impl PlacementHazard {
             AssumedObservedArms::Unknown => {
                 write!(f, " a6=Unknown")?;
             }
+        }
+        if let Some(observed) = &self.observed {
+            write!(f, " observed={observed}")?;
         }
         for arm in &self.arms {
             write!(f, "\n  arm: {arm}")?;
@@ -1346,6 +1356,19 @@ pub fn placement_hazards_in(
             first_unknown_a5: None,
         }
     };
+    // A8 (WP-5416): the verdict comes first, before any check of its own,
+    // so the report's verdict is the `_with_options` verdict. A refusal is
+    // answered by its reason alone, and no record is computed for it.
+    let verdict = if options.scope == ScopeClaim::ObservedUnit {
+        match placement_admissible_in_with_evidence_and_base(
+            ast, sm, pp, file, offset, outer, options,
+        ) {
+            Ok((ev, _)) => Some(ev),
+            Err(reason) => return single_early(reason),
+        }
+    } else {
+        None
+    };
     let (placement, base, at, gap_lo) =
         match placement_admissible_lexical(ast, sm, pp, file, offset) {
             Ok(v) => v,
@@ -1360,7 +1383,7 @@ pub fn placement_hazards_in(
     else {
         return single_early(PlacementReason::NoRecord);
     };
-    let report = config_scope::collect_config_scope_hazards(
+    let mut report = config_scope::collect_config_scope_hazards(
         ast,
         sm,
         pp,
@@ -1373,36 +1396,11 @@ pub fn placement_hazards_in(
         &[],
         options,
     );
-    if options.scope == ScopeClaim::ObservedUnit {
-        let verdict = placement_admissible_in_with_evidence_and_base(
-            ast, sm, pp, file, offset, outer, options,
-        )
-        .map(|(ev, _)| ev);
-        return observed_unit_report(report, verdict, single_early);
+    if let Some(verdict) = verdict {
+        // The records were demoted and observed by the collector; the
+        // verdict is the A8 verdict.
+        report.verdict = Ok(verdict);
     }
-    report
-}
-
-/// The hazard report of an A8 query (WP-5412): the verdict is the A8
-/// verdict. Step-7 findings that fleet scope would refuse on are kept as
-/// demoted records waived by [`PlacementAssumptions::A8_OBSERVED_UNIT`], so
-/// `blocking_hazards()` is empty exactly when the cut is admitted. A refusal
-/// of the A8 checks themselves (a preprocessing error, a witness that cannot
-/// be stated) is the blocking hazard.
-fn observed_unit_report(
-    mut report: PlacementHazardReport,
-    verdict: Result<PlacementEvidence, PlacementReason>,
-    early: impl FnOnce(PlacementReason) -> PlacementHazardReport,
-) -> PlacementHazardReport {
-    for hazard in &mut report.hazards {
-        if hazard.waived_by.is_empty() {
-            hazard.waived_by = PlacementAssumptions::A8_OBSERVED_UNIT;
-        }
-    }
-    if let Err(reason) = verdict {
-        report.hazards.splice(0..0, early(reason).hazards);
-    }
-    report.verdict = verdict;
     report
 }
 

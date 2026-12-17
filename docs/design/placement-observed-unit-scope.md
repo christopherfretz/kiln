@@ -505,6 +505,19 @@ site after the cut is `After` and gets no narrower obligation; the report verdic
 command-wide instead of in the raising instance. Order wrong for guard-skipped re-entries and for
 the includer path (`Encloses`).
 
+*As built (WP-5416).* The coordinator decided two deviations from the work above. One obligation
+per hazard: a hazard whose receipt spans several include sites records `Agreement`, so the rows 2 to
+6 shape gives `Agreement`, not `IncludeState`; per-site include state is a possible follow-up.
+`IncludeState` is reserved and not produced yet; every finding without a `ChainState` records
+`Agreement`, a guard-skipped re-include in the gap included. After review, `ChainState` needs the
+finding to depend on its witness chain alone, which kiln establishes only when the finding is raised
+at a directive of that chain in its own instance (the witness of an unstable macro is the first of
+possibly several chains that make it unstable, so a mention, even inside the chain, records
+`Agreement`). Row 0's finding is raised at the table mention, outside its
+`#ifndef HANDLE_GLOBAL` witness, and also reads the `#ifndef HANDLE_VALUE` chain, so row 0 records
+`Agreement`; row 7, raised at its chain's `#endif`, keeps `ChainState`. Records are computed only
+for admitted cuts.
+
 ### Package 4 (rank 4): instance waivers for fleet-scope A6
 
 *Unblocks, under fleet scope:* row 1, rows 2 to 6 at `raw_ostream.h` cuts and row 7. Row 7 is one of
