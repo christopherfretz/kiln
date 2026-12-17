@@ -8053,6 +8053,56 @@ establish the site, binding, or pre/post declaration set refuses (fails
 closed). Clients use the declarator form queries to check the other
 requirements of a complete declarator edit.
 
+###### Per-file certification of kept qualified written references (WP-5403)
+
+`RequalSession::check_kept_qualified_refs_in_file(&self, file: FileId) ->
+Vec<KeptQualifiedRefCheck>` certifies every kept qualified written reference
+whose expansion location belongs to `file` in a single pass reusing the
+session's cached lookup views and indices (in deterministic `WrittenRefId`
+order). A written reference row is included iff its expansion location lies in
+`file` and its written qualifier is non-empty (`row.qualifier.link() !=
+QualLink::None`, covering both named qualifiers `a::b` and rooted global
+qualifiers `::b`).
+
+For each included row, `KeptQualifiedRefCheck::verdict` certifies (`Ok(())`)
+iff `respell_admissible(self, row, 0, NsRef::Real(ast.tu), false)` certifies
+the spelling as written, and otherwise returns
+`Err(KeptQualifiedRefRefusal { reason, witness })` with the exact closed
+`RequalReason` and an optional post-edit lookup witness
+(`KeptQualifiedRefWitness`, backed by
+`NamespaceLookupAt::probe_qualified_lookup`):
+
+- `AmbiguousQualifier { component_index, component, candidates }`: post-edit
+  lookup of qualifier component `component` at 0-based index `component_index`
+  matched conflicting candidates (`KeptLookupCandidate::Namespace(NsRef)` for
+  real or synthesized namespaces, `KeptLookupCandidate::Decl(DeclId)` for
+  competing non-namespace declarations);
+- `MissingQualifier { component_index, component }`: post-edit lookup of
+  `component` found no match;
+- `ReboundQualifier { component_index, component, expected, actual }`:
+  post-edit lookup of `component` resolved unambiguously to a hiding
+  non-namespace declaration or a different namespace than in the original
+  program;
+- `AmbiguousTerminal { candidates }`: every qualifier component resolved to a
+  single namespace, and terminal lookup there was ambiguous;
+- `MissingTerminal { namespace }`: every qualifier component resolved to a
+  single namespace, and the terminal name was absent there;
+- `ReboundTerminal { namespace, found }`: every qualifier component resolved to
+  a single namespace, and terminal lookup found a different candidate set or
+  failed declarative ownership.
+
+For unrooted qualified lookups (`!original.qualifier.is_empty() && !rooted`),
+`respell_admissible` (and `check_kept_qualified_refs_in_file`) projects active
+enclosing block-scope `using`-directives per `[namespace.udir]/2` via
+`NamespaceLookupAt::lookup_with_block_directives`. When an enclosing
+block-scope `using`-directive lies at an unmoved site,
+`NamespaceLookupAt::prove_no_local_shadow_with_opts` processes active
+block-scope directives in translation-unit order and re-verifies each
+directive's written nomination (or retained split-pair path) against the
+post-edit namespace view rather than assuming its pre-edit target remains
+valid, failing closed with `NsViewError::Unanswerable` if the directive itself
+becomes ambiguous, shadowed, or missing.
+
 ###### Unresolved-opening independence for guarded directive pairs (WP-5254, WP-5398)
 
 `RequalSession::split_directive_pair_independence(unresolved_openings,
