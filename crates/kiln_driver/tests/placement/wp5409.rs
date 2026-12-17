@@ -215,6 +215,9 @@ fn forwarded_plain_table_is_admitted_under_a5() {
     }
 }
 
+/// Scratch name, header text, table text and the expected A7 obstruction.
+type TwinCase<'a> = (&'a str, &'a str, &'a str, fn(&PasteUnclosed) -> bool);
+
 /// Negative twins of the direct table: A7 must stay closed when the product
 /// is a scope keyword, or when the product or the pasted operand has a
 /// definition in another configuration.
@@ -238,7 +241,7 @@ HANDLE_VALUE(name)
     let product_header =
         enum_header("#ifdef ALT\n#define FunctionVal } namespace other {\n#endif\n", "Name##Val,");
     let operand_header = enum_header("#ifdef ALT\n#define Function x\n#endif\n", "Name##Val,");
-    let cases: [(&str, &str, &str, fn(&PasteUnclosed) -> bool); 3] = [
+    let cases: [TwinCase<'_>; 3] = [
         ("wp5409-twin-scope", scope_header, scope_table, |e| {
             *e == PasteUnclosed::ProductScopeToken
         }),
