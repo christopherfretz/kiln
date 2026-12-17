@@ -100,6 +100,8 @@ holder::Item through_holder;
                 assert_eq!(w.path.last(), Some(&top), "{w:?}");
                 assert!(w.selected);
                 assert_eq!(w.moved, fe.ast.first(fe.ast.strip_shadow(w.found)));
+                assert_eq!(w.key, decl_identity_key(fe.ast, fe.sm, w.moved, None), "{w:?}");
+                assert!(w.key.is_some());
             }
             // A qualified name, a member of the moved namespace itself and an
             // unmoved declaration never reach through the directive.
@@ -118,6 +120,7 @@ holder::Item through_holder;
             )
             .query(top);
             assert_eq!(keyed, query(fe, &moved, top));
+            assert!(exact(keyed).iter().all(|w| keys.contains(w.key.as_ref().unwrap())));
             // Nothing moved: no witness.
             assert_eq!(exact(query(fe, &[], top)), []);
         });

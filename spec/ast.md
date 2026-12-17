@@ -22875,7 +22875,12 @@ A witness names the lookup (`DirectiveLookup`), the declaration that
 lookup found (including a using-shadow), the moved declaration, the
 directives on the route in lookup order, and whether the row selected the
 found declaration. A definition-time candidate is never selected; its
-specialization rows report the selection. A found declaration denotes a moved declaration when
+specialization rows report the selection. A witness also carries `key`, the
+`decl_identity_key` of the moved declaration (§18.12.9) under the namespace
+rule of `MovedDeclarations::Keys`, or under no rule for
+`MovedDeclarations::Decls`. It is `None` when the declaration has no key.
+The key comes from the index's cache, so it costs no further lookup and
+can be matched against the client's own keys. A found declaration denotes a moved declaration when
 its first declaration, the template it describes, the namespace it aliases,
 or a using-declaration of its shadow chain is moved. If no candidate is
 moved and one has no identity key, the lookup is a gap
@@ -22962,6 +22967,11 @@ every case it cannot settle is a gap:
   directive and the directive reaches a moved declaration. No directive
   brings an allocation function, because those are global
   ([basic.stc.dynamic.general]).
+
+The `DirectiveWitnessUnknown` reasons are part of the query's contract.
+Each keeps its meaning, so a client that counts gaps by reason can rely on
+the counts. A new kind of missing evidence gets a new reason rather than
+changing the meaning of an existing one.
 
 A gap that names no row (`lookup: None`) applies to the whole unit. A
 declaration that is not a using-directive is `NotUsingDirective`. A parse without written references is `NotRecorded`.

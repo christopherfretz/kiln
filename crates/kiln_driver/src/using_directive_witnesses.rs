@@ -75,6 +75,10 @@ pub struct DirectiveWitness {
     /// Whether the row selected `found`. A definition-time candidate is
     /// never selected, and the specialization rows report its selection.
     pub selected: bool,
+    /// The identity key of `moved` ([`decl_identity_key`]), under the
+    /// namespace rule of [`MovedDeclarations::Keys`] (none for
+    /// [`MovedDeclarations::Decls`]), or `None` when it has no key.
+    pub key: Option<Box<[u8]>>,
 }
 
 /// Why a lookup may have reached a moved declaration through the directive
@@ -141,7 +145,8 @@ pub struct UsingDirectiveWitnessIndex<'a> {
     ast: &'a Ast,
     sm: &'a SourceManager,
     moved: Moved<'a>,
-    memo: FxHashMap<DeclId, Option<bool>>,
+    /// Identity keys, computed once per declaration.
+    keys: FxHashMap<DeclId, Option<Box<[u8]>>>,
     /// Inhabiting scopes of the directives that nominate each namespace.
     nominators: FxHashMap<DeclId, Vec<DeclId>>,
 }
@@ -258,7 +263,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 nominators.entry(nominee).or_default().push(holder);
             }
         }
-        Self { ast, sm, moved, memo: FxHashMap::default(), nominators }
+        Self { ast, sm, moved, keys: FxHashMap::default(), nominators }
     }
 
     /// Report every lookup in the unit that reached a moved declaration
@@ -735,7 +740,8 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     ) {
         match self.moved_hit(found) {
             Ok(Some(moved)) => {
-                let witness = DirectiveWitness { lookup, found, moved, path, selected };
+                let key = self.key(moved).map(Box::from);
+                let witness = DirectiveWitness { lookup, found, moved, path, selected, key };
                 if !q.witnesses.contains(&witness) {
                     q.witnesses.push(witness);
                 }
@@ -976,17 +982,22 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     }
 
     fn is_moved(&mut self, d: DeclId) -> Option<bool> {
-        if let Some(&known) = self.memo.get(&d) {
-            return known;
-        }
-        let answer = match &self.moved {
+        match &self.moved {
             Moved::Decls(decls) => Some(decls.contains(&d)),
             Moved::Keys { keys, rename } => {
-                decl_identity_key(self.ast, self.sm, d, *rename).map(|key| keys.contains(&*key))
+                cached_key(&mut self.keys, self.ast, self.sm, *rename, d).map(|k| keys.contains(k))
             }
+        }
+    }
+
+    /// The identity key of `d` under the moved set's namespace rule, from
+    /// the index's cache.
+    fn key(&mut self, d: DeclId) -> Option<&[u8]> {
+        let rename = match &self.moved {
+            Moved::Decls(_) => None,
+            Moved::Keys { rename, .. } => *rename,
         };
-        self.memo.insert(d, answer);
-        answer
+        cached_key(&mut self.keys, self.ast, self.sm, rename, d)
     }
 }
 
@@ -1052,4 +1063,14 @@ fn operator_names(text: &str) -> Option<&'static [OverloadedOperator]> {
         "co_await" => &[O::Coawait],
         _ => return None,
     })
+}
+
+fn cached_key<'k>(
+    cache: &'k mut FxHashMap<DeclId, Option<Box<[u8]>>>,
+    ast: &Ast,
+    sm: &SourceManager,
+    rename: Option<NamespaceRename<'_>>,
+    d: DeclId,
+) -> Option<&'k [u8]> {
+    cache.entry(d).or_insert_with(|| decl_identity_key(ast, sm, d, rename)).as_deref()
 }
