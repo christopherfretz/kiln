@@ -23065,9 +23065,11 @@ cover these lookups:
   ([over.match.oper]/3.2), including `==` or `<=>` for a comparison that
   can be rewritten or reversed ([over.match.oper]/3.4). The entries of a
   rewritten comparison share the set, and a second lookup of the operator
-  at the same place adds its candidates. Assignment, `()` and `[]` look up
-  only members ([over.match.oper]/3.2), so they record an empty complete
-  set;
+  at the same place adds its candidates. Assignment and `[]` have no
+  non-member candidates ([over.match.oper]/3.2), and neither has the
+  function call operator `()` ([over.call.object]), so they record an
+  empty complete set. `->` has none either ([over.match.oper]/3.2); Kiln
+  resolves it with the member access, which runs no ordinary lookup;
 - a literal operator, from the lookup of its `operator""` name;
 - a range-for `!=`, `++` and `*`, and the operator `co_await` of an
   await expression, from the operator lookups at the statement or
@@ -23090,7 +23092,12 @@ never instantiated may lose candidates, provided it is then a gap with a
 reason of its own. Kiln needs neither the cut nor the reason, because it
 loses no candidate there. The non-dependent calls and operators of a
 template are resolved at its definition, and their sets are recorded
-there. Its dependent names keep their definition-time lookups as
+there. That holds in a generic lambda, a lambda in a template, a
+requires-clause, and under a using-directive at block scope. A template's
+overloaded name is recorded `DEPENDENT` until its call's arguments tell
+whether the call is dependent (§18.2). Sema keeps the name's set until
+then: a non-dependent call (or a call that fails) gets it, and a dependent
+call drops it. Its dependent names keep their definition-time lookups as
 `DirectiveLookup::Definition` rows. Neither depends on an
 instantiation, so a never-instantiated template gets the same exact
 answer as an instantiated one. A lookup in a default argument, a

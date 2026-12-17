@@ -1183,7 +1183,18 @@ impl Sema<'_, '_> {
             if !candidates.is_empty() {
                 self.written_walk_prov.name_candidates.insert(x, candidates);
             }
-            if !dependent {
+            if dependent {
+                // In a template the name stays `DEPENDENT` until its call's
+                // arguments tell whether the call is (§18.2): keep the
+                // routes for a non-dependent call (§18.16.7).
+                let (routes, ok) = if p.udirs.is_empty() {
+                    (Vec::new(), true)
+                } else {
+                    let found = self.ast.unresolved_decls(x);
+                    self.udir_candidate_route_list(&[(&p, &found)])
+                };
+                self.written_walk_prov.pending_udir_candidates.insert(id, (name, routes, ok));
+            } else {
                 let found = self.ast.unresolved_decls(x);
                 let rs = self.udir_candidate_routes(&[name], &[(&p, &found)]);
                 self.ast.written_refs.set_udir_candidates(id, rs);
@@ -3469,6 +3480,34 @@ impl Sema<'_, '_> {
             let flags = (r.flags & !REF_DEPENDENT) | REF_UNRESOLVED;
             self.ast.written_refs.set_target(w, None, None, flags);
         }
+        self.settle_pending_udir_candidates(w);
+    }
+
+    /// The template call whose callee's entry is `w` is dependent: the
+    /// candidate routes kept for it are not the row's (§18.16.7).
+    pub(crate) fn written_call_dependent(&mut self, w: WrittenRefId) {
+        if !self.written_walk_prov.pending_udir_candidates.is_empty() {
+            self.written_walk_prov.pending_udir_candidates.remove(&w);
+        }
+    }
+
+    /// Moves the candidate routes through using-directives kept for the
+    /// template row `id` ([`Self::note_overload_walk`]) to the row once it
+    /// is not `DEPENDENT` (§18.16.7, WP-5417).
+    fn settle_pending_udir_candidates(&mut self, id: WrittenRefId) {
+        if self.written_walk_prov.pending_udir_candidates.is_empty() {
+            return;
+        }
+        let Some((name, routes, ok)) = self.written_walk_prov.pending_udir_candidates.remove(&id)
+        else {
+            return;
+        };
+        if self.ast.written_refs.get(id).flags & REF_DEPENDENT != 0 {
+            return;
+        }
+        let flags = if ok { ROUTES_COMPLETE } else { 0 };
+        let rs = self.ast.written_refs.intern_routes(&[name], &routes, flags);
+        self.ast.written_refs.set_udir_candidates(id, rs);
     }
 
     /// The call whose callee's entry is `w` was resolved, after
@@ -3864,6 +3903,7 @@ impl Sema<'_, '_> {
     }
 
     fn finish_written_name_lookup(&mut self, id: WrittenRefId, x: ExprId) {
+        self.settle_pending_udir_candidates(id);
         let r = *self.ast.written_refs.get(id);
         let candidate = r.entity.and_then(|d| self.take_written_name_candidate(x, d));
         let udir =
@@ -4527,6 +4567,17 @@ impl Sema<'_, '_> {
         names: &[DeclName],
         walks: &[(&WalkProvenance, &[DeclId])],
     ) -> RouteSetId {
+        let (routes, ok) = self.udir_candidate_route_list(walks);
+        let flags = if ok { ROUTES_COMPLETE } else { 0 };
+        self.ast.written_refs.intern_routes(names, &routes, flags)
+    }
+
+    /// The routes of [`Self::udir_candidate_routes`], and whether they are
+    /// complete, before interning.
+    fn udir_candidate_route_list(
+        &mut self,
+        walks: &[(&WalkProvenance, &[DeclId])],
+    ) -> (Vec<Route>, bool) {
         let mut routes = Vec::new();
         let mut ok = true;
         for &(p, found) in walks {
@@ -4544,8 +4595,7 @@ impl Sema<'_, '_> {
             let stop = self.ast.first(scope);
             self.collect_ordinary_udir_routes(stop, p, &mut routes, &mut ok, |k| keys.contains(&k));
         }
-        let flags = if ok { ROUTES_COMPLETE } else { 0 };
-        self.ast.written_refs.intern_routes(names, &routes, flags)
+        (routes, ok)
     }
 
     /// The names and routes of route sets `a` and `b`, complete when both

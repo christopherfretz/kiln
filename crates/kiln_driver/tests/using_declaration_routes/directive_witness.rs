@@ -1048,3 +1048,155 @@ task co() { co_await other::Op{}; }
         });
     }
 }
+
+/// Parses `src` at both compatibility levels and checks that the call
+/// `h(0)` written at `call` reports the moved `mason::h(long)` found through
+/// the directive written at `directive` as its one unselected candidate.
+fn pins_unselected_h(dir: &std::path::Path, file: &str, src: &str, directive_at: &str, call: &str) {
+    let path = dir.join(file);
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let d = directive(fe, src, directive_at, "mason");
+            let h = members(fe, &["mason"], "h");
+            assert_eq!(h.len(), 1);
+            let row = at(fe, src, call, "h", RefRole::Expr);
+            let witnesses = exact(query(fe, &h, d));
+            assert_eq!(unselected(&witnesses, row), [(h[0], h[0])], "{file} {witnesses:?}");
+            assert!(witnesses.iter().all(|w| !w.selected && w.moved == h[0]), "{file}");
+            assert!(witnesses.iter().all(|w| w.path.contains(&d)), "{file}");
+        });
+    }
+}
+
+const H_PRELUDE: &str = "
+struct V { int x; };
+namespace mason { constexpr int h(long) { return 1; } constexpr V operator+(V a, long) { return a; } }
+constexpr int h(int) { return 2; }
+constexpr V operator+(V a, int) { return a; }
+";
+
+#[test]
+fn records_calls_in_generic_lambdas_and_templates_with_block_directives() {
+    let dir = scratch("directive-candidates-lambdas");
+    let top = "namespace { using namespace mason; }";
+    let at_top = "using namespace mason; }";
+    let cases: [(&str, String, &str, &str); 11] = [
+        // A generic lambda in a function.
+        ("generic.cpp", format!("{H_PRELUDE}{top}
+int f() {{ auto l = [](auto) {{ return h(0); }}; return l(0); }}
+"), at_top, "h(0)"),
+        // A function template whose directive is at block scope.
+        ("block.cpp", format!("{H_PRELUDE}
+template<class T> int t(T) {{ using namespace mason; return h(0); }}
+int u = t(0);
+"), "using namespace mason; return", "h(0)"),
+        // The same, never instantiated.
+        ("block_unused.cpp", format!("{H_PRELUDE}
+template<class T> int t(T) {{ using namespace mason; return h(0); }}
+"), "using namespace mason; return", "h(0)"),
+        // A lambda in a function template.
+        ("lambda_in_template.cpp", format!("{H_PRELUDE}{top}
+template<class T> int t(T) {{ auto l = [] {{ return h(0); }}; return l(); }}
+int u = t(0);
+"), at_top, "h(0)"),
+        // A generic lambda in a member function of a class.
+        ("member.cpp", format!("{H_PRELUDE}{top}
+struct S {{ int m() {{ auto l = [](auto) {{ return h(0); }}; return l(0); }} }};
+"), at_top, "h(0)"),
+        // A generic lambda in a generic lambda.
+        ("nested.cpp", format!("{H_PRELUDE}{top}
+int f() {{ auto l = [](auto) {{ auto k = [](auto) {{ return h(0); }}; return k(0); }}; return l(0); }}
+"), at_top, "h(0)"),
+        // A requires-clause.
+        ("requires.cpp", format!("{H_PRELUDE}{top}
+template<class T> requires (h(0) == 2) int r(T) {{ return 0; }}
+int u = r(0);
+"), at_top, "h(0)"),
+        // A lambda and a generic lambda in default member initializers.
+        ("dmi.cpp", format!("{H_PRELUDE}{top}
+struct M {{ int v = [] {{ return h(0); }}(); }};
+"), at_top, "h(0)"),
+        ("dmi_generic.cpp", format!("{H_PRELUDE}{top}
+struct M {{ int v = [](auto) {{ return h(0); }}(0); }};
+"), at_top, "h(0)"),
+        // Controls: a plain lambda in a function, a function template with a
+        // namespace-scope directive.
+        ("plain_lambda.cpp", format!("{H_PRELUDE}{top}
+int f() {{ auto l = [] {{ return h(0); }}; return l(); }}
+"), at_top, "h(0)"),
+        ("template.cpp", format!("{H_PRELUDE}{top}
+template<class T> int t(T) {{ return h(0); }}
+int u = t(0);
+"), at_top, "h(0)"),
+    ];
+    for (file, src, directive_at, call) in &cases {
+        pins_unselected_h(&dir, file, src, directive_at, call);
+    }
+}
+
+#[test]
+fn keeps_template_call_candidates_only_for_non_dependent_calls() {
+    let dir = scratch("directive-candidates-dependent");
+    // A dependent call under a block-scope directive keeps no set: its
+    // definition-time lookup is its row.
+    let src = format!(
+        "{H_PRELUDE}
+template<class T> int t(T x) {{ using namespace mason; return h(x) + h(0); }}
+int u = t(0);
+"
+    );
+    let path = dir.join("dependent.cpp");
+    std::fs::write(&path, &src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let d = directive(fe, &src, "using namespace mason; return", "mason");
+            let h = members(fe, &["mason"], "h");
+            let dep = at(fe, &src, "h(x)", "h", RefRole::Expr);
+            let call = at(fe, &src, "h(0)", "h", RefRole::Expr);
+            assert_eq!(fe.ast.written_refs.udir_candidates(dep), None);
+            assert!(fe.ast.written_refs.udir_candidates(call).is_some());
+            let witnesses = exact(query(fe, &h, d));
+            let definition = DirectiveLookup::Definition { entry: dep, candidate: h[0] };
+            assert!(witnesses.iter().any(|w| w.lookup == definition), "{witnesses:?}");
+            assert_eq!(unselected(&witnesses, call), [(h[0], h[0])]);
+        });
+    }
+    // Controls: the operator in place of the call, in a generic lambda and in
+    // a template with a block-scope directive.
+    let top = "namespace { using namespace mason; }";
+    let at_top = "using namespace mason; }";
+    for (file, src, directive_at) in [
+        (
+            "generic_op.cpp",
+            format!(
+                "{H_PRELUDE}{top}
+int f() {{ auto l = [](auto) {{ return V{{1}} + 0; }}; return l(0).x; }}
+"
+            ),
+            at_top,
+        ),
+        (
+            "block_op.cpp",
+            format!(
+                "{H_PRELUDE}
+template<class T> int t(T) {{ using namespace mason; return (V{{1}} + 0).x; }}
+int u = t(0);
+"
+            ),
+            "using namespace mason; return",
+        ),
+    ] {
+        let path = dir.join(file);
+        std::fs::write(&path, &src).unwrap();
+        for compat in [19, 22] {
+            parse(&path, compat, |fe| {
+                let d = directive(fe, &src, directive_at, "mason");
+                let plus = operators(fe, &["mason"], OverloadedOperator::Plus);
+                let op = at(fe, &src, "} + 0", "+", RefRole::Operator);
+                let witnesses = exact(query(fe, &plus, d));
+                assert_eq!(unselected(&witnesses, op), [(plus[0], plus[0])], "{file}");
+            });
+        }
+    }
+}

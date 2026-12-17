@@ -248,6 +248,16 @@ pub(crate) struct WrittenWalkScratch {
     /// range-based `for` builds its `!=`, `++` and `*` at one location.
     pub oper_udir_candidates:
         FxHashMap<kiln_source::Loc, Vec<(kiln_ast::names::OverloadedOperator, RouteSetId)>>,
+    /// The candidate routes through using-directives of an unqualified
+    /// overloaded name in a template, by its written row, kept while the
+    /// row is `DEPENDENT` until its call's arguments tell whether the call
+    /// is (spec/ast.md §18.2, §18.16.7, WP-5417): the looked-up name, the
+    /// routes, and whether they are complete. A non-dependent call interns
+    /// them as its row's set; a dependent call drops them.
+    pub pending_udir_candidates: FxHashMap<
+        kiln_ast::written_refs::WrittenRefId,
+        (DeclName, Vec<kiln_ast::written_refs::Route>, bool),
+    >,
     /// Most recent failed non-dependent operator lookup, consumed by
     /// `note_written_oper_failure`.
     pub last_failed_oper: Option<FailedOperWalk>,

@@ -384,8 +384,9 @@ impl Sema<'_, '_> {
 
     /// Keeps the candidate routes through using-directives of the
     /// unqualified lookups of operator `op` (`form`) built at `loc`
-    /// ([over.match.oper]/3.2, spec/ast.md §18.16.7, WP-5417). An
-    /// operator that takes only member functions looks up nothing.
+    /// ([over.match.oper]/3.2, spec/ast.md §18.16.7, WP-5417). `=` and
+    /// `[]` ([over.match.oper]/3.2) and `()` ([over.call.object]) take
+    /// only member functions and look up nothing.
     fn note_oper_udir_candidates(
         &mut self,
         form: OperForm,
