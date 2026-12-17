@@ -38,9 +38,9 @@ use super::split_reopen::{opening_body_bounds, validate_reopen_chain};
 use super::{
     AddedUsingDirective, DEFAULT_PLACEMENT_OPTIONS, FoundKey, RequalPlacementState, RequalReason,
     RequalSession, ScopeSet, check_namespace_token, check_root_boundary, check_source_site,
-    forwarded_found_set, has_redirected_namespace_opening, lex_written_name, lookup_kind,
-    lookup_refusal, positioned_found_set, respell_admissible, scope_set, spelling_path,
-    written_macro, written_name,
+    check_spelling, forwarded_found_set, has_redirected_namespace_opening, lex_written_name,
+    lookup_kind, lookup_refusal, positioned_found_set, respell_admissible, scope_set,
+    spelling_path, written_macro, written_name,
 };
 
 /// One contiguous half-open wrap segment `[start, end)` within a physical
@@ -360,7 +360,9 @@ fn rooted_retained_spelling(
         if !matches!(expected, NsRef::Real(_)) {
             return Err(R::QualifierUnstable);
         }
-        return respell_admissible(session, id, 0, expected, true);
+        // The spelling check alone: the public query's keep-as-written
+        // verdict (WP-5408) must not escape through this internal route.
+        return check_spelling(session, id, 0, expected, true, true, None);
     }
     let rooted = lookup.path(expected).map_err(lookup_refusal)?.ok_or(R::NotNamespaceMember)?;
     if !original_rooted {

@@ -31,7 +31,10 @@ use super::landing::{
 use super::member::{
     MemberDeclarator, ReturnName, UnchangedDeclarator, check_return_type, declarator_edit,
 };
-use super::namespace_declarator::{NamespaceDeclarator, inspect_unqualified_c_linkage};
+use super::namespace_declarator::{
+    NamespaceDeclarator, UnqualifiedCLinkage, inspect_unqualified_c_linkage,
+    try_unchanged_c_language_linkage,
+};
 use super::{
     FoundKey, MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
     check_edit_site_with_boundary, check_namespace_token, check_original_namespace_found,
@@ -59,10 +62,19 @@ use super::{
 /// other uses and edits independently, including names in the definition's
 /// signature and body. The destination root must be new in the unit.
 ///
+/// An unqualified C-language-linkage definition outside the selected openings
+/// whose name binds in its own namespace scope has no rooted spelling: it
+/// names the same entity whatever namespace encloses the other declarations
+/// (`[dcl.link]/6-7`), and a qualified declarator-id would remove its own
+/// binding. The query then returns [`RequalReason::Unchanged`] carrying
+/// [`UnchangedDeclarator::CLanguageLinkage`]: keep the declaration as written
+/// (WP-5408).
+///
 /// # Errors
 /// The unit lacks applicable source or lookup evidence, the edit is
 /// spelled through a macro, or the projected namespace does not provide
-/// the same lookup set and ownership.
+/// the same lookup set and ownership. [`RequalReason::Unchanged`] is the
+/// keep-as-written verdict above, not a refusal.
 pub fn respell_out_of_line_in_place(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -70,6 +82,18 @@ pub fn respell_out_of_line_in_place(
     new_root: Symbol,
 ) -> Result<Vec<Symbol>, RequalReason> {
     session.require_forwarder_admission()?;
+    respell_qualified_out_of_line_in_place(session, id, openings, new_root).map_err(|reason| {
+        retained_c_linkage_in_place(session, id, openings, new_root)
+            .map_or(reason, RequalReason::Unchanged)
+    })
+}
+
+fn respell_qualified_out_of_line_in_place(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    openings: &[DeclId],
+    new_root: Symbol,
+) -> Result<Vec<Symbol>, RequalReason> {
     let definition =
         NamespaceDefinition::new(session, id, openings, new_root).map_err(|reason| {
             if reason == RequalReason::FriendMemberDeclarator {
@@ -198,6 +222,73 @@ fn try_unchanged_c_language_linkage_in_place(
         renamed_headers,
         macro_argument_edits: Vec::new(),
     }))
+}
+
+/// WP-5408: the keep-as-written verdict for an unqualified C-language-linkage
+/// definition (`[dcl.link]/6-7`) outside the selected openings whose name
+/// binds in its own namespace scope, under the plain in-place session. Any
+/// missing evidence gives `None`, so the caller keeps its own refusal.
+fn retained_c_linkage_in_place(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    openings: &[DeclId],
+    new_root: Symbol,
+) -> Option<UnchangedDeclarator> {
+    let ast = session.ast;
+    let info = inspect_unqualified_c_linkage(session, id).ok()??;
+    if !binds_in_own_namespace(ast, &info) {
+        return None;
+    }
+    let mut selected = HashSet::new();
+    for &opening in openings {
+        selected.insert(outer_opening(ast, opening).ok()?.decl);
+    }
+    if under_opening_any_linkage(ast, info.lexical, &selected) {
+        return None;
+    }
+    let edit =
+        try_unchanged_c_language_linkage_in_place(session, id, openings, new_root).ok()??;
+    edit.declarator.unchanged
+}
+
+/// WP-5408: the same verdict under an in-place opening split
+/// ([`RequalSession::with_retained_openings`] or
+/// [`RequalSession::with_split_segments`]) for a definition that the split
+/// leaves outside every moved opening or segment, checked against `replaced`
+/// and `target` as [`super::respell_namespace_declarator_admissible`] checks
+/// them (only `replaced == 0` can qualify).
+pub(super) fn retained_c_linkage_split(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+) -> Option<UnchangedDeclarator> {
+    let ast = session.ast;
+    if !session.opening_split || !session.cf.is_empty() {
+        return None;
+    }
+    session.require_forwarder_admission().ok()?;
+    let info = inspect_unqualified_c_linkage(session, id).ok()??;
+    let decl = ast.decls.get(info.declaration);
+    let is_definition = if decl.kind() == DeclKind::Var {
+        ast.is_var_definition(info.declaration)
+    } else {
+        decl.misc().is_definition()
+    };
+    if !is_definition || !binds_in_own_namespace(ast, &info) {
+        return None;
+    }
+    if session.edited_lookup().ok()?.in_renamed_opening(info.declaration).ok()? {
+        return None;
+    }
+    let (unchanged, _) = try_unchanged_c_language_linkage(session, id, replaced, target).ok()??;
+    Some(unchanged)
+}
+
+/// The unqualified declarator-id binds in the namespace scope that lexically
+/// encloses it (through linkage specifications), not in another namespace.
+fn binds_in_own_namespace(ast: &Ast, info: &UnqualifiedCLinkage) -> bool {
+    namespace_parent(ast, info.declaration, false) == Some(ast.primary_context(info.lexical))
 }
 
 struct NamespaceDefinition<'a> {

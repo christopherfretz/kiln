@@ -1738,6 +1738,13 @@ pub enum RequalReason {
     Forwarder,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
+    /// Not a refusal: keep the declaration exactly as written. No respelling
+    /// is certified because none is needed. Given for an unqualified
+    /// C-language-linkage definition outside the moved namespace whose name
+    /// binds in its own namespace scope: it names the same entity whatever
+    /// namespace encloses its other declarations (`[dcl.link]/6-7`), and a
+    /// qualified declarator-id would remove its own binding (WP-5408).
+    Unchanged(UnchangedDeclarator),
 }
 
 fn lookup_refusal(error: NsViewError) -> RequalReason {
@@ -1774,8 +1781,15 @@ pub fn requal_admissible(
 /// components and the terminal name stay in place. A zero-component
 /// unrooted replacement with the TU as target tests the spelling as written.
 ///
+/// In an in-place opening split, a rooted request for an unqualified
+/// C-language-linkage definition that the split leaves outside every moved
+/// opening, and whose name binds in its own namespace scope, returns
+/// [`RequalReason::Unchanged`]: keep it as written (`[dcl.link]/6-7`,
+/// WP-5408).
+///
 /// # Errors
-/// Returns the first reason why the proposed spelling cannot be certified.
+/// Returns the first reason why the proposed spelling cannot be certified,
+/// or the keep-as-written verdict [`RequalReason::Unchanged`].
 pub fn respell_admissible(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
@@ -1783,7 +1797,16 @@ pub fn respell_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    check_spelling(session, row, replaced, target, rooted, true, None)
+    check_spelling(session, row, replaced, target, rooted, true, None).map_err(|reason| {
+        if rooted
+            && let Some(unchanged) =
+                in_place::retained_c_linkage_split(session, row, replaced, target)
+        {
+            RequalReason::Unchanged(unchanged)
+        } else {
+            reason
+        }
+    })
 }
 
 /// Checks replacing the first `replaced` named qualifier components of `row`
