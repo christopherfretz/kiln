@@ -15864,10 +15864,23 @@ name whose complete token range is `range`. An ambiguous range is an error.
 The range and its returned `WrittenRefId` belong to the parsed unit.
 
 `definition_candidates(ast, sm, id, rename)` uses the definition-time evidence
-from that parse with written references enabled.
+from that parse with written references enabled. The answers, in this order:
 
+- A row that is not an expression name, or whose range is inexact, answers
+  `Unknown(NotExpressionName)`.
+- A name whose qualifier is not a namespace, a namespace alias or `::` answers
+  `Unknown`: `DependentQualifier` when no lookup ran at the definition
+  (`T::f(t)`, `B<T>::f(t)`, `decltype(t)::f(t)`, §18.12.2), else
+  `ClassQualifier` (`S::f(t)`, `C<int>::f(t)`, the current instantiation's
+  `D::f(t)`), whether the members form a found set or one was bound at the
+  definition. Class member lookup gives no namespace's overload set
+  (WP-5411). A splice-specifier qualifier, which has no entry to read, is
+  treated as a type whatever it names (fail closed).
 - A found set with `ADL`, `DEPENDENT_BASE` or `UNRESOLVED_USING` answers
   `Open` with the applicable flags.
+- A closed found set of a name that is not the callee of a dependent call
+  (`&N::f<T>`, §18.12.8) answers `Unknown(NotDependentCallee)`, and an empty
+  one `Unknown(NoCandidates)`.
 - A recorded dependent callee with a complete, nonempty found set answers
   `Closed`. Each element contains its `decl`, `found`, `how` and keys for
   both declarations. Compare the elements as a set.
@@ -15875,9 +15888,39 @@ from that parse with written references enabled.
   `Resolved` with its entity and the found declaration. This includes the
   single non-template callee resolved at definition by §18.12.2. Resolution
   drops the dependent-call marker (§18.12.8).
-- A row lacking this evidence answers `None`. If a resolved or closed answer
-  would need a declaration whose identity cannot be encoded, the query returns
-  `Unkeyable` for that declaration.
+- Any other row answers `Unknown`: `NoDefinitionLookup` for a dependent name
+  with no lookup at its definition (a member of an unknown specialization,
+  `t.m(t)`), else `NotDependentCallee` (a resolved unqualified call, whose
+  argument-dependent lookup is not recorded as a set, or a resolved name
+  that is not a function).
+
+If a resolved or closed answer would need a declaration whose identity cannot
+be encoded, the query returns `Unkeyable` for that declaration.
+
+**A qualified call of a namespace's overload set (WP-5411).** For the callee
+`f` of a dependent call `N::f(args)`, where `N` names a namespace, a
+namespace alias or the global namespace, the closed set is the namespace's
+overload set at the written site: the declarations qualified lookup found
+there ([basic.lookup.qual], [namespace.qual]), with `found` the
+using-declaration when lookup reached the function through one. This
+covers a non-template overload set, function templates, a template-id with
+explicit template arguments (`N::f<T>(v)`, `N::f<8>(v)`), a qualifier written
+through a namespace alias or naming an inline namespace, a function reached
+through an inline namespace, arguments that are pack expansions, lambdas or
+calls of members of the current instantiation. Overloads declared after the
+definition, in `N` or in the target namespace of a using-declaration in `N`,
+are not elements ([temp.res.general]/1, [namespace.udecl]/11), and no
+instantiation selects them: `clang++-19`, `clang++-22` and GCC 16.1 call
+the earlier overload. The set is the one the found set records (§18.12.2),
+read by the query; the query runs no lookup. A single non-template function
+is `Resolved`. A name a dependent using-declarator introduces
+(`using B<T>::f; ... f(t)`) is `Open` with `unresolved_using`. The test is
+reduced from real code, whose sites `lib::sort(r, lambda)`,
+`lib::bit_width<T>(v - 1u)` and `lib::make_range(begin(), end())` in a
+class template member all answer `Closed`. Tests:
+`qualified_dependent_calls_answer_their_namespace_overload_sets` and
+`class_and_dependent_qualifiers_answer_unknown_with_a_reason` in
+`crates/kiln_driver/tests/definition_candidates.rs`.
 
 This reads the same definition records as the projection query in WP-5132.
 The projected query must replay lookup at the written site and check whether

@@ -1,8 +1,9 @@
 //! Definition-time lookup evidence for independently parsed images.
 
+use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
-    FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, REF_INEXACT, RefLookup, RefRole,
-    WrittenRefId,
+    FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, QualLink, REF_DEPENDENT, REF_INEXACT,
+    RefLookup, RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
@@ -43,8 +44,31 @@ pub enum DefinitionCandidates {
     Closed(Vec<DefinitionCandidate>),
     /// Instantiation can contribute candidates.
     Open(OpenDefinitionLookup),
-    /// There is no supported definition-time lookup evidence for the entry.
-    None,
+    /// There is no definition-time candidate set for the entry, for this
+    /// reason.
+    Unknown(UnknownCandidates),
+}
+
+/// Why an entry has no definition-time candidate set (spec/ast.md §18.12.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnknownCandidates {
+    /// The entry is not an expression name, or its range is inexact.
+    NotExpressionName,
+    /// The qualifier names a class or another type (`S::f(t)`, `C<int>::f(t)`,
+    /// `decltype(x)::f(t)`): class member lookup, not a namespace's overload set.
+    ClassQualifier,
+    /// The qualifier is dependent (`T::f(t)`, `B<T>::f(t)`): no lookup runs at
+    /// the definition.
+    DependentQualifier,
+    /// The name is not the callee of a dependent call: a dependent name outside
+    /// a call (`&N::f<T>`), a resolved unqualified call (argument-dependent
+    /// lookup may add to it), or a resolved name that is not a function.
+    NotDependentCallee,
+    /// Lookup ran at the definition and found no declaration.
+    NoCandidates,
+    /// The name is dependent and no lookup ran at its definition, such as a
+    /// member of an unknown specialization (`t.m(t)`).
+    NoDefinitionLookup,
 }
 
 /// Evidence that could not be used.
@@ -110,14 +134,25 @@ fn collect_candidates<E>(
     id: WrittenRefId,
     candidate: impl Fn(DeclId, DeclId, RefLookup) -> Result<DefinitionCandidate, E>,
 ) -> Result<DefinitionCandidates, E> {
+    let unknown = |reason| Ok(DefinitionCandidates::Unknown(reason));
     let refs = &ast.written_refs;
     let Some((_, row)) = refs.entry_id_at(id.index()) else {
-        return Ok(DefinitionCandidates::None);
+        return unknown(UnknownCandidates::NotExpressionName);
     };
     if row.role != RefRole::Expr || row.flags & REF_INEXACT != 0 {
-        return Ok(DefinitionCandidates::None);
+        return unknown(UnknownCandidates::NotExpressionName);
     }
-    if let Some(set) = refs.found_at_definition(id) {
+    let set = refs.found_at_definition(id);
+    // A class qualifier gives class member lookup, and a dependent one gives
+    // none at the definition (§18.12.2). Neither names a namespace's set.
+    if qualifier_names_type(ast, row) {
+        return unknown(if set.is_none() && row.entity.is_none() {
+            UnknownCandidates::DependentQualifier
+        } else {
+            UnknownCandidates::ClassQualifier
+        });
+    }
+    if let Some(set) = set {
         if !set.is_closed() {
             return Ok(DefinitionCandidates::Open(OpenDefinitionLookup {
                 adl: set.flags & FOUND_ADL != 0,
@@ -125,8 +160,11 @@ fn collect_candidates<E>(
                 unresolved_using: set.flags & FOUND_UNRESOLVED_USING != 0,
             }));
         }
-        if row.held_by_mangled_type().is_none() || set.is_empty() {
-            return Ok(DefinitionCandidates::None);
+        if row.held_by_mangled_type().is_none() {
+            return unknown(UnknownCandidates::NotDependentCallee);
+        }
+        if set.is_empty() {
+            return unknown(UnknownCandidates::NoCandidates);
         }
         let candidates = set
             .decls
@@ -149,5 +187,24 @@ fn collect_candidates<E>(
             row.how,
         )?));
     }
-    Ok(DefinitionCandidates::None)
+    unknown(if row.flags & REF_DEPENDENT != 0 && row.entity.is_none() {
+        UnknownCandidates::NoDefinitionLookup
+    } else {
+        UnknownCandidates::NotDependentCallee
+    })
+}
+
+/// Whether the name's qualifier, the component to its left, is a type
+/// rather than a namespace, a namespace alias or `::`: a class, a
+/// dependent type, a `decltype` or splice specifier, or a component with
+/// no recorded entity. A splice specifier is counted whatever it names
+/// (fail closed: its scope has no entry to read).
+fn qualifier_names_type(ast: &Ast, row: &WrittenRef) -> bool {
+    match row.qualifier.link() {
+        QualLink::None | QualLink::Global => false,
+        QualLink::Specifier => true,
+        QualLink::Entry(q) => !ast.written_refs.get(q).entity.is_some_and(|d| {
+            matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        }),
+    }
 }
