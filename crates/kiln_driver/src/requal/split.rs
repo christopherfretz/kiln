@@ -1896,7 +1896,8 @@ fn certify_header_renames(
     );
     for (def, idx) in renamed {
         let site = validate_renamed_root_header(session, def, old_root, new_root, &headers, idx)?;
-        headers.edits.push(RenamedHeader { opening: def.decl, site });
+        let definition = headers.definition_at(site);
+        headers.edits.push(RenamedHeader { opening: def.decl, site, definition });
     }
     Ok(headers)
 }

@@ -8,6 +8,7 @@ use kiln_pp::IncOutcome;
 use kiln_source::{FileId, Loc};
 
 use super::member::clang;
+use super::wp5418::expected;
 use super::*;
 
 use RequalReason as R;
@@ -107,8 +108,20 @@ fn closed_header_sites_apply_one_edit_per_spelling() {
                 let session =
                     split(fe, &openings, &segments).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
                 let at = loc(fe, source, "legacy");
-                let expected: Vec<_> =
-                    openings.iter().map(|&opening| RenamedHeader { opening, site: at }).collect();
+                let definition =
+                    expected(&sources.0.join("main.cpp"), source, source.rfind("legacy").unwrap());
+                assert_eq!(
+                    definition.is_some(),
+                    !source.starts_with("namespace") && !source.contains("(legacy)")
+                );
+                let expected: Vec<_> = openings
+                    .iter()
+                    .map(|&opening| RenamedHeader {
+                        opening,
+                        site: at,
+                        definition: definition.clone(),
+                    })
+                    .collect();
                 assert!(!expected.is_empty());
                 assert_eq!(session.renamed_headers(), expected, "{source}");
                 let query = if source.starts_with("namespace") {
@@ -158,7 +171,15 @@ fn the_first_segment_controls_a_macro_header_rename() {
             let session = split(fe, &[opening], &segments).unwrap();
             assert_eq!(
                 session.renamed_headers(),
-                &[RenamedHeader { opening, site: loc(fe, source, "legacy") }]
+                &[RenamedHeader {
+                    opening,
+                    site: loc(fe, source, "legacy"),
+                    definition: expected(
+                        &sources.0.join("main.cpp"),
+                        source,
+                        source.rfind("legacy").unwrap()
+                    ),
+                }]
             );
             let chain = session.split_reopen_chain(cut).unwrap();
             assert!(chain.groups[0].opener_macro.is_none());
@@ -391,7 +412,13 @@ fn macro_root_rename_accepts_the_only_live_include() {
                 let at = inclusion_sites(fe, &header, "legacy")[live];
                 let [opening] = legacy_openings(fe).try_into().unwrap();
                 let session = split(fe, &[opening], &[whole(opening, Moved)]).unwrap();
-                assert_eq!(session.renamed_headers(), [RenamedHeader { opening, site: at }]);
+                let definition =
+                    expected(&sources.0.join("lookup.h"), &header, header.find("legacy").unwrap());
+                assert!(definition.is_some());
+                assert_eq!(
+                    session.renamed_headers(),
+                    [RenamedHeader { opening, site: at, definition }]
+                );
                 assert_eq!(session.header_site(at), Ok(1));
                 let (file, offset) = fe.sm.offset_of(at).unwrap();
                 assert_eq!(session.header_site(fe.sm.loc(file, offset)), Ok(1));
