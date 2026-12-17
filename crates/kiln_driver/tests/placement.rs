@@ -18151,6 +18151,805 @@ namespace ns { int x; DECL /*edge*/ }
     }
 }
 
+fn wp5407_has_cond_arm_receipt(arms: &AssumedObservedArms, expected_cond: &str) -> bool {
+    arms.known().is_some_and(|set| {
+        set.iter().any(|t| {
+            matches!(
+                t,
+                WaivedArmTarget::ConditionalArm { condition_text, .. }
+                    if condition_text == expected_cond
+            )
+        })
+    })
+}
+
+/// WP-5407: An H3 gap macro mention inside an untaken `#if` arm before a cut
+/// inside a taken `#else` arm carries the outermost enclosing inactive arm's
+/// witness and A6 receipt: admitted under A6 (including with non-neutral macros
+/// and A5 off), refused when A6 is off with non-empty `arms` naming the
+/// inactive arm (compat 19 and 22).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5407_inactive_arm_h3_gap_macro_repro_and_a6_receipt() {
+    let dir = scratch::scratch("wp5407-inactive-h3-repro");
+    let off = PlacementOptions::off();
+    let a5_only = PlacementOptions::with_a5_discover_all();
+    let a6_only = PlacementOptions::with_a6();
+    let a5_a6 = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let a5_a6_a7 = PlacementOptions::with_a5_discover_all()
+        .with_a6_observed_configurations(true)
+        .with_a7_discover_all();
+
+    // 1. Exact repro with `UINT64_MAX` inside untaken `#if FLAG`, cut before
+    //    `class S` inside `#else` — tested both as a `#pragma once` header
+    //    and as a main file.
+    let hdr_src = "\
+#pragma once
+#define FLAG 0
+#include <cstdint>
+namespace ns {
+#if FLAG
+class S { uint64_t x = UINT64_MAX; };
+#else
+class S { uint64_t x = 0; };
+#endif
+inline int mover() { return 1; }
+}
+";
+    let main_incl_src = "#include \"repro_hdr.h\"\nint anchor = 0;\n";
+    std::fs::write(dir.join("repro_hdr.h"), hdr_src).unwrap();
+    let at_hdr_cut = before(hdr_src, "class S { uint64_t x = 0; };");
+
+    let main_only_src = "\
+#define FLAG 0
+#include <cstdint>
+namespace ns {
+#if FLAG
+class S { uint64_t x = UINT64_MAX; };
+#else
+class S { uint64_t x = 0; };
+#endif
+inline int mover() { return 1; }
+}
+";
+    let at_main_cut = before(main_only_src, "class S { uint64_t x = 0; };");
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (label, tu_src, target_file, cut_off) in [
+            ("header", main_incl_src, Some("repro_hdr.h"), at_hdr_cut),
+            ("main", main_only_src, None, at_main_cut),
+        ] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-D__STDC_LIMIT_MACROS"],
+                tu_src,
+                PpRecordScope::Full,
+                |u| {
+                    let fid = target_file.map_or(u.main, |name| u.file(name));
+                    let ns = u.ns("ns");
+
+                    // A6 on (alone, A5+A6, and A5+A6+A7): admitted with `#if FLAG` receipt.
+                    for (opt_label, opts) in
+                        [("a6", &a6_only), ("a5+a6", &a5_a6), ("a5+a6+a7", &a5_a6_a7)]
+                    {
+                        let ev = u.check_opts(fid, cut_off, opts).unwrap_or_else(|e| {
+                            panic!("{label} {compat} {opt_label} must admit: {e:?}")
+                        });
+                        assert!(
+                            ev.assumptions
+                                .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                            "{label} {compat} {opt_label} expected A6 assumption: {ev:?}"
+                        );
+                        assert!(
+                            wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, "#if FLAG"),
+                            "{label} {compat} {opt_label} expected #if FLAG receipt: {ev:?}"
+                        );
+                        let rep = placement_hazards(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            fid,
+                            u32::try_from(cut_off).unwrap(),
+                            opts,
+                        );
+                        assert_eq!(rep.blocking_hazards().count(), 0);
+                        assert!(
+                            rep.waived_hazards().any(|h| {
+                                h.rule == PlacementHazardRule::R4H3GapMacro
+                                    && h.waived_by
+                                        .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                                    && h.arms.iter().any(|a| {
+                                        a.condition_text == "#if FLAG"
+                                            && a.liveness == ArmLiveness::NotTaken
+                                    })
+                                    && wp5407_has_cond_arm_receipt(&h.a6_receipt, "#if FLAG")
+                            }),
+                            "{label} {compat} {opt_label} expected waived R4H3GapMacro with #if FLAG arms:\n{rep}"
+                        );
+                        let ev_in = u.check_in_opts(fid, cut_off, ns, opts).unwrap_or_else(|e| {
+                            panic!("{label} {compat} {opt_label} scoped must admit: {e:?}")
+                        });
+                        assert!(wp5407_has_cond_arm_receipt(
+                            &ev_in.assumed_observed_arms,
+                            "#if FLAG"
+                        ));
+                    }
+
+                    // A6 off (both `off` and `a5_only`): refused with non-empty `arms` naming `#if FLAG`.
+                    for (opt_label, opts) in [("off", &off), ("a5-only", &a5_only)] {
+                        let res = u.check_opts(fid, cut_off, opts);
+                        assert!(
+                            res.is_err(),
+                            "{label} {compat} {opt_label} must refuse when A6 is off: {res:?}"
+                        );
+                        let rep = placement_hazards(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            fid,
+                            u32::try_from(cut_off).unwrap(),
+                            opts,
+                        );
+                        assert!(
+                            rep.blocking_hazards().any(|h| {
+                                h.rule == PlacementHazardRule::R4H3GapMacro
+                                    && h.waived_by.is_empty()
+                                    && !h.arms.is_empty()
+                                    && h.arms.iter().any(|a| {
+                                        a.condition_text == "#if FLAG"
+                                            && a.liveness == ArmLiveness::NotTaken
+                                    })
+                                    && wp5407_has_cond_arm_receipt(&h.a6_receipt, "#if FLAG")
+                            }),
+                            "{label} {compat} {opt_label} expected blocking R4H3GapMacro with #if FLAG arms:\n{rep}"
+                        );
+                    }
+                },
+            );
+        }
+
+        // 2. Non-neutral / scope-changing macro inside untaken `#if FLAG` arm:
+        //    admitted under A6 even with A5 off; refused under A6-off even with A5 DiscoverAll.
+        let bad_macro_src = "\
+#define FLAG 0
+namespace ns {
+#if FLAG
+class S { BAD_MACRO };
+#else
+class S { int x = 0; };
+#endif
+inline int mover() { return 1; }
+}
+";
+        let at_bad_cut = before(bad_macro_src, "class S { int x = 0; };");
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DBAD_MACRO=namespace bad {"],
+            bad_macro_src,
+            PpRecordScope::Full,
+            |u| {
+                // A6 on with A5 OFF: admitted and charges `#if FLAG`.
+                let ev = u
+                    .at_opts(at_bad_cut, &a6_only)
+                    .unwrap_or_else(|e| panic!("bad_macro {compat} a6_only must admit: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert!(wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, "#if FLAG"));
+
+                // A6 off (both `off` and `a5_only`): refused with non-empty `arms` naming `#if FLAG`.
+                for (opt_label, opts) in [("off", &off), ("a5-only", &a5_only)] {
+                    let res = u.at_opts(at_bad_cut, opts);
+                    assert!(
+                        res.is_err(),
+                        "bad_macro {compat} {opt_label} must refuse when A6 is off: {res:?}"
+                    );
+                    let rep = u.hazards(at_bad_cut, opts);
+                    assert!(
+                        rep.blocking_hazards().any(|h| {
+                            h.rule == PlacementHazardRule::R4H3GapMacro
+                                && h.waived_by.is_empty()
+                                && h.arms.iter().any(|a| a.condition_text == "#if FLAG")
+                        }),
+                        "bad_macro {compat} {opt_label} expected blocking R4H3GapMacro with #if FLAG arms:\n{rep}"
+                    );
+                }
+            },
+        );
+
+        // 3. Macro with its OWN A6-waivable conditional definition (`#ifdef OTHER`)
+        //    used inside untaken `#if FLAG`: enclosing `#if FLAG` exact receipt
+        //    is preferred over the unrelated definition arm `#ifdef OTHER`.
+        let cond_def_src = "\
+#define FLAG 0
+#ifdef OTHER
+#define COND_BAD namespace bad {
+#endif
+namespace ns {
+#if FLAG
+class S { COND_BAD };
+#else
+class S { int x = 0; };
+#endif
+}
+";
+        let at_cond_def_cut = before(cond_def_src, "class S { int x = 0; };");
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            cond_def_src,
+            PpRecordScope::Full,
+            |u| {
+                let ev = u
+                    .at_opts(at_cond_def_cut, &a6_only)
+                    .unwrap_or_else(|e| panic!("cond_def {compat} a6_only must admit: {e:?}"));
+                assert!(wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, "#if FLAG"));
+                assert!(
+                    !wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, "#ifdef OTHER"),
+                    "cond_def {compat} must prefer enclosing #if FLAG over #ifdef OTHER: {ev:?}"
+                );
+            },
+        );
+    }
+}
+
+/// WP-5407 negative twins: taken-arm gap mentions, both-arm mentions, live
+/// `#if FLAG` (`-DFLAG=1`), multiply-included `LiveElsewhere` conflicts, and
+/// paired closer mentions in untaken arms (compat 19 and 22).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5407_inactive_arm_h3_gap_macro_negatives() {
+    let dir = scratch::scratch("wp5407-inactive-h3-negatives");
+    let off = PlacementOptions::off();
+    let a6_only = PlacementOptions::with_a6();
+    let a5_a6_a7 = PlacementOptions::with_a5_discover_all()
+        .with_a6_observed_configurations(true)
+        .with_a7_discover_all();
+
+    // 1. Taken `#else` arm only, and BOTH untaken `#if` + taken `#else`:
+    //    must stay refused as blocking `R4H3GapMacro` even with A5+A6+A7.
+    let taken_only_src = "\
+#define FLAG 0
+#define DISCARD(x)
+#include <cstdint>
+namespace ns {
+#if FLAG
+class SkippedS { uint64_t x = 0; };
+#else
+DISCARD(UINT64_MAX)
+class TakenS { uint64_t x = 0; };
+#endif
+}
+";
+    let both_arms_src = "\
+#define FLAG 0
+#define DISCARD(x)
+#include <cstdint>
+namespace ns {
+#if FLAG
+class SkippedS { uint64_t x = UINT64_MAX; };
+#else
+DISCARD(UINT64_MAX)
+class TakenS { uint64_t x = 0; };
+#endif
+}
+";
+    // 2. `FLAG == 1` (the `#if FLAG` arm IS taken, cut inside `#if FLAG` after
+    //    `DISCARD(UINT64_MAX)`): stays refused even with A5+A6+A7.
+    let flag_one_src = "\
+#define DISCARD(x)
+#include <cstdint>
+namespace ns {
+#if FLAG
+DISCARD(UINT64_MAX)
+class LiveIfS { uint64_t x = 1; };
+#else
+class SkippedElseS { uint64_t x = 0; };
+#endif
+}
+";
+    // 3. Multiply-included header (`LiveElsewhere` conflict): `#if FLAG` is
+    //    taken in the first inclusion and untaken in the second inclusion,
+    //    whose `#else` includes a `#pragma once` leaf header where we cut.
+    //    Walking the includer path runs H3 on the second inclusion's gap
+    //    before `#include "leaf_cut.h"`, which must refuse with
+    //    `A6LiveConflict` naming `#if FLAG` even with A5+A6+A7.
+    let leaf_hdr_src = "\
+#pragma once
+namespace leaf_ns {
+class LeafS { int x = 0; };
+}
+";
+    let dup_hdr_src = "\
+#include <cstdint>
+#if FLAG
+struct LiveArm { uint64_t x = UINT64_MAX; };
+#else
+#include \"leaf_cut.h\"
+#endif
+";
+    let dup_main_src = "\
+#define FLAG 1
+#include \"dup_live_conflict.h\"
+#undef FLAG
+#define FLAG 0
+#include \"dup_live_conflict.h\"
+";
+    std::fs::write(dir.join("leaf_cut.h"), leaf_hdr_src).unwrap();
+    std::fs::write(dir.join("dup_live_conflict.h"), dup_hdr_src).unwrap();
+    let at_leaf_cut = before(leaf_hdr_src, "class LeafS { int x = 0; };");
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (label, src, extra_args, cut_marker) in [
+            (
+                "taken-else-only",
+                taken_only_src,
+                &["-std=c++17", "-D__STDC_LIMIT_MACROS"][..],
+                "class TakenS { uint64_t x = 0; };",
+            ),
+            (
+                "both-arms",
+                both_arms_src,
+                &["-std=c++17", "-D__STDC_LIMIT_MACROS"][..],
+                "class TakenS { uint64_t x = 0; };",
+            ),
+            (
+                "flag-one-live",
+                flag_one_src,
+                &["-std=c++17", "-D__STDC_LIMIT_MACROS", "-DFLAG=1"][..],
+                "class LiveIfS { uint64_t x = 1; };",
+            ),
+        ] {
+            let cut_off = before(src, cut_marker);
+            with_front_end(dir.as_ref(), compat, extra_args, src, PpRecordScope::Full, |u| {
+                let res = u.at_opts(cut_off, &a5_a6_a7);
+                assert!(res.is_err(), "{label} {compat} must refuse even under A5+A6+A7: {res:?}");
+                let rep = u.hazards(cut_off, &a5_a6_a7);
+                assert!(
+                    rep.blocking_hazards().any(|h| {
+                        h.rule == PlacementHazardRule::R4H3GapMacro && h.waived_by.is_empty()
+                    }),
+                    "{label} {compat} expected blocking R4H3GapMacro:\n{rep}"
+                );
+            });
+        }
+
+        // `LiveElsewhere` conflict in multiply-included header on includer path.
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-D__STDC_LIMIT_MACROS"],
+            dup_main_src,
+            PpRecordScope::Full,
+            |u| {
+                let leaf_fid = u.file("leaf_cut.h");
+                let res = u.check_opts(leaf_fid, at_leaf_cut, &a5_a6_a7);
+                assert!(
+                    res.is_err(),
+                    "dup_live_conflict {compat} must refuse under A5+A6+A7: {res:?}"
+                );
+                let rep = placement_hazards(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    leaf_fid,
+                    u32::try_from(at_leaf_cut).unwrap(),
+                    &a5_a6_a7,
+                );
+                assert!(
+                    rep.blocking_hazards().any(|h| {
+                        h.rule == PlacementHazardRule::A6LiveConflict
+                            && h.waived_by.is_empty()
+                            && h.arms.iter().any(|a| a.condition_text == "#if FLAG")
+                            && h.raising_site.as_ref().is_some_and(|s| {
+                                s.file.ends_with("dup_live_conflict.h") && s.line == 3
+                            })
+                    }),
+                    "dup_live_conflict {compat} expected blocking A6LiveConflict at dup_live_conflict.h:3 naming #if FLAG:\n{rep}"
+                );
+            },
+        );
+
+        // `LiveElsewhere` enclosing arm + independently A6-stable macro def
+        // (`#ifdef NEVER_DEF`): the H3 gap mention must preserve the macro's
+        // admissible `#ifdef NEVER_DEF` A6 waiver instead of emitting a
+        // spurious `A6LiveConflict`.
+        let dup_def_hdr = "\
+#ifdef NEVER_DEF
+#define STABLE_A6_MACRO 1
+#else
+#define STABLE_A6_MACRO 0
+#endif
+#if FLAG
+struct LiveArm2 { int x = STABLE_A6_MACRO; };
+#else
+#include \"leaf_cut.h\"
+#endif
+";
+        let dup_def_main = "\
+#define FLAG 1
+#include \"dup_def_fallback.h\"
+#undef FLAG
+#define FLAG 0
+#include \"dup_def_fallback.h\"
+";
+        std::fs::write(dir.join("dup_def_fallback.h"), dup_def_hdr).unwrap();
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            dup_def_main,
+            PpRecordScope::Full,
+            |u| {
+                let leaf_fid = u.file("leaf_cut.h");
+                let rep = placement_hazards(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    leaf_fid,
+                    u32::try_from(at_leaf_cut).unwrap(),
+                    &a6_only,
+                );
+                assert!(
+                    rep.waived_hazards().any(|h| {
+                        h.rule == PlacementHazardRule::R4H3GapMacro
+                            && h.waived_by
+                                .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                            && wp5407_has_cond_arm_receipt(&h.a6_receipt, "#ifdef NEVER_DEF")
+                    }),
+                    "dup_def_fallback {compat} expected waived R4H3GapMacro via #ifdef NEVER_DEF:\n{rep}"
+                );
+                assert!(
+                    !rep.blocking_hazards().any(|h| {
+                        h.rule == PlacementHazardRule::A6LiveConflict
+                            && h.raising_site.as_ref().is_some_and(|s| {
+                                s.file.ends_with("dup_def_fallback.h") && s.line == 7
+                            })
+                    }),
+                    "dup_def_fallback {compat} must not report spurious A6LiveConflict at line 7:\n{rep}"
+                );
+            },
+        );
+
+        // Paired closer (`matched_paired_closer_a5`) inside untaken `#if FLAG`:
+        // admitted under `a6_only` (A5 off) charging `#if FLAG`, refused under `off`.
+        let paired_src = "\
+#define FLAG 0
+#ifdef __cplusplus
+#define P_BEGIN HLP extern \"C\" {
+#define P_END }
+#else
+#define P_BEGIN
+#define P_END
+#endif
+namespace ns {
+#if FLAG
+P_BEGIN
+int helper_c();
+P_END
+#else
+class S { int x = 0; };
+#endif
+}
+";
+        let at_paired_cut = before(paired_src, "class S { int x = 0; };");
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DHLP="],
+            paired_src,
+            PpRecordScope::Full,
+            |u| {
+                let ev = u.at_opts(at_paired_cut, &a6_only).unwrap_or_else(|e| {
+                    panic!("paired_in_untaken {compat} a6_only must admit: {e:?}")
+                });
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert!(wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, "#if FLAG"));
+
+                let res_off = u.at_opts(at_paired_cut, &off);
+                assert!(
+                    res_off.is_err(),
+                    "paired_in_untaken {compat} off must refuse: {res_off:?}"
+                );
+                let hazards_off = u.hazards(at_paired_cut, &off);
+                assert_eq!(
+                    hazards_off.waived_hazards().count(),
+                    0,
+                    "paired_in_untaken {compat} off must waive zero hazards:\n{hazards_off}"
+                );
+                assert!(
+                    hazards_off.blocking_hazards().any(|h| {
+                        h.rule == PlacementHazardRule::R4H3GapMacro
+                            && matches!(&h.a5_macros, AssumedExternalMacros::Known(s) if s.contains("HLP"))
+                            && h.arms.iter().any(|a| a.condition_text == "#if FLAG")
+                    }),
+                    "paired_in_untaken {compat} off expected blocking R4H3GapMacro for closer with a5=HLP and #if FLAG:\n{hazards_off}"
+                );
+            },
+        );
+
+        // Live twin (review F1): the same paired macros in LIVE text. The
+        // closer's A6 deps are its own definition receipt, which must not
+        // stand in for A5: with A5 not admitting `HLP` (off, or an allowlist
+        // without it) the cut stays refused under A6 exactly as without the
+        // WP-5407 waiver, with a blocking `R4H3GapMacro` at `P_END` (line 11)
+        // carrying a5={HLP} and no A6 waiver.
+        let paired_live_src = "\
+#ifdef __cplusplus
+#define P_BEGIN HLP extern \"C\" {
+#define P_END }
+#else
+#define P_BEGIN
+#define P_END
+#endif
+namespace ns {
+P_BEGIN
+int helper_c();
+P_END
+class S { int x = 0; };
+}
+";
+        let at_paired_live_cut = before(paired_live_src, "class S { int x = 0; };");
+        let a6_allow_other =
+            PlacementOptions::with_a5_allowlist(["OTHER"]).with_a6_observed_configurations(true);
+        let a5_discover = PlacementOptions::with_a5_discover_all();
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DHLP="],
+            paired_live_src,
+            PpRecordScope::Full,
+            |u| {
+                let has_hlp = |m: &AssumedExternalMacros| {
+                    matches!(m, AssumedExternalMacros::Known(s)
+                        if s.len() == 1 && s.contains("HLP"))
+                };
+                let raised_at = |h: &kiln_driver::PlacementHazard, line: u32| {
+                    h.raising_site.as_ref().is_some_and(|s| s.line == line)
+                };
+                for (opt_label, opts) in [("a6", &a6_only), ("allow-OTHER+a6", &a6_allow_other)] {
+                    let res = u.at_opts(at_paired_live_cut, opts);
+                    assert!(res.is_err(), "paired_live {compat} {opt_label} must refuse: {res:?}");
+                    let rep = u.hazards(at_paired_live_cut, opts);
+                    assert_eq!(
+                        rep.blocking_hazards().count(),
+                        2,
+                        "paired_live {compat} {opt_label} expected 2 blocking hazards:\n{rep}"
+                    );
+                    assert!(
+                        rep.blocking_hazards().any(|h| {
+                            h.rule == PlacementHazardRule::R1InactiveBranch
+                                && raised_at(h, 9)
+                                && has_hlp(&h.a5_macros)
+                        }),
+                        "paired_live {compat} {opt_label} expected blocking R1InactiveBranch at line 9 with a5={{HLP}}:\n{rep}"
+                    );
+                    assert!(
+                        rep.blocking_hazards().any(|h| {
+                            h.rule == PlacementHazardRule::R4H3GapMacro
+                                && raised_at(h, 11)
+                                && has_hlp(&h.a5_macros)
+                                && h.waived_by.is_empty()
+                        }),
+                        "paired_live {compat} {opt_label} expected blocking R4H3GapMacro at P_END line 11 with a5={{HLP}}:\n{rep}"
+                    );
+                    assert!(
+                        !rep.hazards.iter().any(|h| {
+                            h.rule == PlacementHazardRule::R4H3GapMacro
+                                && h.waived_by
+                                    .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                        }),
+                        "paired_live {compat} {opt_label} must not waive R4H3GapMacro by A6:\n{rep}"
+                    );
+                }
+                // Positive (existing behaviour): A5 DiscoverAll admits the pair with a5={HLP}.
+                let ev = u.at_opts(at_paired_live_cut, &a5_discover).unwrap_or_else(|e| {
+                    panic!("paired_live {compat} a5 discover-all must admit: {e:?}")
+                });
+                assert!(
+                    has_hlp(&ev.assumed_external_macros),
+                    "paired_live {compat} a5 discover-all expected a5={{HLP}}: {ev:?}"
+                );
+            },
+        );
+    }
+}
+
+/// WP-5407: Reduced from real code (`#pragma once` header with `#ifndef`
+/// default-off check macro and `#if ENABLE_CHECKS` using `UINT64_MAX` vs
+/// `#else` empty base) plus nested inactive conditional arm twins (compat 19
+/// and 22).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5407_reduced_real_header_and_nested_inactive_arms() {
+    let dir = scratch::scratch("wp5407-reduced-header-nested");
+    let off = PlacementOptions::off();
+    let a5_only = PlacementOptions::with_a5_discover_all();
+    let a6_only = PlacementOptions::with_a6();
+    let a5_a6_a7 = PlacementOptions::with_a5_discover_all()
+        .with_a6_observed_configurations(true)
+        .with_a7_discover_all();
+
+    // 1. Reduced from real code: header with `#pragma once`, `#include <cstdint>`,
+    //    `#ifndef ENABLE_CHECKS / #define ENABLE_CHECKS 0 / #endif`, debug
+    //    base using `UINT64_MAX` in `#if ENABLE_CHECKS`, empty base in `#else`.
+    let reduced_hdr = "\
+#pragma once
+#include <cstdint>
+#ifndef ENABLE_CHECKS
+#define ENABLE_CHECKS 0
+#endif
+namespace ns {
+#if ENABLE_CHECKS
+class TrackerBase {
+  uint64_t stamp = UINT64_MAX;
+public:
+  void bump() { ++stamp; }
+};
+#else
+class TrackerBase {
+public:
+  void bump() {}
+};
+#endif
+inline int mover() { return 1; }
+}
+";
+    let reduced_main = "#include \"reduced_tracker.h\"\nint main_anchor = 0;\n";
+    std::fs::write(dir.join("reduced_tracker.h"), reduced_hdr).unwrap();
+    let at_reduced_cut = before(reduced_hdr, "class TrackerBase {\npublic:\n  void bump() {}");
+
+    // 2. Nested inactive arm twin A: outer `#if OUTER` is taken (`OUTER=1`),
+    //    inner `#if INNER` is untaken (`INNER=0`) containing `BAD_MACRO`, cut
+    //    inside `#else` of `INNER` -> charges `#if INNER`.
+    let nested_inner_untaken = "\
+#define OUTER 1
+#define INNER 0
+namespace ns {
+#if OUTER
+#if INNER
+class S { BAD_MACRO };
+#else
+class S { int x = 0; };
+#endif
+#endif
+}
+";
+    let at_inner_cut = before(nested_inner_untaken, "class S { int x = 0; };");
+
+    // 3. Nested inactive arm twin B: outer `#if OUTER` is untaken (`OUTER=0`),
+    //    containing `#if INNER` (`INNER=1`) with `BAD_MACRO` (and a second
+    //    mention directly inside `#if OUTER`), cut inside `#else` of `OUTER`
+    //    -> charges outermost `#if OUTER` (never `#if INNER`).
+    let nested_outer_untaken = "\
+#define OUTER 0
+#define INNER 1
+namespace ns {
+#if OUTER
+#if INNER
+class InnerS { BAD_MACRO };
+#endif
+class OuterS { BAD_MACRO };
+#else
+class S { int x = 0; };
+#endif
+}
+";
+    let at_outer_cut = before(nested_outer_untaken, "class S { int x = 0; };");
+
+    // 4. Nested inactive arm twin C: outer `#if OUTER` is untaken (`OUTER=0`),
+    //    containing ONLY `#if INNER` with `BAD_MACRO` (closed inner chain),
+    //    cut inside `#else` of `OUTER` -> charges outermost `#if OUTER`.
+    let nested_outer_closed_inner = "\
+#define OUTER 0
+#define INNER 1
+namespace ns {
+#if OUTER
+#if INNER
+class InnerS { BAD_MACRO };
+#endif
+#else
+class S { int x = 0; };
+#endif
+}
+";
+    let at_outer_closed_cut = before(nested_outer_closed_inner, "class S { int x = 0; };");
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // Reduced real header shape.
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-D__STDC_LIMIT_MACROS"],
+            reduced_main,
+            PpRecordScope::Full,
+            |u| {
+                let fid = u.file("reduced_tracker.h");
+                for (opt_label, opts) in [("a6", &a6_only), ("a5+a6+a7", &a5_a6_a7)] {
+                    let ev = u.check_opts(fid, at_reduced_cut, opts).unwrap_or_else(|e| {
+                        panic!("reduced_hdr {compat} {opt_label} must admit: {e:?}")
+                    });
+                    assert!(
+                        ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                    );
+                    assert!(
+                        wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, "#if ENABLE_CHECKS"),
+                        "reduced_hdr {compat} {opt_label} expected #if ENABLE_CHECKS receipt: {ev:?}"
+                    );
+                }
+                for (opt_label, opts) in [("off", &off), ("a5-only", &a5_only)] {
+                    let res = u.check_opts(fid, at_reduced_cut, opts);
+                    assert!(
+                        res.is_err(),
+                        "reduced_hdr {compat} {opt_label} must refuse when A6 is off: {res:?}"
+                    );
+                    let rep = placement_hazards(
+                        u.ast,
+                        u.sm,
+                        u.pp,
+                        fid,
+                        u32::try_from(at_reduced_cut).unwrap(),
+                        opts,
+                    );
+                    assert!(
+                        rep.blocking_hazards().any(|h| {
+                            h.rule == PlacementHazardRule::R4H3GapMacro
+                                && h.arms.iter().any(|a| a.condition_text == "#if ENABLE_CHECKS")
+                        }),
+                        "reduced_hdr {compat} {opt_label} expected #if ENABLE_CHECKS in hazard.arms:\n{rep}"
+                    );
+                }
+            },
+        );
+
+        // Nested inactive arm twins.
+        for (label, src, cut_off, expected_arm, forbidden_arm) in [
+            ("nested-inner-untaken", nested_inner_untaken, at_inner_cut, "#if INNER", "#if OUTER"),
+            ("nested-outer-untaken", nested_outer_untaken, at_outer_cut, "#if OUTER", "#if INNER"),
+            (
+                "nested-outer-closed-inner",
+                nested_outer_closed_inner,
+                at_outer_closed_cut,
+                "#if OUTER",
+                "#if INNER",
+            ),
+        ] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-DBAD_MACRO=namespace bad {"],
+                src,
+                PpRecordScope::Full,
+                |u| {
+                    let ev = u
+                        .at_opts(cut_off, &a6_only)
+                        .unwrap_or_else(|e| panic!("{label} {compat} a6_only must admit: {e:?}"));
+                    assert!(
+                        ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                    );
+                    assert!(
+                        wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, expected_arm),
+                        "{label} {compat} expected {expected_arm} receipt: {ev:?}"
+                    );
+                    assert!(
+                        !wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, forbidden_arm),
+                        "{label} {compat} must not charge {forbidden_arm}: {ev:?}"
+                    );
+
+                    let res_off = u.at_opts(cut_off, &off);
+                    assert!(res_off.is_err(), "{label} {compat} off must refuse: {res_off:?}");
+                    let hazards_off = u.hazards(cut_off, &off);
+                    assert!(
+                        hazards_off.blocking_hazards().any(|h| !h.arms.is_empty()),
+                        "{label} {compat} off expected non-empty arms:\n{hazards_off}"
+                    );
+                },
+            );
+        }
+    }
+}
+
 /// Inserts a marker declaration at `offset` (under the newline-on-each-side
 /// paste contract) with `extra_args`, verifies compilation with Clang and kiln,
 /// and checks that the pasted declaration's lexical parent is `expected_opening`.
@@ -19793,18 +20592,12 @@ fn wp5304_r4_h3_numeric_fallback_gap_macro_certifies_with_a5_and_a6() {
     std::fs::write(dir.join("datatypes.h"), datatypes_hdr).unwrap();
     let source = "\
 #include \"datatypes.h\"
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  unsigned long long epoch = LIMIT;
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(LIMIT)]] legacy {
+int stay();
 }
 ";
     let args = ["-isystem", system.to_str().unwrap()];
-    let cut = before(source, "struct Tracker {};");
+    let cut = before(source, "int stay();");
     let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
     let allow =
         PlacementOptions::with_a5_allowlist(["LIMIT"]).with_a6_observed_configurations(true);
@@ -19896,33 +20689,41 @@ struct Tracker {};
             ("#include \"wrapper.h\"\n", Some(0)),
             ("#include <limits-cond.h>\n", None),
         ] {
-            for (body, marker) in [(tracker, "struct Tracker {};"), (live, "int stay();")] {
-                let src = format!("{include}{fallback}{body}");
-                let cut = before(&src, marker);
-                with_front_end(dir.as_ref(), compat, &args, &src, PpRecordScope::Full, |u| {
-                    let found = u.at_opts(cut, &discover);
-                    let replay = u.at_opts(cut, &allow);
-                    let Some(chain_id) = chain else {
-                        assert!(found.is_err() && replay.is_err(), "{compat}: {src}");
-                        return;
-                    };
-                    let ev = found.unwrap_or_else(|e| panic!("{compat}: {e:?}\n{src}"));
-                    assert_eq!(ev.placement.opening, u.ns("legacy"));
-                    assert!(
-                        ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
-                    );
-                    assert!(
-                        ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
-                    );
-                    assert_eq!(
-                        ev.assumed_external_macros,
-                        AssumedExternalMacros::Known(["LIMIT".to_owned()].into())
-                    );
-                    let arm = wp5296_fallback_arm(&u, &src, chain_id, "#if !defined(LIMIT)");
-                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([arm].into()));
-                    assert_eq!(replay, Ok(ev), "{compat}: {src}");
-                });
-            }
+            let src = format!("{include}{fallback}{live}");
+            let cut = before(&src, "int stay();");
+            with_front_end(dir.as_ref(), compat, &args, &src, PpRecordScope::Full, |u| {
+                let found = u.at_opts(cut, &discover);
+                let replay = u.at_opts(cut, &allow);
+                let Some(chain_id) = chain else {
+                    assert!(found.is_err() && replay.is_err(), "{compat}: {src}");
+                    return;
+                };
+                let ev = found.unwrap_or_else(|e| panic!("{compat}: {e:?}\n{src}"));
+                assert_eq!(ev.placement.opening, u.ns("legacy"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known(["LIMIT".to_owned()].into())
+                );
+                let arm = wp5296_fallback_arm(&u, &src, chain_id, "#if !defined(LIMIT)");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([arm].into()));
+                assert_eq!(replay, Ok(ev), "{compat}: {src}");
+            });
+
+            // WP-5407: when `LIMIT` appears only inside an untaken `#if FEATURE`
+            // arm before a cut in `#else`, A6 waives the enclosing untaken arm
+            // directly without needing the numeric-fallback proof or A5.
+            let tracker_src = format!("{include}{fallback}{tracker}");
+            let tracker_cut = before(&tracker_src, "struct Tracker {};");
+            with_front_end(dir.as_ref(), compat, &args, &tracker_src, PpRecordScope::Full, |u| {
+                let ev = u
+                    .at_opts(tracker_cut, &PlacementOptions::with_a6())
+                    .unwrap_or_else(|e| panic!("{compat}: {e:?}\n{tracker_src}"));
+                assert_eq!(ev.placement.opening, u.ns("legacy"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert!(wp5407_has_cond_arm_receipt(&ev.assumed_observed_arms, "#if FEATURE"));
+            });
         }
     }
 }
@@ -19940,33 +20741,21 @@ fn wp5304_r4_h3_hosted_uint64_max_gap_matches_neutrality_receipts() {
 #if !defined(UINT64_MAX)
 # define UINT64_MAX 0xffffffffffffffffULL
 #endif
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  uint64_t epoch = UINT64_MAX;
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(UINT64_MAX)]] legacy {
+int stay();
 }
 ";
-    let cut = before(source, "struct Tracker {};");
+    let cut = before(source, "int stay();");
     let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
     let allow =
         PlacementOptions::with_a5_allowlist(["UINT64_MAX"]).with_a6_observed_configurations(true);
     let non_open_source = "\
 #include <stdint.h>
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  uint64_t epoch = UINT64_MAX;
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(UINT64_MAX)]] legacy {
+int stay();
 }
 ";
-    let non_open_cut = before(non_open_source, "struct Tracker {};");
+    let non_open_cut = before(non_open_source, "int stay();");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
             assert!(u.at(cut).is_err(), "{compat}");
@@ -20069,14 +20858,8 @@ fn wp5304_r4_h3_numeric_fallback_refuses_unproved_twins() {
     let template = "\
 #include <HEADER>
 PREAMBLE
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  unsigned long long epoch = LIMIT;
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(LIMIT)]] legacy {
+int stay();
 }
 ";
     let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
@@ -20127,14 +20910,8 @@ struct Tracker {};
 #if !defined(LIMIT)
 # define LIMIT 0xffffffffffffffffULL
 #endif
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  unsigned long long epoch = LIMIT(1);
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(LIMIT(1))]] legacy {
+int stay();
 }
 ";
     let macro_arg_src = "\
@@ -20143,14 +20920,8 @@ struct Tracker {};
 # define LIMIT 0xffffffffffffffffULL
 #endif
 #define ID(v) v
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  unsigned long long epoch = ID(LIMIT);
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(ID(LIMIT))]] legacy {
+int stay();
 }
 ";
     let scope_helper_src = "\
@@ -20158,14 +20929,8 @@ struct Tracker {};
 #if !defined(LIMIT)
 # define LIMIT 0xffffffffffffffffULL
 #endif
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  unsigned long long epoch = LIMIT;
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(LIMIT)]] legacy {
+int stay();
 }
 ";
 
@@ -20173,7 +20938,7 @@ struct Tracker {};
         for (hdr, preamble) in twins {
             let source = template.replace("HEADER", hdr).replace("PREAMBLE", preamble);
             with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
-                let cut = before(&source, "struct Tracker {};");
+                let cut = before(&source, "int stay();");
                 assert!(
                     u.at_opts(cut, &discover).is_err(),
                     "{compat} R4 H3 must refuse twin:\n{source}"
@@ -20184,7 +20949,7 @@ struct Tracker {};
         // Function-like use `LIMIT(` and mention as a macro argument both refuse.
         for (label, src) in [("func_like_use", func_call_src), ("macro_arg", macro_arg_src)] {
             with_front_end(dir.as_ref(), compat, &args, src, PpRecordScope::Full, |u| {
-                let cut = before(src, "struct Tracker {};");
+                let cut = before(src, "int stay();");
                 assert!(u.at_opts(cut, &discover).is_err(), "{compat}: R4 H3 must refuse {label}");
             });
         }
@@ -20193,7 +20958,7 @@ struct Tracker {};
         // `NonNeutral(ScopeKeyword)` by `NeutralityIndex` even though
         // `prove_definitions` would accept the suffix paste; R4 H3 must refuse.
         with_front_end(dir.as_ref(), compat, &args, scope_helper_src, PpRecordScope::Full, |u| {
-            let cut = before(scope_helper_src, "struct Tracker {};");
+            let cut = before(scope_helper_src, "int stay();");
             let neutrality = external_macro_neutrality_with_options(
                 u.ast,
                 u.sm,
@@ -20225,18 +20990,12 @@ struct Tracker {};
         let reentered_src = "\
 #include \"reentered_fallback.h\"
 #include \"reentered_fallback.h\"
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  unsigned long long epoch = LIMIT;
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(LIMIT)]] legacy {
+int stay();
 }
 ";
         with_front_end(dir.as_ref(), compat, &args, reentered_src, PpRecordScope::Full, |u| {
-            let cut = before(reentered_src, "struct Tracker {};");
+            let cut = before(reentered_src, "int stay();");
             assert!(
                 u.at_opts(cut, &discover).is_err(),
                 "{compat}: fallback arm live in another inclusion must refuse"
@@ -20262,14 +21021,8 @@ fn wp5304_r4_h3_unread_and_lexed_skipped_include_twins() {
 #if !defined(LIMIT)
 # define LIMIT 0xffffffffffffffffULL
 #endif
-namespace legacy {
-#if FEATURE
-struct Tracker {
-  unsigned long long epoch = LIMIT;
-};
-#else
-struct Tracker {};
-#endif
+namespace [[vendor::ver(LIMIT)]] legacy {
+int stay();
 }
 #endif
 ";
@@ -20291,16 +21044,40 @@ struct Tracker {};
     std::fs::write(dir.join("alt_other_int.h"), "#define LIMIT 1ULL\n").unwrap();
 
     let args = ["-isystem", system.to_str().unwrap()];
-    let cut_in_target = before(target_hdr, "struct Tracker {};");
+    let cut_in_target = before(target_hdr, "int stay();");
     let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
     let allow =
         PlacementOptions::with_a5_allowlist(["LIMIT"]).with_a6_observed_configurations(true);
 
-    // 1. Opaque unread skipped `#include` after `target.h` (Rule E does not
-    //    waive it; only R4 H3's unread-include merge emits its SkippedInclude
-    //    receipt).
+    // 1–3 use a system-header fallback (`limits-fallback.h`) + `#ifdef LIMIT`
+    // openness so `LIMIT` stays a live open platform macro (`!entry.user_def`)
+    // and reaches R4 H3's `numeric_fallback_waiver` even when an unread
+    // skipped user `#include` is present in the unit.
+    std::fs::write(
+        system.join("limits-fallback.h"),
+        "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif\n",
+    )
+    .unwrap();
+    let target_unread_hdr = "\
+#ifndef WP5304_TARGET_UNREAD_H
+#define WP5304_TARGET_UNREAD_H
+#include <limits-fixture.h>
+#include <limits-fallback.h>
+#ifdef LIMIT
+#endif
+namespace [[vendor::ver(LIMIT)]] legacy {
+int stay();
+}
+#endif
+";
+    std::fs::write(dir.join("target_unread.h"), target_unread_hdr).unwrap();
+    let cut_in_unread_target = before(target_unread_hdr, "int stay();");
+
+    // 1. Opaque unread skipped `#include` after `target_unread.h` (Rule E does
+    //    not waive it; only R4 H3's unread-include merge emits its
+    //    SkippedInclude receipt).
     let opaque_src = "\
-#include \"target.h\"
+#include \"target_unread.h\"
 #ifdef UNSEEN
 #include UNSEEN_HDR
 #endif
@@ -20308,7 +21085,7 @@ struct Tracker {};
     // 2. Opaque unread skipped `#include` whose site was live in an earlier
     //    inclusion (`LiveConflict`).
     let live_conflict_src = "\
-#include \"target.h\"
+#include \"target_unread.h\"
 #define FLAG 1
 #define HDR_NAME \"empty.h\"
 #include \"multi_inc.h\"
@@ -20317,7 +21094,7 @@ struct Tracker {};
 ";
     // 3. Skipped user header chain exceeding `MAX_SKIPPED_DEPTH` (`budget_exceeded`).
     let budget_src = "\
-#include \"target.h\"
+#include \"target_unread.h\"
 #ifdef UNSEEN
 #include \"depth_0.h\"
 #endif
@@ -20364,9 +21141,9 @@ struct Tracker {};
         // A5 + A6 ONLY with both the fallback ConditionalArm and the exact
         // SkippedInclude receipt matching `external_macro_neutrality_with_options`.
         with_front_end(dir.as_ref(), compat, &args, opaque_src, PpRecordScope::Full, |u| {
-            let hdr = u.file("target.h");
+            let hdr = u.file("target_unread.h");
             assert!(
-                u.check_opts(hdr, cut_in_target, &PlacementOptions::with_a5_discover_all())
+                u.check_opts(hdr, cut_in_unread_target, &PlacementOptions::with_a5_discover_all())
                     .is_err(),
                 "{compat}: A6 off must refuse"
             );
@@ -20379,7 +21156,7 @@ struct Tracker {};
             );
             assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
             let found = u
-                .check_opts(hdr, cut_in_target, &discover)
+                .check_opts(hdr, cut_in_unread_target, &discover)
                 .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
             assert_eq!(
                 found.assumed_external_macros,
@@ -20401,20 +21178,43 @@ struct Tracker {};
                 known_arms.contains(&expected_inc),
                 "{compat}: placement must carry SkippedInclude receipt {expected_inc:?}, got {known_arms:?}"
             );
+            let neutrality_arms = neutrality
+                .assumed_observed_arms
+                .known()
+                .expect("complete neutrality A6 receipts for opaque");
+            // Exact set: the neutrality receipts (`#if !defined(LIMIT)` in
+            // `limits-fallback.h` + the SkippedInclude) plus the enclosing
+            // `#ifdef UNSEEN` arm of the unit that WP-5407 charges for the
+            // H3 gap mention inside it.
+            let unseen_arm = wp5296_fallback_arm(&u, opaque_src, 0, "#ifdef UNSEEN");
+            let mut expected_arms = neutrality_arms.clone();
+            expected_arms.insert(unseen_arm.clone());
             assert_eq!(
-                found.assumed_observed_arms, neutrality.assumed_observed_arms,
-                "{compat}: placement and neutrality A6 receipts must match on opaque include"
+                known_arms, &expected_arms,
+                "{compat}: placement A6 receipts must be neutrality receipts + #ifdef UNSEEN"
             );
-            assert_eq!(u.check_opts(hdr, cut_in_target, &allow), Ok(found), "{compat}");
+            assert_eq!(expected_arms.len(), 3, "{compat}: {expected_arms:?}");
+            assert!(expected_arms.contains(&expected_inc), "{compat}: {expected_arms:?}");
+            assert!(expected_arms.contains(&unseen_arm), "{compat}: {expected_arms:?}");
+            assert!(
+                expected_arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { file, condition_text, .. }
+                        if file.ends_with("limits-fallback.h")
+                            && condition_text == "#if !defined(LIMIT)"
+                )),
+                "{compat}: {expected_arms:?}"
+            );
+            assert_eq!(u.check_opts(hdr, cut_in_unread_target, &allow), Ok(found), "{compat}");
         });
 
         // LiveConflict unread skipped include and budget overflow both refuse.
         for (label, src) in [("live_conflict", live_conflict_src), ("budget_exceeded", budget_src)]
         {
             with_front_end(dir.as_ref(), compat, &args, src, PpRecordScope::Full, |u| {
-                let hdr = u.file("target.h");
+                let hdr = u.file("target_unread.h");
                 assert!(
-                    u.check_opts(hdr, cut_in_target, &discover).is_err(),
+                    u.check_opts(hdr, cut_in_unread_target, &discover).is_err(),
                     "{compat}: {label} must refuse"
                 );
             });
@@ -20585,43 +21385,33 @@ int stay();
             PpRecordScope::Full,
             |u| {
                 assert!(u.at_opts(spanning_cut, &PlacementOptions::off()).is_err(), "{compat}");
-                assert!(u.at_opts(spanning_cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
                 assert!(
                     u.at_opts(spanning_cut, &PlacementOptions::with_a5_discover_all()).is_err(),
                     "{compat}"
                 );
-                let neutrality = external_macro_neutrality_with_options(
-                    u.ast,
-                    u.sm,
-                    u.pp,
-                    "LIMIT",
-                    &PlacementOptions::with_a6(),
+                // WP-5407: `LIMIT` lies inside the untaken `#else` arm of
+                // `#if OUTER`, so A6 waives the enclosing untaken `#else` arm
+                // directly (without needing A5) and charges `#else` in
+                // `assumed_observed_arms`.
+                let found_a6 = u
+                    .at_opts(spanning_cut, &PlacementOptions::with_a6())
+                    .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+                assert_eq!(found_a6.placement.opening, u.ns("legacy"), "{compat}");
+                assert!(
+                    found_a6.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
                 );
-                assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
-                let found = u
+                assert!(
+                    wp5407_has_cond_arm_receipt(&found_a6.assumed_observed_arms, "#else"),
+                    "{compat}: spanning-chain receipts must include untaken #else arm: {found_a6:?}"
+                );
+                let found_discover = u
                     .at_opts(spanning_cut, &discover)
                     .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
-                assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
-                assert_eq!(
-                    found.assumed_external_macros,
-                    AssumedExternalMacros::Known(["LIMIT".to_owned()].into()),
-                    "{compat}"
-                );
-                let found_arms = found
-                    .assumed_observed_arms
-                    .known()
-                    .expect("complete A6 receipts for spanning chain");
-                let neutrality_arms = neutrality
-                    .assumed_observed_arms
-                    .known()
-                    .expect("complete neutrality A6 receipts");
-                for arm in neutrality_arms {
-                    assert!(
-                        found_arms.contains(arm),
-                        "{compat}: spanning-chain receipts must include fallback arm {arm:?}"
-                    );
-                }
-                assert_eq!(u.at_opts(spanning_cut, &allow), Ok(found), "{compat}");
+                assert!(wp5407_has_cond_arm_receipt(
+                    &found_discover.assumed_observed_arms,
+                    "#else"
+                ));
+                assert_eq!(u.at_opts(spanning_cut, &allow), Ok(found_discover), "{compat}");
             },
         );
     }
