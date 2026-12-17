@@ -4799,8 +4799,9 @@ The position must satisfy each step in order.
    stopped reading tokens at a fatal error, such as the error limit or
    `-Wfatal-errors`, so the rest of the main file and what it would
    include were never preprocessed; step 1 refuses it for every scope,
-   WP-5422); and with `UnknownText` when the command had a preprocessing
-   error anywhere or stopped early, when the file has no
+   and every placement query, `position_liveness` and the A8 gate give
+   it this one reason, WP-5422); and with `UnknownText` when the
+   command had a preprocessing error anywhere, when the file has no
    stable name (empty, `-`, `<...>`, or shared by two file entries), when
    the live instance has no key, or when the head (`namespace`, or a
    leading `inline`) or `{` of an enclosing opening is not physical text
@@ -4827,9 +4828,12 @@ The position must satisfy each step in order.
    An inclusion that an include guard or `#pragma once` skips reads no
    text of the file, so it is not an entered instance: the position cannot
    be live there, and it is not listed. `position_liveness` answers
-   `NoRecord` for a location-space or truncation gap and `UnknownText` for
-   a preprocessing error or a record whose preprocessing stopped early
-   (the instances after the stop are missing, WP-5422).
+   `NoRecord` for a location-space or truncation gap and for a record
+   whose preprocessing stopped early (the instances after the stop are
+   missing, WP-5422; as step 1), and
+   `UnknownText` for a preprocessing error. A stopped-early record gets
+   `NoRecord` from every query that answers a `PlacementReason`, never
+   `UnknownText`.
 
    *File entry (WP-5422).* `file_entry_liveness` answers, from the
    command's record (its source instances, as `position_liveness` reads
@@ -4881,22 +4885,24 @@ The position must satisfy each step in order.
    1. the same normalised path;
    2. the same content: its decoded text has `content`, or (for a file
       that was not valid UTF-8) the bytes it was decoded from do;
-   3. the same file identity, read from the file system when the query
-      runs (`stat`, following symbolic links; Unix only). The query's
-      identity is the device and inode of the normalised path, its
-      resolved path (`realpath`) when it exists, or else its resolved
+   3. the same file identity, read from the file system (`stat`,
+      following symbolic links; Unix only). The query's identity is read
+      when the query runs: the device and inode of the normalised path,
+      its resolved path (`realpath`) when it exists, or else its resolved
       parent directory joined with its final component; for an entered
       path also the load-time key the source manager recorded for the
       matched buffer. A read buffer's identity is the load-time key the
       source manager recorded when it opened the file
       (`SourceManager::loaded_file_key`: device and inode, or the
-      canonical path) and the device and inode its path (as the command
-      line or the include search named it, joined onto the working
-      directory) resolves to now. Equal device and inode, or a load-time
-      canonical path equal to the query's normalised or resolved path,
-      make an alias: a symbolic link, a hard link and another spelling on
-      a case-insensitive file system all do, whatever their names and
-      even after the file was rewritten in place.
+      canonical path), and the device and inode and the resolved path
+      that its path (as the command line or the include search named it,
+      joined onto the working directory) resolves to at the command's
+      first `file_entry_liveness` query (below). Equal device and inode,
+      or a load-time canonical path or a read buffer's resolved path
+      equal to the query's normalised or resolved path, make an alias: a
+      symbolic link, a hard link and another spelling on a
+      case-insensitive file system all do, whatever their names and even
+      after the file was rewritten in place or replaced at its path.
 
    A file that only shares the final path component (`a/Utils.h` against
    `b/Utils.h`) with other content and another identity is no alias, so
@@ -4906,19 +4912,37 @@ The position must satisfy each step in order.
    The rule fails closed where identity is unknown (`IdentityUnknown`):
    a read buffer that kiln read from disk (or that stands for a disk file,
    such as a module file's recorded copy) whose path no longer resolves
-   on disk (deleted or moved since); the queried path existing as
+   on disk (deleted or moved before the command's first query); the
+   queried path existing as
    something other than a readable regular file, or failing `stat` other
    than with "not found"; a file an overlay created compared with a query
    that does not exist on disk; and every disk-read buffer and query on a
    target without file identities (not Unix). A buffer made in memory
    (the predefines, the command line, a virtual file such as an in-memory
    test input) read no file, so its identity is its name: it is an alias
-   only by path, by content, or when its name resolves on disk now to the
-   query's identity (or, for a query absent on disk, to the same resolved
-   spelling). A query path absent on disk can still be `NotEntered`: no
-   file there could have been read under another name unless a read
-   buffer's load-time key or resolved spelling names it, and a read
-   buffer that vanished fails closed as above.
+   only by path, by content, or when its name resolves on disk (at the
+   first query) to the query's identity (or, for a query absent on disk,
+   to the same resolved spelling). A query path absent on disk can still
+   be `NotEntered`: no file there could have been read under another name
+   unless a read buffer's load-time key or resolved spelling names it,
+   and a read buffer that vanished fails closed as above.
+
+   *Cost and caching (WP-5422).* Everything the rule reads per read
+   buffer (its normalised name, load-time key, decoded and original
+   content ids, and its device, inode and resolved paths on disk) is
+   computed once per front end and cached beside the placement index,
+   keyed like the index by the AST, the source manager and the record
+   (`Ast::placement_index`). The record and the source manager are
+   immutable once the run ends, so the cache is never invalidated; a
+   query reads only its own path from the file system (one `stat` and
+   one read, and a `realpath` when it exists). The disk identity of the
+   read buffers is captured at the command's first query and kept: a
+   read buffer that did not resolve on disk then fails closed
+   (`IdentityUnknown`) for every later query of the command, even if a
+   file reappears at its path, and one that resolved keeps the identity
+   it had, so deleting or replacing it later does not change the
+   answers. Within a file system that does not change between queries
+   the answers are those of reading every identity at each query.
 
    A header kiln looked up or lexed but never entered (a `__has_include`
    probe, an include in a skipped group, `InstanceKey::entered == false`)

@@ -14,8 +14,8 @@ use kiln_ast::Ast;
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    FileContentId, FileEntryLiveness, FileEntryUnknown as U, InstanceKey, file_entry_liveness,
-    position_liveness,
+    FileContentId, FileEntryLiveness, FileEntryUnknown as U, InstanceKey, PlacementOptions,
+    file_entry_liveness, position_liveness,
 };
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions};
@@ -24,7 +24,7 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::symbol::Interner;
 use kiln_source::{FileId, SourceManager};
 
-use super::wp5412_scope::{COMPATS, file_of, fleet, observed, off32, run};
+use super::wp5412_scope::{COMPATS, a8, file_of, fleet, observed, off32, run};
 use super::{R, before, scratch};
 
 const H: &str = "#ifndef H_H\n#define H_H\nnamespace n {\nvoid f();\n}\n#endif\n";
@@ -40,11 +40,14 @@ fn entered(n: usize) -> impl Fn(&FileEntryLiveness) -> bool {
     move |e| matches!(e, FileEntryLiveness::Entered(keys) if keys.len() == n)
 }
 
-/// The answer for `(path, text)`, the same through the `FrontEnd` method.
+/// The answer for `(path, text)`, the same through the `FrontEnd` method
+/// and when asked again (the second and third answers come from the
+/// identities cached at the unit's first query, WP-5422).
 fn entry(fe: &FrontEnd<'_, '_>, path: &str, text: &str) -> FileEntryLiveness {
     let pp = fe.pp.record().unwrap();
     let got = file_entry_liveness(fe.ast, fe.sm, pp, path, content(text));
     assert_eq!(got, fe.file_entry_liveness(path, content(text)), "{path}");
+    assert_eq!(got, file_entry_liveness(fe.ast, fe.sm, pp, path, content(text)), "{path} again");
     got
 }
 
@@ -449,15 +452,19 @@ fn case_insensitive_spelling_is_unknown() {
 
 /// A query path with no file on disk is compared by its normalised path,
 /// by content, and by the resolved path of its directory: `NotEntered`
-/// when nothing read matches. A file the command read from disk that no
-/// longer resolves there has no identity to compare: `IdentityUnknown`,
-/// never `NotEntered`. A path that is a directory is no file the caller can
-/// hold: `IdentityUnknown`.
+/// when nothing read matches. A path that is a directory is no file the
+/// caller can hold: `IdentityUnknown`. The read files' identities are
+/// captured at the unit's first query (WP-5422): a file the command read
+/// from disk that no longer resolved there then has no identity to
+/// compare, so every query of the unit answers `IdentityUnknown`, never
+/// `NotEntered`, even after a file reappears at its path; a file deleted
+/// after the first query keeps the identity it had.
 #[test]
 fn absent_query_path_and_vanished_buffers() {
+    const G: &str = "int g_v;\n";
     for compat in COMPATS {
         let unit = "#include \"g.h\"\n";
-        run_tree("wp5422-absent", compat, unit, &[("g.h", "int g_v;\n"), ("sub/s.h", H)], |fe| {
+        run_tree("wp5422-absent", compat, unit, &[("g.h", G), ("sub/s.h", H)], |fe| {
             assert_eq!(entry(fe, "absent.h", H), FileEntryLiveness::NotEntered, "{compat}");
             assert_eq!(
                 entry(fe, "sub", H),
@@ -467,11 +474,26 @@ fn absent_query_path_and_vanished_buffers() {
             std::fs::remove_file(work_dir(fe).join("g.h")).unwrap();
             assert_eq!(
                 entry(fe, "absent.h", H),
+                FileEntryLiveness::NotEntered,
+                "{compat} deleted after the first query"
+            );
+            // The entered file itself still answers from the record.
+            assert!(entered(1)(&entry(fe, "g.h", G)), "{compat}");
+        });
+        run_tree("wp5422-vanished", compat, unit, &[("g.h", G)], |fe| {
+            std::fs::remove_file(work_dir(fe).join("g.h")).unwrap();
+            assert_eq!(
+                entry(fe, "absent.h", H),
                 FileEntryLiveness::Unknown(U::IdentityUnknown),
                 "{compat} vanished"
             );
-            // The entered file itself still answers from the record.
-            assert!(entered(1)(&entry(fe, "g.h", "int g_v;\n")), "{compat}");
+            std::fs::write(work_dir(fe).join("g.h"), G).unwrap();
+            assert_eq!(
+                entry(fe, "absent.h", H),
+                FileEntryLiveness::Unknown(U::IdentityUnknown),
+                "{compat} reappeared"
+            );
+            assert!(entered(1)(&entry(fe, "g.h", G)), "{compat}");
         });
     }
 }
@@ -480,8 +502,9 @@ fn absent_query_path_and_vanished_buffers() {
 /// `-Wfatal-errors`): the rest of the main file is never preprocessed, so a
 /// header it would include shows no entry. The record says preprocessing
 /// stopped early, and every path answers `Unknown(StoppedEarly)`, never
-/// `NotEntered`, nor `Entered` with too few keys. One error without a
-/// fatal one leaves the record complete.
+/// `NotEntered`, nor `Entered` with too few keys; `position_liveness`
+/// refuses with `NoRecord`, as the placement queries do (WP-5422). One
+/// error without a fatal one leaves the record complete.
 #[test]
 fn fatal_stop_is_stopped_early() {
     const BARE: &str = "int bare_v;\n";
@@ -520,7 +543,8 @@ fn fatal_stop_is_stopped_early() {
             assert!(entered(1)(&entry(fe, "h.h", H)), "{compat}");
         });
         // The second entry of an unguarded header is cut off: no
-        // `Entered` with one key, and `position_liveness` refuses.
+        // `Entered` with one key, and `position_liveness` refuses with
+        // `NoRecord`.
         let twice = "#include \"b.h\"\nint a = nope1;\nnamespace m {\n#include \"b.h\"\n}\n";
         run(
             "wp5422-undercount",
@@ -540,7 +564,7 @@ fn fatal_stop_is_stopped_early() {
                 let file = file_of(fe, "b.h").unwrap();
                 assert_eq!(
                     position_liveness(fe.ast, fe.sm, pp, file, 0),
-                    Err(R::UnknownText),
+                    Err(R::NoRecord),
                     "{compat}"
                 );
             },
@@ -549,9 +573,9 @@ fn fatal_stop_is_stopped_early() {
 }
 
 /// An A8 query on a unit whose preprocessing stopped at a fatal error
-/// refuses (the record does not cover the unit: `NoRecord` from step 1,
-/// before the A8 gate's `UnknownText`), and so do the fleet answer and
-/// `position_liveness`.
+/// refuses with `NoRecord` (the record does not cover the unit), and so do
+/// the fleet answer and `position_liveness`: one reason on every path
+/// (WP-5422).
 #[test]
 fn a8_query_on_fatal_stop_refuses() {
     const SRC: &str = "namespace n {\nvoid a();\nvoid b();\n}\nint x = nope;\nint y = 0;\n";
@@ -565,9 +589,14 @@ fn a8_query_on_fatal_stop_refuses() {
             assert_eq!(fleet(fe, main, at), Err(R::NoRecord), "{compat}");
             assert_eq!(
                 position_liveness(fe.ast, fe.sm, pp, main, off32(at)),
-                Err(R::UnknownText),
+                Err(R::NoRecord),
                 "{compat}"
             );
+            assert_eq!(fe.position_liveness(main, off32(at)), Err(R::NoRecord), "{compat}");
+            for opts in [PlacementOptions::default(), a8()] {
+                let report = fe.placement_hazards(main, off32(at), &opts);
+                assert_eq!(report.verdict, Err(R::NoRecord), "{compat} {opts:?}");
+            }
         });
         // The same unit without the error admits the cut.
         let ok = SRC.replace("nope", "1");
@@ -792,4 +821,180 @@ fn closed_world_entered_precompiled_and_not_entered() {
         file_entry_liveness(ast, sm, pp, "h.h", h)
     });
     assert_eq!(d, FileEntryLiveness::NotEntered);
+}
+
+/// Cost of `file_entry_liveness` (WP-5422): 1000 queries against a unit
+/// that read 300 headers, half of them entered paths, half paths it never
+/// read. Run with `--ignored --nocapture`; it prints the wall time of the
+/// first query and of all 1000.
+#[test]
+#[ignore = "timing probe; run by hand"]
+fn file_entry_query_cost() {
+    const HEADERS: usize = 300;
+    const QUERIES: usize = 1000;
+    let texts: Vec<String> =
+        (0..HEADERS).map(|i| format!("#pragma once\nnamespace n{i} {{\nint v{i};\n}}\n")).collect();
+    let names: Vec<String> = (0..HEADERS).map(|i| format!("inc/h{i:03}.h")).collect();
+    let mut unit = String::new();
+    for name in &names {
+        writeln!(unit, "#include \"{name}\"").unwrap();
+    }
+    let files: Vec<(&str, &str)> =
+        names.iter().zip(&texts).map(|(n, t)| (n.as_str(), t.as_str())).collect();
+    run_tree("wp5423-cost", "-fclang-compat=22", &unit, &files, |fe| {
+        let query = |i: usize| {
+            let k = i % HEADERS;
+            if i.is_multiple_of(2) {
+                let got = fe.file_entry_liveness(&names[k], content(&texts[k]));
+                assert!(entered(1)(&got), "{} {got:?}", names[k]);
+            } else {
+                let q = format!("int q{k};\n");
+                let got = fe.file_entry_liveness(&format!("inc/q{k:03}.h"), content(&q));
+                assert_eq!(got, FileEntryLiveness::NotEntered, "q{k:03}");
+            }
+        };
+        let start = std::time::Instant::now();
+        query(0);
+        let first = start.elapsed();
+        for i in 1..QUERIES {
+            query(i);
+        }
+        let all = start.elapsed();
+        eprintln!(
+            "file_entry_liveness: {HEADERS} headers, first query {first:?}, {QUERIES} queries \
+             {all:?} ({:?} per query)",
+            all / u32::try_from(QUERIES).unwrap()
+        );
+    });
+}
+
+/// The standard headers of [`file_entry_query_cost_std_headers`].
+const STD: [&str; 66] = [
+    "algorithm",
+    "any",
+    "array",
+    "atomic",
+    "bit",
+    "bitset",
+    "cassert",
+    "cctype",
+    "cerrno",
+    "cfloat",
+    "charconv",
+    "chrono",
+    "cinttypes",
+    "climits",
+    "cmath",
+    "compare",
+    "complex",
+    "concepts",
+    "condition_variable",
+    "cstddef",
+    "cstdint",
+    "cstdio",
+    "cstdlib",
+    "cstring",
+    "ctime",
+    "cwchar",
+    "deque",
+    "exception",
+    "forward_list",
+    "fstream",
+    "functional",
+    "initializer_list",
+    "iomanip",
+    "ios",
+    "iosfwd",
+    "iostream",
+    "istream",
+    "iterator",
+    "limits",
+    "list",
+    "locale",
+    "map",
+    "memory",
+    "mutex",
+    "new",
+    "numeric",
+    "optional",
+    "ostream",
+    "queue",
+    "random",
+    "ratio",
+    "set",
+    "sstream",
+    "stack",
+    "stdexcept",
+    "string",
+    "string_view",
+    "system_error",
+    "tuple",
+    "type_traits",
+    "typeinfo",
+    "unordered_map",
+    "unordered_set",
+    "utility",
+    "variant",
+    "vector",
+];
+
+/// Cost of `file_entry_liveness` on a unit that includes 66 standard
+/// headers, against `position_liveness(<vector>)` on the same unit: an
+/// absent path, a header on disk the unit did not enter, and the entered
+/// `<vector>`. Run with `--ignored --nocapture`; it prints the first call
+/// of each (the first file-entry call builds the cached identities) and
+/// the mean of the repeats.
+#[test]
+#[ignore = "timing probe; run by hand"]
+fn file_entry_query_cost_std_headers() {
+    const REPEATS: u32 = 20;
+    let mut unit = String::new();
+    for h in STD {
+        writeln!(unit, "#include <{h}>").unwrap();
+    }
+    let files = [("other.h", "int other_v;\n")];
+    run_tree("wp5422-cost-std", "-fclang-compat=22", &unit, &files, |fe| {
+        let pp = fe.pp.record().unwrap();
+        let vector = fe
+            .sm
+            .file_ids()
+            .find(|&f| {
+                fe.sm.file_name(f).ends_with("/vector")
+                    && position_liveness(fe.ast, fe.sm, pp, f, 0)
+                        .is_ok_and(|l| !l.instances.is_empty())
+            })
+            .unwrap();
+        let vector_name = fe.sm.file_name(vector).to_owned();
+        let vector_text = fe.sm.text(vector).to_string();
+        let keyed = fe.sm.loaded_file_keys().len();
+        let time = |label: &str, f: &dyn Fn()| {
+            let start = std::time::Instant::now();
+            f();
+            let first = start.elapsed();
+            let start = std::time::Instant::now();
+            for _ in 0..REPEATS {
+                f();
+            }
+            eprintln!(
+                "  {label}: first {first:?}, mean of {REPEATS} {:?}",
+                start.elapsed() / REPEATS
+            );
+        };
+        eprintln!("{} buffers, {keyed} keyed; <vector> is {vector_name}", fe.sm.file_ids().count());
+        time("position_liveness(<vector>)", &|| {
+            assert!(position_liveness(fe.ast, fe.sm, pp, vector, 0).is_ok());
+        });
+        time("file_entry_liveness(absent)", &|| {
+            let got = fe.file_entry_liveness("absent.h", content("int absent_v;\n"));
+            assert_eq!(got, FileEntryLiveness::NotEntered);
+        });
+        time("file_entry_liveness(other.h on disk)", &|| {
+            let got = fe.file_entry_liveness("other.h", content("int other_v;\n"));
+            assert_eq!(got, FileEntryLiveness::NotEntered);
+        });
+        time("file_entry_liveness(<vector>)", &|| {
+            let got = fe.file_entry_liveness(&vector_name, content(&vector_text));
+            assert!(entered(1)(&got), "{got:?}");
+        });
+    });
 }

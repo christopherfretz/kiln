@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::{Ast, DeclId};
@@ -235,11 +236,11 @@ pub struct ObservedPlacement {
 /// # Errors
 /// [`PlacementReason::NotInUnit`] for a file the source manager does not
 /// know, [`PlacementReason::UnknownText`] for an offset past the end of the
-/// file, a command with a preprocessing error or whose preprocessing stopped
-/// early at a fatal error ([`PpRecord::stopped_early`]), or an instance
-/// without a key,
-/// and [`PlacementReason::NoRecord`] for an unusable record. A command
-/// without an answer is never one in which the position is dead.
+/// file, a command with a preprocessing error, or an instance without a
+/// key, and [`PlacementReason::NoRecord`] for an unusable record, including
+/// one whose preprocessing stopped early at a fatal error
+/// ([`PpRecord::stopped_early`]). A command without an answer is never one
+/// in which the position is dead.
 pub fn position_liveness(
     ast: &Ast,
     sm: &SourceManager,
@@ -252,7 +253,12 @@ pub fn position_liveness(
         return Err(PlacementReason::UnknownText);
     }
     check_record_flags(pp.gaps())?;
-    if pp.has_preprocessing_error() || pp.stopped_early() {
+    // A record that stopped early does not cover the unit: one reason on
+    // every path, as step 1 (WP-5422).
+    if pp.stopped_early() {
+        return Err(PlacementReason::NoRecord);
+    }
+    if pp.has_preprocessing_error() {
         return Err(PlacementReason::UnknownText);
     }
     let index = ast
@@ -359,8 +365,10 @@ pub enum FileEntryUnknown {
 /// line directive whose name has the same final path component (a line
 /// marker carries no bytes to compare); anything else not proved is
 /// [`FileEntryLiveness::Unknown`]. File identity is read from the file
-/// system when the query runs (Unix only; elsewhere it is unknown, which
-/// fails closed); see spec/ast.md §4.3.1 for the exact rule.
+/// system (Unix only; elsewhere it is unknown, which fails closed): the
+/// queried path's at each query, the read buffers' once per front end, at
+/// its first query, cached with the placement index (WP-5422); see
+/// spec/ast.md §4.3.1 for the exact rule.
 #[must_use]
 pub fn file_entry_liveness(
     ast: &Ast,
@@ -400,31 +408,17 @@ fn entry_liveness(
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(U::NoRecord)?;
-    let mut matched =
-        sm.file_ids().filter(|&f| normalized_name(sm, sm.file_name(f)).is_some_and(|n| n == query));
+    let cache = index.file_entry(|| ReadBuffers::new(sm, pp, index));
+    let mut matched = cache.named(sm, &query);
     let file = matched.next();
     if matched.next().is_some() || file.is_some_and(|f| !has_stable_name(sm, f)) {
         return Err(U::UnstableName);
     }
-    let embedded: Vec<FileId> = pp
-        .incs()
-        .iter()
-        .filter(|r| matches!(r.outcome, IncOutcome::Embedded))
-        .filter_map(|r| r.file)
-        .collect();
     // Every other buffer the record shows read: entered, precompiled or
     // embedded.
-    let others: Vec<FileId> = index
-        .sources
-        .files
-        .iter()
-        .filter(|(_, s)| !s.instances.is_empty() || s.precompiled)
-        .map(|(&f, _)| f)
-        .chain(embedded.iter().copied())
-        .filter(|&f| Some(f) != file)
-        .collect();
+    let others = || cache.read.iter().filter(|b| Some(b.file) != file);
     if let Some(file) = file {
-        if embedded.contains(&file) {
+        if cache.embedded.contains(&file) {
             return Err(U::Embedded);
         }
         let source = index.sources.files.get(&file);
@@ -437,12 +431,15 @@ fn entry_liveness(
             return Err(U::Precompiled);
         }
         if !bases.is_empty() {
-            if FileContentId::of(sm, file) != Some(content) {
+            let own = cache.buffer(file);
+            let text = own.map_or_else(|| FileContentId::of(sm, file), |b| b.text(sm));
+            if text != Some(content) {
                 return Err(U::ContentMismatch);
             }
-            let target = Identity::of_query(&query).with_loaded(sm, file);
-            for &other in &others {
-                if has_content(sm, other, content) || target.aliases(sm, other)? {
+            let loaded = own.map_or_else(|| sm.loaded_file_key(file), |b| b.key(sm).cloned());
+            let target = Identity::of_query(&query).with_loaded(loaded);
+            for other in others() {
+                if other.has_content(sm, content) || target.aliases(sm, other)? {
                     return Err(U::PathAlias);
                 }
             }
@@ -459,7 +456,7 @@ fn entry_liveness(
             return Err(U::Precompiled);
         }
     }
-    prove_not_entered(sm, pp, index, &query, &others, content)?;
+    prove_not_entered(sm, pp, cache, &query, others(), content)?;
     Ok(Vec::new())
 }
 
@@ -468,29 +465,19 @@ fn entry_liveness(
 /// holding `content`, no read file (`others`) with the same path, the same
 /// bytes or the same file identity, and no line directive naming a file
 /// with the same final path component.
-fn prove_not_entered(
+fn prove_not_entered<'c>(
     sm: &SourceManager,
     pp: &PpRecord,
-    index: &PlacementIndex,
+    cache: &ReadBuffers,
     query: &Path,
-    others: &[FileId],
+    others: impl Iterator<Item = &'c ReadBuffer>,
     content: FileContentId,
 ) -> Result<(), FileEntryUnknown> {
     use FileEntryUnknown as U;
     if !pp.gaps().is_empty() {
         return Err(U::RecordGap);
     }
-    if sm.has_snapshot_prefix()
-        || !pp.prefix_main_files().is_empty()
-        || !pp.images().is_empty()
-        || pp.incs().iter().any(|r| matches!(r.outcome, IncOutcome::Imported))
-        || index.sources.files.values().any(|s| {
-            s.precompiled
-                || s.instances
-                    .iter()
-                    .any(|&b| sm.is_snapshot_prefix_loc(b) || sm.is_partial_entry(b))
-        })
-    {
+    if cache.precompiled {
         return Err(U::Precompiled);
     }
     // The file the caller holds is the one on disk at the path: other
@@ -508,9 +495,11 @@ fn prove_not_entered(
     // same path, the same bytes or the same file identity on disk; a same
     // final path component alone (`a/Utils.h` against `b/Utils.h`) is no
     // alias.
-    let same_path = |name: &str| normalized_name(sm, name).is_some_and(|n| n == query);
-    for &f in others {
-        if same_path(sm.file_name(f)) || has_content(sm, f, content) || target.aliases(sm, f)? {
+    for other in others {
+        if other.name.as_deref() == Some(query)
+            || other.has_content(sm, content)
+            || target.aliases(sm, other)?
+        {
             return Err(U::PathAlias);
         }
     }
@@ -518,32 +507,216 @@ fn prove_not_entered(
     // to the working directory of whatever produced the text, so it stays
     // fail-closed on the final path component.
     let leaf = query.file_name();
-    let same_leaf =
-        |name: &str| normalized_name(sm, name).is_some_and(|n| n == query || n.file_name() == leaf);
-    let line_named = sm.file_ids().filter(|&f| sm.has_line_directives(f)).any(|f| {
-        sm.line_directives(f).iter().any(|(_, _, name)| name.as_deref().is_some_and(same_leaf))
-    });
-    if line_named {
+    if cache.line_named(sm, |n| n == query || n.file_name() == leaf) {
         return Err(U::LineDirective);
     }
     Ok(())
 }
 
-/// Whether `file` holds `content`, as decoded text or as the bytes it was
-/// decoded from; the length is compared first, so most files are not
-/// hashed.
-fn has_content(sm: &SourceManager, file: FileId, content: FileContentId) -> bool {
-    if !sm.is_loaded(file) {
-        return false;
+/// What [`file_entry_liveness`] reads about the buffers of one command,
+/// computed once per front end, at its first query, and cached beside the
+/// placement index (WP-5422). The record and the source manager do not
+/// change after the run; the disk identities are those of the first query.
+struct ReadBuffers {
+    /// The buffers the source manager held when the cache was built (the
+    /// first `files` file ids), by normalised name, in file order.
+    by_name: FxHashMap<PathBuf, Vec<FileId>>,
+    files: usize,
+    /// The normalised names of the `#line` directives and line markers of
+    /// those buffers.
+    line_names: Vec<PathBuf>,
+    /// The files the command embeds.
+    embedded: Vec<FileId>,
+    /// Every buffer the record shows read (entered, precompiled or
+    /// embedded), in the order the proof visits them.
+    read: Vec<ReadBuffer>,
+    /// `read` positions by file.
+    by_file: FxHashMap<FileId, usize>,
+    /// Whether the command has any precompiled input: a restored snapshot
+    /// prefix, a prefix main file, a module image, an imported header unit
+    /// or a partial location table.
+    precompiled: bool,
+}
+
+impl ReadBuffers {
+    fn new(sm: &SourceManager, pp: &PpRecord, index: &PlacementIndex) -> Self {
+        let mut by_name: FxHashMap<PathBuf, Vec<FileId>> = FxHashMap::default();
+        let mut line_names = Vec::new();
+        let mut files = 0;
+        for f in sm.file_ids() {
+            files += 1;
+            if let Some(name) = normalized_name(sm, sm.file_name(f)) {
+                by_name.entry(name).or_default().push(f);
+            }
+            if sm.has_line_directives(f) {
+                line_names.extend(
+                    sm.line_directives(f)
+                        .into_iter()
+                        .filter_map(|(_, _, name)| normalized_name(sm, name.as_deref()?)),
+                );
+            }
+        }
+        let embedded: Vec<FileId> = pp
+            .incs()
+            .iter()
+            .filter(|r| matches!(r.outcome, IncOutcome::Embedded))
+            .filter_map(|r| r.file)
+            .collect();
+        // One pass over the manager's load-time identity map: asking it
+        // per buffer scans every key each time.
+        let keys: FxHashMap<FileId, kiln_source::LoadedFileKey> =
+            sm.loaded_file_keys().into_iter().collect();
+        let read: Vec<ReadBuffer> = index
+            .sources
+            .files
+            .iter()
+            .filter(|(_, s)| !s.instances.is_empty() || s.precompiled)
+            .map(|(&f, _)| f)
+            .chain(embedded.iter().copied())
+            .map(|f| ReadBuffer::new(sm, f, keys.get(&f)))
+            .collect();
+        let mut by_file = FxHashMap::default();
+        for (i, b) in read.iter().enumerate() {
+            by_file.entry(b.file).or_insert(i);
+        }
+        let precompiled = sm.has_snapshot_prefix()
+            || !pp.prefix_main_files().is_empty()
+            || !pp.images().is_empty()
+            || pp.incs().iter().any(|r| matches!(r.outcome, IncOutcome::Imported))
+            || index.sources.files.values().any(|s| {
+                s.precompiled
+                    || s.instances
+                        .iter()
+                        .any(|&b| sm.is_snapshot_prefix_loc(b) || sm.is_partial_entry(b))
+            });
+        ReadBuffers { by_name, files, line_names, embedded, read, by_file, precompiled }
     }
-    if sm.file_len(file) == Some(content.len) && FileContentId::of(sm, file) == Some(content) {
-        return true;
+
+    /// The buffers named `query` after normalisation, in file order: those
+    /// the cache saw, then any buffer created since.
+    fn named<'a>(
+        &'a self,
+        sm: &'a SourceManager,
+        query: &'a Path,
+    ) -> impl Iterator<Item = FileId> + 'a {
+        let later = sm
+            .file_ids()
+            .skip(self.files)
+            .filter(move |&f| normalized_name(sm, sm.file_name(f)).is_some_and(|n| n == query));
+        self.by_name.get(query).into_iter().flatten().copied().chain(later)
     }
-    !sm.load_report(file).is_clean()
-        && sm.original_bytes(file).is_some_and(|b| {
-            u32::try_from(b.len()) == Ok(content.len)
-                && kiln_source::hash::content_hash(&b) == content.hash
-        })
+
+    /// Whether the normalised name of a `#line` directive or line marker
+    /// satisfies `pred`: those the cache saw, then those of any buffer
+    /// created since.
+    fn line_named(&self, sm: &SourceManager, pred: impl Fn(&Path) -> bool) -> bool {
+        self.line_names.iter().any(|n| pred(n))
+            || sm
+                .file_ids()
+                .skip(self.files)
+                .filter(|&f| sm.has_line_directives(f))
+                .flat_map(|f| sm.line_directives(f))
+                .filter_map(|(_, _, name)| normalized_name(sm, name.as_deref()?))
+                .any(|n| pred(&n))
+    }
+
+    fn buffer(&self, file: FileId) -> Option<&ReadBuffer> {
+        self.by_file.get(&file).map(|&i| &self.read[i])
+    }
+}
+
+/// One buffer the command read, with its identity facts.
+struct ReadBuffer {
+    file: FileId,
+    /// Its normalised name.
+    name: Option<PathBuf>,
+    /// An in-memory buffer (a virtual file, not a recorded copy of a disk
+    /// file): it read no file.
+    virtual_buffer: bool,
+    /// Its path on disk at the first query.
+    disk: BufferDisk,
+    /// The load-time key (`SourceManager::loaded_file_key`), set when the
+    /// cache is built for a buffer loaded then, else once it is loaded.
+    key: OnceLock<Option<kiln_source::LoadedFileKey>>,
+    /// The `FileContentId` of its decoded text, once loaded.
+    text: OnceLock<Option<FileContentId>>,
+    /// The `FileContentId` of the bytes its text was decoded from, when
+    /// they differ from the text (`None` for a clean load), once loaded.
+    bytes: OnceLock<Option<FileContentId>>,
+}
+
+/// What the path of a read buffer (its disk path, else its normalised
+/// name) resolved to at the first query.
+enum BufferDisk {
+    /// The buffer has no path.
+    NoPath,
+    /// The path resolved to a file with this device and inode and this
+    /// resolved path (`realpath`).
+    Found { id: (u64, u64), resolved: Option<PathBuf> },
+    /// The path did not resolve; its resolved spelling (resolved parent
+    /// directory and final component).
+    Missing { resolved: Option<PathBuf> },
+}
+
+impl ReadBuffer {
+    fn new(sm: &SourceManager, file: FileId, key: Option<&kiln_source::LoadedFileKey>) -> Self {
+        let name = normalized_name(sm, sm.file_name(file));
+        let virtual_buffer =
+            sm.file_origin(file) == kiln_source::FileOrigin::Virtual && sm.file_matches_disk(file);
+        let disk = match sm.disk_path(file).or_else(|| name.clone()) {
+            None => BufferDisk::NoPath,
+            Some(path) => match disk_id(&path) {
+                Some(id) => BufferDisk::Found { id, resolved: std::fs::canonicalize(&path).ok() },
+                None => BufferDisk::Missing { resolved: resolved_spelling(&path) },
+            },
+        };
+        ReadBuffer {
+            file,
+            name,
+            virtual_buffer,
+            disk,
+            key: if sm.is_loaded(file) { OnceLock::from(key.cloned()) } else { OnceLock::new() },
+            text: OnceLock::new(),
+            bytes: OnceLock::new(),
+        }
+    }
+
+    /// The load-time key the source manager recorded for the buffer.
+    fn key(&self, sm: &SourceManager) -> Option<&kiln_source::LoadedFileKey> {
+        if !sm.is_loaded(self.file) {
+            return None;
+        }
+        self.key.get_or_init(|| sm.loaded_file_key(self.file)).as_ref()
+    }
+
+    /// The `FileContentId` of the decoded text.
+    fn text(&self, sm: &SourceManager) -> Option<FileContentId> {
+        if !sm.is_loaded(self.file) {
+            return FileContentId::of(sm, self.file);
+        }
+        *self.text.get_or_init(|| FileContentId::of(sm, self.file))
+    }
+
+    /// Whether the buffer holds `content`, as decoded text or as the bytes
+    /// it was decoded from; the length is compared first, so most buffers
+    /// are not hashed.
+    fn has_content(&self, sm: &SourceManager, content: FileContentId) -> bool {
+        if !sm.is_loaded(self.file) {
+            return false;
+        }
+        if sm.file_len(self.file) == Some(content.len) && self.text(sm) == Some(content) {
+            return true;
+        }
+        let bytes = self.bytes.get_or_init(|| {
+            if sm.load_report(self.file).is_clean() {
+                return None;
+            }
+            let b = sm.original_bytes(self.file)?;
+            let len = u32::try_from(b.len()).ok()?;
+            Some(FileContentId { len, hash: kiln_source::hash::content_hash(&b) })
+        });
+        *bytes == Some(content)
+    }
 }
 
 /// What the file system shows at the queried path when the query runs.
@@ -583,8 +756,8 @@ impl Identity {
         Identity { lexical: query.to_path_buf(), resolved, disk, loaded: None }
     }
 
-    fn with_loaded(mut self, sm: &SourceManager, file: FileId) -> Self {
-        self.loaded = sm.loaded_file_key(file);
+    fn with_loaded(mut self, loaded: Option<kiln_source::LoadedFileKey>) -> Self {
+        self.loaded = loaded;
         self
     }
 
@@ -602,37 +775,38 @@ impl Identity {
             || matches!(&self.loaded, Some(kiln_source::LoadedFileKey::Canonical(c)) if c == p)
     }
 
-    /// Whether the read buffer `file` could be the queried file under
-    /// another name, by file identity: its load-time key or its identity
-    /// on disk now against the query's. `Err(IdentityUnknown)` when `file`
-    /// was read from disk but no longer resolves there, or is an overlay's
-    /// creation compared with a query that is not on disk. A buffer made
-    /// in memory (the predefines, a virtual file) read no file, so only a
-    /// name that resolves on disk now can make it one.
-    fn aliases(&self, sm: &SourceManager, file: FileId) -> Result<bool, FileEntryUnknown> {
+    /// Whether the read buffer `b` could be the queried file under
+    /// another name, by file identity: its load-time key, or the identity
+    /// its path had on disk at the first query, against the query's.
+    /// `Err(IdentityUnknown)` when `b` was read from disk but did not
+    /// resolve there at the first query, or is an overlay's creation
+    /// compared with a query that is not on disk. A buffer made in memory
+    /// (the predefines, a virtual file) read no file, so only a name that
+    /// resolved on disk can make it one.
+    fn aliases(&self, sm: &SourceManager, b: &ReadBuffer) -> Result<bool, FileEntryUnknown> {
         use kiln_source::LoadedFileKey as K;
-        let loaded = sm.loaded_file_key(file);
-        match &loaded {
+        let loaded = b.key(sm);
+        match loaded {
             Some(K::Disk(dev, ino)) if self.id() == Some((*dev, *ino)) => return Ok(true),
             Some(K::Canonical(p)) if self.is_path(p) => return Ok(true),
             _ => {}
         }
         let created = matches!(loaded, Some(K::OverlayCreated(_)));
-        let in_memory = created
-            || (sm.file_origin(file) == kiln_source::FileOrigin::Virtual
-                && sm.file_matches_disk(file));
-        let Some(path) = sm.disk_path(file).or_else(|| normalized_name(sm, sm.file_name(file)))
-        else {
-            return if in_memory { Ok(false) } else { Err(FileEntryUnknown::IdentityUnknown) };
-        };
-        match disk_id(&path) {
-            Some(id) => Ok(self.id() == Some(id)),
-            None if created && self.id().is_none() => Err(FileEntryUnknown::IdentityUnknown),
-            None if in_memory => {
-                Ok(self.id().is_none()
-                    && resolved_spelling(&path).is_some_and(|p| self.is_path(&p)))
+        let in_memory = created || b.virtual_buffer;
+        match &b.disk {
+            BufferDisk::NoPath if in_memory => Ok(false),
+            BufferDisk::Found { id, resolved } => {
+                Ok(self.id() == Some(*id) || resolved.as_deref().is_some_and(|p| self.is_path(p)))
             }
-            None => Err(FileEntryUnknown::IdentityUnknown),
+            BufferDisk::Missing { .. } if created && self.id().is_none() => {
+                Err(FileEntryUnknown::IdentityUnknown)
+            }
+            BufferDisk::Missing { resolved } if in_memory => {
+                Ok(self.id().is_none() && resolved.as_deref().is_some_and(|p| self.is_path(p)))
+            }
+            BufferDisk::NoPath | BufferDisk::Missing { .. } => {
+                Err(FileEntryUnknown::IdentityUnknown)
+            }
         }
     }
 }
@@ -736,7 +910,10 @@ pub(super) fn observe(
     opening: DeclId,
     outer: DeclId,
 ) -> Result<ObservedPlacement, PlacementReason> {
-    if pp.has_preprocessing_error() || pp.stopped_early() {
+    if pp.stopped_early() {
+        return Err(PlacementReason::NoRecord);
+    }
+    if pp.has_preprocessing_error() {
         return Err(PlacementReason::UnknownText);
     }
     let name = sm.file_name(file);

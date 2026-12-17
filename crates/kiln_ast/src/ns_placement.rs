@@ -109,6 +109,8 @@ pub struct PlacementIndex {
     /// Shared independently by configuration and annotation proofs.
     macro_closure: AnyCache,
     text_shape: AnyCache,
+    /// Per-buffer file identities of the driver's file-entry query.
+    file_entry: AnyCache,
 }
 
 impl Ast {
@@ -216,6 +218,7 @@ impl PlacementIndex {
             config_scope: AnyCache::default(),
             macro_closure: AnyCache::default(),
             text_shape: AnyCache::default(),
+            file_entry: AnyCache::default(),
         }
     }
 
@@ -246,6 +249,16 @@ impl PlacementIndex {
             .get_or_init(|| Box::new(init()))
             .downcast_ref::<T>()
             .expect("PlacementIndex::text_shape called with inconsistent cache type")
+    }
+
+    /// The driver's per-buffer file identities for its file-entry query,
+    /// computed at the first query of the unit and kept with this index.
+    pub fn file_entry<T: Send + Sync + 'static>(&self, init: impl FnOnce() -> T) -> &T {
+        self.file_entry
+            .0
+            .get_or_init(|| Box::new(init()))
+            .downcast_ref::<T>()
+            .expect("PlacementIndex::file_entry called with inconsistent cache type")
     }
 
     /// Innermost scope at the file position.

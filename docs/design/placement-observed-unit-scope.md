@@ -244,8 +244,8 @@ or a file with its final path component); anything else is
 `Unknown` with its reason, which the caller treats as a missing answer (C2). A unit whose parser
 stopped at a fatal error (the error limit, `-Wfatal-errors`) never preprocessed the rest of its main
 file, so its record says `PpRecord::stopped_early` and every path is `Unknown(StoppedEarly)`;
-`position_liveness` refuses it with `UnknownText` and the placement queries (A8 included) with
-`NoRecord`, since the instances after the stop are missing. A command that reads
+`position_liveness` and the placement queries (A8 included) refuse it with `NoRecord` (one reason
+on every path), since the instances after the stop are missing. A command that reads
 the header only through `-include-pch` is `Unknown(Precompiled)`, and so is any command with a
 precompiled prefix for a file it does not show entered (`Unknown(RecordGap)` when the prefix's
 record was not carried). A header that was only probed
@@ -254,8 +254,11 @@ read. The same path with other content is `Unknown(ContentMismatch)`, and so is 
 whose file on disk holds other bytes than the caller's. Another read file is an alias of the path
 (`Unknown(PathAlias)`) when it has the same normalised path, the same bytes, or the same file
 identity on disk: the device and inode or the resolved path, from the load-time key the source
-manager recorded and from `stat` when the query runs, so a symbolic link, a hard link or another
-spelling on a case-insensitive file system is caught even after the file was rewritten. A read
+manager recorded and from `stat`, so a symbolic link, a hard link or another spelling on a
+case-insensitive file system is caught even after the file was rewritten. A query reads only its own
+path from disk: the read buffers' identities and content ids are computed once per front end, at its
+first query, and cached beside the placement index; a buffer that did not resolve then
+stays `IdentityUnknown` for the command. A read
 header that only shares the final path component (`a/Utils.h` against `b/Utils.h`) with other bytes
 and another identity does not block `NotEntered`. Where identity cannot be shown (a file read from
 disk that no longer resolves, a query path that is no readable regular file, no file identities off
