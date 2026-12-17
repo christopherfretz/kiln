@@ -7,6 +7,8 @@
 //! caller that asks every command of a closed build compares the answers
 //! (the agreement rule of the design note).
 
+use std::fmt;
+
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::{Ast, DeclId};
 use kiln_pp::{CondIx, CondKind, CondOutcome, IncContext, PpRecord};
@@ -86,6 +88,68 @@ pub struct ArmObservation {
     pub arm: PlacementHazardArm,
     /// The arm's position relative to the cut.
     pub order: CutOrder,
+}
+
+/// All arms of one conditional chain, as observed in one instance
+/// (WP-5416).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ChainObservation {
+    /// The instance the chain was observed in.
+    pub instance: InstanceKey,
+    /// The chain's opening directive.
+    pub opener: PlacementSite,
+    /// Every arm of the chain (an implicit `#else` included), each with its
+    /// liveness in `instance`.
+    pub arms: Vec<PlacementHazardArm>,
+    /// The chain's position relative to the cut.
+    pub order: CutOrder,
+}
+
+/// What a unit must observe for an A8 record to hold there without the
+/// agreement rule (WP-5416). The agreement rule implies every obligation;
+/// the narrower forms let a caller sort its assumptions into uniform and
+/// varying ones by comparing answers.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ObservedObligation {
+    /// Holds in a unit whose answer reports an equal observation for this
+    /// chain in the instance with the same anchored key.
+    ChainState(ChainObservation),
+    /// Holds in a unit that reports the same include site, in the instance
+    /// with the same anchored key, entered or skipped alike.
+    ///
+    /// Reserved: kiln does not produce it yet (WP-5416), so a caller must
+    /// not expect it; a finding about one include directive records
+    /// [`ObservedObligation::Agreement`], which is always sound. The variant
+    /// exists so that producing it later is no API break.
+    IncludeState {
+        /// The instance that holds the include directive.
+        instance: InstanceKey,
+        /// The include directive.
+        site: PlacementSite,
+        /// Whether the unit entered a file at `site` in `instance`.
+        entered: bool,
+        /// The directive's position relative to the cut.
+        order: CutOrder,
+    },
+    /// Nothing narrower can be stated: covered by the agreement rule only.
+    Agreement,
+}
+
+/// The A8 part of one hazard-report finding (WP-5416): where it was raised
+/// and what a unit must observe for it to hold.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ObservedHazard {
+    /// The instance of the raising site; `None` for a finding with no site
+    /// in source text.
+    pub instance: Option<InstanceKey>,
+    /// The raising site's position relative to the cut (`Encloses` for a
+    /// finding about the whole unit or a whole instance on the cut's
+    /// includer path).
+    pub order: CutOrder,
+    /// The narrowest obligation kiln can state for this finding.
+    pub obligation: ObservedObligation,
+    /// `true` when fleet scope would refuse on this finding.
+    pub demoted: bool,
 }
 
 /// One enclosing namespace opening of a cut, as physical tokens.
@@ -291,12 +355,12 @@ fn liveness_in(
 }
 
 /// Entered instances per file name, over every buffer with that name.
-struct InstanceCounts<'a> {
+pub(super) struct InstanceCounts<'a> {
     by_name: FxHashMap<&'a str, usize>,
 }
 
 impl<'a> InstanceCounts<'a> {
-    fn new(sm: &'a SourceManager, index: &PlacementIndex) -> Self {
+    pub(super) fn new(sm: &'a SourceManager, index: &PlacementIndex) -> Self {
         let mut by_name = FxHashMap::default();
         for (&file, entry) in &index.sources.files {
             *by_name.entry(sm.file_name(file)).or_default() += entry.instances.len();
@@ -312,7 +376,7 @@ impl<'a> InstanceCounts<'a> {
 /// The key of the entered instance starting at `base`: the directives that
 /// entered it out to the main file, and the anchor (spec/ast.md §4.3.1).
 /// `None` when the walk breaks before the main file or the predefines.
-fn instance_key(
+pub(super) fn instance_key(
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
@@ -320,9 +384,41 @@ fn instance_key(
     base: Loc,
 ) -> Option<InstanceKey> {
     let (file, _) = sm.offset_of(base)?;
-    let mut path = Vec::new();
-    let mut anchor = 0;
-    let mut cur = base;
+    key_from(sm, pp, index, counts, sm.file_name(file).to_owned(), Vec::new(), 0, base, true)
+}
+
+/// The key of header `file`, which kiln lexed but the command never
+/// entered, reached through the skipped include directive `site` whose `#`
+/// is `hash` in an entered instance (WP-5416). The anchor rule is the one of
+/// an entered key: `site` lies in the instance that holds `hash`.
+pub(super) fn unentered_key(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    counts: &InstanceCounts<'_>,
+    file: String,
+    hash: Loc,
+    site: PlacementSite,
+) -> Option<InstanceKey> {
+    let (parent, _) = sm.entry_bounds(hash)?;
+    let (parent_file, _) = sm.offset_of(parent)?;
+    let anchor = u32::from(counts.unique(sm.file_name(parent_file)));
+    key_from(sm, pp, index, counts, file, vec![site], anchor, parent, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn key_from(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    counts: &InstanceCounts<'_>,
+    file: String,
+    mut path: Vec<PlacementSite>,
+    mut anchor: u32,
+    start: Loc,
+    entered: bool,
+) -> Option<InstanceKey> {
+    let mut cur = start;
     while let Some(directive) = index.sources.entries.get(&cur) {
         let hash = sm.expansion_loc(directive.lo);
         let (parent, _) = sm.entry_bounds(hash).filter(|&(p, _)| p < cur)?;
@@ -341,7 +437,7 @@ fn instance_key(
     if !at_root {
         return None;
     }
-    Some(InstanceKey { file: sm.file_name(file).to_owned(), path, anchor, entered: true })
+    Some(InstanceKey { file, path, anchor, entered })
 }
 
 fn directive_site(sm: &SourceManager, lo: Loc, hi: Loc) -> Option<PlacementSite> {
@@ -460,4 +556,51 @@ fn witness_openings(
             })
         })
         .collect()
+}
+
+impl fmt::Display for CutOrder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Before => "before",
+            Self::Encloses => "encloses",
+            Self::After => "after",
+        })
+    }
+}
+
+impl fmt::Display for InstanceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.file)?;
+        for site in &self.path {
+            write!(f, " <- {site}")?;
+        }
+        write!(f, " anchor={}", self.anchor)?;
+        if !self.entered {
+            f.write_str(" unentered")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for ObservedHazard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}", self.order)?;
+        if let Some(instance) = &self.instance {
+            write!(f, " in [{instance}]")?;
+        }
+        match &self.obligation {
+            ObservedObligation::ChainState(chain) => {
+                write!(f, " chain-state {} {} [{}]", chain.opener, chain.order, chain.instance)?;
+            }
+            ObservedObligation::IncludeState { instance, site, entered, order } => {
+                let state = if *entered { "entered" } else { "skipped" };
+                write!(f, " include-state {site} {state} {order} [{instance}]")?;
+            }
+            ObservedObligation::Agreement => f.write_str(" agreement")?,
+        }
+        if self.demoted {
+            f.write_str(" demoted")?;
+        }
+        f.write_str(")")
+    }
 }

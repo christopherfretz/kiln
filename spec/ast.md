@@ -3047,6 +3047,10 @@ live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
 offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
 a position in every entered instance of its file, for refused cuts too, and
 return `NoRecord` or `UnknownText` where an A8 answer would fail closed.
+Under A8 every finding of an admitted hazard report carries
+`PlacementHazard::observed: Some(ObservedHazard)` (instance, `CutOrder`,
+`ObservedObligation`, `demoted`; WP-5416, §4.3.1; `IncludeState` is reserved
+and not produced yet); it is `None` under fleet scope and on a refused report.
 A `RequalSession` built with A8 options (any constructor below that takes
 `PlacementOptions`) certifies its placements, split cuts, added
 using-directives and directive-pair guards with the observed claim: step 7
@@ -4825,6 +4829,65 @@ The position must satisfy each step in order.
    directive or comment. Nothing is transferred between commands.
    `placement_hazards` under A8 reports the A8 verdict and keeps the step-7
    findings as records waived by `A8-observed-unit`.
+
+   *Records (WP-5416).* On an admitted A8 cut the report runs the fleet
+   step-7 walk with the caller's A5, A6 and A7 policies and gives every
+   finding `PlacementHazard::observed: Some(ObservedHazard)`. A finding the
+   fleet claim refuses on is *demoted*: its `waived_by` becomes
+   `A8-observed-unit` and `demoted` is true; a finding the fleet claim
+   waives keeps its waiver and receipt. `instance` is the `InstanceKey` of
+   the instance that raised the finding: for a site in a header kiln lexed
+   but the command never entered, a key with `entered: false` whose path
+   starts at the skipped include in its entered includer; an inclusion that
+   a guard or `#pragma once` skips is no instance, and a finding there
+   belongs to the includer; `None` for a finding about the whole command
+   (an image, a command-line or prefix check). `order` is the `CutOrder` of
+   the raising site in unit order: `Encloses` for an include directive on
+   the cut's includer path, for an instance on that path, for a chain whose
+   opener precedes the cut and whose `#endif` does not (a cut at the `#` of
+   the `#endif` lies in the group), and for any site of such a chain;
+   `Before` for a site, an instance or a chain that ends before the cut;
+   `After` at or after it. A guard-skipped re-entry is ordered at its
+   include directive. `obligation` is the narrowest observation the finding
+   depends on, never narrower than what the command observed:
+   `ChainState` when the finding depends on its witness chain alone, the
+   chain is closed, every arm is identifiable and listed with its liveness in the raising instance (not
+   command-wide), the instance is anchored, the file name is stable, the
+   chain is not `After` and its A6 receipt names no target outside the
+   chain; otherwise `Agreement`, which the agreement rule always
+   discharges. A finding depends on its witness chain alone when it is
+   raised at a directive of that chain (the opener, an `#elif` or `#else`,
+   or the `#endif` that stands for an implicit `#else`) in the chain's own
+   instance. A finding raised anywhere else records `Agreement`, even
+   inside the chain: a mention of an unstable macro or an `#include` whose
+   operand is a macro has as its witness only the first chain that made
+   the macro unstable, and the macro, a macro its expansion reads, or a
+   chain nested before the mention can have other conditional sources that
+   the witness does not name. A finding whose macro closure has a single
+   conditional source would also depend on that chain alone; kiln does not
+   compute that closure, so such a finding records `Agreement` too. A
+   nested chain's own findings carry their own obligations. `IncludeState`
+   is reserved and not produced yet: a finding about an include directive
+   records `Agreement`. A finding ordered
+   `After` has no narrower obligation. An `Unknown` A5 or A6 dependency
+   gives `Agreement`, except when the finding is raised at a directive of
+   its witness chain (as above) and its own arm is not taken in the
+   observed instance; then the finding may still record `ChainState`. This
+   is sound because a dead arm in the observed instance contributes no text
+   to that instance, so its unresolved names (a macro the arm would expand,
+   an arm kiln cannot identify inside it) cannot affect the instance; a
+   unit with an equal `ChainState` for that instance has the arm dead as
+   well and reads none of its text either. The exception needs the
+   raising site at the chain's directive: a finding raised elsewhere can
+   depend on text the dead arm does not cover. There is one obligation per
+   finding: a finding whose receipt spans several include sites records
+   `Agreement`. Under A8 two findings of different instances are never
+   merged, and A5 provenance names are read from the finding's own chain.
+   Records never change a verdict: the report verdict equals the
+   `_with_options` verdict. A refused A8 report has the single refusing
+   finding and no record (`observed: None`), and kiln computes none; under
+   fleet scope `observed` is `None` and the report, `Display` included, is
+   unchanged.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,
