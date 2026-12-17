@@ -135,6 +135,11 @@ pub use using_directive_openings::{
     NamespaceAliasDependency, NamespaceOpening, UsingDirectiveOpeningError,
     UsingDirectiveOpeningIndex, UsingDirectiveOpenings, WrittenNamespaceOpenings,
 };
+mod using_directive_witnesses;
+pub use using_directive_witnesses::{
+    DirectiveLookup, DirectiveWitness, DirectiveWitnessGap, DirectiveWitnessUnknown,
+    MovedDeclarations, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
+};
 pub mod version;
 pub mod x86_features;
 pub mod x86_targets;

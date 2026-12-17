@@ -22852,6 +22852,113 @@ declaration images. Native snapshots require the qualified route origins
 policy and older declaration images are declined. The route fields keep
 their existing layout.
 
+#### 18.16.7 Using-directive witnesses (WP-5410)
+
+`UsingDirectiveWitnessIndex::new(ast, sm, moved)` prepares queries over
+a completed parse that recorded written references. `moved` is a set of
+declarations (`MovedDeclarations::Decls`, compared by first declaration)
+or a set of identity keys (`MovedDeclarations::Keys`, compared with
+`decl_identity_key` of this parse's declarations under the same optional
+namespace rule, §18.12.9). `query(directive)` takes the `DeclId` of one
+namespace or block-scope `UsingDirective` as written. The `enclosing`
+declaration of a `UsingDirective` row (§18.4) gives it, and so does the
+directive index (§18.17.3). The query answers one of two things:
+
+- `Exact(witnesses)` lists every lookup of the unit that found a moved
+  declaration through the directive. An empty list means that no lookup
+  did. The list is never a sample.
+- `Unknown(gaps)` lists every lookup that may have used the directive but
+  has no route evidence, each with a reason. It holds no witnesses,
+  because the witness list would be incomplete.
+
+A witness names the lookup (`DirectiveLookup`), the declaration that
+lookup found (including a using-shadow), the moved declaration, the
+directives on the route in lookup order, and whether the row selected the
+found declaration. A found declaration denotes a moved declaration when
+its first declaration, the template it describes, the namespace it aliases,
+or a using-declaration of its shadow chain is moved. If no candidate is
+moved and one has no identity key, the lookup is a gap
+(`Unkeyable`).
+
+**Which lookups can use a directive.** A directive makes the nominated
+namespace's members, and those of the namespaces it reaches through inline
+namespaces and further directives, visible to these lookups
+([namespace.udir], [basic.lookup.unqual], [namespace.qual]):
+
+- unqualified lookup from a scope enclosed by the directive's scope, or
+  by the scope of a directive that nominates that scope;
+- qualified lookup in a namespace from which lookup reaches the
+  directive's scope through inline namespaces and directives;
+- the definition-time lookup of a name in a template definition. A
+  non-dependent name and the ordinary part of a dependent unqualified call
+  are bound there ([temp.res], [temp.dep.res]);
+- a name spelled by a macro expansion. Its row is an ordinary row with a
+  macro location, so it gets the same answer as a name in a file;
+- the lookups of names that no written token spells. These include an
+  operator, a ud-suffix, and a token-less selection (§18.15), and they have
+  their own rows.
+
+Argument-dependent lookup ignores directives ([basic.lookup.argdep]/4), so
+an ADL route is never a witness. A dependent name is not looked up again
+through a directive at instantiation: instantiation adds only ADL and
+class member lookup. A name after `.` or `->` is looked up in the object's
+class. Only a type or class template name there can also be looked up in
+the context ([basic.lookup.classref]). Labels and designators use no
+namespace lookup.
+
+**Route evidence.** The query reads each row once: main entries,
+definition-time candidates, per-specialization rows, substitution rows and
+token-less selections. A complete route set (§18.16.4) is exact: each route
+whose directive steps (`QualStep::Udir`) include the directive is a
+witness. A route set names a directive by its `UsingDirective`
+declaration and not by the nominated namespace. Two directives that
+nominate the same namespace give two routes, and each query reports only
+its own. The implicit directive of an unnamed namespace is a step of its
+own. A block-scope directive that an instantiation copied is reported as
+the written directive it was copied from. A row without a route set but
+with a complete first directive path
+(WP-4004) that contains the directive is a witness for the found
+declaration. Without these, the query answers from the scopes alone, and
+every case it cannot settle is a gap:
+
+- an incomplete route set or a fail-closed path whose names can reach a
+  moved declaration (`IncompleteRoutes`, `FailClosedPath`);
+- a resolved row that found a moved declaration of a namespace the
+  directive reaches without a recorded route (`NoRouteEvidence`). The row
+  is clear when it was qualified by a class, or by a namespace whose lookup
+  cannot reach the directive. An unqualified row is also clear when its
+  lookup stopped first in the found declaration's namespace scope: that
+  scope encloses the use, and every scope of the use whose lookup can
+  follow the directive strictly encloses it ([basic.lookup.unqual]/2);
+- a dependent name without a definition-time lookup, or an unresolved
+  name, when a namespace the directive reaches declares a moved
+  declaration of that name (`DependentName`, `UnresolvedName`). The names
+  are the recorded looked-up names (§18.16.3), else the found or spelled
+  name. A spelling that is not an identifier counts as any name;
+- a lookup that the compiler runs without a row (`ImplicitLookup`): the
+  qualified lookups in `std`, such as `std::initializer_list` or a
+  comparison category, when qualified lookup in `std` follows the
+  directive and the directive reaches a moved declaration. No directive
+  brings an allocation function, because those are global
+  ([basic.stc.dynamic.general]).
+
+A gap that names no row (`lookup: None`) applies to the whole unit. A
+declaration that is not a namespace using-directive is
+`NotUsingDirective`. A parse without written references is `NotRecorded`.
+A unit that took names from a precompiled prefix or a module image without
+recording them (§18.10.3) is `UnrecordedSource`. A row whose names cannot
+reach a moved declaration is never a gap, so a moved set unrelated to the
+directive gives an exact answer.
+
+**Cost.** `new` scans the declarations once for using-directives. Each
+query walks the namespaces the directive reaches and the scopes that can
+see it, then scans each row once. It runs no lookup and instantiates
+nothing. Names are checked with one local table probe per reached namespace
+and are cached for the query. Identity keys are cached in the index, so a
+query for each directive of a unit computes each key once.
+
+The tests are in `using_declaration_routes/directive_witness.rs`.
+
 ### 18.17 Lookup-time marks (WP-3918)
 
 A client that asks "would this name still find the same declaration if
