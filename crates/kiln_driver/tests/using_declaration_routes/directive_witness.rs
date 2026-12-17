@@ -31,17 +31,8 @@ fn member(fe: &FrontEnd<'_, '_>, ns: &str, name: &str) -> DeclId {
 
 /// The using-directive whose namespace name is written at `phrase`.
 fn directive(fe: &FrontEnd<'_, '_>, src: &str, phrase: &str, name: &str) -> DeclId {
-    at(fe, src, phrase, name, RefRole::UsingDirective).enclosing_directive(fe)
-}
-
-trait Enclosing {
-    fn enclosing_directive(self, fe: &FrontEnd<'_, '_>) -> DeclId;
-}
-
-impl Enclosing for WrittenRefId {
-    fn enclosing_directive(self, fe: &FrontEnd<'_, '_>) -> DeclId {
-        fe.ast.written_refs.get(self).enclosing.unwrap()
-    }
+    let row = at(fe, src, phrase, name, RefRole::UsingDirective);
+    fe.ast.written_refs.get(row).enclosing.unwrap()
 }
 
 fn moved(fe: &FrontEnd<'_, '_>) -> Vec<DeclId> {
@@ -263,7 +254,7 @@ namespace user {{ using namespace mason; }}
 }
 
 #[test]
-fn refuses_a_unit_without_written_references_and_a_non_directive() {
+fn refuses_a_declaration_that_is_not_a_directive() {
     let dir = scratch("directive-witness-refusals");
     let path = dir.join("plain.cpp");
     let src = format!("{LIBRARY}\nusing namespace mason;\nItem item;\n");

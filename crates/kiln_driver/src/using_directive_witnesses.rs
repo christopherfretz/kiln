@@ -188,6 +188,12 @@ struct Row<'r> {
     names: &'r [DeclName],
 }
 
+impl Row<'_> {
+    fn resolved(&self) -> bool {
+        !self.unresolved && (self.entity.is_some() || self.how == RefLookup::Builtin)
+    }
+}
+
 /// The scope a row's name is looked up in.
 #[derive(Clone, Copy)]
 enum Qualifier {
@@ -489,7 +495,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             }
             return;
         }
-        if self.resolved(row) {
+        if row.resolved() {
             if self.class_lookup(row) {
                 return;
             }
@@ -505,10 +511,6 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             };
             q.gap(Some(row.lookup), reason);
         }
-    }
-
-    fn resolved(&self, row: &Row<'_>) -> bool {
-        !row.unresolved && (row.entity.is_some() || row.how == RefLookup::Builtin)
     }
 
     /// Resolved lookups that search no namespace through a directive.
@@ -531,7 +533,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// [basic.lookup.argdep]/3). Qualified lookup there has a class
     /// qualifier.
     fn stopped_outside_namespaces(&self, row: &Row<'_>) -> bool {
-        self.resolved(row)
+        row.resolved()
             && (self.class_lookup(row)
                 || row.found.or(row.entity).is_some_and(|f| self.home_namespace(f).is_none()))
     }
