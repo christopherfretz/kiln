@@ -1,7 +1,7 @@
 //! Names of written declarations shared by ordinary and specialization keys.
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::{ExprFlags, ExprKind};
+use kiln_ast::expr::{ExprFlags, ExprKind, TypeTrait};
 use kiln_ast::ids::{ArgListId, ListId};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -208,6 +208,15 @@ impl IdentityCx<'_> {
                 } else {
                     self.out.push(0);
                     self.work.push(Work::Expr(ExprId::try_new(n.a())?));
+                }
+            }
+            K::TypeTraitExpr => {
+                let trait_kind = TypeTrait::from_u8(n.aux())?;
+                self.out.push(trait_kind as u8);
+                let args = self.ast.lists.iter::<QualType>(exprs.type_trait_args(expr));
+                self.work.push(Work::U32(u32::try_from(args.len()).ok()?));
+                for ty in args {
+                    self.work.push(Work::Ty(ty));
                 }
             }
             K::CXXNullPtrLiteralExpr
