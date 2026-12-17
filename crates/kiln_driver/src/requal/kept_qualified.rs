@@ -2,10 +2,15 @@
 //! (`spec/ast.md` §4.3.1, WP-5403).
 
 use kiln_ast::DeclId;
+use kiln_ast::decl::DeclKind;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::ns_lookup::{LookupProbeCandidate, NsRef, QualifierStepProbe};
-use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use kiln_ast::written_refs::{
+    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefRole,
+    WrittenRefId,
+};
 use kiln_source::FileId;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
 use super::scopes::scope_set;
@@ -29,8 +34,11 @@ pub struct KeptQualifiedRefCheck {
 /// Why a kept qualified written reference could not be certified as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptQualifiedRefRefusal {
-    /// Closed refusal reason matching [`respell_admissible`] on
-    /// `(row, 0, NsRef::Real(ast.tu), false)`.
+    /// Closed refusal reason from [`respell_admissible`] on
+    /// `(row, 0, NsRef::Real(ast.tu), false)` (or, for a kept non-declarative,
+    /// non-dependent member/nested-entity row reached through a class, enum,
+    /// type-alias, or template-id qualifier step, from its first non-namespace
+    /// qualifier step or an unstable nested template argument).
     pub reason: RequalReason,
     /// Post-edit lookup witness when lookup of a qualifier component or
     /// terminal name failed, became ambiguous, or changed target.
@@ -113,28 +121,269 @@ pub(super) fn check_kept_qualified_refs_in_file(
 ) -> Vec<KeptQualifiedRefCheck> {
     let ast = session.ast;
     let refs = &ast.written_refs;
-    let tu = NsRef::Real(ast.tu);
-    let mut results = Vec::new();
+    let mut file_rows: Vec<(u32, WrittenRefId)> = Vec::new();
+    let mut qualified_rows: Vec<WrittenRefId> = Vec::new();
     for (id, row) in refs.iter() {
-        if row.qualifier.link() == QualLink::None {
-            continue;
-        }
         let exp = session.sm.expansion_loc(row.range.lo);
-        if session.sm.offset_of(exp).is_none_or(|(f, _)| f != file) {
+        let Some((f, off)) = session.sm.offset_of(exp) else {
+            continue;
+        };
+        if f != file {
             continue;
         }
-        let verdict = match respell_admissible(session, id, 0, tu, false) {
-            Ok(_) => Ok(()),
-            Err(reason) => {
-                let witness = (reason == RequalReason::QualifierUnstable)
-                    .then(|| diagnose_qualifier_unstable(session, id))
-                    .flatten();
-                Err(KeptQualifiedRefRefusal { reason, witness })
-            }
-        };
+        file_rows.push((off, id));
+        if row.qualifier.link() != QualLink::None {
+            qualified_rows.push(id);
+        }
+    }
+    file_rows.sort_unstable_by_key(|&(off, id)| (off, id.index()));
+
+    let mut memo: FxHashMap<WrittenRefId, Result<(), KeptQualifiedRefRefusal>> =
+        FxHashMap::default();
+    let mut visiting: FxHashSet<WrittenRefId> = FxHashSet::default();
+    let mut results = Vec::with_capacity(qualified_rows.len());
+    for id in qualified_rows {
+        let verdict = check_kept_row(session, file, id, &file_rows, &mut memo, &mut visiting);
         results.push(KeptQualifiedRefCheck { row: id, verdict });
     }
     results
+}
+
+fn check_kept_row(
+    session: &RequalSession<'_, '_>,
+    file: FileId,
+    id: WrittenRefId,
+    file_rows: &[(u32, WrittenRefId)],
+    memo: &mut FxHashMap<WrittenRefId, Result<(), KeptQualifiedRefRefusal>>,
+    visiting: &mut FxHashSet<WrittenRefId>,
+) -> Result<(), KeptQualifiedRefRefusal> {
+    if let Some(cached) = memo.get(&id) {
+        return cached.clone();
+    }
+    if !visiting.insert(id) {
+        return Err(KeptQualifiedRefRefusal { reason: RequalReason::NoEvidence, witness: None });
+    }
+    let verdict = check_kept_row_uncached(session, file, id, file_rows, memo, visiting);
+    visiting.remove(&id);
+    memo.insert(id, verdict.clone());
+    verdict
+}
+
+fn check_kept_row_uncached(
+    session: &RequalSession<'_, '_>,
+    file: FileId,
+    id: WrittenRefId,
+    file_rows: &[(u32, WrittenRefId)],
+    memo: &mut FxHashMap<WrittenRefId, Result<(), KeptQualifiedRefRefusal>>,
+    visiting: &mut FxHashSet<WrittenRefId>,
+) -> Result<(), KeptQualifiedRefRefusal> {
+    let tu = NsRef::Real(session.ast.tu);
+    if let Some((step, chain, has_template_step)) = first_non_namespace_step(session, id) {
+        let step_row = session.ast.written_refs.get(step);
+        let row = session.ast.written_refs.get(id);
+        let can_check_nested_args = if has_template_step {
+            row.range.lo.is_file()
+                && step_row.range.lo.is_file()
+                && session.sm.offset_of(step_row.range.lo).is_some_and(|(f, _)| f == file)
+                && session.sm.offset_of(row.range.lo).is_some_and(|(f, _)| f == file)
+        } else {
+            true
+        };
+        if can_check_nested_args {
+            check_kept_step(session, step, memo)?;
+            if has_template_step
+                && let Some((_, step_lo)) = session.sm.offset_of(step_row.range.lo)
+                && let Some((_, row_lo)) = session.sm.offset_of(row.range.lo)
+            {
+                check_nested_template_arg_refs(
+                    session, file, id, &chain, step_lo, row_lo, file_rows, memo, visiting,
+                )?;
+            }
+            return Ok(());
+        }
+    }
+    check_direct_row(session, id, tu, false)
+}
+
+fn check_kept_step(
+    session: &RequalSession<'_, '_>,
+    step: WrittenRefId,
+    memo: &mut FxHashMap<WrittenRefId, Result<(), KeptQualifiedRefRefusal>>,
+) -> Result<(), KeptQualifiedRefRefusal> {
+    if let Some(cached) = memo.get(&step) {
+        return cached.clone();
+    }
+    let tu = NsRef::Real(session.ast.tu);
+    let allow_unqualified = session.ast.written_refs.get(step).qualifier.link() == QualLink::None;
+    let verdict = check_direct_row(session, step, tu, allow_unqualified);
+    memo.insert(step, verdict.clone());
+    verdict
+}
+
+fn check_direct_row(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    tu: NsRef,
+    allow_unqualified_witness: bool,
+) -> Result<(), KeptQualifiedRefRefusal> {
+    match respell_admissible(session, id, 0, tu, false) {
+        Ok(_) => Ok(()),
+        Err(reason) => {
+            let witness = (reason == RequalReason::QualifierUnstable)
+                .then(|| diagnose_qualifier_unstable(session, id, allow_unqualified_witness))
+                .flatten();
+            Err(KeptQualifiedRefRefusal { reason, witness })
+        }
+    }
+}
+
+/// For a kept non-declarative, non-dependent member/nested-entity written
+/// reference reached through a class, enum, type-alias, or template-id
+/// qualifier step (e.g. `detail::S::x`, `detail::S::T`, `detail::Col::Red`,
+/// `detail::Box<int>::v`, `detail::S::Inner::y`, `S::x`), returns
+/// `(first_non_namespace_step, non_namespace_chain, has_template_step)`.
+fn first_non_namespace_step(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+) -> Option<(WrittenRefId, Vec<WrittenRefId>, bool)> {
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let row = refs.get(id);
+    if refs.declared(id).is_some()
+        || refs.tilde(id).is_some()
+        || matches!(
+            row.role,
+            RefRole::Redecl
+                | RefRole::SpecTarget
+                | RefRole::UsingDirective
+                | RefRole::NamespaceAlias
+                | RefRole::Operator
+                | RefRole::UdSuffix
+        )
+    {
+        return None;
+    }
+    if row.flags & (REF_UNRESOLVED | REF_INEXACT | REF_DEPENDENT) != 0
+        || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+    {
+        return None;
+    }
+    let terminal_entity = ast.strip_shadow(row.entity?);
+    let terminal_owner = ast.semantic_parent(terminal_entity)?;
+    if !matches!(
+        ast.decls.get(terminal_owner).kind(),
+        DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::Enum
+    ) {
+        return None;
+    }
+    let QualLink::Entry(q) = row.qualifier.link() else {
+        return None;
+    };
+    let q_ent = ast.strip_shadow(refs.get(q).entity?);
+    if matches!(ast.decls.get(q_ent).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias) {
+        return None;
+    }
+
+    let mut chain = Vec::new();
+    let mut has_template_step = false;
+    let mut cur = q;
+    loop {
+        let cur_row = refs.get(cur);
+        if cur_row.flags & (REF_UNRESOLVED | REF_INEXACT | REF_DEPENDENT) != 0
+            || cur_row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+        {
+            return None;
+        }
+        let cur_ent = ast.strip_shadow(cur_row.entity?);
+        let cur_kind = ast.decls.get(cur_ent).kind();
+        let is_template = matches!(
+            cur_kind,
+            DeclKind::ClassTemplate
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::TypeAliasTemplate
+        );
+        if !is_template
+            && !matches!(
+                cur_kind,
+                DeclKind::CXXRecord | DeclKind::Enum | DeclKind::TypeAlias | DeclKind::Typedef
+            )
+        {
+            return None;
+        }
+        has_template_step |= is_template;
+        chain.push(cur);
+        match cur_row.qualifier.link() {
+            QualLink::Entry(parent) => {
+                if parent.index() >= cur.index() {
+                    return None;
+                }
+                let parent_ent = ast.strip_shadow(refs.get(parent).entity?);
+                if matches!(
+                    ast.decls.get(parent_ent).kind(),
+                    DeclKind::Namespace | DeclKind::NamespaceAlias
+                ) {
+                    return Some((cur, chain, has_template_step));
+                }
+                cur = parent;
+            }
+            QualLink::Global | QualLink::None => return Some((cur, chain, has_template_step)),
+            QualLink::Specifier => return None,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_nested_template_arg_refs(
+    session: &RequalSession<'_, '_>,
+    file: FileId,
+    terminal_id: WrittenRefId,
+    chain: &[WrittenRefId],
+    step_lo: u32,
+    row_lo: u32,
+    file_rows: &[(u32, WrittenRefId)],
+    memo: &mut FxHashMap<WrittenRefId, Result<(), KeptQualifiedRefRefusal>>,
+    visiting: &mut FxHashSet<WrittenRefId>,
+) -> Result<(), KeptQualifiedRefRefusal> {
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let tu = NsRef::Real(ast.tu);
+    let successors = session.qualifier_successors();
+    let start = file_rows.partition_point(|&(off, _)| off < step_lo);
+    let end = file_rows.partition_point(|&(off, _)| off < row_lo);
+    for &(_, arg_id) in &file_rows[start..end] {
+        if arg_id == terminal_id || chain.contains(&arg_id) {
+            continue;
+        }
+        let arg_row = refs.get(arg_id);
+        if arg_row.role == RefRole::Nns
+            && let Some(succ) = successors[arg_id.index()]
+            && let Some((f, succ_off)) =
+                session.sm.offset_of(session.sm.expansion_loc(refs.get(succ).range.lo))
+            && f == file
+            && succ_off >= step_lo
+            && succ_off < row_lo
+        {
+            continue;
+        }
+        if arg_row.qualifier.link() != QualLink::None {
+            check_kept_row(session, file, arg_id, file_rows, memo, visiting)?;
+            continue;
+        }
+        let is_ns_scoped = arg_row.entity.is_none_or(|e| {
+            let target = ast.strip_shadow(e);
+            ast.semantic_parent(target).is_some_and(|p| {
+                matches!(ast.decls.get(p).kind(), DeclKind::TranslationUnit | DeclKind::Namespace)
+            })
+        });
+        if is_ns_scoped {
+            check_direct_row(session, arg_id, tu, true)?;
+        }
+    }
+    Ok(())
 }
 
 fn map_candidate(candidate: LookupProbeCandidate) -> KeptLookupCandidate {
@@ -180,6 +429,7 @@ fn expected_qualifier_candidates(
 fn diagnose_qualifier_unstable(
     session: &RequalSession<'_, '_>,
     mut id: WrittenRefId,
+    allow_unqualified: bool,
 ) -> Option<KeptQualifiedRefWitness> {
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -200,7 +450,8 @@ fn diagnose_qualifier_unstable(
     }
     let row = refs.get(id);
     let original = written_name(session, id, row).ok()?;
-    if original.qualifier.is_empty() && !original.rooted {
+    let unqualified_probe = original.qualifier.is_empty() && !original.rooted;
+    if unqualified_probe && !allow_unqualified {
         return None;
     }
     let (mut kind, _) = lookup_kind(ast, id, row, true).ok()?;
@@ -227,14 +478,23 @@ fn diagnose_qualifier_unstable(
         &[leader, leader],
     )
     .ok()?;
-    let expected_qualifiers = expected_qualifier_candidates(session, id);
+    let expected_qualifiers = if unqualified_probe {
+        vec![row.entity.map(|e| KeptLookupCandidate::Decl(ast.first(ast.strip_shadow(e))))]
+    } else {
+        expected_qualifier_candidates(session, id)
+    };
+    let probe_qualifier: &[Symbol] = if unqualified_probe {
+        std::slice::from_ref(&original.terminal)
+    } else {
+        &original.qualifier
+    };
     let allow_block = !original.qualifier.is_empty() && !original.rooted;
     let mut fallback_terminal = None;
     for enclosing in scopes.iter() {
         let Ok(probe) = edited.probe_qualified_lookup(
             original.start,
             enclosing,
-            &original.qualifier,
+            probe_qualifier,
             original.rooted,
             original.name,
             kind,
@@ -242,9 +502,13 @@ fn diagnose_qualifier_unstable(
         ) else {
             continue;
         };
-        if let Some(witness) =
-            classify_probe_witness(edited, &probe, &expected_qualifiers, &mut fallback_terminal)
-        {
+        if let Some(witness) = classify_probe_witness(
+            edited,
+            &probe,
+            &expected_qualifiers,
+            unqualified_probe,
+            &mut fallback_terminal,
+        ) {
             return Some(witness);
         }
     }
@@ -255,6 +519,7 @@ fn classify_probe_witness(
     edited: &kiln_ast::ns_lookup::NamespaceLookupAt<'_, '_>,
     probe: &kiln_ast::ns_lookup::QualifiedLookupProbe,
     expected_qualifiers: &[Option<KeptLookupCandidate>],
+    unqualified_probe: bool,
     fallback_terminal: &mut Option<KeptQualifiedRefWitness>,
 ) -> Option<KeptQualifiedRefWitness> {
     for (index, &(component, ref step)) in probe.qualifier_steps.iter().enumerate() {
@@ -273,10 +538,14 @@ fn classify_probe_witness(
                 });
             }
             QualifierStepProbe::NotNamespace(decl) => {
+                let expected = expected_qualifiers.get(index).copied().flatten();
+                if unqualified_probe && expected == Some(KeptLookupCandidate::Decl(*decl)) {
+                    continue;
+                }
                 return Some(KeptQualifiedRefWitness::ReboundQualifier {
                     component_index: index,
                     component,
-                    expected: expected_qualifiers.get(index).copied().flatten(),
+                    expected,
                     actual: KeptLookupCandidate::Decl(*decl),
                 });
             }
@@ -294,6 +563,9 @@ fn classify_probe_witness(
                 }
             }
         }
+    }
+    if unqualified_probe {
+        return None;
     }
     if let Some(term) = &probe.terminal {
         if term.candidates.is_empty() {

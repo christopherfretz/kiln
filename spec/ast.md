@@ -8065,12 +8065,32 @@ QualLink::None`, covering both named qualifiers `a::b` and rooted global
 qualifiers `::b`).
 
 For each included row, `KeptQualifiedRefCheck::verdict` certifies (`Ok(())`)
-iff `respell_admissible(self, row, 0, NsRef::Real(ast.tu), false)` certifies
-the spelling as written, and otherwise returns
-`Err(KeptQualifiedRefRefusal { reason, witness })` with the exact closed
-`RequalReason` and an optional post-edit lookup witness
+when the spelling as written still binds to the same entity in the post-edit
+session, and otherwise returns `Err(KeptQualifiedRefRefusal { reason, witness })`
+with the closed `RequalReason` and an optional post-edit lookup witness
 (`KeptQualifiedRefWitness`, backed by
 `NamespaceLookupAt::probe_qualified_lookup`):
+
+- For a namespace-qualified reference whose immediate qualifier is a namespace,
+  namespace alias, or `::`, as well as any declarative row (`Redecl`,
+  `SpecTarget`, `UsingDirective`, `NamespaceAlias`, friend `Elaborated`),
+  operator/user-defined-literal row, destructor tilde row, or dependent row,
+  the verdict matches `respell_admissible(self, row, 0, NsRef::Real(ast.tu),
+  false)`.
+- For a kept non-declarative, non-dependent member, enumerator, or nested-type
+  row (or intermediate class/enum `Nns` step) reached through a class, enum,
+  type-alias, or template-id qualifier step (such as `detail::S::x`,
+  `detail::S::A`, `detail::S::T`, `detail::Col::Red`, `detail::Box<int>::v`,
+  `detail::S::Inner::y`, or unqualified `S::x`), the batch walks back to the
+  first non-namespace qualifier step (`detail::S`, `detail::Col`,
+  `detail::Box`, or `S`), certifies that step via `respell_admissible` (and
+  for template-id steps in a file, also verifies every nested written
+  reference inside the template argument list between that step and the
+  terminal), and reports the resulting verdict and witness directly on the
+  terminal row. Dependent member rows (such as `detail::Box<T>::v`) and
+  macro-expanded template-id steps remain checked directly by
+  `respell_admissible` (failing closed with `DependentName` or
+  `UnsupportedForm`).
 
 - `AmbiguousQualifier { component_index, component, candidates }`: post-edit
   lookup of qualifier component `component` at 0-based index `component_index`

@@ -634,8 +634,7 @@ fn hidden_by_new_declaration_and_positive_twin() {
         clang(&sources, compat, &hidden_struct, Some("no member named 'f'"));
         let hidden_alias = SRC.replace("int use()", "namespace detail = ::alt;\n  int use()");
         // Compiles cleanly, but binds to `::alt::f` (returns 1 instead of 0!).
-        let exe_path = sources.0.join("alias_rebind.cpp");
-        std::fs::write(&exe_path, &hidden_alias).unwrap();
+        clang_expect_exit(&sources, compat, &hidden_alias, 1);
         let hidden_after =
             SRC.replace("int after_use = 0;", "struct detail {};\n  int after_use = 0;");
         clang(&sources, compat, &hidden_after, None);
@@ -1430,5 +1429,434 @@ fn terminal_ambiguity_rebound_and_macro_expanded_rows() {
                 .expect("macro-expanded qualified ref");
             assert!(map_rebound.contains_key(&macro_row));
         });
+    }
+}
+
+fn clang_expect_exit(sources: &Sources, compat: &str, program: &str, expected_code: i32) {
+    let path = sources.0.join("edited_exit.cpp");
+    std::fs::write(&path, program).unwrap();
+    let exe = path.with_extension("run");
+    let compiler = format!("clang++-{compat}");
+    let output = match std::process::Command::new(&compiler)
+        .arg("-std=c++2c")
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+    {
+        Ok(output) => output,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping oracle {compiler}: {err}");
+            return;
+        }
+        Err(err) => panic!("could not run {compiler}: {err}"),
+    };
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{compiler}: {diagnostics}\n{program}");
+    let status = std::process::Command::new(exe).status().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(expected_code),
+        "{compiler}: expected exit {expected_code}, got {status}\n{program}"
+    );
+}
+
+/// Kept class-member, enumerator, nested-type, and template-id terminals
+/// (`detail::S::x`, `detail::S::A`, `detail::S::T`, `detail::Col::Red`,
+/// `detail::Box<int>::v`, `detail::S::Inner::y`, and unqualified `S::x`)
+/// certify through their first non-namespace step when unchanged and report
+/// `QualifierUnstable` + witness on every terminal row when that step or a
+/// nested template argument becomes ambiguous; dependent member rows
+/// (`detail::Box<T>::v`) still fail closed (`DependentName`).
+/// (`[basic.lookup.qual]`, `[namespace.udir]`, `[temp.dep]`)
+#[test]
+#[allow(clippy::too_many_lines)]
+fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
+    const HDR: &str = "\
+        namespace legacy {\n\
+          struct Top { static int k; };\n\
+          struct Arg {};\n\
+          namespace detail {\n\
+            struct S {\n\
+              static int x;\n\
+              enum E { A = 0 };\n\
+              using T = int;\n\
+              struct Inner { static int y; };\n\
+            };\n\
+            enum class Col { Red = 0 };\n\
+            template <class T> struct Box { static int v; };\n\
+          }\n\
+        }\n\
+        inline int legacy::Top::k = 0;\n\
+        inline int legacy::detail::S::x = 0;\n\
+        inline int legacy::detail::S::Inner::y = 0;\n\
+        template <class T> int legacy::detail::Box<T>::v = 0;\n\
+        namespace extra { struct Top {}; struct Arg {}; }\n";
+    const SRC: &str = "\
+        #include \"lookup.h\"\n\
+        namespace legacy {\n\
+          namespace detail {\n\
+            struct Moved {};\n\
+          }\n\
+        }\n\
+        using namespace legacy;\n\
+        int a1() { return Top::k; }\n\
+        int a2() { return detail::S::x; }\n\
+        int a3() { return detail::S::A; }\n\
+        int a4() { return detail::Box<int>::v; }\n\
+        int a5() { return detail::Box<Arg>::v; }\n\
+        int a6() { detail::S::T t = 0; return t; }\n\
+        int a7() { return (int)detail::Col::Red; }\n\
+        int a8() { return detail::S::Inner::y; }\n\
+        template <class T> int dep() { return detail::Box<T>::v; }\n\
+        int main() { return a1() + a2() + a3() + a4() + a5() + a6() + a7() + a8() + dep<int>(); }\n";
+
+    for compat in ["19", "22"] {
+        let sources = Sources::new(HDR, SRC);
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let main_file = fe.main_file.unwrap();
+            let mason = ast.symbols().intern("mason");
+            let detail_sym = ast.symbols().intern("detail");
+            let top_sym = ast.symbols().intern("Top");
+            let arg_sym = ast.symbols().intern("Arg");
+            let legacy_detail_ns = NsRef::Real(ns_by_path(ast, &["legacy", "detail"]));
+            let op = opening(fe, "main.cpp", "legacy");
+            let moved_segs = [moved(op)];
+
+            let r_top_k = row_main(fe, SRC, "Top::k", "k", RefRole::Expr);
+            let r_s = row_main(fe, SRC, "detail::S::x", "S", RefRole::Nns);
+            let r_x = row_main(fe, SRC, "detail::S::x", "x", RefRole::Expr);
+            let r_a = row_main(fe, SRC, "detail::S::A", "A", RefRole::Expr);
+            let r_box_int = row_main(fe, SRC, "detail::Box<int>::v", "Box", RefRole::Nns);
+            let r_v_int = row_main(fe, SRC, "detail::Box<int>::v", "v", RefRole::Expr);
+            let r_box_arg = row_main(fe, SRC, "detail::Box<Arg>::v", "Box", RefRole::Nns);
+            let r_v_arg = row_main(fe, SRC, "detail::Box<Arg>::v", "v", RefRole::Expr);
+            let r_t = row_main(fe, SRC, "detail::S::T t", "T", RefRole::Type);
+            let r_col = row_main(fe, SRC, "detail::Col::Red", "Col", RefRole::Nns);
+            let r_red = row_main(fe, SRC, "detail::Col::Red", "Red", RefRole::Expr);
+            let r_inner = row_main(fe, SRC, "detail::S::Inner::y", "Inner", RefRole::Nns);
+            let r_y = row_main(fe, SRC, "detail::S::Inner::y", "y", RefRole::Expr);
+            let r_dep_v = row_main(fe, SRC, "detail::Box<T>::v", "v", RefRole::Expr);
+
+            // 1) Unchanged twin: no added using-directives. Every concrete Nns AND
+            //    every concrete class/enum/template-id terminal certifies `Ok(())`;
+            //    the dependent member row `detail::Box<T>::v` stays `DependentName`.
+            let sess_ok = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                pp,
+                &[op],
+                &moved_segs,
+                mason,
+                &[],
+            )
+            .unwrap();
+            let batch_ok: HashMap<_, _> = sess_ok
+                .check_kept_qualified_refs_in_file(main_file)
+                .into_iter()
+                .map(|c| (c.row, c))
+                .collect();
+            for (name, r) in [
+                ("Top::k", r_top_k),
+                ("detail::S", r_s),
+                ("detail::S::x", r_x),
+                ("detail::S::A", r_a),
+                ("detail::Box<int>", r_box_int),
+                ("detail::Box<int>::v", r_v_int),
+                ("detail::Box<Arg>", r_box_arg),
+                ("detail::Box<Arg>::v", r_v_arg),
+                ("detail::S::T", r_t),
+                ("detail::Col", r_col),
+                ("detail::Col::Red", r_red),
+                ("detail::S::Inner", r_inner),
+                ("detail::S::Inner::y", r_y),
+            ] {
+                assert_eq!(batch_ok[&r].verdict, Ok(()), "c{compat}: unchanged {name}");
+            }
+            let dep_err =
+                batch_ok[&r_dep_v].verdict.as_ref().expect_err("dependent detail::Box<T>::v");
+            assert_eq!(dep_err.reason, RequalReason::DependentName);
+
+            // 2) Ambiguous twin: add `using namespace ::mason;` right after `using namespace legacy;`.
+            //    `mason::detail` makes `detail` ambiguous, so EVERY Nns row AND EVERY terminal row
+            //    (`x`, `A`, `T`, `Red`, `v`, `Inner`, `y`) refuses with `AmbiguousQualifier` naming
+            //    both `legacy::detail` and `mason::detail`. `Top::k` remains unique (`Ok(())`).
+            let mason_path = [mason];
+            let add_loc = loc_main(fe, SRC, "int a1()", "");
+            let added = [AddedUsingDirective {
+                at: add_loc,
+                written: &mason_path,
+                rooted: true,
+                target: &mason_path,
+                at_boundary: None,
+            }];
+            let sess_ambig = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                pp,
+                &[op],
+                &moved_segs,
+                mason,
+                &added,
+            )
+            .unwrap();
+            let batch_ambig: HashMap<_, _> = sess_ambig
+                .check_kept_qualified_refs_in_file(main_file)
+                .into_iter()
+                .map(|c| (c.row, c))
+                .collect();
+            for (name, r) in [
+                ("detail::S", r_s),
+                ("detail::S::x", r_x),
+                ("detail::S::A", r_a),
+                ("detail::Box<int>", r_box_int),
+                ("detail::Box<int>::v", r_v_int),
+                ("detail::Box<Arg>", r_box_arg),
+                ("detail::Box<Arg>::v", r_v_arg),
+                ("detail::S::T", r_t),
+                ("detail::Col", r_col),
+                ("detail::Col::Red", r_red),
+                ("detail::S::Inner", r_inner),
+                ("detail::S::Inner::y", r_y),
+            ] {
+                let err = batch_ambig[&r]
+                    .verdict
+                    .as_ref()
+                    .expect_err(&format!("c{compat}: {name} must refuse"));
+                assert_eq!(err.reason, RequalReason::QualifierUnstable, "c{compat}: {name}");
+                assert!(
+                    matches!(
+                        &err.witness,
+                        Some(KeptQualifiedRefWitness::AmbiguousQualifier {
+                            component_index: 0,
+                            component,
+                            candidates,
+                        }) if *component == detail_sym
+                            && candidates.len() == 2
+                            && candidates.contains(&KeptLookupCandidate::Namespace(legacy_detail_ns))
+                            && candidates
+                                .iter()
+                                .any(|c| matches!(c, KeptLookupCandidate::Namespace(NsRef::New(_))))
+                    ),
+                    "c{compat}: {name} witness = {:?}",
+                    err.witness
+                );
+            }
+            assert_eq!(batch_ambig[&r_top_k].verdict, Ok(()), "Top::k stays unique");
+
+            // 3) Unqualified class qualifier (`Top::k`) and template-argument (`detail::Box<Arg>::v`)
+            //    ambiguity when `extra` (containing competing `Top` and `Arg`, NO `detail`) is brought
+            //    in via an added `using namespace ::extra;`:
+            //    `detail::S::x` and `detail::Box<int>::v` stay `Ok(())`, while `Top::k` refuses
+            //    with `AmbiguousQualifier` on `Top`, and `detail::Box<Arg>::v` refuses with
+            //    `QualifierUnstable` + `AmbiguousQualifier` on `Arg` even though `detail::Box`
+            //    itself is `Ok(())`!
+            let legacy_top = ast.first(lookup_decl(ast, ns_by_path(ast, &["legacy"]), "Top"));
+            let legacy_arg = ast.first(lookup_decl(ast, ns_by_path(ast, &["legacy"]), "Arg"));
+            let extra_top = ast.first(lookup_decl(ast, ns_by_path(ast, &["extra"]), "Top"));
+            let extra_arg = ast.first(lookup_decl(ast, ns_by_path(ast, &["extra"]), "Arg"));
+            let extra_sym = ast.symbols().intern("extra");
+            let extra_path = [extra_sym];
+            let added_extra_dir = [AddedUsingDirective {
+                at: add_loc,
+                written: &extra_path,
+                rooted: true,
+                target: &extra_path,
+                at_boundary: None,
+            }];
+            let sess_args = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                pp,
+                &[op],
+                &moved_segs,
+                mason,
+                &added_extra_dir,
+            )
+            .unwrap();
+            let batch_args: HashMap<_, _> = sess_args
+                .check_kept_qualified_refs_in_file(main_file)
+                .into_iter()
+                .map(|c| (c.row, c))
+                .collect();
+            // `detail::S::x`, `detail::Box<int>::v`, and `detail::Box` (on `Box<Arg>`) stay Ok.
+            assert_eq!(batch_args[&r_x].verdict, Ok(()), "detail::S::x unaffected");
+            assert_eq!(batch_args[&r_v_int].verdict, Ok(()), "detail::Box<int>::v unaffected");
+            assert_eq!(batch_args[&r_box_arg].verdict, Ok(()), "detail::Box Nns unaffected");
+            // `Top::k` refuses on unqualified `Top` with AmbiguousQualifier naming both structs.
+            let err_top = batch_args[&r_top_k].verdict.as_ref().expect_err("Top::k ambiguous");
+            assert_eq!(err_top.reason, RequalReason::QualifierUnstable);
+            let mut expected_top_cands =
+                vec![KeptLookupCandidate::Decl(legacy_top), KeptLookupCandidate::Decl(extra_top)];
+            expected_top_cands.sort_unstable();
+            assert_eq!(
+                err_top.witness,
+                Some(KeptQualifiedRefWitness::AmbiguousQualifier {
+                    component_index: 0,
+                    component: top_sym,
+                    candidates: expected_top_cands,
+                })
+            );
+            // `detail::Box<Arg>::v` refuses because nested `<Arg>` is ambiguous!
+            let err_arg =
+                batch_args[&r_v_arg].verdict.as_ref().expect_err("detail::Box<Arg>::v unstable");
+            assert_eq!(err_arg.reason, RequalReason::QualifierUnstable);
+            let mut expected_arg_cands =
+                vec![KeptLookupCandidate::Decl(legacy_arg), KeptLookupCandidate::Decl(extra_arg)];
+            expected_arg_cands.sort_unstable();
+            assert_eq!(
+                err_arg.witness,
+                Some(KeptQualifiedRefWitness::AmbiguousQualifier {
+                    component_index: 0,
+                    component: arg_sym,
+                    candidates: expected_arg_cands,
+                })
+            );
+        });
+
+        let post_ok = SRC.replacen("namespace legacy {", "namespace mason {", 1);
+        clang(&sources, compat, &post_ok, None);
+        let post_ambig = post_ok.replace(
+            "using namespace legacy;",
+            "using namespace legacy;\nusing namespace ::mason;",
+        );
+        clang(&sources, compat, &post_ambig, Some("ambiguous"));
+        let post_extra = post_ok.replace(
+            "using namespace legacy;",
+            "using namespace legacy;\nusing namespace ::extra;",
+        );
+        clang(&sources, compat, &post_extra, Some("ambiguous"));
+    }
+}
+
+/// Stacked `using namespace legacy; using namespace legacy::vfs;` with a kept
+/// nested type `detail::InMemoryDirectory::const_iterator I;` certifies every
+/// qualified row when unchanged and refuses both the class `Nns` row and the
+/// nested-type terminal row with `AmbiguousQualifier` when a synthesized
+/// `mason::vfs::detail` is brought into scope (`[basic.lookup.qual]`,
+/// `[namespace.udir]`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn stacked_using_directives_nested_type_iterator_twins() {
+    const HDR: &str = "\
+        namespace legacy {\n\
+          namespace vfs {\n\
+            namespace detail {\n\
+              struct InMemoryDirectory {\n\
+                using const_iterator = const int*;\n\
+              };\n\
+            }\n\
+          }\n\
+        }\n";
+    const SRC: &str = "\
+        #include \"lookup.h\"\n\
+        namespace legacy {\n\
+          namespace vfs {\n\
+            namespace detail {\n\
+              struct MovedNode {};\n\
+            }\n\
+          }\n\
+        }\n\
+        using namespace legacy;\n\
+        using namespace legacy::vfs;\n\
+        int use_iter() {\n\
+          detail::InMemoryDirectory::const_iterator I = nullptr;\n\
+          return I == nullptr ? 0 : 1;\n\
+        }\n\
+        int main() { return use_iter(); }\n";
+
+    for compat in ["19", "22"] {
+        let sources = Sources::new(HDR, SRC);
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let main_file = fe.main_file.unwrap();
+            let mason = ast.symbols().intern("mason");
+            let vfs_sym = ast.symbols().intern("vfs");
+            let detail_sym = ast.symbols().intern("detail");
+            let legacy_detail_ns =
+                NsRef::Real(ns_by_path(ast, &["legacy", "vfs", "detail"]));
+            let op = opening(fe, "main.cpp", "legacy");
+            let moved_segs = [moved(op)];
+
+            let r_dir = row_main(fe, SRC, "detail::InMemoryDirectory::const_iterator", "InMemoryDirectory", RefRole::Nns);
+            let r_iter = row_main(fe, SRC, "detail::InMemoryDirectory::const_iterator", "const_iterator", RefRole::Type);
+
+            // Unchanged twin: both `InMemoryDirectory` and `const_iterator` certify.
+            let sess_ok = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                pp,
+                &[op],
+                &moved_segs,
+                mason,
+                &[],
+            )
+            .unwrap();
+            let batch_ok: HashMap<_, _> = sess_ok
+                .check_kept_qualified_refs_in_file(main_file)
+                .into_iter()
+                .map(|c| (c.row, c))
+                .collect();
+            assert_eq!(batch_ok[&r_dir].verdict, Ok(()), "c{compat}: InMemoryDirectory ok");
+            assert_eq!(batch_ok[&r_iter].verdict, Ok(()), "c{compat}: const_iterator ok");
+
+            // Ambiguous twin: add `using namespace mason::vfs;` after `using namespace legacy::vfs;`.
+            let mason_vfs_path = [mason, vfs_sym];
+            let add_loc = loc_main(fe, SRC, "int use_iter()", "");
+            let added = [AddedUsingDirective {
+                at: add_loc,
+                written: &mason_vfs_path,
+                rooted: false,
+                target: &mason_vfs_path,
+                at_boundary: None,
+            }];
+            let sess_ambig = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                pp,
+                &[op],
+                &moved_segs,
+                mason,
+                &added,
+            )
+            .unwrap();
+            let batch_ambig: HashMap<_, _> = sess_ambig
+                .check_kept_qualified_refs_in_file(main_file)
+                .into_iter()
+                .map(|c| (c.row, c))
+                .collect();
+            for (name, r) in [("InMemoryDirectory", r_dir), ("const_iterator", r_iter)] {
+                let err = batch_ambig[&r].verdict.as_ref().expect_err("must refuse");
+                assert_eq!(err.reason, RequalReason::QualifierUnstable, "c{compat}: {name}");
+                assert!(
+                    matches!(
+                        &err.witness,
+                        Some(KeptQualifiedRefWitness::AmbiguousQualifier {
+                            component_index: 0,
+                            component,
+                            candidates,
+                        }) if *component == detail_sym
+                            && candidates.len() == 2
+                            && candidates.contains(&KeptLookupCandidate::Namespace(legacy_detail_ns))
+                            && candidates
+                                .iter()
+                                .any(|c| matches!(c, KeptLookupCandidate::Namespace(NsRef::New(_))))
+                    ),
+                    "c{compat}: {name} witness = {:?}",
+                    err.witness
+                );
+            }
+        });
+
+        let post_ok = SRC.replacen("namespace legacy {", "namespace mason {", 1);
+        clang(&sources, compat, &post_ok, None);
+        let post_ambig = post_ok.replace(
+            "using namespace legacy::vfs;",
+            "using namespace legacy::vfs;\nusing namespace mason::vfs;",
+        );
+        clang(&sources, compat, &post_ambig, Some("ambiguous"));
     }
 }
