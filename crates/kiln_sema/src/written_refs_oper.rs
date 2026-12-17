@@ -585,6 +585,7 @@ impl Sema<'_, '_> {
                     let rs = self.intern_empty_complete_routes(&[DeclName::operator(OO::Coawait)]);
                     self.ast.written_refs.set_routes(id, rs);
                 }
+                self.note_written_oper_udir_candidates(before, tok.lo);
             }
             _ if self.is_err_expr(x) && !kids.iter().any(|&k| self.contains_errors(k)) => {
                 if let Some(id) = self.push_written_oper_unresolved(tok, Loc::INVALID) {

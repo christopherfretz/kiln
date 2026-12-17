@@ -1234,7 +1234,7 @@ impl Sema<'_, '_> {
                 }
             }
         };
-        self.note_token_less_udir_candidates(pushed_id, n.loc(), role);
+        self.note_token_less_udir_candidates(pushed_id, n.loc(), role, true);
         if !attempts.is_unused() {
             if let Some(perf) = pushed_id
                 .map(|id| crate::performer::Performer::hook(id, loc))
@@ -1254,20 +1254,26 @@ impl Sema<'_, '_> {
 
     /// Gives token-less operator row `id` the candidate routes through
     /// using-directives of its operator's unqualified lookups at `at`, and
-    /// consumes them (spec/ast.md §18.16.7, WP-5417).
+    /// consumes them unless a written entry follows (the `co_await`
+    /// keyword, whose entry `note_written_coawait` records after this
+    /// row) (spec/ast.md §18.16.7, WP-5417).
     fn note_token_less_udir_candidates(
         &mut self,
         id: Option<kiln_ast::written_refs::TokenLessId>,
         at: Loc,
         role: TokenLessRole,
+        consume: bool,
     ) {
         let Some(op) = token_less_role_oper(role) else { return };
         let stash = &mut self.written_walk_prov.oper_udir_candidates;
         let Some(found) = stash.get_mut(&at) else { return };
         let Some(i) = found.iter().position(|&(o, _)| o == op) else { return };
-        let (_, rs) = found.swap_remove(i);
-        if found.is_empty() {
-            stash.remove(&at);
+        let rs = found[i].1;
+        if consume {
+            found.swap_remove(i);
+            if found.is_empty() {
+                stash.remove(&at);
+            }
         }
         if let Some(id) = id {
             self.ast.written_refs.set_token_less_udir_candidates(id, rs);
@@ -2569,7 +2575,7 @@ impl Sema<'_, '_> {
                 )
             }
         };
-        self.note_token_less_udir_candidates(id, loc, TokenLessRole::OperatorCoAwait);
+        self.note_token_less_udir_candidates(id, loc, TokenLessRole::OperatorCoAwait, false);
         self.note_token_less_coro_member(cause, loc, TokenLessRole::AwaitReady, ready);
         // `suspend` may wrap `await_suspend(h).address()` for symmetric transfer;
         // unwrap `.address()` to reach `await_suspend`.

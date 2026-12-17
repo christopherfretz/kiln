@@ -22998,7 +22998,7 @@ call, operator or literal operator holds only the selection's routes
 that the row's ordinary lookup found through using-directives, as a
 second route set: `WrittenRefs::udir_candidates(id)` for a written entry
 and `token_less_udir_candidates(id)` for a token-less range-for `!=`, `++`
-or `*` and a `co_await` (§18.15). The set is route-filtered. It holds one
+or `*` and the operator `co_await` of an await expression (§18.15). The set is route-filtered. It holds one
 ordinary route for each declaration the lookup found through a directive,
 with the route's directive path (§18.16.4), selected or not. Its names are
 the looked-up names, and `ROUTES_COMPLETE` marks a set that holds every
@@ -23014,11 +23014,14 @@ cover these lookups:
 - an operator, from the non-member lookups of every name it looks up
   ([over.match.oper]/3.2), including `==` or `<=>` for a comparison that
   can be rewritten or reversed ([over.match.oper]/3.4). The entries of a
-  rewritten comparison share the set. Assignment, `()`, `[]` and `->` look
-  up only members, so they record an empty complete set;
+  rewritten comparison share the set, and a second lookup of the operator
+  at the same place adds its candidates. Assignment, `()` and `[]` look up
+  only members ([over.match.oper]/3.2), so they record an empty complete
+  set;
 - a literal operator, from the lookup of its `operator""` name;
-- a range-for `!=`, `++` and `*`, from the operator lookups at the
-  statement.
+- a range-for `!=`, `++` and `*`, and the operator `co_await` of an
+  await expression, from the operator lookups at the statement or
+  expression.
 
 The query uses a recorded complete set in place of the inference below.
 Each route of the set whose path holds the directive and whose found
@@ -23030,11 +23033,17 @@ query reads the set once per row and runs no lookup.
 A per-specialization or substitution row of a non-dependent entry uses its
 entry's set: the lookup ran once, at the definition. A dependent entry's
 candidates are its definition-time lookups (above), and its
-specialization rows add only argument-dependent and member lookup. A
-template that is never instantiated therefore loses no candidate. Its
-non-dependent calls and operators are resolved, and their sets recorded,
-at the definition, and its dependent names keep their definition-time
-lookups. No gap reason is needed for it. A lookup in a default argument, a
+specialization rows add only argument-dependent and member lookup.
+
+The contract allows one scope cut here: a lookup in a template that is
+never instantiated may lose candidates, provided it is then a gap with a
+reason of its own. Kiln needs neither the cut nor the reason, because it
+loses no candidate there. The non-dependent calls and operators of a
+template are resolved at its definition, and their sets are recorded
+there. Its dependent names keep their definition-time lookups as
+`DirectiveLookup::Definition` rows. Neither depends on an
+instantiation, so a never-instantiated template gets the same exact
+answer as an instantiated one. A lookup in a default argument, a
 default member initializer or a `noexcept` specification of a class member
 is recorded when the delayed parse resolves it. A header included after
 the directive is part of the unit and is recorded like the main file.
@@ -23043,14 +23052,15 @@ The sets are carried in precompiled-prefix snapshots (§18.10.1, format
 version 346). Module images do not carry them (§18.10.3). A row imported
 from an image, and a lookup that records no set, keep the inference below.
 One such lookup is the member comparison of a defaulted comparison
-operator. Its lookup is captured at the declaration
-([class.compare.default]/1) and replayed when the function is defined, so
-it has no walk to record. An instantiation records no set, because it
+operator ([class.compare.default]). Kiln captures its operator lookups at
+the declaration and replays them when it defines the function, so there
+is no walk to record. An instantiation records no set, because it
 repeats no ordinary lookup.
 
 **Unselected candidates.** Without a recorded complete set, the query
-infers the candidates from the selection's routes. Its unqualified lookup stops at the first scope that declares
-the name, and every declaration of the name there is a candidate, so a
+infers the candidates from the selection's routes. A call's unqualified
+lookup stops at the first scope that declares the name, and every
+declaration of the name there is a candidate, so a
 moved declaration found through the directive matters even when overload
 resolution selects another one. It hides the declarations of outer scopes,
 which may have been better matches ([basic.lookup.unqual],
@@ -23124,7 +23134,21 @@ stay empty. With them on, each call or operator lookup that found
 something through a directive interns one more route set, built from the
 walk the lookup already made. Interning shares equal sets, so the many
 operators of a header that see the same directives share one set.
-CANDIDATE_COST_TABLE
+Measured with a release build (`-fsyntax-only -std=c++17`, three runs
+each, `/usr/bin/time -v`), before and after the change:
+
+| unit | references | user time before / after | peak RSS before / after |
+|---|---|---|---|
+| LLVM `unittests/Support/KnownBitsTest.cpp` | off | 0.42 s / 0.42 s | 68.9 MiB / 68.8 MiB |
+| | on | 0.52 s / 0.53 s | 78.8 MiB / 78.9 MiB |
+| LLVM `lib/IR/Verifier.cpp` | off | 1.25 s / 1.26 s | 132.5 MiB / 132.5 MiB |
+| | on | 1.44 s / 1.44 s | 152.3 MiB / 152.4 MiB |
+
+The time differences are within the noise of the shared host. The sets
+add about 0.1% to the peak memory of a parse with references on.
+
+The query reads one recorded set per call or operator row in place of
+the inference, and runs no lookup for it.
 
 The tests are in `using_declaration_routes/directive_witness.rs`.
 

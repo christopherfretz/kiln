@@ -714,6 +714,51 @@ static_assert(used(other::S{}) == 6);
             );
         });
     }
+
+    // A unit whose only template is never instantiated: no specialization
+    // can supply a row, and the answer is still exact.
+    let alone = dir.join("alone.cpp");
+    let alone_src = "
+struct V { int x; };
+namespace mason { struct Item {}; constexpr int count(Item) { return 1; }
+  constexpr int h(long) { return 1; } constexpr int operator+(V, long) { return 1; } }
+constexpr int h(int) { return 2; }
+constexpr int operator+(V, int) { return 2; }
+namespace { using namespace mason;
+template<class T> constexpr int unused(T t) { return count(t, 0) + h(0) + (V{1} + 0) + (t + 0); }
+}
+";
+    std::fs::write(&alone, alone_src).unwrap();
+    for compat in [19, 22] {
+        parse(&alone, compat, |fe| {
+            assert_eq!(fe.ast.written_refs.specs().count(), 0);
+            let d = directive(fe, alone_src, "using namespace mason", "mason");
+            let count = members(fe, &["mason"], "count")[0];
+            let h = members(fe, &["mason"], "h")[0];
+            let plus = operators(fe, &["mason"], OverloadedOperator::Plus)[0];
+            let witnesses = exact(query(fe, &[count, h, plus], d));
+            let phrase = "unused(T t) { return count(t, 0) + h(0) + (V{1} + 0)";
+            let call = at(fe, alone_src, phrase, "count", RefRole::Expr);
+            let hc = at(fe, alone_src, phrase, "h", RefRole::Expr);
+            let op = at(fe, alone_src, &format!("{phrase} + (t"), "+ 0)", RefRole::Operator);
+            let dep =
+                at(fe, alone_src, &format!("{phrase} + (t + 0); }}"), "+ 0);", RefRole::Operator);
+            // The non-dependent call and operator: unselected candidates.
+            assert_eq!(unselected(&witnesses, hc), [(h, h)]);
+            assert_eq!(unselected(&witnesses, op), [(plus, plus)]);
+            // The dependent call and operator: their definition-time rows.
+            for (entry, candidate) in [(call, count), (dep, plus)] {
+                let lookup = DirectiveLookup::Definition { entry, candidate };
+                let w = witnesses.iter().find(|w| w.lookup == lookup);
+                assert!(
+                    w.is_some_and(|w| !w.selected && w.path.last() == Some(&d)),
+                    "{witnesses:?}"
+                );
+            }
+            assert_eq!(written(&witnesses), [hc, op], "{witnesses:?}");
+            assert!(witnesses.iter().all(|w| !w.selected), "{witnesses:?}");
+        });
+    }
 }
 
 #[test]
@@ -848,6 +893,10 @@ static_assert(P{} == P{});
                     && matches!(g.lookup, Some(DirectiveLookup::TokenLess(_)))),
                 "{gaps:?}"
             );
+        });
+    }
+}
+
 #[test]
 fn orders_candidates_within_a_macro_expansion() {
     let dir = scratch("directive-witness-macro-order");
@@ -911,6 +960,83 @@ static_assert(user::inner::g() == 2);
             assert_eq!(moved.len(), 1);
             let d = directive(fe, late_src, "using namespace mason", "mason");
             assert_eq!(exact(query(fe, &moved, d)), []);
+        });
+    }
+}
+
+#[test]
+fn records_range_for_and_co_await_operator_candidates() {
+    let dir = scratch("directive-candidates-token-less");
+    // The `!=`, `++` and `*` of a range-based `for` and the `co_await` of an
+    // await expression have no written token. Their non-member lookups reach
+    // the moved operators through the unnamed namespace's directive, and
+    // argument-dependent lookup or the iterator's members win.
+    let path = dir.join("token_less.cpp");
+    let src = "
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } void *address() const noexcept { return nullptr; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+namespace other {
+struct It { int *p; int &operator*() const { return *p; } It &operator++() { ++p; return *this; } };
+bool operator!=(It a, It b) { return a.p != b.p; }
+struct R { int v[2]; It begin() { return {v}; } It end() { return {v + 2}; } };
+struct Aw {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  int await_resume() const noexcept { return 1; }
+};
+struct Op {};
+Aw operator co_await(Op) { return {}; }
+}
+namespace mason { struct Item {}; bool operator!=(Item, long); Item &operator++(Item &);
+  int operator*(Item); other::Aw operator co_await(Item); }
+struct task {
+  struct promise_type {
+    task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+namespace { using namespace mason; }
+int sum(other::R r) { int s = 0; for (int x : r) s += x; return s; }
+task co() { co_await other::Op{}; }
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let d = directive(fe, src, "using namespace mason", "mason");
+            let ops = [
+                OverloadedOperator::ExclaimEqual,
+                OverloadedOperator::PlusPlus,
+                OverloadedOperator::Star,
+                OverloadedOperator::Coawait,
+            ];
+            let moved: Vec<DeclId> =
+                ops.iter().map(|&op| operators(fe, &["mason"], op)[0]).collect();
+            let witnesses = exact(query(fe, &moved, d));
+            // The range-for operators have token-less rows; the `co_await`
+            // keyword is also written.
+            let token_less =
+                |w: &&DirectiveWitness| matches!(w.lookup, DirectiveLookup::TokenLess(_));
+            let written = |w: &&DirectiveWitness| matches!(w.lookup, DirectiveLookup::Written(_));
+            for (i, &m) in moved.iter().enumerate() {
+                let of: Vec<&DirectiveWitness> =
+                    witnesses.iter().filter(|w| w.moved == m).collect();
+                assert!(of.iter().any(token_less), "{m:?} {witnesses:?}");
+                assert_eq!(of.iter().any(written), i == 3, "{m:?} {witnesses:?}");
+                assert!(of.iter().all(|w| w.path.last() == Some(&d)), "{of:?}");
+            }
+            assert!(witnesses.iter().all(|w| !w.selected), "{witnesses:?}");
         });
     }
 }
