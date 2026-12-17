@@ -8,10 +8,11 @@
 //! (the agreement rule of the design note).
 
 use std::fmt;
+use std::path::{Component, PathBuf};
 
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::{Ast, DeclId};
-use kiln_pp::{CondIx, CondKind, CondOutcome, IncContext, PpRecord};
+use kiln_pp::{CondIx, CondKind, CondOutcome, IncContext, IncOutcome, PpRecord};
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager};
 
@@ -258,6 +259,243 @@ pub fn position_liveness(
     liveness_in(sm, pp, index, file, offset)
 }
 
+/// Whether a compile command entered one file, named by path and content
+/// (spec/ast.md §4.3.1, WP-5422). Read from the command's record, never from
+/// which buffers its source manager holds.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileEntryLiveness {
+    /// The command entered a file with that path and content from source
+    /// text, once per key, in translation-unit order (never empty). The keys
+    /// are the instances [`position_liveness`] lists for the file, all with
+    /// [`InstanceKey::entered`] set.
+    Entered(Vec<InstanceKey>),
+    /// The record proves the command entered no file with that path, under
+    /// any content: the file may still have been looked up (a
+    /// `__has_include` probe, an include in a skipped group, an include
+    /// skipped by its guard or `#pragma once` after an entry), but no text
+    /// of it was read as part of the unit.
+    NotEntered,
+    /// The record cannot show either. A caller must not read this as
+    /// [`FileEntryLiveness::NotEntered`].
+    Unknown(FileEntryUnknown),
+}
+
+/// Why [`file_entry_liveness`] cannot answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileEntryUnknown {
+    /// The run kept no preprocessing record, or no placement index (no
+    /// declaration extents).
+    NoRecord,
+    /// The record has a gap: for an entry, location space ran out or the
+    /// record was truncated; for no entry, any coverage gap
+    /// (`PpRecord::gaps` not empty).
+    RecordGap,
+    /// The command has a preprocessing error.
+    PreprocessingError,
+    /// The path is no stable name: empty, `-`, a synthetic `<...>` name or
+    /// a path without a final file name (`/`, `..`), or more than one
+    /// buffer of the command has it.
+    UnstableName,
+    /// Another file the command read could be the same file under another
+    /// name: it has the same content, or (when the path was not entered)
+    /// the same final path component.
+    PathAlias,
+    /// The command reads the file, or may read it, through precompiled
+    /// input: a PCH or snapshot prefix, a module image, an imported header
+    /// unit or a partial location table. When the path was not entered,
+    /// any precompiled input of the command, since its files need not be
+    /// in this command's record; also an inclusion that resolved to the
+    /// file and skipped it without an entry the record shows.
+    Precompiled,
+    /// The command entered a file with that path but other content.
+    ContentMismatch,
+    /// The command reads the file's bytes without entering it (`#embed`).
+    Embedded,
+    /// A `#line` directive or line marker names the path or a file with
+    /// the same final path component: the input may hold that file's text
+    /// already preprocessed.
+    LineDirective,
+    /// An entered instance has no instance key.
+    NoInstanceKey,
+}
+
+/// Whether the command entered the file named `path` with content
+/// `content` (spec/ast.md §4.3.1, WP-5422), from its preprocessing record,
+/// the source instances of [`position_liveness`].
+///
+/// `path` and every buffer name are compared after the same normalisation:
+/// a relative path is joined onto the command's working directory
+/// (`SourceManager::work_dir`), and `.` components and repeated separators
+/// are dropped; `..` and symbolic links are kept (as clang's
+/// `make_absolute`). A buffer is named as the command line or the include
+/// search named it, as [`InstanceKey::file`].
+///
+/// Fails closed: [`FileEntryLiveness::NotEntered`] needs a complete record
+/// without a preprocessing error, no precompiled input, no `#embed` of the
+/// file, and no other read file or line directive that could name the same
+/// file; anything else not proved is [`FileEntryLiveness::Unknown`].
+#[must_use]
+pub fn file_entry_liveness(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    path: &str,
+    content: FileContentId,
+) -> FileEntryLiveness {
+    match entry_liveness(ast, sm, pp, path, content) {
+        Ok(entered) if entered.is_empty() => FileEntryLiveness::NotEntered,
+        Ok(entered) => FileEntryLiveness::Entered(entered),
+        Err(why) => FileEntryLiveness::Unknown(why),
+    }
+}
+
+fn entry_liveness(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    path: &str,
+    content: FileContentId,
+) -> Result<Vec<InstanceKey>, FileEntryUnknown> {
+    use FileEntryUnknown as U;
+    if check_record_flags(pp.gaps()).is_err() {
+        return Err(U::RecordGap);
+    }
+    if pp.has_preprocessing_error() {
+        return Err(U::PreprocessingError);
+    }
+    let query = normalized_name(sm, path).ok_or(U::UnstableName)?;
+    let leaf = query.file_name().ok_or(U::UnstableName)?;
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(U::NoRecord)?;
+    let mut matched =
+        sm.file_ids().filter(|&f| normalized_name(sm, sm.file_name(f)).is_some_and(|n| n == query));
+    let file = matched.next();
+    if matched.next().is_some() || file.is_some_and(|f| !has_stable_name(sm, f)) {
+        return Err(U::UnstableName);
+    }
+    let embedded: Vec<FileId> = pp
+        .incs()
+        .iter()
+        .filter(|r| matches!(r.outcome, IncOutcome::Embedded))
+        .filter_map(|r| r.file)
+        .collect();
+    // Every other buffer the record shows read: entered, precompiled or
+    // embedded.
+    let read_others = || {
+        index
+            .sources
+            .files
+            .iter()
+            .filter(|(_, s)| !s.instances.is_empty() || s.precompiled)
+            .map(|(&f, _)| f)
+            .chain(embedded.iter().copied())
+            .filter(move |&f| Some(f) != file)
+    };
+    if let Some(file) = file {
+        if embedded.contains(&file) {
+            return Err(U::Embedded);
+        }
+        let source = index.sources.files.get(&file);
+        let mut bases: Vec<Loc> = source.map(|s| s.instances.clone()).unwrap_or_default();
+        bases.sort_unstable_by_key(|b| b.to_raw());
+        bases.dedup();
+        if reads_precompiled(sm, pp, index, file)
+            || bases.iter().any(|&b| sm.is_snapshot_prefix_loc(b) || sm.is_partial_entry(b))
+        {
+            return Err(U::Precompiled);
+        }
+        if !bases.is_empty() {
+            if FileContentId::of(sm, file) != Some(content) {
+                return Err(U::ContentMismatch);
+            }
+            if read_others().any(|f| has_content(sm, f, content)) {
+                return Err(U::PathAlias);
+            }
+            let counts = InstanceCounts::new(sm, index);
+            return bases
+                .into_iter()
+                .map(|b| instance_key(sm, pp, index, &counts, b))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(U::NoInstanceKey);
+        }
+        if source.is_some_and(|s| s.includes > 0) {
+            // An inclusion resolved to the file and skipped it, yet no
+            // entry is recorded: its text came from elsewhere.
+            return Err(U::Precompiled);
+        }
+    }
+    // No entry from source text: prove there is none anywhere.
+    if !pp.gaps().is_empty() {
+        return Err(U::RecordGap);
+    }
+    if sm.has_snapshot_prefix()
+        || !pp.prefix_main_files().is_empty()
+        || !pp.images().is_empty()
+        || pp.incs().iter().any(|r| matches!(r.outcome, IncOutcome::Imported))
+        || index.sources.files.values().any(|s| {
+            s.precompiled
+                || s.instances
+                    .iter()
+                    .any(|&b| sm.is_snapshot_prefix_loc(b) || sm.is_partial_entry(b))
+        })
+    {
+        return Err(U::Precompiled);
+    }
+    let same_leaf = |name: &str| {
+        normalized_name(sm, name).is_some_and(|n| n == query || n.file_name() == Some(leaf))
+    };
+    if read_others().any(|f| same_leaf(sm.file_name(f)) || has_content(sm, f, content)) {
+        return Err(U::PathAlias);
+    }
+    let line_named = sm.file_ids().filter(|&f| sm.has_line_directives(f)).any(|f| {
+        sm.line_directives(f).iter().any(|(_, _, name)| name.as_deref().is_some_and(same_leaf))
+    });
+    if line_named {
+        return Err(U::LineDirective);
+    }
+    Ok(Vec::new())
+}
+
+/// Whether `file` holds `content`; the length is compared first, so most
+/// files are not hashed.
+fn has_content(sm: &SourceManager, file: FileId, content: FileContentId) -> bool {
+    sm.is_loaded(file)
+        && sm.file_len(file) == Some(content.len)
+        && FileContentId::of(sm, file) == Some(content)
+}
+
+/// Whether the record shows `file` read through precompiled input, as
+/// [`position_liveness`] flags it. A buffer kiln only identified (a
+/// `__has_include` probe) has no text and no location of its own.
+fn reads_precompiled(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    file: FileId,
+) -> bool {
+    let from_origin = sm.is_loaded(file) && {
+        let origin = sm.loc(file, 0);
+        sm.is_snapshot_prefix_loc(origin)
+            || matches!(
+                pp.inclusion_of(sm, origin),
+                IncContext::Imported { .. } | IncContext::Builtin
+            )
+    };
+    from_origin || index.sources.files.get(&file).is_some_and(|s| s.precompiled)
+}
+
+/// `name` joined onto the command's working directory when relative, with
+/// `.` components and repeated separators dropped (`..` kept). `None` for a
+/// name that is no path: empty, `-` or a synthetic `<...>` name.
+fn normalized_name(sm: &SourceManager, name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name == "-" || (name.starts_with('<') && name.ends_with('>')) {
+        return None;
+    }
+    let joined = sm.work_dir().join_str(name);
+    Some(joined.components().filter(|c| !matches!(c, Component::CurDir)).collect())
+}
+
 /// The observation of an A8 answer for a cut that passed steps 1 to 6 in
 /// instance `base` with innermost opening `opening`. `outer` is the floor of
 /// the `_in` forms (`ast.tu` otherwise).
@@ -320,11 +558,8 @@ fn liveness_in(
 ) -> Result<PositionLiveness, PlacementReason> {
     let len = sm.file_len(file).ok_or(PlacementReason::NotInUnit)?;
     let content = FileContentId::of(sm, file).ok_or(PlacementReason::NotInUnit)?;
-    let origin = sm.loc(file, 0);
     let source = index.sources.files.get(&file);
-    let mut precompiled = sm.is_snapshot_prefix_loc(origin)
-        || matches!(pp.inclusion_of(sm, origin), IncContext::Imported { .. } | IncContext::Builtin)
-        || source.is_some_and(|s| s.precompiled);
+    let mut precompiled = reads_precompiled(sm, pp, index, file);
     let mut bases: Vec<Loc> = source.map(|s| s.instances.clone()).unwrap_or_default();
     bases.sort_unstable_by_key(|b| b.to_raw());
     bases.dedup();

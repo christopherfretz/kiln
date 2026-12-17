@@ -3047,6 +3047,12 @@ live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
 offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
 a position in every entered instance of its file, for refused cuts too, and
 return `NoRecord` or `UnknownText` where an A8 answer would fail closed.
+`file_entry_liveness(ast, sm, pp, path, content)` and
+`FrontEnd::file_entry_liveness(path, content)` (WP-5422) answer whether the
+command entered the file named `path` with `FileContentId` `content`:
+`FileEntryLiveness::Entered(keys)` (the instance keys `position_liveness`
+lists), `NotEntered` (the record proves no entry), or
+`Unknown(FileEntryUnknown)`, never `NotEntered` when not proved (§4.3.1).
 Under A8 every finding of an admitted hazard report carries
 `PlacementHazard::observed: Some(ObservedHazard)` (instance, `CutOrder`,
 `ObservedObligation`, `demoted`; WP-5416, §4.3.1; `IncludeState` is reserved
@@ -4816,6 +4822,48 @@ The position must satisfy each step in order.
    An inclusion that an include guard or `#pragma once` skips reads no
    text of the file, so it is not an entered instance: the position cannot
    be live there, and it is not listed.
+
+   *File entry (WP-5422).* `file_entry_liveness` answers, from the
+   command's record (its source instances, as `position_liveness` reads
+   them) and never from which buffers its source manager holds, whether the
+   command entered a file named by path and content. The path and every
+   buffer name are normalised alike: a relative path is joined onto the
+   command's working directory, and `.` components and repeated separators
+   are dropped; `..` and symbolic links are kept, as clang's
+   `make_absolute` keeps them. A buffer is named as the command line or the
+   include search named it (`InstanceKey::file`). The content is the
+   `FileContentId` of the decoded text, as in the witness.
+   - `Entered(keys)`: one buffer has the path, the command entered it from
+     source text with that content, and no other file the command read has
+     the same content; `keys` are its instance keys in unit order, all
+     `entered`. It needs a usable record (no location-space or truncation
+     gap) and no preprocessing error, as `position_liveness`.
+   - `NotEntered`: the record proves the command entered no file with that
+     path, under any content. It needs, beyond the above, a record without
+     any coverage gap, no precompiled input at all (no restored snapshot
+     prefix, prefix main file, module image, imported header unit or
+     partial location table: their files need not be in this command's
+     record), no `#embed` of the file, no other read file with the same
+     final path component or the same content, and no `#line` directive or
+     line marker that names the path or that final component.
+   - `Unknown(reason)` otherwise: `NoRecord`, `RecordGap`,
+     `PreprocessingError`, `UnstableName` (an empty, `-` or `<...>` path,
+     a path without a final file name such as `/`, or a name more than one
+     buffer has), `PathAlias`, `Precompiled` (the command reads the file,
+     or may read it, through precompiled input, including an inclusion
+     that skipped the file with no recorded entry), `ContentMismatch`
+     (entered with other content), `Embedded`, `LineDirective`,
+     `NoInstanceKey`.
+
+   A header kiln looked up or lexed but never entered (a `__has_include`
+   probe, an include in a skipped group, `InstanceKey::entered == false`)
+   is `NotEntered` when the rest holds: the command read no text of it. An
+   inclusion skipped by a guard or `#pragma once` after an entry adds no
+   key. A command that reads a header only through `-include-pch` answers
+   `Precompiled`, whether or not the PCH carried its record; a command
+   with a precompiled prefix that does not include it answers
+   `Precompiled` too, or `RecordGap` when the prefix's record was not
+   carried. Neither is `NotEntered`.
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every

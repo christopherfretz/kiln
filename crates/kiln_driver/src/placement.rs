@@ -7,9 +7,9 @@ mod paste;
 pub use paste::*;
 mod unit_scope;
 pub use unit_scope::{
-    ArmObservation, ChainObservation, CutOrder, FileContentId, InstanceKey, InstanceLiveness,
-    ObservedHazard, ObservedObligation, ObservedPlacement, PositionLiveness, ScopeWitness,
-    WitnessOpening, position_liveness,
+    ArmObservation, ChainObservation, CutOrder, FileContentId, FileEntryLiveness, FileEntryUnknown,
+    InstanceKey, InstanceLiveness, ObservedHazard, ObservedObligation, ObservedPlacement,
+    PositionLiveness, ScopeWitness, WitnessOpening, file_entry_liveness, position_liveness,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1902,6 +1902,18 @@ impl crate::front_end::FrontEnd<'_, '_> {
     ) -> Result<PositionLiveness, PlacementReason> {
         let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
         position_liveness(self.ast, self.sm, pp, file, offset)
+    }
+
+    /// Whether the command entered the file named `path` with content
+    /// `content` (WP-5422). See [`file_entry_liveness`];
+    /// [`FileEntryUnknown::NoRecord`] when the front-end run did not
+    /// request the preprocessing record.
+    #[must_use]
+    pub fn file_entry_liveness(&self, path: &str, content: FileContentId) -> FileEntryLiveness {
+        match self.pp.record() {
+            Some(pp) => file_entry_liveness(self.ast, self.sm, pp, path, content),
+            None => FileEntryLiveness::Unknown(FileEntryUnknown::NoRecord),
+        }
     }
 
     /// Diagnostic-only multi-hazard query for a TU-wide placement cut
