@@ -3557,12 +3557,35 @@ The position must satisfy each step in order.
           can establish only the suffix. Check the prefix in raw text even
           for a parsed use. Match live locations and counts to expansions.
           Reject argument uses, including discarded or stringified operands.
-          A namespace wrapper may spell the annotation once in declaration
-          position after its opening brace. Require one live file definition,
-          no state changes and receipts for skipped alternatives. Match each
-          indirect expansion to that body and one recorded direct call.
-          Even skipped wrapper uses require a boundary and depth zero.
-          Reject any read list referencing a wrapper.
+          A wrapper macro (including a namespace-opening wrapper such as
+          `GMOCK_DECLARE_*` / `GMOCK_DEFINE_*`) is judged by the positions
+          where the candidate export annotation appears in the wrapper's body,
+          not by unrelated scope-opening tokens elsewhere in that wrapper
+          (WP-5401): the wrapper's own scope effects (opening
+          `namespace testing { ... }`) belong to the wrapper's own neutrality
+          and to placement, not to the candidate export annotation's
+          neutrality verdict. A non-variadic wrapper body qualifies only when:
+          (a) all delimiters `()`, `[]`, `{}` in the body are strictly
+          LIFO-balanced and `#` does not appear; (b) every occurrence of the
+          candidate in the body sits at parenthesis depth 0, bracket depth 0,
+          enclosed only by concrete non-parameter/non-macro namespace braces,
+          not adjacent to `##`, and strictly at a self-contained declaration
+          head (reusing the shared declaration-head grammar, rejecting
+          candidate-before-`{`/`namespace`/`class`/`struct`/`union`/`enum`/
+          `extern "C" {`, forbidding macro parameters or other macros in the
+          namespace header or declaration type/class head, treating a closing
+          `}` before the candidate as a declaration boundary only when it
+          closes a namespace or a plain non-macro/non-parameter function body
+          — never a `class`/`struct`/`union`/`enum` specifier or other braced
+          construct — and requiring the declaration to terminate with `;` at
+          the same delimiter depth before any enclosing `}` or end of body); (c) the wrapper has one live file
+          definition, no state changes, receipts for skipped alternatives, and
+          every indirect expansion matches that body and one recorded direct
+          call; (d) even skipped wrapper uses require a boundary and depth
+          zero; and (e) no read list references a wrapper. When every
+          occurrence (including zero direct calls alongside verified wrapper
+          definitions or calls) satisfies these checks, the export-annotation
+          proof succeeds without requiring a separate direct call.
        4. A root starts at a declaration boundary. A header can assume a
           boundary only if every possible entry site supplies one. A
           skipped-arm include excluded by an exact A6 skipped-include
@@ -4098,15 +4121,18 @@ The position must satisfy each step in order.
      `_MSC_VER` selector without the fallback can still obtain credit
      at either scope.
 
-     A one-parameter wrapper may put an export annotation immediately
-     before `extern` in a namespace definition and paste an identifier
-     prefix with the parameter to declare one variable. The type must
-     be a possibly qualified identifier and the paste must be the entire
-     declarator-id, followed by a semicolon and the namespace close.
-     The shared position proof checks the wrapper's boundary and argument
-     context, matches each expansion to its spelling, and requires the
-     resulting identifier to be the parsed variable name at that call.
-     A skipped call cannot supply this evidence. A paste in the type,
+     A non-variadic wrapper (one or more parameters, such as
+     `GMOCK_DECLARE_*` or `GMOCK_DEFINE_*`) may put an export annotation at a
+     declaration head inside a namespace or file scope and paste an identifier
+     prefix with a parameter to declare one variable (optionally with a
+     single-declarator `= init;` initializer terminating at `;` without a
+     top-level `,`; WP-5319, WP-5401). The type must be a possibly qualified
+     non-parameter, non-macro identifier and the paste must be the entire
+     declarator-id, with `#`/`##` never touching the candidate. The shared
+     position proof checks the wrapper's balanced delimiters, boundary and
+     argument context, matches each expansion to its spelling, and requires
+     the resulting identifier to be the parsed variable name at that live
+     call. A skipped call cannot supply this evidence. A paste in the type,
      qualifier or a second declarator does not qualify. Placement still
      checks the products at use under A7.
 

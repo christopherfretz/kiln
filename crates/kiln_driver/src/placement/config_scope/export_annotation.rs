@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
-use kiln_lex::{Interner, LexSeverity, Lexer, Punct, TokFlags, TokKind, Token};
+use kiln_lex::{Interner, LexSeverity, Lexer, Punct, Symbol, TokFlags, TokKind, Token};
 use kiln_pp::{CondKind, CondOutcome, Conditional, DefSource, IncOutcome, PpRecord, PpRecordScope};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
@@ -29,21 +29,71 @@ pub(super) fn recognized(syms: &Interner, def: &CanonDef) -> bool {
 /// identifier alone does not establish a declaration: reject calls, macro
 /// arguments, initializers, labels and preprocessor operands.
 fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
+    declaration_with_params(syms, before, after, &[], None)
+}
+
+fn is_blocked_ident(
+    syms: &Interner,
+    params: &[Symbol],
+    macros: Option<&FxHashSet<&str>>,
+    id: Symbol,
+) -> bool {
+    let s = syms.as_str(id);
+    params.contains(&id)
+        || matches!(s, "__VA_ARGS__" | "__VA_OPT__")
+        || macros.is_some_and(|m| m.contains(s))
+}
+
+fn is_forbidden_decl_type_head(name: &str) -> bool {
+    matches!(
+        name,
+        "return"
+            | "namespace"
+            | "extern"
+            | "using"
+            | "goto"
+            | "throw"
+            | "new"
+            | "delete"
+            | "class"
+            | "struct"
+            | "union"
+            | "enum"
+    )
+}
+
+fn declaration_with_params(
+    syms: &Interner,
+    before: &[TokKind],
+    after: &[TokKind],
+    params: &[Symbol],
+    macros: Option<&FxHashSet<&str>>,
+) -> bool {
     use Punct::{Colon, ColonColon, Equal, Greater, LBrace, LParen, LSquare, Less, Semi, Star};
     use TokKind::{Identifier as Id, Punct as P};
     if let [prev @ .., Id(key)] = before
+        && !is_blocked_ident(syms, params, macros, *key)
         && matches!(syms.as_str(*key), "class" | "struct")
     {
         return (boundary(prev) || matches!(prev.last(), Some(P(Greater))))
-            && matches!(after, [Id(_), P(LBrace | Semi | Colon | Less), ..]);
+            && matches!(
+                after,
+                [Id(name), P(LBrace | Semi | Colon | Less), ..]
+                    if !is_blocked_ident(syms, params, macros, *name)
+            );
     }
     // A friend function can have a class return type. Its declaration
     // starts at `friend`, so the annotation is inside the specifiers.
     if let [prev @ .., Id(key)] = before
+        && !is_blocked_ident(syms, params, macros, *key)
         && syms.as_str(*key) == "friend"
     {
         return boundary(prev)
-            && matches!(after, [Id(_), Id(_), P(LParen), P(Punct::RParen), P(Semi), ..]);
+            && matches!(
+                after,
+                [Id(ret), Id(_), P(LParen), P(Punct::RParen), P(Semi), ..]
+                    if !is_blocked_ident(syms, params, macros, *ret)
+            );
     }
     if !boundary(before) {
         return false;
@@ -51,6 +101,7 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     let mut tail = after;
     for keyword in ["extern", "const"] {
         if let [Id(id), rest @ ..] = tail
+            && !is_blocked_ident(syms, params, macros, *id)
             && syms.as_str(*id) == keyword
         {
             tail = rest;
@@ -58,19 +109,26 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     }
     tail = tail.strip_prefix(&[P(ColonColon)]).unwrap_or(tail);
     let [Id(ty), remaining @ ..] = tail else { return false };
-    let mut rest = remaining;
-    if matches!(
-        syms.as_str(*ty),
-        "return" | "namespace" | "extern" | "using" | "goto" | "throw" | "new" | "delete"
-    ) {
+    if is_blocked_ident(syms, params, macros, *ty) || is_forbidden_decl_type_head(syms.as_str(*ty))
+    {
         return false;
     }
-    while let [P(ColonColon), Id(_), next @ ..] = rest {
+    let mut rest = remaining;
+    while let [P(ColonColon), Id(seg), next @ ..] = rest {
+        if is_blocked_ident(syms, params, macros, *seg) {
+            return false;
+        }
         rest = next;
     }
-    if let [P(Less), Id(_), more @ ..] = rest {
+    if let [P(Less), Id(arg), more @ ..] = rest {
+        if is_blocked_ident(syms, params, macros, *arg) {
+            return false;
+        }
         rest = more;
-        while let [P(ColonColon), Id(_), next @ ..] = rest {
+        while let [P(ColonColon), Id(seg), next @ ..] = rest {
+            if is_blocked_ident(syms, params, macros, *seg) {
+                return false;
+            }
             rest = next;
         }
         let [P(Greater), more @ ..] = rest else { return false };
@@ -194,70 +252,455 @@ fn switch_arm(
     true
 }
 
-// A single parameter may supply the suffix of an extern variable name.
-// Do not let the general declaration recognizer accept a paste in another
-// component or in an additional declarator. The expansion record and AST
-// independently check the complete product at each invocation.
-fn pasted_declarator(syms: &Interner, directive: &[TokKind], i: usize) -> bool {
-    use Punct::{HashHash, LBrace, LParen, RBrace, RParen, Semi};
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BraceScope {
+    Namespace,
+    FunctionBody,
+    Other,
+}
+
+fn is_function_body_header(
+    syms: &Interner,
+    header: &[TokKind],
+    params: &[Symbol],
+    macros: &FxHashSet<&str>,
+) -> bool {
     use TokKind::{Identifier as Id, Punct as P};
-    let [Id(_), Id(_), P(LParen), Id(param), P(RParen), Id(ns), Id(_), P(LBrace)] = &directive[..i]
-    else {
+    let mut cur = header;
+    if let [rest @ .., Id(qual)] = cur
+        && !is_blocked_ident(syms, params, Some(macros), *qual)
+        && syms.as_str(*qual) == "noexcept"
+    {
+        cur = rest;
+    }
+    if cur.last() != Some(&P(Punct::RParen)) {
         return false;
+    }
+    let mut paren_depth = 0usize;
+    let mut open_idx = None;
+    for (idx, &tok) in cur.iter().enumerate().rev() {
+        match tok {
+            P(Punct::RParen) => paren_depth += 1,
+            P(Punct::LParen) => {
+                paren_depth -= 1;
+                if paren_depth == 0 {
+                    open_idx = Some(idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(open_idx) = open_idx else { return false };
+    let [ret @ .., Id(fn_name)] = &cur[..open_idx] else { return false };
+    if ret.is_empty() || ret.iter().any(|t| matches!(t, P(Punct::LParen | Punct::RParen))) {
+        return false;
+    }
+    let mut depth = 0usize;
+    for &tok in cur {
+        match tok {
+            P(Punct::LParen) => depth += 1,
+            P(Punct::RParen) => depth -= 1,
+            P(Punct::Equal | Punct::Colon | Punct::Comma | Punct::LSquare | Punct::RSquare)
+                if depth == 0 =>
+            {
+                return false;
+            }
+            Id(id) => {
+                if is_blocked_ident(syms, params, Some(macros), id) {
+                    return false;
+                }
+                if matches!(
+                    syms.as_str(id),
+                    "class"
+                        | "struct"
+                        | "union"
+                        | "enum"
+                        | "namespace"
+                        | "decltype"
+                        | "typeof"
+                        | "__typeof"
+                        | "__typeof__"
+                        | "alignas"
+                        | "__attribute"
+                        | "__attribute__"
+                        | "__declspec"
+                        | "if"
+                        | "else"
+                        | "for"
+                        | "while"
+                        | "do"
+                        | "switch"
+                        | "try"
+                        | "catch"
+                        | "return"
+                        | "using"
+                        | "typedef"
+                        | "requires"
+                        | "noexcept"
+                ) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    !is_forbidden_decl_type_head(syms.as_str(*fn_name))
+        && !super::is_scope_keyword(syms.as_str(*fn_name))
+}
+
+fn parse_define_header<'a>(
+    syms: &Interner,
+    tokens: &'a [Token],
+) -> Option<(Symbol, Vec<Symbol>, &'a [Token])> {
+    use TokKind::{Identifier as Id, Punct as P};
+    let [kw, name, rest @ ..] = tokens else { return None };
+    let (Id(kw_id), Id(name_id)) = (kw.kind, name.kind) else { return None };
+    if syms.as_str(kw_id) != "define" {
+        return None;
+    }
+    if let [open, after_open @ ..] = rest
+        && open.kind == P(Punct::LParen)
+        && !open.has(TokFlags::LEADING_SPACE)
+    {
+        let mut params = Vec::new();
+        let mut cur = after_open;
+        if let [close, body @ ..] = cur
+            && close.kind == P(Punct::RParen)
+        {
+            return Some((name_id, params, body));
+        }
+        loop {
+            match cur {
+                [param, comma, tail @ ..]
+                    if matches!(param.kind, Id(_)) && comma.kind == P(Punct::Comma) =>
+                {
+                    let Id(p) = param.kind else { unreachable!() };
+                    params.push(p);
+                    cur = tail;
+                }
+                [param, close, body @ ..]
+                    if matches!(param.kind, Id(_)) && close.kind == P(Punct::RParen) =>
+                {
+                    let Id(p) = param.kind else { unreachable!() };
+                    params.push(p);
+                    return Some((name_id, params, body));
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some((name_id, Vec::new(), rest))
+}
+
+fn is_namespace_header(
+    syms: &Interner,
+    header: &[TokKind],
+    params: &[Symbol],
+    macros: &FxHashSet<&str>,
+) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let mut cur = header;
+    if let [Id(first), rest @ ..] = cur
+        && !is_blocked_ident(syms, params, Some(macros), *first)
+        && syms.as_str(*first) == "inline"
+    {
+        cur = rest;
+    }
+    let [Id(ns), rest @ ..] = cur else { return false };
+    if is_blocked_ident(syms, params, Some(macros), *ns) || syms.as_str(*ns) != "namespace" {
+        return false;
+    }
+    let mut rest = rest;
+    if rest.is_empty() {
+        return header.len() == 1;
+    }
+    loop {
+        if let [Id(inl), after_inl @ ..] = rest
+            && !is_blocked_ident(syms, params, Some(macros), *inl)
+            && syms.as_str(*inl) == "inline"
+            && !after_inl.is_empty()
+        {
+            rest = after_inl;
+        }
+        let [Id(seg), after_seg @ ..] = rest else { return false };
+        if is_blocked_ident(syms, params, Some(macros), *seg)
+            || super::is_scope_keyword(syms.as_str(*seg))
+        {
+            return false;
+        }
+        match after_seg {
+            [] => return true,
+            [P(Punct::ColonColon), next @ ..] if !next.is_empty() => rest = next,
+            _ => return false,
+        }
+    }
+}
+
+/// Verifies that the declaration starting after an export annotation in a
+/// wrapper body terminates with `;` at the same delimiter depth before any
+/// enclosing `}` or end of the body.
+fn declaration_terminated_in_scope(after: &[TokKind]) -> bool {
+    use TokKind::Punct as P;
+    let mut parens = 0usize;
+    let mut brackets = 0usize;
+    let mut braces = 0usize;
+    for &kind in after {
+        match kind {
+            P(Punct::LParen) => parens += 1,
+            P(Punct::RParen) => parens = parens.saturating_sub(1),
+            P(Punct::LSquare) => brackets += 1,
+            P(Punct::RSquare) => brackets = brackets.saturating_sub(1),
+            P(Punct::LBrace) => braces += 1,
+            P(Punct::RBrace) => {
+                if braces == 0 {
+                    return false;
+                }
+                braces -= 1;
+            }
+            P(Punct::Semi) if parens == 0 && brackets == 0 && braces == 0 => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A parameter may supply the suffix of a single variable declarator-id in a
+/// wrapper body (`[extern] [const] [::]T prefix##param [ = init ];`). Do not
+/// let a paste occur in the type, qualifier, or a second declarator; the
+/// expansion record and AST independently verify the product at each live call.
+fn pasted_declarator(
+    syms: &Interner,
+    params: &[Symbol],
+    macros: &FxHashSet<&str>,
+    body: &[TokKind],
+    i: usize,
+    at_boundary: bool,
+) -> bool {
+    use Punct::{
+        ColonColon, Comma, Equal, HashHash, LBrace, LParen, LSquare, RBrace, RParen, RSquare, Semi,
     };
-    let [Id(storage), tail @ ..] = &directive[i + 1..] else { return false };
+    use TokKind::{Identifier as Id, Punct as P};
+    if !at_boundary || body.iter().filter(|&&t| t == P(HashHash)).count() != 1 {
+        return false;
+    }
+    let mut tail = &body[i + 1..];
+    for keyword in ["extern", "const"] {
+        if let [Id(id), rest @ ..] = tail
+            && !is_blocked_ident(syms, params, Some(macros), *id)
+            && syms.as_str(*id) == keyword
+        {
+            tail = rest;
+        }
+    }
     let Some(pos) = tail.iter().position(|&k| k == P(HashHash)) else { return false };
-    let [Id(suffix), P(Semi), P(RBrace), ..] = &tail[pos + 1..] else { return false };
-    if syms.as_str(*ns) != "namespace"
-        || syms.as_str(*storage) != "extern"
-        || param != suffix
-        || directive.iter().filter(|&&t| t == P(HashHash)).count() != 1
+    let [ty @ .., Id(prefix)] = &tail[..pos] else { return false };
+    let [Id(suffix), rest @ ..] = &tail[pos + 1..] else { return false };
+    if is_blocked_ident(syms, params, None, *prefix) || !params.contains(suffix) {
+        return false;
+    }
+    let ty = ty.strip_prefix(&[P(ColonColon)]).unwrap_or(ty);
+    if ty.is_empty()
+        || ty.len() % 2 != 1
+        || !ty.iter().enumerate().all(|(j, &t)| {
+            if j % 2 == 0 {
+                matches!(t, Id(id) if !is_blocked_ident(syms, params, Some(macros), id)
+                    && !super::is_scope_keyword(syms.as_str(id))
+                    && !is_forbidden_decl_type_head(syms.as_str(id)))
+            } else {
+                t == P(ColonColon)
+            }
+        })
     {
         return false;
     }
-    let [ty @ .., Id(prefix)] = &tail[..pos] else { return false };
-    let ty = ty.strip_prefix(&[P(Punct::ColonColon)]).unwrap_or(ty);
-    *prefix != *param
-        && !ty.is_empty()
-        && ty.len() % 2 == 1
-        && ty.iter().enumerate().all(|(j, &t)| {
-            if j % 2 == 0 {
-                matches!(t, Id(id) if id != *param && !super::is_scope_keyword(syms.as_str(id)))
-            } else {
-                t == P(Punct::ColonColon)
+    match rest {
+        [P(Semi), ..] => true,
+        [P(Equal), init @ ..] => {
+            let mut parens = 0usize;
+            let mut brackets = 0usize;
+            let mut braces = 0usize;
+            let mut non_empty = false;
+            for &kind in init {
+                match kind {
+                    P(LParen) => {
+                        parens += 1;
+                        non_empty = true;
+                    }
+                    P(RParen) => parens = parens.saturating_sub(1),
+                    P(LSquare) => {
+                        brackets += 1;
+                        non_empty = true;
+                    }
+                    P(RSquare) => brackets = brackets.saturating_sub(1),
+                    P(LBrace) => {
+                        braces += 1;
+                        non_empty = true;
+                    }
+                    P(RBrace) => {
+                        if braces == 0 {
+                            return false;
+                        }
+                        braces -= 1;
+                    }
+                    P(Comma) if parens == 0 && brackets == 0 && braces == 0 => return false,
+                    P(Semi) if parens == 0 && brackets == 0 && braces == 0 => return non_empty,
+                    _ => non_empty = true,
+                }
             }
-        })
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Judge a wrapper macro by the positions where `operand` appears in its body,
+/// not by unrelated namespace-opening tokens elsewhere in the wrapper. Every
+/// occurrence must sit at a self-contained, parameter-independent declaration
+/// head inside balanced delimiters and namespace-only braces, with no `#`/`##`
+/// acting on the candidate.
+fn wrapper_body_ok(
+    syms: &Interner,
+    params: &[Symbol],
+    macros: &FxHashSet<&str>,
+    body: &[TokKind],
+    operand: TokKind,
+    pasted: bool,
+) -> bool {
+    use TokKind::Punct as P;
+    let mut delims: Vec<Punct> = Vec::new();
+    for &kind in body {
+        match kind {
+            P(Punct::LParen) => delims.push(Punct::RParen),
+            P(Punct::LSquare) => delims.push(Punct::RSquare),
+            P(Punct::LBrace) => delims.push(Punct::RBrace),
+            P(p @ (Punct::RParen | Punct::RSquare | Punct::RBrace)) => {
+                if delims.pop() != Some(p) {
+                    return false;
+                }
+            }
+            P(Punct::Hash) => return false,
+            _ => {}
+        }
+    }
+    if !delims.is_empty() {
+        return false;
+    }
+
+    let has_paste = body.contains(&P(Punct::HashHash));
+    let mut parens = 0usize;
+    let mut brackets = 0usize;
+    let mut braces: Vec<BraceScope> = Vec::new();
+    let mut seg_start = 0usize;
+    let mut seg_boundary_ok = true;
+    let mut saw_operand = false;
+
+    for (i, &kind) in body.iter().enumerate() {
+        if kind == operand {
+            saw_operand = true;
+            if parens != 0 || brackets != 0 || !braces.iter().all(|&b| b == BraceScope::Namespace) {
+                return false;
+            }
+            let before = &body[..i];
+            let after = &body[i + 1..];
+            if before.last() == Some(&P(Punct::HashHash))
+                || after.first() == Some(&P(Punct::HashHash))
+            {
+                return false;
+            }
+            let seg_before = &body[seg_start..i];
+            let ok = if !seg_boundary_ok {
+                false
+            } else if has_paste {
+                pasted && pasted_declarator(syms, params, macros, body, i, seg_before.is_empty())
+            } else {
+                declaration_with_params(syms, seg_before, after, params, Some(macros))
+                    && declaration_terminated_in_scope(after)
+            };
+            if !ok {
+                return false;
+            }
+        }
+        match kind {
+            P(Punct::LParen) => parens += 1,
+            P(Punct::RParen) => parens -= 1,
+            P(Punct::LSquare) => brackets += 1,
+            P(Punct::RSquare) => brackets -= 1,
+            P(Punct::LBrace) => {
+                let scope = if parens == 0 && brackets == 0 && seg_boundary_ok {
+                    let header = &body[seg_start..i];
+                    if is_namespace_header(syms, header, params, macros) {
+                        BraceScope::Namespace
+                    } else if braces.iter().all(|&b| b == BraceScope::Namespace)
+                        && is_function_body_header(syms, header, params, macros)
+                    {
+                        BraceScope::FunctionBody
+                    } else {
+                        BraceScope::Other
+                    }
+                } else {
+                    BraceScope::Other
+                };
+                braces.push(scope);
+                if parens == 0 && brackets == 0 {
+                    seg_start = i + 1;
+                    seg_boundary_ok = scope == BraceScope::Namespace;
+                }
+            }
+            P(Punct::RBrace) => {
+                let closed = braces.pop();
+                if parens == 0 && brackets == 0 {
+                    seg_start = i + 1;
+                    seg_boundary_ok =
+                        matches!(closed, Some(BraceScope::Namespace | BraceScope::FunctionBody));
+                }
+            }
+            P(Punct::Semi) if parens == 0 && brackets == 0 => {
+                seg_start = i + 1;
+                seg_boundary_ok = true;
+            }
+            _ => {}
+        }
+    }
+    saw_operand
 }
 
 fn directive_positions(
     syms: &Interner,
-    directive: &[TokKind],
+    macros: &FxHashSet<&str>,
+    directive: &[Token],
     operand: TokKind,
     pasted: bool,
 ) -> bool {
-    use TokKind::{Identifier as Id, Punct as P};
-    let mut context =
-        Context { parens: Some(0), brackets: 0, boundary: true, boundary_deps: A6Deps::None };
-    for (i, &kind) in directive.iter().enumerate() {
-        if kind == operand {
-            match directive {
-                [Id(d), _] if i == 1 && syms.as_str(*d) == "ifndef" => {}
-                [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
-                [Id(d), ..]
-                    if syms.as_str(*d) == "define"
-                        && context.parens == Some(0)
-                        && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
-                        && (if directive.contains(&P(Punct::HashHash)) {
-                            pasted && pasted_declarator(syms, directive, i)
-                        } else {
-                            declaration(syms, &directive[..i], &directive[i + 1..])
-                        }) => {}
-                _ => return false,
-            }
-        }
-        context.token(kind);
+    use TokKind::Identifier as Id;
+    if !directive.iter().any(|t| t.kind == operand) {
+        return true;
     }
-    true
+    match directive {
+        [kw, target]
+            if matches!(kw.kind, Id(d) if syms.as_str(d) == "ifndef") && target.kind == operand =>
+        {
+            return true;
+        }
+        [kw, target, rest @ ..]
+            if matches!(kw.kind, Id(d) if syms.as_str(d) == "define") && target.kind == operand =>
+        {
+            return !rest.iter().any(|t| t.kind == operand);
+        }
+        _ => {}
+    }
+    let Some((_, params, body_toks)) = parse_define_header(syms, directive) else {
+        return false;
+    };
+    if let Id(op_sym) = operand
+        && params.contains(&op_sym)
+    {
+        return false;
+    }
+    let body: Vec<TokKind> = body_toks.iter().map(|t| t.kind).collect();
+    wrapper_body_ok(syms, &params, macros, &body, operand, pasted)
 }
 
 /// One certification per definition. The stream and the use-site scan
@@ -428,7 +871,7 @@ impl Sites<'_, '_> {
     fn directive(
         &self,
         hash: Loc,
-        directive: &[TokKind],
+        directive_toks: &[Token],
         checked_body: bool,
         stack: &mut Vec<Branch>,
         context: &mut Context,
@@ -436,22 +879,30 @@ impl Sites<'_, '_> {
     ) -> bool {
         match self.mode {
             Mode::Deprecated => {
-                if !deprecated_annotation::directive_ok(self.syms, self.operand, directive) {
+                let directive: Vec<_> = directive_toks.iter().map(|t| t.kind).collect();
+                if !deprecated_annotation::directive_ok(self.syms, self.operand, &directive) {
                     return false;
                 }
             }
             Mode::Export => {
-                if !directive_positions(self.syms, directive, self.operand, checked_body) {
+                if !directive_positions(
+                    self.syms,
+                    &self.index.all_macro_names,
+                    directive_toks,
+                    self.operand,
+                    checked_body,
+                ) {
                     return false;
                 }
             }
             Mode::GeneralAttribute => {
+                let directive: Vec<_> = directive_toks.iter().map(|t| t.kind).collect();
                 let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
                 if !general_attribute::directive_ok(
                     self.syms,
                     self.index,
                     self.pp,
-                    directive,
+                    &directive,
                     self.operand,
                     &self.uses.wrappers,
                     skipped,
@@ -472,8 +923,10 @@ impl Sites<'_, '_> {
                 row.outcome() == CondOutcome::Taken,
             );
         }
-        if let [TokKind::Identifier(word), ..] = directive {
-            let name = self.syms.as_str(*word);
+        if let [first, ..] = directive_toks
+            && let TokKind::Identifier(word) = first.kind
+        {
+            let name = self.syms.as_str(word);
             if let Some(kind) = super::text_shape::conditional(name) {
                 return self.scratch
                     && switch_arm(self.mode, stack, context, paren_heads, kind, false);
@@ -629,6 +1082,7 @@ impl Sites<'_, '_> {
                 return false;
             } else {
                 self.used_deps.merge(&context.boundary_deps);
+                self.used = true;
             }
         }
         if tok.kind == self.operand {
@@ -716,7 +1170,7 @@ impl Sites<'_, '_> {
                         .any(|d| d.kind.severity() == LexSeverity::Error);
             }
             lexer.set_in_directive(true);
-            let mut directive = Vec::new();
+            let mut directive_toks = Vec::new();
             let mut checked_body = false;
             loop {
                 let token = lexer.next();
@@ -724,14 +1178,14 @@ impl Sites<'_, '_> {
                     break;
                 }
                 if token.kind == self.operand {
-                    checked_body = self.uses.bodies.remove(&token.span.lo);
+                    checked_body |= self.uses.bodies.remove(&token.span.lo);
                 }
-                directive.push(token.kind);
+                directive_toks.push(token);
             }
             lexer.set_in_directive(false);
             if !self.directive(
                 tok.span.lo,
-                &directive,
+                &directive_toks,
                 checked_body,
                 &mut stack,
                 &mut context,
@@ -908,7 +1362,7 @@ fn positions_inner(
             }
         }
     }
-    if (request.mode != Mode::GeneralAttribute && !sites.used)
+    if (request.mode == Mode::Deprecated && !sites.used)
         || !sites.uses.products.is_empty()
         || !sites.uses.complete()
     {
