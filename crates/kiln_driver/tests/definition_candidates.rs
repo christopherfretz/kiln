@@ -13,8 +13,8 @@ use kiln_ast::written_refs::RefLookup;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    DefinitionCandidates, NamespaceRename, UnknownCandidates, decl_identity_key,
-    definition_candidate_row, definition_candidates,
+    DefinitionCandidates, NamespaceRename, decl_identity_key, definition_candidate_row,
+    definition_candidates,
 };
 use kiln_source::Span;
 use scratch::scratch;
@@ -173,10 +173,7 @@ template<class T> void use(T t) {
             let DefinitionCandidates::Open(open) = adl else { panic!("{adl:?}") };
             assert!(open.adl);
             assert!(!open.dependent_base && !open.unresolved_using);
-            assert_eq!(
-                at(fe, src, "::member(t);", "member", None),
-                DefinitionCandidates::Unknown(UnknownCandidates::DependentQualifier)
-            );
+            assert_eq!(at(fe, src, "::member(t);", "member", None), DefinitionCandidates::None);
         });
     }
 }
@@ -601,7 +598,7 @@ fn qualified_dependent_calls_answer_their_namespace_overload_sets() {
     }
 }
 
-const STAY_UNKNOWN: &str = "namespace lib {
+const CLASS_AND_DEPENDENT: &str = "namespace lib {
 template <class T> int bit_width(T);
 struct S { static void sf(int); static void sf(long); static void one(int); };
 template <class T> struct C { static void cf(T); static void cf(int, T); };
@@ -623,39 +620,62 @@ template <class T> void use(T t) {
 ";
 
 #[test]
-fn class_and_dependent_qualifiers_answer_unknown_with_a_reason() {
-    let dir = scratch("candidate-unknown");
-    let path = dir.join("unknown.cpp");
-    std::fs::write(&path, STAY_UNKNOWN).unwrap();
+fn class_and_dependent_qualifiers_keep_their_answers() {
+    let dir = scratch("candidate-class-dependent");
+    let path = dir.join("qualifiers.cpp");
+    std::fs::write(&path, CLASS_AND_DEPENDENT).unwrap();
     for compat in [19, 22] {
         parse(&path, compat, |fe| {
-            let answer = |suffix, name| at(fe, STAY_UNKNOWN, suffix, name, None);
-            let unknown = DefinitionCandidates::Unknown;
-            // No lookup runs at the definition for a dependent qualifier.
-            for (suffix, name) in [("T::f(t);", "f"), ("C<T>::cf(t);", "cf"), ("(t)::f(t);", "f")] {
-                assert_eq!(answer(suffix, name), unknown(UnknownCandidates::DependentQualifier));
-            }
-            // A class qualifier gives class member lookup, whether the
-            // members form a set, one is bound at the definition, or the
-            // class is the current instantiation with a dependent base.
+            let answer = |suffix, name| at(fe, CLASS_AND_DEPENDENT, suffix, name, None);
+            // No lookup runs at the definition for a dependent qualifier, and
+            // a name outside a call is no call's set.
             for (suffix, name) in [
-                ("S::sf(t);", "sf"),
-                ("S::one(t);", "one"),
-                ("C<int>::cf(t);", "cf"),
-                ("Der::bf(t);", "bf"),
+                ("T::f(t);", "f"),
+                ("C<T>::cf(t);", "cf"),
+                ("(t)::f(t);", "f"),
+                ("bit_width<T>;", "bit_width"),
             ] {
-                assert_eq!(answer(suffix, name), unknown(UnknownCandidates::ClassQualifier));
+                assert_eq!(answer(suffix, name), DefinitionCandidates::None, "{suffix}");
             }
+            // A class qualifier answers from class member lookup: a closed set
+            // of members, one member bound at the definition, or an open set
+            // in the current instantiation with a dependent base.
+            for (suffix, name) in [("S::sf(t);", "sf"), ("C<int>::cf(t);", "cf")] {
+                assert_eq!(closed(answer(suffix, name)).len(), 2, "{suffix}");
+            }
+            let one = answer("S::one(t);", "one");
+            assert!(matches!(one, DefinitionCandidates::Resolved(_)), "{one:?}");
             // A name a dependent using-declarator introduces is known per
-            // specialization only.
-            let introduced = answer(" bf(t);", "bf");
-            let DefinitionCandidates::Open(open) = introduced else { panic!("{introduced:?}") };
-            assert!(open.unresolved_using && open.dependent_base && !open.adl);
-            // Lookup ran for a name outside a call, which is no call's set.
-            assert_eq!(
-                answer("bit_width<T>;", "bit_width"),
-                unknown(UnknownCandidates::NotDependentCallee)
-            );
+            // specialization only, qualified by the class or not.
+            for suffix in ["Der::bf(t);", " bf(t);"] {
+                let open = answer(suffix, "bf");
+                let DefinitionCandidates::Open(open) = open else { panic!("{open:?}") };
+                assert!(open.unresolved_using && open.dependent_base && !open.adl);
+            }
+        });
+    }
+}
+
+#[test]
+fn candidate_rows_are_found_by_the_range_of_the_name_alone() {
+    let dir = scratch("candidate-row-range");
+    let path = dir.join("range.cpp");
+    std::fs::write(&path, OVERLOAD_SETS).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let file = fe.main_file.unwrap();
+            let span = |lo: usize, hi: usize| Span {
+                lo: fe.sm.loc(file, lo as u32),
+                hi: fe.sm.loc(file, hi as u32),
+            };
+            let qualified = OVERLOAD_SETS.find("lib::sort(r, [&]").unwrap();
+            let name = qualified + "lib::".len();
+            let end = name + "sort".len();
+            let row = definition_candidate_row(fe.ast, span(name, end)).unwrap();
+            let row = row.expect("the name's range finds its row");
+            assert_eq!(closed(definition_candidates(fe.ast, fe.sm, row, None).unwrap()).len(), 4);
+            // The range of the whole qualified-id is no row's range.
+            assert_eq!(definition_candidate_row(fe.ast, span(qualified, end)).unwrap(), None);
         });
     }
 }

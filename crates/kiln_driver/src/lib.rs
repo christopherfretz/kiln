@@ -27,8 +27,7 @@ mod definition_candidates;
 pub mod deps;
 pub use definition_candidates::{
     DefinitionCandidate, DefinitionCandidates, DefinitionCandidatesError, OpenDefinitionLookup,
-    UnknownCandidates, definition_candidate_row, definition_candidates,
-    definition_candidates_after_move,
+    definition_candidate_row, definition_candidates, definition_candidates_after_move,
 };
 pub use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 pub mod entry;
