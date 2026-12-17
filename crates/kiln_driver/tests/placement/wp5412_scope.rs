@@ -3,7 +3,7 @@
 //! observed claim of one compile command: steps 1 to 6 on its own
 //! preprocessing, a scope witness and the liveness of the position in every
 //! instance of the file. Step 7 does not run. The positive tests admit the
-//! X-macro tables of `wp5409.rs` (reduced from real code) and pin the
+//! X-macro tables of `wp5409.rs` and pin the
 //! witness and the instance keys; the negative twins keep every refusal of
 //! steps 1 to 6, a macro-made opening and a unit with a preprocessing error
 //! refused; the cross-unit twins apply the agreement rule to two units.
