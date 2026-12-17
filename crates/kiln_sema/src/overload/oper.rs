@@ -382,6 +382,46 @@ impl Sema<'_, '_> {
         Some((OperCands::One(OperCandidate { decl: d, found: d }), false))
     }
 
+    /// Keeps the candidate routes through using-directives of the
+    /// unqualified lookups of operator `op` (`form`) built at `loc`
+    /// ([over.match.oper]/3.2, spec/ast.md §18.16.7, WP-5417). An
+    /// operator that takes only member functions looks up nothing.
+    fn note_oper_udir_candidates(
+        &mut self,
+        form: OperForm,
+        op: OO,
+        rewrites: bool,
+        loc: Loc,
+        provs: &[crate::lookup::OperWalkEntry],
+    ) {
+        let member_only = matches!(
+            form,
+            OperForm::Subscript | OperForm::Call | OperForm::Binary(BinaryOp::Assign)
+        );
+        if provs.is_empty() && !member_only {
+            // A defaulted comparison's captured lookups: not recorded.
+            return;
+        }
+        let names = if member_only {
+            vec![DeclName::operator(op)]
+        } else {
+            self.oper_lookup_names(op, rewrites && matches!(form, OperForm::Binary(_)))
+        };
+        let walks: Vec<(&crate::lookup::WalkProvenance, Vec<DeclId>)> =
+            provs.iter().map(|(_, list, p)| (p, list.iter().map(|&(d, _)| d).collect())).collect();
+        let walks: Vec<(&crate::lookup::WalkProvenance, &[DeclId])> =
+            walks.iter().map(|(p, v)| (*p, v.as_slice())).collect();
+        let mut rs = self.udir_candidate_routes(&names, &walks);
+        let at = self.written_walk_prov.oper_udir_candidates.entry(loc).or_default();
+        // A second lookup of the operator at the same place (the comparison
+        // with zero of a rewritten `<=>`, or a reparse) adds its candidates.
+        if let Some(i) = at.iter().position(|&(o, _)| o == op) {
+            let (_, earlier) = at.swap_remove(i);
+            rs = self.union_route_sets(earlier, rs);
+        }
+        self.written_walk_prov.oper_udir_candidates.entry(loc).or_default().push((op, rs));
+    }
+
     /// Builds and resolves the candidate set of operator `op` (`form`)
     /// applied to `ops` (`nargs` of them written; `brs` the braced
     /// operands): [over.match.oper]/3. With `!overloadable`, only the
@@ -613,6 +653,9 @@ impl Sema<'_, '_> {
             track_prov.then_some(&mut oper_provs),
         );
         self.lmarks.suspend(false);
+        if track_prov {
+            self.note_oper_udir_candidates(form, op, rewrites, loc, &oper_provs);
+        }
         // The operator's lookups ran: the mark is taken once they have
         // declared what they find (an implicit member, spec/ast.md
         // §18.17.1).

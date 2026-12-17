@@ -367,13 +367,6 @@ fn declared_at(fe: &FrontEnd<'_, '_>, src: &str, phrase: &str, decls: &[DeclId])
     d
 }
 
-fn unrecorded_candidates(lookup: WrittenRefId) -> DirectiveWitnessGap {
-    DirectiveWitnessGap {
-        lookup: Some(DirectiveLookup::Written(lookup)),
-        reason: DirectiveWitnessUnknown::UnrecordedCandidates,
-    }
-}
-
 #[test]
 fn reports_unselected_call_candidates_or_a_gap() {
     let dir = scratch("directive-witness-candidates");
@@ -390,8 +383,8 @@ namespace user { namespace mason { constexpr int f(char*) { return 3; } }
 static_assert(user::inner::g() == 1);
 ";
     std::fs::write(&hidden, hidden_src).unwrap();
-    // The same through a directive of an unnamed namespace: kiln cannot
-    // prove that ordinary lookup reached `mason::f`.
+    // The same through a directive of an unnamed namespace: the recorded
+    // candidates show that ordinary lookup reached `mason::f`.
     let unnamed = dir.join("unnamed.cpp");
     let unnamed_src = "
 namespace other { struct S {}; constexpr int f(S, double) { return 1; } }
@@ -441,8 +434,14 @@ static_assert(w.x == 3);
             let moved = members(fe, &["mason"], "f");
             let d = directive(fe, unnamed_src, "using namespace mason", "mason");
             let call = at(fe, unnamed_src, "f(other::S{}, 0)", "f", RefRole::Expr);
-            let gap = unrecorded_candidates(call);
-            assert_eq!(query(fe, &moved, d), UsingDirectiveWitnesses::Unknown(vec![gap]));
+            let witnesses = exact(query(fe, &moved, d));
+            assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+            let w = &witnesses[0];
+            assert_eq!(w.lookup, DirectiveLookup::Written(call));
+            assert_eq!((w.found, w.moved, w.selected), (moved[0], moved[0], false));
+            // The route starts with the unnamed namespace's implicit directive.
+            assert_eq!(w.path.len(), 2);
+            assert_eq!(w.path.last(), Some(&d));
         });
         parse(&stopped, compat, |fe| {
             let moved = members(fe, &["user", "mason"], "f");
@@ -537,6 +536,318 @@ int v = u;
                 assert_eq!(keyed, query(fe, &[union], d));
             }
             assert!(witnesses.iter().all(|w| w.moved == union));
+        });
+    }
+}
+
+/// Every row of `role` whose name is written at `phrase`, in id order.
+fn rows_at(
+    fe: &FrontEnd<'_, '_>,
+    src: &str,
+    phrase: &str,
+    name: &str,
+    role: RefRole,
+) -> Vec<WrittenRefId> {
+    let offset = src.find(phrase).unwrap() + phrase.find(name).unwrap();
+    let rows: Vec<WrittenRefId> = fe
+        .ast
+        .written_refs
+        .iter()
+        .filter(|(_, row)| {
+            row.role == role
+                && fe.sm.offset_of(fe.sm.spelling_loc(row.range.lo))
+                    == Some((fe.main_file.unwrap(), u32::try_from(offset).unwrap()))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert!(!rows.is_empty(), "{phrase:?} {name:?} {role:?}");
+    rows
+}
+
+/// The declarations of the operator in the namespace at `path`.
+fn operators(fe: &FrontEnd<'_, '_>, path: &[&str], op: OverloadedOperator) -> Vec<DeclId> {
+    let ast = fe.ast;
+    let ident = |s: &str| DeclName::ident(ast.symbols().get(s).unwrap());
+    let mut ns = ast.tu;
+    for step in path {
+        ns = ast.primary_context(ast.lookup.lookup_local(ns, ident(step)).iter().next().unwrap());
+    }
+    ast.lookup.lookup_local(ns, DeclName::operator(op)).iter().collect()
+}
+
+/// The unselected witnesses of written row `id`.
+fn unselected(witnesses: &[DirectiveWitness], id: WrittenRefId) -> Vec<(DeclId, DeclId)> {
+    let mut found: Vec<(DeclId, DeclId)> = witnesses
+        .iter()
+        .filter(|w| w.lookup == DirectiveLookup::Written(id) && !w.selected)
+        .map(|w| (w.found, w.moved))
+        .collect();
+    found.dedup();
+    found
+}
+
+#[test]
+fn records_operator_candidates_that_overload_resolution_rejects() {
+    let dir = scratch("directive-candidates-operators");
+    // Ordinary lookup of `operator+` from the global scope finds the global
+    // operator and, through the unnamed namespace's directive, the moved
+    // one; the global one is the better match.
+    let path = dir.join("rejected.cpp");
+    let src = "
+struct V { int x; };
+namespace mason { constexpr int operator+(V, long) { return 1; } }
+constexpr int operator+(V, int) { return 2; }
+namespace { using namespace mason; }
+static_assert(V{1} + 0 == 2);
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let moved = operators(fe, &["mason"], OverloadedOperator::Plus);
+            assert_eq!(moved.len(), 1);
+            let d = directive(fe, src, "using namespace mason", "mason");
+            let op = at(fe, src, "} + 0", "+", RefRole::Operator);
+            let witnesses = exact(query(fe, &moved, d));
+            assert_eq!(written(&witnesses), [op]);
+            assert_eq!(unselected(&witnesses, op), [(moved[0], moved[0])]);
+            assert!(witnesses.iter().all(|w| w.path.last() == Some(&d)), "{witnesses:?}");
+            assert_eq!(exact(query(fe, &[], d)), []);
+        });
+    }
+}
+
+#[test]
+fn clears_operators_and_calls_whose_lookup_stops_before_the_directive() {
+    let dir = scratch("directive-candidates-cleared");
+    // In `user`, ordinary lookup of `operator-` and of `f` stops at the
+    // closer declarations and never reaches the directive's names: the
+    // selections come from argument-dependent lookup and the class.
+    let path = dir.join("cleared.cpp");
+    let src = "
+namespace mason { struct Item {}; constexpr int operator-(Item) { return 1; }
+  constexpr int f(char*) { return 3; } }
+namespace other { struct T {}; constexpr int operator-(T) { return 2; }
+  struct M { constexpr int operator-() const { return 5; } };
+  constexpr int f(T, double) { return 1; } }
+namespace { using namespace mason; }
+namespace user { struct Z {}; constexpr int operator-(Z) { return 4; }
+  constexpr int f(Z) { return 6; }
+  static_assert(-other::T{} == 2);
+  static_assert(-other::M{} == 5);
+  static_assert(f(other::T{}, 0) == 1); }
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let d = directive(fe, src, "using namespace mason", "mason");
+            let mut moved = operators(fe, &["mason"], OverloadedOperator::Minus);
+            moved.extend(members(fe, &["mason"], "f"));
+            assert_eq!(moved.len(), 2);
+            assert_eq!(query(fe, &moved, d), UsingDirectiveWitnesses::Exact(vec![]));
+        });
+    }
+}
+
+#[test]
+fn binds_template_calls_whether_or_not_instantiated() {
+    let dir = scratch("directive-candidates-templates");
+    // The dependent calls bind `mason::count` at the definition; the
+    // non-dependent call and operator are resolved there, with their
+    // candidates, whether or not the template is ever instantiated. A
+    // declaration after the definition is not a definition-context
+    // candidate ([temp.dep.candidate]).
+    let path = dir.join("templates.cpp");
+    let src = "
+struct V { int x; };
+namespace mason { struct Item {}; constexpr int count(Item) { return 1; }
+  constexpr int h(long) { return 1; } constexpr int operator+(V, long) { return 1; } }
+namespace other { struct S {}; constexpr int count(S, int) { return 2; }
+  constexpr int operator+(S, int) { return 0; } }
+constexpr int h(int) { return 2; }
+constexpr int operator+(V, int) { return 2; }
+namespace { using namespace mason;
+template<class T> constexpr int used(T t) { return count(t, 0) + h(0) + (V{1} + 0) + (t + 0); }
+template<class T> constexpr int unused(T t) { return count(t, 0) + h(0) + (V{1} + 0) + (t + 0); }
+}
+namespace mason { constexpr int count(other::S, long) { return 9; } }
+static_assert(used(other::S{}) == 6);
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let d = directive(fe, src, "using namespace mason", "mason");
+            let count = members(fe, &["mason"], "count");
+            assert_eq!(count.len(), 2);
+            let early = declared_at(fe, src, "count(Item)", &count);
+            let late = declared_at(fe, src, "count(other::S, long)", &count);
+            let h = members(fe, &["mason"], "h");
+            let plus = operators(fe, &["mason"], OverloadedOperator::Plus);
+            let moved = [early, late, h[0], plus[0]];
+            let witnesses = exact(query(fe, &moved, d));
+            for name in ["used", "unused"] {
+                let phrase = format!("{name}(T t) {{ return count(t, 0)");
+                let call = at(fe, src, &phrase, "count", RefRole::Expr);
+                let definition = DirectiveLookup::Definition { entry: call, candidate: early };
+                let w = witnesses.iter().find(|w| w.lookup == definition);
+                assert!(w.is_some_and(|w| !w.selected && w.path.last() == Some(&d)), "{name}");
+                assert!(!witnesses.iter().any(|w| w.moved == late), "{name}: {witnesses:?}");
+                let phrase = format!("{name}(T t) {{ return count(t, 0) + h(0)");
+                let hc = at(fe, src, &phrase, "h", RefRole::Expr);
+                assert_eq!(unselected(&witnesses, hc), [(h[0], h[0])], "{name}");
+                let phrase = format!("{name}(T t) {{ return count(t, 0) + h(0) + (V{{1}} + 0)");
+                let op = at(fe, src, &format!("{phrase} + (t"), "+ 0)", RefRole::Operator);
+                assert_eq!(unselected(&witnesses, op), [(plus[0], plus[0])], "{name}");
+                // The dependent operator binds its definition-time candidate.
+                let dep =
+                    at(fe, src, &format!("{phrase} + (t + 0); }}"), "+ 0);", RefRole::Operator);
+                let definition = DirectiveLookup::Definition { entry: dep, candidate: plus[0] };
+                let w = witnesses.iter().find(|w| w.lookup == definition);
+                assert!(w.is_some_and(|w| !w.selected && w.path.last() == Some(&d)), "{name}");
+            }
+            // The specialization selects `other::count` by argument-dependent
+            // lookup and adds no ordinary candidate.
+            assert!(
+                witnesses
+                    .iter()
+                    .all(|w| !matches!(w.lookup, DirectiveLookup::Spec(_)) || w.selected),
+                "{witnesses:?}"
+            );
+        });
+    }
+}
+
+#[test]
+fn records_candidates_in_late_headers_rewritten_comparisons_and_delayed_parses() {
+    let dir = scratch("directive-candidates-contexts");
+    std::fs::write(dir.join("late.h"), "constexpr int late = (V{1} + 0) + h(0);\n").unwrap();
+    let path = dir.join("contexts.cpp");
+    let src = "
+struct V { int x; };
+namespace lib { constexpr bool operator==(V, long) { return false; } }
+namespace mason { constexpr int h(long) { return 1; } constexpr int operator+(V, long) { return 1; }
+  using lib::operator==; }
+constexpr int h(int) { return 2; }
+constexpr int operator+(V, int) { return 2; }
+constexpr bool operator==(V a, int b) { return a.x == b; }
+namespace { using namespace mason; }
+#include \"late.h\"
+static_assert(V{1} != 2);
+static_assert(2 == V{2});
+constexpr int g(int a = h(0)) { return a; }
+struct D {
+  int m = h(0);
+  void n() noexcept(h(0) == 2);
+  int k(int a = h(0)) { return a; }
+};
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let d = directive(fe, src, "using namespace mason", "mason");
+            let h = members(fe, &["mason"], "h");
+            let plus = operators(fe, &["mason"], OverloadedOperator::Plus);
+            let eq = operators(fe, &["lib"], OverloadedOperator::EqualEqual);
+            let shadow = operators(fe, &["mason"], OverloadedOperator::EqualEqual);
+            assert_eq!((h.len(), plus.len(), eq.len(), shadow.len()), (1, 1, 1, 1));
+            let witnesses = exact(query(fe, &[h[0], plus[0], eq[0]], d));
+            let unsel: Vec<_> = witnesses.iter().filter(|w| !w.selected).collect();
+            assert_eq!(unsel.len(), witnesses.len(), "{witnesses:?}");
+            // The header after the directive: one `operator+` and one `h`.
+            let late = |w: &&DirectiveWitness| match w.lookup {
+                DirectiveLookup::Written(id) => {
+                    let lo = fe.sm.spelling_loc(fe.ast.written_refs.get(id).range.lo);
+                    fe.sm.offset_of(lo).is_some_and(|(f, _)| Some(f) != fe.main_file)
+                }
+                _ => false,
+            };
+            let in_header: Vec<DeclId> =
+                unsel.iter().filter(|&&w| late(&w)).map(|w| w.moved).collect();
+            assert_eq!(in_header.len(), 2, "{unsel:?}");
+            assert!(in_header.contains(&h[0]) && in_header.contains(&plus[0]));
+            // The rewritten `!=` and the reversed `==` find `lib::operator==`
+            // through the using-declaration in the nominated namespace.
+            for phrase in ["} != 2", "2 == V"] {
+                let op = if phrase.contains("!=") { "!=" } else { "==" };
+                let rows = rows_at(fe, src, phrase, op, RefRole::Operator);
+                let hits: Vec<_> = unsel
+                    .iter()
+                    .filter(
+                        |w| matches!(w.lookup, DirectiveLookup::Written(id) if rows.contains(&id)),
+                    )
+                    .collect();
+                assert!(!hits.is_empty(), "{phrase}: {unsel:?}");
+                assert!(hits.iter().all(|w| (w.found, w.moved) == (shadow[0], eq[0])), "{hits:?}");
+            }
+            // A default argument, a default member initializer and a
+            // noexcept specification, parsed before and after the class.
+            for phrase in
+                ["a = h(0)) { return a; }\nstruct", "m = h(0)", "noexcept(h(0)", "k(int a = h(0)"]
+            {
+                let call = at(fe, src, phrase, "h", RefRole::Expr);
+                assert_eq!(unselected(&witnesses, call), [(h[0], h[0])], "{phrase}");
+            }
+        });
+    }
+}
+
+#[test]
+fn records_nothing_without_written_refs() {
+    let dir = scratch("directive-candidates-off");
+    let path = dir.join("off.cpp");
+    let src = "
+struct V { int x; };
+namespace mason { constexpr int h(long) { return 1; } constexpr int operator+(V, long) { return 1; } }
+constexpr int h(int) { return 2; }
+constexpr int operator+(V, int) { return 2; }
+namespace { using namespace mason; }
+static_assert((V{1} + 0) + h(0) == 4);
+";
+    std::fs::write(&path, src).unwrap();
+    let args = ["-std=c++20".to_owned(), "-fsyntax-only".to_owned(), path.display().to_string()];
+    let report = kiln_driver::front_end::run_front_end(
+        "kiln++",
+        &args,
+        kiln_driver::front_end::FrontEndOptions::default(),
+        |fe| {
+            let refs = &fe.ast.written_refs;
+            assert_eq!(refs.iter().count(), 0);
+            assert_eq!(refs.provenance_mem(), (0, 0));
+        },
+    )
+    .unwrap();
+    assert_eq!(report.errors, 0);
+}
+
+#[test]
+fn keeps_the_gap_for_defaulted_comparisons() {
+    let dir = scratch("directive-candidates-defaulted");
+    // The member comparison `w == w` of the defaulted `operator==` looks up
+    // `operator==` from the class and reaches the moved one through the
+    // unnamed namespace's directive; argument-dependent lookup selects
+    // `other::operator==`. Its lookup is captured at the declaration and
+    // records no candidates.
+    let path = dir.join("defaulted.cpp");
+    let src = "
+struct V { int x; };
+namespace mason { constexpr bool operator==(V, long) { return false; } }
+namespace other { struct W {}; constexpr bool operator==(W, W) { return true; } }
+namespace { using namespace mason; }
+struct P { other::W w; constexpr bool operator==(const P&) const = default; };
+static_assert(P{} == P{});
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let d = directive(fe, src, "using namespace mason", "mason");
+            let moved = operators(fe, &["mason"], OverloadedOperator::EqualEqual);
+            let answer = query(fe, &moved, d);
+            let UsingDirectiveWitnesses::Unknown(gaps) = &answer else { panic!("{answer:?}") };
+            assert!(!gaps.is_empty());
+            assert!(
+                gaps.iter().all(|g| g.reason == DirectiveWitnessUnknown::UnrecordedCandidates
+                    && matches!(g.lookup, Some(DirectiveLookup::TokenLess(_)))),
+                "{gaps:?}"
+            );
         });
     }
 }

@@ -1183,6 +1183,11 @@ impl Sema<'_, '_> {
             if !candidates.is_empty() {
                 self.written_walk_prov.name_candidates.insert(x, candidates);
             }
+            if !dependent {
+                let found = self.ast.unresolved_decls(x);
+                let rs = self.udir_candidate_routes(&[name], &[(&p, &found)]);
+                self.ast.written_refs.set_udir_candidates(id, rs);
+            }
             return;
         }
         self.note_qualified_pattern_udirs(id, x, name, &r, decls);
@@ -3656,7 +3661,13 @@ impl Sema<'_, '_> {
                 let udir = self.written_udir_from_walk(key, r.found.unwrap_or(entity), name, p);
                 self.set_written_udir(id, udir);
             }
-            self.compute_ordinary_routes(name, entity, prov.as_ref())
+            let set = self.compute_ordinary_routes(name, entity, prov.as_ref());
+            // A direct name: ordinary lookup found this declaration alone.
+            if r.flags & REF_DEPENDENT == 0 && prov.is_some() {
+                let cands = self.udir_routes_of(set);
+                self.ast.written_refs.set_udir_candidates(id, cands);
+            }
+            set
         };
         self.ast.written_refs.set_routes(id, set);
     }
@@ -4502,6 +4513,77 @@ impl Sema<'_, '_> {
             route.kind = RouteKind::Ordinary { scope, udir: None, path };
         }
         true
+    }
+
+    /// The routes through using-directives of every declaration that an
+    /// unqualified lookup returned for a non-dependent call, operator or
+    /// literal operator (spec/ast.md §18.16.7, WP-5417): one walk per
+    /// looked-up name, with what it found. The set is complete when every
+    /// directive path of each walk was proved. A walk that stopped where no
+    /// nominated namespace contributed a declaration adds no route, so the
+    /// usual row costs one interning of an empty set.
+    pub(crate) fn udir_candidate_routes(
+        &mut self,
+        names: &[DeclName],
+        walks: &[(&WalkProvenance, &[DeclId])],
+    ) -> RouteSetId {
+        let mut routes = Vec::new();
+        let mut ok = true;
+        for &(p, found) in walks {
+            if p.udirs.is_empty() {
+                continue;
+            }
+            let Some(scope) = p.scope.filter(|_| !p.in_class) else {
+                ok = false;
+                continue;
+            };
+            let keys: FxHashSet<DeclId> = found
+                .iter()
+                .map(|&d| self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(d))))
+                .collect();
+            let stop = self.ast.first(scope);
+            self.collect_ordinary_udir_routes(stop, p, &mut routes, &mut ok, |k| keys.contains(&k));
+        }
+        let flags = if ok { ROUTES_COMPLETE } else { 0 };
+        self.ast.written_refs.intern_routes(names, &routes, flags)
+    }
+
+    /// The names and routes of route sets `a` and `b`, complete when both
+    /// are (spec/ast.md §18.16.7, WP-5417).
+    pub(crate) fn union_route_sets(&mut self, a: RouteSetId, b: RouteSetId) -> RouteSetId {
+        if a == b {
+            return a;
+        }
+        let refs = &self.ast.written_refs;
+        let flags = refs.route_flags_of(a) & refs.route_flags_of(b) & ROUTES_COMPLETE;
+        let mut names = refs.lookup_names_of(a).to_vec();
+        for &n in refs.lookup_names_of(b) {
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        let mut routes = refs.routes_of(a).to_vec();
+        for &r in refs.routes_of(b) {
+            if !routes.contains(&r) {
+                routes.push(r);
+            }
+        }
+        self.ast.written_refs.intern_routes(&names, &routes, flags)
+    }
+
+    /// The routes through using-directives of route set `set`, with its
+    /// completeness, as a candidate set (spec/ast.md §18.16.7, WP-5417).
+    fn udir_routes_of(&mut self, set: RouteSetId) -> RouteSetId {
+        let refs = &self.ast.written_refs;
+        let flags = refs.route_flags_of(set) & ROUTES_COMPLETE;
+        let names = refs.lookup_names_of(set).to_vec();
+        let routes: Vec<Route> = refs
+            .routes_of(set)
+            .iter()
+            .copied()
+            .filter(|r| matches!(r.kind, RouteKind::Ordinary { udir: Some(_), .. }))
+            .collect();
+        self.ast.written_refs.intern_routes(&names, &routes, flags)
     }
 
     /// The `Ordinary` routes through using-directives (spec/ast.md

@@ -22953,8 +22953,8 @@ every case it cannot settle is a gap:
 
 - an incomplete route set or a fail-closed path whose names can reach a
   moved declaration (`IncompleteRoutes`, `FailClosedPath`);
-- an unselected candidate of a call or operator (`UnrecordedCandidates`,
-  described next);
+- an unselected candidate of a call or operator without recorded
+  candidates (`UnrecordedCandidates`, described next);
 - a resolved row that found a moved declaration of a namespace the
   directive reaches without a recorded route (`NoRouteEvidence`). The row
   is clear when it was qualified by a class, or by a namespace whose lookup
@@ -22984,9 +22984,64 @@ Each keeps its meaning, so a client that counts gaps by reason can rely on
 the counts. A new kind of missing evidence gets a new reason rather than
 changing the meaning of an existing one.
 
-**Unselected candidates.** The complete route set of a resolved call,
-operator or literal operator holds only the selection's routes
-(§18.16.4). Its unqualified lookup stops at the first scope that declares
+**Recorded candidates (WP-5417).** The complete route set of a resolved
+call, operator or literal operator holds only the selection's routes
+(§18.16.4). With written references on, sema also records the candidates
+that the row's ordinary lookup found through using-directives, as a
+second route set: `WrittenRefs::udir_candidates(id)` for a written entry
+and `token_less_udir_candidates(id)` for a token-less range-for `!=`, `++`
+or `*` and a `co_await` (§18.15). The set is route-filtered. It holds one
+ordinary route for each declaration the lookup found through a directive,
+with the route's directive path (§18.16.4), selected or not. Its names are
+the looked-up names, and `ROUTES_COMPLETE` marks a set that holds every
+such candidate. A lookup that stopped before any directive's names
+records an empty complete set. The sets are recorded where the lookup
+runs, from the scope walk overload resolution already performs. They
+cover these lookups:
+
+- an unqualified call, from the ordinary lookup of its
+  `UnresolvedLookupExpr` before argument-dependent lookup. A call that
+  names one function without overloading records the routes of that
+  function;
+- an operator, from the non-member lookups of every name it looks up
+  ([over.match.oper]/3.2), including `==` or `<=>` for a comparison that
+  can be rewritten or reversed ([over.match.oper]/3.4). The entries of a
+  rewritten comparison share the set. Assignment, `()`, `[]` and `->` look
+  up only members, so they record an empty complete set;
+- a literal operator, from the lookup of its `operator""` name;
+- a range-for `!=`, `++` and `*`, from the operator lookups at the
+  statement.
+
+The query uses a recorded complete set in place of the inference below.
+Each route of the set whose path holds the directive and whose found
+declaration denotes a moved declaration is a witness. It is unselected
+unless a selection route found the same declaration (that one is reported
+from the selection's set). A set with no such route clears the row. The
+query reads the set once per row and runs no lookup.
+
+A per-specialization or substitution row of a non-dependent entry uses its
+entry's set: the lookup ran once, at the definition. A dependent entry's
+candidates are its definition-time lookups (above), and its
+specialization rows add only argument-dependent and member lookup. A
+template that is never instantiated therefore loses no candidate. Its
+non-dependent calls and operators are resolved, and their sets recorded,
+at the definition, and its dependent names keep their definition-time
+lookups. No gap reason is needed for it. A lookup in a default argument, a
+default member initializer or a `noexcept` specification of a class member
+is recorded when the delayed parse resolves it. A header included after
+the directive is part of the unit and is recorded like the main file.
+
+The sets are carried in precompiled-prefix snapshots (§18.10.1, format
+version 346). Module images do not carry them (§18.10.3). A row imported
+from an image, and a lookup that records no set, keep the inference below.
+One such lookup is the member comparison of a defaulted comparison
+operator. Its lookup is captured at the declaration
+([class.compare.default]/1) and replayed when the function is defined, so
+it has no walk to record. An instantiation records no set, because it
+repeats no ordinary lookup.
+
+**Unselected candidates.** Without a recorded complete set, the query
+infers the candidates from the selection's routes. Its unqualified lookup stops at the first scope that declares
 the name, and every declaration of the name there is a candidate, so a
 moved declaration found through the directive matters even when overload
 resolution selects another one. It hides the declarations of outer scopes,
@@ -23054,6 +23109,14 @@ return count(a);` through one directive, with both moved (2N witnesses),
 a debug build answered the query in 22 ms for N = 4000, 44 ms for 8000,
 81 ms for 16000 and 168 ms for 32000. A list scan for duplicates took
 about 18 s at 64000 witnesses.
+
+Recording the candidate sets costs only parses with written references.
+With references off, every recording call returns at once and the maps
+stay empty. With them on, each call or operator lookup that found
+something through a directive interns one more route set, built from the
+walk the lookup already made. Interning shares equal sets, so the many
+operators of a header that see the same directives share one set.
+CANDIDATE_COST_TABLE
 
 The tests are in `using_declaration_routes/directive_witness.rs`.
 

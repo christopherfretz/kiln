@@ -241,6 +241,13 @@ pub(crate) struct WrittenWalkScratch {
     /// Resolved non-member operator lookups (`oper_set` -> `finish_operator`),
     /// consumed by `note_written_oper_call`.
     pub opers: FxHashMap<kiln_ast::ExprId, Vec<OperWalkEntry>>,
+    /// The candidate routes through using-directives of each non-dependent
+    /// operator's unqualified lookups, by the location the operator was
+    /// built at and the operator, consumed by `note_written_operator` and
+    /// the token-less operator rows (spec/ast.md §18.16.7, WP-5417). A
+    /// range-based `for` builds its `!=`, `++` and `*` at one location.
+    pub oper_udir_candidates:
+        FxHashMap<kiln_source::Loc, Vec<(kiln_ast::names::OverloadedOperator, RouteSetId)>>,
     /// Most recent failed non-dependent operator lookup, consumed by
     /// `note_written_oper_failure`.
     pub last_failed_oper: Option<FailedOperWalk>,

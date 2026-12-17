@@ -234,6 +234,7 @@ impl Sema<'_, '_> {
             _ if self.is_err_expr(x) => self.note_written_oper_failure(tok, at, close, operands),
             _ => self.note_written_oper_builtin(x, tok, at, close, operands),
         }
+        self.note_written_oper_udir_candidates(before, at);
         if self.in_template()
             && self.ast.written_refs.subst_keys_on()
             && before < self.ast.written_refs.len()
@@ -246,6 +247,25 @@ impl Sema<'_, '_> {
             }
         }
         self.finish_written_oper_attempts(before, tok.lo, attempts, x);
+    }
+
+    /// Gives the `operator` entries pushed since `before` the candidate
+    /// routes through using-directives of the operator's unqualified
+    /// lookups at `at` (spec/ast.md §18.16.7, WP-5417). The entries of a
+    /// comparison rewritten through `operator<=>` share them: both
+    /// lookups ran at the operator for the same names. Lookups of more
+    /// than one operator at `at` record nothing.
+    fn note_written_oper_udir_candidates(&mut self, before: usize, at: Loc) {
+        let Some(found) = self.written_walk_prov.oper_udir_candidates.remove(&at) else { return };
+        let [(_, rs)] = found[..] else { return };
+        for i in before..self.ast.written_refs.len() {
+            if let Some((id, r)) = self.ast.written_refs.entry_id_at(i)
+                && r.role == RefRole::Operator
+                && r.flags & REF_DEPENDENT == 0
+            {
+                self.ast.written_refs.set_udir_candidates(id, rs);
+            }
+        }
     }
 
     /// Records the `->` at `tok` of the class member access `e` whose
@@ -385,6 +405,9 @@ impl Sema<'_, '_> {
             };
             Some((rs, None))
         };
+        let cands = last_udl
+            .as_ref()
+            .map(|(_, name, decls, p)| self.udir_candidate_routes(&[*name], &[(p, decls)]));
         let mut performers = Vec::new();
         for &range in suffixes {
             let r = self.push_written_ref(
@@ -397,6 +420,9 @@ impl Sema<'_, '_> {
             );
             if let Some(id) = r {
                 performers.push(crate::performer::Performer::written_expr(id, range.lo));
+                if let Some(cands) = cands {
+                    self.ast.written_refs.set_udir_candidates(id, cands);
+                }
                 if let Some((rs, udir)) = routes {
                     self.ast.written_refs.set_routes(id, rs);
                     if let Some(udir) = udir {

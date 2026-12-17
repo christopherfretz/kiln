@@ -25,6 +25,18 @@ use crate::class::CmpOrdRoutes;
 use crate::overload::oper::{OperForm, rewritten_of};
 use crate::overload::{OvlOutcome, Rewrite};
 
+/// The operator whose lookups a token-less operator row of `role` records
+/// (spec/ast.md §18.15, §18.16.7).
+fn token_less_role_oper(role: TokenLessRole) -> Option<OO> {
+    match role {
+        TokenLessRole::RangeNe => Some(OO::ExclaimEqual),
+        TokenLessRole::RangeInc => Some(OO::PlusPlus),
+        TokenLessRole::RangeDeref => Some(OO::Star),
+        TokenLessRole::OperatorCoAwait => Some(OO::Coawait),
+        _ => None,
+    }
+}
+
 /// True for implicit cast kinds that perform a value or type conversion
 /// ([conv.prom], [conv.integral], [conv.fpprom], [conv.double], [conv.fpint],
 /// [conv.bool], [conv.ptr], [conv.mem], derived-to-base, complex/vector/atomic
@@ -1081,6 +1093,15 @@ impl Sema<'_, '_> {
                         written_op,
                         true,
                     );
+                    // Both calls of the rewritten comparison share the
+                    // operator's lookups.
+                    let op = token_less_role_oper(role);
+                    let rs = self.written_walk_prov.oper_udir_candidates.get(&n.loc()).and_then(
+                        |found| found.iter().find(|&&(o, _)| Some(o) == op).map(|&(_, rs)| rs),
+                    );
+                    if let (Some(id), Some(rs)) = (id1, rs) {
+                        self.ast.written_refs.set_token_less_udir_candidates(id, rs);
+                    }
                     let id2 = second.and_then(|c| {
                         self.record_token_less_oper_call(
                             cause,
@@ -1213,6 +1234,7 @@ impl Sema<'_, '_> {
                 }
             }
         };
+        self.note_token_less_udir_candidates(pushed_id, n.loc(), role);
         if !attempts.is_unused() {
             if let Some(perf) = pushed_id
                 .map(|id| crate::performer::Performer::hook(id, loc))
@@ -1227,6 +1249,28 @@ impl Sema<'_, '_> {
                     self.propagate_selection_attempts(attempts);
                 }
             }
+        }
+    }
+
+    /// Gives token-less operator row `id` the candidate routes through
+    /// using-directives of its operator's unqualified lookups at `at`, and
+    /// consumes them (spec/ast.md §18.16.7, WP-5417).
+    fn note_token_less_udir_candidates(
+        &mut self,
+        id: Option<kiln_ast::written_refs::TokenLessId>,
+        at: Loc,
+        role: TokenLessRole,
+    ) {
+        let Some(op) = token_less_role_oper(role) else { return };
+        let stash = &mut self.written_walk_prov.oper_udir_candidates;
+        let Some(found) = stash.get_mut(&at) else { return };
+        let Some(i) = found.iter().position(|&(o, _)| o == op) else { return };
+        let (_, rs) = found.swap_remove(i);
+        if found.is_empty() {
+            stash.remove(&at);
+        }
+        if let Some(id) = id {
+            self.ast.written_refs.set_token_less_udir_candidates(id, rs);
         }
     }
 
@@ -2474,7 +2518,7 @@ impl Sema<'_, '_> {
     ) {
         let cause = TokenLessCause::Expr(coawait_expr);
         let aw = self.written_oper_peel(awaiter);
-        if self.ast.exprs.get(aw).kind() == ExprKind::CXXOperatorCallExpr
+        let id = if self.ast.exprs.get(aw).kind() == ExprKind::CXXOperatorCallExpr
             && self.ast.exprs.operator_call_op(aw) == OO::Coawait
             && self.ast.exprs.get(aw).loc() == loc
         {
@@ -2490,7 +2534,7 @@ impl Sema<'_, '_> {
                 None,
                 None,
                 false,
-            );
+            )
         } else {
             let decision = self.resolve_token_less_spec(
                 loc,
@@ -2500,7 +2544,9 @@ impl Sema<'_, '_> {
                 None,
                 false,
             );
-            if decision != TokenLessSpec::Skip {
+            if decision == TokenLessSpec::Skip {
+                None
+            } else {
                 let spec = decision.key();
                 let a = self.written_oper_unconverted(awaitable);
                 let adl = (!self.is_c() && self.overloadable_operand(a))
@@ -2520,9 +2566,10 @@ impl Sema<'_, '_> {
                     adl,
                     routes,
                     0,
-                );
+                )
             }
-        }
+        };
+        self.note_token_less_udir_candidates(id, loc, TokenLessRole::OperatorCoAwait);
         self.note_token_less_coro_member(cause, loc, TokenLessRole::AwaitReady, ready);
         // `suspend` may wrap `await_suspend(h).address()` for symmetric transfer;
         // unwrap `.address()` to reach `await_suspend`.
