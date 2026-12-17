@@ -192,12 +192,12 @@ fn wp5350_native_paste_needs_the_conditional_semicolon() {
     }
 }
 
-// Reduced LLVM Compression.cpp: the inactive first definition ends with
-// a brace for which there is no parsed body. The next inactive arm is
+// Reduced header pattern: the inactive first definition ends with an
+// unprovable skipped function-try-block brace. The next inactive arm is
 // impossible because its literal include was conclusively NotFound.
 const INHERITED: &str = "namespace num {
 #ifdef USE_FIRST
-int first() { return 1; }
+int first() try { return 1; } catch (...) { return 2; }
 #else
 int first() { return 0; }
 #endif

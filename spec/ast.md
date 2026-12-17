@@ -5183,11 +5183,23 @@ The position must satisfy each step in order.
      Class and enum bodies supply an opening edge only. Their
      declarations, like those with braced initializers and lambda
      expressions, still need the terminating `;`.
-     In skipped text the raw scan recognizes only literal, non-macro
-     `namespace [name] {` and `extern "C" {` or `extern "C++" {` heads.
-     It matches the close by nesting within the same arm or through
-     the single-arm paired-chain proof above. The same boundary state
-     supplies H4's entered-file summary.
+     In skipped text the raw scan recognizes literal, non-macro
+     `namespace [name] {` and `extern "C" {` or `extern "C++" {` heads
+     (matching the close by nesting within the same arm or through the
+     single-arm paired-chain proof above) and, **WP-5400**, complete
+     plain macro-free function definitions starting at a proven
+     scope-level declaration boundary within the same skipped arm (same
+     complete-declaration function-head grammar as WP-5334, rejecting
+     braced initializers, lambdas, tag definitions, constructor
+     mem-initializers, function-try-blocks, statement keywords,
+     directives, and any identifier with macro evidence or builtin macro
+     name). For a skipped function definition, only the matching closing
+     `}` in the same arm establishes a declaration boundary—never its
+     opening `{` and never across a paired chain—and only when the
+     function body contains no directives, no macro mentions (including
+     `push_macro`/`pop_macro` and builtin macros), and no mis-nested
+     `()`/`[]` across `{}` braces. The same boundary state supplies H4's
+     entered-file summary.
      When an inactive arm is impossible under A1 and A3′ because a
      literal include is unresolvable, its closing edge inherits the
      chain's entry boundary. At a live parent, if only the live entry is
