@@ -822,8 +822,7 @@ fn init_pass_in_a_partial_split_refuses() {
                 for row in [decl, lib_row] {
                     let cert = placement_certificate(&session, row, 1, target, rooted).unwrap();
                     assert_eq!(cert.admissible(), Err(RequalReason::QualifierUnstable));
-                    let verdicts: Vec<_> =
-                        cert.landings.iter().map(|l| l.verdict.clone()).collect();
+                    let verdicts: Vec<_> = cert.landings.iter().map(|l| l.verdict).collect();
                     assert_eq!(verdicts, [Ok(()), Err(RequalReason::QualifierUnstable)]);
                     assert_eq!(
                         respell_admissible(&session, row, 1, target, rooted),
