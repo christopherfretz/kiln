@@ -238,14 +238,17 @@ keyed by the path the command names the file by and its content, so the caller d
 unit never reads the header" from which buffers a unit holds. It reads the same source instances as
 `position_liveness`: `Entered` lists their keys; `NotEntered` is stated only when the record proves
 the command entered no file with that path (complete record, no preprocessing error, no precompiled
-input, no `#embed`, no possible alias under another name, no `#line` naming it); anything else is
+input, no `#embed`, no other read file with the same path or the same bytes, no `#line` naming it
+or a file with its final path component); anything else is
 `Unknown` with its reason, which the caller treats as a missing answer (C2). A command that reads
 the header only through `-include-pch` is `Unknown(Precompiled)`, and so is any command with a
 precompiled prefix for a file it does not show entered (`Unknown(RecordGap)` when the prefix's
 record was not carried). A header that was only probed
 (`__has_include`) or reached by an include in a skipped group is `NotEntered`: no text of it was
-read. The same path with other content is `Unknown(ContentMismatch)`. Path normalisation and the
-full rule set are in spec/ast.md §4.3.1.
+read. The same path with other content is `Unknown(ContentMismatch)`. A read header that only
+shares the final path component (`a/Utils.h` against `b/Utils.h`) with other bytes does not block
+`NotEntered`: a second spelling of the same file has the same bytes, so the content check catches
+it. Path normalisation and the full rule set are in spec/ast.md §4.3.1.
 
 The witness lists the namespace openings that enclose the cut. Step 4 already guarantees that all of
 them lie in the cut's own file instance and that the file is entered at translation-unit scope

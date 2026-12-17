@@ -89,8 +89,8 @@ fn included_header_is_entered_under_each_spelling() {
             assert_eq!(e, FileEntryLiveness::Entered(liveness_keys(fe.ast, fe.sm, pp, main)));
             // `..` is kept, as clang keeps it: another spelling of the
             // same file through `..` does not match, so it cannot be
-            // `Entered`, and the entered `h.h` with the same bytes and
-            // final component blocks `NotEntered`.
+            // `Entered`, and the entered `h.h` with the same bytes blocks
+            // `NotEntered`.
             let up = format!("{dir}/../{leaf}/h.h");
             assert_eq!(entry(fe, &up, H), FileEntryLiveness::Unknown(U::PathAlias), "{compat}");
         });
@@ -216,15 +216,25 @@ fn probes_and_skipped_includes_are_not_entered() {
 }
 
 /// Another file the command read that could be the queried one under
-/// another name blocks `NotEntered`: the same final component in another
-/// directory, or the same bytes under another name. A `#line` directive
-/// naming the file blocks it too.
+/// another name blocks `NotEntered`: the same bytes under another name,
+/// whether or not the final component matches. A file in another
+/// directory that only shares the final component, with other bytes, is
+/// no alias. A `#line` directive naming the file, or a file with the same
+/// final component, blocks it too: a line marker has no bytes to compare.
 #[test]
 fn possible_aliases_and_line_directives_are_unknown() {
     for compat in COMPATS {
         let sub = "#include \"sub/h.h\"\n";
-        run_with_sub("wp5422-alias", compat, sub, |fe| {
+        let files = [("sub/h.h", "int sub_v;\n"), ("h.h", H)];
+        run_tree("wp5422-alias", compat, sub, &files, |fe| {
             assert!(entered(1)(&entry(fe, "sub/h.h", "int sub_v;\n")), "{compat}");
+            assert_eq!(entry(fe, "h.h", H), FileEntryLiveness::NotEntered, "{compat}");
+        });
+        // The same final component and the same bytes: a second spelling of
+        // the file (a symbolic link, a copy) cannot be told apart.
+        let files = [("sub/h.h", H), ("h.h", H)];
+        run_tree("wp5422-alias-copy", compat, sub, &files, |fe| {
+            assert!(entered(1)(&entry(fe, "sub/h.h", H)), "{compat}");
             assert_eq!(entry(fe, "h.h", H), FileEntryLiveness::Unknown(U::PathAlias), "{compat}");
         });
         let copy = "#include \"copy.h\"\n";
@@ -253,20 +263,58 @@ fn possible_aliases_and_line_directives_are_unknown() {
             );
             assert_eq!(entry(fe, "g.h", H), FileEntryLiveness::NotEntered, "{compat}");
         });
+        // A `#line` naming another directory's `h.h` still blocks: its
+        // name is relative to whatever wrote the text, and it has no bytes.
+        let marker = "#line 10 \"sub/h.h\"\nint x;\n";
+        run("wp5422-marker", compat, &[], marker, &[("h.h", H)], false, |fe| {
+            assert_eq!(
+                entry(fe, "h.h", H),
+                FileEntryLiveness::Unknown(U::LineDirective),
+                "{compat}"
+            );
+        });
     }
 }
 
-/// `unit.cpp` including `sub/h.h` (a different file named `h.h`).
-fn run_with_sub(
+/// Headers in different directories often share a final component
+/// (`Utils.h`): `a/Utils.h` read by the unit does not keep `b/Utils.h`,
+/// with other bytes, from `NotEntered`; only the same bytes would.
+#[test]
+fn same_basename_in_another_directory_is_not_entered() {
+    const A: &str = "#pragma once\nnamespace a {\nint util();\n}\n";
+    const B: &str = "#pragma once\nnamespace b {\nint util();\n}\n";
+    for compat in COMPATS {
+        let unit = "#include \"a/Utils.h\"\nint x = a::util();\n";
+        let files = [("a/Utils.h", A), ("b/Utils.h", B)];
+        run_tree("wp5422-utils", compat, unit, &files, |fe| {
+            assert!(file_of(fe, "b/Utils.h").is_none(), "{compat}");
+            assert!(entered(1)(&entry(fe, "a/Utils.h", A)), "{compat}");
+            assert_eq!(entry(fe, "b/Utils.h", B), FileEntryLiveness::NotEntered, "{compat}");
+            // The bytes of the entered `a/Utils.h` under the other path:
+            // that could be the same file, so no proof.
+            assert_eq!(
+                entry(fe, "b/Utils.h", A),
+                FileEntryLiveness::Unknown(U::PathAlias),
+                "{compat}"
+            );
+        });
+    }
+}
+
+/// `unit.cpp` beside `files`, whose paths may name subdirectories.
+fn run_tree(
     name: &str,
     compat: &str,
     unit: &str,
+    files: &[(&str, &str)],
     inspect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
 ) {
     let dir = scratch::scratch(name);
-    std::fs::create_dir_all(dir.join("sub")).unwrap();
-    std::fs::write(dir.join("sub/h.h"), "int sub_v;\n").unwrap();
-    std::fs::write(dir.join("h.h"), H).unwrap();
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
     std::fs::write(dir.join("unit.cpp"), unit).unwrap();
     let mut opts = FrontEndOptions::default();
     opts.working_directory = Some((*dir).clone());

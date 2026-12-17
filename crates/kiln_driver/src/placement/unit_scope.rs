@@ -270,10 +270,12 @@ pub enum FileEntryLiveness {
     /// [`InstanceKey::entered`] set.
     Entered(Vec<InstanceKey>),
     /// The record proves the command entered no file with that path, under
-    /// any content: the file may still have been looked up (a
-    /// `__has_include` probe, an include in a skipped group, an include
-    /// skipped by its guard or `#pragma once` after an entry), but no text
-    /// of it was read as part of the unit.
+    /// any content, and read no other file with that content: the file may
+    /// still have been looked up (a `__has_include` probe, an include in a
+    /// skipped group, an include skipped by its guard or `#pragma once`
+    /// after an entry), but no text of it was read as part of the unit.
+    /// Files in other directories that share its final path component do
+    /// not stand in the way when their content differs.
     NotEntered,
     /// The record cannot show either. A caller must not read this as
     /// [`FileEntryLiveness::NotEntered`].
@@ -297,8 +299,10 @@ pub enum FileEntryUnknown {
     /// buffer of the command has it.
     UnstableName,
     /// Another file the command read could be the same file under another
-    /// name: it has the same content, or (when the path was not entered)
-    /// the same final path component.
+    /// name: it has the same content (any second spelling of a file, such as
+    /// a symbolic link, reads the same bytes), or the same normalised path.
+    /// A file that only shares the final path component, with other
+    /// content, is no alias.
     PathAlias,
     /// The command reads the file, or may read it, through precompiled
     /// input: a PCH or snapshot prefix, a module image, an imported header
@@ -332,8 +336,11 @@ pub enum FileEntryUnknown {
 ///
 /// Fails closed: [`FileEntryLiveness::NotEntered`] needs a complete record
 /// without a preprocessing error, no precompiled input, no `#embed` of the
-/// file, and no other read file or line directive that could name the same
-/// file; anything else not proved is [`FileEntryLiveness::Unknown`].
+/// file, no other read file with the same normalised path or the same
+/// content (a file sharing only the final path component is no alias), and
+/// no line directive whose name has the same final path component (a line
+/// marker carries no bytes to compare); anything else not proved is
+/// [`FileEntryLiveness::Unknown`].
 #[must_use]
 pub fn file_entry_liveness(
     ast: &Ast,
@@ -431,8 +438,9 @@ fn entry_liveness(
 }
 
 /// Proves that the command entered no file named `query` from anywhere: a
-/// complete record, no precompiled input, and no read file (`others`) or
-/// line directive that could name the same file.
+/// complete record, no precompiled input, no read file (`others`) with the
+/// same path or the same bytes, and no line directive naming a file with the
+/// same final path component.
 fn prove_not_entered(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -458,12 +466,20 @@ fn prove_not_entered(
     {
         return Err(U::Precompiled);
     }
+    // A read file is another name for the queried file only when it has the
+    // same path or the same bytes: a symbolic link or other second spelling
+    // of the file reads the same bytes, so a same final path component alone
+    // (`a/Utils.h` against `b/Utils.h`) is no alias.
+    let same_path = |name: &str| normalized_name(sm, name).is_some_and(|n| n == query);
+    if others.iter().any(|&f| same_path(sm.file_name(f)) || has_content(sm, f, content)) {
+        return Err(U::PathAlias);
+    }
+    // A line marker carries a name but no bytes, and its name is relative
+    // to the working directory of whatever produced the text, so it stays
+    // fail-closed on the final path component.
     let leaf = query.file_name();
     let same_leaf =
         |name: &str| normalized_name(sm, name).is_some_and(|n| n == query || n.file_name() == leaf);
-    if others.iter().any(|&f| same_leaf(sm.file_name(f)) || has_content(sm, f, content)) {
-        return Err(U::PathAlias);
-    }
     let line_named = sm.file_ids().filter(|&f| sm.has_line_directives(f)).any(|f| {
         sm.line_directives(f).iter().any(|(_, _, name)| name.as_deref().is_some_and(same_leaf))
     });

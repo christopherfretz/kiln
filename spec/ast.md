@@ -4844,8 +4844,16 @@ The position must satisfy each step in order.
      prefix, prefix main file, module image, imported header unit or
      partial location table: their files need not be in this command's
      record), no `#embed` of the file, no other read file with the same
-     final path component or the same content, and no `#line` directive or
-     line marker that names the path or that final component.
+     normalised path or the same content, and no `#line` directive or line
+     marker that names the path or a file with the same final path
+     component. A read file that only shares the final path component
+     (`a/Utils.h` against `b/Utils.h`) with other content is no alias: a
+     symbolic link or any other second spelling of the same file reads the
+     same bytes, so the content check catches it, while unrelated headers
+     that share a name in different directories do not turn a proof into
+     `Unknown`. A line marker carries a name but no bytes, and its name is
+     relative to whatever produced the text, so it cannot be checked by
+     content and stays fail-closed on the final path component.
    - `Unknown(reason)` otherwise: `NoRecord`, `RecordGap`,
      `PreprocessingError`, `UnstableName` (an empty, `-` or `<...>` path,
      a path without a final file name such as `/`, or a name more than one
