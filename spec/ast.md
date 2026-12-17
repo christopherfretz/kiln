@@ -6139,9 +6139,56 @@ or trailing-return rewrite. The certificate carries the verbatim
 `Ast::language_linkage_record` and `RequalSession::language_linkage_record`).
 `respell_admissible(&session, terminal, 0, NsRef::Real(ast.tu), false)` (the
 keep-as-written test) likewise returns `Ok(vec![])` for the same certified
-declarations; rooted `respell_admissible(..., true)` and
-`respell_out_of_line_in_place` do not emit this certificate because their
-contracts unconditionally prepend `::`.
+declarations. Rooted `respell_admissible(..., true)` and
+`respell_out_of_line_in_place` never certify a spelling for such a
+declaration, because their contracts unconditionally prepend `::`; for the
+retained definitions described next they return the keep-as-written verdict
+`RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(record))`
+instead of a refusal.
+
+**Retained C-language-linkage definitions are namespace-independent
+(`[dcl.link]/6-7`, WP-5408):** a rename of namespace `legacy` to `acme` can
+leave an unqualified C-language-linkage definition such as
+`extern "C" { int c_var = 1; }` at global scope while its other declarations
+(`namespace legacy { extern "C" { extern int c_var; } }`) move. Respelling the
+definition with a rooted qualified declarator-id (`int ::acme::c_var = 1;`) is
+a different program: the unqualified declaration binds `c_var` in the global
+namespace, and `[dcl.link]/6-7` already make it the same variable as
+`acme::c_var` whatever namespace encloses the other declarations; the rooted
+form drops the global binding `::c_var`. The current spelling is proven
+correct after the move, so the queries that ask for a rooted spelling return
+an explicit verdict instead of a refusal the client would have to interpret:
+- `respell_out_of_line_in_place` (plain in-place session) returns
+  `Err(RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(record)))`
+  for the `Redecl` row of such a definition;
+- in an in-place opening split (`RequalSession::with_retained_openings` or
+  `RequalSession::with_split_segments`), `respell_admissible` with
+  `rooted == true` and `replaced == 0` returns the same verdict for that row
+  when the requested `target` passes the conflict check below.
+
+`RequalReason::Unchanged` is not a refusal: keep the declaration as written,
+with no qualifier, parenthesization or trailing-return edit, exactly as for
+`MemberDeclaratorEdit::unchanged`. The verdict is given only when the query
+would otherwise refuse (an `Ok` result is never replaced) and ALL of these hold:
+- the entity has C language linkage: the row passes the unqualified
+  C-language-linkage conditions above (every redeclaration individually
+  carries C language linkage) and declares a definition;
+- the declaration is not inside the moved namespace: on the plain path its
+  lexical namespace is not within a selected opening (through any linkage
+  specification or `export` block), and in a split it does not lie in a moved
+  opening or segment (`NamespaceLookupAt::in_renamed_opening` is false);
+- its unqualified name binds in its own namespace scope: the declaration's
+  semantic namespace is the namespace that lexically encloses it;
+- the existing C-linkage certificate holds: on the plain path the checks of
+  `respell_namespace_declarator_in_place` (a redeclaration in a selected
+  opening, conflict-free in the original view, retained use sites), in a split
+  those of `respell_namespace_declarator_admissible` with `replaced == 0` and
+  the requested `target`.
+
+Any other site, including a C-language-linkage declaration inside the moved
+namespace, a non-defining redeclaration, an unrooted split request, a
+non-split counterfactual session, or `respell_out_of_line_in_place` on a split
+session (`UnsupportedForm`), keeps its previous result.
 
 The certificate is granted only when ALL of the following hold:
 - The declaration is an unqualified, kept (not removed, `edit_site == start`),
@@ -6226,7 +6273,9 @@ outermost namespace opening that contains it, including the first
 component of a nested-namespace-definition. The caller replaces the
 name of that outermost opening with the fresh root name. The query
 returns the revised path, which the caller writes with a leading `::`
-in place of the definition's qualifier.
+in place of the definition's qualifier. For an unqualified retained
+C-language-linkage definition it returns the keep-as-written verdict
+`RequalReason::Unchanged` described above (WP-5408).
 
 `respell_namespace_declarator_in_place(&session, terminal, openings,
 new_root, form)` checks the same original-site opening rename and
