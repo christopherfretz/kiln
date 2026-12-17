@@ -179,6 +179,7 @@ fn forced_include_is_entered() {
 #[test]
 fn probes_and_skipped_includes_are_not_entered() {
     const ONCE: &str = "#pragma once\nint once_v;\n";
+    const BARE: &str = "int bare_v;\n";
     for compat in COMPATS {
         let probe = "#if __has_include(\"h.h\")\nint has_h;\n#endif\n";
         run("wp5422-probe", compat, &[], probe, &[("h.h", H)], false, |fe| {
@@ -203,7 +204,6 @@ fn probes_and_skipped_includes_are_not_entered() {
             assert!(entered(1)(&entry(fe, "o.h", ONCE)), "{compat} once");
         });
         // An unguarded header entered twice has two keys.
-        const BARE: &str = "int bare_v;\n";
         let bare = "#include \"b.h\"\nnamespace m {\n#include \"b.h\"\n}\n";
         run("wp5422-bare", compat, &[], bare, &[("b.h", BARE)], false, |fe| {
             let file = file_of(fe, "b.h").unwrap();

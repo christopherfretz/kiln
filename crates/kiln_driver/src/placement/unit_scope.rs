@@ -8,7 +8,7 @@
 //! (the agreement rule of the design note).
 
 use std::fmt;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::{Ast, DeclId};
@@ -364,7 +364,9 @@ fn entry_liveness(
         return Err(U::PreprocessingError);
     }
     let query = normalized_name(sm, path).ok_or(U::UnstableName)?;
-    let leaf = query.file_name().ok_or(U::UnstableName)?;
+    if query.file_name().is_none() {
+        return Err(U::UnstableName);
+    }
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(U::NoRecord)?;
@@ -382,16 +384,15 @@ fn entry_liveness(
         .collect();
     // Every other buffer the record shows read: entered, precompiled or
     // embedded.
-    let read_others = || {
-        index
-            .sources
-            .files
-            .iter()
-            .filter(|(_, s)| !s.instances.is_empty() || s.precompiled)
-            .map(|(&f, _)| f)
-            .chain(embedded.iter().copied())
-            .filter(move |&f| Some(f) != file)
-    };
+    let others: Vec<FileId> = index
+        .sources
+        .files
+        .iter()
+        .filter(|(_, s)| !s.instances.is_empty() || s.precompiled)
+        .map(|(&f, _)| f)
+        .chain(embedded.iter().copied())
+        .filter(|&f| Some(f) != file)
+        .collect();
     if let Some(file) = file {
         if embedded.contains(&file) {
             return Err(U::Embedded);
@@ -409,7 +410,7 @@ fn entry_liveness(
             if FileContentId::of(sm, file) != Some(content) {
                 return Err(U::ContentMismatch);
             }
-            if read_others().any(|f| has_content(sm, f, content)) {
+            if others.iter().any(|&f| has_content(sm, f, content)) {
                 return Err(U::PathAlias);
             }
             let counts = InstanceCounts::new(sm, index);
@@ -425,7 +426,22 @@ fn entry_liveness(
             return Err(U::Precompiled);
         }
     }
-    // No entry from source text: prove there is none anywhere.
+    prove_not_entered(sm, pp, index, &query, &others, content)?;
+    Ok(Vec::new())
+}
+
+/// Proves that the command entered no file named `query` from anywhere: a
+/// complete record, no precompiled input, and no read file (`others`) or
+/// line directive that could name the same file.
+fn prove_not_entered(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    query: &Path,
+    others: &[FileId],
+    content: FileContentId,
+) -> Result<(), FileEntryUnknown> {
+    use FileEntryUnknown as U;
     if !pp.gaps().is_empty() {
         return Err(U::RecordGap);
     }
@@ -442,10 +458,10 @@ fn entry_liveness(
     {
         return Err(U::Precompiled);
     }
-    let same_leaf = |name: &str| {
-        normalized_name(sm, name).is_some_and(|n| n == query || n.file_name() == Some(leaf))
-    };
-    if read_others().any(|f| same_leaf(sm.file_name(f)) || has_content(sm, f, content)) {
+    let leaf = query.file_name();
+    let same_leaf =
+        |name: &str| normalized_name(sm, name).is_some_and(|n| n == query || n.file_name() == leaf);
+    if others.iter().any(|&f| same_leaf(sm.file_name(f)) || has_content(sm, f, content)) {
         return Err(U::PathAlias);
     }
     let line_named = sm.file_ids().filter(|&f| sm.has_line_directives(f)).any(|f| {
@@ -454,7 +470,7 @@ fn entry_liveness(
     if line_named {
         return Err(U::LineDirective);
     }
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// Whether `file` holds `content`; the length is compared first, so most
