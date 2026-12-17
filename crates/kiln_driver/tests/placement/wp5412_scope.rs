@@ -54,16 +54,16 @@ fn run<T: Send>(
     opts.pp_record_scope = PpRecordScope::Full;
     opts.pp_record_resolve_skipped = true;
     opts.decl_extents = true;
-    let mut argv: Vec<String> = vec![
+    let mut command: Vec<String> = vec![
         "-std=c++20".into(),
         compat.into(),
         "-I".into(),
         dir.to_string_lossy().into_owned(),
         "-fsyntax-only".into(),
     ];
-    argv.extend(args.iter().map(|a| (*a).to_owned()));
-    argv.push("unit.cpp".into());
-    let res = run_front_end("kiln++", &argv, opts, inspect).unwrap();
+    command.extend(args.iter().map(|a| (*a).to_owned()));
+    command.push("unit.cpp".into());
+    let res = run_front_end("kiln++", &command, opts, inspect).unwrap();
     if !errors_ok {
         assert_eq!(res.errors, 0, "{name} {compat} {args:?}: errors");
     }
@@ -302,7 +302,8 @@ int x;
 }
 #include \"late.h\"
 ";
-    let rows: [(&str, &str, &str, &str, &[(&str, &str)]); 3] = [
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    let rows: [(&str, &str, &str, &str, Files<'_>); 3] = [
         (
             "wp5412-row1",
             ROW1,
@@ -429,16 +430,16 @@ void s();
         run("wp5412-nested", compat, &[], SRC, &[], false, |fe| {
             let main = fe.main_file.unwrap();
             let w = witness(&observed(fe, main, before(SRC, "void y();"), None), compat);
-            let a = opening(SRC, "namespace a::b", Some("a"), false);
-            let b = WitnessOpening { name: Some("b".into()), ..a.clone() };
-            assert_eq!(w.openings, [a, b.clone()]);
+            let oa = opening(SRC, "namespace a::b", Some("a"), false);
+            let ob = WitnessOpening { name: Some("b".into()), ..oa.clone() };
+            assert_eq!(w.openings, [oa, ob.clone()]);
             let in_b =
                 witness(&observed(fe, main, before(SRC, "void y();"), Some(ns(fe, "b"))), compat);
-            assert_eq!(in_b.openings, [b]);
+            assert_eq!(in_b.openings, [ob]);
             let w = witness(&observed(fe, main, before(SRC, "void q();"), None), compat);
-            let c = opening(SRC, "namespace c::inline d", Some("c"), false);
-            let d = WitnessOpening { name: Some("d".into()), inline: true, ..c.clone() };
-            assert_eq!(w.openings, [c, d]);
+            let oc = opening(SRC, "namespace c::inline d", Some("c"), false);
+            let od = WitnessOpening { name: Some("d".into()), inline: true, ..oc.clone() };
+            assert_eq!(w.openings, [oc, od]);
             let w = witness(&observed(fe, main, before(SRC, "void s();"), None), compat);
             assert_eq!(w.openings, [opening(SRC, "inline namespace e", Some("e"), true)]);
         });
@@ -604,13 +605,13 @@ extern \"C\" {
 /// and refuses under A8. A name from a macro is the name the AST gives.
 #[test]
 fn macro_made_openings_refuse_and_macro_names_are_the_ast_names() {
+    const NAMED: &str = "#define NAME llvm\nnamespace NAME {\nvoid a();\nvoid b();\n}\n";
     let refused = [
         "#define OPEN {\nnamespace n OPEN\nvoid a();\nvoid b();\n}\n",
         "#define NS namespace\nNS n {\nvoid a();\nvoid b();\n}\n",
         "#define BEGIN namespace n {\nBEGIN\nvoid a();\nvoid b();\n}\n",
         "#define INL inline\nINL namespace n {\nvoid a();\nvoid b();\n}\n",
     ];
-    const NAMED: &str = "#define NAME llvm\nnamespace NAME {\nvoid a();\nvoid b();\n}\n";
     for compat in COMPATS {
         for (i, src) in refused.iter().enumerate() {
             run("wp5412-macro-opening", compat, &[], src, &[], false, |fe| {

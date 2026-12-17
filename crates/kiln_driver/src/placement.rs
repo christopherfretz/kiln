@@ -1378,7 +1378,7 @@ pub fn placement_hazards_in(
             ast, sm, pp, file, offset, outer, options,
         )
         .map(|(ev, _)| ev);
-        return observed_unit_report(report, verdict, &single_early);
+        return observed_unit_report(report, verdict, single_early);
     }
     report
 }
