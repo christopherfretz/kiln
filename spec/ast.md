@@ -3058,7 +3058,9 @@ in certification order); `RequalSession::split_cut_observed_placements` (split
 sessions only) and `RequalSession::directive_observed_placements` (added
 directives and guards) return the parts. All three are empty under fleet
 scope. Every `*_assumed_*` accessor then returns `None`, and the assumption
-sets are `A8-observed-unit` wherever a position was certified. Every
+sets are `A8-observed-unit` wherever a position was certified.
+`RequalSession::placement_hazards` on such a session reports the A8 verdict
+and observation the session certified with at each of its positions. Every
 per-command check of a session stays in force under A8: the move-invariance
 checks (the reopen-chain proof with `macro_state_stable`, macro checks of
 inserted words, `check_source_site` liveness and macro position) and
@@ -4798,8 +4800,10 @@ The position must satisfy each step in order.
    and FNV-1a 64 of its bytes), the offset, and the openings from the unit
    (or from `outer` for the `_in` forms) inwards: physical offsets of the
    head and `{`, the name the unit's AST gives (so a macro that renames a
-   namespace changes the witness) and `inline`; `namespace a::b {` gives
-   one opening per component with one head and one brace.
+   namespace changes the witness) and whether the unit's AST makes the
+   namespace inline (a reopening that does not spell `inline` of a
+   namespace first declared inline is inline; WP-5415); `namespace a::b {`
+   gives one opening per component with one head and one brace.
    *Liveness.* `position_liveness` lists every entered instance in unit
    order, live or dead, with the outermost non-taken arm
    (`CutOrder::Encloses`) for a dead one, using step 1's liveness rule, and

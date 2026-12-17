@@ -845,3 +845,139 @@ fn wp5415_directive_pair_with_a_dead_guard_refuses_under_a8() {
         });
     }
 }
+
+/// A session with no edit, to read the hazard report under `opt`.
+fn probe<'a>(fe: &FrontEnd<'a, '_>, opt: PlacementOptions) -> RequalSession<'a, 'static> {
+    RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE)
+        .with_placement_options(opt)
+}
+
+/// The hazard report of an A8 session at `marker`: its verdict, and the
+/// observation it carries when it admits.
+fn session_report(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    source: &str,
+    marker: &str,
+) -> Option<ObservedPlacement> {
+    let report = session.placement_hazards(fe.main_file.unwrap(), off(source, marker));
+    assert_eq!(report.blocking_hazards().next().is_none(), report.verdict.is_ok(), "{report}");
+    report.verdict.ok().map(|ev| ev.observed.expect("an A8 verdict carries its observation"))
+}
+
+/// The session's hazard report and its certification agree under A8: every
+/// position the session certifies is admitted by `placement_hazards` with
+/// the same observation, and every position it refuses on is refused there
+/// (split segments and directive pairs, behind the table, with a
+/// paired-macro opening and with a dead guard).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5415_session_hazard_report_agrees_with_certification() {
+    let table = table_sources(UNIT, "");
+    for compat in COMPATS {
+        table.check_with_args(compat, &["-std=c++17"], |fe| {
+            let pp = fe.pp.record().unwrap();
+            let llvm = opening(fe, "main.cpp", "llvm");
+            let new_root = fe.ast.symbols().intern("moved");
+            let cut = at(fe, UNIT, "struct AAMDNodes;");
+            let split = [
+                segment(llvm, None, Some(cut), SplitSide::Moved),
+                segment(llvm, Some(cut), None, SplitSide::Retained),
+            ];
+            let added = [AddedUsingDirective {
+                at: at(fe, UNIT, "class A;"),
+                written: &[new_root],
+                rooted: true,
+                target: &[new_root],
+                at_boundary: None,
+            }];
+            let session = RequalSession::with_split_segments_options(
+                fe.ast,
+                fe.sm,
+                pp,
+                &[llvm],
+                &split,
+                new_root,
+                &added,
+                &a8(),
+            )
+            .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let cut_seen = session_report(fe, &session, UNIT, "struct AAMDNodes;");
+            assert_eq!(cut_seen.as_slice(), session.split_cut_observed_placements(), "{compat}");
+            let dir_seen = session_report(fe, &session, UNIT, "class A;");
+            assert_eq!(dir_seen.as_slice(), session.directive_observed_placements(), "{compat}");
+            // Fleet scope refuses in both the report and the session.
+            let fleet = probe(fe, PlacementOptions::off());
+            for marker in ["struct AAMDNodes;", "class A;"] {
+                let report = fleet.placement_hazards(fe.main_file.unwrap(), off(UNIT, marker));
+                assert!(report.verdict.is_err(), "{compat} {marker}: {report}");
+            }
+        });
+    }
+
+    let stable = PAIRED.replace("#undef VER_BEGIN\n", "");
+    let paired = Sources::new("", &stable);
+    for compat in COMPATS {
+        paired.check_with_args(compat, &["-std=c++17"], |fe| {
+            assert!(paired_split(fe, &stable, &a8()).is_err());
+            let report = probe(fe, a8())
+                .placement_hazards(fe.main_file.unwrap(), off(&stable, "int keep_me();"));
+            assert!(report.verdict.is_err(), "{compat}: {report}");
+            assert!(report.blocking_hazards().next().is_some(), "{compat}: {report}");
+        });
+    }
+
+    let header = "namespace legacy { namespace cl { void keep(); } }\n";
+    let source = "#include \"value.h\"\n#include \"lookup.h\"\n\
+                  namespace legacy { struct Moved {}; }\n\
+                  using namespace legacy;\nusing namespace cl;\n\
+                  #ifdef NEVER\nint dead_marker;\n#endif\nvoid cl::keep() {}\n";
+    let pairs = table_sources(source, header);
+    for compat in COMPATS {
+        pairs.check_with_args(compat, &["-std=c++17"], |fe| {
+            let pp = fe.pp.record().unwrap();
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let sym = |name| fe.ast.symbols().intern(name);
+            let new = sym("mason");
+            let segments = [segment(legacy, None, None, SplitSide::Moved)];
+            let retained = retained_directive(fe, source, "cl;");
+            let added = [AddedUsingDirective {
+                at: at(fe, source, "using namespace cl;"),
+                written: &[new],
+                rooted: true,
+                target: &[new],
+                at_boundary: None,
+            }];
+            let target = [new, sym("cl")];
+            let path = [sym("legacy"), sym("cl")];
+            let build = |guard_marker: &str| {
+                RequalSession::with_split_directive_pair_options(
+                    fe.ast,
+                    fe.sm,
+                    pp,
+                    (&[legacy], &segments),
+                    new,
+                    &added,
+                    SplitDirectivePair {
+                        retained_directive: retained,
+                        retained: &path,
+                        guard: Some(SplitGuardedImport {
+                            at: at(fe, source, guard_marker),
+                            target: &target,
+                            id: 0x5415,
+                        }),
+                    },
+                    &a8(),
+                )
+            };
+            let session = build("void cl::keep()").unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let seen: Vec<_> = ["using namespace cl;", "void cl::keep()"]
+                .into_iter()
+                .map(|marker| session_report(fe, &session, source, marker).expect(marker))
+                .collect();
+            assert_eq!(seen, session.directive_observed_placements(), "{compat}");
+            assert!(build("int dead_marker;").is_err(), "{compat}");
+            assert_eq!(session_report(fe, &session, source, "int dead_marker;"), None, "{compat}");
+        });
+    }
+}
