@@ -540,3 +540,70 @@ int v = u;
         });
     }
 }
+
+#[test]
+fn orders_candidates_within_a_macro_expansion() {
+    let dir = scratch("directive-witness-macro-order");
+    // The hidden-overload case of `reports_unselected_call_candidates_or_a_gap`
+    // in one macro expansion, and with the declaration and the call in two
+    // expansions: tokens of one expansion are ordered by their place in it.
+    let one_expansion = dir.join("one_expansion.cpp");
+    let one_expansion_src = "
+namespace other { struct S {}; constexpr int f(S, double) { return 1; } }
+constexpr int f(other::S, int) { return 2; }
+#define ALL namespace user { namespace mason { constexpr int f(char*) { return 3; } } \\
+  namespace inner { using namespace mason; constexpr int g() { return f(other::S{}, 0); } } }
+ALL
+static_assert(user::inner::g() == 1);
+";
+    std::fs::write(&one_expansion, one_expansion_src).unwrap();
+    let two_expansions = dir.join("two_expansions.cpp");
+    let two_expansions_src = "
+namespace other { struct S {}; constexpr int f(S, double) { return 1; } }
+constexpr int f(other::S, int) { return 2; }
+#define DECL namespace user { namespace mason { constexpr int f(char*) { return 3; } } }
+#define CALL namespace user { namespace inner { using namespace mason; \\
+  constexpr int g() { return f(other::S{}, 0); } } }
+DECL
+CALL
+static_assert(user::inner::g() == 1);
+";
+    std::fs::write(&two_expansions, two_expansions_src).unwrap();
+    // In one expansion, a declaration after the call is not a candidate:
+    // ordinary lookup finds the global `f`.
+    let late = dir.join("late.cpp");
+    let late_src = "
+namespace other { struct S {}; constexpr int f(S, double) { return 1; } }
+constexpr int f(other::S, int) { return 2; }
+#define LATE namespace user { namespace mason {} \\
+  namespace inner { using namespace mason; constexpr int g() { return f(other::S{}, 0); } } \\
+  namespace mason { constexpr int f(char*) { return 3; } } }
+LATE
+static_assert(user::inner::g() == 2);
+";
+    std::fs::write(&late, late_src).unwrap();
+    for compat in [19, 22] {
+        for (path, src) in
+            [(&one_expansion, one_expansion_src), (&two_expansions, two_expansions_src)]
+        {
+            parse(path, compat, |fe| {
+                let moved = members(fe, &["user", "mason"], "f");
+                assert_eq!(moved.len(), 1);
+                let d = directive(fe, src, "using namespace mason", "mason");
+                let call = at(fe, src, "f(other::S{}, 0)", "f", RefRole::Expr);
+                let witnesses = exact(query(fe, &moved, d));
+                assert_eq!(witnesses.len(), 1, "{} {witnesses:?}", path.display());
+                let w = &witnesses[0];
+                assert_eq!(w.lookup, DirectiveLookup::Written(call));
+                assert_eq!((w.found, w.moved, w.selected), (moved[0], moved[0], false));
+                assert_eq!(w.path, [d]);
+            });
+        }
+        parse(&late, compat, |fe| {
+            let moved = members(fe, &["user", "mason"], "f");
+            assert_eq!(moved.len(), 1);
+            let d = directive(fe, late_src, "using namespace mason", "mason");
+            assert_eq!(exact(query(fe, &moved, d)), []);
+        });
+    }
+}

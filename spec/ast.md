@@ -22916,6 +22916,14 @@ namespaces and further directives, visible to these lookups
 A lookup sees a directive only after it in translation-unit order
 ([basic.lookup.general]/2, [namespace.udir]/2). A row whose written entry
 comes before the directive's declaration is never a witness or a gap.
+Two positions in one macro expansion are in the order of their tokens in
+it: each is followed outward through argument and nested expansions until
+both are in one expansion entry. When the order of two positions cannot be
+proven, the query takes the order that cannot hide a lookup. A row is
+then not before the directive, and a moved candidate counts as declared
+before the use, but only a proven order lets a route prove it. A
+declaration counts as stopping a lookup only when it is proven to come
+first, and as possibly stopping it unless it is proven to come later.
 This holds for a template too: its non-dependent names and the ordinary
 lookup of its dependent names happen at the definition, so a
 specialization's rows take their entry's position. A complete-class

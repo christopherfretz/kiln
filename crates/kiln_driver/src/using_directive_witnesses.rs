@@ -617,7 +617,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         // A lookup before the directive cannot use it.
         if row.call == Call::No
             || !row.resolved()
-            || row.at.is_some_and(|at| is_before_in_tu(self.sm, at, q.at))
+            || row.at.is_some_and(|at| tu_order(self.sm, at, q.at) == TuOrder::Before)
         {
             return;
         }
@@ -684,11 +684,16 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 if routes.iter().any(|route| same(route.found, cand)) {
                     continue;
                 }
-                let before = |d: DeclId| {
-                    row.at.is_none_or(|at| is_before_in_tu(sm, ast.decls.get(d).loc(), at))
+                // A declaration whose order against the use is not proven
+                // counts as possibly declared before it, and only a proven
+                // order lets a route prove the candidate.
+                let order = |d: DeclId| {
+                    row.at.map_or(TuOrder::Unknown, |at| tu_order(sm, ast.decls.get(d).loc(), at))
                 };
-                let declared = before(cand);
-                if !declared && !before(ast.first(ast.strip_shadow(cand))) {
+                let declared = order(cand) == TuOrder::Before;
+                if order(cand) == TuOrder::After
+                    && order(ast.first(ast.strip_shadow(cand))) == TuOrder::After
+                {
                     continue;
                 }
                 // A class or enumeration name is hidden by the function
@@ -771,9 +776,11 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             let declared = ast.lookup.lookup_local(s, name);
             match ast.decls.get(s).kind() {
                 DeclKind::Namespace => {
+                    // Unless proven later, a declaration may stop the lookup.
                     let visible = declared.iter_ordinary().any(|d| {
-                        is_before_in_tu(self.sm, ast.decls.get(d).loc(), at)
-                            || is_before_in_tu(self.sm, ast.decls.get(ast.first(d)).loc(), at)
+                        tu_order(self.sm, ast.decls.get(d).loc(), at) != TuOrder::After
+                            || tu_order(self.sm, ast.decls.get(ast.first(d)).loc(), at)
+                                != TuOrder::After
                     });
                     let nominee = ast.primary_context(q.nominee);
                     if visible
@@ -866,7 +873,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 ast.lookup
                     .lookup_local(s, name)
                     .iter_ordinary()
-                    .any(|d| is_before_in_tu(self.sm, ast.decls.get(d).loc(), at))
+                    .any(|d| tu_order(self.sm, ast.decls.get(d).loc(), at) == TuOrder::Before)
             })
     }
 
@@ -905,7 +912,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// a lookup outside a block cannot see the block's directive.
     fn before_directive(&self, q: &Query, row: &Row<'_>) -> bool {
         let Some(id) = row.entry else { return false };
-        is_before_in_tu(self.sm, self.ast.written_refs.get(id).range.lo, q.at)
+        tu_order(self.sm, self.ast.written_refs.get(id).range.lo, q.at) == TuOrder::Before
     }
 
     /// A name after `.` or `->` is looked up in the object's class. Only a
@@ -1429,6 +1436,59 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         };
         cached_key(&mut self.keys, self.ast, self.sm, rename, d)
     }
+}
+
+/// The order of two locations in the translation unit's token stream.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TuOrder {
+    Before,
+    After,
+    /// Equal, or not proven either way.
+    Unknown,
+}
+
+/// The order of `a` and `b` in the translation unit. Locations of
+/// different macro invocations (or of files) are ordered by
+/// [`is_before_in_tu`]. Within one invocation, each location is followed
+/// outward through its expansion entries: an argument's tokens to their
+/// parameter in the replacement list, a nested expansion to its
+/// invocation. At the first level where the two differ, two locations of
+/// one entry are in token order by offset; anything else is unknown.
+fn tu_order(sm: &SourceManager, a: Loc, b: Loc) -> TuOrder {
+    let outward = |loc: Loc| {
+        let mut chain = vec![loc];
+        let mut cur = loc;
+        for _ in 0..MAX_WALK {
+            if !cur.is_macro() {
+                break;
+            }
+            cur = sm.expansion_info(cur)?.expansion.lo;
+            chain.push(cur);
+        }
+        chain.reverse();
+        cur.is_file().then_some(chain)
+    };
+    let (Some(ca), Some(cb)) = (outward(a), outward(b)) else { return TuOrder::Unknown };
+    if ca[0] != cb[0] {
+        return if is_before_in_tu(sm, ca[0], cb[0]) {
+            TuOrder::Before
+        } else if is_before_in_tu(sm, cb[0], ca[0]) {
+            TuOrder::After
+        } else {
+            TuOrder::Unknown
+        };
+    }
+    for (&x, &y) in ca.iter().zip(&cb).skip(1) {
+        if x == y {
+            continue;
+        }
+        return match (sm.entry_bounds(x), sm.entry_bounds(y)) {
+            (Some(ex), Some(ey)) if ex == ey && x < y => TuOrder::Before,
+            (Some(ex), Some(ey)) if ex == ey => TuOrder::After,
+            _ => TuOrder::Unknown,
+        };
+    }
+    TuOrder::Unknown
 }
 
 fn is_type(kind: DeclKind) -> bool {
