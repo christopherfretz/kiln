@@ -58,6 +58,10 @@ mod wp5400;
 mod wp5401;
 #[path = "placement/wp5409.rs"]
 mod wp5409;
+#[path = "placement/wp5412_scope.rs"]
+mod wp5412_scope;
+#[path = "placement/wp5416_records.rs"]
+mod wp5416_records;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclKind, NamespaceData};
@@ -17,8 +18,8 @@ use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token};
 use kiln_parse::keywords::alternative_token;
 use kiln_pp::{
-    Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, MadeKind, NoWritten, Origin, Place,
-    PpRecordScope, RecordFlags, StackKind, Written,
+    Carried, DefEnd, DefIx, DefSource, DeliveredBefore, ExpIx, Fate, MadeKind, NoWritten, Origin,
+    Place, PpRecordScope, RecordFlags, StackKind, Written,
 };
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -118,12 +119,43 @@ pub struct Landing {
     pub verdict: Result<(), RequalReason>,
 }
 
+/// The `#define` whose replacement list holds an edit site, identified
+/// independently of one unit's `FileId` and `Loc` numbering (WP-5418). A
+/// client that requires the same definition in every unit compares these:
+/// equal witnesses mean the same directive text at the same offset of the
+/// same file (the same file as `#pragma once` sees it).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MacroDefinitionWitness {
+    /// The canonical path of the file holding the `#define`: the path the
+    /// unit's `SourceManager` identifies the buffer by (symlinks and `..`
+    /// resolved, as for `#pragma once`), so two spellings of one file give
+    /// the same path.
+    pub path: PathBuf,
+    /// The byte length of that file's text.
+    pub file_len: u32,
+    /// The content hash of that file's text
+    /// (`kiln_source::hash::content_hash`, FNV-1a 64).
+    pub file_hash: u64,
+    /// The byte offset of the directive's `#` in the file.
+    pub define_offset: u32,
+    /// The byte offset of the macro name in the file.
+    pub name_offset: u32,
+    /// The content hash of the directive's text from the macro name
+    /// through the end of its last line (the newline excluded): name,
+    /// parameter list and replacement list, byte for byte, so whitespace,
+    /// comments and line splices count.
+    pub content_id: u64,
+}
+
 /// The certificate of an edit whose bytes are one run of argument text or
 /// of a replacement list ([`placement_certificate`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlacementCertificate {
     /// The bytes the edit rewrites.
     pub site: Written,
+    /// The definition whose replacement list holds `site`; `None` for a
+    /// site in argument text.
+    pub definition: Option<MacroDefinitionWitness>,
     /// Every copy of those bytes, in preprocessing order.
     pub landings: Vec<Landing>,
 }
@@ -159,6 +191,9 @@ pub fn placement_certificate(
     rooted: bool,
 ) -> Result<PlacementCertificate, RequalReason> {
     session.require_forwarder_admission()?;
+    // A namespace prefix row answers as the member it qualifies, exactly
+    // as `respell_admissible` does (WP-5418).
+    let row = session.delegated_nns_row(row, true).unwrap_or(row);
     let edit = edit_extent(session, row, replaced).ok_or(RequalReason::UnsupportedForm)?;
     let range = session.ast.written_refs.get(row).range;
     if edit.span.lo.is_file() || range.lo.is_file() || range.hi.is_file() {
@@ -262,6 +297,8 @@ pub(super) struct LandingState {
     /// Declarations written in a macro expansion, by the expansion's
     /// location: `(received location, declaration)`.
     in_expansions: OnceCell<HashMap<Loc, Vec<(Loc, DeclId)>>>,
+    /// File content hashes for [`definition_witness`].
+    file_hashes: std::cell::RefCell<HashMap<kiln_source::FileId, u64>>,
 }
 
 type QueryResult = Result<Vec<Symbol>, RequalReason>;
@@ -483,6 +520,7 @@ fn build(
     }
     let path = super::spelling_path(session.edited_lookup()?, target, proposed)?;
     check_site(session, &site, w, (edit.rooted != rooted, rooted), &path)?;
+    let definition = definition_witness(session, &site)?;
     let mut landings = Vec::new();
     for (exp, fate) in pp.fates(sm, w) {
         let refused = |reason, stringized_at| Landing {
@@ -567,7 +605,64 @@ fn build(
     if landings.is_empty() {
         return Err(RequalReason::Landing(L::Unrecorded));
     }
-    Ok(PlacementCertificate { site, landings })
+    Ok(PlacementCertificate { site, definition, landings })
+}
+
+/// The witness of the definition whose replacement list holds `site`
+/// (WP-5418): `None` for argument text. A replacement-list site refuses
+/// with `Landing(Unrecorded)` unless the definition is a `#define` in a
+/// file on disk with a canonical path, whose directive holds the site and
+/// whose text is known (not `-D`, a predefine, a builtin or a restored
+/// definition).
+pub(super) fn definition_witness(
+    session: &RequalSession<'_, '_>,
+    site: &Written,
+) -> Result<Option<MacroDefinitionWitness>, RequalReason> {
+    let Place::Body { def, .. } = site.place else { return Ok(None) };
+    let unknown = RequalReason::Landing(LandingReason::Unrecorded);
+    let (sm, pp) = (session.sm, session.pp);
+    if def.index() >= pp.defs().len() {
+        return Err(unknown);
+    }
+    let d = pp.def(def);
+    if !matches!(d.source, DefSource::File | DefSource::ForcedInclude) || d.def.is_builtin() {
+        return Err(unknown);
+    }
+    let offset = |loc: Loc| {
+        (loc.is_valid() && loc.is_file())
+            .then(|| sm.offset_of(loc))
+            .flatten()
+            .filter(|&(file, _)| file == site.file)
+            .map(|(_, offset)| offset)
+    };
+    let define_offset = offset(d.hash).ok_or(unknown)?;
+    let name_offset = offset(d.def.span().lo).ok_or(unknown)?;
+    let end = offset(d.end).ok_or(unknown)?;
+    if !(define_offset < name_offset && name_offset < site.lo && site.hi <= end) {
+        return Err(unknown);
+    }
+    let opened = sm.disk_path(site.file).ok_or(unknown)?;
+    let path = sm.canonical_loaded_path(&opened).map_err(|_| unknown)?.to_path_buf();
+    let text = sm.text(site.file);
+    let file_len = u32::try_from(text.len()).map_err(|_| unknown)?;
+    if sm.file_len(site.file) != Some(file_len) {
+        return Err(unknown);
+    }
+    let directive = text.get(name_offset as usize..end as usize).ok_or(unknown)?;
+    let file_hash = *session
+        .landing
+        .file_hashes
+        .borrow_mut()
+        .entry(site.file)
+        .or_insert_with(|| kiln_source::hash::content_hash(text.as_bytes()));
+    Ok(Some(MacroDefinitionWitness {
+        path,
+        file_len,
+        file_hash,
+        define_offset,
+        name_offset,
+        content_id: kiln_source::hash::content_hash(directive.as_bytes()),
+    }))
 }
 
 /// The rules at the written site, once: `TriviaInExtent` on the site

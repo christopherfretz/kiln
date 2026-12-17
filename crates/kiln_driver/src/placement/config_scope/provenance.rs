@@ -1,7 +1,7 @@
 //! Owned diagnostic evidence. No record-local IDs escape into a caller's
 //! cross-command report.
 use super::{
-    A5Deps, Ast, BTreeSet, CondKind, ConfigScopeIndex, ExternalMacroNeutrality, FxHashMap,
+    A5Deps, Ast, BTreeSet, CondIx, CondKind, ConfigScopeIndex, ExternalMacroNeutrality, FxHashMap,
     Interner, LexOptions, Lexer, Loc, PlacementOptions, PlacementSite, PpRecord, SourceManager,
     Symbol, scan_cond_directive, site_of_directive_line,
 };
@@ -78,14 +78,21 @@ pub(super) struct Index {
     skipped: FxHashMap<String, Vec<MacroDirectiveSite>>,
 }
 
+/// The names tested by the conditional at `opener`. Without `chain` the
+/// first record row at that file name and offset is read, whichever instance
+/// it belongs to; with `chain` (A8, WP-5416) the finding's own row is read
+/// first, so the names come from the instance that raised it.
 fn opener_names(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
     opener: &PlacementSite,
+    chain: Option<CondIx>,
 ) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    for row in pp.conds() {
+    // The finding's own row first; the scan is the fallback when it is not
+    // the opener the site names.
+    for row in chain.map(|c| pp.cond(c)).into_iter().chain(pp.conds()) {
         let Some((file, lo)) = sm.offset_of(row.hash) else { continue };
         if lo != opener.byte_range.0 || sm.file_name(file) != opener.file {
             continue;
@@ -283,18 +290,23 @@ pub(super) fn placement(
     vec![item]
 }
 
+/// Completes the A5 provenance of each hazard. `chains` (A8, WP-5416)
+/// gives each hazard's own conditional chain, index for index, so that a
+/// finding is completed from the instance it was raised in.
 pub(super) fn complete_report(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
     hazards: &mut [super::PlacementHazard],
+    chains: Option<&[Option<CondIx>]>,
 ) {
-    for h in hazards {
+    for (i, h) in hazards.iter_mut().enumerate() {
+        let chain = chains.and_then(|c| c.get(i).copied().flatten());
         for item in &mut h.a5_unknown_provenance {
             if item.names.is_empty()
                 && let Some(opener) = &h.chain_opener
             {
-                item.names = opener_names(ast, sm, pp, opener);
+                item.names = opener_names(ast, sm, pp, opener, chain);
             }
             collect_record(ast, sm, pp, item, false);
         }

@@ -38,9 +38,9 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{
-    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, PlacementAssumptions,
-    PlacementOptions, is_live, placement_admissible_with_base_and_options, precedes_line_splice,
-    source_instances,
+    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, ObservedPlacement,
+    PlacementAssumptions, PlacementEvidence, PlacementOptions, ScopeClaim, is_live,
+    placement_admissible_with_base_and_options, precedes_line_splice, source_instances,
 };
 
 mod adl_call;
@@ -86,9 +86,9 @@ pub use kept_qualified::{
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
-    Before, Landing, LandingReason, PlacementCertificate, RenamedHeader, StringizedKind,
-    placement_certificate, respell_stringized_argument_admissible, stringized_argument_certificate,
-    stringized_literal_kind,
+    Before, Landing, LandingReason, MacroDefinitionWitness, PlacementCertificate, RenamedHeader,
+    StringizedKind, placement_certificate, respell_stringized_argument_admissible,
+    stringized_argument_certificate, stringized_literal_kind,
 };
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
@@ -124,9 +124,9 @@ static ASSUMED_EXTERNAL_MACROS_NONE: AssumedExternalMacros = AssumedExternalMacr
 static ASSUMED_OBSERVED_ARMS_NONE: AssumedObservedArms = AssumedObservedArms::None;
 static ASSUMED_PASTE_PRODUCTS_NONE: AssumedPasteProducts = AssumedPasteProducts::None;
 
-/// Heap-allocated step-7 placement options and A5, A6 and A7 receipts
-/// kept behind `Option<Box<...>>`
-/// so `size_of::<RequalSession>()` stays compact (WP-5278, WP-5282).
+/// Heap-allocated step-7 placement options, A5, A6 and A7 receipts and A8
+/// observations kept behind `Option<Box<...>>`
+/// so `size_of::<RequalSession>()` stays compact (WP-5278, WP-5282, WP-5415).
 #[derive(Clone, Debug, Default)]
 struct RequalPlacementState {
     options: PlacementOptions,
@@ -136,6 +136,86 @@ struct RequalPlacementState {
     directive_observed_arms: AssumedObservedArms,
     split_cut_or_paste_products: AssumedPasteProducts,
     directive_products: AssumedPasteProducts,
+    /// One A8 observation per distinct certified split cut or placement.
+    split_cut_or_paste_observed: Vec<ObservedPlacement>,
+    /// One A8 observation per distinct certified added directive or guard.
+    directive_observed: Vec<ObservedPlacement>,
+}
+
+/// Placement evidence accumulated over a set of certified positions (split
+/// cuts, placements, or added directives and guards): the step-7
+/// assumptions, the A5, A6 and A7 receipts and, under A8, the observation of
+/// every certified position (WP-5415).
+#[derive(Clone, Debug, Default)]
+struct SiteEvidence {
+    assumptions: PlacementAssumptions,
+    macros: AssumedExternalMacros,
+    arms: AssumedObservedArms,
+    products: AssumedPasteProducts,
+    /// Distinct observations in certification order. Two entries differ in
+    /// at least one field (file, offset, instance key, liveness or witness).
+    observed: Vec<ObservedPlacement>,
+}
+
+impl RequalPlacementState {
+    /// The state of a session from the evidence of its split cuts or
+    /// placements and of its added directives.
+    fn new(options: PlacementOptions, cuts: SiteEvidence, directives: SiteEvidence) -> Self {
+        Self {
+            options,
+            split_cut_or_paste_assumed: cuts.macros,
+            directive_assumed: directives.macros,
+            split_cut_or_paste_observed_arms: cuts.arms,
+            directive_observed_arms: directives.arms,
+            split_cut_or_paste_products: cuts.products,
+            directive_products: directives.products,
+            split_cut_or_paste_observed: cuts.observed,
+            directive_observed: directives.observed,
+        }
+    }
+}
+
+impl SiteEvidence {
+    /// Adds the evidence of one certified position. Fails closed when an
+    /// A8 answer carries no observation, so no position is certified without
+    /// being collected.
+    fn record(&mut self, ev: PlacementEvidence, options: &PlacementOptions) -> Result<(), ()> {
+        match (options.scope, ev.observed) {
+            (ScopeClaim::ObservedUnit, Some(observed)) => self.observe(observed),
+            (ScopeClaim::Fleet, None) => {}
+            _ => return Err(()),
+        }
+        self.assumptions.insert(ev.assumptions);
+        self.macros.merge(&ev.assumed_external_macros);
+        self.arms.merge(&ev.assumed_observed_arms);
+        self.products.merge(&ev.assumed_paste_products);
+        Ok(())
+    }
+
+    /// Adds one A8 observation unless an equal one is already present.
+    fn observe(&mut self, observed: ObservedPlacement) {
+        if !self.observed.contains(&observed) {
+            self.observed.push(observed);
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.assumptions.insert(other.assumptions);
+        self.macros.merge(&other.macros);
+        self.arms.merge(&other.arms);
+        self.products.merge(&other.products);
+        for observed in other.observed {
+            self.observe(observed);
+        }
+    }
+
+    /// No receipt and no observation to keep on the session.
+    fn is_empty(&self) -> bool {
+        self.macros.is_none()
+            && self.arms.is_none()
+            && self.products.is_none()
+            && self.observed.is_empty()
+    }
 }
 
 /// The finished unit and proposed namespace edits for exact-site spelling
@@ -424,6 +504,49 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .map_or(&ASSUMED_PASTE_PRODUCTS_NONE, |state| &state.directive_products)
     }
 
+    /// Under A8 ([`ScopeClaim::ObservedUnit`]), the observation of every
+    /// position certified during session construction: placements, split
+    /// cuts, added using-directives and directive-pair guards, one entry per
+    /// distinct [`ObservedPlacement`] (a position seen by two checks is
+    /// listed once; two instances of one offset are listed apart), split cuts
+    /// and placements first, then directives, each in certification order.
+    /// Empty under fleet scope (WP-5415). The caller applies the agreement
+    /// rule to these, across every command of its closed build, before it
+    /// accepts the edit; an observation is never a fleet claim.
+    #[must_use]
+    pub fn observed_placements(&self) -> Vec<ObservedPlacement> {
+        let Some(state) = self.placement_state.as_deref() else {
+            return Vec::new();
+        };
+        let mut all = SiteEvidence {
+            observed: state.split_cut_or_paste_observed.clone(),
+            ..SiteEvidence::default()
+        };
+        for observed in &state.directive_observed {
+            all.observe(observed.clone());
+        }
+        all.observed
+    }
+
+    /// Under A8, the observation of every distinct certified split cut, in
+    /// certification order. Empty for a session that is not a split and
+    /// under fleet scope (WP-5415).
+    #[must_use]
+    pub fn split_cut_observed_placements(&self) -> &[ObservedPlacement] {
+        if !self.opening_split {
+            return &[];
+        }
+        self.placement_state.as_deref().map_or(&[], |s| &s.split_cut_or_paste_observed)
+    }
+
+    /// Under A8, the observation of every distinct certified added
+    /// using-directive site, including a split directive pair's guard, in
+    /// certification order. Empty under fleet scope (WP-5415).
+    #[must_use]
+    pub fn directive_observed_placements(&self) -> &[ObservedPlacement] {
+        self.placement_state.as_deref().map_or(&[], |s| &s.directive_observed)
+    }
+
     /// Uses the actual, independently admissible paste offsets for added
     /// declarations. Each location belongs to the destination opening in
     /// this unit. An addition without a supplied offset may have unknown
@@ -460,20 +583,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let probe = Self::new(ast, sm, pp, cf).with_placement_options(options.clone());
         let mut canonical = Vec::with_capacity(placements.len());
         let mut actuals = Vec::with_capacity(placements.len());
-        let mut assumptions = PlacementAssumptions::NONE;
-        let mut assumed_macros = AssumedExternalMacros::None;
-        let mut assumed_arms = AssumedObservedArms::None;
-        let mut products = AssumedPasteProducts::None;
+        let mut evidence = SiteEvidence::default();
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
             let (ev, live_base) =
                 placement_admissible_with_base_and_options(ast, sm, pp, file, offset, options)
                     .map_err(|_| R::NoEvidence)?;
             let actual = ev.placement;
-            assumptions.insert(ev.assumptions);
-            assumed_macros.merge(&ev.assumed_external_macros);
-            assumed_arms.merge(&ev.assumed_observed_arms);
-            products.merge(&ev.assumed_paste_products);
+            evidence.record(ev, options).map_err(|()| R::NoEvidence)?;
             let passed_base = Loc::from_raw(at.to_raw() - offset);
             // Accept either the exact entered inclusion instance or the
             // buffer's own `SourceManager::loc(file, offset)` range (for
@@ -488,22 +605,15 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             canonical.push((decl, live_at));
             actuals.push((decl, actual));
         }
-        let placement_state = if *options == DEFAULT_PLACEMENT_OPTIONS
-            && assumed_macros.is_none()
-            && assumed_arms.is_none()
-            && products.is_none()
-        {
+        let assumptions = evidence.assumptions;
+        let placement_state = if *options == DEFAULT_PLACEMENT_OPTIONS && evidence.is_empty() {
             None
         } else {
-            Some(Box::new(RequalPlacementState {
-                options: options.clone(),
-                split_cut_or_paste_assumed: assumed_macros,
-                directive_assumed: AssumedExternalMacros::None,
-                split_cut_or_paste_observed_arms: assumed_arms,
-                directive_observed_arms: AssumedObservedArms::None,
-                split_cut_or_paste_products: products,
-                directive_products: AssumedPasteProducts::None,
-            }))
+            Some(Box::new(RequalPlacementState::new(
+                options.clone(),
+                evidence,
+                SiteEvidence::default(),
+            )))
         };
         let session = Self {
             placements: canonical,
@@ -1632,6 +1742,26 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         Some(member_step)
     }
 
+    /// The member step a namespace `RefRole::Nns` prefix row answers as
+    /// ([`Self::namespace_nns_member_step`]) for a spelling query: always in
+    /// an opening split; otherwise for a declarative query of a
+    /// selected-route reference (WP-5202) or of a prefix written in a macro
+    /// expansion (WP-5418). A macro-written prefix has no edit of its own
+    /// once `replaced` reaches its own components: its edit is the member's
+    /// edit of the same leading components, and the member's certificate
+    /// checks it at every landing. Shared by the spelling query and the
+    /// placement certificate so both certify the same row and agree on
+    /// every refusal.
+    fn delegated_nns_row(&self, row: WrittenRefId, declarative: bool) -> Option<WrittenRefId> {
+        let member_step = self.namespace_nns_member_step(row)?;
+        let refs = &self.ast.written_refs;
+        (self.opening_split
+            || (declarative
+                && (is_qualified_selected_route_ref(self, member_step, refs.get(member_step))
+                    || !refs.get(row).range.lo.is_file())))
+        .then_some(member_step)
+    }
+
     fn rows_covering(&self, decl: DeclId, full: Span) -> Option<Vec<(Loc, WrittenRefId)>> {
         let loc_src = LocSource::Sm(self.sm);
         let index =
@@ -2062,15 +2192,7 @@ fn check_spelling(
             session, id, replaced, target, rooted, proposed,
         );
     }
-    if let Some(member_step) = session.namespace_nns_member_step(id)
-        && (session.opening_split
-            || (declarative
-                && is_qualified_selected_route_ref(
-                    session,
-                    member_step,
-                    session.ast.written_refs.get(member_step),
-                )))
-    {
+    if let Some(member_step) = session.delegated_nns_row(id, declarative) {
         if !declarative {
             check_non_declarative_nns_delegation(session, id, member_step)?;
         }

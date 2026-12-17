@@ -13,8 +13,8 @@ use super::super::paste::{
 use super::paste_defs::{Atom, Definition, Inputs, arguments};
 use super::{
     A2NeutralityMode, A6Deps, AssumedObservedArms, Ast, BTreeSet, CondKind, CondOutcome,
-    ConfigScopeIndex, FxHashMap, FxHashSet, HazardCause, HazardSink, InstanceScan, Interner,
-    LexOptions, Lexer, Loc, MacroA6Provenance, NameTable, PlacementAssumptions,
+    ConfigScopeIndex, FxHashMap, FxHashSet, HazardCause, HazardOrigin, HazardSink, InstanceScan,
+    Interner, LexOptions, Lexer, Loc, MacroA6Provenance, NameTable, PlacementAssumptions,
     PlacementHazardRule, PlacementIndex, PlacementOptions, PlacementReason, PpRecord,
     PpRecordScope, Punct, RawInstance, ScanEvent, SkippedChildEdge, SkippedHeaderCache,
     SkippedIncSiteResolution, SourceManager, Span, Step7Evidence, Symbol, TokKind,
@@ -972,9 +972,14 @@ impl Index {
         sink: &mut HazardSink<'_>,
         skipped: Option<&SourceManager>,
     ) {
-        let site = match event.source {
-            Source::Mention(span) => site_of_span(sink.sm, span.lo, span.hi),
-            Source::Skipped(span) => skipped.and_then(|sm| site_of_span(sm, span.lo, span.hi)),
+        let (site, origin) = match event.source {
+            Source::Mention(span) => {
+                (site_of_span(sink.sm, span.lo, span.hi), HazardOrigin::at(event.at))
+            }
+            Source::Skipped(span) => (
+                skipped.and_then(|sm| site_of_span(sm, span.lo, span.hi)),
+                HazardOrigin::unentered(event.at),
+            ),
             Source::Child(base) => {
                 for child in &self.receipts[&base] {
                     if !admits(policy, &child.names) {
@@ -984,11 +989,10 @@ impl Index {
                 return;
             }
         };
-        sink.push_blocking(simple_hazard(
-            PlacementReason::UnknownText,
-            PlacementHazardRule::R2UnstableMacro,
-            site,
-        ));
+        sink.push_blocking(
+            simple_hazard(PlacementReason::UnknownText, PlacementHazardRule::R2UnstableMacro, site),
+            origin,
+        );
     }
 
     pub(super) fn record(

@@ -6,18 +6,21 @@ use std::collections::{HashMap, HashSet};
 use crate::requal::in_place::skip_cxx_linkage;
 
 use super::{
-    DeclId, ExpIx, Fate, LandingReason as L, Loc, MacroState, Place, RequalReason as R,
-    RequalSession, Span, StackKind, Symbol, TokKind, Written, check_definition, check_record,
-    fate_end, lex_at, unique_live_site, written_refusal,
+    DeclId, ExpIx, Fate, LandingReason as L, Loc, MacroDefinitionWitness, MacroState, Place,
+    RequalReason as R, RequalSession, Span, StackKind, Symbol, TokKind, Written, check_definition,
+    check_record, definition_witness, fate_end, lex_at, unique_live_site, written_refusal,
 };
 
 /// The exact file site of one root opening's rename in a split session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenamedHeader {
     /// The physical lexical root opening, in this translation unit.
     pub opening: DeclId,
     /// The first byte of the written identifier that the edit replaces.
     pub site: Loc,
+    /// The definition whose replacement list holds `site` (WP-5418);
+    /// `None` for a name written in file text or in macro argument text.
+    pub definition: Option<MacroDefinitionWitness>,
 }
 
 pub(in crate::requal) struct HeaderPlan {
@@ -32,7 +35,8 @@ pub(in crate::requal) struct HeaderPlan {
     edited: HashSet<DeclId>,
     /// Delivered namespace name locations, including openings that stay.
     openings: OnceCell<HashMap<Loc, Option<DeclId>>>,
-    checked: RefCell<HashMap<Loc, usize>>,
+    /// Certified sites: delivered copies and the definition witness.
+    checked: RefCell<HashMap<Loc, (usize, Option<MacroDefinitionWitness>)>>,
     /// Relevant macro changes that could occur inside one invocation.
     macro_changes: OnceCell<Vec<Loc>>,
 }
@@ -68,6 +72,13 @@ impl HeaderPlan {
             checked: RefCell::new(HashMap::new()),
             macro_changes: OnceCell::new(),
         }
+    }
+
+    /// The definition witness of a site [`Self::certify_name`] or
+    /// [`Self::query`] certified; `None` for file text, argument text or a
+    /// site not certified.
+    pub(in crate::requal) fn definition_at(&self, at: Loc) -> Option<MacroDefinitionWitness> {
+        self.checked.borrow().get(&at).and_then(|(_, w)| w.clone())
     }
 
     pub(in crate::requal) fn old_root_primary(&self) -> DeclId {
@@ -135,7 +146,7 @@ impl HeaderPlan {
         if sm.offset_of(at) != Some((site.file, site.lo)) {
             return Err(R::Landing(L::Unrecorded).into());
         }
-        if let Some(&copies) = self.checked.borrow().get(&at) {
+        if let Some(&(copies, _)) = self.checked.borrow().get(&at) {
             return Ok(copies);
         }
         if unique_live_site(session, site.file, site.lo)? != at {
@@ -150,6 +161,7 @@ impl HeaderPlan {
         if let Place::Body { def, .. } = site.place {
             check_definition(session, def, &[self.new_root])?;
         }
+        let definition = definition_witness(session, &site)?;
         let mut copies = 0;
         for (exp, fate) in pp.fates(sm, at) {
             let delivered = fate_end(fate).map_err(|reason| HeaderRefusal {
@@ -176,7 +188,7 @@ impl HeaderPlan {
         if copies == 0 && !matches!(site.place, Place::Body { .. }) {
             return Err(R::Landing(L::Unrecorded).into());
         }
-        self.checked.borrow_mut().insert(at, copies);
+        self.checked.borrow_mut().insert(at, (copies, definition));
         Ok(copies)
     }
 

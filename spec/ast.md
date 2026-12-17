@@ -3038,6 +3038,41 @@ discovery mode via `PlacementOptions::with_a5_discover_all`, WP-5274, WP-5278)
 and whose `a6_observed_configurations: bool` field defaults to `false`
 (`PlacementOptions::with_a6`, `PlacementOptions::with_a6_observed_configurations`,
 WP-5282). The `a7` field defaults to `A7PasteProductPolicy::Off` (WP-5315).
+The `scope: ScopeClaim` field defaults to `ScopeClaim::Fleet`;
+`PlacementOptions::with_observed_unit_scope` selects `ScopeClaim::ObservedUnit`
+(A8, WP-5412). An A8 answer records exactly `A8-observed-unit`, no A5, A6 or
+A7 receipt, and `PlacementEvidence::observed: Some(ObservedPlacement)` (the
+live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
+`observed` is `None` under fleet scope. `position_liveness(ast, sm, pp, file,
+offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
+a position in every entered instance of its file, for refused cuts too, and
+return `NoRecord` or `UnknownText` where an A8 answer would fail closed.
+Under A8 every finding of an admitted hazard report carries
+`PlacementHazard::observed: Some(ObservedHazard)` (instance, `CutOrder`,
+`ObservedObligation`, `demoted`; WP-5416, §4.3.1; `IncludeState` is reserved
+and not produced yet); it is `None` under fleet scope and on a refused report.
+A `RequalSession` built with A8 options (any constructor below that takes
+`PlacementOptions`) certifies its placements, split cuts, added
+using-directives and directive-pair guards with the observed claim: step 7
+does not run for them, and the session keeps one `ObservedPlacement` per
+distinct certified position (positions compare by the whole observation, so
+two instances of one offset stay apart). `RequalSession::observed_placements`
+returns all of them (split cuts and placements first, then directives, each
+in certification order); `RequalSession::split_cut_observed_placements` (split
+sessions only) and `RequalSession::directive_observed_placements` (added
+directives and guards) return the parts. All three are empty under fleet
+scope. Every `*_assumed_*` accessor then returns `None`, and the assumption
+sets are `A8-observed-unit` wherever a position was certified.
+`RequalSession::placement_hazards` on such a session reports the A8 verdict
+and observation the session certified with at each of its positions. Every
+per-command check of a session stays in force under A8: the move-invariance
+checks (the reopen-chain proof with `macro_state_stable`, macro checks of
+inserted words, `check_source_site` liveness and macro position) and
+`exact_path`. A split cut whose enclosing reopen chain has a group opened or
+closed by a paired macro refuses under A8 with `UnsupportedForm` naming that
+group's opening: it has no witness the caller can compare. A8 does not apply
+to forwarders: `forwarder_admissible` and `RequalSession::with_forwarders`
+keep the fleet claim whatever the session's options (WP-5415).
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
@@ -4032,10 +4067,14 @@ The position must satisfy each step in order.
      (`false` by default; when `false`, step-7 behavior and evidence are
      byte-for-byte unchanged). When `true`, step 7 waives scope-neutrality
      hazards that arise **solely** from conditional arms **not live in this
-     compile command**, under the caller's closed-world obligation that every
-     listed waived arm is either observed as live in another compile command
-     that certifies the same edit or confirmed dead across the caller's target
-     configurations.
+     compile command**, under the caller's closed-world obligation that, for
+     every target configuration of this translation unit in which `at` is
+     live, either none of the listed arms and sites is taken, or that
+     configuration is an observed command that certifies the same edit
+     (WP-5412). A configuration in which `at` is dead cannot falsify the
+     claim. "Taken" means taken in any instance of the file, which is what
+     the command-wide live-conflict check implements; a caller must not
+     discharge it by sampling one instance itself.
 
      **Per-answer waived-arm evidence (`AssumedObservedArms`) and completeness:**
      Every certified answer records `AssumedObservedArms` (`None`,
@@ -4735,6 +4774,120 @@ The position must satisfy each step in order.
    neutrality query can discharge `TokenPaste` only for a regular name
    closed at every site of the command, with the same A7 evidence.
    Other neutrality obligations continue to apply.
+
+   **A8 (observed-unit scope, caller opt-in, WP-5412).** With
+   `PlacementOptions::scope == ScopeClaim::ObservedUnit` an admitted answer
+   for `(u, at)` promises the observed claim `O(u, at)` instead of the
+   fleet claim: in the preprocessing kiln recorded for the command `u`,
+   (o1) `at` is live in exactly one entered instance of the file, the one
+   named by the answer's `InstanceKey`; (o2) steps 2 to 6 hold there; (o3)
+   the enclosing namespace openings are the answer's `ScopeWitness`. There
+   is no quantifier over configurations and no assumption A1 to A7; step 7
+   does not run, and `a5`, `a6` and `a7` do not change the verdict. The
+   fleet claim implies the observed claim; an A8 answer must never be read
+   as a fleet claim. The assumption set is exactly `A8-observed-unit`.
+
+   An A8 answer refuses with the step 1 to 6 reason, unchanged; with
+   `NoRecord` when the record is incomplete; and with `UnknownText` when
+   the command had a preprocessing error anywhere, when the file has no
+   stable name (empty, `-`, `<...>`, or shared by two file entries), when
+   the live instance has no key, or when the head (`namespace`, or a
+   leading `inline`) or `{` of an enclosing opening is not physical text
+   of the live instance.
+
+   *Instance key.* The include directives that entered the instance,
+   innermost first, out to the main file. Its anchor is the shortest
+   prefix whose last directive lies in a file with exactly one entered
+   instance in the unit; units compare instances by file name and
+   anchored path, and a key with no anchor only between units with the
+   same main file. *Witness.* The file name, its `FileContentId` (length
+   and FNV-1a 64 of its bytes), the offset, and the openings from the unit
+   (or from `outer` for the `_in` forms) inwards: physical offsets of the
+   head and `{`, the name the unit's AST gives (so a macro that renames a
+   namespace changes the witness) and whether the unit's AST makes the
+   namespace inline (a reopening that does not spell `inline` of a
+   namespace first declared inline is inline; WP-5415); `namespace a::b {`
+   gives one opening per component with one head and one brace.
+   *Liveness.* `position_liveness` lists every entered instance in unit
+   order, live or dead, with the outermost non-taken arm
+   (`CutOrder::Encloses`) for a dead one, using step 1's liveness rule, and
+   flags input
+   read through a precompiled prefix or an imported or builtin buffer.
+   An inclusion that an include guard or `#pragma once` skips reads no
+   text of the file, so it is not an entered instance: the position cannot
+   be live there, and it is not listed.
+
+   For a set `U` of commands that read the same file bytes, the caller
+   accepts a cut only if `U` is its whole configuration set (C1), every
+   command answered (C2; a command with no answer blocks the cut, and a
+   missing answer is never "not live"), liveness is read from kiln (C3),
+   every command in which the position is live admits it with equal
+   witnesses (C4), and for an edit with several positions every command in
+   which any position is live admits all of them (C5). The cut is then
+   read exactly once in every command of `U` that reads it, at a member
+   boundary of the same opening tokens, outside any macro invocation,
+   directive or comment. Nothing is transferred between commands.
+   `placement_hazards` under A8 reports the A8 verdict and keeps the step-7
+   findings as records waived by `A8-observed-unit`.
+
+   *Records (WP-5416).* On an admitted A8 cut the report runs the fleet
+   step-7 walk with the caller's A5, A6 and A7 policies and gives every
+   finding `PlacementHazard::observed: Some(ObservedHazard)`. A finding the
+   fleet claim refuses on is *demoted*: its `waived_by` becomes
+   `A8-observed-unit` and `demoted` is true; a finding the fleet claim
+   waives keeps its waiver and receipt. `instance` is the `InstanceKey` of
+   the instance that raised the finding: for a site in a header kiln lexed
+   but the command never entered, a key with `entered: false` whose path
+   starts at the skipped include in its entered includer; an inclusion that
+   a guard or `#pragma once` skips is no instance, and a finding there
+   belongs to the includer; `None` for a finding about the whole command
+   (an image, a command-line or prefix check). `order` is the `CutOrder` of
+   the raising site in unit order: `Encloses` for an include directive on
+   the cut's includer path, for an instance on that path, for a chain whose
+   opener precedes the cut and whose `#endif` does not (a cut at the `#` of
+   the `#endif` lies in the group), and for any site of such a chain;
+   `Before` for a site, an instance or a chain that ends before the cut;
+   `After` at or after it. A guard-skipped re-entry is ordered at its
+   include directive. `obligation` is the narrowest observation the finding
+   depends on, never narrower than what the command observed:
+   `ChainState` when the finding depends on its witness chain alone, the
+   chain is closed, every arm is identifiable and listed with its liveness in the raising instance (not
+   command-wide), the instance is anchored, the file name is stable, the
+   chain is not `After` and its A6 receipt names no target outside the
+   chain; otherwise `Agreement`, which the agreement rule always
+   discharges. A finding depends on its witness chain alone when it is
+   raised at a directive of that chain (the opener, an `#elif` or `#else`,
+   or the `#endif` that stands for an implicit `#else`) in the chain's own
+   instance. A finding raised anywhere else records `Agreement`, even
+   inside the chain: a mention of an unstable macro or an `#include` whose
+   operand is a macro has as its witness only the first chain that made
+   the macro unstable, and the macro, a macro its expansion reads, or a
+   chain nested before the mention can have other conditional sources that
+   the witness does not name. A finding whose macro closure has a single
+   conditional source would also depend on that chain alone; kiln does not
+   compute that closure, so such a finding records `Agreement` too. A
+   nested chain's own findings carry their own obligations. `IncludeState`
+   is reserved and not produced yet: a finding about an include directive
+   records `Agreement`. A finding ordered
+   `After` has no narrower obligation. An `Unknown` A5 or A6 dependency
+   gives `Agreement`, except when the finding is raised at a directive of
+   its witness chain (as above) and its own arm is not taken in the
+   observed instance; then the finding may still record `ChainState`. This
+   is sound because a dead arm in the observed instance contributes no text
+   to that instance, so its unresolved names (a macro the arm would expand,
+   an arm kiln cannot identify inside it) cannot affect the instance; a
+   unit with an equal `ChainState` for that instance has the arm dead as
+   well and reads none of its text either. The exception needs the
+   raising site at the chain's directive: a finding raised elsewhere can
+   depend on text the dead arm does not cover. There is one obligation per
+   finding: a finding whose receipt spans several include sites records
+   `Agreement`. Under A8 two findings of different instances are never
+   merged, and A5 provenance names are read from the finding's own chain.
+   Records never change a verdict: the report verdict equals the
+   `_with_options` verdict. A refused A8 report has the single refusing
+   finding and no record (`observed: None`), and kiln computes none; under
+   fleet scope `observed` is `None` and the report, `Display` included, is
+   unchanged.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,
@@ -6583,7 +6736,27 @@ a replacement list. `placement_certificate(session, row, replaced,
 target, rooted)` covers it for `respell_admissible`, `requal_admissible`
 and the unrooted forms of `respell_member_declarator_admissible` and
 `respell_namespace_declarator_admissible`; rooted and parenthesized
-declarator forms keep `InsideMacroInvocation`. A name that starts or
+declarator forms keep `InsideMacroInvocation`. A namespace prefix row
+(`RefRole::Nns`) written in a macro expansion is certified as the member
+step it qualifies, in every session kind (WP-5418). In a split session
+(`with_split_segments`, and `with_retained_openings`, which lowers to whole
+`Moved` segments) a prefix row always answers as its member step. In a
+non-split session (`RequalSession::new` with an `NsCounterfactual`, such as
+a plain `rename_ns` of the root) a macro-written prefix row answers as its
+member step for `respell_admissible` and `placement_certificate`, as a
+selected-route prefix does. `projected_ref_owner` and
+`projected_respell_target` keep the prefix's own answer. A target names the
+namespace the first `replaced` components denote, which is the same for the
+prefix and the member. This is sound because replacing the prefix's first
+`replaced` components rewrites the same bytes as the member's edit with the
+same `replaced`, keeping the rest byte for byte. The
+member's certificate checks the whole respelled name at every landing,
+and the rows that share those bytes at a landing are that name's
+qualifier chain. So `placement_certificate` on the `lib` or `Detail` row
+of a using-declaration `using ::lib::Detail::operator&;` written in a
+replacement list gives the certificate of the using-declaration row with
+the same `replaced` ([namespace.udecl]). `respell_admissible` gives the
+same path or the same refusal reason. A name that starts or
 ends in file text, such as `OWNER::get` with `OWNER` an object-like
 macro, keeps the file-text refusals. The edit extent runs from
 the insertion point, or the replaced leading `::`, through the first kept
@@ -6597,7 +6770,14 @@ plain replacement-list run, free of parameter substitution ([cpp.subst]).
 The certificate reports this prefix as its site, leaving the paste and its
 operands in place. Each landing still checks the lookup of its own pasted
 terminal. Made tokens in the rewritten prefix still give
-`Landing(Pasted)`. A directive gives `Landing(Directive)`.
+`Landing(Pasted)`. For example, in
+`#define INIT_PASS(name) void lib::initialize##name##Pass(int) {}`, the
+certificate for replacing `lib::` reports those five bytes as its site, on
+the declarator row and on the `lib` row alike (WP-5418). It is admissible
+only when every landing's pasted declarator-id is found in the target,
+as in a rename of the whole root. When an opening split moves only the
+namespace declaring `initializeFooPass`, the `Bar` landing gives
+`QualifierUnstable`, and so does the certificate. A directive gives `Landing(Directive)`.
 Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
 `Full` (`Landing(NoRecord)`) and not restored from a PCH
 (`Landing(Restored)`). `TRUNCATED` or `LOC_SPACE_EXHAUSTED` gives
@@ -6674,6 +6854,41 @@ Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
 certified; the first refused landing, in landing order, is the answer.
+
+**Definition witness (cross-unit contract, WP-5418).** A client that edits
+a replacement list must have the edit certified in every unit that reads
+the definition, and must know that each unit read the same definition.
+`PlacementCertificate::definition` and `RenamedHeader::definition` give a
+`MacroDefinitionWitness` for a replacement-list site and `None` for a site in
+argument text (or, for a header, in file text). The witness holds:
+
+- `path`: the canonical path of the file holding the `#define`, the path
+  the unit's `SourceManager` identifies the buffer by. Symlinks and `..`
+  are resolved, so one file reached through different spellings is the same
+  file, as for `#pragma once`. A hard-link alias has another canonical
+  path and gives an unequal witness, which fails closed.
+- `file_len` and `file_hash`: the length and `content_hash` (FNV-1a 64) of
+  that file's text.
+- `define_offset` and `name_offset`: the byte offsets of the directive's `#`
+  and of the macro name.
+- `content_id`: the `content_hash` of the directive's bytes from the macro
+  name to the end of its last line, without the newline. This covers the
+  name, the parameter list and the replacement list exactly as written, so
+  any change of whitespace, comments or line splices gives a different id.
+
+None of these depend on the unit's `FileId` or `Loc` numbering. Equal
+witnesses in two units mean the same definition text at the same offset of
+the same file. A client that requires the same definition in every unit
+compares them. A different file, another offset, other text, an `#undef`
+and redefinition (another directive), or a header changed between units
+gives unequal witnesses. A replacement-list site whose definition has no
+such witness refuses the certificate, and the header rename or
+`header_site`, with `Landing(Unrecorded)`. This covers a `-D`, predefined,
+builtin or restored definition, a buffer with no file on disk or no
+canonical path, and a directive that does not lie in the site's file around
+the site. A restored, truncated or exhausted record is refused first by the
+record check (`Landing(Restored)` or `Landing(Unrecorded)`). No witness is
+ever made up.
 
 The certificate is lazy and memoized per site, edit and target, so the
 rows of one written site share it. File-text rows never build one.
@@ -6901,6 +7116,10 @@ step (`written_member_after_ns`): in split sessions (and for qualified
 selected-route references in counterfactual sessions), prefix rows delegate to
 the member step so both `projected_ref_owner` and `respell_admissible` /
 `respell_admissible_projected` certify or refuse identically to the terminal.
+In a counterfactual session a prefix written in a macro expansion also
+answers `respell_admissible` (and `placement_certificate`) as its member step,
+while `projected_ref_owner` keeps its own owner (WP-5418, "Placement
+certificates").
 For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
@@ -7775,7 +7994,13 @@ rename, a plain chain uses the ordinary explicit reopen spelling. A chain
 that needs to preserve the opener macro refuses with `InsideMacroInvocation`.
 
 `RequalSession::renamed_headers` lists one `RenamedHeader` per renamed root
-opening, with the file location of the identifier to replace. Openings
+opening, with the file location of the identifier to replace and, for a
+replacement-list identifier, the definition witness of the KM-3 cross-unit
+contract (`definition`, WP-5418). This works in a whole-root rename session
+(`with_retained_openings`) for a body that opens nested namespaces
+(`#define NS_BEGIN namespace lib { namespace yaml {`). An expansion of that
+body outside the renamed root, which opens another `lib`, refuses with
+`Landing(LandingDiffers)`. Openings
 sharing one site need one edit. `RequalSession::header_site` checks a
 replacement-list or argument token in any split session, including an
 all-`Retained` plan. It gives the number of certified copies and permits
