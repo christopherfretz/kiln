@@ -154,8 +154,9 @@ fn wp5350_skipped_pair_edges_are_local_to_one_arm() {
 #[test]
 fn wp5350_inherited_boundary_reaches_the_next_chain() {
     // The impossible arm cannot execute. Its end inherits a proof from
-    // FIRST, which is needed again at the next directive.
-    let first = "#ifdef FIRST\nint f() { return 1; }\n#else\nint f() { return 0; }\n#endif\n";
+    // FIRST (which ends in an unprovable skipped function-try-block), and
+    // that receipt is needed again at the next directive.
+    let first = "#ifdef FIRST\nint f() try { return 1; } catch (...) { return 2; }\n#else\nint f() { return 0; }\n#endif\n";
     let impossible =
         "#ifdef MISSING\n#include \"wp5350-no-such-header.h\"\n#else\nint g();\n#endif\n";
     inspect(&format!("{first}{impossible}#ifdef ALT // EDGE\n#endif\n"), "", Edge::Inherited);
