@@ -116,6 +116,11 @@ pub enum ObservedObligation {
     ChainState(ChainObservation),
     /// Holds in a unit that reports the same include site, in the instance
     /// with the same anchored key, entered or skipped alike.
+    ///
+    /// Reserved: kiln does not produce it yet (WP-5416), so a caller must
+    /// not expect it; a finding about one include directive records
+    /// [`ObservedObligation::Agreement`], which is always sound. The variant
+    /// exists so that producing it later is no API break.
     IncludeState {
         /// The instance that holds the include directive.
         instance: InstanceKey,

@@ -78,6 +78,10 @@ fn report(
     for h in &r.hazards {
         let o = h.observed.as_ref().unwrap_or_else(|| panic!("{ctx}: no record: {r}"));
         assert_eq!(o.demoted, h.waived_by == PlacementAssumptions::A8_OBSERVED_UNIT, "{ctx}");
+        assert!(
+            !matches!(o.obligation, ObservedObligation::IncludeState { .. }),
+            "{ctx}: IncludeState is reserved: {r}"
+        );
         if o.order == CutOrder::After {
             assert_eq!(o.obligation, ObservedObligation::Agreement, "{ctx}: {r}");
         }

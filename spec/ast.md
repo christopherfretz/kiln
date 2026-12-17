@@ -3049,8 +3049,8 @@ a position in every entered instance of its file, for refused cuts too, and
 return `NoRecord` or `UnknownText` where an A8 answer would fail closed. Under
 A8 every finding of an admitted hazard report carries
 `PlacementHazard::observed: Some(ObservedHazard)` (instance, `CutOrder`,
-`ObservedObligation`, `demoted`; WP-5416, §4.3.1); it is `None` under fleet
-scope and on a refused report. A
+`ObservedObligation`, `demoted`; WP-5416, §4.3.1; `IncludeState` is reserved
+and not produced yet); it is `None` under fleet scope and on a refused report. A
 `RequalSession` given A8 options still certifies with the fleet claim.
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
@@ -4828,11 +4828,17 @@ The position must satisfy each step in order.
    identifiable and listed with its liveness in the raising instance (not
    command-wide), the instance is anchored, the file name is stable, the
    chain is not `After` and its A6 receipt names no target outside the
-   chain; `IncludeState` for an include directive that read nothing, in an
-   anchored instance, whose receipt names only that site; otherwise
-   `Agreement`. A finding ordered `After` has no narrower obligation; an
-   `Unknown` A5 or A6 dependency gives `Agreement` unless the raising
-   instance did not take the finding's arm. There is one obligation per
+   chain; otherwise `Agreement`, which the agreement rule always
+   discharges. `IncludeState` is reserved and not produced yet: a finding
+   about an include directive records `Agreement`. A finding ordered
+   `After` has no narrower obligation. An `Unknown` A5 or A6 dependency
+   gives `Agreement`, except when the finding's own arm is not taken in the
+   observed instance; then the finding may still record `ChainState`. This
+   is sound because a dead arm in the observed instance contributes no text
+   to that instance, so its unresolved names (a macro the arm would expand,
+   an arm kiln cannot identify inside it) cannot affect the instance; a
+   unit with an equal `ChainState` for that instance has the arm dead as
+   well and reads none of its text either. There is one obligation per
    finding: a finding whose receipt spans several include sites records
    `Agreement`. Under A8 two findings of different instances are never
    merged, and A5 provenance names are read from the finding's own chain.

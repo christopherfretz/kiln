@@ -11,9 +11,8 @@ use std::cmp::Ordering;
 
 use super::{
     AssumedExternalMacros, AssumedObservedArms, CondArmMap, CondIx, CondKind, ConfigScopeIndex,
-    FxHashMap, HazardOrigin, Loc, PlacementAssumptions, PlacementHazard, PlacementHazardRule,
-    PlacementIndex, PlacementSite, PpRecord, SourceManager, WaivedArmTarget, site_of_cond,
-    site_of_directive_line, tu_cmp_paths, tu_path,
+    FxHashMap, HazardOrigin, Loc, PlacementAssumptions, PlacementHazard, PlacementIndex, PpRecord,
+    SourceManager, WaivedArmTarget, site_of_cond, site_of_directive_line, tu_cmp_paths, tu_path,
 };
 use crate::placement::ArmLiveness;
 use crate::placement::unit_scope::{
@@ -236,32 +235,10 @@ impl<'a> Cut<'a> {
         h: &PlacementHazard,
         origin: &HazardOrigin,
     ) -> Option<ObservedObligation> {
-        if let Some((chain, _)) = origin.witness {
-            return self.chain_state(h, chain).map(ObservedObligation::ChainState);
-        }
-        let at = origin.at.filter(|at| at.is_file() && !origin.instance)?;
-        let include_rule = origin.unentered
-            || matches!(
-                h.rule,
-                PlacementHazardRule::R4H4GapInclude | PlacementHazardRule::R1SkippedInclude
-            );
-        if !include_rule {
-            return None;
-        }
-        // Only a directive that read nothing: an entered header's text can
-        // vary with the macro state, so its entry alone is not what the
-        // finding depends on.
-        if self.cs.cond_arm_map.include_entered_in_instance(at)? {
-            return None;
-        }
-        let site = site_of_directive_line(self.sm, at)?;
-        if !CondArmMap::has_stable_file_name(&site.file) || !receipt_within_site(h, &site) {
-            return None;
-        }
-        let (base, _) = self.sm.entry_bounds(at)?;
-        let instance = self.key(base).filter(|k| k.anchored().is_some())?;
-        let order = self.point_order(base, at);
-        Some(ObservedObligation::IncludeState { instance, site, entered: false, order })
+        // `IncludeState` is reserved and not produced yet (WP-5416): a
+        // finding with no conditional of its own records `Agreement`.
+        let (chain, _) = origin.witness?;
+        self.chain_state(h, chain).map(ObservedObligation::ChainState)
     }
 
     /// The observation of chain `chain` in its own instance, when every arm
@@ -333,16 +310,5 @@ fn receipt_within_chain(h: &PlacementHazard, file: &str, chain_id: u32) -> bool 
         WaivedArmTarget::SkippedDefinition { arm_file, chain_id: c, file: f, .. } => {
             arm_file == file && f == file && *c == chain_id
         }
-    })
-}
-
-/// The finding names no A6 target but the include directive `site` itself.
-fn receipt_within_site(h: &PlacementHazard, site: &PlacementSite) -> bool {
-    let AssumedObservedArms::Known(targets) = &h.a6_receipt else {
-        return true;
-    };
-    targets.iter().all(|t| {
-        matches!(t, WaivedArmTarget::SkippedInclude { file, byte_range, .. }
-            if *file == site.file && byte_range.0 == site.byte_range.0)
     })
 }

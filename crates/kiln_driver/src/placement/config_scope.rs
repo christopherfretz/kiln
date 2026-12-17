@@ -298,10 +298,6 @@ struct CondArmMap {
     /// `live_arm_sites` this does not merge the instances of a header
     /// (WP-5416).
     live_arm_locs: FxHashSet<Loc>,
-    /// The `#` of every include directive of an instance: `true` when it
-    /// entered a file there, `false` when it was executed without entering
-    /// one or skipped in a non-live arm (WP-5416).
-    include_entered: FxHashMap<Loc, bool>,
 }
 
 fn live_include_site(sm: &SourceManager, inc: &kiln_pp::Inclusion) -> Option<(FileId, u32)> {
@@ -338,7 +334,6 @@ impl CondArmMap {
         let mut live_include_sites = FxHashSet::default();
         let mut live_include_by_name = FxHashSet::default();
         let mut live_arm_locs = FxHashSet::default();
-        let mut include_entered = FxHashMap::default();
 
         for conds in conds_by_base.values() {
             let mut next_chain_id = 0u32;
@@ -406,13 +401,6 @@ impl CondArmMap {
                 live_include_sites.insert((fid, start));
                 live_include_by_name.insert((sm.file_name(fid).to_owned(), start));
             }
-            if inc.hash.is_file() {
-                let entered = matches!(inc.outcome, IncOutcome::Entered { .. });
-                *include_entered.entry(inc.hash).or_insert(false) |= entered;
-            }
-        }
-        for sinc in pp.skipped_inclusions() {
-            include_entered.entry(sinc.hash).or_insert(false);
         }
 
         Self {
@@ -424,7 +412,6 @@ impl CondArmMap {
             live_include_sites,
             live_include_by_name,
             live_arm_locs,
-            include_entered,
         }
     }
 
@@ -432,13 +419,6 @@ impl CondArmMap {
     /// was live in the instance that holds `hash` (WP-5416).
     fn arm_live_in_instance(&self, hash: Loc) -> bool {
         self.live_arm_locs.contains(&hash)
-    }
-
-    /// Whether the include directive whose `#` is `hash` entered a file in
-    /// the instance that holds `hash`; `None` for a location that is no
-    /// include directive of the record (WP-5416).
-    fn include_entered_in_instance(&self, hash: Loc) -> Option<bool> {
-        self.include_entered.get(&hash).copied()
     }
 
     fn has_stable_file_name(name: &str) -> bool {

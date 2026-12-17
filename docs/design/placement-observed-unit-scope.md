@@ -507,7 +507,8 @@ the includer path (`Encloses`).
 
 *As built (WP-5416).* One obligation per hazard: a hazard whose receipt spans several include
 sites records `Agreement`, so the rows 2 to 6 shape gives `Agreement`, not `IncludeState`; per-site
-include state is a possible follow-up. Records are computed only for admitted cuts.
+include state is a possible follow-up. `IncludeState` is reserved and not produced yet; every finding
+without a `ChainState` records `Agreement`. Records are computed only for admitted cuts.
 
 ### Package 4 (rank 4): instance waivers for fleet-scope A6
 
