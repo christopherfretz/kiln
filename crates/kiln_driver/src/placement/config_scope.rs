@@ -1018,6 +1018,7 @@ impl Hazard {
 
 /// A macro mention recorded in an instance's running text (for R4 / H3).
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent per-mention H3 facts")]
 struct MentionRecord {
     lo: Loc,
     hi: Loc,
