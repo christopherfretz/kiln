@@ -21186,7 +21186,7 @@ int stay();
             // `limits-fallback.h` + the SkippedInclude) plus the enclosing
             // `#ifdef UNSEEN` arm of the unit that WP-5407 charges for the
             // H3 gap mention inside it.
-            let unseen_arm = wp5296_fallback_arm(u, opaque_src, 0, "#ifdef UNSEEN");
+            let unseen_arm = wp5296_fallback_arm(&u, opaque_src, 0, "#ifdef UNSEEN");
             let mut expected_arms = neutrality_arms.clone();
             expected_arms.insert(unseen_arm.clone());
             assert_eq!(

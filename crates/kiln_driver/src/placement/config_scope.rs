@@ -10922,7 +10922,7 @@ fn check_gap_r4(
                         } else {
                             (raising_site.clone(), Vec::new())
                         };
-                        let rule = if matches!(a6_deps.as_ref(), A6Deps::Unknown) {
+                        let rule = if matches!(a6_deps, A6Deps::Unknown) {
                             PlacementHazardRule::A6UnidentifiableArm
                         } else {
                             PlacementHazardRule::R4H3GapMacro
