@@ -59,7 +59,7 @@ fn expected(path: &Path, text: &str, site: usize) -> Option<MacroDefinitionWitne
         file_hash: content_hash(text.as_bytes()),
         define_offset: u32::try_from(start).unwrap(),
         name_offset: u32::try_from(name).unwrap(),
-        content_id: content_hash(text[name..end].as_bytes()),
+        content_id: content_hash(&text.as_bytes()[name..end]),
     })
 }
 
@@ -118,7 +118,7 @@ fn acme(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (NsRef, NsRef) {
 }
 
 /// The certificate for replacing `::lib::` in the first `using` of
-/// ENABLE_IN_NS, asked on the `lib` prefix row as a client does.
+/// `ENABLE_IN_NS`, asked on the `lib` prefix row as a client does.
 fn lib_certificate(
     fe: &FrontEnd<'_, '_>,
     file: &str,

@@ -28,7 +28,7 @@ pub(super) fn expected(path: &Path, text: &str, site: usize) -> Option<MacroDefi
         file_hash: content_hash(text.as_bytes()),
         define_offset: u32::try_from(start).unwrap(),
         name_offset: u32::try_from(name).unwrap(),
-        content_id: content_hash(text[name..end].as_bytes()),
+        content_id: content_hash(&text.as_bytes()[name..end]),
     })
 }
 
