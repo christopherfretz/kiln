@@ -4805,6 +4805,9 @@ The position must satisfy each step in order.
    (`CutOrder::Encloses`) for a dead one, using step 1's liveness rule, and
    flags input
    read through a precompiled prefix or an imported or builtin buffer.
+   An inclusion that an include guard or `#pragma once` skips reads no
+   text of the file, so it is not an entered instance: the position cannot
+   be live there, and it is not listed.
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every
