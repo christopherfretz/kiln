@@ -3573,9 +3573,12 @@ The position must satisfy each step in order.
           head (reusing the shared declaration-head grammar, rejecting
           candidate-before-`{`/`namespace`/`class`/`struct`/`union`/`enum`/
           `extern "C" {`, forbidding macro parameters or other macros in the
-          namespace header or declaration type/class head, and requiring the
-          declaration to terminate with `;` at the same delimiter depth before
-          any enclosing `}` or end of body); (c) the wrapper has one live file
+          namespace header or declaration type/class head, treating a closing
+          `}` before the candidate as a declaration boundary only when it
+          closes a namespace or a plain non-macro/non-parameter function body
+          — never a `class`/`struct`/`union`/`enum` specifier or other braced
+          construct — and requiring the declaration to terminate with `;` at
+          the same delimiter depth before any enclosing `}` or end of body); (c) the wrapper has one live file
           definition, no state changes, receipts for skipped alternatives, and
           every indirect expansion matches that body and one recorded direct
           call; (d) even skipped wrapper uses require a boundary and depth

@@ -255,7 +255,98 @@ fn switch_arm(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BraceScope {
     Namespace,
+    FunctionBody,
     Other,
+}
+
+fn is_function_body_header(
+    syms: &Interner,
+    header: &[TokKind],
+    params: &[Symbol],
+    macros: &FxHashSet<&str>,
+) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let mut cur = header;
+    if let [rest @ .., Id(qual)] = cur
+        && !is_blocked_ident(syms, params, Some(macros), *qual)
+        && syms.as_str(*qual) == "noexcept"
+    {
+        cur = rest;
+    }
+    if cur.last() != Some(&P(Punct::RParen)) {
+        return false;
+    }
+    let mut paren_depth = 0usize;
+    let mut open_idx = None;
+    for (idx, &tok) in cur.iter().enumerate().rev() {
+        match tok {
+            P(Punct::RParen) => paren_depth += 1,
+            P(Punct::LParen) => {
+                paren_depth -= 1;
+                if paren_depth == 0 {
+                    open_idx = Some(idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(open_idx) = open_idx else { return false };
+    let [ret @ .., Id(fn_name)] = &cur[..open_idx] else { return false };
+    if ret.is_empty() || ret.iter().any(|t| matches!(t, P(Punct::LParen | Punct::RParen))) {
+        return false;
+    }
+    let mut depth = 0usize;
+    for &tok in cur {
+        match tok {
+            P(Punct::LParen) => depth += 1,
+            P(Punct::RParen) => depth -= 1,
+            P(Punct::Equal | Punct::Colon | Punct::Comma | Punct::LSquare | Punct::RSquare)
+                if depth == 0 =>
+            {
+                return false;
+            }
+            Id(id) => {
+                if is_blocked_ident(syms, params, Some(macros), id) {
+                    return false;
+                }
+                if matches!(
+                    syms.as_str(id),
+                    "class"
+                        | "struct"
+                        | "union"
+                        | "enum"
+                        | "namespace"
+                        | "decltype"
+                        | "typeof"
+                        | "__typeof"
+                        | "__typeof__"
+                        | "alignas"
+                        | "__attribute"
+                        | "__attribute__"
+                        | "__declspec"
+                        | "if"
+                        | "else"
+                        | "for"
+                        | "while"
+                        | "do"
+                        | "switch"
+                        | "try"
+                        | "catch"
+                        | "return"
+                        | "using"
+                        | "typedef"
+                        | "requires"
+                        | "noexcept"
+                ) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    !is_forbidden_decl_type_head(syms.as_str(*fn_name))
+        && !super::is_scope_keyword(syms.as_str(*fn_name))
 }
 
 fn parse_define_header<'a>(
@@ -386,12 +477,13 @@ fn pasted_declarator(
     macros: &FxHashSet<&str>,
     body: &[TokKind],
     i: usize,
+    at_boundary: bool,
 ) -> bool {
     use Punct::{
         ColonColon, Comma, Equal, HashHash, LBrace, LParen, LSquare, RBrace, RParen, RSquare, Semi,
     };
     use TokKind::{Identifier as Id, Punct as P};
-    if !boundary(&body[..i]) || body.iter().filter(|&&t| t == P(HashHash)).count() != 1 {
+    if !at_boundary || body.iter().filter(|&&t| t == P(HashHash)).count() != 1 {
         return false;
     }
     let mut tail = &body[i + 1..];
@@ -502,6 +594,7 @@ fn wrapper_body_ok(
     let mut brackets = 0usize;
     let mut braces: Vec<BraceScope> = Vec::new();
     let mut seg_start = 0usize;
+    let mut seg_boundary_ok = true;
     let mut saw_operand = false;
 
     for (i, &kind) in body.iter().enumerate() {
@@ -517,10 +610,13 @@ fn wrapper_body_ok(
             {
                 return false;
             }
-            let ok = if has_paste {
-                pasted && pasted_declarator(syms, params, macros, body, i)
+            let seg_before = &body[seg_start..i];
+            let ok = if !seg_boundary_ok {
+                false
+            } else if has_paste {
+                pasted && pasted_declarator(syms, params, macros, body, i, seg_before.is_empty())
             } else {
-                declaration_with_params(syms, before, after, params, Some(macros))
+                declaration_with_params(syms, seg_before, after, params, Some(macros))
                     && declaration_terminated_in_scope(after)
             };
             if !ok {
@@ -533,23 +629,37 @@ fn wrapper_body_ok(
             P(Punct::LSquare) => brackets += 1,
             P(Punct::RSquare) => brackets -= 1,
             P(Punct::LBrace) => {
-                let scope = if parens == 0
-                    && brackets == 0
-                    && is_namespace_header(syms, &body[seg_start..i], params, macros)
-                {
-                    BraceScope::Namespace
+                let scope = if parens == 0 && brackets == 0 && seg_boundary_ok {
+                    let header = &body[seg_start..i];
+                    if is_namespace_header(syms, header, params, macros) {
+                        BraceScope::Namespace
+                    } else if braces.iter().all(|&b| b == BraceScope::Namespace)
+                        && is_function_body_header(syms, header, params, macros)
+                    {
+                        BraceScope::FunctionBody
+                    } else {
+                        BraceScope::Other
+                    }
                 } else {
                     BraceScope::Other
                 };
                 braces.push(scope);
-                seg_start = i + 1;
+                if parens == 0 && brackets == 0 {
+                    seg_start = i + 1;
+                    seg_boundary_ok = scope == BraceScope::Namespace;
+                }
             }
             P(Punct::RBrace) => {
-                braces.pop();
-                seg_start = i + 1;
+                let closed = braces.pop();
+                if parens == 0 && brackets == 0 {
+                    seg_start = i + 1;
+                    seg_boundary_ok =
+                        matches!(closed, Some(BraceScope::Namespace | BraceScope::FunctionBody));
+                }
             }
             P(Punct::Semi) if parens == 0 && brackets == 0 => {
                 seg_start = i + 1;
+                seg_boundary_ok = true;
             }
             _ => {}
         }

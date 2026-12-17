@@ -257,10 +257,104 @@ fn wp5401_sound_namespace_and_class_wrapper_variants() {
             "class_head_in_namespace",
             "#define W() namespace testing { class GTEST_API_ Helper { int x; }; }\nW()\n",
         ),
+        (
+            "after_closed_namespace_brace",
+            "#define W() namespace a { int x; } GTEST_API_ extern bool flag;\nW()\n",
+        ),
+        (
+            "after_closed_function_body",
+            "#define W() void helper() { int x = 1; } GTEST_API_ extern bool flag;\nW()\n",
+        ),
+        (
+            "after_closed_function_body_in_namespace",
+            "#define W() namespace testing { inline void helper() noexcept { int x = 1; } GTEST_API_ extern bool flag; }\nW()\n",
+        ),
+        (
+            "after_semicolon_terminated_struct",
+            "#define W() struct S { int a; }; GTEST_API_ extern bool flag;\nW()\n",
+        ),
         ("plain_decl_wrapper", "#define W(name) GTEST_API_ extern bool FLAGS_##name;\nW(one)\n"),
     ] {
         let src = format!("{EXPORT_GUARD}{wrapper}");
         assert_head_neutral(&src, label);
+    }
+}
+
+/// Closing `}` of a `class`/`struct`/`union`/`enum` specifier (or any other
+/// non-namespace, non-function-body brace) does not establish a declaration
+/// boundary in a wrapper body or pasted wrapper, whether called or uncalled.
+#[test]
+fn wp5401_refuses_candidate_after_class_struct_union_enum_close_brace() {
+    for (label, def, call) in [
+        (
+            "struct_close_brace_static",
+            "#define W() struct S { int a; } GTEST_API_ static s;\n",
+            "W()\n",
+        ),
+        (
+            "namespace_struct_close_brace_volatile",
+            "#define W() namespace testing { struct T { int a; } GTEST_API_ volatile t; }\n",
+            "W()\n",
+        ),
+        ("enum_close_brace_volatile", "#define W() enum E { A } GTEST_API_ volatile e;\n", "W()\n"),
+        (
+            "union_close_brace_static",
+            "#define W() union U { int a; } GTEST_API_ static u;\n",
+            "W()\n",
+        ),
+        (
+            "class_close_brace_static",
+            "#define W() class C { int a; } GTEST_API_ static c;\n",
+            "W()\n",
+        ),
+        (
+            "pasted_struct_close_brace",
+            "#define W(name) struct S { int a; } GTEST_API_ extern volatile FLAGS_##name;\n",
+            "W(flag)\n",
+        ),
+        (
+            "pasted_namespace_struct_close_brace",
+            "#define W(name) namespace testing { struct T { int a; } GTEST_API_ extern volatile FLAGS_##name; }\n",
+            "W(flag)\n",
+        ),
+        (
+            "pasted_enum_close_brace",
+            "#define W(name) enum E { A } GTEST_API_ extern volatile FLAGS_##name;\n",
+            "W(flag)\n",
+        ),
+    ] {
+        let uncalled = format!("{EXPORT_GUARD}{def}");
+        assert_refused_unknown(&uncalled, &format!("{label}_uncalled"));
+        let called = format!("{EXPORT_GUARD}{def}{call}");
+        assert_refused_unknown(&called, &format!("{label}_called"));
+    }
+
+    for (label, extra) in [
+        (
+            "struct_close_brace_before_class_head",
+            "#define W() struct S { int a; } class GTEST_API_ Foo { int x; };\n",
+        ),
+        ("bare_block_close_brace", "#define W() { int a; } GTEST_API_ extern bool s;\n"),
+        (
+            "struct_attr_paren_close_brace",
+            "#define W() struct S __attribute__((packed)) { int a; } GTEST_API_ static s;\n",
+        ),
+        (
+            "enum_underlying_decltype_close_brace",
+            "#define W() enum E : decltype(f()) { A } GTEST_API_ volatile e;\n",
+        ),
+        ("param_dependent_fn_body_header", "#define W(T) T f() { } GTEST_API_ extern bool s;\n"),
+        (
+            "macro_dependent_fn_body_header",
+            "#define DECL struct S\n#define W() DECL f() { } GTEST_API_ extern bool s;\n",
+        ),
+        (
+            "struct_close_brace_before_namespace",
+            "#define W() struct S { int a; } namespace testing { GTEST_API_ extern bool x; }\n",
+        ),
+    ] {
+        let src = format!("{EXPORT_GUARD}GTEST_API_ int valid();\n{extra}");
+        assert_refused_unknown(&src, label);
     }
 }
 
