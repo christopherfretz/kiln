@@ -71,9 +71,13 @@ fn assert_clang_oracle(src: &str, expected_symbols: &[&str]) {
     }
 }
 
-/// Exact repro: a function template constrained by a named-namespace
-/// `constexpr` variable produces a certified identity, complete attribution,
-/// and exact mangling matching `clang++-19` and `clang++-22`.
+/// Exact repro (`[basic.link]/3.1`, `[basic.link]/3.2`, `[basic.def.odr]`,
+/// `[temp.constr.decl]`, `[temp.over.link]`): a function template constrained by
+/// a named-namespace non-volatile `const` variable (`constexpr`, `const`,
+/// `static constexpr`, `static const`, or `[[clang::internal_linkage]]
+/// constexpr`) produces a certified identity, complete attribution, and exact
+/// mangling matching `clang++-19` and `clang++-22`, while `inline constexpr`
+/// stays distinct.
 #[test]
 fn requires_clause_namespace_const_repro_certifies_and_matches_clang_oracle() {
     let repro = "\
@@ -130,23 +134,45 @@ int use() { return take(1); }
         assert_eq!(*saved.get_or_insert_with(|| tmpl_key.clone()), tmpl_key);
     });
 
-    // `const int` (without `constexpr`) matches `constexpr int` (both use `[basic.link]/3.2`),
-    // while `inline constexpr int` has external linkage and must produce a distinct key
-    // matching the distinct Itanium mangling (`_ZN6legacy5limitE` vs `_ZN6legacyL5limitE`).
-    let const_src = repro.replace("constexpr int limit", "const int limit");
+    // `const int`, `static constexpr int`, `static const int`, and
+    // `[[clang::internal_linkage]] constexpr int` all give identical internal
+    // linkage and identical Itanium mangling (`[basic.link]/3.1`,
+    // `[basic.link]/3.2`, `[basic.def.odr]`), so they share `baseline`, while
+    // `inline constexpr int` has external linkage and must produce a distinct
+    // key matching `_ZN6legacy5limitE` vs `_ZN6legacyL5limitE`.
+    let internal_const_variants = [
+        ("const_int", repro.replace("constexpr int limit", "const int limit")),
+        (
+            "static_constexpr_int",
+            repro.replace("constexpr int limit", "static constexpr int limit"),
+        ),
+        ("static_const_int", repro.replace("constexpr int limit", "static const int limit")),
+        (
+            "internal_linkage_constexpr_int",
+            repro.replace("constexpr int limit", "[[clang::internal_linkage]] constexpr int limit"),
+        ),
+    ];
     let inline_src = repro.replace("constexpr int limit", "inline constexpr int limit");
     let inline_sym = "_Z4takeIiQgtL_ZN6legacy5limitEELi5EEiT_";
-    assert_clang_oracle(&const_src, &[expected_sym]);
+    for (_, variant_src) in &internal_const_variants {
+        assert_clang_oracle(variant_src, &[expected_sym]);
+    }
     assert_clang_oracle(&inline_src, &[inline_sym]);
 
     let baseline = repro_key.into_inner().unwrap().unwrap();
-    parse(&const_src, true, |fe| {
-        let take_tmpl = find_templates(fe.ast, "take")[0];
-        assert_eq!(decl_identity_key(fe.ast, fe.sm, take_tmpl, None).unwrap(), baseline);
-        let tu = attributed_linkage_names(fe, None);
-        assert!(tu.undetermined().is_empty());
-        assert_eq!(first(&tu, "take").name.as_ref(), expected_sym);
-    });
+    for (label, variant_src) in &internal_const_variants {
+        parse(variant_src, true, |fe| {
+            let take_tmpl = find_templates(fe.ast, "take")[0];
+            assert_eq!(
+                decl_identity_key(fe.ast, fe.sm, take_tmpl, None).unwrap(),
+                baseline,
+                "{label}: must share tag-3 internal-const identity key"
+            );
+            let tu = attributed_linkage_names(fe, None);
+            assert!(tu.undetermined().is_empty(), "{label}: {:?}", tu.undetermined());
+            assert_eq!(first(&tu, "take").name.as_ref(), expected_sym, "{label}");
+        });
+    }
     parse(&inline_src, true, |fe| {
         let take_tmpl = find_templates(fe.ast, "take")[0];
         assert_ne!(
@@ -161,7 +187,8 @@ int use() { return take(1); }
 }
 
 /// Global-scope and inline-namespace `constexpr` constants also certify
-/// cleanly, project across namespace moves, and match clang-19/22.
+/// cleanly, project across namespace moves, and match clang-19/22
+/// (`[basic.link]/3.2`, `[namespace.def]`, `[temp.over.link]`).
 #[test]
 fn global_and_inline_namespace_const_constraints_certify() {
     let global_src = "\
@@ -197,9 +224,10 @@ int use() { return take(1); }
     });
 }
 
-/// Changing the constraint literal, operator, polarity, type-trait, or
-/// referenced namespace produces distinct keys, and both `NamespaceRename` and
-/// selective `DeclIdentityMove` project keys to match the post-move parse.
+/// Changing the constraint literal, operator, polarity, or referenced
+/// namespace produces distinct keys (`[temp.over.link]/6-7`,
+/// `[temp.constr.decl]`), and both `NamespaceRename` and selective
+/// `DeclIdentityMove` project keys to match the post-move parse.
 #[test]
 fn constraint_expression_changes_and_namespace_moves_change_keys() {
     let base = "\
@@ -287,9 +315,10 @@ int use() { return take(1); }
     });
 }
 
-/// Builtin type traits in `requires`-clauses (`__is_same`, `__is_base_of`)
-/// distinguish trait kinds and operands, project namespace moves, and match
-/// `clang++-19` and `clang++-22`.
+/// Builtin type traits in `requires`-clauses (`__is_same`, `__is_base_of`;
+/// `[meta.unary]`, `[meta.rel]`, `[temp.over.link]`) distinguish trait kinds
+/// and operands, project namespace moves, and match `clang++-19` and
+/// `clang++-22`.
 #[test]
 fn type_trait_constraints_distinguish_operands_and_project_moves() {
     let trait_src = "\
@@ -330,8 +359,9 @@ int use() { return take(legacy::Tag{}); }
 }
 
 /// Equivalent redeclarations (whitespace/comments, template parameter rename,
-/// `using namespace`, `using legacy::limit`, forward decl + definition) share
-/// identical identity keys and agree with clang-19/22 mangling.
+/// `using namespace`, `using legacy::limit`, forward decl + definition;
+/// `[temp.over.link]/6-7`, `[basic.link]/3.2`) share identical identity keys
+/// and agree with clang-19/22 mangling.
 #[test]
 fn equivalent_constrained_redeclarations_share_identical_keys() {
     let expected_sym = "_Z4takeIiQgtL_ZN6legacyL5limitEELi5EEiT_";
@@ -392,7 +422,8 @@ int use() { return take(1); }
 
 /// Template-head `requires`-clauses, trailing `requires`-clauses, both
 /// together, unconstrained overloads, and non-template member functions with
-/// trailing `requires`-clauses stay mutually distinct and match clang-19/22.
+/// trailing `requires`-clauses stay mutually distinct and match clang-19/22
+/// (`[temp.constr.decl]`, `[temp.over.link]/6-7`).
 #[test]
 fn head_requires_trailing_requires_and_member_constraints_stay_distinct_and_match_clang() {
     let separate = "\
@@ -472,9 +503,10 @@ int use() { Box<int> b; return b.take(); }
     });
 }
 
-/// Type-constraints (`template <ns::C T>`, `template <ns::D<int> T>`, packs),
-/// renamed namespaces, `using namespace`, and combinations of all three
-/// constraint forms stay distinct/stable and match `clang++-19` and `clang++-22`.
+/// Type-constraints (`template <ns::C T>`, `template <ns::D<int> T>`, packs;
+/// `[temp.param]`, `[temp.constr.decl]`, `[temp.over.link]`), renamed
+/// namespaces, `using namespace`, and combinations of all three constraint
+/// forms stay distinct/stable and match `clang++-19` and `clang++-22`.
 #[test]
 fn type_constraints_and_combined_constraints_stay_distinct_and_match_clang() {
     let src = "\
@@ -574,10 +606,14 @@ template <C T> int take(T) { return 1; }
     }
 }
 
-/// Explicitly internal entities (`static`, `[[clang::internal_linkage]]`,
-/// unnamed namespaces), unsupported expression kinds, and pointer NTTPs to
-/// namespace-`const` variables must continue to fail closed (`None` /
-/// `LinkageUnknown::Identity`, `DependencyBound::Uncertified`).
+/// Internal declarations outside the named-namespace/global non-volatile
+/// `const` variable rule (`static int`, `[[clang::internal_linkage]] int`,
+/// `static const volatile int`, `static` functions, unnamed namespaces;
+/// `[basic.link]/3.1`, `[basic.link]/4`, `[basic.link]/15`), pointer-NTTP
+/// template-ids inside constraints, and unencoded expression kinds (`typeid`,
+/// `offsetof`; `[temp.over.link]`) must fail closed (`None` /
+/// `LinkageUnknown::Identity` or `LinkageUnknown::Mangling`,
+/// `DependencyBound::Uncertified`).
 #[test]
 fn unencodable_and_explicitly_internal_constraints_fail_closed() {
     let fail_cases = [
@@ -591,10 +627,28 @@ int use() { return take(1); }
             LinkageUnknown::Identity,
         ),
         (
-            "static_constexpr_var",
+            "static_non_const_var",
             "\
-namespace legacy { static constexpr int limit = 10; }
-template <class T> requires (legacy::limit > 5) int take(T) { return 1; }
+namespace legacy { static int limit = 10; }
+template <class T> requires (sizeof(legacy::limit) > 0) int take(T) { return 1; }
+int use() { return take(1); }
+",
+            LinkageUnknown::Identity,
+        ),
+        (
+            "internal_linkage_non_const_var",
+            "\
+namespace legacy { [[clang::internal_linkage]] int limit = 10; }
+template <class T> requires (sizeof(legacy::limit) > 0) int take(T) { return 1; }
+int use() { return take(1); }
+",
+            LinkageUnknown::Identity,
+        ),
+        (
+            "static_const_volatile_var",
+            "\
+namespace legacy { static const volatile int limit = 10; }
+template <class T> requires (sizeof(legacy::limit) > 0) int take(T) { return 1; }
 int use() { return take(1); }
 ",
             LinkageUnknown::Identity,
@@ -609,10 +663,11 @@ int use() { return take(1); }
             LinkageUnknown::Identity,
         ),
         (
-            "internal_linkage_attr",
+            "pointer_nttp_in_constraint",
             "\
-namespace legacy { [[clang::internal_linkage]] constexpr int limit = 10; }
-template <class T> requires (legacy::limit > 5) int take(T) { return 1; }
+namespace legacy { constexpr int limit = 10; }
+template <class T, const int* P> struct Box { static constexpr int v() { return *P; } };
+template <class T> requires (Box<T, &legacy::limit>::v() > 0) int take(T) { return 1; }
 int use() { return take(1); }
 ",
             LinkageUnknown::Identity,
@@ -665,7 +720,8 @@ int use() { return take(1); }
 }
 
 /// Pointer NTTP referencing a namespace-scope `constexpr` variable has a
-/// TU-private address / internal specialization linkage and stays unkeyable.
+/// TU-private address / internal specialization linkage (`[basic.link]/15`,
+/// `[temp.arg.nontype]`) and stays unkeyable.
 #[test]
 fn pointer_nttp_to_namespace_const_var_stays_unkeyable() {
     let ptr_nttp_src = "\

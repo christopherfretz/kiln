@@ -1,7 +1,7 @@
 //! Declaration identities for independently parsed translation units.
 
 use kiln_ast::consts::{ConstValue, MemberKind, PtrBase, Scalar};
-use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass, VarStorage};
+use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{
     ArgListId, ListId, NnsId, RawId, StringLitId, TemplateNameId, TemplateParamListId, TypeId,
@@ -1581,8 +1581,9 @@ impl<'a> IdentityCx<'a> {
 }
 
 /// Resolve language linkage and identity linkage tag for `d`, failing closed
-/// on explicitly internal C++ declarations while admitting named-namespace
-/// `const` variables whose internal linkage comes solely from `[basic.link]/3.2`.
+/// on non-const or unnamed-namespace internal C++ declarations while admitting
+/// named-namespace or global non-volatile `const` variables (`[basic.link]/3.1`,
+/// `[basic.link]/3.2`, `[basic.def.odr]`).
 fn identity_decl_linkage(
     ast: &Ast,
     kind: DeclKind,
@@ -1621,18 +1622,32 @@ fn identity_decl_linkage(
     Some((linkage, tag))
 }
 
-/// Whether `d` is a non-`static`, non-`[[clang::internal_linkage]]` `const`
-/// variable at named-namespace or global scope whose internal linkage comes
-/// solely from `[basic.link]/3.2` (for example, a header `constexpr int`).
+/// Whether `q` (unwrapping arrays and aliases) is `const`-qualified and not
+/// `volatile`-qualified (`[basic.link]/3.2`, `[basic.def.odr]`).
+fn is_const_non_volatile(ast: &Ast, q: QualType) -> bool {
+    let mut q = ast.types.canonical(q);
+    let mut quals = ast.types.effective_quals(q);
+    while let Some(e) = ast.types.element(q) {
+        q = ast.types.canonical(e);
+        quals |= ast.types.effective_quals(q);
+    }
+    quals.is_const() && !quals.is_volatile()
+}
+
+/// Whether `d` is an internal-linkage non-volatile `const` variable at
+/// named-namespace or global scope (`constexpr`, `const`, `static constexpr`,
+/// `static const`, or `[[clang::internal_linkage]] constexpr`/`const`;
+/// `[basic.link]/3.1`, `[basic.link]/3.2`, `[basic.def.odr]`).
 ///
 /// External templates may name such variables in `requires`-clauses and other
-/// dependent signatures (`[temp.over.link]`), and Itanium ABI mangles them
-/// deterministically (`L_Z...L<name>E`). Explicit `static` declarations,
-/// `[[clang::internal_linkage]]`, and entities in unnamed namespaces stay
-/// excluded.
+/// dependent signatures (`[temp.over.link]`), and Itanium ABI mangles all of
+/// them identically (`L_Z...L<name>E`). Non-const or `volatile` internal
+/// variables, internal functions/types/variable templates, and entities in
+/// unnamed namespaces stay excluded.
 fn is_named_namespace_const_var(ast: &Ast, d: DeclId) -> bool {
     let first = ast.first(d);
-    if ast.decls.get(first).kind() != DeclKind::Var || ast.described_template(first).is_some() {
+    let node = ast.decls.get(first);
+    if node.kind() != DeclKind::Var || ast.described_template(first).is_some() {
         return false;
     }
     let Some(parent) = identity_parent(ast, first) else {
@@ -1641,11 +1656,10 @@ fn is_named_namespace_const_var(ast: &Ast, d: DeclId) -> bool {
     if !matches!(ast.decls.get(parent).kind(), DeclKind::TranslationUnit | DeclKind::Namespace) {
         return false;
     }
-    if ast.in_anonymous_namespace(first) || ast.has_internal_linkage_attr(first) {
+    if ast.in_anonymous_namespace(first) {
         return false;
     }
-    ast.redecls_of(first)
-        .all(|r| ast.decls.var(r).is_some_and(|v| v.spec.storage() != VarStorage::Static))
+    node.ty().is_some_and(|ty| is_const_non_volatile(ast, ty))
 }
 
 fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {
