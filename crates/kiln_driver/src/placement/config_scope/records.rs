@@ -173,9 +173,10 @@ impl<'a> Cut<'a> {
             // would read; when this instance did not take that arm, a unit
             // with an equal chain observation does not read it either.
             let closed = dependencies_closed(h)
-                || origin.witness.is_some_and(|(_, arm)| {
-                    !self.cs.cond_arm_map.arm_live_in_instance(self.pp.cond(arm).hash)
-                });
+                || (self.raised_at_chain(&origin)
+                    && origin.witness.is_some_and(|(_, arm)| {
+                        !self.cs.cond_arm_map.arm_live_in_instance(self.pp.cond(arm).hash)
+                    }));
             let obligation = if order == CutOrder::After || !closed {
                 ObservedObligation::Agreement
             } else {
@@ -238,7 +239,35 @@ impl<'a> Cut<'a> {
         // `IncludeState` is reserved and not produced yet (WP-5416): a
         // finding with no conditional of its own records `Agreement`.
         let (chain, _) = origin.witness?;
+        if !self.raised_at_chain(origin) {
+            return None;
+        }
         self.chain_state(h, chain).map(ObservedObligation::ChainState)
+    }
+
+    /// Whether the finding provably depends on its witness chain alone: it
+    /// is raised at a directive of that chain (the opener, an `#elif` or
+    /// `#else`, or the `#endif` that stands for an implicit `#else`), in the
+    /// chain's own instance. A finding raised anywhere else, even inside the
+    /// chain (a mention of an unstable macro, an `#include` whose operand is
+    /// a macro), carries as its witness only the first chain that made the
+    /// macro unstable: the macro, a macro its expansion reads, or a chain
+    /// nested before the mention can have other conditional sources.
+    fn raised_at_chain(&self, origin: &HazardOrigin) -> bool {
+        let (Some(at), Some((chain, _))) = (origin.at, origin.witness) else {
+            return false;
+        };
+        if origin.instance || origin.unentered {
+            return false;
+        }
+        let Some(list) = self.cs.cond_arm_map.chain_arms.get(&chain) else {
+            return false;
+        };
+        let at = physical(self.sm, at);
+        std::iter::once(chain)
+            .chain(list.explicit_arms.iter().copied())
+            .chain(list.endif)
+            .any(|row| physical(self.sm, self.pp.cond(row).hash) == at)
     }
 
     /// The observation of chain `chain` in its own instance, when every arm

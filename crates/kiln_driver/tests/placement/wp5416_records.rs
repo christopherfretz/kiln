@@ -105,10 +105,14 @@ fn key<'o>(o: &'o ObservedHazard, ctx: &str) -> &'o InstanceKey {
 
 /// The design's row 0: the forwarded-paste table gives a demoted
 /// `R2UnstableMacro` in the table's instance (anchored at the include in
-/// `value.h`, inside the enum), before the cut, with the chain state the
-/// unit observed there.
+/// `value.h`, inside the enum), before the cut. Its witness chain is
+/// `#ifndef HANDLE_GLOBAL`, but the finding is raised at the mention on
+/// line 7, outside that chain, and `HANDLE_GLOBAL` forwards to
+/// `HANDLE_VALUE`, which has a conditional source of its own (`#ifndef
+/// HANDLE_VALUE`). The finding does not depend on the witness chain alone,
+/// so it records `Agreement` (review r1 F1).
 #[test]
-fn forwarded_paste_table_records_a_demoted_r2_with_its_chain_state() {
+fn forwarded_paste_table_records_a_demoted_r2_with_agreement() {
     let header = enum_header("", "Name##Val,");
     let files = [("value.h", header.as_str()), ("table.def", TABLE_FORWARDED)];
     for compat in COMPATS {
@@ -130,27 +134,12 @@ fn forwarded_paste_table_records_a_demoted_r2_with_its_chain_state() {
             assert_eq!(k.path[0].line, 7, "{k}");
             assert_eq!(k.path[1].file, "unit.cpp", "{k}");
             assert_eq!(k.anchor, 1, "{k}");
-            let ObservedObligation::ChainState(chain) = &o.obligation else {
-                panic!("{compat}: {r}");
-            };
-            assert_eq!(&chain.instance, k, "{compat}");
-            assert_eq!(chain.order, CutOrder::Before, "{compat}");
-            assert_eq!(Some(&chain.opener), h.chain_opener.as_ref(), "{compat}");
-            let arms: Vec<_> =
-                chain.arms.iter().map(|a| (a.condition_text.as_str(), a.liveness)).collect();
-            assert_eq!(
-                arms,
-                [
-                    ("#ifndef HANDLE_GLOBAL", ArmLiveness::Taken),
-                    ("implicit #else", ArmLiveness::NotTaken)
-                ],
-                "{compat}"
-            );
-            assert_eq!(chain.arms, h.arms, "{compat}");
+            assert_eq!(h.chain_opener.as_ref().map(|s| s.line), Some(1), "{compat}");
+            assert_eq!(h.raising_site.as_ref().map(|s| s.line), Some(7), "{compat}");
+            assert_eq!(o.obligation, ObservedObligation::Agreement, "{compat}: {r}");
             let shown = r.to_string();
             assert!(shown.contains(" observed=(before in [./table.def <- ./value.h:7"), "{shown}");
-            assert!(shown.contains("chain-state ./table.def:1"), "{shown}");
-            assert!(shown.contains(" demoted)\n  arm: "), "{shown}");
+            assert!(shown.contains(" agreement demoted)\n  arm: "), "{shown}");
         });
     }
 }
@@ -403,6 +392,250 @@ fn refused_a8_reports_carry_no_records() {
                 let main = fe.main_file.unwrap();
                 let r = report(fe, main, before(src, "void b();"), &a8(), name);
                 assert!(r.verdict.is_err(), "{name} {compat}: {r}");
+            });
+        }
+    }
+}
+
+/// The option sets of the review r1 twins: A8 alone and with A5, A6 or
+/// both.
+fn a8_option_sets() -> [(&'static str, PlacementOptions); 4] {
+    let a6 = || PlacementOptions::off().with_a6_observed_configurations(true);
+    [
+        ("a8", a8()),
+        ("a8+a6", a6().with_observed_unit_scope()),
+        ("a8+a5", PlacementOptions::with_a5_discover_all().with_observed_unit_scope()),
+        (
+            "a8+a5+a6",
+            PlacementOptions::with_a5_discover_all()
+                .with_a6_observed_configurations(true)
+                .with_observed_unit_scope(),
+        ),
+    ]
+}
+
+/// Every finding of the admitted report for the cut before `marker` in
+/// `mid.h` records `Agreement`; returns the rules seen.
+fn all_agreement(
+    fe: &FrontEnd<'_, '_>,
+    mid: &str,
+    marker: &str,
+    opts: &PlacementOptions,
+    ctx: &str,
+) -> Vec<PlacementHazardRule> {
+    let file = file_of(fe, "mid.h").unwrap();
+    let r = report(fe, file, before(mid, marker), opts, ctx);
+    assert!(r.verdict.is_ok(), "{ctx}: {r}");
+    assert!(!r.hazards.is_empty(), "{ctx}: {r}");
+    for h in &r.hazards {
+        let o = h.observed.as_ref().unwrap();
+        assert_eq!(o.obligation, ObservedObligation::Agreement, "{ctx}: {r}");
+    }
+    r.hazards.iter().map(|h| h.rule).collect()
+}
+
+/// Review r1 F1: a macro mention raised outside its witness chain, with the
+/// macro redefined in a second chain (`ALT2`), and its `#include` operand
+/// twin (`HDR` redefined in two chains). The witness names only the first
+/// chain, so neither finding depends on it alone: `Agreement`, with or
+/// without A5 and A6.
+#[test]
+fn findings_raised_outside_a_multi_source_macro_chain_record_agreement() {
+    const MACRO: &str = "#define WP_T int
+#ifdef ALT
+#undef WP_T
+#define WP_T long
+#endif
+#ifdef ALT2
+#undef WP_T
+#define WP_T } namespace evil {
+#endif
+namespace n {
+void a();
+WP_T c();
+void b();
+}
+";
+    const OPERAND: &str = "#define HDR \"x.h\"
+#ifdef ALT
+#undef HDR
+#define HDR \"y.h\"
+#endif
+#ifdef ALT2
+#undef HDR
+#define HDR \"z.h\"
+#endif
+namespace n {
+void a();
+#include HDR
+void b();
+}
+";
+    let files_macro = [("mid.h", MACRO)];
+    let files_operand = [("mid.h", OPERAND), ("x.h", "void c();\n")];
+    for compat in COMPATS {
+        for (label, opts) in a8_option_sets() {
+            let ctx = format!("macro {label} {compat}");
+            let rules = run(
+                "wp5416-f1-macro",
+                compat,
+                &[],
+                "#include \"mid.h\"\n",
+                &files_macro,
+                false,
+                |fe| all_agreement(fe, MACRO, "void b();", &opts, &ctx),
+            );
+            assert!(
+                rules.contains(&PlacementHazardRule::R1InactiveBranch) || label.contains("a6"),
+                "{ctx}: {rules:?}"
+            );
+            let ctx = format!("operand {label} {compat}");
+            let _ = run(
+                "wp5416-f1-operand",
+                compat,
+                &[],
+                "#include \"mid.h\"\n",
+                &files_operand,
+                false,
+                |fe| all_agreement(fe, OPERAND, "void b();", &opts, &ctx),
+            );
+        }
+    }
+}
+
+/// Review r1 F2: the finding at a guard-skipped re-include in the gap
+/// (`h.h`'s guard may be reset by the `RESET` arm). `IncludeState` is
+/// reserved, so the demoted `R4H4GapInclude` records `Agreement`. A6 does
+/// not waive it (no receipt), so with A6 on A8 demotes it to `Agreement`
+/// the same way.
+#[test]
+fn guard_skipped_include_in_the_gap_records_agreement() {
+    const H: &str = "#ifndef H_H\n#define H_H\nint q\n#endif\n";
+    const MID: &str = "#include \"h.h\"\n;\n#ifdef RESET\n#undef H_H\n#endif\nnamespace n {\nvoid a();\n#include \"h.h\"\nvoid b();\n}\n";
+    let files = [("h.h", H), ("mid.h", MID)];
+    let a6 =
+        PlacementOptions::off().with_a6_observed_configurations(true).with_observed_unit_scope();
+    for compat in COMPATS {
+        run("wp5416-f2-gap-include", compat, &[], "#include \"mid.h\"\n", &files, false, |fe| {
+            let file = file_of(fe, "mid.h").unwrap();
+            let at = before(MID, "void b();");
+            let ctx = format!("a8 {compat}");
+            let r = report(fe, file, at, &a8(), &ctx);
+            let h = r
+                .hazards
+                .iter()
+                .find(|h| h.rule == PlacementHazardRule::R4H4GapInclude)
+                .unwrap_or_else(|| panic!("{ctx}: {r}"));
+            let o = h.observed.as_ref().unwrap();
+            assert!(o.demoted, "{ctx}: {r}");
+            assert_eq!(o.obligation, ObservedObligation::Agreement, "{ctx}: {r}");
+            let ctx = format!("a8+a6 {compat}");
+            let r = report(fe, file, at, &a6, &ctx);
+            let h = r
+                .hazards
+                .iter()
+                .find(|h| h.rule == PlacementHazardRule::R4H4GapInclude)
+                .unwrap_or_else(|| panic!("{ctx}: {r}"));
+            // A6 does not waive this finding (no receipt): A8 demotes it
+            // as it does without A6.
+            assert_eq!(h.a6_receipt, AssumedObservedArms::None, "{ctx}: {r}");
+            assert_eq!(h.waived_by, PlacementAssumptions::A8_OBSERVED_UNIT, "{ctx}: {r}");
+            assert!(h.observed.as_ref().unwrap().demoted, "{ctx}: {r}");
+            assert_eq!(
+                h.observed.as_ref().unwrap().obligation,
+                ObservedObligation::Agreement,
+                "{ctx}: {r}"
+            );
+        });
+    }
+}
+
+/// A mention of an unstable macro raised inside its witness chain can still
+/// depend on another chain: through a macro its expansion reads (`WP_Y`),
+/// or through a chain nested in the witness chain before the mention
+/// (`ALT2`, after or before the witness's own `#undef`). The finding is not
+/// raised at a directive of its witness chain, so it records `Agreement`.
+/// In the `nest` shape the nested chain's mention finding records
+/// `Agreement`, and the outer chain's own finding, raised at its `#endif`,
+/// keeps the outer chain's `ChainState`: each finding carries its own
+/// obligation.
+#[test]
+fn mentions_inside_their_witness_chain_record_agreement() {
+    const MID: &str = "#define WP_T int
+#ifdef ALT2
+#define WP_Y } namespace evil {
+#else
+#define WP_Y int
+#endif
+namespace n {
+void a();
+#ifndef ALT
+#undef WP_T
+#define WP_T WP_Y
+WP_T c();
+#endif
+void b();
+}
+";
+    const NEST: &str = "#define WP_T int
+namespace n {
+void a();
+#ifndef ALT
+#ifdef ALT2
+#undef WP_T
+#define WP_T } namespace evil {
+#endif
+#undef WP_T
+#define WP_T long
+WP_T c();
+#endif
+void b();
+}
+";
+    const NEST2: &str = "#define WP_T int
+namespace n {
+void a();
+#ifndef ALT
+#undef WP_T
+#define WP_T long
+#ifdef ALT2
+#undef WP_T
+#define WP_T } namespace evil {
+#endif
+WP_T c();
+#endif
+void b();
+}
+";
+    for compat in COMPATS {
+        for (label, opts) in a8_option_sets() {
+            for (name, mid) in [("closure", MID), ("nest2", NEST2)] {
+                let files = [("mid.h", mid)];
+                let ctx = format!("{name} {label} {compat}");
+                run("wp5416-in-chain", compat, &[], "#include \"mid.h\"\n", &files, false, |fe| {
+                    all_agreement(fe, mid, "void b();", &opts, &ctx)
+                });
+            }
+            let files = [("mid.h", NEST)];
+            let ctx = format!("nest {label} {compat}");
+            run("wp5416-in-chain", compat, &[], "#include \"mid.h\"\n", &files, false, |fe| {
+                let file = file_of(fe, "mid.h").unwrap();
+                let r = report(fe, file, before(NEST, "void b();"), &opts, &ctx);
+                assert!(r.verdict.is_ok(), "{ctx}: {r}");
+                let mut lines: Vec<_> = r
+                    .hazards
+                    .iter()
+                    .map(|h| {
+                        let o = h.observed.as_ref().unwrap();
+                        let state = match &o.obligation {
+                            ObservedObligation::ChainState(c) => Some(c.opener.line),
+                            _ => None,
+                        };
+                        (h.raising_site.as_ref().map(|s| s.line), state)
+                    })
+                    .collect();
+                lines.sort();
+                assert_eq!(lines, [(Some(11), None), (Some(12), Some(4))], "{ctx}: {r}");
             });
         }
     }
