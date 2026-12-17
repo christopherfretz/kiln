@@ -5268,7 +5268,24 @@ The position must satisfy each step in order.
      with no `LiveConflict` (failing closed on any skipped-header lexing budget
      overflow, unidentifiable site/arm, or unrepresented unread site),
      recording both the admitted A5 name(s) and the complete admissible A6
-     receipts (WP-5304); and (**H4**) every entered user `#include` in
+     receipts (WP-5304). **Inactive-arm H3 mentions (WP-5407):** when an
+     unstable gap mention in `G` (outside a chain closed within `G`, such as
+     an untaken `#if`/`#elif` arm preceding a taken `#else` arm that contains
+     the cut) sits inside one or more non-live conditional arms, H3 attaches
+     the outermost enclosing non-live arm's `(chain, arm)` witness and
+     `CondArmMap::arm_target` A6 receipt to the mention (preferring an exact
+     enclosing-arm `WaivedArmTarget::ConditionalArm` receipt over
+     macro-definition A6 receipts, while preserving an admissible
+     macro-definition A6 receipt if the enclosing arm is unidentifiable or
+     live elsewhere). Under opt-in A6 (`options.a6_observed_configurations`),
+     an admissible non-live-arm receipt waives the H3 mention and charges
+     `A6-observed-configurations` with that arm in `assumed_observed_arms`;
+     when A6 is off, H3 still refuses and reports the enclosing conditional
+     chain's non-empty `arms` and `a6_receipt` on the blocking `R4H3GapMacro`
+     hazard; and if the enclosing arm is live in another inclusion instance or
+     unterminated (`LiveElsewhere` / `Unterminated`) with no independent
+     admissible A6 waiver, H3 fails closed as `A6LiveConflict` even when A6 is
+     enabled. Live-arm gap mentions receive no enclosing-arm waiver; and (**H4**) every entered user `#include` in
      `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
      is empty, and every guard- or once-skipped `#include` of file `f` in `G`
      either has every entered instance of `f` ending at a declaration

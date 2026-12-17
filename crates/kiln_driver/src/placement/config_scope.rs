@@ -1034,9 +1034,11 @@ struct MentionRecord {
     /// macro invocation whose expansion is guaranteed to end at a declaration
     /// boundary (`;` or `}`) in every configuration `C'` (WP-5275).
     guaranteed_boundary: bool,
-    /// When `Some(deps)`, this mention is Fixed in live text once the non-live
-    /// conditional arms / skipped includes in `deps` are waived under A6
-    /// (admitted by H3 iff `options.a6_observed_configurations`, WP-5282).
+    /// When `Some(deps)`, this mention is either Fixed in live text once the
+    /// non-live conditional arms / skipped includes in `deps` are waived under
+    /// A6 (WP-5282), or lies inside a non-live conditional arm whose outermost
+    /// enclosing inactive arm is represented by `deps` (WP-5407). Admitted by
+    /// H3 iff `options.a6_observed_configurations && deps.is_admissible()`.
     a6_deps: Option<Box<A6Deps>>,
     /// When `Some((name, a5_deps))`, this bare mention passed the whole-unit
     /// `NameTable` candidate filter and has a skipped `#define` in an entered
@@ -10895,6 +10897,43 @@ fn check_gap_r4(
                 continue;
             }
             if !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
+                if options.a6_observed_configurations
+                    && let Some(a6_deps) = &m.a6_deps
+                    && a6_deps.is_admissible()
+                {
+                    evidence.record_a6(a6_deps);
+                    if let Some(sink) = sink.as_deref_mut() {
+                        let raising_site = site_of_span(sm, m.lo, m.hi);
+                        let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                            (
+                                site_of_cond(sm, pp, chain),
+                                cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                            )
+                        } else {
+                            (raising_site.clone(), Vec::new())
+                        };
+                        let rule = if matches!(a6_deps.as_ref(), A6Deps::Unknown) {
+                            PlacementHazardRule::A6UnidentifiableArm
+                        } else {
+                            PlacementHazardRule::R4H3GapMacro
+                        };
+                        sink.push_hazard(PlacementHazard {
+                            reason: reason_for(m.witness),
+                            rule,
+                            chain_opener,
+                            raising_site,
+                            arms,
+                            a5_macros: AssumedExternalMacros::None,
+                            include_operand: None,
+                            a5_unknown_reason: None,
+                            a5_unknown_macro: None,
+                            a5_unknown_provenance: Vec::new(),
+                            a6_receipt: a6_deps.to_public(),
+                            waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                        });
+                    }
+                    continue;
+                }
                 if let Some(sink) = sink.as_deref_mut() {
                     let raising_site = site_of_span(sm, m.lo, m.hi);
                     let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
@@ -10905,9 +10944,20 @@ fn check_gap_r4(
                     } else {
                         (raising_site.clone(), Vec::new())
                     };
+                    let is_conflict = m.a6_deps.as_deref().is_some_and(A6Deps::has_conflict);
+                    let is_unknown = matches!(m.a6_deps.as_deref(), Some(A6Deps::Unknown));
+                    let rule = if is_conflict {
+                        PlacementHazardRule::A6LiveConflict
+                    } else if is_unknown {
+                        PlacementHazardRule::A6UnidentifiableArm
+                    } else {
+                        PlacementHazardRule::R4H3GapMacro
+                    };
+                    let a6_receipt =
+                        m.a6_deps.as_deref().map_or(AssumedObservedArms::None, A6Deps::to_public);
                     sink.push_blocking(PlacementHazard {
                         reason: reason_for(m.witness),
-                        rule: PlacementHazardRule::R4H3GapMacro,
+                        rule,
                         chain_opener,
                         raising_site,
                         arms,
@@ -10916,7 +10966,7 @@ fn check_gap_r4(
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
                         a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
-                        a6_receipt: AssumedObservedArms::None,
+                        a6_receipt,
                         waived_by: PlacementAssumptions::NONE,
                     });
                 } else {
@@ -17788,13 +17838,26 @@ fn analyze_instance(
                                 }
                             }
                             let boundary_ok = at_boundary && csig.boundary_preserving;
-                            let mention_a6 = (!is_unstable_a6 && !mention_a6_deps.is_none())
-                                .then(|| Box::new(mention_a6_deps.clone()));
+                            let mention_a6_raw = (!is_unstable_a6 && !mention_a6_deps.is_none())
+                                .then(|| mention_a6_deps.clone());
+                            let (mention_witness, mention_a6) = if boundary_ok && !needs_a5 {
+                                (None, mention_a6_raw.map(Box::new))
+                            } else {
+                                resolve_mention_a6(
+                                    sm,
+                                    pp,
+                                    cond_arm_map,
+                                    &cond_stack,
+                                    all_live,
+                                    witness,
+                                    mention_a6_raw,
+                                )
+                            };
                             mentions.push(MentionRecord {
                                 lo: span.lo,
                                 hi: mention_hi,
                                 unstable: !boundary_ok,
-                                witness: if boundary_ok && !needs_a5 { None } else { witness },
+                                witness: mention_witness,
                                 matched_paired_closer: boundary_ok && !needs_a5,
                                 matched_paired_closer_a5: (boundary_ok && needs_a5)
                                     .then(|| Box::new(pair_a5_deps)),
@@ -17854,15 +17917,24 @@ fn analyze_instance(
                                 between_tainted: false,
                             },
                         );
+                        let (mention_witness, mention_a6) = resolve_mention_a6(
+                            sm,
+                            pp,
+                            cond_arm_map,
+                            &cond_stack,
+                            all_live,
+                            w,
+                            opener_a6,
+                        );
                         mentions.push(MentionRecord {
                             lo: span.lo,
                             hi: mention_hi,
                             unstable: true,
-                            witness: w,
+                            witness: mention_witness,
                             matched_paired_closer: false,
                             matched_paired_closer_a5: None,
                             guaranteed_boundary: false,
-                            a6_deps: opener_a6.map(Box::new),
+                            a6_deps: mention_a6,
                             numeric_fallback_waiver: None,
                         });
                         // Opener expands either to `{` (boundary) or empty (preserves `at_boundary`).
@@ -18005,8 +18077,21 @@ fn analyze_instance(
                     && !entry.breaks_b()
                     && matches!(entry.guaranteed_boundary_effect, BoundaryEffect::EndsAtBoundary);
 
-                let mention_a6_opt = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
-                    .then(|| Box::new(mention_a6_deps.clone()));
+                let mention_a6_raw = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
+                    .then(|| mention_a6_deps.clone());
+                let (mention_witness, mention_a6_opt) = if is_unstable {
+                    resolve_mention_a6(
+                        sm,
+                        pp,
+                        cond_arm_map,
+                        &cond_stack,
+                        all_live,
+                        witness,
+                        mention_a6_raw,
+                    )
+                } else {
+                    (witness, None)
+                };
 
                 let numeric_fallback_waiver = if is_unstable
                     && num_groups == 0
@@ -18029,7 +18114,7 @@ fn analyze_instance(
                     lo: span.lo,
                     hi: mention_hi,
                     unstable: is_unstable,
-                    witness,
+                    witness: mention_witness,
                     matched_paired_closer: false,
                     matched_paired_closer_a5: None,
                     guaranteed_boundary,
@@ -18962,6 +19047,40 @@ fn finish_arm_check(
         }
     };
     (at_boundary, arm_boundary_a6)
+}
+
+/// Resolves an H3 gap mention's `(witness, a6_deps)` when the mention sits
+/// inside a non-live conditional arm (`!all_live`), preferring the outermost
+/// enclosing non-live arm's exact A6 receipt over macro-definition receipts
+/// while preserving a valid macro-definition A6 receipt if the enclosing arm
+/// is unidentifiable or live elsewhere (WP-5407).
+fn resolve_mention_a6(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    cond_arm_map: &CondArmMap,
+    cond_stack: &[CondFrame],
+    all_live: bool,
+    def_witness: Option<CondWitness>,
+    def_a6: Option<A6Deps>,
+) -> (Option<CondWitness>, Option<Box<A6Deps>>) {
+    if all_live {
+        return (def_witness, def_a6.map(Box::new));
+    }
+    let Some(frame) = cond_stack.iter().find(|f| !f.arm_is_live) else {
+        return (def_witness, def_a6.map(Box::new));
+    };
+    let arm_witness = (frame.chain, frame.cur_arm);
+    let mut arm_a6 = A6Deps::None;
+    arm_a6.insert_lookup(cond_arm_map.arm_target(sm, pp, frame.chain, frame.cur_arm));
+    if arm_a6.is_exact_known() {
+        return (Some(arm_witness), Some(Box::new(arm_a6)));
+    }
+    if let Some(d) = def_a6
+        && (d.is_exact_known() || (d.is_admissible() && !arm_a6.is_admissible()))
+    {
+        return (def_witness.or(Some(arm_witness)), Some(Box::new(d)));
+    }
+    (Some(arm_witness), Some(Box::new(arm_a6)))
 }
 
 fn mark_innermost_non_guard_non_inert(
