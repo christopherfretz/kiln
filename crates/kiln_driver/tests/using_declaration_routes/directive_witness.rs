@@ -2,7 +2,7 @@
 //! ([namespace.udir], [basic.lookup.unqual], [namespace.qual], [temp.dep.res]).
 
 use kiln_ast::DeclId;
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_driver::front_end::FrontEnd;
 use kiln_driver::{
@@ -275,4 +275,77 @@ fn refuses_a_unit_without_written_references_and_a_non_directive() {
         };
         assert_eq!(query(fe, &[item], item), gap(DirectiveWitnessUnknown::NotUsingDirective));
     });
+}
+
+#[test]
+fn ignores_lookups_before_the_directive() {
+    let dir = scratch("directive-witness-order");
+    let path = dir.join("order.cpp");
+    let src = "
+namespace mason { struct Item {}; constexpr int operator+(Item) { return 3; } }
+template<class T> constexpr int early(T t) { return +t; }
+namespace { using namespace mason; }
+template<class T> constexpr int late(T t) { return +t; }
+static_assert(early(mason::Item{}) + late(mason::Item{}) == 6);
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let ast = fe.ast;
+            let mason =
+                ast.primary_context(ast.semantic_parent(member(fe, "mason", "Item")).unwrap());
+            let plus = DeclName::operator(OverloadedOperator::Plus);
+            let moved: Vec<DeclId> = ast.lookup.lookup_local(mason, plus).iter().collect();
+            assert!(!moved.is_empty());
+            let d = directive(fe, src, "using namespace mason; }", "mason");
+            let early = at(fe, src, "+t; }\nnamespace", "+", RefRole::Operator);
+            let late = at(fe, src, "+t; }\nstatic_assert", "+", RefRole::Operator);
+            let entry = |lookup: Option<DirectiveLookup>| match lookup {
+                Some(
+                    DirectiveLookup::Written(id) | DirectiveLookup::Definition { entry: id, .. },
+                ) => Some(id),
+                Some(DirectiveLookup::Spec(spec)) => Some(fe.ast.written_refs.spec(spec).entry),
+                _ => None,
+            };
+            // The late template's operator can find the moved operator
+            // through the directive at its definition: a witness or a gap.
+            // The early one cannot.
+            let rows: Vec<WrittenRefId> = match query(fe, &moved, d) {
+                UsingDirectiveWitnesses::Exact(ws) => {
+                    ws.iter().filter_map(|w| entry(Some(w.lookup))).collect()
+                }
+                UsingDirectiveWitnesses::Unknown(gaps) => {
+                    gaps.iter().filter_map(|g| entry(g.lookup)).collect()
+                }
+            };
+            assert!(rows.contains(&late), "{rows:?}");
+            assert!(!rows.contains(&early), "{rows:?}");
+        });
+    }
+}
+
+#[test]
+fn clears_lookups_that_stop_in_a_class() {
+    let dir = scratch("directive-witness-class");
+    let path = dir.join("class.cpp");
+    let src = format!(
+        "{LIBRARY}
+namespace {{ using namespace mason; }}
+template<class B> struct Derived : B {{
+  using B::count;
+  int twice() {{ return count() * 2; }}
+}};
+struct Base {{ int count() {{ return 1; }} }};
+int use() {{ return Derived<Base>{{}}.twice(); }}
+"
+    );
+    std::fs::write(&path, &src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            // `count()` finds the class's using-declaration, and lookup
+            // stops there in the template and in its specialization.
+            let d = directive(fe, &src, "using namespace mason; }", "mason");
+            assert_eq!(exact(query(fe, &moved(fe), d)), []);
+        });
+    }
 }

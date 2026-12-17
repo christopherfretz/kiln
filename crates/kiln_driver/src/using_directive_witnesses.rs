@@ -3,14 +3,15 @@
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
+use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::ids::DeclId;
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::written_refs::{
     QualLink, QualStep, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup, RefRole, RefUdirPath,
     Route, RouteSetId, RouteState, SpecRefId, SubstKeyId, TokenLessId, Unrecorded, WrittenRefId,
 };
-use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{Loc, SourceManager};
 
 use crate::{NamespaceRename, decl_identity_key};
 
@@ -208,6 +209,8 @@ enum Names {
 
 struct Query {
     directive: DeclId,
+    /// Where the directive is declared.
+    at: Loc,
     holder: DeclId,
     /// Namespaces whose members lookup through the directive can find.
     reach: FxHashSet<DeclId>,
@@ -278,6 +281,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         }
         let mut q = Query {
             directive,
+            at: ast.decls.get(directive).loc(),
             holder,
             reach: self.forward(nominee),
             seen: self.seen(holder),
@@ -404,8 +408,10 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     fn dependent_entry(&mut self, q: &mut Query, row: &Row<'_>, id: WrittenRefId) {
         let ast = self.ast;
         let refs = &ast.written_refs;
+        // Lookup at a point before the directive cannot use it.
+        let early = self.before_directive(q, row);
         let Some(set) = refs.found_at_definition(id) else {
-            if self.may_find(q, row) {
+            if !early && self.may_find(q, row) {
                 q.gap(Some(row.lookup), DirectiveWitnessUnknown::DependentName);
             }
             return;
@@ -433,6 +439,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             };
             match written {
                 Some(p) => self.witness(q, lookup, fd.found, p, false),
+                None if early => {}
                 None => {
                     if let Some(reason) = self.unproven(q, row, fd.found) {
                         q.gap(Some(lookup), reason);
@@ -454,6 +461,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 }
                 return;
             }
+            // Lookup at a point before the directive cannot use it, and one
+            // that stopped in a class or block scope searched no namespace.
+            _ if self.before_directive(q, row) || self.stopped_outside_namespaces(row) => return,
             RouteState::Incomplete => {
                 if self.may_find(q, row) {
                     q.gap(Some(row.lookup), DirectiveWitnessUnknown::IncompleteRoutes);
@@ -512,6 +522,31 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         row.entry.is_some_and(|id| {
             matches!(self.ast.written_refs.get(id).role, RefRole::Label | RefRole::Designator)
         })
+    }
+
+    /// Whether a resolved lookup found its declaration in a class, block or
+    /// template parameter scope. Unqualified lookup stops at the first
+    /// scope that declares the name, before any namespace, and then
+    /// performs no argument-dependent lookup ([basic.lookup.unqual],
+    /// [basic.lookup.argdep]/3). Qualified lookup there has a class
+    /// qualifier.
+    fn stopped_outside_namespaces(&self, row: &Row<'_>) -> bool {
+        self.resolved(row)
+            && (self.class_lookup(row)
+                || row.found.or(row.entity).is_some_and(|f| self.home_namespace(f).is_none()))
+    }
+
+    /// Whether the row's lookup ran at a point before the directive in
+    /// translation-unit order ([basic.lookup.general]/2, [namespace.udir]/2).
+    /// A non-dependent name in a template is bound at its definition, and
+    /// a dependent name adds only argument-dependent and class member
+    /// lookup at instantiation ([temp.res.general], [temp.dep.candidate]),
+    /// so a specialization's row is placed at its written entry. A
+    /// complete-class context cannot hold a namespace-scope directive, and
+    /// a lookup outside a block cannot see the block's directive.
+    fn before_directive(&self, q: &Query, row: &Row<'_>) -> bool {
+        let Some(id) = row.entry else { return false };
+        is_before_in_tu(self.sm, self.ast.written_refs.get(id).range.lo, q.at)
     }
 
     /// A name after `.` or `->` is looked up in the object's class. Only a
@@ -575,6 +610,15 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         if !row.names.is_empty() {
             return Names::List(row.names.to_vec());
         }
+        if let Some(id) = row.entry {
+            let r = ast.written_refs.get(id);
+            if r.role == RefRole::Operator {
+                let ops = self.sm.span_text(r.range).and_then(operator_names);
+                return ops.map_or(Names::Any, |ops| {
+                    Names::List(ops.iter().map(|&op| DeclName::operator(op)).collect())
+                });
+            }
+        }
         if let Some(d) = row.found.or(row.entity) {
             let name = ast.decls.get(d).name();
             if !name.is_empty() {
@@ -583,10 +627,19 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         }
         let Some(id) = row.entry else { return Names::Any };
         let r = ast.written_refs.get(id);
-        if matches!(r.role, RefRole::Operator | RefRole::UdSuffix) {
+        if r.role == RefRole::UdSuffix {
             return Names::Any;
         }
-        let Some(text) = self.sm.span_text(r.range) else { return Names::Any };
+        let Some(mut text) = self.sm.span_text(r.range) else { return Names::Any };
+        if self.member_access(row) {
+            // Only a class template name or the type name of a destructor
+            // is also looked up in the context; an operator or conversion
+            // function name after `.` or `->` names a member.
+            if text.starts_with("operator") {
+                return Names::List(Vec::new());
+            }
+            text = text.strip_prefix('~').map_or(text, str::trim_start);
+        }
         let ident = text.chars().next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
             && text.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
         if !ident {
@@ -946,4 +999,55 @@ fn is_type(kind: DeclKind) -> bool {
             | DeclKind::TypeAliasTemplate
             | DeclKind::UnresolvedUsingTypename
     )
+}
+
+/// The operator function names that the non-member lookup of an operator
+/// token can find, or `None` for a spelling this table does not know.
+/// Assignment, call, subscript and `->` take only member functions
+/// ([over.ass], [over.call], [over.sub], [over.ref]); allocation functions
+/// are global ([basic.stc.dynamic.general]); `.*` cannot be overloaded. A
+/// comparison can select a rewritten `==` or `<=>` ([over.match.oper]/3.4).
+fn operator_names(text: &str) -> Option<&'static [OverloadedOperator]> {
+    use OverloadedOperator as O;
+    Some(match text {
+        "(" | "[" | "->" | "=" | ".*" => &[],
+        _ if text.starts_with("new") || text.starts_with("delete") => &[],
+        "+" => &[O::Plus],
+        "-" => &[O::Minus],
+        "*" => &[O::Star],
+        "/" => &[O::Slash],
+        "%" => &[O::Percent],
+        "^" | "xor" => &[O::Caret],
+        "&" | "bitand" => &[O::Amp],
+        "|" | "bitor" => &[O::Pipe],
+        "~" | "compl" => &[O::Tilde],
+        "!" | "not" => &[O::Exclaim],
+        "+=" => &[O::PlusEqual],
+        "-=" => &[O::MinusEqual],
+        "*=" => &[O::StarEqual],
+        "/=" => &[O::SlashEqual],
+        "%=" => &[O::PercentEqual],
+        "^=" | "xor_eq" => &[O::CaretEqual],
+        "&=" | "and_eq" => &[O::AmpEqual],
+        "|=" | "or_eq" => &[O::PipeEqual],
+        "<<" => &[O::LessLess],
+        ">>" => &[O::GreaterGreater],
+        "<<=" => &[O::LessLessEqual],
+        ">>=" => &[O::GreaterGreaterEqual],
+        "==" => &[O::EqualEqual],
+        "!=" | "not_eq" => &[O::ExclaimEqual, O::EqualEqual],
+        "<" => &[O::Less, O::Spaceship],
+        ">" => &[O::Greater, O::Spaceship],
+        "<=" => &[O::LessEqual, O::Spaceship],
+        ">=" => &[O::GreaterEqual, O::Spaceship],
+        "<=>" => &[O::Spaceship],
+        "&&" | "and" => &[O::AmpAmp],
+        "||" | "or" => &[O::PipePipe],
+        "++" => &[O::PlusPlus],
+        "--" => &[O::MinusMinus],
+        "," => &[O::Comma],
+        "->*" => &[O::ArrowStar],
+        "co_await" => &[O::Coawait],
+        _ => return None,
+    })
 }

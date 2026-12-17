@@ -22874,7 +22874,8 @@ directive index (§18.17.3). The query answers one of two things:
 A witness names the lookup (`DirectiveLookup`), the declaration that
 lookup found (including a using-shadow), the moved declaration, the
 directives on the route in lookup order, and whether the row selected the
-found declaration. A found declaration denotes a moved declaration when
+found declaration. A definition-time candidate is never selected; its
+specialization rows report the selection. A found declaration denotes a moved declaration when
 its first declaration, the template it describes, the namespace it aliases,
 or a using-declaration of its shadow chain is moved. If no candidate is
 moved and one has no identity key, the lookup is a gap
@@ -22898,6 +22899,22 @@ namespaces and further directives, visible to these lookups
   operator, a ud-suffix, and a token-less selection (§18.15), and they have
   their own rows.
 
+A lookup sees a directive only after it in translation-unit order
+([basic.lookup.general]/2, [namespace.udir]/2). A row whose written entry
+comes before the directive's declaration is never a witness or a gap.
+This holds for a template too: its non-dependent names and the ordinary
+lookup of its dependent names happen at the definition, so a
+specialization's rows take their entry's position. A complete-class
+context cannot hold a namespace-scope directive. Kiln has no delayed
+template parsing.
+
+A resolved lookup that found its declaration in a class, block or template
+parameter scope stopped there before any namespace, and then ran no
+argument-dependent lookup ([basic.lookup.unqual], [basic.lookup.argdep]/3).
+Such a row is never a gap, even with an incomplete route set. One example is
+a call in a class template found through a dependent using-declaration
+(`using B::count;`).
+
 Argument-dependent lookup ignores directives ([basic.lookup.argdep]/4), so
 an ADL route is never a witness. A dependent name is not looked up again
 through a directive at instantiation: instantiation adds only ADL and
@@ -22916,9 +22933,8 @@ nominate the same namespace give two routes, and each query reports only
 its own. The implicit directive of an unnamed namespace is a step of its
 own. A block-scope directive that an instantiation copied is reported as
 the written directive it was copied from. A row without a route set but
-with a complete first directive path
-(WP-4004) that contains the directive is a witness for the found
-declaration. Without these, the query answers from the scopes alone, and
+with a complete first directive path (WP-4004) that contains the directive
+is a witness for the found declaration. Without these, the query answers from the scopes alone, and
 every case it cannot settle is a gap:
 
 - an incomplete route set or a fail-closed path whose names can reach a
@@ -22933,8 +22949,13 @@ every case it cannot settle is a gap:
 - a dependent name without a definition-time lookup, or an unresolved
   name, when a namespace the directive reaches declares a moved
   declaration of that name (`DependentName`, `UnresolvedName`). The names
-  are the recorded looked-up names (§18.16.3), else the found or spelled
-  name. A spelling that is not an identifier counts as any name;
+  are the recorded looked-up names (§18.16.3). Failing those, an operator
+  token gives the operator function names that its non-member lookup
+  can find: none for `=`, `()`, `[]`, `->`, `.*` and allocation, and
+  `==` or `<=>` as well for a comparison that can be rewritten
+  ([over.match.oper]/3.4). An operator or conversion function name after
+  `.` or `->` gives none. Otherwise the found name or the spelled name
+  is used. A spelling that matches none of these counts as any name;
 - a lookup that the compiler runs without a row (`ImplicitLookup`): the
   qualified lookups in `std`, such as `std::initializer_list` or a
   comparison category, when qualified lookup in `std` follows the
@@ -22943,8 +22964,7 @@ every case it cannot settle is a gap:
   ([basic.stc.dynamic.general]).
 
 A gap that names no row (`lookup: None`) applies to the whole unit. A
-declaration that is not a namespace using-directive is
-`NotUsingDirective`. A parse without written references is `NotRecorded`.
+declaration that is not a using-directive is `NotUsingDirective`. A parse without written references is `NotRecorded`.
 A unit that took names from a precompiled prefix or a module image without
 recording them (§18.10.3) is `UnrecordedSource`. A row whose names cannot
 reach a moved declaration is never a gap, so a moved set unrelated to the
