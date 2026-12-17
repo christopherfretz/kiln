@@ -24,7 +24,7 @@ use super::{
 const COMPATS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
 
 /// The table entry reaches the paste through `HANDLE_GLOBAL`'s parameter.
-const TABLE_FORWARDED: &str = "#ifndef HANDLE_GLOBAL
+pub(super) const TABLE_FORWARDED: &str = "#ifndef HANDLE_GLOBAL
 #define HANDLE_GLOBAL(N) HANDLE_VALUE(N)
 #endif
 #ifndef HANDLE_VALUE
@@ -36,21 +36,21 @@ HANDLE_GLOBAL(Function)
 ";
 
 /// The table entry calls the pasting macro directly.
-const TABLE_DIRECT: &str = "#ifndef HANDLE_VALUE
+pub(super) const TABLE_DIRECT: &str = "#ifndef HANDLE_VALUE
 #define HANDLE_VALUE(N)
 #endif
 HANDLE_VALUE(Function)
 #undef HANDLE_VALUE
 ";
 
-const UNIT: &str = "#include \"value.h\"
+pub(super) const UNIT: &str = "#include \"value.h\"
 namespace llvm {
 class A;
 struct AAMDNodes;
 }
 ";
 
-fn enum_header(prefix: &str, leaf: &str) -> String {
+pub(super) fn enum_header(prefix: &str, leaf: &str) -> String {
     format!(
         "#ifndef VALUE_H
 #define VALUE_H
@@ -292,7 +292,7 @@ HANDLE_VALUE(name)
 
 /// `NOINL` picks its definition by the open feature-test operand `noinline`.
 /// `late.h`, entered after every cut, tests `__has_attribute` with `#ifdef`.
-const COMP_H: &str = "#ifndef COMP_H
+pub(super) const COMP_H: &str = "#ifndef COMP_H
 #define COMP_H
 #ifndef __has_attribute
 # define __has_attribute(x) 0
@@ -307,7 +307,7 @@ const COMP_H: &str = "#ifndef COMP_H
 #endif
 ";
 
-const LATE_H: &str = "#ifndef LATE_H
+pub(super) const LATE_H: &str = "#ifndef LATE_H
 #define LATE_H
 #ifdef __has_attribute
 #define HAVE_ATTR(x) __has_attribute(x)
@@ -322,14 +322,14 @@ const LATE_H: &str = "#ifndef LATE_H
 
 /// Row 1's shape: a compound guard that is not an include guard, on the
 /// includer path of a credited definition, like the resource `<inttypes.h>`.
-const COMPOUND_H: &str = "#if !defined(CT_A) || !defined(CT_B)
+pub(super) const COMPOUND_H: &str = "#if !defined(CT_A) || !defined(CT_B)
 #define CT_A
 #include \"comp.h\"
 #endif
 ";
 
 /// Row 9's shape: the C/C++ linkage selector of glibc `<sys/cdefs.h>`.
-const CDEFS_H: &str = "#ifdef __cplusplus
+pub(super) const CDEFS_H: &str = "#ifdef __cplusplus
 # define CD_BEGIN extern \"C\" {
 # define CD_END }
 #else
@@ -339,7 +339,7 @@ const CDEFS_H: &str = "#ifdef __cplusplus
 ";
 
 /// Row 7's shape: a selector-driven table entered once inside an enum.
-const TABLE_INC: &str = "#ifdef GET_NAMES
+pub(super) const TABLE_INC: &str = "#ifdef GET_NAMES
 #undef GET_NAMES
 #ifndef ENTRY
 #define ENTRY(N)
@@ -354,7 +354,7 @@ Alpha = 1,
 #endif
 ";
 
-const ATTRS_H: &str = "#ifndef ATTRS_H
+pub(super) const ATTRS_H: &str = "#ifndef ATTRS_H
 #define ATTRS_H
 namespace llvm {
 struct Attribute {

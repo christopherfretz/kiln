@@ -27,7 +27,7 @@ use kiln_source::{Loc, SourceManager, Span};
 use crate::placement::{
     AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, PlacementAssumptions,
     PlacementOptions, PlacementReason, check_placement_config_scope_exempt,
-    placement_admissible_lexical, placement_admissible_with_options,
+    placement_admissible_lexical, placement_admissible_with_base_and_options,
 };
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
@@ -1655,7 +1655,7 @@ fn validate_added_directives<'d>(
         let (file, offset) = sm.offset_of(at).ok_or_else(|| site_err(None, None))?;
         let (base, _) = sm.entry_bounds(at).ok_or_else(|| site_err(None, None))?;
         check_source_site(session, Span::new(at, at), base).map_err(|_| site_err(None, None))?;
-        let ev = placement_admissible_with_options(
+        let (ev, _) = placement_admissible_with_base_and_options(
             ast,
             sm,
             pp,

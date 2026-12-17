@@ -3038,6 +3038,16 @@ discovery mode via `PlacementOptions::with_a5_discover_all`, WP-5274, WP-5278)
 and whose `a6_observed_configurations: bool` field defaults to `false`
 (`PlacementOptions::with_a6`, `PlacementOptions::with_a6_observed_configurations`,
 WP-5282). The `a7` field defaults to `A7PasteProductPolicy::Off` (WP-5315).
+The `scope: ScopeClaim` field defaults to `ScopeClaim::Fleet`;
+`PlacementOptions::with_observed_unit_scope` selects `ScopeClaim::ObservedUnit`
+(A8, WP-5412). An A8 answer records exactly `A8-observed-unit`, no A5, A6 or
+A7 receipt, and `PlacementEvidence::observed: Some(ObservedPlacement)` (the
+live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
+`observed` is `None` under fleet scope. `position_liveness(ast, sm, pp, file,
+offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
+a position in every entered instance of its file, for refused cuts too, and
+return `NoRecord` or `UnknownText` where an A8 answer would fail closed. A
+`RequalSession` given A8 options still certifies with the fleet claim.
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
@@ -4032,10 +4042,14 @@ The position must satisfy each step in order.
      (`false` by default; when `false`, step-7 behavior and evidence are
      byte-for-byte unchanged). When `true`, step 7 waives scope-neutrality
      hazards that arise **solely** from conditional arms **not live in this
-     compile command**, under the caller's closed-world obligation that every
-     listed waived arm is either observed as live in another compile command
-     that certifies the same edit or confirmed dead across the caller's target
-     configurations.
+     compile command**, under the caller's closed-world obligation that, for
+     every target configuration of this translation unit in which `at` is
+     live, either none of the listed arms and sites is taken, or that
+     configuration is an observed command that certifies the same edit
+     (WP-5412). A configuration in which `at` is dead cannot falsify the
+     claim. "Taken" means taken in any instance of the file, which is what
+     the command-wide live-conflict check implements; a caller must not
+     discharge it by sampling one instance itself.
 
      **Per-answer waived-arm evidence (`AssumedObservedArms`) and completeness:**
      Every certified answer records `AssumedObservedArms` (`None`,
@@ -4735,6 +4749,56 @@ The position must satisfy each step in order.
    neutrality query can discharge `TokenPaste` only for a regular name
    closed at every site of the command, with the same A7 evidence.
    Other neutrality obligations continue to apply.
+
+   **A8 (observed-unit scope, caller opt-in, WP-5412).** With
+   `PlacementOptions::scope == ScopeClaim::ObservedUnit` an admitted answer
+   for `(u, at)` promises the observed claim `O(u, at)` instead of the
+   fleet claim: in the preprocessing kiln recorded for the command `u`,
+   (o1) `at` is live in exactly one entered instance of the file, the one
+   named by the answer's `InstanceKey`; (o2) steps 2 to 6 hold there; (o3)
+   the enclosing namespace openings are the answer's `ScopeWitness`. There
+   is no quantifier over configurations and no assumption A1 to A7; step 7
+   does not run, and `a5`, `a6` and `a7` do not change the verdict. The
+   fleet claim implies the observed claim; an A8 answer must never be read
+   as a fleet claim. The assumption set is exactly `A8-observed-unit`.
+
+   An A8 answer refuses with the step 1 to 6 reason, unchanged; with
+   `NoRecord` when the record is incomplete; and with `UnknownText` when
+   the command had a preprocessing error anywhere, when the file has no
+   stable name (empty, `-`, `<...>`, or shared by two file entries), when
+   the live instance has no key, or when the head (`namespace`, or a
+   leading `inline`) or `{` of an enclosing opening is not physical text
+   of the live instance.
+
+   *Instance key.* The include directives that entered the instance,
+   innermost first, out to the main file. Its anchor is the shortest
+   prefix whose last directive lies in a file with exactly one entered
+   instance in the unit; units compare instances by file name and
+   anchored path, and a key with no anchor only between units with the
+   same main file. *Witness.* The file name, its `FileContentId` (length
+   and FNV-1a 64 of its bytes), the offset, and the openings from the unit
+   (or from `outer` for the `_in` forms) inwards: physical offsets of the
+   head and `{`, the name the unit's AST gives (so a macro that renames a
+   namespace changes the witness) and `inline`; `namespace a::b {` gives
+   one opening per component with one head and one brace.
+   *Liveness.* `position_liveness` lists every entered instance in unit
+   order, live or dead, with the outermost non-taken arm
+   (`CutOrder::Encloses`) for a dead one, using step 1's liveness rule, and
+   flags input
+   read through a precompiled prefix or an imported or builtin buffer.
+
+   For a set `U` of commands that read the same file bytes, the caller
+   accepts a cut only if `U` is its whole configuration set (C1), every
+   command answered (C2; a command with no answer blocks the cut, and a
+   missing answer is never "not live"), liveness is read from kiln (C3),
+   every command in which the position is live admits it with equal
+   witnesses (C4), and for an edit with several positions every command in
+   which any position is live admits all of them (C5). The cut is then
+   read exactly once in every command of `U` that reads it, at a member
+   boundary of the same opening tokens, outside any macro invocation,
+   directive or comment. Nothing is transferred between commands.
+   `placement_hazards` under A8 reports the A8 verdict and keeps the step-7
+   findings as records waived by `A8-observed-unit`.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,
