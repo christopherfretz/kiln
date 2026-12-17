@@ -3191,7 +3191,9 @@ The position must satisfy each step in order.
    inside a Phase-2 line splice in the gap, outside any comment or
    directive; WP-5270) give `UnknownText`. A gap that
    contains a module declaration without a recorded member extent also
-   gives `UnknownText`. A missing or unusable preprocessing record,
+   gives `UnknownText`. The diagnostic report names the cause of each
+   `UnknownText` (the `UnknownText` witness, WP-5420, under step 7's
+   multi-hazard mode below). A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
    `NoRecord`.
 7. **Configuration-invariant enclosing scope (WP-5217).** Certify only if,
@@ -4405,6 +4407,66 @@ The position must satisfy each step in order.
        header-summary category merging and separately from the cut's first
        blocking refusal. All diagnostic types implement `Display`. No PCH or
        BMI format changes.
+     - **`UnknownText` witness (diagnostic-only, WP-5420).** Every hazard
+       whose `reason` is `UnknownText` carries
+       `unknown_text: Option<UnknownTextWitness>` (`Some` exactly then, also
+       when waived), and `PlacementHazardReport::unknown_text_witness()`
+       returns the witness of the first blocking `UnknownText` hazard when
+       the verdict is `Err(UnknownText)` (`None` otherwise).
+       `placement_unknown_text_witness[_in]` and
+       `FrontEnd::placement_unknown_text_witness[_in]` return that witness
+       for a cut and options. A refusal of steps 1 to 6 or of the A8
+       observation is the report's single hazard and carries its witness
+       too. A witness never changes a verdict; every refusal stays a
+       refusal. `UnknownTextWitness { rule, class, gap, token }` records the
+       refusing `PlacementHazardRule` (`GapOrBoundary` for steps 1 to 6 and
+       for A8), the `UnknownTextClass`, the source gap that step 6 lexed
+       (`PlacementSite`: file and byte range) when the refusal comes from
+       it, and for the token-driven classes the first unaccounted live token
+       (`UnknownTextToken { site, spelling }`). The classes:
+       * Token-driven. `MacroInvocation { name }`: an outermost invocation
+         with a non-empty expansion that no member extent covers (step 6),
+         or an unstable macro mention (step 7 R2, R4 H3, A5).
+         `Pragma`: `#pragma`, `_Pragma` or `__pragma`. `StaticAssert`:
+         `static_assert` or `_Static_assert` without a member extent.
+         `UnindexedDeclaration { kind }`: a lexical member of the opening
+         whose location lies in the gap at or after the token, so it has no
+         member extent there. `ModuleDeclaration`: a module or import
+         declaration in the gap. `AttributeDeclaration`: `[[...]];`, which
+         declares nothing. `StraySemicolon`: a `;` the gap check refuses
+         (reserved: step 6 accepts every `;` that does not contain the
+         position, and a one-byte `;` never does).
+         `InvalidToken`: a live lexical error or a token that cannot begin a
+         C++ token. `LineSplice`: the position is inside a Phase-2 line
+         splice. `Directive { name }`: a live directive other than `#pragma`
+         that step 7 cannot accept. `IncludeNotAtBoundary`: an entered
+         `#include` whose header does not end at a declaration boundary
+         (R4 H4, or its A6 live conflict). `PasteProduct`: a `##` product
+         the A7 policy does not admit. `OtherToken`: any other live token.
+       * Structural, steps 1 to 6 (no token). `GapCrossesFiles`,
+         `NotCharBoundary`, `AtOutsideGap`, `OffsetPastEnd`, `ByteOrderMark`
+         (offset 0 of a file that starts with U+FEFF), `NoDeclExtents`.
+         `NotCharBoundary` is reached by an offset inside a UTF-8 sequence.
+         The gap forms of `GapCrossesFiles`, `NotCharBoundary` and
+         `AtOutsideGap` are defensive: the gap runs between member extents
+         of one instance that bracket the position, so they do not occur
+         today.
+       * Structural, step 7. `BmiImage`, `DefinedInMacro` (A1 without a
+         conditional witness), `NoExtentRow` (an opening on the walk has no
+         extent row), `OpeningOutsideInstance`, `InstanceNotScanned`,
+         `RowMismatch`, `HostedStdintArm` (the shipped `<stdint.h>`
+         freestanding arm without an admissible A6 receipt),
+         `PrefixBoundary`.
+       * Structural, A8. `PreprocessingError`, `UnstableFileName`,
+         `NoInstanceKey`, `UnidentifiableArm`, `InstanceNotUnique`,
+         `OpeningOutsideInstance`.
+       * `Unattributed`: a step 7 refusal without its own row. It is not
+         expected and is reported as a defect.
+       A step 7 token is read from the raising location's text: a `#` with
+       its directive name, an identifier, or one character. Step 6 reports
+       the first live token in lexing order; a comment or directive covering
+       the position still answers `InsideComment` or `InsideDirective`
+       first, as before.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.

@@ -69,12 +69,14 @@ pub use placement::{
     PasteProductClass, PasteSite, PasteSiteKind, PasteUnclosed, Placement, PlacementAssumptions,
     PlacementEvidence, PlacementHazard, PlacementHazardArm, PlacementHazardReport,
     PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite, PositionLiveness,
-    ScopeClaim, ScopeWitness, SkippedDefinitionKind, UnknownNeutralityReason, WaivedArmTarget,
-    WitnessOpening, external_macro_neutrality, external_macro_neutrality_with_options,
-    macro_name_status, non_neutral_external_macros, paste_closure, placement_admissible,
-    placement_admissible_in, placement_admissible_in_with_evidence,
-    placement_admissible_in_with_options, placement_admissible_with_evidence,
-    placement_admissible_with_options, placement_hazards, placement_hazards_in, position_liveness,
+    ScopeClaim, ScopeWitness, SkippedDefinitionKind, UnknownNeutralityReason, UnknownTextClass,
+    UnknownTextToken, UnknownTextWitness, WaivedArmTarget, WitnessOpening,
+    external_macro_neutrality, external_macro_neutrality_with_options, macro_name_status,
+    non_neutral_external_macros, paste_closure, placement_admissible, placement_admissible_in,
+    placement_admissible_in_with_evidence, placement_admissible_in_with_options,
+    placement_admissible_with_evidence, placement_admissible_with_options, placement_hazards,
+    placement_hazards_in, placement_unknown_text_witness, placement_unknown_text_witness_in,
+    position_liveness,
 };
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};

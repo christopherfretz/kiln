@@ -317,6 +317,13 @@ impl PlacementIndex {
         (i, i.checked_sub(1).is_some_and(|i| at < self.macros[i].span.hi))
     }
 
+    /// The outermost macro invocation that begins at `lo`, with whether its
+    /// expansion is empty (WP-5420, the `UnknownText` witness).
+    pub fn macro_invocation_at(&self, lo: Loc) -> Option<(Span, bool)> {
+        let i = self.macros.partition_point(|m| m.span.lo < lo);
+        self.macros.get(i).filter(|m| m.span.lo == lo).map(|m| (m.span, m.empty))
+    }
+
     /// Empty macro invocations wholly inside the gap. The caller's
     /// already-computed split lies in the gap, so finding the start and
     /// iterating the ranges take time linear in the gap itself.
