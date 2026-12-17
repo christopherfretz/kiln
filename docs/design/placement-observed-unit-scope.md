@@ -237,18 +237,30 @@ including the rule for a paste at the `#` of a continuing or closing conditional
 keyed by the path the command names the file by and its content, so the caller does not read "this
 unit never reads the header" from which buffers a unit holds. It reads the same source instances as
 `position_liveness`: `Entered` lists their keys; `NotEntered` is stated only when the record proves
-the command entered no file with that path (complete record, no preprocessing error, no precompiled
-input, no `#embed`, no other read file with the same path or the same bytes, no `#line` naming it
+the command entered no file with that path (complete record, no preprocessing error, preprocessing
+that ran to the end of the input, no precompiled input, no `#embed`, the path absent on disk or
+holding the caller's bytes, no other read file that is an alias of the path, no `#line` naming it
 or a file with its final path component); anything else is
-`Unknown` with its reason, which the caller treats as a missing answer (C2). A command that reads
+`Unknown` with its reason, which the caller treats as a missing answer (C2). A unit whose parser
+stopped at a fatal error (the error limit, `-Wfatal-errors`) never preprocessed the rest of its main
+file, so its record says `PpRecord::stopped_early` and every path is `Unknown(StoppedEarly)`;
+`position_liveness` refuses it with `UnknownText` and the placement queries (A8 included) with
+`NoRecord`, since the instances after the stop are missing. A command that reads
 the header only through `-include-pch` is `Unknown(Precompiled)`, and so is any command with a
 precompiled prefix for a file it does not show entered (`Unknown(RecordGap)` when the prefix's
 record was not carried). A header that was only probed
 (`__has_include`) or reached by an include in a skipped group is `NotEntered`: no text of it was
-read. The same path with other content is `Unknown(ContentMismatch)`. A read header that only
-shares the final path component (`a/Utils.h` against `b/Utils.h`) with other bytes does not block
-`NotEntered`: a second spelling of the same file has the same bytes, so the content check catches
-it. Path normalisation and the full rule set are in spec/ast.md §4.3.1.
+read. The same path with other content is `Unknown(ContentMismatch)`, and so is a path not entered
+whose file on disk holds other bytes than the caller's. Another read file is an alias of the path
+(`Unknown(PathAlias)`) when it has the same normalised path, the same bytes, or the same file
+identity on disk: the device and inode or the resolved path, from the load-time key the source
+manager recorded and from `stat` when the query runs, so a symbolic link, a hard link or another
+spelling on a case-insensitive file system is caught even after the file was rewritten. A read
+header that only shares the final path component (`a/Utils.h` against `b/Utils.h`) with other bytes
+and another identity does not block `NotEntered`. Where identity cannot be shown (a file read from
+disk that no longer resolves, a query path that is no readable regular file, no file identities off
+Unix) the answer is `Unknown(IdentityUnknown)`; a buffer made in memory read no file and is compared
+by name and bytes. Path normalisation and the full rule set are in spec/ast.md §4.3.1.
 
 The witness lists the namespace openings that enclose the cut. Step 4 already guarantees that all of
 them lie in the cut's own file instance and that the file is entered at translation-unit scope
@@ -321,8 +333,9 @@ An A8 answer refuses, with an existing reason, when its claim cannot be stated i
 can check:
 
 - any refusal of steps 1 to 6, unchanged, with its existing reason;
-- an incomplete record (`NoRecord`), or a preprocessing error anywhere in the command
-  (`UnknownText`): the observation is not the build's;
+- an incomplete record (`NoRecord`, including preprocessing that stopped early at a fatal error),
+  or a preprocessing error anywhere in the command (`UnknownText`): the observation is not the
+  build's;
 - a witness that cannot be stated (`UnknownText`): the head or `{` of an enclosing opening is not
   physical text of the live instance (a macro-made opening), the file has no stable name, or the
   live instance has no key.

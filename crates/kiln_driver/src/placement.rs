@@ -1588,6 +1588,11 @@ pub(crate) fn placement_admissible_lexical(
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
     check_record_flags(pp.gaps())?;
+    // Preprocessing that stopped at a fatal error left the rest of the
+    // unit out of the record (WP-5422).
+    if pp.stopped_early() {
+        return Err(R::NoRecord);
+    }
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(R::NoRecord)?;

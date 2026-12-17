@@ -4794,8 +4794,13 @@ The position must satisfy each step in order.
    as a fleet claim. The assumption set is exactly `A8-observed-unit`.
 
    An A8 answer refuses with the step 1 to 6 reason, unchanged; with
-   `NoRecord` when the record is incomplete; and with `UnknownText` when
-   the command had a preprocessing error anywhere, when the file has no
+   `NoRecord` when the record is incomplete, which includes a record whose
+   preprocessing stopped early (`PpRecord::stopped_early`: the parser
+   stopped reading tokens at a fatal error, such as the error limit or
+   `-Wfatal-errors`, so the rest of the main file and what it would
+   include were never preprocessed; step 1 refuses it for every scope,
+   WP-5422); and with `UnknownText` when the command had a preprocessing
+   error anywhere or stopped early, when the file has no
    stable name (empty, `-`, `<...>`, or shared by two file entries), when
    the live instance has no key, or when the head (`namespace`, or a
    leading `inline`) or `{` of an enclosing opening is not physical text
@@ -4821,7 +4826,10 @@ The position must satisfy each step in order.
    read through a precompiled prefix or an imported or builtin buffer.
    An inclusion that an include guard or `#pragma once` skips reads no
    text of the file, so it is not an entered instance: the position cannot
-   be live there, and it is not listed.
+   be live there, and it is not listed. `position_liveness` answers
+   `NoRecord` for a location-space or truncation gap and `UnknownText` for
+   a preprocessing error or a record whose preprocessing stopped early
+   (the instances after the stop are missing, WP-5422).
 
    *File entry (WP-5422).* `file_entry_liveness` answers, from the
    command's record (its source instances, as `position_liveness` reads
@@ -4837,31 +4845,80 @@ The position must satisfy each step in order.
      source text with that content, and no other file the command read has
      the same content; `keys` are its instance keys in unit order, all
      `entered`. It needs a usable record (no location-space or truncation
-     gap) and no preprocessing error, as `position_liveness`.
+     gap), no preprocessing error and preprocessing that did not stop
+     early, as `position_liveness`.
    - `NotEntered`: the record proves the command entered no file with that
      path, under any content. It needs, beyond the above, a record without
      any coverage gap, no precompiled input at all (no restored snapshot
      prefix, prefix main file, module image, imported header unit or
      partial location table: their files need not be in this command's
-     record), no `#embed` of the file, no other read file with the same
-     normalised path or the same content, and no `#line` directive or line
-     marker that names the path or a file with the same final path
-     component. A read file that only shares the final path component
-     (`a/Utils.h` against `b/Utils.h`) with other content is no alias: a
-     symbolic link or any other second spelling of the same file reads the
-     same bytes, so the content check catches it, while unrelated headers
-     that share a name in different directories do not turn a proof into
-     `Unknown`. A line marker carries a name but no bytes, and its name is
-     relative to whatever produced the text, so it cannot be checked by
-     content and stays fail-closed on the final path component.
+     record), no `#embed` of the file, the queried path absent on disk or
+     a regular file holding `content` (other bytes there are
+     `ContentMismatch`, even when no read buffer names the path), no other
+     read file that is an alias of the path (below), and no `#line`
+     directive or line marker that names the path or a file with the same
+     final path component. A line marker carries a name but no bytes, and
+     its name is relative to whatever produced the text, so it cannot be
+     checked by content or identity and stays fail-closed on the final
+     path component.
    - `Unknown(reason)` otherwise: `NoRecord`, `RecordGap`,
-     `PreprocessingError`, `UnstableName` (an empty, `-` or `<...>` path,
-     a path without a final file name such as `/`, or a name more than one
-     buffer has), `PathAlias`, `Precompiled` (the command reads the file,
-     or may read it, through precompiled input, including an inclusion
-     that skipped the file with no recorded entry), `ContentMismatch`
-     (entered with other content), `Embedded`, `LineDirective`,
-     `NoInstanceKey`.
+     `PreprocessingError`, `StoppedEarly` (preprocessing stopped early at
+     a fatal error, `PpRecord::stopped_early`: the record does not show the
+     rest of the main file; for every path, entered or not),
+     `UnstableName` (an empty, `-` or `<...>` path, a path without a final
+     file name such as `/`, or a name more than one buffer has),
+     `PathAlias`, `Precompiled` (the command reads the file, or may read
+     it, through precompiled input, including an inclusion that skipped
+     the file with no recorded entry), `ContentMismatch` (entered with
+     other content, or, for no entry, other bytes at the path on disk),
+     `Embedded`, `LineDirective`, `NoInstanceKey`, `IdentityUnknown` (a
+     file identity the proof needs cannot be shown, below).
+
+   *Aliases and file identity.* Another file the command read (entered,
+   read through precompiled input, or embedded) is an alias of the queried
+   path, and blocks both `Entered` and `NotEntered` with `PathAlias`, when
+   any of these holds:
+   1. the same normalised path;
+   2. the same content: its decoded text has `content`, or (for a file
+      that was not valid UTF-8) the bytes it was decoded from do;
+   3. the same file identity, read from the file system when the query
+      runs (`stat`, following symbolic links; Unix only). The query's
+      identity is the device and inode of the normalised path, its
+      resolved path (`realpath`) when it exists, or else its resolved
+      parent directory joined with its final component; for an entered
+      path also the load-time key the source manager recorded for the
+      matched buffer. A read buffer's identity is the load-time key the
+      source manager recorded when it opened the file
+      (`SourceManager::loaded_file_key`: device and inode, or the
+      canonical path) and the device and inode its path (as the command
+      line or the include search named it, joined onto the working
+      directory) resolves to now. Equal device and inode, or a load-time
+      canonical path equal to the query's normalised or resolved path,
+      make an alias: a symbolic link, a hard link and another spelling on
+      a case-insensitive file system all do, whatever their names and
+      even after the file was rewritten in place.
+
+   A file that only shares the final path component (`a/Utils.h` against
+   `b/Utils.h`) with other content and another identity is no alias, so
+   unrelated headers that share a name in different directories do not
+   turn a proof into `Unknown`.
+
+   The rule fails closed where identity is unknown (`IdentityUnknown`):
+   a read buffer that kiln read from disk (or that stands for a disk file,
+   such as a module file's recorded copy) whose path no longer resolves
+   on disk (deleted or moved since); the queried path existing as
+   something other than a readable regular file, or failing `stat` other
+   than with "not found"; a file an overlay created compared with a query
+   that does not exist on disk; and every disk-read buffer and query on a
+   target without file identities (not Unix). A buffer made in memory
+   (the predefines, the command line, a virtual file such as an in-memory
+   test input) read no file, so its identity is its name: it is an alias
+   only by path, by content, or when its name resolves on disk now to the
+   query's identity (or, for a query absent on disk, to the same resolved
+   spelling). A query path absent on disk can still be `NotEntered`: no
+   file there could have been read under another name unless a read
+   buffer's load-time key or resolved spelling names it, and a read
+   buffer that vanished fails closed as above.
 
    A header kiln looked up or lexed but never entered (a `__has_include`
    probe, an include in a skipped group, `InstanceKey::entered == false`)

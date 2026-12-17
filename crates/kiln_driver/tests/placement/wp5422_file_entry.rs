@@ -6,6 +6,7 @@
 //! `NotEntered`. A closed world of commands reading one header normally,
 //! only through a precompiled prefix, or not at all pins the three answers.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use kiln_ast::Ast;
@@ -22,8 +23,8 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::symbol::Interner;
 use kiln_source::{FileId, SourceManager};
 
-use super::scratch;
-use super::wp5412_scope::{COMPATS, file_of, run};
+use super::wp5412_scope::{COMPATS, file_of, fleet, observed, off32, run};
+use super::{R, before, scratch};
 
 const H: &str = "#ifndef H_H\n#define H_H\nnamespace n {\nvoid f();\n}\n#endif\n";
 
@@ -105,8 +106,14 @@ fn unit_without_the_header_is_not_entered() {
         run("wp5422-none", compat, &[], "int x;\n", &[("h.h", H)], false, |fe| {
             assert!(file_of(fe, "h.h").is_none(), "{compat}");
             assert_eq!(entry(fe, "h.h", H), FileEntryLiveness::NotEntered, "{compat}");
-            // Any content: no file with that path was entered.
-            assert_eq!(entry(fe, "h.h", "other"), FileEntryLiveness::NotEntered, "{compat}");
+            // Other content than the file at the path holds: the caller's
+            // bytes are not what a command reading the path reads, so no
+            // proof.
+            assert_eq!(
+                entry(fe, "h.h", "other"),
+                FileEntryLiveness::Unknown(U::ContentMismatch),
+                "{compat}"
+            );
         });
     }
 }
@@ -290,13 +297,20 @@ fn same_basename_in_another_directory_is_not_entered() {
             assert!(file_of(fe, "b/Utils.h").is_none(), "{compat}");
             assert!(entered(1)(&entry(fe, "a/Utils.h", A)), "{compat}");
             assert_eq!(entry(fe, "b/Utils.h", B), FileEntryLiveness::NotEntered, "{compat}");
-            // The bytes of the entered `a/Utils.h` under the other path:
-            // that could be the same file, so no proof.
+            // Not the bytes `b/Utils.h` holds on disk: no proof.
             assert_eq!(
                 entry(fe, "b/Utils.h", A),
+                FileEntryLiveness::Unknown(U::ContentMismatch),
+                "{compat}"
+            );
+            // The bytes of the entered `a/Utils.h` under a path with no
+            // file: that could be the same file, so no proof.
+            assert_eq!(
+                entry(fe, "c/Utils.h", A),
                 FileEntryLiveness::Unknown(U::PathAlias),
                 "{compat}"
             );
+            assert_eq!(entry(fe, "c/Utils.h", B), FileEntryLiveness::NotEntered, "{compat}");
         });
     }
 }
@@ -309,12 +323,26 @@ fn run_tree(
     files: &[(&str, &str)],
     inspect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
 ) {
+    run_tree_with(name, compat, unit, files, |_| {}, inspect);
+}
+
+/// [`run_tree`], with `setup` run on the directory after the files are
+/// written (to add links).
+fn run_tree_with(
+    name: &str,
+    compat: &str,
+    unit: &str,
+    files: &[(&str, &str)],
+    setup: impl FnOnce(&Path),
+    inspect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+) {
     let dir = scratch::scratch(name);
     for (path, text) in files {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    setup(&dir);
     std::fs::write(dir.join("unit.cpp"), unit).unwrap();
     let mut opts = FrontEndOptions::default();
     opts.working_directory = Some((*dir).clone());
@@ -325,6 +353,226 @@ fn run_tree(
     let res = run_front_end("kiln++", &argv, opts, inspect).unwrap();
     assert_eq!(res.errors, 0, "{name} {compat}");
     res.value.unwrap();
+}
+
+/// The directory of the command's working directory.
+fn work_dir(fe: &FrontEnd<'_, '_>) -> std::path::PathBuf {
+    fe.sm.work_dir().dir().unwrap().to_path_buf()
+}
+
+const EDITED: &str = "#ifndef H_H\n#define H_H\nnamespace n {\nvoid f();\nvoid g();\n}\n#endif\n";
+
+/// A symbolic link `alias.h -> h.h`, included as `alias.h`: the query by
+/// `h.h` is never `NotEntered`. With other bytes than `h.h` holds:
+/// `ContentMismatch`; with its bytes: `PathAlias` (same bytes, same
+/// file). After `h.h` is rewritten in place, the read buffer has the old
+/// bytes and another name, and only the file identity (device and inode)
+/// ties it to `h.h`: still `PathAlias`.
+#[cfg(unix)]
+#[test]
+fn symlink_alias_is_unknown() {
+    for compat in COMPATS {
+        let unit = "#include \"alias.h\"\n";
+        let link = |dir: &Path| std::os::unix::fs::symlink("h.h", dir.join("alias.h")).unwrap();
+        run_tree_with("wp5422-symlink", compat, unit, &[("h.h", H)], link, |fe| {
+            assert!(file_of(fe, "h.h").is_none(), "{compat}: one buffer, named alias.h");
+            assert!(entered(1)(&entry(fe, "alias.h", H)), "{compat}");
+            assert_eq!(
+                entry(fe, "h.h", EDITED),
+                FileEntryLiveness::Unknown(U::ContentMismatch),
+                "{compat}"
+            );
+            assert_eq!(entry(fe, "h.h", H), FileEntryLiveness::Unknown(U::PathAlias), "{compat}");
+            std::fs::write(work_dir(fe).join("h.h"), EDITED).unwrap();
+            assert_eq!(
+                entry(fe, "h.h", EDITED),
+                FileEntryLiveness::Unknown(U::PathAlias),
+                "{compat} rewritten"
+            );
+        });
+    }
+}
+
+/// A hard link `hl.h` of `h.h`, included as `hl.h`: the query by `h.h`
+/// is never `NotEntered`, before or after `h.h` is rewritten in place.
+#[test]
+fn hard_link_alias_is_unknown() {
+    for compat in COMPATS {
+        let unit = "#include \"hl.h\"\n";
+        let link = |dir: &Path| std::fs::hard_link(dir.join("h.h"), dir.join("hl.h")).unwrap();
+        run_tree_with("wp5422-hardlink", compat, unit, &[("h.h", H)], link, |fe| {
+            assert!(entered(1)(&entry(fe, "hl.h", H)), "{compat}");
+            assert_eq!(
+                entry(fe, "h.h", EDITED),
+                FileEntryLiveness::Unknown(U::ContentMismatch),
+                "{compat}"
+            );
+            assert_eq!(entry(fe, "h.h", H), FileEntryLiveness::Unknown(U::PathAlias), "{compat}");
+            std::fs::write(work_dir(fe).join("h.h"), EDITED).unwrap();
+            if cfg!(unix) {
+                assert_eq!(
+                    entry(fe, "h.h", EDITED),
+                    FileEntryLiveness::Unknown(U::PathAlias),
+                    "{compat} rewritten"
+                );
+            } else {
+                assert!(
+                    matches!(entry(fe, "h.h", EDITED), FileEntryLiveness::Unknown(_)),
+                    "{compat} rewritten"
+                );
+            }
+        });
+    }
+}
+
+/// On a case-insensitive file system (detected at run time; skipped on a
+/// case-sensitive one) `H.h` and `h.h` name one file: included as `H.h`,
+/// the query by `h.h` is never `NotEntered`.
+#[test]
+fn case_insensitive_spelling_is_unknown() {
+    let probe = scratch::scratch("wp5422-case-probe");
+    std::fs::write(probe.join("h.h"), H).unwrap();
+    if std::fs::metadata(probe.join("H.h")).is_err() {
+        eprintln!("case-sensitive file system: skipped");
+        return;
+    }
+    for compat in COMPATS {
+        let unit = "#include \"H.h\"\n";
+        run_tree("wp5422-case", compat, unit, &[("h.h", H)], |fe| {
+            assert_ne!(entry(fe, "h.h", H), FileEntryLiveness::NotEntered, "{compat}");
+            std::fs::write(work_dir(fe).join("h.h"), EDITED).unwrap();
+            assert_ne!(entry(fe, "h.h", EDITED), FileEntryLiveness::NotEntered, "{compat}");
+        });
+    }
+}
+
+/// A query path with no file on disk is compared by its normalised path,
+/// by content, and by the resolved path of its directory: `NotEntered`
+/// when nothing read matches. A file the command read from disk that no
+/// longer resolves there has no identity to compare: `IdentityUnknown`,
+/// never `NotEntered`. A path that is a directory is no file the caller can
+/// hold: `IdentityUnknown`.
+#[test]
+fn absent_query_path_and_vanished_buffers() {
+    for compat in COMPATS {
+        let unit = "#include \"g.h\"\n";
+        run_tree("wp5422-absent", compat, unit, &[("g.h", "int g_v;\n"), ("sub/s.h", H)], |fe| {
+            assert_eq!(entry(fe, "absent.h", H), FileEntryLiveness::NotEntered, "{compat}");
+            assert_eq!(
+                entry(fe, "sub", H),
+                FileEntryLiveness::Unknown(U::IdentityUnknown),
+                "{compat} directory"
+            );
+            std::fs::remove_file(work_dir(fe).join("g.h")).unwrap();
+            assert_eq!(
+                entry(fe, "absent.h", H),
+                FileEntryLiveness::Unknown(U::IdentityUnknown),
+                "{compat} vanished"
+            );
+            // The entered file itself still answers from the record.
+            assert!(entered(1)(&entry(fe, "g.h", "int g_v;\n")), "{compat}");
+        });
+    }
+}
+
+/// The parser stops reading tokens at a fatal error (the error limit,
+/// `-Wfatal-errors`): the rest of the main file is never preprocessed, so a
+/// header it would include shows no entry. The record says preprocessing
+/// stopped early, and every path answers `Unknown(StoppedEarly)`, never
+/// `NotEntered`, nor `Entered` with too few keys. One error without a
+/// fatal one leaves the record complete.
+#[test]
+fn fatal_stop_is_stopped_early() {
+    const BARE: &str = "int bare_v;\n";
+    let stopped = |fe: &FrontEnd<'_, '_>, unit: &str, ctx: &str| {
+        let pp = fe.pp.record().unwrap();
+        assert!(pp.stopped_early() && !pp.has_preprocessing_error(), "{ctx}");
+        for (path, text) in [("h.h", H), ("unit.cpp", unit), ("absent.h", H)] {
+            assert_eq!(
+                entry(fe, path, text),
+                FileEntryLiveness::Unknown(U::StoppedEarly),
+                "{ctx} {path}"
+            );
+        }
+    };
+    for compat in COMPATS {
+        let unit = "int a = nope1;\nint b = nope2;\n#include \"h.h\"\nint c = FROM_H;\n";
+        run("wp5422-limit", compat, &["-ferror-limit=1"], unit, &[("h.h", H)], true, |fe| {
+            stopped(fe, unit, &format!("{compat} -ferror-limit=1"));
+        });
+        let mut many: String = (0..25).map(|i| format!("int a{i} = nope{i};\n")).collect();
+        many.push_str("#include \"h.h\"\n");
+        run("wp5422-limit-default", compat, &[], &many, &[("h.h", H)], true, |fe| {
+            stopped(fe, &many, &format!("{compat} default limit"));
+        });
+        let one = "int a = nope1;\n#include \"h.h\"\n";
+        run("wp5422-fatal-errors", compat, &["-Wfatal-errors"], one, &[("h.h", H)], true, |fe| {
+            stopped(fe, one, &format!("{compat} -Wfatal-errors"));
+        });
+        // Control: one error, no fatal one: the header is entered.
+        run("wp5422-one-error", compat, &[], one, &[("h.h", H)], true, |fe| {
+            let pp = fe.pp.record().unwrap();
+            assert!(!pp.stopped_early(), "{compat}");
+            assert!(entered(1)(&entry(fe, "h.h", H)), "{compat}");
+        });
+        // The second entry of an unguarded header is cut off: no
+        // `Entered` with one key, and `position_liveness` refuses.
+        let twice = "#include \"b.h\"\nint a = nope1;\nnamespace m {\n#include \"b.h\"\n}\n";
+        run(
+            "wp5422-undercount",
+            compat,
+            &["-Wfatal-errors"],
+            twice,
+            &[("b.h", BARE)],
+            true,
+            |fe| {
+                let pp = fe.pp.record().unwrap();
+                assert!(pp.stopped_early(), "{compat}");
+                assert_eq!(
+                    entry(fe, "b.h", BARE),
+                    FileEntryLiveness::Unknown(U::StoppedEarly),
+                    "{compat}"
+                );
+                let file = file_of(fe, "b.h").unwrap();
+                assert_eq!(
+                    position_liveness(fe.ast, fe.sm, pp, file, 0),
+                    Err(R::UnknownText),
+                    "{compat}"
+                );
+            },
+        );
+    }
+}
+
+/// An A8 query on a unit whose preprocessing stopped at a fatal error
+/// refuses (the record does not cover the unit: `NoRecord` from step 1,
+/// before the A8 gate's `UnknownText`), and so do the fleet answer and
+/// `position_liveness`.
+#[test]
+fn a8_query_on_fatal_stop_refuses() {
+    const SRC: &str = "namespace n {\nvoid a();\nvoid b();\n}\nint x = nope;\nint y = 0;\n";
+    for compat in COMPATS {
+        run("wp5422-a8-stop", compat, &["-Wfatal-errors"], SRC, &[], true, |fe| {
+            let pp = fe.pp.record().unwrap();
+            assert!(pp.stopped_early(), "{compat}");
+            let main = fe.main_file.unwrap();
+            let at = before(SRC, "void b();");
+            assert_eq!(observed(fe, main, at, None), Err(R::NoRecord), "{compat}");
+            assert_eq!(fleet(fe, main, at), Err(R::NoRecord), "{compat}");
+            assert_eq!(
+                position_liveness(fe.ast, fe.sm, pp, main, off32(at)),
+                Err(R::UnknownText),
+                "{compat}"
+            );
+        });
+        // The same unit without the error admits the cut.
+        let ok = SRC.replace("nope", "1");
+        run("wp5422-a8-ok", compat, &["-Wfatal-errors"], &ok, &[], false, |fe| {
+            let main = fe.main_file.unwrap();
+            let at = before(&ok, "void b();");
+            assert!(observed(fe, main, at, None).is_ok(), "{compat}");
+        });
+    }
 }
 
 /// `#embed` reads the bytes of a file without entering it: `Unknown`.

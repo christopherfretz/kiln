@@ -8576,6 +8576,7 @@ fn check_config_scope<'a>(
     if (full.is_err() || sink.as_ref().is_some_and(|s| s.first_refusal.is_some()))
         && options.a6_observed_configurations
         && !pp.has_preprocessing_error()
+        && !pp.stopped_early()
     {
         if let Some(s) = sink.as_deref_mut() {
             *s = HazardSink::new(sm, pp);

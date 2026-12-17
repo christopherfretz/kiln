@@ -235,7 +235,9 @@ pub struct ObservedPlacement {
 /// # Errors
 /// [`PlacementReason::NotInUnit`] for a file the source manager does not
 /// know, [`PlacementReason::UnknownText`] for an offset past the end of the
-/// file, a command with a preprocessing error or an instance without a key,
+/// file, a command with a preprocessing error or whose preprocessing stopped
+/// early at a fatal error ([`PpRecord::stopped_early`]), or an instance
+/// without a key,
 /// and [`PlacementReason::NoRecord`] for an unusable record. A command
 /// without an answer is never one in which the position is dead.
 pub fn position_liveness(
@@ -250,7 +252,7 @@ pub fn position_liveness(
         return Err(PlacementReason::UnknownText);
     }
     check_record_flags(pp.gaps())?;
-    if pp.has_preprocessing_error() {
+    if pp.has_preprocessing_error() || pp.stopped_early() {
         return Err(PlacementReason::UnknownText);
     }
     let index = ast
@@ -275,7 +277,8 @@ pub enum FileEntryLiveness {
     /// skipped group, an include skipped by its guard or `#pragma once`
     /// after an entry), but no text of it was read as part of the unit.
     /// Files in other directories that share its final path component do
-    /// not stand in the way when their content differs.
+    /// not stand in the way when their content and their file identity
+    /// differ.
     NotEntered,
     /// The record cannot show either. A caller must not read this as
     /// [`FileEntryLiveness::NotEntered`].
@@ -294,15 +297,22 @@ pub enum FileEntryUnknown {
     RecordGap,
     /// The command has a preprocessing error.
     PreprocessingError,
+    /// Preprocessing stopped early: the parser stopped reading tokens at a
+    /// fatal error (the error limit, `-Wfatal-errors`, any fatal
+    /// diagnostic), so the record does not show the rest of the main file
+    /// or what it would have included ([`PpRecord::stopped_early`]).
+    StoppedEarly,
     /// The path is no stable name: empty, `-`, a synthetic `<...>` name or
     /// a path without a final file name (`/`, `..`), or more than one
     /// buffer of the command has it.
     UnstableName,
     /// Another file the command read could be the same file under another
-    /// name: it has the same content (any second spelling of a file, such as
-    /// a symbolic link, reads the same bytes), or the same normalised path.
-    /// A file that only shares the final path component, with other
-    /// content, is no alias.
+    /// name: the same normalised path, the same content (decoded text or
+    /// bytes), or the same file identity on disk (device and inode, or the
+    /// resolved path: a symbolic link, a hard link, another spelling on a
+    /// case-insensitive file system). A file that only shares the final
+    /// path component, with other content and another identity, is no
+    /// alias.
     PathAlias,
     /// The command reads the file, or may read it, through precompiled
     /// input: a PCH or snapshot prefix, a module image, an imported header
@@ -321,6 +331,12 @@ pub enum FileEntryUnknown {
     LineDirective,
     /// An entered instance has no instance key.
     NoInstanceKey,
+    /// A file identity that the proof needs cannot be shown: a file the
+    /// command read from disk no longer resolves on disk (deleted or
+    /// moved), the queried path exists but is no readable regular file, a
+    /// file an overlay created is compared with a path that does not
+    /// exist, or the target has no file identity (not Unix).
+    IdentityUnknown,
 }
 
 /// Whether the command entered the file named `path` with content
@@ -335,12 +351,16 @@ pub enum FileEntryUnknown {
 /// search named it, as [`InstanceKey::file`].
 ///
 /// Fails closed: [`FileEntryLiveness::NotEntered`] needs a complete record
-/// without a preprocessing error, no precompiled input, no `#embed` of the
-/// file, no other read file with the same normalised path or the same
-/// content (a file sharing only the final path component is no alias), and
-/// no line directive whose name has the same final path component (a line
+/// without a preprocessing error that ran to the end of the input, no
+/// precompiled input, no `#embed` of the file, the queried path absent on
+/// disk or holding `content`, no other read file that could be the same
+/// file (same normalised path, same content, or same file identity on
+/// disk; a file sharing only the final path component is no alias), and no
+/// line directive whose name has the same final path component (a line
 /// marker carries no bytes to compare); anything else not proved is
-/// [`FileEntryLiveness::Unknown`].
+/// [`FileEntryLiveness::Unknown`]. File identity is read from the file
+/// system when the query runs (Unix only; elsewhere it is unknown, which
+/// fails closed); see spec/ast.md §4.3.1 for the exact rule.
 #[must_use]
 pub fn file_entry_liveness(
     ast: &Ast,
@@ -369,6 +389,9 @@ fn entry_liveness(
     }
     if pp.has_preprocessing_error() {
         return Err(U::PreprocessingError);
+    }
+    if pp.stopped_early() {
+        return Err(U::StoppedEarly);
     }
     let query = normalized_name(sm, path).ok_or(U::UnstableName)?;
     if query.file_name().is_none() {
@@ -417,8 +440,11 @@ fn entry_liveness(
             if FileContentId::of(sm, file) != Some(content) {
                 return Err(U::ContentMismatch);
             }
-            if others.iter().any(|&f| has_content(sm, f, content)) {
-                return Err(U::PathAlias);
+            let target = Identity::of_query(&query).with_loaded(sm, file);
+            for &other in &others {
+                if has_content(sm, other, content) || target.aliases(sm, other)? {
+                    return Err(U::PathAlias);
+                }
             }
             let counts = InstanceCounts::new(sm, index);
             return bases
@@ -438,9 +464,10 @@ fn entry_liveness(
 }
 
 /// Proves that the command entered no file named `query` from anywhere: a
-/// complete record, no precompiled input, no read file (`others`) with the
-/// same path or the same bytes, and no line directive naming a file with the
-/// same final path component.
+/// complete record, no precompiled input, the query path absent on disk or
+/// holding `content`, no read file (`others`) with the same path, the same
+/// bytes or the same file identity, and no line directive naming a file
+/// with the same final path component.
 fn prove_not_entered(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -466,13 +493,26 @@ fn prove_not_entered(
     {
         return Err(U::Precompiled);
     }
-    // A read file is another name for the queried file only when it has the
-    // same path or the same bytes: a symbolic link or other second spelling
-    // of the file reads the same bytes, so a same final path component alone
-    // (`a/Utils.h` against `b/Utils.h`) is no alias.
+    // The file the caller holds is the one on disk at the path: other
+    // bytes there mean the caller's content is not what a command reading
+    // the path would read, so no proof (a buffer under another name may
+    // still have read those bytes).
+    let target = Identity::of_query(query);
+    match &target.disk {
+        QueryDisk::Absent => {}
+        QueryDisk::File { content: on_disk, .. } if *on_disk == content => {}
+        QueryDisk::File { .. } => return Err(U::ContentMismatch),
+        QueryDisk::Unknown => return Err(U::IdentityUnknown),
+    }
+    // A read file is another name for the queried file when it has the
+    // same path, the same bytes or the same file identity on disk; a same
+    // final path component alone (`a/Utils.h` against `b/Utils.h`) is no
+    // alias.
     let same_path = |name: &str| normalized_name(sm, name).is_some_and(|n| n == query);
-    if others.iter().any(|&f| same_path(sm.file_name(f)) || has_content(sm, f, content)) {
-        return Err(U::PathAlias);
+    for &f in others {
+        if same_path(sm.file_name(f)) || has_content(sm, f, content) || target.aliases(sm, f)? {
+            return Err(U::PathAlias);
+        }
     }
     // A line marker carries a name but no bytes, and its name is relative
     // to the working directory of whatever produced the text, so it stays
@@ -489,12 +529,165 @@ fn prove_not_entered(
     Ok(())
 }
 
-/// Whether `file` holds `content`; the length is compared first, so most
-/// files are not hashed.
+/// Whether `file` holds `content`, as decoded text or as the bytes it was
+/// decoded from; the length is compared first, so most files are not
+/// hashed.
 fn has_content(sm: &SourceManager, file: FileId, content: FileContentId) -> bool {
-    sm.is_loaded(file)
-        && sm.file_len(file) == Some(content.len)
-        && FileContentId::of(sm, file) == Some(content)
+    if !sm.is_loaded(file) {
+        return false;
+    }
+    if sm.file_len(file) == Some(content.len) && FileContentId::of(sm, file) == Some(content) {
+        return true;
+    }
+    !sm.load_report(file).is_clean()
+        && sm.original_bytes(file).is_some_and(|b| {
+            u32::try_from(b.len()) == Ok(content.len)
+                && kiln_source::hash::content_hash(&b) == content.hash
+        })
+}
+
+/// What the file system shows at the queried path when the query runs.
+enum QueryDisk {
+    /// Nothing: no file and no directory entry resolves there.
+    Absent,
+    /// A regular file with this identity and decoded content.
+    File {
+        /// Device and inode.
+        id: (u64, u64),
+        /// The decoded text's `FileContentId`.
+        content: FileContentId,
+    },
+    /// Something that is no readable regular file, an error other than
+    /// "not found", or a target without file identities.
+    Unknown,
+}
+
+/// The identity facts of the queried file: its normalised path, the
+/// resolved path (the file's own when it exists, else its resolved parent
+/// directory joined with its final component), what is on disk, and the
+/// load-time key of the buffer that matched the path (entered files only).
+struct Identity {
+    lexical: PathBuf,
+    resolved: Option<PathBuf>,
+    disk: QueryDisk,
+    loaded: Option<kiln_source::LoadedFileKey>,
+}
+
+impl Identity {
+    fn of_query(query: &Path) -> Self {
+        let disk = query_disk(query);
+        let resolved = match disk {
+            QueryDisk::File { .. } => std::fs::canonicalize(query).ok(),
+            QueryDisk::Absent | QueryDisk::Unknown => resolved_spelling(query),
+        };
+        Identity { lexical: query.to_path_buf(), resolved, disk, loaded: None }
+    }
+
+    fn with_loaded(mut self, sm: &SourceManager, file: FileId) -> Self {
+        self.loaded = sm.loaded_file_key(file);
+        self
+    }
+
+    fn id(&self) -> Option<(u64, u64)> {
+        match (&self.disk, &self.loaded) {
+            (QueryDisk::File { id, .. }, _) => Some(*id),
+            (_, Some(kiln_source::LoadedFileKey::Disk(dev, ino))) => Some((*dev, *ino)),
+            _ => None,
+        }
+    }
+
+    fn is_path(&self, p: &Path) -> bool {
+        p == self.lexical
+            || self.resolved.as_deref() == Some(p)
+            || matches!(&self.loaded, Some(kiln_source::LoadedFileKey::Canonical(c)) if c == p)
+    }
+
+    /// Whether the read buffer `file` could be the queried file under
+    /// another name, by file identity: its load-time key or its identity
+    /// on disk now against the query's. `Err(IdentityUnknown)` when `file`
+    /// was read from disk but no longer resolves there, or is an overlay's
+    /// creation compared with a query that is not on disk. A buffer made
+    /// in memory (the predefines, a virtual file) read no file, so only a
+    /// name that resolves on disk now can make it one.
+    fn aliases(&self, sm: &SourceManager, file: FileId) -> Result<bool, FileEntryUnknown> {
+        use kiln_source::LoadedFileKey as K;
+        let loaded = sm.loaded_file_key(file);
+        match &loaded {
+            Some(K::Disk(dev, ino)) if self.id() == Some((*dev, *ino)) => return Ok(true),
+            Some(K::Canonical(p)) if self.is_path(p) => return Ok(true),
+            _ => {}
+        }
+        let created = matches!(loaded, Some(K::OverlayCreated(_)));
+        let in_memory = created
+            || (sm.file_origin(file) == kiln_source::FileOrigin::Virtual
+                && sm.file_matches_disk(file));
+        let Some(path) = sm.disk_path(file).or_else(|| normalized_name(sm, sm.file_name(file)))
+        else {
+            return if in_memory { Ok(false) } else { Err(FileEntryUnknown::IdentityUnknown) };
+        };
+        match disk_id(&path) {
+            Some(id) => Ok(self.id() == Some(id)),
+            None if created && self.id().is_none() => Err(FileEntryUnknown::IdentityUnknown),
+            None if in_memory => {
+                Ok(self.id().is_none()
+                    && resolved_spelling(&path).is_some_and(|p| self.is_path(&p)))
+            }
+            None => Err(FileEntryUnknown::IdentityUnknown),
+        }
+    }
+}
+
+/// The device and inode `path` resolves to, following symbolic links;
+/// `None` when it does not resolve, or off Unix.
+fn disk_id(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// What is at the queried path now. Off Unix, always unknown.
+fn query_disk(path: &Path) -> QueryDisk {
+    #[cfg(unix)]
+    {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::MetadataExt;
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return QueryDisk::Absent;
+            }
+            Err(_) => return QueryDisk::Unknown,
+        };
+        if !meta.is_file() {
+            return QueryDisk::Unknown;
+        }
+        let Ok(bytes) = std::fs::read(path) else { return QueryDisk::Unknown };
+        // Decoded as the source manager decodes a file: each maximal
+        // invalid UTF-8 sequence becomes U+FFFD.
+        let text = String::from_utf8_lossy(&bytes);
+        let Ok(len) = u32::try_from(text.len()) else { return QueryDisk::Unknown };
+        let content = FileContentId { len, hash: kiln_source::hash::content_hash(text.as_bytes()) };
+        QueryDisk::File { id: (meta.dev(), meta.ino()), content }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        QueryDisk::Unknown
+    }
+}
+
+/// `path` with its parent directory resolved (symbolic links followed),
+/// for a path that does not exist itself.
+fn resolved_spelling(path: &Path) -> Option<PathBuf> {
+    let parent = std::fs::canonicalize(path.parent()?).ok()?;
+    Some(parent.join(path.file_name()?))
 }
 
 /// Whether the record shows `file` read through precompiled input, as
@@ -543,7 +736,7 @@ pub(super) fn observe(
     opening: DeclId,
     outer: DeclId,
 ) -> Result<ObservedPlacement, PlacementReason> {
-    if pp.has_preprocessing_error() {
+    if pp.has_preprocessing_error() || pp.stopped_early() {
         return Err(PlacementReason::UnknownText);
     }
     let name = sm.file_name(file);

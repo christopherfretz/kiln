@@ -2436,6 +2436,16 @@ guard or once mark of the prefix; so are the prefix's condition
 reads, queries and stack events, and a `Pop` of a name pushed in the
 prefix has no `push_of`.
 
+Two record-level statuses sit beside the gaps (not in `gaps()`, carried
+with the record in the same flag byte): `has_preprocessing_error()`
+(WP-5344) when preprocessing emitted an error or fatal diagnostic, and
+`stopped_early()` (WP-5422) when the preprocessor's consumer stopped
+reading tokens before the end of the input. The parser does so at a
+fatal error (the error limit, `-Wfatal-errors`, any fatal diagnostic)
+and calls `Preprocessor::note_stopped_early`; the input is not drained,
+so the rest of the main file, and every file it would include, is not
+in the record. It is set even when only the end-of-file token was left.
+
 **Coverage (stage 3).** Recorded: the operands of every paste and
 `#__VA_OPT__`, and the argument of every `#x` (derived); the reads of
 every evaluated condition; every `__has_include` and feature query with
