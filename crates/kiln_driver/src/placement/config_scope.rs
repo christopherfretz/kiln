@@ -8446,6 +8446,7 @@ pub(crate) fn collect_config_scope_hazards(
             assumed_external_macros: ev.assumed_external_macros,
             assumed_observed_arms: ev.assumed_observed_arms,
             assumed_paste_products: ev.assumed_paste_products,
+            observed: None,
         })
     };
     PlacementHazardReport {
