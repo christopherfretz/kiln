@@ -7109,6 +7109,14 @@ impl Sema<'_, '_> {
         // A callee named by a `DeclRefExpr` before the call (clang's
         // non-overloaded name), not resolved by it.
         let callee_name = self.ignore_parens(callee);
+        // A dependent call keeps no candidate set for its callee
+        // (spec/ast.md §18.16.7).
+        if args_dep
+            && !self.written_walk_prov.pending_udir_candidates.is_empty()
+            && let Some(w) = self.pending_written_ref(callee_name)
+        {
+            self.written_call_dependent(w);
+        }
         let direct = self.ast.exprs.get(callee_name).kind() == ExprKind::DeclRefExpr;
         let dependent_lookup = self.dependent_callee_lookup(callee_name);
         // The winner was found only by argument-dependent lookup: the call

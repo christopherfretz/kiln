@@ -344,6 +344,9 @@ impl Sema<'_, '_> {
                 self.set_template_id_end(dep, end);
             }
             self.written_spec_call_dependent(dep);
+            if let Some(w) = wref {
+                self.written_call_dependent(w);
+            }
             self.propagate_selection_attempts(attempts);
             return Some(UnresolvedCall::Dependent(dep));
         }

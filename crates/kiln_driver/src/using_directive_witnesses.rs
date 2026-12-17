@@ -7,9 +7,9 @@ use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::ids::DeclId;
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::written_refs::{
-    QualLink, QualStep, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup, RefRole, RefUdirPath,
-    Route, RouteKind, RouteSetId, RouteState, SpecRefId, SubstKeyId, TokenLessId, TokenLessRole,
-    Unrecorded, WrittenRefId,
+    QualLink, QualStep, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup,
+    RefRole, RefUdirPath, Route, RouteKind, RouteSetId, RouteState, SpecRefId, SubstKeyId,
+    TokenLessId, TokenLessRole, Unrecorded, WrittenRefId,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
@@ -621,6 +621,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         {
             return;
         }
+        if self.recorded_candidates(q, row, set) {
+            return;
+        }
         if row.call == Call::Name {
             // A class member, built-in or qualified selection: lookup
             // stopped in a class, or the route set lists every candidate.
@@ -721,6 +724,40 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 }
             }
         }
+    }
+
+    /// Reads the recorded candidate routes through using-directives of a
+    /// call or operator row's unqualified lookup (spec/ast.md §18.16.7,
+    /// WP-5417). A per-specialization or substitution row uses its entry's:
+    /// a non-dependent name is bound at the definition. Each candidate
+    /// route through the directive to a moved declaration that the
+    /// selection did not find is a witness with `selected: false`. Returns
+    /// false when the set is missing or incomplete.
+    fn recorded_candidates(&mut self, q: &mut Query, row: &Row<'_>, set: RouteSetId) -> bool {
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        let cands = match row.lookup {
+            DirectiveLookup::TokenLess(id) => refs.token_less_udir_candidates(id),
+            DirectiveLookup::Definition { .. } => None,
+            _ => row.entry.and_then(|id| refs.udir_candidates(id)),
+        };
+        let Some(cands) = cands.filter(|&c| refs.route_flags_of(c) & ROUTES_COMPLETE != 0) else {
+            return false;
+        };
+        let same = |a: DeclId, b: DeclId| {
+            a == b || ast.first(ast.strip_shadow(a)) == ast.first(ast.strip_shadow(b))
+        };
+        let selection = refs.routes_of(set);
+        for route in refs.routes_of(cands) {
+            // The selection's own routes are reported from its route set.
+            if selection.iter().any(|s| same(s.found, route.found)) {
+                continue;
+            }
+            if let Some(path) = self.route_path(q, route) {
+                self.witness(q, row.lookup, route.found, path, false);
+            }
+        }
+        true
     }
 
     /// The nearest namespace that encloses both a namespace-scope

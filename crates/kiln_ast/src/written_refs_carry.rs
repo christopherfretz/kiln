@@ -24,6 +24,7 @@
 //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
+//! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
@@ -94,6 +95,11 @@ pub struct WrittenRefsSection {
     spec_udirs: Vec<((WrittenRefId, DeclId), DeclId)>,
     pattern_udir_paths: Vec<((WrittenRefId, DeclId), RefUdirPath)>,
     spec_ord_routes: Vec<((WrittenRefId, DeclId), RouteSetId)>,
+    /// The candidate routes through using-directives of non-dependent
+    /// calls and operators, sorted by entry (§18.16.7, WP-5417).
+    udir_candidates: Vec<(WrittenRefId, RouteSetId)>,
+    /// The same for live token-less selections, by their carried ids.
+    token_less_udir_candidates: Vec<(TokenLessId, RouteSetId)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
     /// Companion destructor `Type` rows linked to their primary destructor
@@ -274,6 +280,7 @@ impl WrittenRefs {
         let mut tl_remap = if self.subst.attempts_by_place.is_empty()
             && self.subst.token_less_made_by.is_empty()
             && self.subst.deduction_inputs.is_empty()
+            && self.token_less_udir_candidates.is_empty()
         {
             Vec::new()
         } else {
@@ -366,6 +373,16 @@ impl WrittenRefs {
             spec_udirs: sorted(&self.spec_udirs),
             pattern_udir_paths: sorted(&self.pattern_udir_paths),
             spec_ord_routes: sorted(&self.spec_ord_routes),
+            udir_candidates: sorted(&self.udir_candidates),
+            token_less_udir_candidates: {
+                let mut v: Vec<(TokenLessId, RouteSetId)> = self
+                    .token_less_udir_candidates
+                    .iter()
+                    .filter_map(|(&id, &rs)| Some((tl_remap.get(id.index()).copied()??, rs)))
+                    .collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
@@ -1165,6 +1182,12 @@ impl WrittenRefs {
                 .iter()
                 .all(|&((id, _), p)| entry_ok(id) && p != RefUdirPath::Absent)
             && s.spec_ord_routes.iter().all(|&((id, _), r)| entry_ok(id) && route_ok(Some(r)))
+            && s.udir_candidates.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.udir_candidates.iter().all(|&(id, r)| entry_ok(id) && route_ok(Some(r)))
+            && s.token_less_udir_candidates.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.token_less_udir_candidates
+                .iter()
+                .all(|&(id, r)| id.index() < s.token_less.len() && route_ok(Some(r)))
             && s.stmt_ord_routes.iter().all(|&(_, r)| route_ok(Some(r)))
             && s.stmt_pattern_origins.iter().all(|&(a, b)| a != b)
             && s.specs.iter().all(|r| entry_ok(r.entry) && set_ok(r.adl) && route_ok(r.routes));
@@ -1230,6 +1253,8 @@ impl WrittenRefs {
             spec_udirs: s.spec_udirs.into_iter().collect(),
             pattern_udir_paths: s.pattern_udir_paths.into_iter().collect(),
             spec_ord_routes: s.spec_ord_routes.into_iter().collect(),
+            udir_candidates: s.udir_candidates.into_iter().collect(),
+            token_less_udir_candidates: s.token_less_udir_candidates.into_iter().collect(),
             found_rows: s.found_rows,
             found_sets: s.found_sets,
             found_decls: s.found_decls,
@@ -4802,5 +4827,82 @@ mod tests {
         let mut check_ast = new_ast();
         let mut rd = Reader::new(&oob_bytes);
         assert!(check_ast.get_written_refs(&mut rd, (true, true), 0).is_err());
+    }
+
+    #[test]
+    fn udir_candidates_follow_rollback_compaction_and_validate() {
+        use crate::written_refs::{TokenLessCause, TokenLessRole, TokenLessSelection};
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        let oper = WrittenRef { role: RefRole::Operator, ..entry(RefQualifier::NONE) };
+        // Nothing is recorded while the table is off.
+        let rs = refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+        refs.set_on(true);
+        let w = refs.push(oper).unwrap();
+        refs.set_on(false);
+        refs.set_udir_candidates(w, rs);
+        assert_eq!(refs.udir_candidates(w), None);
+        refs.set_on(true);
+        let rs = refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+        refs.set_udir_candidates(w, rs);
+        let row = |loc, spec| TokenLessSelection {
+            cause: TokenLessCause::Decl(tu),
+            loc: Loc::from_raw(loc),
+            holder: Some(tu),
+            spec,
+            entity: None,
+            found: None,
+            udir: None,
+            adl: None,
+            routes: None,
+            index: 0,
+            role: TokenLessRole::RangeNe,
+            how: RefLookup::Builtin,
+            flags: 0,
+        };
+        let tl_dead = refs.push_token_less(row(1, Some(tu))).unwrap();
+        let tl_live = refs.push_token_less(row(2, None)).unwrap();
+        refs.set_token_less_udir_candidates(tl_dead, rs);
+        refs.set_token_less_udir_candidates(tl_live, rs);
+        // A rollback drops the sets of the rows it truncates.
+        let mark = refs.mark(ast.decls.len());
+        let refs = &mut ast.written_refs;
+        let gone = refs.push(oper).unwrap();
+        let tl_gone = refs.push_token_less(row(3, None)).unwrap();
+        refs.set_udir_candidates(gone, rs);
+        refs.set_token_less_udir_candidates(tl_gone, rs);
+        refs.truncate(mark);
+        assert_eq!(refs.udir_candidates(w), Some(rs));
+        assert_eq!(refs.udir_candidates(gone), None);
+        assert_eq!(refs.token_less_udir_candidates(tl_gone), None);
+        refs.drop_token_less_matching(0, |s| s.is_some());
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        assert_eq!(rd.remaining(), 0);
+        // The live token-less row is compacted from index 1 to 0.
+        let back = &back.written_refs;
+        assert_eq!(back.udir_candidates(w), Some(rs));
+        assert_eq!(back.token_less_udir_candidates(TokenLessId::from_index(0)), Some(rs));
+        assert_eq!(back.token_less_udir_candidates(TokenLessId::from_index(1)), None);
+
+        let refs = &ast.written_refs;
+        let mut bad = refs.section();
+        bad.udir_candidates.push((WrittenRefId::from_index(9), rs));
+        assert!(WrittenRefs::from_section(bad, true).is_err());
+        let mut bad = refs.section();
+        bad.udir_candidates.push((w, rs));
+        assert!(WrittenRefs::from_section(bad, true).is_err());
+        let mut bad = refs.section();
+        bad.token_less_udir_candidates.push((TokenLessId::from_index(5), rs));
+        assert!(WrittenRefs::from_section(bad, true).is_err());
+        let mut bad = refs.section();
+        let wild = RouteSetId::from_index(999);
+        bad.udir_candidates[0].1 = wild;
+        assert!(WrittenRefs::from_section(bad, true).is_err());
+        let _ = tl_live;
     }
 }

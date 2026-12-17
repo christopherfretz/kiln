@@ -1724,6 +1724,12 @@ pub struct WrittenRefs {
     /// Definition-time ordinary lookup routes of dependent pattern entries,
     /// keyed by `(entry, candidate_first_decl)` (§18.16, WP-3885).
     spec_ord_routes: HashMap<(WrittenRefId, DeclId), RouteSetId>,
+    /// The candidate routes through using-directives of the ordinary lookup
+    /// of a non-dependent call, operator or literal operator entry
+    /// (§18.16.7, WP-5417).
+    udir_candidates: HashMap<WrittenRefId, RouteSetId>,
+    /// The same for a token-less operator selection (§18.16.7, WP-5417).
+    token_less_udir_candidates: HashMap<TokenLessId, RouteSetId>,
     /// The using-directive in namespace `.0` that nominates `.1`, once
     /// looked up (§18.7.3).
     udir_cache: HashMap<(DeclId, DeclId), Option<DeclId>>,
@@ -5456,6 +5462,46 @@ impl WrittenRefs {
         self.spec_ord_routes.iter().map(|(&k, &v)| (k, v))
     }
 
+    /// Records the candidate routes through using-directives of the
+    /// ordinary lookup of non-dependent entry `id`: a call, operator or
+    /// literal operator (§18.16.7, WP-5417). `set` lists each route through
+    /// a directive to a declaration that the lookup found, selected or not,
+    /// and carries [`ROUTES_COMPLETE`] when the lookup proved every such
+    /// route. Nothing when off.
+    pub fn set_udir_candidates(&mut self, id: WrittenRefId, set: RouteSetId) {
+        if self.on {
+            self.udir_candidates.insert(id, set);
+        }
+    }
+
+    /// The candidate routes through using-directives of entry `id`'s
+    /// ordinary lookup, if recorded (§18.16.7, WP-5417).
+    #[inline]
+    pub fn udir_candidates(&self, id: WrittenRefId) -> Option<RouteSetId> {
+        if self.udir_candidates.is_empty() {
+            return None;
+        }
+        self.udir_candidates.get(&id).copied()
+    }
+
+    /// Records the candidate routes through using-directives of token-less
+    /// operator selection `id` ([`Self::set_udir_candidates`]).
+    pub fn set_token_less_udir_candidates(&mut self, id: TokenLessId, set: RouteSetId) {
+        if self.on {
+            self.token_less_udir_candidates.insert(id, set);
+        }
+    }
+
+    /// The candidate routes through using-directives of token-less
+    /// selection `id`'s ordinary lookup, if recorded (§18.16.7, WP-5417).
+    #[inline]
+    pub fn token_less_udir_candidates(&self, id: TokenLessId) -> Option<RouteSetId> {
+        if self.token_less_udir_candidates.is_empty() {
+            return None;
+        }
+        self.token_less_udir_candidates.get(&id).copied()
+    }
+
     // Stage 4: per-specialization entries (spec/ast.md §18.9).
 
     /// Remembers that the dependent entry `id` was made from the pattern
@@ -7121,6 +7167,7 @@ impl WrittenRefs {
                 }
             }
             self.token_less.truncate(tl);
+            self.token_less_udir_candidates.retain(|id, _| id.index() < tl);
             let k = self.token_less_pinned.partition_point(|&i| (i as usize) < tl);
             self.token_less_pinned.truncate(k);
         }
@@ -7182,6 +7229,7 @@ impl WrittenRefs {
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
         self.pattern_udir_paths.retain(|(id, _), _| id.index() < n);
         self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
+        self.udir_candidates.retain(|id, _| id.index() < n);
         let k = self.found_rows.partition_point(|&(id, _)| id.index() < n);
         self.found_rows.truncate(k);
         self.spec_pending.retain(|_, (id, _)| id.index() < n);
@@ -7551,7 +7599,12 @@ impl WrittenRefs {
         let qsteps = 2
             * size_of::<QualStep>() as u64
             * self.qual_paths.iter().map(|path| path.len() as u64).sum::<u64>();
-        let live = self.extra.len() as u64 * ext
+        let cand = (size_of::<(WrittenRefId, RouteSetId)>() as u64) * 2;
+        let cands = (self.udir_candidates.len() + self.token_less_udir_candidates.len()) as u64;
+        let cands_cap =
+            (self.udir_candidates.capacity() + self.token_less_udir_candidates.capacity()) as u64;
+        let live = cands * cand
+            + self.extra.len() as u64 * ext
             + self.udir_cache.len() as u64 * cache
             + self.adl_sets.len() as u64 * (set + key)
             + lists
@@ -7564,7 +7617,8 @@ impl WrittenRefs {
             + self.qual_path_index.len() as u64 * qkey
             + qsteps
             + 2 * rlists;
-        let reserved = self.extra.capacity() as u64 * ext
+        let reserved = cands_cap * cand
+            + self.extra.capacity() as u64 * ext
             + self.udir_cache.capacity() as u64 * cache
             + self.adl_sets.capacity() as u64 * set
             + self.adl_index.capacity() as u64 * key
