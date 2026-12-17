@@ -383,16 +383,6 @@ namespace user { namespace mason { constexpr int f(char*) { return 3; } }
 static_assert(user::inner::g() == 1);
 ";
     std::fs::write(&hidden, hidden_src).unwrap();
-    // The same through a directive of an unnamed namespace: the recorded
-    // candidates show that ordinary lookup reached `mason::f`.
-    let unnamed = dir.join("unnamed.cpp");
-    let unnamed_src = "
-namespace other { struct S {}; constexpr int f(S, double) { return 1; } }
-namespace mason { constexpr int f(char*) { return 3; } }
-namespace { using namespace mason; }
-static_assert(f(other::S{}, 0) == 1);
-";
-    std::fs::write(&unnamed, unnamed_src).unwrap();
     // Lookup stops in `deeper`, before the directive's names appear.
     let stopped = dir.join("stopped.cpp");
     let stopped_src = "
@@ -429,19 +419,6 @@ static_assert(w.x == 3);
             assert_eq!((w.found, w.moved, w.selected), (moved[0], moved[0], false));
             assert_eq!(w.path, [d]);
             assert_eq!(exact(query(fe, &[], d)), []);
-        });
-        parse(&unnamed, compat, |fe| {
-            let moved = members(fe, &["mason"], "f");
-            let d = directive(fe, unnamed_src, "using namespace mason", "mason");
-            let call = at(fe, unnamed_src, "f(other::S{}, 0)", "f", RefRole::Expr);
-            let witnesses = exact(query(fe, &moved, d));
-            assert_eq!(witnesses.len(), 1, "{witnesses:?}");
-            let w = &witnesses[0];
-            assert_eq!(w.lookup, DirectiveLookup::Written(call));
-            assert_eq!((w.found, w.moved, w.selected), (moved[0], moved[0], false));
-            // The route starts with the unnamed namespace's implicit directive.
-            assert_eq!(w.path.len(), 2);
-            assert_eq!(w.path.last(), Some(&d));
         });
         parse(&stopped, compat, |fe| {
             let moved = members(fe, &["user", "mason"], "f");
@@ -481,6 +458,37 @@ static_assert(w.x == 3);
             let w = &witnesses[0];
             assert_eq!(w.lookup, DirectiveLookup::Written(op));
             assert_eq!((w.found, w.moved, w.selected), (plus[0], plus[0], false));
+        });
+    }
+}
+
+#[test]
+fn reports_unselected_candidates_through_an_unnamed_namespace() {
+    let dir = scratch("directive-witness-candidates-unnamed");
+    // The hidden-overload case through the directive of an unnamed namespace,
+    // from outside it: the recorded candidates show that ordinary lookup
+    // reached `mason::f`.
+    let unnamed = dir.join("unnamed.cpp");
+    let unnamed_src = "
+namespace other { struct S {}; constexpr int f(S, double) { return 1; } }
+namespace mason { constexpr int f(char*) { return 3; } }
+namespace { using namespace mason; }
+static_assert(f(other::S{}, 0) == 1);
+";
+    std::fs::write(&unnamed, unnamed_src).unwrap();
+    for compat in [19, 22] {
+        parse(&unnamed, compat, |fe| {
+            let moved = members(fe, &["mason"], "f");
+            let d = directive(fe, unnamed_src, "using namespace mason", "mason");
+            let call = at(fe, unnamed_src, "f(other::S{}, 0)", "f", RefRole::Expr);
+            let witnesses = exact(query(fe, &moved, d));
+            let [w] = &witnesses[..] else { panic!("{witnesses:?}") };
+            assert_eq!(
+                (w.lookup, w.found, w.moved),
+                (DirectiveLookup::Written(call), moved[0], moved[0])
+            );
+            // The route starts with the unnamed namespace's implicit directive.
+            assert!(!w.selected && w.path.len() == 2 && w.path.last() == Some(&d), "{w:?}");
         });
     }
 }
