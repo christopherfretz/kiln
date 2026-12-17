@@ -1,4 +1,5 @@
-//! Using-declarator provenance ([namespace.udecl], [basic.lookup], [basic.lookup.argdep], [enum.udecl]).
+//! Using-declarator provenance and using-directive witnesses ([namespace.udecl],
+//! [namespace.udir], [basic.lookup], [basic.lookup.argdep], [enum.udecl]).
 
 #![forbid(unsafe_code)]
 
@@ -530,3 +531,5 @@ static_assert(D::sf(2) == 1);
 
 #[path = "using_declaration_routes/dependent.rs"]
 mod dependent;
+#[path = "using_declaration_routes/directive_witness.rs"]
+mod directive_witness;

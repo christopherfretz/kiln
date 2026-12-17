@@ -450,3 +450,282 @@ fn namespace_friends_keep_one_key_when_instantiation_changes_order() {
         assert_eq!(read(&pre), read(&post));
     }
 }
+
+// Reduced from real code (WP-5411): qualified calls of a namespace's overload
+// set with type-dependent arguments, as in library headers (`llvm::sort(r,
+// lambda)`, `llvm::bit_width<T>(v - 1u)`, `llvm::make_range(begin(), end())` in
+// a class template member). The qualified name suppresses argument-dependent
+// lookup ([basic.lookup.argdep]/1), so the set qualified lookup finds at the
+// definition ([basic.lookup.qual], [namespace.qual], [temp.res.general]/1) is
+// the whole set every instantiation resolves over.
+const OVERLOAD_SETS: &str = "namespace lib {
+void nt(int);
+void nt(long);
+void one(int);
+template <class T> int bit_width(T);
+template <int A, class T> int aligned(T);
+template <class It> void sort(It, It);
+template <class C> void sort(C &&);
+template <class It, class Cmp> void sort(It, It, Cmp);
+template <class C, class Cmp> void sort(C &&, Cmp);
+template <class T> struct range { range(T, T); };
+template <class T> range<T> make_range(T, T);
+template <class T> range<T> make_range(range<T>);
+namespace support { namespace endian {
+template <class T> void write(T);
+template <class T, class U> void write(T, U);
+} }
+inline namespace v1 { template <class T> void inl(T); }
+template <class... A> int pack(A...);
+namespace detail { template <class... A> int join(A &&...); }
+namespace m { void lu(int); }
+namespace n { using m::lu; void lu(long); }
+template <class T> struct cycle {
+  T *block_begin() const;
+  T *block_end() const;
+  range<T *> blocks() const { return lib::make_range(block_begin(), block_end()); }
+};
+}
+namespace en = lib::support::endian;
+template <class T> T bit_ceil(T v) { return T(1) << lib::bit_width<T>(v - 1u); }
+template <class T, class... A> void use(T t, T *r, A &&...a) {
+  lib::nt(t);
+  lib::one(t);
+  lib::aligned<8>(t);
+  lib::sort(r, [&](const T &x, const T &y) { return &x < &y; });
+  en::write(t);
+  lib::support::endian::write(t, t);
+  lib::inl(t);
+  lib::v1::inl(t);
+  lib::pack(a...);
+  lib::detail::join(static_cast<A &&>(a)...);
+  lib::n::lu(t);
+  ::lib::nt(t);
+}
+namespace lib { void nt(char); }
+namespace lib::n { void lu(char); }
+namespace lib::m { void lu(char); }
+void inst() {
+  bit_ceil(5u);
+  char c[2];
+  use(c[0], c, 1, 2L);
+  lib::cycle<int>{}.blocks();
+}
+";
+
+#[test]
+fn qualified_dependent_calls_answer_their_namespace_overload_sets() {
+    let dir = scratch("candidate-overload-sets");
+    let path = dir.join("sets.cpp");
+    std::fs::write(&path, OVERLOAD_SETS).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let ast = fe.ast;
+            let key = |d| decl_identity_key(ast, fe.sm, d, None).unwrap();
+            let scope = |path: &[&str]| path.iter().fold(ast.tu, |s, n| lookup(ast, s, n));
+            // Every declaration of `name` in `path` at the end of the unit.
+            let all = |path: &[&str], name: &str| -> Vec<DeclId> {
+                let name = DeclName::ident(ast.symbols().intern(name));
+                ast.lookup_local(scope(path), name).to_vec()
+            };
+            // Those declared before the definition of `use`.
+            let defined = OVERLOAD_SETS.find("template <class T, class... A>").unwrap();
+            let visible = |path: &[&str], name: &str| -> Vec<DeclId> {
+                let at = |d: DeclId| fe.sm.offset_of(ast.decls.get(d).loc()).unwrap().1;
+                all(path, name).into_iter().filter(|&d| (at(d) as usize) < defined).collect()
+            };
+            let keys = |decls: &[DeclId]| {
+                let mut keys: Vec<_> = decls.iter().map(|&d| key(ast.strip_shadow(d))).collect();
+                keys.sort_unstable();
+                keys
+            };
+            let decl_keys =
+                |set: &[CandidateKeys]| set.iter().map(|c| c.0.clone()).collect::<Vec<_>>();
+            let set = |suffix: &str, name: &str| closed(at(fe, OVERLOAD_SETS, suffix, name, None));
+
+            // Qualified, non-template: several overloads give the set, one
+            // function is bound at the definition. Overloads declared after
+            // the definition are not found ([temp.res.general]/1).
+            let nt = set("lib::nt(t);\n  lib::one", "nt");
+            assert_eq!(nt.len(), 2);
+            assert_eq!(all(&["lib"], "nt").len(), 3);
+            assert_eq!(decl_keys(&nt), keys(&visible(&["lib"], "nt")));
+            assert_eq!(set("::lib::nt(t);", "nt"), nt);
+            let one = at(fe, OVERLOAD_SETS, "lib::one(t);", "one", None);
+            let DefinitionCandidates::Resolved(one) = one else { panic!("{one:?}") };
+            assert_eq!(one.decl_key, key(lookup(ast, scope(&["lib"]), "one")));
+
+            // Template-ids with explicit arguments.
+            let bw = set("lib::bit_width<T>(v - 1u)", "bit_width");
+            assert_eq!(decl_keys(&bw), keys(&all(&["lib"], "bit_width")));
+            assert_eq!(set("lib::aligned<8>(t)", "aligned").len(), 1);
+
+            // Four templates, a lambda argument.
+            let sort = set("lib::sort(r, [&]", "sort");
+            assert_eq!(sort.len(), 4);
+            assert_eq!(decl_keys(&sort), keys(&all(&["lib"], "sort")));
+
+            // Arguments that call members of the current instantiation.
+            let range = set("lib::make_range(block_begin()", "make_range");
+            assert_eq!(decl_keys(&range), keys(&all(&["lib"], "make_range")));
+
+            // Through a namespace alias, the same set as the full path.
+            let write = set("en::write(t);", "write");
+            assert_eq!(write.len(), 2);
+            assert_eq!(set("endian::write(t, t);", "write"), write);
+
+            // Through an inline namespace or naming it.
+            let inl = set("lib::inl(t);", "inl");
+            assert_eq!(inl.len(), 1);
+            assert_eq!(set("lib::v1::inl(t);", "inl"), inl);
+
+            // Pack expansions in the arguments.
+            assert_eq!(set("lib::pack(a...)", "pack").len(), 1);
+            assert_eq!(set("detail::join(static_cast", "join").len(), 1);
+
+            // A using-declaration in the namespace brings another namespace's
+            // function: its element keeps the using-declaration as its
+            // origin. The using-declaration's target gaining an overload
+            // after it, and the namespace gaining one after the definition,
+            // add nothing ([namespace.udecl]/11).
+            let lu = set("lib::n::lu(t);", "lu");
+            assert_eq!(lu.len(), 2);
+            assert_eq!(lu.iter().filter(|(decl, found)| decl != found).count(), 1);
+            assert_eq!(visible(&["lib", "n"], "lu").len(), 2);
+            assert_eq!(decl_keys(&lu), keys(&visible(&["lib", "n"], "lu")));
+            assert_eq!(all(&["lib", "n"], "lu").len(), 3);
+        });
+    }
+}
+
+const CLASS_AND_DEPENDENT: &str = "namespace lib {
+template <class T> int bit_width(T);
+struct S { static void sf(int); static void sf(long); static void one(int); };
+template <class T> struct C { static void cf(T); static void cf(int, T); };
+}
+template <class T> struct Base { static void bf(T); };
+template <class T> struct Der : Base<T> {
+  using Base<T>::bf;
+  void g(T t) { Der::bf(t); bf(t); }
+};
+template <class T> void use(T t) {
+  T::f(t);
+  lib::C<T>::cf(t);
+  decltype(t)::f(t);
+  lib::S::sf(t);
+  lib::S::one(t);
+  lib::C<int>::cf(t);
+  auto p = &lib::bit_width<T>;
+}
+";
+
+#[test]
+fn class_and_dependent_qualifiers_keep_their_answers() {
+    let dir = scratch("candidate-class-dependent");
+    let path = dir.join("qualifiers.cpp");
+    std::fs::write(&path, CLASS_AND_DEPENDENT).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let answer = |suffix, name| at(fe, CLASS_AND_DEPENDENT, suffix, name, None);
+            // No lookup runs at the definition for a dependent qualifier, and
+            // a name outside a call is no call's set.
+            for (suffix, name) in [
+                ("T::f(t);", "f"),
+                ("C<T>::cf(t);", "cf"),
+                ("(t)::f(t);", "f"),
+                ("bit_width<T>;", "bit_width"),
+            ] {
+                assert_eq!(answer(suffix, name), DefinitionCandidates::None, "{suffix}");
+            }
+            // A class qualifier answers from class member lookup: a closed set
+            // of members, one member bound at the definition, or an open set
+            // in the current instantiation with a dependent base.
+            for (suffix, name) in [("S::sf(t);", "sf"), ("C<int>::cf(t);", "cf")] {
+                assert_eq!(closed(answer(suffix, name)).len(), 2, "{suffix}");
+            }
+            let one = answer("S::one(t);", "one");
+            assert!(matches!(one, DefinitionCandidates::Resolved(_)), "{one:?}");
+            // A name a dependent using-declarator introduces is known per
+            // specialization only, qualified by the class or not.
+            for suffix in ["Der::bf(t);", " bf(t);"] {
+                let open = answer(suffix, "bf");
+                let DefinitionCandidates::Open(open) = open else { panic!("{open:?}") };
+                assert!(open.unresolved_using && open.dependent_base && !open.adl);
+            }
+        });
+    }
+}
+
+#[test]
+fn candidate_rows_are_found_by_the_range_of_the_name_alone() {
+    let dir = scratch("candidate-row-range");
+    let path = dir.join("range.cpp");
+    std::fs::write(&path, OVERLOAD_SETS).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let file = fe.main_file.unwrap();
+            let span = |lo: usize, hi: usize| Span {
+                lo: fe.sm.loc(file, lo as u32),
+                hi: fe.sm.loc(file, hi as u32),
+            };
+            let qualified = OVERLOAD_SETS.find("lib::sort(r, [&]").unwrap();
+            let name = qualified + "lib::".len();
+            let end = name + "sort".len();
+            let row = definition_candidate_row(fe.ast, span(name, end)).unwrap();
+            let row = row.expect("the name's range finds its row");
+            assert_eq!(closed(definition_candidates(fe.ast, fe.sm, row, None).unwrap()).len(), 4);
+            // The range of the whole qualified-id is no row's range.
+            assert_eq!(definition_candidate_row(fe.ast, span(qualified, end)).unwrap(), None);
+        });
+    }
+}
+
+// A using-declaration added to the qualifying namespace after the template
+// definition is not in the set: non-dependent qualified lookup binds at the
+// definition ([temp.res.general]/1). `clang++-19`, `clang++-22` and GCC 16.1
+// call `N::f(int)` and `N::g(int)` from `a('c')`, and `M::g(char)` from the
+// generic lambda written after the using-declarations.
+const LATER_USING: &str = "namespace M { void f(char); void g(char); }
+namespace N { void f(int); void g(int); void g(long); }
+template <class T> void a(T t) { N::f(t); N::g(t); }
+namespace N { using M::f; using M::g; }
+auto lam = [](auto x) { N::f(x); };
+int main() { a('c'); lam('c'); }
+";
+
+#[test]
+fn using_declarations_after_the_definition_are_not_in_the_set() {
+    let dir = scratch("candidate-later-using");
+    let path = dir.join("later.cpp");
+    std::fs::write(&path, LATER_USING).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            let ast = fe.ast;
+            let key = |d| decl_identity_key(ast, fe.sm, d, None).unwrap();
+            let n = lookup(ast, ast.tu, "N");
+            // The declarations of `name` in `N` itself, not its using-shadows.
+            let own = |name: &str| -> Vec<Box<[u8]>> {
+                let name = DeclName::ident(ast.symbols().intern(name));
+                let all = ast.lookup_local(n, name).to_vec();
+                let mut keys: Vec<_> =
+                    all.into_iter().filter(|&d| ast.strip_shadow(d) == d).map(key).collect();
+                keys.sort_unstable();
+                keys
+            };
+            let f = at(fe, LATER_USING, "N::f(t);", "f", None);
+            let DefinitionCandidates::Resolved(f) = f else { panic!("{f:?}") };
+            assert_eq!(vec![f.decl_key.clone()], own("f"));
+            assert_eq!(f.decl_key, f.found_key);
+            let g = closed(at(fe, LATER_USING, "N::g(t);", "g", None));
+            assert_eq!(g.len(), 2);
+            assert!(g.iter().all(|(decl, found)| decl == found));
+            assert_eq!(g.into_iter().map(|c| c.0).collect::<Vec<_>>(), own("g"));
+            // Written after the using-declaration, the generic lambda's set
+            // has it.
+            let later = closed(at(fe, LATER_USING, "N::f(x);", "f", None));
+            assert_eq!(later.len(), 2);
+            assert_eq!(later.iter().filter(|(decl, found)| decl != found).count(), 1);
+            assert!(later.iter().any(|(decl, _)| own("f").contains(decl)));
+        });
+    }
+}
