@@ -25,9 +25,9 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
 use crate::placement::{
-    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, PlacementAssumptions,
-    PlacementOptions, PlacementReason, check_placement_config_scope_exempt,
-    placement_admissible_lexical, placement_admissible_with_options,
+    PlacementAssumptions, PlacementOptions, PlacementReason, ScopeClaim,
+    check_placement_config_scope_exempt, observe_lexical_cut, placement_admissible_lexical,
+    placement_admissible_with_base_and_options,
 };
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
@@ -37,10 +37,10 @@ pub use super::split_reopen::{SplitReopenChain, SplitReopenComponent, SplitReope
 use super::split_reopen::{opening_body_bounds, validate_reopen_chain};
 use super::{
     AddedUsingDirective, DEFAULT_PLACEMENT_OPTIONS, FoundKey, RequalPlacementState, RequalReason,
-    RequalSession, ScopeSet, check_namespace_token, check_root_boundary, check_source_site,
-    check_spelling, forwarded_found_set, has_redirected_namespace_opening, lex_written_name,
-    lookup_kind, lookup_refusal, positioned_found_set, respell_admissible, scope_set,
-    spelling_path, written_macro, written_name,
+    RequalSession, ScopeSet, SiteEvidence, check_namespace_token, check_root_boundary,
+    check_source_site, check_spelling, forwarded_found_set, has_redirected_namespace_opening,
+    lex_written_name, lookup_kind, lookup_refusal, positioned_found_set, respell_admissible,
+    scope_set, spelling_path, written_macro, written_name,
 };
 
 /// One contiguous half-open wrap segment `[start, end)` within a physical
@@ -757,47 +757,34 @@ fn append_holder_cut_segments(
     });
 }
 
-/// Accumulated step-7 certification evidence for a set of split cuts or
-/// directive sites.
-type Step7SiteEvidence =
-    (PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts);
-
 /// Validates every explicit cut boundary on every explicitly segmented opening,
 /// returning one certified close/reopen plan per distinct boundary alongside
-/// accumulated split-cut assumptions and their A5, A6 and A7 receipts.
+/// accumulated split-cut assumptions, their A5, A6 and A7 receipts and, under
+/// A8, the observation of every distinct cut.
 fn validate_cut_boundaries(
     session: &RequalSession<'_, '_>,
     opts: kiln_lex::LexOptions,
     order: &[DeclId],
     by_opening: &OpeningMap,
     roots: (DeclId, Symbol, Symbol),
-) -> Result<(Vec<SplitReopenChain>, Step7SiteEvidence), SplitSegmentRefusal> {
+) -> Result<(Vec<SplitReopenChain>, SiteEvidence), SplitSegmentRefusal> {
     let mut reopen_chains = Vec::new();
     let mut seen_boundaries = HashSet::new();
-    let mut split_cut_assumptions = PlacementAssumptions::NONE;
-    let mut split_cut_assumed = AssumedExternalMacros::None;
-    let mut split_cut_arms = AssumedObservedArms::None;
-    let mut split_cut_products = AssumedPasteProducts::None;
+    let mut evidence = SiteEvidence::default();
     for &op in order {
         let segs = &by_opening[&op];
         for pair in segs.windows(2) {
             let b = pair[1].start.expect("validated cut boundary");
             let offending = pair[0].input_idx.or(pair[1].input_idx);
-            let (chain, (cut_assumptions, cut_assumed, cut_arms, cut_products)) =
+            let (chain, cut) =
                 validate_cut_boundary(session, opts, op, (b, pair[1].side), roots, offending)?;
-            split_cut_assumptions.insert(cut_assumptions);
-            split_cut_assumed.merge(&cut_assumed);
-            split_cut_arms.merge(&cut_arms);
-            split_cut_products.merge(&cut_products);
+            evidence.merge(cut);
             if seen_boundaries.insert(b) {
                 reopen_chains.push(chain);
             }
         }
     }
-    Ok((
-        reopen_chains,
-        (split_cut_assumptions, split_cut_assumed, split_cut_arms, split_cut_products),
-    ))
+    Ok((reopen_chains, evidence))
 }
 
 #[derive(Clone, Copy)]
@@ -857,10 +844,7 @@ pub(super) fn build_split_session<'a, 'c>(
     )?;
     session.header_plan = Some(Box::new(headers));
 
-    let (
-        mut reopen_chains,
-        (split_cut_assumptions, split_cut_assumed, split_cut_arms, split_cut_products),
-    ) = validate_cut_boundaries(
+    let (mut reopen_chains, split_cut) = validate_cut_boundaries(
         &session,
         opts,
         &order,
@@ -876,23 +860,15 @@ pub(super) fn build_split_session<'a, 'c>(
         validate_no_straddle(ast, sm, op, &effective[&op], &mut unplaced_members)?;
     }
 
-    let (
-        directives,
-        mut directive_meta,
-        (
-            mut directive_assumptions,
-            mut directive_assumed,
-            mut directive_arms,
-            mut directive_products,
-        ),
-    ) = validate_added_directives(&session, added, &effective)?;
+    let (directives, mut directive_meta, mut directive_ev) =
+        validate_added_directives(&session, added, &effective)?;
     if let Some(input) = directive_pairs {
-        let (guard_assumptions, guard_assumed, guard_arms, guard_products) =
-            validate_directive_pairs(&session, input.pairs, &effective, &mut directive_meta)?;
-        directive_assumptions.insert(guard_assumptions);
-        directive_assumed.merge(&guard_assumed);
-        directive_arms.merge(&guard_arms);
-        directive_products.merge(&guard_products);
+        directive_ev.merge(validate_directive_pairs(
+            &session,
+            input.pairs,
+            &effective,
+            &mut directive_meta,
+        )?);
     }
 
     let lowered: Vec<_> = segments
@@ -931,25 +907,19 @@ pub(super) fn build_split_session<'a, 'c>(
         build_lookup().map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
 
     finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
+    let split_cut_assumptions = split_cut.assumptions;
+    let directive_assumptions = directive_ev.assumptions;
     let placement_state = if *placement_options == DEFAULT_PLACEMENT_OPTIONS
-        && split_cut_assumed.is_none()
-        && directive_assumed.is_none()
-        && split_cut_arms.is_none()
-        && directive_arms.is_none()
-        && split_cut_products.is_none()
-        && directive_products.is_none()
+        && split_cut.is_empty()
+        && directive_ev.is_empty()
     {
         None
     } else {
-        Some(Box::new(RequalPlacementState {
-            options: placement_options.clone(),
-            split_cut_or_paste_assumed: split_cut_assumed,
-            directive_assumed,
-            split_cut_or_paste_observed_arms: split_cut_arms,
-            directive_observed_arms: directive_arms,
-            split_cut_or_paste_products: split_cut_products,
-            directive_products,
-        }))
+        Some(Box::new(RequalPlacementState::new(
+            placement_options.clone(),
+            split_cut,
+            directive_ev,
+        )))
     };
     let session = RequalSession {
         opening_split: true,
@@ -1008,7 +978,7 @@ fn validate_directive_pairs(
     pairs: &[SplitDirectivePair<'_>],
     effective: &OpeningMap,
     meta: &mut DirectiveMeta,
-) -> Result<Step7SiteEvidence, SplitSegmentRefusal> {
+) -> Result<SiteEvidence, SplitSegmentRefusal> {
     use RequalReason as R;
     use SplitDirectivePairConflict as C;
     if pairs.is_empty() {
@@ -1092,18 +1062,11 @@ fn validate_directive_pairs(
         }
     }
 
-    let mut assumptions = PlacementAssumptions::NONE;
-    let mut assumed_macros = AssumedExternalMacros::None;
-    let mut assumed_arms = AssumedObservedArms::None;
-    let mut products = AssumedPasteProducts::None;
+    let mut evidence = SiteEvidence::default();
     for pair in canonical {
-        let (a, m, arms, p) = validate_directive_pair(session, pair, effective, meta)?;
-        assumptions.insert(a);
-        assumed_macros.merge(&m);
-        assumed_arms.merge(&arms);
-        products.merge(&p);
+        evidence.merge(validate_directive_pair(session, pair, effective, meta)?);
     }
-    Ok((assumptions, assumed_macros, assumed_arms, products))
+    Ok(evidence)
 }
 
 fn validate_directive_pair(
@@ -1111,7 +1074,7 @@ fn validate_directive_pair(
     pair: SplitDirectivePair<'_>,
     effective: &OpeningMap,
     meta: &mut DirectiveMeta,
-) -> Result<Step7SiteEvidence, SplitSegmentRefusal> {
+) -> Result<SiteEvidence, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -1129,23 +1092,19 @@ fn validate_directive_pair(
     for &part in pair.retained {
         check_macro(session, part, original.start).map_err(refuse)?;
     }
-    let mut assumptions = PlacementAssumptions::NONE;
-    let mut assumed_macros = AssumedExternalMacros::None;
-    let mut assumed_arms = AssumedObservedArms::None;
-    let mut products = AssumedPasteProducts::None;
+    let mut evidence = SiteEvidence::default();
     if let Some(guard) = pair.guard {
-        let (validated, sites, (guard_assumptions, guard_assumed, guard_arms, guard_products)) =
-            validate_added_directives(
-                session,
-                &[AddedUsingDirective {
-                    at: guard.at,
-                    written: guard.target,
-                    rooted: true,
-                    target: guard.target,
-                    at_boundary: None,
-                }],
-                effective,
-            )?;
+        let (validated, sites, guard_ev) = validate_added_directives(
+            session,
+            &[AddedUsingDirective {
+                at: guard.at,
+                written: guard.target,
+                rooted: true,
+                target: guard.target,
+                at_boundary: None,
+            }],
+            effective,
+        )?;
         if validated[0].opening != ast.tu {
             return Err(SplitSegmentRefusal::new(
                 None,
@@ -1156,12 +1115,9 @@ fn validate_directive_pair(
             ));
         }
         meta.extend(sites);
-        assumptions.insert(guard_assumptions);
-        assumed_macros.merge(&guard_assumed);
-        assumed_arms.merge(&guard_arms);
-        products.merge(&guard_products);
+        evidence.merge(guard_ev);
     }
-    Ok((assumptions, assumed_macros, assumed_arms, products))
+    Ok(evidence)
 }
 
 fn finalize_reopen_chains(
@@ -1637,17 +1593,14 @@ fn validate_added_directives<'d>(
     session: &RequalSession<'_, '_>,
     added: &[AddedUsingDirective<'d>],
     effective: &OpeningMap,
-) -> Result<(Vec<SplitUsingDirective<'d>>, DirectiveMeta, Step7SiteEvidence), SplitSegmentRefusal> {
+) -> Result<(Vec<SplitUsingDirective<'d>>, DirectiveMeta, SiteEvidence), SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
     let pp = session.pp;
     let mut directives = Vec::with_capacity(added.len());
     let mut directive_meta: DirectiveMeta = HashMap::new();
-    let mut assumptions = PlacementAssumptions::NONE;
-    let mut assumed_macros = AssumedExternalMacros::None;
-    let mut assumed_arms = AssumedObservedArms::None;
-    let mut products = AssumedPasteProducts::None;
+    let mut evidence = SiteEvidence::default();
     for directive in added {
         let at = directive.at;
         let site_err =
@@ -1655,7 +1608,7 @@ fn validate_added_directives<'d>(
         let (file, offset) = sm.offset_of(at).ok_or_else(|| site_err(None, None))?;
         let (base, _) = sm.entry_bounds(at).ok_or_else(|| site_err(None, None))?;
         check_source_site(session, Span::new(at, at), base).map_err(|_| site_err(None, None))?;
-        let ev = placement_admissible_with_options(
+        let (ev, _) = placement_admissible_with_base_and_options(
             ast,
             sm,
             pp,
@@ -1665,10 +1618,7 @@ fn validate_added_directives<'d>(
         )
         .map_err(|_| site_err(None, None))?;
         let placement = ev.placement;
-        assumptions.insert(ev.assumptions);
-        assumed_macros.merge(&ev.assumed_external_macros);
-        assumed_arms.merge(&ev.assumed_observed_arms);
-        products.merge(&ev.assumed_paste_products);
+        evidence.record(ev, session.placement_options()).map_err(|()| site_err(None, None))?;
         let seg_idx = if let Some(segs) = effective.get(&placement.opening) {
             if let Some(pair) = segs.windows(2).find(|pair| pair[1].start == Some(at)) {
                 match directive.at_boundary {
@@ -1712,7 +1662,7 @@ fn validate_added_directives<'d>(
             at_boundary: directive.at_boundary,
         });
     }
-    Ok((directives, directive_meta, (assumptions, assumed_macros, assumed_arms, products)))
+    Ok((directives, directive_meta, evidence))
 }
 
 fn validate_new_root(
@@ -1941,7 +1891,7 @@ fn validate_cut_boundary(
     (b, next_side): (Loc, SplitSide),
     (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
-) -> Result<(SplitReopenChain, Step7SiteEvidence), SplitSegmentRefusal> {
+) -> Result<(SplitReopenChain, SiteEvidence), SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
@@ -2001,6 +1951,26 @@ fn validate_cut_boundary(
         (root, old_root, new_root),
         seg_idx,
     )?;
+    if session.placement_options().scope == ScopeClaim::ObservedUnit {
+        // A8 (WP-5415): steps 1 to 6 passed above and `validate_reopen_chain`
+        // ran its move-invariance checks; the observation replaces step 7.
+        // A group opened or closed by a paired macro has no physical opening
+        // to state as a witness, so the cut refuses.
+        if let Some(group) =
+            chain.groups.iter().find(|g| g.opener_macro.is_some() || g.closer_macro.is_some())
+        {
+            let opening = group.components.first().map(|c| c.opening);
+            return Err(refuse(opening, R::UnsupportedForm));
+        }
+        let observed = observe_lexical_cut(ast, sm, pp, file, offset, live_base, placement.opening)
+            .map_err(map_placement_err)?;
+        let mut evidence = SiteEvidence {
+            assumptions: PlacementAssumptions::A8_OBSERVED_UNIT,
+            ..SiteEvidence::default()
+        };
+        evidence.observe(observed);
+        return Ok((chain, evidence));
+    }
     // Enclosing nested namespace openings proved by `validate_reopen_chain` to
     // close and reopen via a pure paired opener/closer macro are re-emitted as
     // written (preserving conditional macro configurations across splits),
@@ -2016,7 +1986,7 @@ fn validate_cut_boundary(
             Some((loc, opener, closer))
         })
         .collect();
-    let cut_ev = check_placement_config_scope_exempt(
+    let (assumptions, macros, arms, products) = check_placement_config_scope_exempt(
         ast,
         sm,
         pp,
@@ -2028,7 +1998,7 @@ fn validate_cut_boundary(
         session.placement_options(),
     )
     .map_err(map_placement_err)?;
-    Ok((chain, cut_ev))
+    Ok((chain, SiteEvidence { assumptions, macros, arms, products, observed: Vec::new() }))
 }
 
 fn validate_child_alignment(

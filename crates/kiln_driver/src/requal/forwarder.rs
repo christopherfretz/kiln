@@ -171,6 +171,12 @@ fn lookup_error(error: NsViewError) -> Failure {
 
 /// Checks a single restoring forwarder against the session's installed view.
 ///
+/// The insertion position keeps the fleet claim of `placement_admissible`
+/// whatever the session's [`crate::PlacementOptions`]: A8
+/// ([`crate::ScopeClaim::ObservedUnit`]) does not apply to forwarders, and
+/// their positions are not in [`RequalSession::observed_placements`]
+/// (WP-5415).
+///
 /// # Errors
 /// Returns the first failed check in the admission order.
 pub fn forwarder_admissible(
@@ -191,6 +197,8 @@ impl RequalSession<'_, '_> {
     }
 
     /// Certifies and installs the additional statements in slice order.
+    /// Their insertion positions keep the fleet claim: A8 does not apply to
+    /// forwarders (see [`forwarder_admissible`]).
     ///
     /// # Errors
     /// Returns the index and reason of the first refused proposal.
