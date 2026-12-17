@@ -399,7 +399,7 @@ fn check_boundary(row: &Boundary) {
             let expected = row.want.each_ref().map(|want| match want {
                 Want::Keep => verdict.clone(),
                 Want::Written => Ok(vec![]),
-                Want::Refused(reason) => Err(reason.clone()),
+                Want::Refused(reason) => Err(*reason),
             });
             assert_eq!(actual, expected, "{tag}");
         });
@@ -608,7 +608,7 @@ extern \"C\" { int c_var = 1; }
                     assert_eq!(rooted, verdict, "{tag} {target:?}");
                 }
                 let unrooted = respell_admissible(&split, id, 0, NsRef::New(0), false);
-                assert_eq!(unrooted, Err(unrooted_new.clone()), "{tag}");
+                assert_eq!(unrooted, Err(unrooted_new), "{tag}");
                 assert_eq!(respell_admissible(&split, id, 0, tu, false), Ok(vec![]), "{tag}");
                 let in_place = respell_out_of_line_in_place(&plain(fe), id, &openings, acme);
                 let expected = plain_keeps.map_or_else(Err, |()| verdict.clone());
