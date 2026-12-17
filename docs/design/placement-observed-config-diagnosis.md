@@ -8,14 +8,19 @@ command and closes the A6 receipts over all commands of a closed build
 
 - **(a)** kiln refuses where the current spec admits (a bug);
 - **(b)** correct under the current per-command contract, but a sound answer
-  exists when the claim is scoped to the asking unit's observed preprocessing,
-  or to the configurations in which `at` is live; the exact fact that makes it
-  sound is stated;
-- **(c)** correct under either contract.
+  exists when the caller obligation is scoped to the configurations in which
+  `at` is live; the exact fact that makes it sound is stated;
+- **(b-instance)** correct under the current contract, and the rewording in
+  (b) is not enough: a command that has `at` live also takes the arm, but
+  only in an inclusion instance of the arm's file entered after `at`. A
+  sound answer needs receipts qualified by instance, or bounded to the sites
+  lexed before `at`, on both sides of the A6 closure;
+- **(c)** correct under either contract;
+- **unclassified**: not reproduced.
 
-No case is (a). Nothing in kiln changes. The tests in
-`crates/kiln_driver/tests/placement/wp5409.rs` pin the boundary of row 0
-(below) at `-fclang-compat=19` and `=22`.
+No case is (a). Nothing in kiln's behaviour changes. The tests in
+`crates/kiln_driver/tests/placement/wp5409.rs` pin row 0 and give a reduced
+repro of rows 1 to 7 and 9, each at `-fclang-compat=19` and `=22`.
 
 ## Method
 
@@ -32,6 +37,13 @@ involved. Units: `lib/IR/{Instruction,Attributes,Metadata,Verifier}.cpp`,
 `lib/Support/{raw_ostream,StringRef,PrettyStackTrace}.cpp`,
 `lib/Remarks/RemarkLinker.cpp`, and
 `unittests/Support/{CommandLineTest,MemoryBufferTest,Path,FileOutputBufferTest}.cpp`.
+
+For each refused arm, the command that takes it was then re-run as
+`clang++-19 -fsyntax-only -H` (`clang-19` for the C unit), with its
+compile-command flags and kiln's resource directory, to find where it enters
+the header holding the cut and where it takes the arm. "Row N" in an -H
+reference below is the N-th header in that output. The trace with clang's own
+resource directory lists the same headers.
 
 ## The cut `Instruction.h:37`
 
@@ -162,86 +174,151 @@ observed text).
 
 In each case below, the arm is **dead in the asking unit** and appears in that
 unit's A6 receipt. It is **live in the command the client named as "first
-blocking"**. That command either never enters the instance that holds the
-cut, or does not certify the cut. So the client's closure, which requires
-every command that takes the arm to certify the same edit, cannot close.
+blocking"**, so the client's closure cannot close: that closure requires every
+command that takes the arm to certify the same edit. The question for each row
+is whether that command has `at` live, and if it does, whether it takes the
+arm before or after `at`.
+
+Cuts used below:
+
+- **cut A**: the member boundary before the `}` at `llvm/Support/Allocator.h:440`,
+  asked by `CommandLineTest.cpp`. Its A6 receipt holds rows 1 to 6 and 9.
+- **cut R**: member boundaries in `llvm/Support/raw_ostream.h` (for example
+  line 46), asked by the same unit, with the same `noinline` receipt.
+- **cut I**: the client's `Instruction.h:37`. No unit that takes rows 1 to 6,
+  8 or 9 enters `Instruction.h`, according to the -H traces below.
+
+| row | arm | cut | command that takes it | enters the cut's instance before the arm (-H rows) | r1 class | class now |
+|---|---|---|---|---|---|---|
+| 1 | resource `inttypes.h:101`, implicit `#else` | A | `RemarkLinker.cpp` | yes: `Allocator.h` at 411; arm taken at 450 | (b) | (b-instance) |
+| 2-6 | resource `stdarg.h:47,56,61,66,71` | A | `PrettyStackTrace.cpp` | no: never enters `Allocator.h`; arms taken at 370 | (b) | (b) |
+| 2-6 | same | R | `PrettyStackTrace.cpp` | yes: `raw_ostream.h` at 342; arms taken at 370 | (b) | (b-instance) |
+| 7 | `Attributes.inc:1`, `#ifdef GET_ATTR_NAMES` | I | `Attributes.cpp` | yes: `Instruction.h` at 515; arm taken at 687 | (b) | (b-instance) |
+| 8 | `FileSystem.h:48`, `#include <sys/stat.h>` | not reproduced | `CommandLineTest.cpp` | `Allocator.h` at 414; arm taken at 474, in the only instance | (b) | unclassified |
+| 9 | glibc `sys/cdefs.h:142`, `#else` | A | `regcomp.c` (C) | no: never enters a header that contains `namespace` | (b) | (b) |
+
+Every "Live in" line below was checked with -H on the client's compile command,
+with LLVM paths substituted. The r1 note had taken them from the client's
+record.
 
 ### 1. `resource/include/inttypes.h:101`, implicit `#else`
 
 **Charged by:** definition-credit receipts (spec: "Observed table and
 definition credit"). A live definition treated as unconditional requires all
-non-live siblings of every enclosing non-guard chain. The line-9 condition
+non-live siblings of every enclosing non-guard chain, including implicit
+alternatives and the includer path. The line-9 condition
 `#if !defined(__CLANG_INTTYPES_H) || !defined(_INTTYPES_H)` is not a
 confirmed include guard (A4 recognises the single-macro form only), so its
 untaken implicit `#else` is charged. Observed in the A6 part of A5 hazards for
 open names in SupportTests units: `LLVM_ATTRIBUTE_NOINLINE` / `noinline` in
-`CommandLineTest.cpp` and `GTEST_API_` / `visibility` in the gtest headers of
-`MemoryBufferTest.cpp` (in 120 and 126 hazard receipts, respectively, across
-the queried positions). Those hazards are
+`CommandLineTest.cpp` (cut A) and `GTEST_API_` / `visibility` in the gtest
+headers of `MemoryBufferTest.cpp` (in 120 and 126 hazard receipts,
+respectively, across the queried positions). Those hazards are
 `A5Deps::Known(names, Some(arms))`: the A6 arms make the A5 name set
-complete. With A5 alone, the same cut (for example `Allocator.h:440` in
-`CommandLineTest.cpp`) is admitted, and the name set is reported as
-`AssumedExternalMacros::Unknown`.
+complete. With A5 alone, the same cut is admitted, and the name set is
+reported as `AssumedExternalMacros::Unknown`.
 
-**Live in** (from the client's record, not re-run here): a command that
-re-includes `<inttypes.h>` after both macros are defined
-(`lib/Remarks/RemarkLinker.cpp`).
+**Live in** (-H verified): `lib/Remarks/RemarkLinker.cpp`. It enters
+`Allocator.h` at row 411 (through `Remarks/RemarkStringTable.h`), so cut A
+is live there. It enters `inttypes.h` twice. At row 7 (through
+`llvm-c/DataTypes.h`) neither macro is defined yet and the arm is dead. At row
+450 (through `Object/ObjectFile.h`, `Object/SymbolicFile.h` and libstdc++
+`<cinttypes>`) both macros are defined and the implicit `#else` is taken.
 
-**Class (b).** Fact: the arm is dead in every configuration in which `at` is
-live. Each command that takes it either never enters the instance holding
-`at`, or certifies the cut itself. A narrower kiln-side fact would also remove
-the charge: the compound condition is an include guard of the resource header
-(both macros are defined only by the resource header and the system header it
-wraps), and A4 is extended to that form.
+**Class (b-instance).** The r1 claim that this command never has `at` live
+was wrong. The command that takes the arm has cut A live and takes the arm in
+a later instance of the same file. The spec says "A conflicting live arm in
+another instance therefore invalidates this proof", and the receipt names
+the arm by file and chain only, so rewording the obligation does not close
+it. Fact: **the arm is dead in every instance of `inttypes.h` entered before
+`at`, in every configuration in which `at` is live.** Two kiln-side changes
+would carry that fact: instance-qualified receipts with a matching
+live-conflict test (as for row 7), or receipts bounded to the sites before
+`at`. A narrower change would remove the charge altogether: the compound
+condition is an include guard of the resource header (both macros are
+defined only by the resource header and the system header it wraps), and A4
+could be extended to that form.
 
-### 2 to 6. `resource/include/stdarg.h:47,56,61,66,71`, skipped includes in `#ifdef __need_*` arms
+**Reduced repro:** `row1_compound_guard_implicit_else_is_charged_for_one_instance`.
+A header guarded by `#if !defined(CT_A) || !defined(CT_B)` includes the header
+that defines `NOINL` (selected by `__has_attribute(noinline)`), and a later
+header opens `noinline`. Under A5 + A6 the receipt of the `A5ExternalMacro`
+hazard and the evidence both cite `ct.h` "implicit #else". The twin enters
+`ct.h` again after `at` with both macros defined. In that one command kiln
+does not cite the arm, and A5 alone waives the hazard. The client's closure,
+which joins receipts across commands, has no such distinction.
+
+### 2 to 6. `resource/include/stdarg.h:47,56,61,66,71`, skipped includes taken by a plain `<stdarg.h>`
+
+**Which arms these are.** Line 47 is `#include <__stdarg_header_macro.h>` in
+the `#if !defined(__need___va_list) && !defined(__need_va_list) && ...` arm
+(line 32). Lines 56, 61, 66 and 71 include `__stdarg_va_list.h`,
+`__stdarg_va_arg.h`, `__stdarg___va_copy.h` and `__stdarg_va_copy.h` in the
+`#ifdef __need_va_list`, `__need_va_arg`, `__need___va_copy` and
+`__need_va_copy` arms. A plain `<stdarg.h>` or `<cstdarg>`, with no
+`__need_*` macro defined, takes all five: the line-32 arm defines every
+`__need_*` macro (`__need_va_copy` for C++11 and later). glibc's `<wchar.h>`
+and `<stdio.h>` define only `__need___va_list`, so they take the line-51 arm
+(`__stdarg___gnuc_va_list.h`) and skip the five. The r1 note had this the
+wrong way round: it said the arms were live where a header defines
+`__need___va_list`.
 
 **Charged by:** the whole-unit `SkippedInclude` receipt of external
-neutrality under A6. In `CommandLineTest.cpp` the name `noinline` is open:
-gtest tests it through `GTEST_HAVE_ATTRIBUTE_(noinline)`, which is lexed
-after the cut, and A3' makes a test anywhere in the unit license an external
-definition. LLVM's `LLVM_ATTRIBUTE_NOINLINE` mentions it before the cut.
+neutrality under A6. In `CommandLineTest.cpp`, `<stdarg.h>` is entered only
+through glibc (-H rows 184 and 228, both with `__need___va_list`), so the five
+arms are skipped. The name `noinline` is open: gtest tests it through
+`GTEST_HAVE_ATTRIBUTE_(noinline)`, which is lexed after the cut, and A3' makes
+a test anywhere in the unit license an external definition. LLVM's
+`LLVM_ATTRIBUTE_NOINLINE` mentions it before the cut.
 `external_macro_neutrality_with_options("LLVM_ATTRIBUTE_NOINLINE", A6)`
 returns `HeadNeutral` with 224 `SkippedInclude` and 25 `ConditionalArm`
-receipts. Those include all five `__stdarg_*.h` sites, `cdefs.h:142` and
+receipts, including all five `__stdarg_*.h` sites, `cdefs.h:142` and
 `inttypes.h:101`. The placement hazard (`A5ExternalMacro`, chain
 `Compiler.h:246 #if __has_attribute(noinline)`, raised at `Allocator.h:179`)
-carries the same set. By the spec, open names with no read definition, and
-live user macros whose bodies reference one, "never take the A2' exemption
-and retain their A6 `SkippedInclude` receipts". This holds even when the
-skipped header resolves and is readable, as these resource headers are. The
-receipt is built per command without regard to `at`, so it also lists sites
-lexed after the mention.
+carries the same set at cut A and at cut R. By the spec, open names with no
+read definition, and live user macros whose bodies reference one, "never take
+the A2' exemption and retain their A6 `SkippedInclude` receipts". This holds
+even when the skipped header resolves and is readable, as these resource
+headers are.
 
-Minimal shape:
+**Live in** (-H verified): `lib/Support/PrettyStackTrace.cpp`, through its own
+`#include <cstdarg>` (source line 29, -H rows 369 and 370). Its earlier
+`<stdarg.h>` instances (rows 208 and 283, from glibc) take only line 51. Before
+row 370 it enters `Compiler.h` (row 3, no `namespace`) and `raw_ostream.h`
+(row 342), but never `Allocator.h`. The gtest library unit `gtest-all.cc`
+(from the LLVM build tree's compile commands; not checked whether the client's
+run includes it) has the same pattern. It enters `raw_ostream.h` at row 355
+and takes the arms through the plain `<stdarg.h>` of `gtest-death-test.cc`
+(row 569), and it never enters `Allocator.h`. In LLVM 19.1.7's `include/`,
+`lib/Support` and `unittests/Support`, no other file includes `<cstdarg>` or
+`<stdarg.h>` plainly.
 
-```c++
-#include <stdarg.h>                       // __need_* arms skipped
-#if __has_attribute(noinline)
-#define NOINL __attribute__((noinline))
-#endif
-namespace n { NOINL void f(); int x; }    // cut before int x
-#ifdef noinline                           // later test opens the name
-#endif
-```
+**Class: depends on the cut.**
 
-This shape alone is admitted under A5 without receipts. The receipt appears
-when the name set can be closed only through A6, as in the real unit.
+- Cut A, and any cut in a header the arm-taking commands never enter:
+  **(b)**. Fact: no command that takes the arms has `at` live. Rewording the
+  obligation to the configurations in which `at` is live closes it.
+- Cut R, and any cut in a header entered before the plain `<stdarg.h>`:
+  **(b-instance)**. The command has `at` live and takes the arms only in a
+  later `<stdarg.h>` instance. Fact: **the arms are dead in every
+  `<stdarg.h>` instance entered before `at`, in every configuration in which
+  `at` is live.** This needs instance-qualified or position-bounded receipts,
+  as for row 1.
+- A per-unit fact would remove these receipts at every cut: the skipped
+  header's transitive include closure is readable and contains no
+  `#define`, `#undef` or macro-stack operation of any name in the A5 set.
+  This is the WP-5380 transitive-closure proof, today limited to the audited
+  numeric-limit names.
 
-**Live in** (from the client's record, not re-run here): a command in which a
-header defines `__need___va_list` or a similar macro before including
-`<stdarg.h>` (`lib/Support/PrettyStackTrace.cpp`).
-
-**Class (b).** Fact, either of:
-
-- (i) the arm is dead in every configuration in which `at` is live, as in
-  row 1;
-- (ii) per unit: the skipped header's transitive include closure is readable
-  and contains no `#define`, `#undef` or macro-stack operation of any name in
-  the A5 set. This is the WP-5380 transitive-closure proof, today limited to
-  the audited numeric-limit names. Extending it to open names with no read
-  definition would remove these receipts, and would also drop sites that lie
-  after the last mention in TU order.
+**Reduced repro:** `rows2_6_plain_stdarg_includes_are_charged_for_an_open_name`.
+The unit defines `__need___va_list`, includes `<stdarg.h>` (kiln's resource
+header), mentions `NOINL` before `at`, and opens `noinline` after `at`. Under
+A5 + A6 the `A5ExternalMacro` hazard is waived by A5 and A6. Its receipt, and
+the evidence, cite the `__stdarg_header_macro.h`, `__stdarg_va_list.h`,
+`__stdarg_va_arg.h`, `__stdarg___va_copy.h` and `__stdarg_va_copy.h`
+includes, and not the live `__stdarg___gnuc_va_list.h`. The twin adds a plain
+`<stdarg.h>` after `at`. That command takes the arms, and kiln then leaves
+them out of its own receipt.
 
 ### 7. Generated `llvm/IR/Attributes.inc:1`, `#ifdef GET_ATTR_NAMES`
 
@@ -254,36 +331,48 @@ instance is the one `Attributes.h:90` includes inside `enum AttrKind {` with
 open `ATTRIBUTE_*` X-macro mentions would expand inside the enum. The waiver
 is necessary for that instance.
 
-**Live in:** `Attributes.cpp`, which defines `GET_ATTR_NAMES` and includes
-`Attributes.inc` again at file scope, after all headers. That command reads
-`Instruction.h`, but its own answers refuse: 74 queried positions give
-`A6LiveConflict` on this arm, by the rule that an arm live in another
-inclusion instance of the same command invalidates the waiver. Many also
-refuse through row 0.
+**Live in** (-H verified): `lib/IR/Attributes.cpp`. It enters `Attributes.inc`
+at row 410 (from `Attributes.h`, inside the enum, arm dead) and `Instruction.h`
+at row 515 (cut I is live). Then it includes `Attributes.inc` again from the
+main file, after all headers (rows 687 to 693), with `GET_ATTR_NAMES` defined
+at source lines 305, 314, 328 and 2373. That command's own answers refuse: 74
+queried positions give `A6LiveConflict` on this arm, by the rule that an arm
+live in another inclusion instance of the same command invalidates the
+waiver. Many also refuse through row 0.
 
-**Class (b).** Receipts and the live-conflict rule identify an arm by file and
-chain (`WaivedArmTarget` has no instance), so they cannot say "dead in the
-instance included at `Attributes.h:90`, live in a later one". Fact: **the
-waived arm is dead in the instance included from `Attributes.h:90` in every
-configuration in which `at` is live.** That needs instance-qualified receipts
-(include-site path) on both sides: in the asking unit's receipt, and in the
-live-conflict test of the command that takes the arm in another instance.
+**Class (b-instance)**, unchanged in substance. Receipts and the live-conflict
+rule identify an arm by file and chain (`WaivedArmTarget` has no instance), so
+they cannot say "dead in the instance included at `Attributes.h:90`, live in
+a later one". Fact: **the waived arm is dead in the instance included from
+`Attributes.h:90` in every configuration in which `at` is live.** That needs
+instance-qualified receipts (include-site path) on both sides: in the asking
+unit's receipt, and in the live-conflict test of the command that takes the
+arm in another instance.
+
+**Reduced repro:** `row7_table_selector_taken_in_a_later_instance_is_a_live_conflict`.
+A table file selected by `#ifdef GET_NAMES` / `#ifdef GET_ENUM` is included
+once inside an enum. Under A6 alone the cut after the enum is admitted, and
+the evidence cites `tbl.inc` "#ifdef GET_NAMES". The twin defines `GET_NAMES`
+and includes the table again after `at`. The same cut is then refused with
+`A6LiveConflict` at `tbl.inc`. (The reduced table raises `A5ExternalMacro`,
+not `R2UnstableMacro`. The waiver and the conflict are the same.)
 
 ### 8. `llvm/Support/FileSystem.h:48`, `#include <sys/stat.h>` in `#ifdef HAVE_SYS_STAT_H`
 
-**Charged by:** not reproduced at any `}` position under `llvm/include` in the
-units swept. `CommandLineTest.cpp` includes `llvm/Config/config.h`, so the
-include is live there. `MemoryBufferTest.cpp`, `Path.cpp`,
-`FileOutputBufferTest.cpp` and the `lib/IR` units do not list it. The
-expected route is the same as rows 2 to 6: a skipped `#include` in a user
-header always keeps its `SkippedInclude` receipt in a neutrality proof that
-needs A6. The client's record does not say which command charged it.
+**UNCLASSIFIED.** Not reproduced: no `}` position under `llvm/include` in the
+units swept charges this arm. `MemoryBufferTest.cpp`, `Path.cpp`,
+`FileOutputBufferTest.cpp` and the `lib/IR` units do not list it. The client's
+record does not say which unit or cut charged it.
 
-**Live in:** `CommandLineTest.cpp`, which does not enter the instances holding
-`lib/IR` cuts.
-
-**Class (b).** Fact (i) of rows 2 to 6. Fact (ii) applies only if
-`<sys/stat.h>` is readable and its closure defines none of the A5 names.
+**Live in** (-H verified): `unittests/Support/CommandLineTest.cpp`, which
+includes `llvm/Config/config.h`. It enters `Allocator.h` at row 414 and
+`FileSystem.h` at row 431, and takes the include in that only instance
+(`sys/stat.h` at row 474). So if the charging cut lies in a header that
+`CommandLineTest.cpp` enters, that command has `at` live and the arm live in
+the same instance. Neither rewording nor instance-qualified receipts would
+help then. Only that command certifying the same edit closes it, which is
+what the obligation already asks. Classifying this row needs the charging
+unit and cut.
 
 ### 9. `sys/cdefs.h:142` (glibc), `#else` of `#ifdef __cplusplus`
 
@@ -291,34 +380,61 @@ needs A6. The client's record does not say which command charged it.
 sibling of the chain that encloses the live C++ definitions of
 `__BEGIN_DECLS` / `__END_DECLS`. Seen in the `GTEST_API_` / `visibility`
 hazards of the gtest headers (68 receipt entries per hazard; 126 hazards
-across the queried positions of `MemoryBufferTest.cpp`), and in the `LLVM_ATTRIBUTE_NOINLINE` neutrality
-receipt of `CommandLineTest.cpp`.
+across the queried positions of `MemoryBufferTest.cpp`), and in the
+`noinline` hazard of `CommandLineTest.cpp` at cut A.
 
-**Live in:** C commands only (`regcomp.c`). No C command enters a C++ header
-instance that holds a cut in `namespace llvm`.
+**Live in** (-H verified): `lib/Support/regcomp.c`, a C unit. It reads
+`cdefs.h` at row 7. The only LLVM headers it reads are `Support/Compiler.h`,
+`Config/config.h`, `Config/llvm-config.h` and the `lib/Support` headers
+`regex2.h`, `regex_impl.h` and `regutils.h`. None of them contains
+`namespace`, so no namespace cut is live in it.
 
-**Class (b).** Fact: no command that takes the arm has `at` live. In a C
-command, `at` is never live.
+**Class (b)**, unchanged. Fact: no command that takes the arm has `at` live.
+
+**Reduced repro:** `row9_cplusplus_else_is_charged_in_cpp`. A header with the
+`cdefs.h` shape (`#ifdef __cplusplus` / `#define CD_BEGIN extern "C" {` /
+`#else` / `#define CD_BEGIN`) wraps a `NOINL` declaration before a namespace
+cut. Under A5 + A6, the `R1InactiveBranch` hazards of the `CD_BEGIN` and
+`CD_END` mentions are waived by A6. Their receipts and the evidence cite the
+`#else` and its skipped `CD_BEGIN` definition. In the LLVM unit, the same arm
+comes in through the `noinline` A5 hazard's receipt rather than an R1 hazard.
+The repro pins the arm shape and the fact that a C++ command cites it. A C
+command takes it, but has no namespace cut.
 
 ## What the contract asks of the caller
 
 Step 7 is defined over "every configuration `C'` where `at` is live". The A6
 caller obligation reads: every listed waived arm is "either observed as live
 in another compile command that certifies the same edit or confirmed dead
-across the caller's target configurations". For rows 1, 2 to 6, 8 and 9, the
-commands that take the arm never have `at` live. A command that never enters
-the cut's instance is not one of the `C'`, so it cannot falsify the waiver.
-Stating the obligation over the target configurations **in which `at` is
-live** is enough for the step-7 proof. This would close those six arms on the
-caller side with no change in kiln. Row 7 also needs instance-qualified
-receipts, and row 0 needs the A7 forwarding extension or a unit-scoped
-answer.
+across the caller's target configurations". Stating the obligation over the
+target configurations **in which `at` is live** closes only the cases where
+the command that takes the arm never has `at` live:
+
+- row 9, at every cut;
+- rows 2 to 6, at cuts in headers the arm-taking commands never enter (cut A
+  is one; the -H checks cover `PrettyStackTrace.cpp` and `gtest-all.cc`).
+
+It does not close:
+
+- row 1, any of rows 2 to 6 at cuts entered before the plain `<stdarg.h>`
+  (cut R), or row 7. The command that takes the arm has `at` live and takes
+  the arm in a later instance of the arm's file. These need receipts and a
+  live-conflict test that are qualified by instance or bounded to the sites
+  before `at`.
+- row 8, which is unclassified.
+
+The r1 note claimed that the rewording would close six of the nine arms. That
+claim was wrong. With the -H evidence, the rewording closes one arm at every
+cut (row 9) and five more at some cuts only (rows 2 to 6). Row 0 still needs
+the A7 forwarding extension or a unit-scoped answer. The client's cut I is
+affected only by rows 0 and 7: no command that takes rows 1 to 6, 8 or 9
+enters `Instruction.h`.
 
 ## Follow-up items (larger than a local fix)
 
 1. **A6 obligation wording.** Quantify the caller obligation over the
-   configurations in which `at` is live, matching step 7 (rows 1 to 6, 8
-   and 9).
+   configurations in which `at` is live, matching step 7 (row 9; rows 2 to 6
+   at cuts their arm-taking commands never enter).
 2. **A7 forwarding.** Close a paste site whose argument is forwarded through
    parameters when the outermost argument is a single plain identifier; add
    the forwarded identifiers to `assumed_paste_products` (row 0). Not checked
@@ -326,12 +442,18 @@ answer.
    `HANDLE_CONSTANT_EXCLUDE_LLVM_C_API` under `#if LLVM_C_API`, and a
    conditional definition stays unstable for H3, so it may become the next
    blocker.
-3. **Instance-qualified A6 receipts and live-conflict test** (row 7).
-4. **Readable-closure proof for open names with no read definition**, and
-   bounding neutrality receipts to sites before the last mention in TU order
-   (rows 2 to 6 and 8).
+3. **Instance-qualified or position-bounded A6 receipts and live-conflict
+   test** (rows 1 and 7; rows 2 to 6 at cuts entered before the plain
+   `<stdarg.h>`). Within one command kiln already leaves out an arm that a
+   later instance takes (the row-1 and rows-2-to-6 twins). The closure across
+   commands cannot do the same without the instance or position in the
+   receipt.
+4. **Readable-closure proof for open names with no read definition** (rows 2
+   to 6 at every cut, possibly row 8).
 5. **Compound include guards** of the form
-   `#if !defined(A) || !defined(B)` in A4 (row 1).
+   `#if !defined(A) || !defined(B)` in A4 (row 1, at every cut).
 6. **Unit-scoped answer** from the asking unit's observed preprocessing
    (steps 1 to 6 only), which removes every row of this note for a caller
    that certifies each command separately.
+7. **Row 8:** identify the unit and cut that charge it, from the client's
+   per-unit evidence (not kept in its store).
