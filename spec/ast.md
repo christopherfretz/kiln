@@ -8109,7 +8109,15 @@ with the closed `RequalReason` and an optional post-edit lookup witness
   single namespace, and the terminal name was absent there;
 - `ReboundTerminal { namespace, found }`: every qualifier component resolved to
   a single namespace, and terminal lookup found a different candidate set or
-  failed declarative ownership.
+  failed declarative ownership;
+- `TemplateArgument { argument_row }`: a nested template argument inside an
+  intermediate template-id qualifier step (type or non-type, such as `Arg` in
+  `detail::Box<Arg>::v`, `n` in `detail::B3<n>::v`, or the callee `k` in
+  `detail::B2<k(0)>::v`) failed post-edit certification; `argument_row` names
+  the failing argument's `WrittenRefId` (or the failing written reference
+  inside a compound non-type argument expression), not a qualifier component of
+  the outer row (if an argument-derived refusal has no written-reference row,
+  `witness` is `None`).
 
 For unrooted qualified lookups (`!original.qualifier.is_empty() && !rooted`),
 `respell_admissible` (and `check_kept_qualified_refs_in_file`) projects active

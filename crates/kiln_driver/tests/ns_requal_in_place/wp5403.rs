@@ -1476,6 +1476,8 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
         namespace legacy {\n\
           struct Top { static int k; };\n\
           struct Arg {};\n\
+          constexpr int k(long) { return 0; }\n\
+          constexpr int n = 0;\n\
           namespace detail {\n\
             struct S {\n\
               static int x;\n\
@@ -1485,13 +1487,20 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
             };\n\
             enum class Col { Red = 0 };\n\
             template <class T> struct Box { static int v; };\n\
+            template <int N> struct B2 { static const int v = N; };\n\
+            template <int N> struct B3 { static const int v = N; };\n\
           }\n\
         }\n\
         inline int legacy::Top::k = 0;\n\
         inline int legacy::detail::S::x = 0;\n\
         inline int legacy::detail::S::Inner::y = 0;\n\
         template <class T> int legacy::detail::Box<T>::v = 0;\n\
-        namespace extra { struct Top {}; struct Arg {}; }\n";
+        namespace extra {\n\
+          struct Top {};\n\
+          struct Arg {};\n\
+          constexpr int k(int) { return 1; }\n\
+          constexpr int n = 1;\n\
+        }\n";
     const SRC: &str = "\
         #include \"lookup.h\"\n\
         namespace legacy {\n\
@@ -1508,8 +1517,10 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
         int a6() { detail::S::T t = 0; return t; }\n\
         int a7() { return (int)detail::Col::Red; }\n\
         int a8() { return detail::S::Inner::y; }\n\
+        int b5() { return detail::B2<k(0)>::v; }\n\
+        int c3() { return detail::B3<n>::v; }\n\
         template <class T> int dep() { return detail::Box<T>::v; }\n\
-        int main() { return a1() + a2() + a3() + a4() + a5() + a6() + a7() + a8() + dep<int>(); }\n";
+        int main() { return a1() + a2() + a3() + a4() + a5() + a6() + a7() + a8() + b5() + c3() + dep<int>(); }\n";
 
     for compat in ["19", "22"] {
         let sources = Sources::new(HDR, SRC);
@@ -1520,7 +1531,6 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
             let mason = ast.symbols().intern("mason");
             let detail_sym = ast.symbols().intern("detail");
             let top_sym = ast.symbols().intern("Top");
-            let arg_sym = ast.symbols().intern("Arg");
             let legacy_detail_ns = NsRef::Real(ns_by_path(ast, &["legacy", "detail"]));
             let op = opening(fe, "main.cpp", "legacy");
             let moved_segs = [moved(op)];
@@ -1532,12 +1542,19 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
             let r_box_int = row_main(fe, SRC, "detail::Box<int>::v", "Box", RefRole::Nns);
             let r_v_int = row_main(fe, SRC, "detail::Box<int>::v", "v", RefRole::Expr);
             let r_box_arg = row_main(fe, SRC, "detail::Box<Arg>::v", "Box", RefRole::Nns);
+            let r_arg = row_main(fe, SRC, "detail::Box<Arg>::v", "Arg", RefRole::Type);
             let r_v_arg = row_main(fe, SRC, "detail::Box<Arg>::v", "v", RefRole::Expr);
             let r_t = row_main(fe, SRC, "detail::S::T t", "T", RefRole::Type);
             let r_col = row_main(fe, SRC, "detail::Col::Red", "Col", RefRole::Nns);
             let r_red = row_main(fe, SRC, "detail::Col::Red", "Red", RefRole::Expr);
             let r_inner = row_main(fe, SRC, "detail::S::Inner::y", "Inner", RefRole::Nns);
             let r_y = row_main(fe, SRC, "detail::S::Inner::y", "y", RefRole::Expr);
+            let r_b2 = row_main(fe, SRC, "detail::B2<k(0)>::v", "B2", RefRole::Nns);
+            let r_k = row_main(fe, SRC, "detail::B2<k(0)>::v", "k", RefRole::Expr);
+            let r_b2_v = row_main(fe, SRC, "detail::B2<k(0)>::v", "v", RefRole::Expr);
+            let r_b3 = row_main(fe, SRC, "detail::B3<n>::v", "B3", RefRole::Nns);
+            let r_n = row_main(fe, SRC, "detail::B3<n>::v", "n", RefRole::Expr);
+            let r_b3_v = row_main(fe, SRC, "detail::B3<n>::v", "v", RefRole::Expr);
             let r_dep_v = row_main(fe, SRC, "detail::Box<T>::v", "v", RefRole::Expr);
 
             // 1) Unchanged twin: no added using-directives. Every concrete Nns AND
@@ -1572,6 +1589,10 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
                 ("detail::Col::Red", r_red),
                 ("detail::S::Inner", r_inner),
                 ("detail::S::Inner::y", r_y),
+                ("detail::B2<k(0)>", r_b2),
+                ("detail::B2<k(0)>::v", r_b2_v),
+                ("detail::B3<n>", r_b3),
+                ("detail::B3<n>::v", r_b3_v),
             ] {
                 assert_eq!(batch_ok[&r].verdict, Ok(()), "c{compat}: unchanged {name}");
             }
@@ -1620,6 +1641,10 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
                 ("detail::Col::Red", r_red),
                 ("detail::S::Inner", r_inner),
                 ("detail::S::Inner::y", r_y),
+                ("detail::B2<k(0)>", r_b2),
+                ("detail::B2<k(0)>::v", r_b2_v),
+                ("detail::B3<n>", r_b3),
+                ("detail::B3<n>::v", r_b3_v),
             ] {
                 let err = batch_ambig[&r]
                     .verdict
@@ -1646,17 +1671,17 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
             }
             assert_eq!(batch_ambig[&r_top_k].verdict, Ok(()), "Top::k stays unique");
 
-            // 3) Unqualified class qualifier (`Top::k`) and template-argument (`detail::Box<Arg>::v`)
-            //    ambiguity when `extra` (containing competing `Top` and `Arg`, NO `detail`) is brought
+            // 3) Unqualified class qualifier (`Top::k`) and nested template arguments
+            //    (type arg `detail::Box<Arg>::v`, non-type call arg `detail::B2<k(0)>::v`,
+            //    non-type var arg `detail::B3<n>::v`) when `extra` (NO `detail`) is brought
             //    in via an added `using namespace ::extra;`:
-            //    `detail::S::x` and `detail::Box<int>::v` stay `Ok(())`, while `Top::k` refuses
-            //    with `AmbiguousQualifier` on `Top`, and `detail::Box<Arg>::v` refuses with
-            //    `QualifierUnstable` + `AmbiguousQualifier` on `Arg` even though `detail::Box`
-            //    itself is `Ok(())`!
+            //    `detail::S::x`, `detail::Box<int>::v`, and the `Nns` rows `Box`/`B2`/`B3`
+            //    stay `Ok(())`; `Top::k` refuses with `AmbiguousQualifier` on `Top`; and
+            //    `detail::Box<Arg>::v`, `detail::B2<k(0)>::v`, `detail::B3<n>::v` all refuse
+            //    with `QualifierUnstable` + `TemplateArgument { argument_row }` naming `Arg`,
+            //    `k`, and `n` respectively (never a false `MissingQualifier`).
             let legacy_top = ast.first(lookup_decl(ast, ns_by_path(ast, &["legacy"]), "Top"));
-            let legacy_arg = ast.first(lookup_decl(ast, ns_by_path(ast, &["legacy"]), "Arg"));
             let extra_top = ast.first(lookup_decl(ast, ns_by_path(ast, &["extra"]), "Top"));
-            let extra_arg = ast.first(lookup_decl(ast, ns_by_path(ast, &["extra"]), "Arg"));
             let extra_sym = ast.symbols().intern("extra");
             let extra_path = [extra_sym];
             let added_extra_dir = [AddedUsingDirective {
@@ -1681,10 +1706,12 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
                 .into_iter()
                 .map(|c| (c.row, c))
                 .collect();
-            // `detail::S::x`, `detail::Box<int>::v`, and `detail::Box` (on `Box<Arg>`) stay Ok.
+            // `detail::S::x`, `detail::Box<int>::v`, and the `Nns` rows `Box`/`B2`/`B3` stay Ok.
             assert_eq!(batch_args[&r_x].verdict, Ok(()), "detail::S::x unaffected");
             assert_eq!(batch_args[&r_v_int].verdict, Ok(()), "detail::Box<int>::v unaffected");
             assert_eq!(batch_args[&r_box_arg].verdict, Ok(()), "detail::Box Nns unaffected");
+            assert_eq!(batch_args[&r_b2].verdict, Ok(()), "detail::B2 Nns unaffected");
+            assert_eq!(batch_args[&r_b3].verdict, Ok(()), "detail::B3 Nns unaffected");
             // `Top::k` refuses on unqualified `Top` with AmbiguousQualifier naming both structs.
             let err_top = batch_args[&r_top_k].verdict.as_ref().expect_err("Top::k ambiguous");
             assert_eq!(err_top.reason, RequalReason::QualifierUnstable);
@@ -1699,21 +1726,24 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
                     candidates: expected_top_cands,
                 })
             );
-            // `detail::Box<Arg>::v` refuses because nested `<Arg>` is ambiguous!
-            let err_arg =
-                batch_args[&r_v_arg].verdict.as_ref().expect_err("detail::Box<Arg>::v unstable");
-            assert_eq!(err_arg.reason, RequalReason::QualifierUnstable);
-            let mut expected_arg_cands =
-                vec![KeptLookupCandidate::Decl(legacy_arg), KeptLookupCandidate::Decl(extra_arg)];
-            expected_arg_cands.sort_unstable();
-            assert_eq!(
-                err_arg.witness,
-                Some(KeptQualifiedRefWitness::AmbiguousQualifier {
-                    component_index: 0,
-                    component: arg_sym,
-                    candidates: expected_arg_cands,
-                })
-            );
+            // Nested template arguments (type `Arg`, non-type call `k(0)`, non-type var `n`)
+            // all refuse with `TemplateArgument { argument_row }` naming their argument row.
+            for (label, term_row, arg_row) in [
+                ("detail::Box<Arg>::v", r_v_arg, r_arg),
+                ("detail::B2<k(0)>::v", r_b2_v, r_k),
+                ("detail::B3<n>::v", r_b3_v, r_n),
+            ] {
+                let err = batch_args[&term_row]
+                    .verdict
+                    .as_ref()
+                    .expect_err(&format!("c{compat}: {label} unstable"));
+                assert_eq!(err.reason, RequalReason::QualifierUnstable, "c{compat}: {label}");
+                assert_eq!(
+                    err.witness,
+                    Some(KeptQualifiedRefWitness::TemplateArgument { argument_row: arg_row }),
+                    "c{compat}: {label} witness"
+                );
+            }
         });
 
         let post_ok = SRC.replacen("namespace legacy {", "namespace mason {", 1);
@@ -1723,11 +1753,16 @@ fn class_enum_template_id_terminals_certify_through_first_non_namespace_step() {
             "using namespace legacy;\nusing namespace ::mason;",
         );
         clang(&sources, compat, &post_ambig, Some("ambiguous"));
-        let post_extra = post_ok.replace(
-            "using namespace legacy;",
-            "using namespace legacy;\nusing namespace ::extra;",
-        );
-        clang(&sources, compat, &post_extra, Some("ambiguous"));
+        let post_extra_n = post_ok
+            .replace("using namespace legacy;", "using namespace legacy;\nusing namespace ::extra;")
+            .replace("int a1() { return Top::k; }", "int a1() { return 0; }")
+            .replace("int a5() { return detail::Box<Arg>::v; }", "int a5() { return 0; }");
+        clang(&sources, compat, &post_extra_n, Some("ambiguous"));
+        // `detail::B2<k(0)>::v` alone compiles with `using namespace ::extra;` but binds
+        // `extra::k(int)` and returns 1 instead of 0!
+        let post_extra_k_only =
+            post_extra_n.replace("int c3() { return detail::B3<n>::v; }", "int c3() { return 0; }");
+        clang_expect_exit(&sources, compat, &post_extra_k_only, 1);
     }
 }
 

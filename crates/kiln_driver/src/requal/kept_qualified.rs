@@ -113,6 +113,15 @@ pub enum KeptQualifiedRefWitness {
         /// Post-edit candidates found in `namespace`.
         found: Vec<KeptLookupCandidate>,
     },
+    /// A nested template argument inside an intermediate template-id qualifier
+    /// step (type or non-type) failed post-edit certification. Names the
+    /// failing argument's written reference (or the failing written reference
+    /// inside a compound argument expression), not a qualifier component of
+    /// the outer row.
+    TemplateArgument {
+        /// Written reference row of the nested template argument that refused.
+        argument_row: WrittenRefId,
+    },
 }
 
 pub(super) fn check_kept_qualified_refs_in_file(
@@ -370,7 +379,14 @@ fn check_nested_template_arg_refs(
             continue;
         }
         if arg_row.qualifier.link() != QualLink::None {
-            check_kept_row(session, file, arg_id, file_rows, memo, visiting)?;
+            if let Err(err) = check_kept_row(session, file, arg_id, file_rows, memo, visiting) {
+                return Err(KeptQualifiedRefRefusal {
+                    reason: err.reason,
+                    witness: Some(KeptQualifiedRefWitness::TemplateArgument {
+                        argument_row: arg_id,
+                    }),
+                });
+            }
             continue;
         }
         let is_ns_scoped = arg_row.entity.is_none_or(|e| {
@@ -379,8 +395,11 @@ fn check_nested_template_arg_refs(
                 matches!(ast.decls.get(p).kind(), DeclKind::TranslationUnit | DeclKind::Namespace)
             })
         });
-        if is_ns_scoped {
-            check_direct_row(session, arg_id, tu, true)?;
+        if is_ns_scoped && let Err(reason) = respell_admissible(session, arg_id, 0, tu, false) {
+            return Err(KeptQualifiedRefRefusal {
+                reason,
+                witness: Some(KeptQualifiedRefWitness::TemplateArgument { argument_row: arg_id }),
+            });
         }
     }
     Ok(())
