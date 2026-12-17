@@ -3076,6 +3076,29 @@ form give an implicit instantiation on use. A constant-expression check
 alone does not require storage. Taking the address of `n<int>` emits
 a weak definition named `_Z1nIiE` at both compatibility levels.
 
+An internal-linkage non-volatile `const` variable at named namespace or global
+scope (`constexpr`, `const`, `static constexpr`, `static const`, or
+`[[clang::internal_linkage]] constexpr`/`const`, [basic.link]/3.1,
+[basic.link]/3.2, [basic.def.odr]) is also admitted into cross-parse
+declaration identities (WP-5404) with a distinct linkage tag from external
+variables (`inline`/`extern`), allowing external constrained templates and
+dependent signatures referencing it (such as `template <class T> requires
+(legacy::limit > 5) int take(T)`) to certify their identities, symbol sets,
+and dependency attribution across moves. Builtin type traits (`TypeTraitExpr`)
+in dependent signatures and `requires`-clauses are likewise encoded by trait
+opcode and canonical argument types. Unnamed-namespace declarations,
+non-`const` or `volatile` internal variables (`static int`,
+`[[clang::internal_linkage]] int`, `static const volatile int`), internal
+functions/types/variable templates, pointer/reflection NTTPs to internal
+variables (including pointer-NTTP template-ids inside constraints such as
+`Box<T, &legacy::limit>::v() > 0`), and the unencoded expression kinds listed
+in `spec/ast.md` (including `CXXTypeidExpr`, `OffsetOfExpr` surfacing as
+`LinkageUnknown::Mangling`, `LambdaExpr`, `CXXThrowExpr`,
+`ArrayTypeTraitExpr`, `ExpressionTraitExpr`, `BuiltinBitCastExpr`,
+`SourceLocExpr`, `PackIndexingExpr`, coroutine/reflection/GNU-extension
+expressions) remain refused (`LinkageUnknown::Identity` or
+`LinkageUnknown::Mangling`, `DependencyBound::Uncertified`).
+
 For selective moves (WP-5390), `DeclIdentityMove::specializations_without_template`
 is an input-order-independent query that walks every selected specialization
 in `DeclId` order and reports every one whose placement owner stays behind
