@@ -5285,7 +5285,12 @@ The position must satisfy each step in order.
      hazard; and if the enclosing arm is live in another inclusion instance or
      unterminated (`LiveElsewhere` / `Unterminated`) with no independent
      admissible A6 waiver, H3 fails closed as `A6LiveConflict` even when A6 is
-     enabled. Live-arm gap mentions receive no enclosing-arm waiver; and (**H4**) every entered user `#include` in
+     enabled. Live-arm gap mentions receive no enclosing-arm waiver: a
+     paired closer that needs A5 for its pair is waived by A6 without A5 only
+     when the receipt is its enclosing non-live arm's (never the closer
+     macro's own definition receipt), so a live paired closer whose pair A5
+     does not admit stays a blocking `R4H3GapMacro` with no A6 receipt; and
+     (**H4**) every entered user `#include` in
      `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
      is empty, and every guard- or once-skipped `#include` of file `f` in `G`
      either has every entered instance of `f` ending at a declaration

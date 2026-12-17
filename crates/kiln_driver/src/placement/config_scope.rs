@@ -1040,6 +1040,11 @@ struct MentionRecord {
     /// enclosing inactive arm is represented by `deps` (WP-5407). Admitted by
     /// H3 iff `options.a6_observed_configurations && deps.is_admissible()`.
     a6_deps: Option<Box<A6Deps>>,
+    /// True iff `a6_deps` is the receipt of the outermost enclosing non-live
+    /// conditional arm chosen by `resolve_mention_a6` (WP-5407), rather than
+    /// a receipt derived from the mentioned macro's own definition. Only such
+    /// a receipt lets A6 waive a paired closer that A5 does not admit.
+    a6_from_enclosing_arm: bool,
     /// When `Some((name, a5_deps))`, this bare mention passed the whole-unit
     /// `NameTable` candidate filter and has a skipped `#define` in an entered
     /// file. R4 H3 lazily evaluates `NeutralityIndex` + `numeric_fallback::prove_definitions`
@@ -10897,8 +10902,13 @@ fn check_gap_r4(
                 continue;
             }
             if !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
+                // A6 may stand in for A5 only when the closer lies inside a
+                // non-live arm whose own receipt is recorded (WP-5407). A
+                // live closer's `a6_deps` is its macro's definition receipt,
+                // which cannot justify the pair: it keeps the base H3 refusal.
+                let arm_a6 = m.a6_deps.as_deref().filter(|_| m.a6_from_enclosing_arm);
                 if options.a6_observed_configurations
-                    && let Some(a6_deps) = &m.a6_deps
+                    && let Some(a6_deps) = arm_a6
                     && a6_deps.is_admissible()
                 {
                     evidence.record_a6(a6_deps);
@@ -10944,8 +10954,8 @@ fn check_gap_r4(
                     } else {
                         (raising_site.clone(), Vec::new())
                     };
-                    let is_conflict = m.a6_deps.as_deref().is_some_and(A6Deps::has_conflict);
-                    let is_unknown = matches!(m.a6_deps.as_deref(), Some(A6Deps::Unknown));
+                    let is_conflict = arm_a6.is_some_and(A6Deps::has_conflict);
+                    let is_unknown = matches!(arm_a6, Some(A6Deps::Unknown));
                     let rule = if is_conflict {
                         PlacementHazardRule::A6LiveConflict
                     } else if is_unknown {
@@ -10953,8 +10963,7 @@ fn check_gap_r4(
                     } else {
                         PlacementHazardRule::R4H3GapMacro
                     };
-                    let a6_receipt =
-                        m.a6_deps.as_deref().map_or(AssumedObservedArms::None, A6Deps::to_public);
+                    let a6_receipt = arm_a6.map_or(AssumedObservedArms::None, A6Deps::to_public);
                     sink.push_blocking(PlacementHazard {
                         reason: reason_for(m.witness),
                         rule,
@@ -17840,19 +17849,20 @@ fn analyze_instance(
                             let boundary_ok = at_boundary && csig.boundary_preserving;
                             let mention_a6_raw = (!is_unstable_a6 && !mention_a6_deps.is_none())
                                 .then(|| mention_a6_deps.clone());
-                            let (mention_witness, mention_a6) = if boundary_ok && !needs_a5 {
-                                (None, mention_a6_raw.map(Box::new))
-                            } else {
-                                resolve_mention_a6(
-                                    sm,
-                                    pp,
-                                    cond_arm_map,
-                                    &cond_stack,
-                                    all_live,
-                                    witness,
-                                    mention_a6_raw,
-                                )
-                            };
+                            let (mention_witness, mention_a6, mention_a6_from_arm) =
+                                if boundary_ok && !needs_a5 {
+                                    (None, mention_a6_raw.map(Box::new), false)
+                                } else {
+                                    resolve_mention_a6(
+                                        sm,
+                                        pp,
+                                        cond_arm_map,
+                                        &cond_stack,
+                                        all_live,
+                                        witness,
+                                        mention_a6_raw,
+                                    )
+                                };
                             mentions.push(MentionRecord {
                                 lo: span.lo,
                                 hi: mention_hi,
@@ -17863,6 +17873,7 @@ fn analyze_instance(
                                     .then(|| Box::new(pair_a5_deps)),
                                 guaranteed_boundary: false,
                                 a6_deps: mention_a6,
+                                a6_from_enclosing_arm: mention_a6_from_arm,
                                 numeric_fallback_waiver: None,
                             });
                             at_boundary = boundary_ok;
@@ -17917,7 +17928,7 @@ fn analyze_instance(
                                 between_tainted: false,
                             },
                         );
-                        let (mention_witness, mention_a6) = resolve_mention_a6(
+                        let (mention_witness, mention_a6, mention_a6_from_arm) = resolve_mention_a6(
                             sm,
                             pp,
                             cond_arm_map,
@@ -17935,6 +17946,7 @@ fn analyze_instance(
                             matched_paired_closer_a5: None,
                             guaranteed_boundary: false,
                             a6_deps: mention_a6,
+                            a6_from_enclosing_arm: mention_a6_from_arm,
                             numeric_fallback_waiver: None,
                         });
                         // Opener expands either to `{` (boundary) or empty (preserves `at_boundary`).
@@ -18079,7 +18091,7 @@ fn analyze_instance(
 
                 let mention_a6_raw = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
                     .then(|| mention_a6_deps.clone());
-                let (mention_witness, mention_a6_opt) = if is_unstable {
+                let (mention_witness, mention_a6_opt, mention_a6_from_arm) = if is_unstable {
                     resolve_mention_a6(
                         sm,
                         pp,
@@ -18090,7 +18102,7 @@ fn analyze_instance(
                         mention_a6_raw,
                     )
                 } else {
-                    (witness, None)
+                    (witness, None, false)
                 };
 
                 let numeric_fallback_waiver = if is_unstable
@@ -18119,6 +18131,7 @@ fn analyze_instance(
                     matched_paired_closer_a5: None,
                     guaranteed_boundary,
                     a6_deps: mention_a6_opt,
+                    a6_from_enclosing_arm: mention_a6_from_arm,
                     numeric_fallback_waiver,
                 });
 
@@ -19049,11 +19062,12 @@ fn finish_arm_check(
     (at_boundary, arm_boundary_a6)
 }
 
-/// Resolves an H3 gap mention's `(witness, a6_deps)` when the mention sits
-/// inside a non-live conditional arm (`!all_live`), preferring the outermost
-/// enclosing non-live arm's exact A6 receipt over macro-definition receipts
-/// while preserving a valid macro-definition A6 receipt if the enclosing arm
-/// is unidentifiable or live elsewhere (WP-5407).
+/// Resolves an H3 gap mention's `(witness, a6_deps, a6_from_enclosing_arm)`
+/// when the mention sits inside a non-live conditional arm (`!all_live`),
+/// preferring the outermost enclosing non-live arm's exact A6 receipt over
+/// macro-definition receipts while preserving a valid macro-definition A6
+/// receipt if the enclosing arm is unidentifiable or live elsewhere (WP-5407).
+/// The flag is true iff the returned receipt is the enclosing arm's.
 fn resolve_mention_a6(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -19062,25 +19076,25 @@ fn resolve_mention_a6(
     all_live: bool,
     def_witness: Option<CondWitness>,
     def_a6: Option<A6Deps>,
-) -> (Option<CondWitness>, Option<Box<A6Deps>>) {
+) -> (Option<CondWitness>, Option<Box<A6Deps>>, bool) {
     if all_live {
-        return (def_witness, def_a6.map(Box::new));
+        return (def_witness, def_a6.map(Box::new), false);
     }
     let Some(frame) = cond_stack.iter().find(|f| !f.arm_is_live) else {
-        return (def_witness, def_a6.map(Box::new));
+        return (def_witness, def_a6.map(Box::new), false);
     };
     let arm_witness = (frame.chain, frame.cur_arm);
     let mut arm_a6 = A6Deps::None;
     arm_a6.insert_lookup(cond_arm_map.arm_target(sm, pp, frame.chain, frame.cur_arm));
     if arm_a6.is_exact_known() {
-        return (Some(arm_witness), Some(Box::new(arm_a6)));
+        return (Some(arm_witness), Some(Box::new(arm_a6)), true);
     }
     if let Some(d) = def_a6
         && (d.is_exact_known() || (d.is_admissible() && !arm_a6.is_admissible()))
     {
-        return (def_witness.or(Some(arm_witness)), Some(Box::new(d)));
+        return (def_witness.or(Some(arm_witness)), Some(Box::new(d)), false);
     }
-    (Some(arm_witness), Some(Box::new(arm_a6)))
+    (Some(arm_witness), Some(Box::new(arm_a6)), true)
 }
 
 fn mark_innermost_non_guard_non_inert(
@@ -19726,6 +19740,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                a6_from_enclosing_arm: false,
                 numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
@@ -19765,6 +19780,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                a6_from_enclosing_arm: false,
                 numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
@@ -22574,6 +22590,7 @@ mod tests {
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                a6_from_enclosing_arm: false,
                 numeric_fallback_waiver: Some(Box::new(("LIMIT".to_owned(), a5_deps))),
             };
             let scan = InstanceScan {

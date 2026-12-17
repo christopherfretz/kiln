@@ -18668,6 +18668,91 @@ class S { int x = 0; };
                 );
             },
         );
+
+        // Live twin (review F1): the same paired macros in LIVE text. The
+        // closer's A6 deps are its own definition receipt, which must not
+        // stand in for A5: with A5 not admitting `HLP` (off, or an allowlist
+        // without it) the cut stays refused under A6 exactly as without the
+        // WP-5407 waiver, with a blocking `R4H3GapMacro` at `P_END` (line 11)
+        // carrying a5={HLP} and no A6 waiver.
+        let paired_live_src = "\
+#ifdef __cplusplus
+#define P_BEGIN HLP extern \"C\" {
+#define P_END }
+#else
+#define P_BEGIN
+#define P_END
+#endif
+namespace ns {
+P_BEGIN
+int helper_c();
+P_END
+class S { int x = 0; };
+}
+";
+        let at_paired_live_cut = before(paired_live_src, "class S { int x = 0; };");
+        let a6_allow_other =
+            PlacementOptions::with_a5_allowlist(["OTHER"]).with_a6_observed_configurations(true);
+        let a5_discover = PlacementOptions::with_a5_discover_all();
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DHLP="],
+            paired_live_src,
+            PpRecordScope::Full,
+            |u| {
+                let has_hlp = |m: &AssumedExternalMacros| {
+                    matches!(m, AssumedExternalMacros::Known(s)
+                        if s.len() == 1 && s.contains("HLP"))
+                };
+                let raised_at = |h: &kiln_driver::PlacementHazard, line: u32| {
+                    h.raising_site.as_ref().is_some_and(|s| s.line == line)
+                };
+                for (opt_label, opts) in [("a6", &a6_only), ("allow-OTHER+a6", &a6_allow_other)] {
+                    let res = u.at_opts(at_paired_live_cut, opts);
+                    assert!(res.is_err(), "paired_live {compat} {opt_label} must refuse: {res:?}");
+                    let rep = u.hazards(at_paired_live_cut, opts);
+                    assert_eq!(
+                        rep.blocking_hazards().count(),
+                        2,
+                        "paired_live {compat} {opt_label} expected 2 blocking hazards:\n{rep}"
+                    );
+                    assert!(
+                        rep.blocking_hazards().any(|h| {
+                            h.rule == PlacementHazardRule::R1InactiveBranch
+                                && raised_at(h, 9)
+                                && has_hlp(&h.a5_macros)
+                        }),
+                        "paired_live {compat} {opt_label} expected blocking R1InactiveBranch at line 9 with a5={{HLP}}:\n{rep}"
+                    );
+                    assert!(
+                        rep.blocking_hazards().any(|h| {
+                            h.rule == PlacementHazardRule::R4H3GapMacro
+                                && raised_at(h, 11)
+                                && has_hlp(&h.a5_macros)
+                                && h.waived_by.is_empty()
+                        }),
+                        "paired_live {compat} {opt_label} expected blocking R4H3GapMacro at P_END line 11 with a5={{HLP}}:\n{rep}"
+                    );
+                    assert!(
+                        !rep.hazards.iter().any(|h| {
+                            h.rule == PlacementHazardRule::R4H3GapMacro
+                                && h.waived_by
+                                    .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                        }),
+                        "paired_live {compat} {opt_label} must not waive R4H3GapMacro by A6:\n{rep}"
+                    );
+                }
+                // Positive (existing behaviour): A5 DiscoverAll admits the pair with a5={HLP}.
+                let ev = u.at_opts(at_paired_live_cut, &a5_discover).unwrap_or_else(|e| {
+                    panic!("paired_live {compat} a5 discover-all must admit: {e:?}")
+                });
+                assert!(
+                    has_hlp(&ev.assumed_external_macros),
+                    "paired_live {compat} a5 discover-all expected a5={{HLP}}: {ev:?}"
+                );
+            },
+        );
     }
 }
 
@@ -21097,12 +21182,29 @@ int stay();
                 .assumed_observed_arms
                 .known()
                 .expect("complete neutrality A6 receipts for opaque");
-            for arm in neutrality_arms {
-                assert!(
-                    known_arms.contains(arm),
-                    "{compat}: placement A6 receipts must include neutrality receipt {arm:?}, got {known_arms:?}"
-                );
-            }
+            // Exact set: the neutrality receipts (`#if !defined(LIMIT)` in
+            // `limits-fallback.h` + the SkippedInclude) plus the enclosing
+            // `#ifdef UNSEEN` arm of the unit that WP-5407 charges for the
+            // H3 gap mention inside it.
+            let unseen_arm = wp5296_fallback_arm(u, opaque_src, 0, "#ifdef UNSEEN");
+            let mut expected_arms = neutrality_arms.clone();
+            expected_arms.insert(unseen_arm.clone());
+            assert_eq!(
+                known_arms, &expected_arms,
+                "{compat}: placement A6 receipts must be neutrality receipts + #ifdef UNSEEN"
+            );
+            assert_eq!(expected_arms.len(), 3, "{compat}: {expected_arms:?}");
+            assert!(expected_arms.contains(&expected_inc), "{compat}: {expected_arms:?}");
+            assert!(expected_arms.contains(&unseen_arm), "{compat}: {expected_arms:?}");
+            assert!(
+                expected_arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { file, condition_text, .. }
+                        if file.ends_with("limits-fallback.h")
+                            && condition_text == "#if !defined(LIMIT)"
+                )),
+                "{compat}: {expected_arms:?}"
+            );
             assert_eq!(u.check_opts(hdr, cut_in_unread_target, &allow), Ok(found), "{compat}");
         });
 
