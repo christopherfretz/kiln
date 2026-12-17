@@ -3046,8 +3046,27 @@ live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
 `observed` is `None` under fleet scope. `position_liveness(ast, sm, pp, file,
 offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
 a position in every entered instance of its file, for refused cuts too, and
-return `NoRecord` or `UnknownText` where an A8 answer would fail closed. A
-`RequalSession` given A8 options still certifies with the fleet claim.
+return `NoRecord` or `UnknownText` where an A8 answer would fail closed.
+A `RequalSession` built with A8 options (any constructor below that takes
+`PlacementOptions`) certifies its placements, split cuts, added
+using-directives and directive-pair guards with the observed claim: step 7
+does not run for them, and the session keeps one `ObservedPlacement` per
+distinct certified position (positions compare by the whole observation, so
+two instances of one offset stay apart). `RequalSession::observed_placements`
+returns all of them (split cuts and placements first, then directives, each
+in certification order); `RequalSession::split_cut_observed_placements` (split
+sessions only) and `RequalSession::directive_observed_placements` (added
+directives and guards) return the parts. All three are empty under fleet
+scope. Every `*_assumed_*` accessor then returns `None`, and the assumption
+sets are `A8-observed-unit` wherever a position was certified. Every
+per-command check of a session stays in force under A8: the move-invariance
+checks (the reopen-chain proof with `macro_state_stable`, macro checks of
+inserted words, `check_source_site` liveness and macro position) and
+`exact_path`. A split cut whose enclosing reopen chain has a group opened or
+closed by a paired macro refuses under A8 with `UnsupportedForm` naming that
+group's opening: it has no witness the caller can compare. A8 does not apply
+to forwarders: `forwarder_admissible` and `RequalSession::with_forwarders`
+keep the fleet claim whatever the session's options (WP-5415).
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
