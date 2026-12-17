@@ -3046,8 +3046,29 @@ live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
 `observed` is `None` under fleet scope. `position_liveness(ast, sm, pp, file,
 offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
 a position in every entered instance of its file, for refused cuts too, and
-return `NoRecord` or `UnknownText` where an A8 answer would fail closed. A
-`RequalSession` given A8 options still certifies with the fleet claim.
+return `NoRecord` or `UnknownText` where an A8 answer would fail closed.
+A `RequalSession` built with A8 options (any constructor below that takes
+`PlacementOptions`) certifies its placements, split cuts, added
+using-directives and directive-pair guards with the observed claim: step 7
+does not run for them, and the session keeps one `ObservedPlacement` per
+distinct certified position (positions compare by the whole observation, so
+two instances of one offset stay apart). `RequalSession::observed_placements`
+returns all of them (split cuts and placements first, then directives, each
+in certification order); `RequalSession::split_cut_observed_placements` (split
+sessions only) and `RequalSession::directive_observed_placements` (added
+directives and guards) return the parts. All three are empty under fleet
+scope. Every `*_assumed_*` accessor then returns `None`, and the assumption
+sets are `A8-observed-unit` wherever a position was certified.
+`RequalSession::placement_hazards` on such a session reports the A8 verdict
+and observation the session certified with at each of its positions. Every
+per-command check of a session stays in force under A8: the move-invariance
+checks (the reopen-chain proof with `macro_state_stable`, macro checks of
+inserted words, `check_source_site` liveness and macro position) and
+`exact_path`. A split cut whose enclosing reopen chain has a group opened or
+closed by a paired macro refuses under A8 with `UnsupportedForm` naming that
+group's opening: it has no witness the caller can compare. A8 does not apply
+to forwarders: `forwarder_admissible` and `RequalSession::with_forwarders`
+keep the fleet claim whatever the session's options (WP-5415).
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
@@ -4779,13 +4800,18 @@ The position must satisfy each step in order.
    and FNV-1a 64 of its bytes), the offset, and the openings from the unit
    (or from `outer` for the `_in` forms) inwards: physical offsets of the
    head and `{`, the name the unit's AST gives (so a macro that renames a
-   namespace changes the witness) and `inline`; `namespace a::b {` gives
-   one opening per component with one head and one brace.
+   namespace changes the witness) and whether the unit's AST makes the
+   namespace inline (a reopening that does not spell `inline` of a
+   namespace first declared inline is inline; WP-5415); `namespace a::b {`
+   gives one opening per component with one head and one brace.
    *Liveness.* `position_liveness` lists every entered instance in unit
    order, live or dead, with the outermost non-taken arm
    (`CutOrder::Encloses`) for a dead one, using step 1's liveness rule, and
    flags input
    read through a precompiled prefix or an imported or builtin buffer.
+   An inclusion that an include guard or `#pragma once` skips reads no
+   text of the file, so it is not an entered instance: the position cannot
+   be live there, and it is not listed.
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every
