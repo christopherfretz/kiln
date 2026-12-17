@@ -15808,13 +15808,23 @@ and a delete-expression records the array and global forms. A resolved
 member access includes the target declaration, base, access operator,
 qualifier and template arguments. A dependent lookup retains its written
 name and any conversion target. Calls retain the callee and ordered
-arguments. Unary and binary operators, subscripts, `sizeof` and `alignof`
+arguments. Unary and binary operators, subscripts, `sizeof`, `alignof`, and
+builtin type traits (`TypeTraitExpr`, such as `__is_same` and `__is_base_of`)
 retain their respective opcodes or expression kinds and their typed or
 expression operands. Literals use their value, including floating-point
 bits and the encoding and code units of a string. Function parameter
 references use their slots, independently of source-local parameter names.
-These comparisons do not make an internal-linkage declaration in an
-operand eligible for an external key.
+A non-`static`, non-`[[clang::internal_linkage]]` `const` variable at named
+namespace or global scope whose internal linkage comes solely from the
+namespace-`const` rule of [basic.link]/3.2 (WP-5404, for example a header
+`constexpr int` referenced in a template's `requires`-clause or dependent
+signature) receives a semantic identity encoded with a distinct linkage tag
+from external (`inline`/`extern`) variables, matching Itanium ABI `L`
+discrimination (`_ZN<ns>L<name>E` vs `_ZN<ns><name>E`) and projecting across
+namespace moves. Explicit `static` declarations, `[[clang::internal_linkage]]`
+declarations, unnamed-namespace declarations, and pointer or reflection
+template arguments targeting an internal-linkage variable remain unkeyable
+(`None`).
 
 The optional `NamespaceRename` replaces an exact prefix of semantic namespace
 components, including in entities named by signatures and template arguments.
@@ -15839,9 +15849,10 @@ and linkage typedefs. A declaration's position and physical source
 path do not enter its identity. An unnamed record without a linkage
 typedef, or an unnamed enumeration with neither a linkage typedef nor
 an enumerator, has no key. A signature requiring such a type also
-returns `None`. Internal-linkage C++ declarations, entities whose target
-scope is a block and unsupported dependent expressions return `None`.
-The client can handle those cases with its own correspondence evidence.
+returns `None`. Explicitly internal C++ declarations (`static`,
+`[[clang::internal_linkage]]`, or unnamed-namespace declarations), entities
+whose target scope is a block, and unsupported dependent expressions return
+`None`. The client can handle those cases with its own correspondence evidence.
 
 **Selective namespace correspondence (WP-5220).**
 `DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`

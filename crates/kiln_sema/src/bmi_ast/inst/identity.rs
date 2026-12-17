@@ -1,7 +1,7 @@
 //! Declaration identities for independently parsed translation units.
 
 use kiln_ast::consts::{ConstValue, MemberKind, PtrBase, Scalar};
-use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass};
+use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass, VarStorage};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{
     ArgListId, ListId, NnsId, RawId, StringLitId, TemplateNameId, TemplateParamListId, TypeId,
@@ -46,6 +46,11 @@ const TY_DEPENDENT_TEMPLATE: u8 = 19;
 const TY_PLACEHOLDER: u8 = 20;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
+/// Linkage tag for a non-`static`, non-`[[clang::internal_linkage]]` `const`
+/// variable at named-namespace or global scope whose internal linkage comes
+/// solely from `[basic.link]/3.2`. Distinct from external C++ (`2`), C (`1`),
+/// and no language linkage (`0`), matching Itanium ABI `L` discrimination.
+const LINKAGE_INTERNAL_CONST_VAR: u8 = 3;
 
 /// Fail-closed output byte cap for cross-parse client identity keys (32 KiB).
 /// Sized to ~2-4x the heaviest real-world template/libstdc++ identities
@@ -481,27 +486,7 @@ impl<'a> IdentityCx<'a> {
         let template = ast.template_info(signature_decl);
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let function = ast.decls.get(pattern).kind().is_function();
-        // [basic.link]/3 excludes variable templates from the namespace
-        // const rule. The Var pattern alone looks like an ordinary const
-        // variable. Ask the template instead, preserving static and unnamed
-        // namespace exclusions. The const pattern alone also lacks the
-        // template's external C++ language linkage.
-        let owner = if kind == DeclKind::VarTemplate {
-            d
-        } else if kind == DeclKind::Var {
-            ast.described_template(d).unwrap_or(pattern)
-        } else {
-            pattern
-        };
-        let formal = ast.formal_linkage(owner);
-        let linkage = if owner != pattern && formal == Linkage::External {
-            LanguageLinkage::Cxx
-        } else {
-            ast.language_linkage(pattern)
-        };
-        if formal == Linkage::Internal && linkage != LanguageLinkage::C {
-            return None;
-        }
+        let (linkage, linkage_tag) = identity_decl_linkage(ast, kind, d, pattern)?;
         let parent = identity_parent(ast, d)?;
         let parent_kind = ast.decls.get(parent).kind();
         if !(matches!(
@@ -541,15 +526,7 @@ impl<'a> IdentityCx<'a> {
             return None;
         }
 
-        self.out.extend_from_slice(&[
-            ENT_IDENTITY,
-            kind as u8,
-            match linkage {
-                LanguageLinkage::None => 0,
-                LanguageLinkage::C => 1,
-                LanguageLinkage::Cxx => 2,
-            },
-        ]);
+        self.out.extend_from_slice(&[ENT_IDENTITY, kind as u8, linkage_tag]);
         put_bytes(&mut self.out, ast.module_attachment(pattern).unwrap_or("").as_bytes());
         if linkage != LanguageLinkage::C {
             self.work.push(Work::Ent { d: parent, moved });
@@ -1358,6 +1335,11 @@ impl<'a> IdentityCx<'a> {
                     self.work.push(Work::Ty(store.ty(pv)));
                     self.work.push(Work::Value(pv));
                 } else {
+                    if ast.formal_linkage(x) == Linkage::Internal
+                        && ast.language_linkage(x) != LanguageLinkage::C
+                    {
+                        return None;
+                    }
                     self.out.push(BASE_DECL);
                     self.work.push(Work::Ent { d: x, moved: None });
                 }
@@ -1437,7 +1419,15 @@ impl<'a> IdentityCx<'a> {
                     self.work.push(Work::Ty(q));
                 }
             },
-            Reflectee::Decl(x) | Reflectee::Namespace(x) | Reflectee::NamespaceAlias(x) => {
+            Reflectee::Decl(x) => {
+                if ast.formal_linkage(x) == Linkage::Internal
+                    && ast.language_linkage(x) != LanguageLinkage::C
+                {
+                    return None;
+                }
+                self.work.push(Work::Ent { d: x, moved: None });
+            }
+            Reflectee::Namespace(x) | Reflectee::NamespaceAlias(x) => {
                 self.work.push(Work::Ent { d: x, moved: None });
             }
             Reflectee::Template(n) => {
@@ -1588,6 +1578,74 @@ impl<'a> IdentityCx<'a> {
         }
         Some(())
     }
+}
+
+/// Resolve language linkage and identity linkage tag for `d`, failing closed
+/// on explicitly internal C++ declarations while admitting named-namespace
+/// `const` variables whose internal linkage comes solely from `[basic.link]/3.2`.
+fn identity_decl_linkage(
+    ast: &Ast,
+    kind: DeclKind,
+    d: DeclId,
+    pattern: DeclId,
+) -> Option<(LanguageLinkage, u8)> {
+    // [basic.link]/3 excludes variable templates from the namespace
+    // const rule. The Var pattern alone looks like an ordinary const
+    // variable. Ask the template instead, preserving static and unnamed
+    // namespace exclusions. The const pattern alone also lacks the
+    // template's external C++ language linkage.
+    let owner = if kind == DeclKind::VarTemplate {
+        d
+    } else if kind == DeclKind::Var {
+        ast.described_template(d).unwrap_or(pattern)
+    } else {
+        pattern
+    };
+    let formal = ast.formal_linkage(owner);
+    let linkage = if owner != pattern && formal == Linkage::External {
+        LanguageLinkage::Cxx
+    } else {
+        ast.language_linkage(pattern)
+    };
+    if formal == Linkage::Internal && linkage != LanguageLinkage::C {
+        if !is_named_namespace_const_var(ast, owner) {
+            return None;
+        }
+        return Some((linkage, LINKAGE_INTERNAL_CONST_VAR));
+    }
+    let tag = match linkage {
+        LanguageLinkage::None => 0,
+        LanguageLinkage::C => 1,
+        LanguageLinkage::Cxx => 2,
+    };
+    Some((linkage, tag))
+}
+
+/// Whether `d` is a non-`static`, non-`[[clang::internal_linkage]]` `const`
+/// variable at named-namespace or global scope whose internal linkage comes
+/// solely from `[basic.link]/3.2` (for example, a header `constexpr int`).
+///
+/// External templates may name such variables in `requires`-clauses and other
+/// dependent signatures (`[temp.over.link]`), and Itanium ABI mangles them
+/// deterministically (`L_Z...L<name>E`). Explicit `static` declarations,
+/// `[[clang::internal_linkage]]`, and entities in unnamed namespaces stay
+/// excluded.
+fn is_named_namespace_const_var(ast: &Ast, d: DeclId) -> bool {
+    let first = ast.first(d);
+    if ast.decls.get(first).kind() != DeclKind::Var || ast.described_template(first).is_some() {
+        return false;
+    }
+    let Some(parent) = identity_parent(ast, first) else {
+        return false;
+    };
+    if !matches!(ast.decls.get(parent).kind(), DeclKind::TranslationUnit | DeclKind::Namespace) {
+        return false;
+    }
+    if ast.in_anonymous_namespace(first) || ast.has_internal_linkage_attr(first) {
+        return false;
+    }
+    ast.redecls_of(first)
+        .all(|r| ast.decls.var(r).is_some_and(|v| v.spec.storage() != VarStorage::Static))
 }
 
 fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {

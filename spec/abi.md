@@ -3076,6 +3076,20 @@ form give an implicit instantiation on use. A constant-expression check
 alone does not require storage. Taking the address of `n<int>` emits
 a weak definition named `_Z1nIiE` at both compatibility levels.
 
+A non-`static`, non-`[[clang::internal_linkage]]` `const` variable at named
+namespace or global scope (such as a header `constexpr int`) whose internal
+linkage arises solely from [basic.link]/3.2 is also admitted into cross-parse
+declaration identities (WP-5404) with a distinct linkage tag from external
+variables (`inline`/`extern`), allowing external constrained templates and
+dependent signatures referencing it (such as `template <class T> requires
+(legacy::limit > 5) int take(T)`) to certify their identities, symbol sets,
+and dependency attribution across moves while keeping explicit `static`
+declarations, `[[clang::internal_linkage]]`, unnamed namespaces, and
+pointer/reflection non-type template arguments to internal variables refused
+(`LinkageUnknown::Identity`, `DependencyBound::Uncertified`). Builtin type
+traits (`TypeTraitExpr`) in dependent signatures and `requires`-clauses are
+likewise encoded by trait opcode and canonical argument types.
+
 For selective moves (WP-5390), `DeclIdentityMove::specializations_without_template`
 is an input-order-independent query that walks every selected specialization
 in `DeclId` order and reports every one whose placement owner stays behind
