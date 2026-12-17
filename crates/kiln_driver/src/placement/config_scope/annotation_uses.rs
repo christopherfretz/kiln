@@ -22,6 +22,25 @@ pub(super) struct Uses {
     pub(super) bodies: FxHashSet<Loc>,
 }
 
+fn pasted_wrapper_prefix<'a>(
+    index: &NeutralityIndex<'a>,
+    def: &kiln_pp::MacroDef,
+) -> Option<(&'a str, usize, usize)> {
+    let params = def.params();
+    if params.is_empty() || def.is_variadic() {
+        return None;
+    }
+    let mut body = def.body().map(|t| t.kind);
+    let prefix = body.by_ref().take_while(|&t| t != TokKind::Punct(Punct::HashHash)).last()?;
+    let TokKind::Identifier(id) = prefix else { return None };
+    let Some(TokKind::Identifier(suffix)) = body.next() else { return None };
+    let param_ix = params.iter().position(|&p| p == suffix)?;
+    if params.contains(&id) || body.any(|t| t == TokKind::Punct(Punct::HashHash)) {
+        return None;
+    }
+    Some((index.syms.as_str(id), param_ix, params.len()))
+}
+
 impl Uses {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn read(
@@ -72,18 +91,7 @@ impl Uses {
                 receipt(index, pp, arms, row.hash, deps)?;
             }
             if def.def.body().any(|t| t.kind == TokKind::Punct(Punct::HashHash)) {
-                let [param] = def.def.params() else { return None };
-                let mut body = def.def.body().map(|t| t.kind);
-                let prefix =
-                    body.by_ref().take_while(|&t| t != TokKind::Punct(Punct::HashHash)).last()?;
-                let TokKind::Identifier(id) = prefix else { return None };
-                if id == *param
-                    || body.next()? != TokKind::Identifier(*param)
-                    || body.any(|t| t == TokKind::Punct(Punct::HashHash))
-                {
-                    return None;
-                }
-                prefixes.insert(def.def.name(), index.syms.as_str(id));
+                prefixes.insert(def.def.name(), pasted_wrapper_prefix(index, &def.def)?);
                 result.pasted.insert(TokKind::Identifier(syms.intern(outer)));
             }
             result.bodies.insert(site.span.lo);
@@ -97,10 +105,13 @@ impl Uses {
                 if !e.name.is_file() || !result.calls.insert(e.name) {
                     return None;
                 }
-                if let Some(prefix) = prefixes.get(&id) {
-                    let mut args = pp.args(ExpIx::from_index(i));
-                    let arg = args.next()?;
-                    if args.next().is_some() || arg.toks.len() != 1 {
+                if let Some(&(prefix, param_ix, param_count)) = prefixes.get(&id) {
+                    let args: Vec<_> = pp.args(ExpIx::from_index(i)).collect();
+                    if args.len() != param_count {
+                        return None;
+                    }
+                    let arg = &args[param_ix];
+                    if arg.toks.len() != 1 {
                         return None;
                     }
                     let suffix = sm.span_text(arg.span)?;
