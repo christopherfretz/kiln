@@ -414,7 +414,8 @@ void z();
 }
 
 /// `namespace a::b {` gives two openings with one head and one brace;
-/// `inline` is recorded per component.
+/// `inline` is recorded per component, as the AST has it: a reopening of an
+/// inline namespace that does not spell `inline` is inline (WP-5415).
 #[test]
 fn nested_namespace_definition_gives_one_opening_per_component() {
     const SRC: &str = "namespace a::b {
@@ -428,6 +429,10 @@ void q();
 inline namespace e {
 void r();
 void s();
+}
+namespace e {
+void t();
+void u();
 }
 ";
     for compat in COMPATS {
@@ -446,6 +451,8 @@ void s();
             assert_eq!(w.openings, [oc, od]);
             let w = witness(&observed(fe, main, before(SRC, "void s();"), None), compat);
             assert_eq!(w.openings, [opening(SRC, "inline namespace e", Some("e"), true)]);
+            let w = witness(&observed(fe, main, before(SRC, "void u();"), None), compat);
+            assert_eq!(w.openings, [opening(SRC, "namespace e {\nvoid t", Some("e"), true)]);
         });
     }
 }

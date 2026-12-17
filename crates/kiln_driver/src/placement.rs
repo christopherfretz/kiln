@@ -1482,10 +1482,10 @@ pub(crate) fn placement_admissible_with_base(
 /// Like [`placement_admissible_with_base`], accepting caller opt-in
 /// [`PlacementOptions`] and returning full [`PlacementEvidence`] (WP-5275, WP-5278).
 ///
-/// `RequalSession` certifies through this function. It keeps the fleet
-/// claim when `options` ask for [`ScopeClaim::ObservedUnit`]: a session does
-/// not yet collect the observed placements, so it must not admit a cut on
-/// an observed claim whose witness the caller never sees (WP-5412).
+/// `RequalSession` certifies placements and added directives through this
+/// function. Under [`ScopeClaim::ObservedUnit`] it returns the observed
+/// claim, and the session collects [`PlacementEvidence::observed`]
+/// (WP-5412, WP-5415).
 pub(crate) fn placement_admissible_with_base_and_options(
     ast: &Ast,
     sm: &SourceManager,
@@ -1494,13 +1494,27 @@ pub(crate) fn placement_admissible_with_base_and_options(
     offset: u32,
     options: &PlacementOptions,
 ) -> Result<(PlacementEvidence, Loc), PlacementReason> {
-    if options.scope == ScopeClaim::ObservedUnit {
-        let fleet = PlacementOptions { scope: ScopeClaim::Fleet, ..options.clone() };
-        return placement_admissible_in_with_evidence_and_base(
-            ast, sm, pp, file, offset, ast.tu, &fleet,
-        );
-    }
     placement_admissible_in_with_evidence_and_base(ast, sm, pp, file, offset, ast.tu, options)
+}
+
+/// The A8 observation of a cut that passed steps 1 to 6 of
+/// [`placement_admissible_lexical`] in instance `base` with innermost
+/// opening `opening`, relative to the translation unit. Split-cut
+/// certification uses it in place of step 7 under
+/// [`ScopeClaim::ObservedUnit`] (WP-5415).
+pub(crate) fn observe_lexical_cut(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    base: Loc,
+    opening: DeclId,
+) -> Result<ObservedPlacement, PlacementReason> {
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    unit_scope::observe(ast, sm, pp, index, file, offset, base, opening, ast.tu)
 }
 
 fn placement_admissible_in_with_evidence_and_base(

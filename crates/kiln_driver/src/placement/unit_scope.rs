@@ -162,7 +162,10 @@ pub struct WitnessOpening {
     /// The component's name as the command's AST names it; `None` when
     /// unnamed.
     pub name: Option<String>,
-    /// Whether the component is an inline namespace.
+    /// Whether the command's AST makes the component an inline namespace
+    /// (`[namespace.def.general]/3`): read from the namespace like `name`,
+    /// so a reopening that does not spell `inline` of a namespace first
+    /// declared inline counts, and the keyword alone does not decide it.
     pub inline: bool,
 }
 
@@ -549,7 +552,7 @@ fn witness_openings(
                 head: offset(head)?,
                 brace: offset(def.lbrace)?,
                 name,
-                inline: def.inline_kw.is_some(),
+                inline: ast.is_inline_namespace(decl),
             })
         })
         .collect()

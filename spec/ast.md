@@ -3046,12 +3046,33 @@ live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
 `observed` is `None` under fleet scope. `position_liveness(ast, sm, pp, file,
 offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
 a position in every entered instance of its file, for refused cuts too, and
-return `NoRecord` or `UnknownText` where an A8 answer would fail closed. Under
-A8 every finding of an admitted hazard report carries
+return `NoRecord` or `UnknownText` where an A8 answer would fail closed.
+Under A8 every finding of an admitted hazard report carries
 `PlacementHazard::observed: Some(ObservedHazard)` (instance, `CutOrder`,
 `ObservedObligation`, `demoted`; WP-5416, §4.3.1; `IncludeState` is reserved
-and not produced yet); it is `None` under fleet scope and on a refused report. A
-`RequalSession` given A8 options still certifies with the fleet claim.
+and not produced yet); it is `None` under fleet scope and on a refused report.
+A `RequalSession` built with A8 options (any constructor below that takes
+`PlacementOptions`) certifies its placements, split cuts, added
+using-directives and directive-pair guards with the observed claim: step 7
+does not run for them, and the session keeps one `ObservedPlacement` per
+distinct certified position (positions compare by the whole observation, so
+two instances of one offset stay apart). `RequalSession::observed_placements`
+returns all of them (split cuts and placements first, then directives, each
+in certification order); `RequalSession::split_cut_observed_placements` (split
+sessions only) and `RequalSession::directive_observed_placements` (added
+directives and guards) return the parts. All three are empty under fleet
+scope. Every `*_assumed_*` accessor then returns `None`, and the assumption
+sets are `A8-observed-unit` wherever a position was certified.
+`RequalSession::placement_hazards` on such a session reports the A8 verdict
+and observation the session certified with at each of its positions. Every
+per-command check of a session stays in force under A8: the move-invariance
+checks (the reopen-chain proof with `macro_state_stable`, macro checks of
+inserted words, `check_source_site` liveness and macro position) and
+`exact_path`. A split cut whose enclosing reopen chain has a group opened or
+closed by a paired macro refuses under A8 with `UnsupportedForm` naming that
+group's opening: it has no witness the caller can compare. A8 does not apply
+to forwarders: `forwarder_admissible` and `RequalSession::with_forwarders`
+keep the fleet claim whatever the session's options (WP-5415).
 `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
@@ -4783,13 +4804,18 @@ The position must satisfy each step in order.
    and FNV-1a 64 of its bytes), the offset, and the openings from the unit
    (or from `outer` for the `_in` forms) inwards: physical offsets of the
    head and `{`, the name the unit's AST gives (so a macro that renames a
-   namespace changes the witness) and `inline`; `namespace a::b {` gives
-   one opening per component with one head and one brace.
+   namespace changes the witness) and whether the unit's AST makes the
+   namespace inline (a reopening that does not spell `inline` of a
+   namespace first declared inline is inline; WP-5415); `namespace a::b {`
+   gives one opening per component with one head and one brace.
    *Liveness.* `position_liveness` lists every entered instance in unit
    order, live or dead, with the outermost non-taken arm
    (`CutOrder::Encloses`) for a dead one, using step 1's liveness rule, and
    flags input
    read through a precompiled prefix or an imported or builtin buffer.
+   An inclusion that an include guard or `#pragma once` skips reads no
+   text of the file, so it is not an entered instance: the position cannot
+   be live there, and it is not listed.
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every
@@ -16006,6 +16032,56 @@ from that parse with written references enabled.
   would need a declaration whose identity cannot be encoded, the query returns
   `Unkeyable` for that declaration.
 
+**The row's range (WP-5411).** The range `definition_candidate_row` takes is
+the token range of the name alone: for `N::f(args)` the range of `f`, which
+is the expression-name row's range. The range of the whole qualified-id
+`N::f` is no row's range, and the query answers `Ok(None)` for it. The
+qualifier's components have rows of their own (role `Nns`), linked from the
+name's row by its `qualifier`.
+
+**A qualified call of a namespace's overload set (WP-5411).** For the callee
+`f` of a dependent call `N::f(args)`, where `N` names a namespace, a
+namespace alias or the global namespace, `Closed` holds the namespace's
+overload set at the written site: the declarations qualified lookup found
+there ([basic.lookup.qual], [namespace.qual]), with `found` the
+using-declaration when lookup reached the function through one. This
+covers a non-template overload set, function templates, a template-id with
+explicit template arguments (`N::f<T>(v)`, `N::f<8>(v)`), a qualifier written
+through a namespace alias or naming an inline namespace, a function reached
+through an inline namespace, and arguments that are pack expansions, lambdas
+or calls of members of the current instantiation. Overloads declared after
+the definition, in `N` or in the target namespace of a using-declaration in
+`N`, are not elements ([temp.res.general]/1, [namespace.udecl]/11), and no
+instantiation selects them: `clang++-19`, `clang++-22` and GCC 16.1 call
+the earlier overload. Non-dependent qualified lookup binds at the
+definition, so a using-declaration added to the qualifying namespace after
+the definition is not in the set either: with `namespace N { void f(int); }`,
+then `template <class T> void a(T t) { N::f(t); }`, then
+`namespace N { using M::f; }` (`M::f(char)`), `N::f(t)` is `Resolved` to
+`N::f(int)`, which the three compilers call from `a('c')`; with several
+overloads in `N` before the definition, `Closed` holds exactly those. A
+call written after the using-declaration (a generic lambda's `N::f(x)`)
+has it as an element, with the using-shadow as `found`. The set is the one
+the found set records (§18.12.2); the query runs no lookup. A single
+non-template function is `Resolved`.
+The test is reduced from real code, whose sites `lib::sort(r, lambda)`,
+`lib::bit_width<T>(v - 1u)` and `lib::make_range(begin(), end())` in a
+class template member all answer `Closed`.
+
+Other qualifiers keep the answers above. A dependent qualifier (`T::f(t)`,
+`B<T>::f(t)`, `decltype(t)::f(t)`) has no found set and answers `None`, as
+does a dependent name outside a call (`&N::f<T>`). A class qualifier answers
+from class member lookup: `Closed` for a set of members (`S::f(t)`,
+`C<int>::f(t)`), `Resolved` for one static member bound at the definition,
+and `Open` with `dependent_base` and `unresolved_using` for a name a
+dependent using-declarator introduces, qualified by the current
+instantiation (`D::f(t)`) or not (`f(t)`). Tests:
+`qualified_dependent_calls_answer_their_namespace_overload_sets`,
+`class_and_dependent_qualifiers_keep_their_answers`,
+`candidate_rows_are_found_by_the_range_of_the_name_alone` and
+`using_declarations_after_the_definition_are_not_in_the_set` in
+`crates/kiln_driver/tests/definition_candidates.rs`.
+
 This reads the same definition records as the projection query in WP-5132.
 The projected query must replay lookup at the written site and check whether
 it can perform the edit. For a completed parse, compare the recorded evidence
@@ -22978,6 +23054,219 @@ The queries use the lookup and shadow IDs carried in native PCH and
 declaration images. Native snapshots require the qualified route origins
 policy and older declaration images are declined. The route fields keep
 their existing layout.
+
+#### 18.16.7 Using-directive witnesses (WP-5410)
+
+`UsingDirectiveWitnessIndex::new(ast, sm, moved)` prepares queries over
+a completed parse that recorded written references. `moved` is a set of
+declarations (`MovedDeclarations::Decls`, compared by first declaration)
+or a set of identity keys (`MovedDeclarations::Keys`, compared with
+`decl_identity_key` of this parse's declarations under the same optional
+namespace rule, §18.12.9). `query(directive)` takes the `DeclId` of one
+namespace or block-scope `UsingDirective` as written. The `enclosing`
+declaration of a `UsingDirective` row (§18.4) gives it, and so does the
+directive index (§18.17.3). The query answers one of two things:
+
+- `Exact(witnesses)` lists every lookup of the unit that found a moved
+  declaration through the directive. An empty list means that no lookup
+  did. The list is never a sample.
+- `Unknown(gaps)` lists every lookup that may have used the directive but
+  has no route evidence, each with a reason. It holds no witnesses,
+  because the witness list would be incomplete.
+
+A witness names the lookup (`DirectiveLookup`), the declaration that
+lookup found (including a using-shadow), the moved declaration, the
+directives on the route in lookup order, and whether the row selected the
+found declaration. A definition-time candidate is never selected; its
+specialization rows report the selection. An unselected candidate of a
+call or operator (below) is not selected either. A witness also carries `key`, the
+`decl_identity_key` of the moved declaration (§18.12.9) under the namespace
+rule of `MovedDeclarations::Keys`, or under no rule for
+`MovedDeclarations::Decls`. It is `None` when the declaration has no key.
+The key comes from the index's cache, so it costs no further lookup and
+can be matched against the client's own keys. A found declaration denotes a moved declaration when
+its first declaration, the template it describes, the namespace it aliases,
+or a using-declaration of its shadow chain is moved. An enumerator of an
+unscoped enumeration is declared in the enclosing scope but moves with its
+enumeration ([dcl.enum]/11), so it also denotes that enumeration. A member
+of an anonymous union (`static union { int u; };`) is a member of the
+enclosing scope but moves with the union ([class.union.anon]/1), so it
+also denotes the anonymous union and any anonymous record between them.
+The moved set needs to hold only the enumeration or the union; the
+witness then names the enumerator or member as `found` and the
+enumeration or union as `moved`. If no candidate is
+moved and one has no identity key, the lookup is a gap
+(`Unkeyable`).
+
+**Which lookups can use a directive.** A directive makes the nominated
+namespace's members, and those of the namespaces it reaches through inline
+namespaces and further directives, visible to these lookups
+([namespace.udir], [basic.lookup.unqual], [namespace.qual]):
+
+- unqualified lookup from a scope enclosed by the directive's scope, or
+  by the scope of a directive that nominates that scope;
+- qualified lookup in a namespace from which lookup reaches the
+  directive's scope through inline namespaces and directives;
+- the definition-time lookup of a name in a template definition. A
+  non-dependent name and the ordinary part of a dependent unqualified call
+  are bound there ([temp.res], [temp.dep.res]);
+- a name spelled by a macro expansion. Its row is an ordinary row with a
+  macro location, so it gets the same answer as a name in a file;
+- the lookups of names that no written token spells. These include an
+  operator, a ud-suffix, and a token-less selection (§18.15), and they have
+  their own rows.
+
+A lookup sees a directive only after it in translation-unit order
+([basic.lookup.general]/2, [namespace.udir]/2). A row whose written entry
+comes before the directive's declaration is never a witness or a gap.
+Two positions in one macro expansion are in the order of their tokens in
+it: each is followed outward through argument and nested expansions until
+both are in one expansion entry. When the order of two positions cannot be
+proven, the query takes the order that cannot hide a lookup. A row is
+then not before the directive, and a moved candidate counts as declared
+before the use, but only a proven order lets a route prove it. A
+declaration counts as stopping a lookup only when it is proven to come
+first, and as possibly stopping it unless it is proven to come later.
+This holds for a template too: its non-dependent names and the ordinary
+lookup of its dependent names happen at the definition, so a
+specialization's rows take their entry's position. A complete-class
+context cannot hold a namespace-scope directive. Kiln has no delayed
+template parsing.
+
+A resolved lookup that found its declaration in a class, block or template
+parameter scope stopped there before any namespace, and then ran no
+argument-dependent lookup ([basic.lookup.unqual], [basic.lookup.argdep]/3).
+Such a row is never a gap, even with an incomplete route set. One example is
+a call in a class template found through a dependent using-declaration
+(`using B::count;`).
+
+Argument-dependent lookup ignores directives ([basic.lookup.argdep]/4), so
+an ADL route is never a witness. A dependent name is not looked up again
+through a directive at instantiation: instantiation adds only ADL and
+class member lookup. A name after `.` or `->` is looked up in the object's
+class. Only a type or class template name there can also be looked up in
+the context ([basic.lookup.classref]). Labels and designators use no
+namespace lookup.
+
+**Route evidence.** The query reads each row once: main entries,
+definition-time candidates, per-specialization rows, substitution rows and
+token-less selections. A complete route set (§18.16.4) is exact: each route
+whose directive steps (`QualStep::Udir`) include the directive is a
+witness. A route set names a directive by its `UsingDirective`
+declaration and not by the nominated namespace. Two directives that
+nominate the same namespace give two routes, and each query reports only
+its own. The implicit directive of an unnamed namespace is a step of its
+own. A block-scope directive that an instantiation copied is reported as
+the written directive it was copied from. A row without a route set but
+with a complete first directive path (WP-4004) that contains the directive
+is a witness for the found declaration. Without these, the query answers from the scopes alone, and
+every case it cannot settle is a gap:
+
+- an incomplete route set or a fail-closed path whose names can reach a
+  moved declaration (`IncompleteRoutes`, `FailClosedPath`);
+- an unselected candidate of a call or operator (`UnrecordedCandidates`,
+  described next);
+- a resolved row that found a moved declaration of a namespace the
+  directive reaches without a recorded route (`NoRouteEvidence`). The row
+  is clear when it was qualified by a class, or by a namespace whose lookup
+  cannot reach the directive. An unqualified row is also clear when its
+  lookup stopped first in the found declaration's namespace scope: that
+  scope encloses the use, and every scope of the use whose lookup can
+  follow the directive strictly encloses it ([basic.lookup.unqual]/2);
+- a dependent name without a definition-time lookup, or an unresolved
+  name, when a namespace the directive reaches declares a moved
+  declaration of that name (`DependentName`, `UnresolvedName`). The names
+  are the recorded looked-up names (§18.16.3). Failing those, an operator
+  token gives the operator function names that its non-member lookup
+  can find: none for `=`, `()`, `[]`, `->`, `.*` and allocation, and
+  `==` or `<=>` as well for a comparison that can be rewritten
+  ([over.match.oper]/3.4). An operator or conversion function name after
+  `.` or `->` gives none. Otherwise the found name or the spelled name
+  is used. A spelling that matches none of these counts as any name;
+- a lookup that the compiler runs without a row (`ImplicitLookup`): the
+  qualified lookups in `std`, such as `std::initializer_list` or a
+  comparison category, when qualified lookup in `std` follows the
+  directive and the directive reaches a moved declaration. No directive
+  brings an allocation function, because those are global
+  ([basic.stc.dynamic.general]).
+
+The `DirectiveWitnessUnknown` reasons are part of the query's contract.
+Each keeps its meaning, so a client that counts gaps by reason can rely on
+the counts. A new kind of missing evidence gets a new reason rather than
+changing the meaning of an existing one.
+
+**Unselected candidates.** The complete route set of a resolved call,
+operator or literal operator holds only the selection's routes
+(§18.16.4). Its unqualified lookup stops at the first scope that declares
+the name, and every declaration of the name there is a candidate, so a
+moved declaration found through the directive matters even when overload
+resolution selects another one. It hides the declarations of outer scopes,
+which may have been better matches ([basic.lookup.unqual],
+[over.match.call]). Non-member operator lookup ignores class members, so a
+selected member operator does not stop it ([over.match.oper]/3.2). For each
+such row the query takes every moved declaration (or one without a key)
+that the directive reaches under the looked-up names. Hidden friends are
+left out, because only argument-dependent lookup sees them
+([namespace.memdef]/3). Range-for
+`begin`/`end` and structured-binding `get` use only argument-dependent
+lookup, and qualified rows record every candidate, so neither has
+unselected candidates here. A dependent call's candidates are its
+definition-time lookups.
+
+- If an ordinary route of the selection found it through the directive,
+  in the namespace whose lookup table holds the moved declaration, and
+  the moved declaration is declared before the use, it was found at the
+  same step. It is a witness with `selected: false`, with the route's
+  path. A class or enumeration name in that namespace is hidden by the
+  function found there ([basic.scope.hiding]/2) and is not a candidate.
+- A moved declaration of the nominated namespace, declared before the use,
+  is also a witness with `selected: false` and the path `[directive]` when
+  the lookup provably reached the namespace where the directive's names
+  appear (the nearest namespace enclosing the directive and the nominated
+  namespace, [namespace.udir]/2). This holds when the use is inside the
+  directive's namespace, and every scope of the use inside that namespace
+  cannot stop the lookup. Such a namespace declares no name of the lookup
+  before the use and holds no directive nominating another namespace. A
+  class scope is skipped, because operator lookup ignores members
+  ([over.match.oper]/3.2) and a call that ran argument-dependent lookup
+  found no member ([basic.lookup.argdep]/3). A block scope declares no
+  name of the lookup, or the call ran argument-dependent lookup.
+- The row is clear when the lookup stopped before the directive's names
+  appear. An ordinary route of the selection can show this: it stopped in
+  a block scope, or in a namespace scope (the rule for
+  `NoRouteEvidence`). A name can show it too: an enclosing namespace of
+  the use, strictly enclosed by every scope of the use that can follow the
+  directive, declares the name before the use. An unqualified call that
+  selected a class member stopped in the class. The row is also clear when
+  the scopes of the use cannot follow the directive, or when no
+  declaration of the moved one comes before the use.
+- Otherwise the row is a gap (`UnrecordedCandidates`). An example is a
+  call that argument-dependent lookup resolved while ordinary lookup may
+  have found a moved, non-viable function through the directive of an
+  unnamed namespace, from outside that namespace.
+
+A gap that names no row (`lookup: None`) applies to the whole unit. A
+declaration that is not a using-directive is `NotUsingDirective`. A parse without written references is `NotRecorded`.
+A unit that took names from a precompiled prefix or a module image without
+recording them (§18.10.3) is `UnrecordedSource`. A row whose names cannot
+reach a moved declaration is never a gap, so a moved set unrelated to the
+directive gives an exact answer.
+
+**Cost.** `new` scans the declarations once for using-directives. Each
+query walks the namespaces the directive reaches and the scopes that can
+see it, then scans each row once. It runs no lookup and instantiates
+nothing. Names are checked with one local table probe per reached namespace
+and are cached for the query, and so are the moved declarations the
+directive reaches under each name. Identity keys are cached in the index,
+so a query for each directive of a unit computes each key once. Witnesses
+and gaps are deduplicated through hash sets, so a query is linear in its
+rows and witnesses. On a unit of N functions that each write `Item a;
+return count(a);` through one directive, with both moved (2N witnesses),
+a debug build answered the query in 22 ms for N = 4000, 44 ms for 8000,
+81 ms for 16000 and 168 ms for 32000. A list scan for duplicates took
+about 18 s at 64000 witnesses.
+
+The tests are in `using_declaration_routes/directive_witness.rs`.
 
 ### 18.17 Lookup-time marks (WP-3918)
 
