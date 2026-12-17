@@ -245,7 +245,8 @@ that defines `NOINL` (selected by `__has_attribute(noinline)`), and a later
 header opens `noinline`. Under A5 + A6 the receipt of the `A5ExternalMacro`
 hazard and the evidence both cite `ct.h` "implicit #else". The twin enters
 `ct.h` again after `at` with both macros defined. In that one command kiln
-does not cite the arm, and A5 alone waives the hazard. The client's closure,
+drops the whole definition-credit proof: A5 alone waives the hazard, the A5
+name set is `AssumedExternalMacros::Unknown`, and no arm is cited. The client's closure,
 which joins receipts across commands, has no such distinction.
 
 ### 2 to 6. `resource/include/stdarg.h:47,56,61,66,71`, skipped includes taken by a plain `<stdarg.h>`
@@ -314,11 +315,12 @@ and takes the arms through the plain `<stdarg.h>` of `gtest-death-test.cc`
 The unit defines `__need___va_list`, includes `<stdarg.h>` (kiln's resource
 header), mentions `NOINL` before `at`, and opens `noinline` after `at`. Under
 A5 + A6 the `A5ExternalMacro` hazard is waived by A5 and A6. Its receipt, and
-the evidence, cite the `__stdarg_header_macro.h`, `__stdarg_va_list.h`,
-`__stdarg_va_arg.h`, `__stdarg___va_copy.h` and `__stdarg_va_copy.h`
-includes, and not the live `__stdarg___gnuc_va_list.h`. The twin adds a plain
-`<stdarg.h>` after `at`. That command takes the arms, and kiln then leaves
-them out of its own receipt.
+the evidence, cite lines 47, 56, 61, 66 and 71, and not the live line 51.
+They also cite line 28, the never-taken `__MVS__` arm, whose include has the
+same text as line 47; the test therefore keys entries by line, found from the
+resource header's text. The twin adds a plain `<stdarg.h>` after `at`. That
+command takes the five arms, and kiln then leaves them out of its own
+receipt, while line 28 stays.
 
 ### 7. Generated `llvm/IR/Attributes.inc:1`, `#ifdef GET_ATTR_NAMES`
 
@@ -444,10 +446,14 @@ enters `Instruction.h`.
    blocker.
 3. **Instance-qualified or position-bounded A6 receipts and live-conflict
    test** (rows 1 and 7; rows 2 to 6 at cuts entered before the plain
-   `<stdarg.h>`). Within one command kiln already leaves out an arm that a
-   later instance takes (the row-1 and rows-2-to-6 twins). The closure across
-   commands cannot do the same without the instance or position in the
-   receipt.
+   `<stdarg.h>`). Within one command kiln already handles a later instance
+   that takes the arm, in two different ways. For rows 2 to 6 (the
+   whole-unit `SkippedInclude` receipt) it leaves just those includes out of
+   the receipt and still relies on A6. For row 1 (a definition credit) it
+   drops the whole definition-credit proof: A5 alone waives the hazard, the
+   A5 name set is `AssumedExternalMacros::Unknown`, and no arm is cited.
+   Both are pinned by the twins. The closure across commands can do neither
+   without the instance or position in the receipt.
 4. **Readable-closure proof for open names with no read definition** (rows 2
    to 6 at every cut, possibly row 8).
 5. **Compound include guards** of the form

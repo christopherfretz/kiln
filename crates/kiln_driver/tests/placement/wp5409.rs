@@ -16,9 +16,9 @@
 use kiln_driver::{AssumedPasteProducts, PasteSiteKind, PasteUnclosed, paste_closure};
 
 use super::{
-    AssumedObservedArms, BTreeSet, PlacementAssumptions, PlacementHazardReport,
-    PlacementHazardRule, PlacementOptions, PpRecordScope, Unit, WaivedArmTarget, before,
-    placement_hazards, scratch,
+    AssumedExternalMacros, AssumedObservedArms, BTreeSet, PlacementAssumptions,
+    PlacementHazardReport, PlacementHazardRule, PlacementOptions, PpRecordScope, Unit,
+    WaivedArmTarget, before, placement_hazards, scratch,
 };
 
 const COMPATS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
@@ -410,6 +410,80 @@ fn pair(file: &str, text: &str) -> (String, String) {
     (file.to_owned(), text.to_owned())
 }
 
+/// The resource `<stdarg.h>` path and the 1-based lines of its skipped
+/// includes in `arms`. Two of its includes have the same text (lines 28 and
+/// 47), so these entries are keyed by line, not by text.
+fn stdarg_lines(arms: &AssumedObservedArms) -> (Option<String>, BTreeSet<usize>) {
+    let AssumedObservedArms::Known(set) = arms else {
+        return (None, BTreeSet::new());
+    };
+    let mut path = None;
+    let mut lines = BTreeSet::new();
+    for t in set {
+        if let WaivedArmTarget::SkippedInclude { file, byte_range, .. } = t
+            && base(file) == "stdarg.h"
+        {
+            let text = std::fs::read_to_string(file).unwrap();
+            let start = usize::try_from(byte_range.0).unwrap();
+            lines.insert(text[..start].matches('\n').count() + 1);
+            path = Some(file.clone());
+        }
+    }
+    (path, lines)
+}
+
+/// Lines of the resource `<stdarg.h>` includes, found by text.
+struct StdargLines {
+    /// The `__MVS__` arm's `__stdarg_header_macro.h` include (line 28).
+    mvs: usize,
+    /// The include of the `__need___va_list` arm (line 51), which glibc takes.
+    need_va_list: usize,
+    /// Rows 2 to 6: lines 47, 56, 61, 66 and 71, taken by a plain include.
+    plain: [usize; 5],
+}
+
+impl StdargLines {
+    fn read(path: &str) -> Self {
+        let text = std::fs::read_to_string(path).unwrap();
+        let macro_inc = "#include <__stdarg_header_macro.h>";
+        Self {
+            mvs: line_of(&text, macro_inc, 0),
+            need_va_list: line_of(&text, "#include <__stdarg___gnuc_va_list.h>", 0),
+            plain: [
+                line_of(&text, macro_inc, 1),
+                line_of(&text, "#include <__stdarg_va_list.h>", 0),
+                line_of(&text, "#include <__stdarg_va_arg.h>", 0),
+                line_of(&text, "#include <__stdarg___va_copy.h>", 0),
+                line_of(&text, "#include <__stdarg_va_copy.h>", 0),
+            ],
+        }
+    }
+}
+
+/// `<stdarg.h>` lines in the receipts of the A5 hazards that A6 waives.
+fn a6_receipt_lines(report: &PlacementHazardReport) -> BTreeSet<usize> {
+    report
+        .hazards
+        .iter()
+        .filter(|h| {
+            h.rule == PlacementHazardRule::A5ExternalMacro
+                && h.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+        })
+        .flat_map(|h| stdarg_lines(&h.a6_receipt).1)
+        .collect()
+}
+
+/// The 1-based line of the `nth` (0-based) line of `text` equal to `line`.
+fn line_of(text: &str, line: &str, nth: usize) -> usize {
+    text.lines()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == line)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no {nth}th {line:?}"))
+        .0
+        + 1
+}
+
 /// The receipt of every hazard with `rule` that A6 waives, merged.
 fn a6_receipts(
     report: &PlacementHazardReport,
@@ -475,8 +549,32 @@ int x;
             let ctx = format!("row1 twice {compat}");
             let r = hazards_before(&u, TWICE, "int x;", &a56());
             let ev = r.verdict.as_ref().unwrap_or_else(|e| panic!("{ctx}: refused {e:?}"));
-            assert!(!targets(&ev.assumed_observed_arms).contains(&arm), "{ctx}: {ev:?}");
-            assert!(r.hazards.iter().all(|h| !targets(&h.a6_receipt).contains(&arm)), "{ctx}");
+            // The whole definition-credit proof is dropped, not just the arm:
+            // A5 alone waives the hazard and its name set is unknown.
+            assert!(
+                !ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                "{ctx}: {ev:?}"
+            );
+            assert!(
+                ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL),
+                "{ctx}: {ev:?}"
+            );
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown, "{ctx}");
+            assert!(
+                matches!(&ev.assumed_observed_arms, AssumedObservedArms::None)
+                    || matches!(&ev.assumed_observed_arms, AssumedObservedArms::Known(s) if s.is_empty()),
+                "{ctx}: {ev:?}"
+            );
+            let a5: Vec<_> = r
+                .hazards
+                .iter()
+                .filter(|h| h.rule == PlacementHazardRule::A5ExternalMacro)
+                .collect();
+            assert!(!a5.is_empty(), "{ctx}: no A5 hazard");
+            for h in a5 {
+                assert_eq!(h.waived_by, PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL, "{ctx}");
+                assert!(!targets(&h.a6_receipt).contains(&arm), "{ctx}");
+            }
         });
     }
 }
@@ -508,24 +606,21 @@ int x;
 #include \"late.h\"
 ";
     let files = [("comp.h", COMP_H), ("late.h", LATE_H)];
-    let plain = [
-        "#include <__stdarg_va_list.h>",
-        "#include <__stdarg_va_arg.h>",
-        "#include <__stdarg___va_copy.h>",
-        "#include <__stdarg_va_copy.h>",
-    ];
     for compat in COMPATS {
         with_unit("wp5409-rows2-6-need", compat, NEED, &files, |u| {
             let ctx = format!("rows2-6 need {compat}");
             let r = hazards_before(&u, NEED, "int x;", &a56());
-            let cited = admitted_with_a6(&r, &ctx);
-            let charged = a6_receipts(&r, PlacementHazardRule::A5ExternalMacro);
-            for text in plain.iter().chain(&["#include <__stdarg_header_macro.h>"]) {
-                assert!(charged.contains(&pair("stdarg.h", text)), "{ctx}: {text} {charged:?}");
-                assert!(cited.contains(&pair("stdarg.h", text)), "{ctx}: {text} {cited:?}");
+            let ev = r.verdict.as_ref().unwrap_or_else(|e| panic!("{ctx}: refused {e:?}"));
+            let _ = admitted_with_a6(&r, &ctx);
+            let (path, cited) = stdarg_lines(&ev.assumed_observed_arms);
+            let lines = StdargLines::read(&path.unwrap_or_else(|| panic!("{ctx}: no stdarg.h")));
+            let charged = a6_receipt_lines(&r);
+            for line in lines.plain.iter().chain(&[lines.mvs]) {
+                assert!(charged.contains(line), "{ctx}: line {line} {charged:?}");
+                assert!(cited.contains(line), "{ctx}: line {line} {cited:?}");
             }
-            let live = pair("stdarg.h", "#include <__stdarg___gnuc_va_list.h>");
-            assert!(!charged.contains(&live), "{ctx}: {charged:?}");
+            assert!(!charged.contains(&lines.need_va_list), "{ctx}: {charged:?}");
+            assert!(!cited.contains(&lines.need_va_list), "{ctx}: {cited:?}");
             let h = r
                 .hazards
                 .iter()
@@ -541,9 +636,16 @@ int x;
         with_unit("wp5409-rows2-6-later", compat, PLAIN_LATER, &files, |u| {
             let ctx = format!("rows2-6 plain later {compat}");
             let r = hazards_before(&u, PLAIN_LATER, "int x;", &a56());
-            let cited = admitted_with_a6(&r, &ctx);
-            for text in plain {
-                assert!(!cited.contains(&pair("stdarg.h", text)), "{ctx}: {text} {cited:?}");
+            let ev = r.verdict.as_ref().unwrap_or_else(|e| panic!("{ctx}: refused {e:?}"));
+            let _ = admitted_with_a6(&r, &ctx);
+            let (path, cited) = stdarg_lines(&ev.assumed_observed_arms);
+            let lines = StdargLines::read(&path.unwrap_or_else(|| panic!("{ctx}: no stdarg.h")));
+            let charged = a6_receipt_lines(&r);
+            assert!(charged.contains(&lines.mvs), "{ctx}: {charged:?}");
+            assert!(cited.contains(&lines.mvs), "{ctx}: {cited:?}");
+            for line in &lines.plain {
+                assert!(!charged.contains(line), "{ctx}: line {line} {charged:?}");
+                assert!(!cited.contains(line), "{ctx}: line {line} {cited:?}");
             }
         });
     }
