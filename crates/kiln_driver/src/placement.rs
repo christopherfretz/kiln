@@ -1384,7 +1384,7 @@ pub fn placement_hazards_in(
             PlacementSite { file: sm.file_name(file).to_owned(), byte_range: (off, off), line }
         });
         let witness = refusal.witness.map(|w| *w).or_else(|| {
-            (reason == PlacementReason::UnknownText).then(|| UnknownTextWitness {
+            (reason == PlacementReason::UnknownText).then_some(UnknownTextWitness {
                 rule: PlacementHazardRule::GapOrBoundary,
                 class: Utc::Unattributed,
                 gap: None,
