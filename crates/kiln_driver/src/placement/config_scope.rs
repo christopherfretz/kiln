@@ -1650,6 +1650,19 @@ mod cond_reach;
 mod macro_closure;
 mod macro_record;
 
+/// Complete-declaration function-head stage shared by macro-body and
+/// skipped-arm boundary classifiers (WP-5334, WP-5400).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FnHeadStage {
+    Start,
+    SawSpec,
+    SawDeclaratorName,
+    InParams,
+    AfterParams,
+    AfterTrailingArrow,
+    Invalid,
+}
+
 impl NameTable {
     fn new() -> Self {
         Self {
@@ -2954,17 +2967,6 @@ impl NameTable {
         allow_paste_in_name: bool,
         resolve_callee: &mut impl FnMut(Symbol) -> Option<(bool, BoundaryEffect)>,
     ) -> BoundaryEffect {
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum FnHeadStage {
-            Start,
-            SawSpec,
-            SawDeclaratorName,
-            InParams,
-            AfterParams,
-            AfterTrailingArrow,
-            Invalid,
-        }
-
         #[allow(clippy::struct_excessive_bools)]
         struct DeclHeadState {
             expect_template_angles: bool,
@@ -14797,12 +14799,32 @@ impl PendingPair {
     }
 }
 
+/// Unmatched opening brace inside a skipped conditional arm (WP-5350, WP-5400).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SkippedBrace {
+    /// Literal non-macro `namespace [name] {` or `extern "C"/"C++" {`.
+    /// Both `{` and `}` establish a declaration boundary, and a single-arm
+    /// opening chain may pair with a matching closing chain.
+    Scope,
+    /// Complete plain macro-free function definition starting at a proven
+    /// declaration boundary in the same skipped arm. Only the matching `}`
+    /// in the same arm establishes a declaration boundary, and only when the
+    /// body contains no directives, macros, or mis-nested parens/brackets.
+    FunctionBody { clean: bool, paren_brace_depths: Vec<usize>, bracket_brace_depths: Vec<usize> },
+    /// Any other `{` (nested block inside a function body, braced initializer,
+    /// tag body, macro-headed declaration, etc.). Neither edge is a boundary.
+    Other,
+}
+
 /// Per-frame conditional state maintained during Pass 2.
 #[allow(clippy::struct_excessive_bools)]
 struct CondFrame {
-    /// Raw skipped braces unmatched inside the current arm. True only
-    /// for a direct namespace or language-linkage opener.
-    skipped_scopes: Vec<bool>,
+    /// Raw skipped braces unmatched inside the current arm.
+    skipped_scopes: Vec<SkippedBrace>,
+    /// Event index right after the last proven scope-level declaration
+    /// boundary in the current skipped arm (`None` after any directive or
+    /// non-boundary close, or when the arm did not enter at a boundary).
+    skipped_head_start: Option<usize>,
     chain: CondIx,
     cur_arm: CondIx,
     chain_lo: Loc,
@@ -15156,10 +15178,583 @@ impl DeclarationBraces {
     }
 }
 
+impl CondFrame {
+    fn at_skipped_scope_level(&self) -> bool {
+        self.skipped_scopes.iter().all(|b| matches!(b, SkippedBrace::Scope))
+    }
+
+    fn active_skipped_fn_body(
+        &mut self,
+    ) -> Option<(usize, &mut bool, &mut Vec<usize>, &mut Vec<usize>)> {
+        let len = self.skipped_scopes.len();
+        let idx = self
+            .skipped_scopes
+            .iter()
+            .rposition(|b| matches!(b, SkippedBrace::FunctionBody { .. }))?;
+        let rel_depth = len - idx;
+        match &mut self.skipped_scopes[idx] {
+            SkippedBrace::FunctionBody { clean, paren_brace_depths, bracket_brace_depths } => {
+                Some((rel_depth, clean, paren_brace_depths, bracket_brace_depths))
+            }
+            _ => None,
+        }
+    }
+
+    fn taint_skipped_fn_body(&mut self) {
+        for brace in &mut self.skipped_scopes {
+            if let SkippedBrace::FunctionBody { clean, .. } = brace {
+                *clean = false;
+            }
+        }
+    }
+}
+
+/// Returns true iff `sym` is a plain identifier with no macro evidence
+/// anywhere in the unit (including `#define`, `#undef`, `-D`/`-U`,
+/// conditional tests, and `push_macro`/`pop_macro`, all of which enter
+/// `table.entries`) and is not a builtin macro or `_Pragma`.
+fn is_plain_skipped_ident(sym: Symbol, interner: &Interner, table: &NameTable) -> bool {
+    if table.all_unstable || table.entries.contains_key(&sym) {
+        return false;
+    }
+    let s = interner.as_str(sym);
+    s != "_Pragma" && !is_fixed_builtin_macro(s) && !is_context_sensitive_builtin(s)
+}
+
+/// C++ keywords that cannot serve as type specifiers or declarator names in a
+/// plain skipped function-definition head (excluding `new`/`delete` right after
+/// `operator`).
+fn is_skipped_fn_head_forbidden_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "if" | "else"
+            | "for"
+            | "while"
+            | "do"
+            | "switch"
+            | "case"
+            | "default"
+            | "try"
+            | "catch"
+            | "return"
+            | "break"
+            | "continue"
+            | "goto"
+            | "throw"
+            | "co_return"
+            | "co_yield"
+            | "co_await"
+            | "using"
+            | "typedef"
+            | "namespace"
+            | "requires"
+            | "concept"
+            | "export"
+            | "import"
+            | "module"
+            | "public"
+            | "private"
+            | "protected"
+            | "new"
+            | "delete"
+            | "true"
+            | "false"
+            | "nullptr"
+            | "this"
+    )
+}
+
+/// Skips a balanced `( ... )` group in `events` starting at `open_idx`,
+/// returning the index after the matching `)`. Rejects braces, semicolons,
+/// paste/stringize tokens, directives, and lex errors.
+fn skip_balanced_scan_parens(events: &[ScanEvent], open_idx: usize) -> Option<usize> {
+    if !matches!(events.get(open_idx), Some(ScanEvent::Punct { punct: Punct::LParen, .. })) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut k = open_idx;
+    while k < events.len() {
+        match &events[k] {
+            ScanEvent::Punct { punct: Punct::LParen, .. } => depth += 1,
+            ScanEvent::Punct { punct: Punct::RParen, .. } => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(k + 1);
+                }
+            }
+            ScanEvent::Punct {
+                punct: Punct::LBrace | Punct::RBrace | Punct::Semi | Punct::Hash | Punct::HashHash,
+                ..
+            }
+            | ScanEvent::Cond { .. }
+            | ScanEvent::Include { .. }
+            | ScanEvent::MacroOp { .. }
+            | ScanEvent::InertDir { .. }
+            | ScanEvent::NonInertDir { .. }
+            | ScanEvent::LexError { .. } => return None,
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Skips a C++11 `[[ ... ]]` attribute specifier starting at `open_idx`,
+/// returning the index after the closing `]]`.
+fn skip_cpp_attr(events: &[ScanEvent], open_idx: usize) -> Option<usize> {
+    if !matches!(
+        events.get(open_idx..open_idx + 2),
+        Some([
+            ScanEvent::Punct { punct: Punct::LSquare, .. },
+            ScanEvent::Punct { punct: Punct::LSquare, .. },
+        ])
+    ) {
+        return None;
+    }
+    let mut paren_depth = 0usize;
+    let mut k = open_idx + 2;
+    while k < events.len() {
+        match &events[k] {
+            ScanEvent::Punct { punct: Punct::RSquare, .. }
+                if paren_depth == 0
+                    && matches!(
+                        events.get(k + 1),
+                        Some(ScanEvent::Punct { punct: Punct::RSquare, .. })
+                    ) =>
+            {
+                return Some(k + 2);
+            }
+            ScanEvent::Punct { punct: Punct::LParen, .. } => paren_depth += 1,
+            ScanEvent::Punct { punct: Punct::RParen, .. } => {
+                paren_depth = paren_depth.checked_sub(1)?;
+            }
+            ScanEvent::Punct {
+                punct:
+                    Punct::LSquare
+                    | Punct::RSquare
+                    | Punct::LBrace
+                    | Punct::RBrace
+                    | Punct::Semi
+                    | Punct::Equal
+                    | Punct::Hash
+                    | Punct::HashHash,
+                ..
+            }
+            | ScanEvent::Cond { .. }
+            | ScanEvent::Include { .. }
+            | ScanEvent::MacroOp { .. }
+            | ScanEvent::InertDir { .. }
+            | ScanEvent::NonInertDir { .. }
+            | ScanEvent::LexError { .. } => return None,
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Returns true iff `events` (the raw tokens strictly between a proven
+/// declaration boundary and `{` inside one skipped arm) form a complete,
+/// plain, macro-free C++ function-definition head (`FnHeadStage::AfterParams`
+/// or `AfterTrailingArrow`). Braced variable initializers, lambdas, tag
+/// definitions, constructor mem-initializers, function-try-blocks, and any
+/// head containing a macro or directive fail closed (WP-5400).
+#[allow(clippy::too_many_lines)]
+fn skipped_fn_head(events: &[ScanEvent], interner: &Interner, table: &NameTable) -> bool {
+    if events.is_empty() || table.all_unstable {
+        return false;
+    }
+    for event in events {
+        match event {
+            ScanEvent::Cond { .. }
+            | ScanEvent::Include { .. }
+            | ScanEvent::MacroOp { .. }
+            | ScanEvent::InertDir { .. }
+            | ScanEvent::NonInertDir { .. }
+            | ScanEvent::LexError { .. }
+            | ScanEvent::Punct {
+                punct: Punct::LBrace | Punct::RBrace | Punct::Semi | Punct::Hash | Punct::HashHash,
+                ..
+            } => return false,
+            ScanEvent::Ident { sym, .. } if !is_plain_skipped_ident(*sym, interner, table) => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+
+    let mut stage = FnHeadStage::Start;
+    let mut saw_type_spec = false;
+    let mut expect_template_angles = false;
+    let mut prev_was_operator = false;
+    let mut prev_was_noexcept = false;
+    let mut prev_was_extern = false;
+    let mut after_coloncolon = false;
+    let mut saw_trailing_return = false;
+    let mut angle_depth = 0usize;
+    let mut angle_paren_depth = 0usize;
+    let mut paren_depth = 0usize;
+
+    let mut k = 0usize;
+    while k < events.len() {
+        if angle_depth > 0 {
+            match &events[k] {
+                ScanEvent::Punct { punct: Punct::LParen, .. } => angle_paren_depth += 1,
+                ScanEvent::Punct { punct: Punct::RParen, .. } => {
+                    let Some(next) = angle_paren_depth.checked_sub(1) else { return false };
+                    angle_paren_depth = next;
+                }
+                ScanEvent::Punct { punct: Punct::Less, .. } if angle_paren_depth == 0 => {
+                    angle_depth += 1;
+                }
+                ScanEvent::Punct { punct: Punct::Greater, .. } if angle_paren_depth == 0 => {
+                    angle_depth -= 1;
+                    if angle_depth == 0 {
+                        expect_template_angles = false;
+                    }
+                }
+                ScanEvent::Punct { punct: Punct::GreaterGreater, .. } if angle_paren_depth == 0 => {
+                    let Some(next) = angle_depth.checked_sub(2) else { return false };
+                    angle_depth = next;
+                    if angle_depth == 0 {
+                        expect_template_angles = false;
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+            continue;
+        }
+
+        if paren_depth > 0 {
+            match &events[k] {
+                ScanEvent::Punct { punct: Punct::LParen, .. } => paren_depth += 1,
+                ScanEvent::Punct { punct: Punct::RParen, .. } => {
+                    paren_depth -= 1;
+                    if paren_depth == 0 && stage == FnHeadStage::InParams {
+                        stage = FnHeadStage::AfterParams;
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+            continue;
+        }
+
+        match &events[k] {
+            ScanEvent::Punct { punct: Punct::LParen, .. } => {
+                prev_was_extern = false;
+                if prev_was_operator
+                    && matches!(
+                        events.get(k + 1),
+                        Some(ScanEvent::Punct { punct: Punct::RParen, .. })
+                    )
+                {
+                    prev_was_operator = false;
+                    k += 2;
+                } else if stage == FnHeadStage::SawDeclaratorName
+                    && !after_coloncolon
+                    && !prev_was_operator
+                {
+                    stage = FnHeadStage::InParams;
+                    paren_depth = 1;
+                    prev_was_noexcept = false;
+                    k += 1;
+                } else if stage == FnHeadStage::AfterParams && prev_was_noexcept {
+                    prev_was_noexcept = false;
+                    let Some(end) = skip_balanced_scan_parens(events, k) else {
+                        return false;
+                    };
+                    k = end;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct: Punct::LSquare, .. } => {
+                prev_was_extern = false;
+                if prev_was_operator
+                    && matches!(
+                        events.get(k + 1),
+                        Some(ScanEvent::Punct { punct: Punct::RSquare, .. })
+                    )
+                {
+                    prev_was_operator = false;
+                    k += 2;
+                } else if stage == FnHeadStage::Start && !saw_type_spec && !expect_template_angles {
+                    let Some(end) = skip_cpp_attr(events, k) else {
+                        return false;
+                    };
+                    k = end;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct: Punct::Equal, .. } => {
+                prev_was_extern = false;
+                if prev_was_operator {
+                    prev_was_operator = false;
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct: Punct::Arrow, .. } => {
+                prev_was_extern = false;
+                if prev_was_operator {
+                    prev_was_operator = false;
+                    k += 1;
+                } else if stage == FnHeadStage::AfterParams {
+                    stage = FnHeadStage::AfterTrailingArrow;
+                    prev_was_noexcept = false;
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct: Punct::ColonColon, .. } => {
+                prev_was_extern = false;
+                prev_was_noexcept = false;
+                if !prev_was_operator
+                    && !expect_template_angles
+                    && matches!(
+                        stage,
+                        FnHeadStage::Start
+                            | FnHeadStage::SawSpec
+                            | FnHeadStage::SawDeclaratorName
+                            | FnHeadStage::AfterTrailingArrow
+                    )
+                {
+                    after_coloncolon = true;
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct: Punct::Less, .. } => {
+                prev_was_extern = false;
+                prev_was_noexcept = false;
+                if prev_was_operator {
+                    prev_was_operator = false;
+                    k += 1;
+                } else if expect_template_angles
+                    || matches!(
+                        stage,
+                        FnHeadStage::SawSpec
+                            | FnHeadStage::SawDeclaratorName
+                            | FnHeadStage::AfterTrailingArrow
+                    )
+                {
+                    angle_depth = 1;
+                    angle_paren_depth = 0;
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct: Punct::Star | Punct::Amp | Punct::AmpAmp, .. } => {
+                prev_was_extern = false;
+                prev_was_noexcept = false;
+                after_coloncolon = false;
+                if prev_was_operator {
+                    prev_was_operator = false;
+                    k += 1;
+                } else if matches!(
+                    stage,
+                    FnHeadStage::SawSpec
+                        | FnHeadStage::AfterParams
+                        | FnHeadStage::AfterTrailingArrow
+                ) {
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct: Punct::Tilde, .. } => {
+                prev_was_extern = false;
+                prev_was_noexcept = false;
+                if prev_was_operator {
+                    prev_was_operator = false;
+                    k += 1;
+                } else if (stage == FnHeadStage::Start && !saw_type_spec && !expect_template_angles)
+                    || (after_coloncolon
+                        && matches!(stage, FnHeadStage::SawSpec | FnHeadStage::SawDeclaratorName))
+                {
+                    stage = FnHeadStage::SawDeclaratorName;
+                    after_coloncolon = true;
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::Punct { punct, .. } => {
+                prev_was_extern = false;
+                prev_was_noexcept = false;
+                after_coloncolon = false;
+                if prev_was_operator && *punct != Punct::Colon {
+                    prev_was_operator = false;
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::StringTok { linkage: true, .. }
+                if prev_was_extern && stage == FnHeadStage::Start && !saw_type_spec =>
+            {
+                prev_was_extern = false;
+                k += 1;
+            }
+            ScanEvent::Ident { sym, .. } => {
+                if expect_template_angles {
+                    return false;
+                }
+                let s = interner.as_str(*sym);
+                prev_was_noexcept = false;
+                prev_was_extern = false;
+                if s == "template" && stage == FnHeadStage::Start && !saw_type_spec {
+                    expect_template_angles = true;
+                    k += 1;
+                } else if s == "operator" {
+                    if matches!(
+                        stage,
+                        FnHeadStage::Start | FnHeadStage::SawSpec | FnHeadStage::SawDeclaratorName
+                    ) {
+                        stage = FnHeadStage::SawDeclaratorName;
+                        prev_was_operator = true;
+                        after_coloncolon = false;
+                        k += 1;
+                    } else {
+                        return false;
+                    }
+                } else if prev_was_operator && matches!(s, "new" | "delete") {
+                    prev_was_operator = false;
+                    after_coloncolon = false;
+                    if matches!(
+                        events.get(k + 1..k + 3),
+                        Some([
+                            ScanEvent::Punct { punct: Punct::LSquare, .. },
+                            ScanEvent::Punct { punct: Punct::RSquare, .. },
+                        ])
+                    ) {
+                        k += 3;
+                    } else {
+                        k += 1;
+                    }
+                } else if is_type_def_keyword(s) || is_decl_head_hazard_keyword(s) {
+                    if is_paren_type_spec_keyword(s)
+                        && matches!(
+                            stage,
+                            FnHeadStage::Start
+                                | FnHeadStage::SawSpec
+                                | FnHeadStage::AfterTrailingArrow
+                        )
+                        && let Some(end) = skip_balanced_scan_parens(events, k + 1)
+                    {
+                        saw_type_spec = true;
+                        if stage == FnHeadStage::Start {
+                            stage = FnHeadStage::SawSpec;
+                        }
+                        if stage == FnHeadStage::AfterTrailingArrow {
+                            saw_trailing_return = true;
+                        }
+                        after_coloncolon = false;
+                        k = end;
+                    } else {
+                        return false;
+                    }
+                } else if is_skipped_fn_head_forbidden_keyword(s) {
+                    return false;
+                } else if s == "noexcept" && stage == FnHeadStage::AfterParams {
+                    prev_was_noexcept = true;
+                    k += 1;
+                } else if stage == FnHeadStage::AfterParams && is_fn_trailing_keyword(s) {
+                    k += 1;
+                } else if is_decl_spec_qualifier(s) {
+                    if matches!(
+                        stage,
+                        FnHeadStage::Start | FnHeadStage::SawSpec | FnHeadStage::AfterTrailingArrow
+                    ) {
+                        if s == "extern" && stage == FnHeadStage::Start && !saw_type_spec {
+                            prev_was_extern = true;
+                        }
+                        after_coloncolon = false;
+                        k += 1;
+                    } else {
+                        return false;
+                    }
+                } else if is_builtin_type_keyword(s) {
+                    after_coloncolon = false;
+                    if prev_was_operator {
+                        prev_was_operator = false;
+                        k += 1;
+                    } else if matches!(stage, FnHeadStage::Start | FnHeadStage::SawSpec) {
+                        saw_type_spec = true;
+                        stage = FnHeadStage::SawSpec;
+                        k += 1;
+                    } else if stage == FnHeadStage::AfterTrailingArrow {
+                        saw_trailing_return = true;
+                        k += 1;
+                    } else {
+                        return false;
+                    }
+                } else if prev_was_operator {
+                    prev_was_operator = false;
+                    after_coloncolon = false;
+                    k += 1;
+                } else if stage == FnHeadStage::Start {
+                    saw_type_spec = true;
+                    stage = FnHeadStage::SawSpec;
+                    after_coloncolon = false;
+                    k += 1;
+                } else if stage == FnHeadStage::SawSpec {
+                    if after_coloncolon {
+                        after_coloncolon = false;
+                    } else {
+                        stage = FnHeadStage::SawDeclaratorName;
+                    }
+                    k += 1;
+                } else if stage == FnHeadStage::SawDeclaratorName {
+                    if after_coloncolon {
+                        after_coloncolon = false;
+                        k += 1;
+                    } else {
+                        return false;
+                    }
+                } else if stage == FnHeadStage::AfterTrailingArrow {
+                    saw_trailing_return = true;
+                    after_coloncolon = false;
+                    k += 1;
+                } else {
+                    return false;
+                }
+            }
+            ScanEvent::StringTok { .. }
+            | ScanEvent::PpNumber(_)
+            | ScanEvent::CharLit
+            | ScanEvent::OtherTok
+            | ScanEvent::Cond { .. }
+            | ScanEvent::Include { .. }
+            | ScanEvent::MacroOp { .. }
+            | ScanEvent::InertDir { .. }
+            | ScanEvent::NonInertDir { .. }
+            | ScanEvent::LexError { .. } => return false,
+        }
+    }
+
+    angle_depth == 0
+        && angle_paren_depth == 0
+        && paren_depth == 0
+        && !expect_template_angles
+        && !prev_was_operator
+        && !prev_was_extern
+        && !after_coloncolon
+        && (stage == FnHeadStage::AfterParams
+            || (stage == FnHeadStage::AfterTrailingArrow && saw_trailing_return))
+}
+
 /// No AST exists for an inactive arm. Only an unambiguous, non-macro
-/// namespace or linkage head can establish a skipped body edge.
+/// namespace or linkage head can establish a skipped scope opener edge.
 fn skipped_scope_head(events: &[ScanEvent], interner: &Interner, table: &NameTable) -> bool {
-    let plain = |sym: Symbol| !table.all_unstable && !table.entries.contains_key(&sym);
+    let plain = |sym: Symbol| is_plain_skipped_ident(sym, interner, table);
     match events {
         [.., ScanEvent::Ident { sym, .. }, ScanEvent::StringTok { linkage: true, .. }] => {
             plain(*sym) && interner.as_str(*sym) == "extern"
@@ -15172,28 +15767,47 @@ fn skipped_scope_head(events: &[ScanEvent], interner: &Interner, table: &NameTab
     }
 }
 
-fn skipped_scope_close(stack: &mut [CondFrame], top: &mut Vec<PendingPair>) -> bool {
+fn skipped_scope_close(
+    stack: &mut [CondFrame],
+    top: &mut Vec<PendingPair>,
+    event_idx: usize,
+) -> bool {
     let Some((frame, outer)) = stack.split_last_mut() else { return false };
-    if let Some(scope) = frame.skipped_scopes.pop() {
-        return scope;
+    if let Some((rel_depth, clean, paren_depths, bracket_depths)) = frame.active_skipped_fn_body()
+        && (paren_depths.last() == Some(&rel_depth) || bracket_depths.last() == Some(&rel_depth))
+    {
+        *clean = false;
+    }
+    if let Some(brace) = frame.skipped_scopes.pop() {
+        let boundary = match brace {
+            SkippedBrace::Scope => true,
+            SkippedBrace::FunctionBody { clean, paren_brace_depths, bracket_brace_depths } => {
+                clean && paren_brace_depths.is_empty() && bracket_brace_depths.is_empty()
+            }
+            SkippedBrace::Other => false,
+        };
+        frame.skipped_head_start =
+            if boundary && frame.at_skipped_scope_level() { Some(event_idx + 1) } else { None };
+        return boundary;
     }
     // A paired linkage wrapper may put the opening and closing braces
     // in two separate single-arm chains. R1 still checks the full pair.
-    let Some(PendingPair::Chain {
-        opens_skipped_scope: true,
-        arms,
-        between_brace_depth: 0,
-        between_brace_min: 0,
-        between_tainted: false,
-        ..
-    }) = current_pending_pairs(outer, top).last()
-    else {
-        return false;
-    };
-    matches!(arms.as_slice(), [arm] if arm.brace_depth == 1
-        && frame.brace_depth == -1
-        && frame.cur_cond.is_some()
-        && arm.cond == frame.cur_cond)
+    let paired = matches!(
+        current_pending_pairs(outer, top).last(),
+        Some(PendingPair::Chain {
+            opens_skipped_scope: true,
+            arms,
+            between_brace_depth: 0,
+            between_brace_min: 0,
+            between_tainted: false,
+            ..
+        }) if matches!(arms.as_slice(), [arm] if arm.brace_depth == 1
+            && frame.brace_depth == -1
+            && frame.cur_cond.is_some()
+            && arm.cond == frame.cur_cond)
+    );
+    frame.skipped_head_start = if paired { Some(event_idx + 1) } else { None };
+    paired
 }
 
 /// Computes the A6-observed fallback include guard (WP-5391) for a user
@@ -15403,6 +16017,10 @@ fn analyze_instance(
                     CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
                         if let Some(outer) = cond_stack.last_mut() {
                             outer.arm_undef_only = ArmUndefState::Other;
+                            if !all_live {
+                                outer.taint_skipped_fn_body();
+                                outer.skipped_head_start = None;
+                            }
                         }
                         let inherited_undef = cond_stack
                             .last()
@@ -15425,6 +16043,7 @@ fn analyze_instance(
                         let arm_is_live = crow.outcome() == CondOutcome::Taken;
                         cond_stack.push(CondFrame {
                             skipped_scopes: Vec::new(),
+                            skipped_head_start: at_boundary.then_some(i + 1),
                             chain: cond_ix,
                             cur_arm: cond_ix,
                             chain_lo: hash,
@@ -15507,6 +16126,7 @@ fn analyze_instance(
                                 frame.has_else = true;
                             }
                             frame.skipped_scopes.clear();
+                            frame.skipped_head_start = frame.entry_boundary.then_some(i + 1);
                             frame.cur_arm = cond_ix;
                             frame.cur_cond = norm;
                             frame.arm_is_live = crow.outcome() == CondOutcome::Taken;
@@ -15781,7 +16401,7 @@ fn analyze_instance(
                                     );
                                     parent_pending.push(PendingPair::Chain {
                                         opens_skipped_scope: frame.skipped_scopes.as_slice()
-                                            == [true],
+                                            == [SkippedBrace::Scope],
                                         hazard_idx: Some(hidx),
                                         witness: w,
                                         arms: frame.chain_arms,
@@ -15930,6 +16550,10 @@ fn analyze_instance(
                 if let Some(frame) = cond_stack.last_mut() {
                     frame.arm_undef_only = ArmUndefState::Other;
                     frame.arm_has_non_block_head_kw = true;
+                    if !all_live {
+                        frame.taint_skipped_fn_body();
+                        frame.skipped_head_start = None;
+                    }
                 }
 
                 if !all_live {
@@ -16438,6 +17062,10 @@ fn analyze_instance(
             &ScanEvent::MacroOp { hash, sym, is_define } => {
                 dirs.push(DirLoc { hash, witness: None });
                 all_macro_ops.insert(sym);
+                if !all_live && let Some(frame) = cond_stack.last_mut() {
+                    frame.taint_skipped_fn_body();
+                    frame.skipped_head_start = None;
+                }
                 if is_define {
                     if let Some(frame) = cond_stack.last_mut() {
                         frame.arm_undef_only = ArmUndefState::Other;
@@ -16471,6 +17099,10 @@ fn analyze_instance(
             }
             &ScanEvent::InertDir { hash } => {
                 dirs.push(DirLoc { hash, witness: None });
+                if !all_live && let Some(frame) = cond_stack.last_mut() {
+                    frame.taint_skipped_fn_body();
+                    frame.skipped_head_start = None;
+                }
                 i += 1;
             }
             &ScanEvent::NonInertDir { hash } => {
@@ -16481,6 +17113,10 @@ fn analyze_instance(
                 }
                 if let Some(frame) = cond_stack.last_mut() {
                     frame.arm_undef_only = ArmUndefState::Other;
+                    if !all_live {
+                        frame.taint_skipped_fn_body();
+                        frame.skipped_head_start = None;
+                    }
                 }
                 mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                 if all_live {
@@ -16503,6 +17139,10 @@ fn analyze_instance(
                 }
                 if let Some(frame) = cond_stack.last_mut() {
                     frame.arm_undef_only = ArmUndefState::Other;
+                    if !all_live {
+                        frame.taint_skipped_fn_body();
+                        frame.skipped_head_start = None;
+                    }
                 }
                 for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                     p.taint();
@@ -16557,12 +17197,37 @@ fn analyze_instance(
                         }
                         at_boundary = if all_live {
                             declaration_braces.opens.contains(&lo)
-                        } else {
-                            let scope = skipped_scope_head(&events[..i], interner, table);
-                            if let Some(frame) = cond_stack.last_mut() {
-                                frame.skipped_scopes.push(scope);
+                        } else if let Some(frame) = cond_stack.last_mut() {
+                            if frame.at_skipped_scope_level()
+                                && frame.paren_depth == 0
+                                && frame.bracket_depth == 0
+                            {
+                                if skipped_scope_head(&events[..i], interner, table) {
+                                    frame.skipped_scopes.push(SkippedBrace::Scope);
+                                    frame.skipped_head_start = Some(i + 1);
+                                    true
+                                } else if let Some(start) = frame.skipped_head_start
+                                    && skipped_fn_head(&events[start..i], interner, table)
+                                {
+                                    frame.skipped_scopes.push(SkippedBrace::FunctionBody {
+                                        clean: true,
+                                        paren_brace_depths: Vec::new(),
+                                        bracket_brace_depths: Vec::new(),
+                                    });
+                                    frame.skipped_head_start = None;
+                                    false
+                                } else {
+                                    frame.skipped_scopes.push(SkippedBrace::Other);
+                                    frame.skipped_head_start = None;
+                                    false
+                                }
+                            } else {
+                                frame.skipped_scopes.push(SkippedBrace::Other);
+                                frame.skipped_head_start = None;
+                                false
                             }
-                            scope
+                        } else {
+                            false
                         };
                         if all_live {
                             if at_boundary {
@@ -16622,7 +17287,7 @@ fn analyze_instance(
                         at_boundary = if all_live {
                             declaration_braces.closes.contains(&hi)
                         } else {
-                            skipped_scope_close(&mut cond_stack, &mut top_pending_pairs)
+                            skipped_scope_close(&mut cond_stack, &mut top_pending_pairs, i)
                         };
                         if all_live {
                             if at_boundary {
@@ -16642,13 +17307,25 @@ fn analyze_instance(
                         if all_live {
                             live_at_boundary = true;
                             live_boundary_a6_deps = A6Deps::None;
+                        } else if let Some(frame) = cond_stack.last_mut()
+                            && frame.at_skipped_scope_level()
+                            && frame.paren_depth == 0
+                            && frame.bracket_depth == 0
+                        {
+                            frame.skipped_head_start = Some(i + 1);
                         }
                     }
                     Punct::LParen => {
-                        if let Some(frame) = cond_stack.last_mut()
-                            && !frame.is_guard
-                        {
-                            frame.paren_depth += 1;
+                        if let Some(frame) = cond_stack.last_mut() {
+                            if !frame.is_guard {
+                                frame.paren_depth += 1;
+                            }
+                            if !all_live
+                                && let Some((rel_depth, _, paren_depths, _)) =
+                                    frame.active_skipped_fn_body()
+                            {
+                                paren_depths.push(rel_depth);
+                            }
                         }
                         at_boundary = false;
                         if all_live {
@@ -16657,12 +17334,19 @@ fn analyze_instance(
                         }
                     }
                     Punct::RParen => {
-                        if let Some(frame) = cond_stack.last_mut()
-                            && !frame.is_guard
-                        {
-                            frame.paren_depth -= 1;
-                            if frame.paren_depth < 0 {
-                                frame.arm_paren_or_bracket_bad = true;
+                        if let Some(frame) = cond_stack.last_mut() {
+                            if !frame.is_guard {
+                                frame.paren_depth -= 1;
+                                if frame.paren_depth < 0 {
+                                    frame.arm_paren_or_bracket_bad = true;
+                                }
+                            }
+                            if !all_live
+                                && let Some((rel_depth, clean, paren_depths, _)) =
+                                    frame.active_skipped_fn_body()
+                                && paren_depths.pop() != Some(rel_depth)
+                            {
+                                *clean = false;
                             }
                         }
                         at_boundary = false;
@@ -16672,10 +17356,16 @@ fn analyze_instance(
                         }
                     }
                     Punct::LSquare => {
-                        if let Some(frame) = cond_stack.last_mut()
-                            && !frame.is_guard
-                        {
-                            frame.bracket_depth += 1;
+                        if let Some(frame) = cond_stack.last_mut() {
+                            if !frame.is_guard {
+                                frame.bracket_depth += 1;
+                            }
+                            if !all_live
+                                && let Some((rel_depth, _, _, bracket_depths)) =
+                                    frame.active_skipped_fn_body()
+                            {
+                                bracket_depths.push(rel_depth);
+                            }
                         }
                         at_boundary = false;
                         if all_live {
@@ -16684,12 +17374,19 @@ fn analyze_instance(
                         }
                     }
                     Punct::RSquare => {
-                        if let Some(frame) = cond_stack.last_mut()
-                            && !frame.is_guard
-                        {
-                            frame.bracket_depth -= 1;
-                            if frame.bracket_depth < 0 {
-                                frame.arm_paren_or_bracket_bad = true;
+                        if let Some(frame) = cond_stack.last_mut() {
+                            if !frame.is_guard {
+                                frame.bracket_depth -= 1;
+                                if frame.bracket_depth < 0 {
+                                    frame.arm_paren_or_bracket_bad = true;
+                                }
+                            }
+                            if !all_live
+                                && let Some((rel_depth, clean, _, bracket_depths)) =
+                                    frame.active_skipped_fn_body()
+                                && bracket_depths.pop() != Some(rel_depth)
+                            {
+                                *clean = false;
                             }
                         }
                         at_boundary = false;
@@ -16737,6 +17434,10 @@ fn analyze_instance(
                     ] = &events[i + 1..]
                 {
                     dirs.push(DirLoc { hash: span.lo, witness: None });
+                    if !all_live && let Some(frame) = cond_stack.last_mut() {
+                        frame.taint_skipped_fn_body();
+                        frame.skipped_head_start = None;
+                    }
                     if !*pragma_inert {
                         mark_innermost_non_guard_non_inert(
                             &mut cond_stack,
@@ -16758,6 +17459,13 @@ fn analyze_instance(
                     }
                     i += 4;
                     continue;
+                }
+
+                if !all_live
+                    && !is_plain_skipped_ident(sym, interner, table)
+                    && let Some(frame) = cond_stack.last_mut()
+                {
+                    frame.taint_skipped_fn_body();
                 }
 
                 if is_non_block_head_keyword(interner.as_str(sym))
