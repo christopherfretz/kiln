@@ -697,7 +697,8 @@ fn selected_openings_inner(
                 None => return Err(R::NoEvidence),
             }
         };
-        renamed_headers.push(RenamedHeader { opening: root.decl, site });
+        let definition = headers.as_ref().and_then(|plan| plan.definition_at(site));
+        renamed_headers.push(RenamedHeader { opening: root.decl, site, definition });
         if allow_macro_headers
             && (is_macro_name
                 || root.namespace_kw.is_macro()

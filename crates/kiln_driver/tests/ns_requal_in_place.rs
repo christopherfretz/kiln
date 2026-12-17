@@ -303,6 +303,7 @@ mod forwarders;
 mod linkage_and_friends;
 #[path = "ns_requal_in_place/macro_openings.rs"]
 mod macro_openings;
+mod macro_witness;
 #[path = "ns_requal_in_place/member.rs"]
 mod member;
 #[path = "ns_requal_in_place/nested_rename.rs"]
@@ -385,3 +386,5 @@ mod wp5403;
 mod wp5408;
 #[path = "ns_requal_in_place/wp5415.rs"]
 mod wp5415;
+#[path = "ns_requal_in_place/wp5418.rs"]
+mod wp5418;

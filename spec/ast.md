@@ -6736,7 +6736,27 @@ a replacement list. `placement_certificate(session, row, replaced,
 target, rooted)` covers it for `respell_admissible`, `requal_admissible`
 and the unrooted forms of `respell_member_declarator_admissible` and
 `respell_namespace_declarator_admissible`; rooted and parenthesized
-declarator forms keep `InsideMacroInvocation`. A name that starts or
+declarator forms keep `InsideMacroInvocation`. A namespace prefix row
+(`RefRole::Nns`) written in a macro expansion is certified as the member
+step it qualifies, in every session kind (WP-5418). In a split session
+(`with_split_segments`, and `with_retained_openings`, which lowers to whole
+`Moved` segments) a prefix row always answers as its member step. In a
+non-split session (`RequalSession::new` with an `NsCounterfactual`, such as
+a plain `rename_ns` of the root) a macro-written prefix row answers as its
+member step for `respell_admissible` and `placement_certificate`, as a
+selected-route prefix does. `projected_ref_owner` and
+`projected_respell_target` keep the prefix's own answer. A target names the
+namespace the first `replaced` components denote, which is the same for the
+prefix and the member. This is sound because replacing the prefix's first
+`replaced` components rewrites the same bytes as the member's edit with the
+same `replaced`, keeping the rest byte for byte. The
+member's certificate checks the whole respelled name at every landing,
+and the rows that share those bytes at a landing are that name's
+qualifier chain. So `placement_certificate` on the `lib` or `Detail` row
+of a using-declaration `using ::lib::Detail::operator&;` written in a
+replacement list gives the certificate of the using-declaration row with
+the same `replaced` ([namespace.udecl]). `respell_admissible` gives the
+same path or the same refusal reason. A name that starts or
 ends in file text, such as `OWNER::get` with `OWNER` an object-like
 macro, keeps the file-text refusals. The edit extent runs from
 the insertion point, or the replaced leading `::`, through the first kept
@@ -6750,7 +6770,14 @@ plain replacement-list run, free of parameter substitution ([cpp.subst]).
 The certificate reports this prefix as its site, leaving the paste and its
 operands in place. Each landing still checks the lookup of its own pasted
 terminal. Made tokens in the rewritten prefix still give
-`Landing(Pasted)`. A directive gives `Landing(Directive)`.
+`Landing(Pasted)`. For example, in
+`#define INIT_PASS(name) void lib::initialize##name##Pass(int) {}`, the
+certificate for replacing `lib::` reports those five bytes as its site, on
+the declarator row and on the `lib` row alike (WP-5418). It is admissible
+only when every landing's pasted declarator-id is found in the target,
+as in a rename of the whole root. When an opening split moves only the
+namespace declaring `initializeFooPass`, the `Bar` landing gives
+`QualifierUnstable`, and so does the certificate. A directive gives `Landing(Directive)`.
 Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
 `Full` (`Landing(NoRecord)`) and not restored from a PCH
 (`Landing(Restored)`). `TRUNCATED` or `LOC_SPACE_EXHAUSTED` gives
@@ -6827,6 +6854,41 @@ Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
 certified; the first refused landing, in landing order, is the answer.
+
+**Definition witness (cross-unit contract, WP-5418).** A client that edits
+a replacement list must have the edit certified in every unit that reads
+the definition, and must know that each unit read the same definition.
+`PlacementCertificate::definition` and `RenamedHeader::definition` give a
+`MacroDefinitionWitness` for a replacement-list site and `None` for a site in
+argument text (or, for a header, in file text). The witness holds:
+
+- `path`: the canonical path of the file holding the `#define`, the path
+  the unit's `SourceManager` identifies the buffer by. Symlinks and `..`
+  are resolved, so one file reached through different spellings is the same
+  file, as for `#pragma once`. A hard-link alias has another canonical
+  path and gives an unequal witness, which fails closed.
+- `file_len` and `file_hash`: the length and `content_hash` (FNV-1a 64) of
+  that file's text.
+- `define_offset` and `name_offset`: the byte offsets of the directive's `#`
+  and of the macro name.
+- `content_id`: the `content_hash` of the directive's bytes from the macro
+  name to the end of its last line, without the newline. This covers the
+  name, the parameter list and the replacement list exactly as written, so
+  any change of whitespace, comments or line splices gives a different id.
+
+None of these depend on the unit's `FileId` or `Loc` numbering. Equal
+witnesses in two units mean the same definition text at the same offset of
+the same file. A client that requires the same definition in every unit
+compares them. A different file, another offset, other text, an `#undef`
+and redefinition (another directive), or a header changed between units
+gives unequal witnesses. A replacement-list site whose definition has no
+such witness refuses the certificate, and the header rename or
+`header_site`, with `Landing(Unrecorded)`. This covers a `-D`, predefined,
+builtin or restored definition, a buffer with no file on disk or no
+canonical path, and a directive that does not lie in the site's file around
+the site. A restored, truncated or exhausted record is refused first by the
+record check (`Landing(Restored)` or `Landing(Unrecorded)`). No witness is
+ever made up.
 
 The certificate is lazy and memoized per site, edit and target, so the
 rows of one written site share it. File-text rows never build one.
@@ -7054,6 +7116,10 @@ step (`written_member_after_ns`): in split sessions (and for qualified
 selected-route references in counterfactual sessions), prefix rows delegate to
 the member step so both `projected_ref_owner` and `respell_admissible` /
 `respell_admissible_projected` certify or refuse identically to the terminal.
+In a counterfactual session a prefix written in a macro expansion also
+answers `respell_admissible` (and `placement_certificate`) as its member step,
+while `projected_ref_owner` keeps its own owner (WP-5418, "Placement
+certificates").
 For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
@@ -7928,7 +7994,13 @@ rename, a plain chain uses the ordinary explicit reopen spelling. A chain
 that needs to preserve the opener macro refuses with `InsideMacroInvocation`.
 
 `RequalSession::renamed_headers` lists one `RenamedHeader` per renamed root
-opening, with the file location of the identifier to replace. Openings
+opening, with the file location of the identifier to replace and, for a
+replacement-list identifier, the definition witness of the KM-3 cross-unit
+contract (`definition`, WP-5418). This works in a whole-root rename session
+(`with_retained_openings`) for a body that opens nested namespaces
+(`#define NS_BEGIN namespace lib { namespace yaml {`). An expansion of that
+body outside the renamed root, which opens another `lib`, refuses with
+`Landing(LandingDiffers)`. Openings
 sharing one site need one edit. `RequalSession::header_site` checks a
 replacement-list or argument token in any split session, including an
 all-`Retained` plan. It gives the number of certified copies and permits

@@ -3862,6 +3862,7 @@ fn no_effect_explicit_inst_after_spec_stays_qualified_instantiation() {
     });
 }
 
+mod macro_witness;
 #[path = "ns_requal/member_declarators.rs"]
 mod member_declarators;
 #[path = "ns_requal/wp4726.rs"]
@@ -3923,3 +3924,6 @@ mod wp5396;
 
 #[path = "ns_requal/introductions.rs"]
 mod introductions;
+
+#[path = "ns_requal/wp5418.rs"]
+mod wp5418;
