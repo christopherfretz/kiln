@@ -6176,7 +6176,12 @@ would otherwise refuse (an `Ok` result is never replaced) and ALL of these hold:
 - the declaration is not inside the moved namespace: on the plain path its
   lexical namespace is not within a selected opening (through any linkage
   specification or `export` block), and in a split it does not lie in a moved
-  opening or segment (`NamespaceLookupAt::in_renamed_opening` is false);
+  opening or segment (`NamespaceLookupAt::in_renamed_opening` is false). A
+  definition inside an unselected (retained) opening of the renamed namespace,
+  or of a namespace nested in it (`namespace legacy::inner { extern "C" {
+  int c_var = 1; } }` with only another `legacy` opening selected), counts as
+  outside the moved namespace: that opening keeps its name, so the verdict
+  applies. So does a definition in a `Retained` segment of a split opening;
 - its unqualified name binds in its own namespace scope: the declaration's
   semantic namespace is the namespace that lexically encloses it;
 - the existing C-linkage certificate holds: on the plain path the checks of
@@ -6185,8 +6190,23 @@ would otherwise refuse (an `Ok` result is never replaced) and ALL of these hold:
   those of `respell_namespace_declarator_admissible` with `replaced == 0` and
   the requested `target`.
 
+The two paths differ in one respect, deliberately: the plain path needs a
+redeclaration of the entity in a selected opening (the `touches_selected`
+check of `try_unchanged_c_language_linkage_in_place`), while the split-path
+verdict does not. In a split, the global definition in
+`extern "C" { extern int c_other; } extern "C" { int c_other = 1; }`, with no
+declaration in the renamed namespace at all, gets the verdict from
+`respell_admissible(.., 0, NsRef::Real(tu), true)` (it keeps its name whatever
+the rename does; rooted at `NsRef::New(0)` it keeps `QualifierUnstable`),
+while `respell_out_of_line_in_place` on the plain session keeps its refusal
+(`DeclaratorId`).
+
 Any other site, including a C-language-linkage declaration inside the moved
-namespace, a non-defining redeclaration, an unrooted split request, a
+namespace (a selected opening, or a `Moved` segment), a `static` name declared
+in `extern "C"` (internal linkage, `[basic.link]`, so no language linkage), a
+definition without a linkage specification that inherits C language linkage
+from an earlier `extern "C"` declaration, a block-scope `extern` declaration,
+a non-defining redeclaration, an unrooted split request, a
 non-split counterfactual session, or `respell_out_of_line_in_place` on a split
 session (`UnsupportedForm`), keeps its previous result.
 
