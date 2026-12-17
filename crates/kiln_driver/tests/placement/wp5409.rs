@@ -8,12 +8,17 @@
 //! The negative twins keep A7 closed for a product that is a scope keyword,
 //! a product with a definition in another configuration and an operand with
 //! a definition in another configuration.
+//!
+//! The `row*` tests give a reduced repro of each arm that a closed-build
+//! caller could not close over observed configurations, and pin the A6
+//! receipt that names it (see the WP-5409 note in `docs/design`).
 
 use kiln_driver::{AssumedPasteProducts, PasteSiteKind, PasteUnclosed, paste_closure};
 
 use super::{
-    BTreeSet, PlacementAssumptions, PlacementHazardReport, PlacementHazardRule, PlacementOptions,
-    PpRecordScope, Unit, before, placement_hazards, scratch,
+    AssumedObservedArms, BTreeSet, PlacementAssumptions, PlacementHazardReport,
+    PlacementHazardRule, PlacementOptions, PpRecordScope, Unit, WaivedArmTarget, before,
+    placement_hazards, scratch,
 };
 
 const COMPATS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
@@ -80,11 +85,21 @@ fn with_files(
     files: &[(&str, &str)],
     inspect: impl FnOnce(Unit<'_>) + Send,
 ) {
+    with_unit(name, compat, UNIT, files, inspect);
+}
+
+fn with_unit(
+    name: &str,
+    compat: &str,
+    unit: &str,
+    files: &[(&str, &str)],
+    inspect: impl FnOnce(Unit<'_>) + Send,
+) {
     let dir = scratch::scratch(name);
     for (path, text) in files {
         std::fs::write(dir.join(path), text).unwrap();
     }
-    std::fs::write(dir.join("unit.cpp"), UNIT).unwrap();
+    std::fs::write(dir.join("unit.cpp"), unit).unwrap();
     let mut opts = kiln_driver::front_end::FrontEndOptions::default();
     opts.working_directory = Some(dir.clone());
     opts.pp_record = true;
@@ -268,5 +283,336 @@ HANDLE_VALUE(name)
                 assert!(outcomes[0].as_ref().err().is_some_and(expected), "{ctx}: {outcomes:?}");
             });
         }
+    }
+}
+
+// Per-row repros for the nine refused arms (reduced from real code). Each
+// pins the A6 receipt that names the arm, so a change to how the arm is
+// charged shows up here. The report lists which command takes each arm.
+
+/// `NOINL` picks its definition by the open feature-test operand `noinline`.
+/// `late.h`, entered after every cut, tests `__has_attribute` with `#ifdef`.
+const COMP_H: &str = "#ifndef COMP_H
+#define COMP_H
+#ifndef __has_attribute
+# define __has_attribute(x) 0
+#endif
+#if __has_attribute(noinline)
+#define NOINL __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define NOINL __declspec(noinline)
+#else
+#define NOINL
+#endif
+#endif
+";
+
+const LATE_H: &str = "#ifndef LATE_H
+#define LATE_H
+#ifdef __has_attribute
+#define HAVE_ATTR(x) __has_attribute(x)
+#else
+#define HAVE_ATTR(x) 0
+#endif
+#if HAVE_ATTR(noinline)
+#define LATE_NOINL __attribute__((noinline))
+#endif
+#endif
+";
+
+/// Row 1's shape: a compound guard that is not an include guard, on the
+/// includer path of a credited definition, like the resource `<inttypes.h>`.
+const COMPOUND_H: &str = "#if !defined(CT_A) || !defined(CT_B)
+#define CT_A
+#include \"comp.h\"
+#endif
+";
+
+/// Row 9's shape: the C/C++ linkage selector of glibc `<sys/cdefs.h>`.
+const CDEFS_H: &str = "#ifdef __cplusplus
+# define CD_BEGIN extern \"C\" {
+# define CD_END }
+#else
+# define CD_BEGIN
+# define CD_END
+#endif
+";
+
+/// Row 7's shape: a selector-driven table entered once inside an enum.
+const TABLE_INC: &str = "#ifdef GET_NAMES
+#undef GET_NAMES
+#ifndef ENTRY
+#define ENTRY(N)
+#endif
+ENTRY(Alpha)
+#undef ENTRY
+#endif
+
+#ifdef GET_ENUM
+#undef GET_ENUM
+Alpha = 1,
+#endif
+";
+
+const ATTRS_H: &str = "#ifndef ATTRS_H
+#define ATTRS_H
+namespace llvm {
+struct Attribute {
+  enum AttrKind {
+#define GET_ENUM
+#include \"tbl.inc\"
+  };
+};
+}
+#endif
+";
+
+fn a6() -> PlacementOptions {
+    off().with_a6_observed_configurations(true)
+}
+
+fn hazards_before(
+    u: &Unit<'_>,
+    unit: &str,
+    marker: &str,
+    opts: &PlacementOptions,
+) -> PlacementHazardReport {
+    let at = u32::try_from(before(unit, marker)).unwrap();
+    placement_hazards(u.ast, u.sm, u.pp, u.main, at, opts)
+}
+
+fn base(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// `(file, text)` for each target, with the arm's directive text, the
+/// skipped include's text or `#define NAME` for a skipped definition.
+fn targets(arms: &AssumedObservedArms) -> BTreeSet<(String, String)> {
+    let AssumedObservedArms::Known(set) = arms else {
+        return BTreeSet::new();
+    };
+    set.iter()
+        .map(|t| match t {
+            WaivedArmTarget::ConditionalArm { file, condition_text, .. } => {
+                (base(file).to_owned(), condition_text.clone())
+            }
+            WaivedArmTarget::SkippedInclude { file, include_text, .. } => {
+                (base(file).to_owned(), include_text.clone())
+            }
+            WaivedArmTarget::SkippedDefinition { file, macro_name, .. } => {
+                (base(file).to_owned(), format!("#define {macro_name}"))
+            }
+        })
+        .collect()
+}
+
+fn pair(file: &str, text: &str) -> (String, String) {
+    (file.to_owned(), text.to_owned())
+}
+
+/// The receipt of every hazard with `rule` that A6 waives, merged.
+fn a6_receipts(
+    report: &PlacementHazardReport,
+    rule: PlacementHazardRule,
+) -> BTreeSet<(String, String)> {
+    report
+        .hazards
+        .iter()
+        .filter(|h| {
+            h.rule == rule && h.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+        })
+        .flat_map(|h| targets(&h.a6_receipt))
+        .collect()
+}
+
+fn admitted_with_a6(report: &PlacementHazardReport, ctx: &str) -> BTreeSet<(String, String)> {
+    let ev = report.verdict.as_ref().unwrap_or_else(|r| panic!("{ctx}: refused {r:?}"));
+    assert!(
+        ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+        "{ctx}: A6 not relied on: {ev:?}"
+    );
+    targets(&ev.assumed_observed_arms)
+}
+
+/// Row 1 (resource `<inttypes.h>` implicit `#else`). The compound guard is
+/// not an include guard, so crediting `NOINL` charges its implicit `#else`.
+/// A command that enters the header a second time after `at`, with both
+/// macros defined, takes that arm; in one unit kiln then does not cite it.
+/// Across commands the receipt alone cannot tell the two instances apart.
+#[test]
+fn row1_compound_guard_implicit_else_is_charged_for_one_instance() {
+    const ONE: &str = "#include \"ct.h\"
+namespace n {
+NOINL void f();
+int x;
+}
+#include \"late.h\"
+";
+    const TWICE: &str = "#include \"ct.h\"
+namespace n {
+NOINL void f();
+int x;
+}
+#define CT_B
+#include \"ct.h\"
+#include \"late.h\"
+";
+    let files = [("comp.h", COMP_H), ("late.h", LATE_H), ("ct.h", COMPOUND_H)];
+    let arm = pair("ct.h", "implicit #else");
+    for compat in COMPATS {
+        with_unit("wp5409-row1-one", compat, ONE, &files, |u| {
+            let ctx = format!("row1 one {compat}");
+            let r = hazards_before(&u, ONE, "int x;", &a56());
+            let cited = admitted_with_a6(&r, &ctx);
+            assert!(cited.contains(&arm), "{ctx}: {cited:?}");
+            let charged = a6_receipts(&r, PlacementHazardRule::A5ExternalMacro);
+            assert!(charged.contains(&arm), "{ctx}: {charged:?}");
+            for (file, text) in [("comp.h", "#elif defined(_MSC_VER)"), ("comp.h", "#else")] {
+                assert!(charged.contains(&pair(file, text)), "{ctx}: {charged:?}");
+            }
+        });
+        with_unit("wp5409-row1-twice", compat, TWICE, &files, |u| {
+            let ctx = format!("row1 twice {compat}");
+            let r = hazards_before(&u, TWICE, "int x;", &a56());
+            let ev = r.verdict.as_ref().unwrap_or_else(|e| panic!("{ctx}: refused {e:?}"));
+            assert!(!targets(&ev.assumed_observed_arms).contains(&arm), "{ctx}: {ev:?}");
+            assert!(r.hazards.iter().all(|h| !targets(&h.a6_receipt).contains(&arm)), "{ctx}");
+        });
+    }
+}
+
+/// Rows 2 to 6 (resource `<stdarg.h>` lines 47, 56, 61, 66 and 71). The
+/// unit reaches `<stdarg.h>` only with `__need___va_list` defined, as glibc
+/// does, so the line 51 arm is live and the others are skipped includes.
+/// Whole-unit neutrality of the open name `noinline` cites them; a plain
+/// `<stdarg.h>` after `at` takes them, and kiln then leaves them out.
+#[test]
+fn rows2_6_plain_stdarg_includes_are_charged_for_an_open_name() {
+    const NEED: &str = "#define __need___va_list
+#include <stdarg.h>
+#include \"comp.h\"
+namespace n {
+NOINL void f();
+int x;
+}
+#include \"late.h\"
+";
+    const PLAIN_LATER: &str = "#define __need___va_list
+#include <stdarg.h>
+#include \"comp.h\"
+namespace n {
+NOINL void f();
+int x;
+}
+#include <stdarg.h>
+#include \"late.h\"
+";
+    let files = [("comp.h", COMP_H), ("late.h", LATE_H)];
+    let plain = [
+        "#include <__stdarg_va_list.h>",
+        "#include <__stdarg_va_arg.h>",
+        "#include <__stdarg___va_copy.h>",
+        "#include <__stdarg_va_copy.h>",
+    ];
+    for compat in COMPATS {
+        with_unit("wp5409-rows2-6-need", compat, NEED, &files, |u| {
+            let ctx = format!("rows2-6 need {compat}");
+            let r = hazards_before(&u, NEED, "int x;", &a56());
+            let cited = admitted_with_a6(&r, &ctx);
+            let charged = a6_receipts(&r, PlacementHazardRule::A5ExternalMacro);
+            for text in plain.iter().chain(&["#include <__stdarg_header_macro.h>"]) {
+                assert!(charged.contains(&pair("stdarg.h", text)), "{ctx}: {text} {charged:?}");
+                assert!(cited.contains(&pair("stdarg.h", text)), "{ctx}: {text} {cited:?}");
+            }
+            let live = pair("stdarg.h", "#include <__stdarg___gnuc_va_list.h>");
+            assert!(!charged.contains(&live), "{ctx}: {charged:?}");
+            let h = r
+                .hazards
+                .iter()
+                .find(|h| h.rule == PlacementHazardRule::A5ExternalMacro)
+                .unwrap_or_else(|| panic!("{ctx}: no A5 hazard"));
+            assert_eq!(
+                h.waived_by,
+                PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                    .union(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
+                "{ctx}"
+            );
+        });
+        with_unit("wp5409-rows2-6-later", compat, PLAIN_LATER, &files, |u| {
+            let ctx = format!("rows2-6 plain later {compat}");
+            let r = hazards_before(&u, PLAIN_LATER, "int x;", &a56());
+            let cited = admitted_with_a6(&r, &ctx);
+            for text in plain {
+                assert!(!cited.contains(&pair("stdarg.h", text)), "{ctx}: {text} {cited:?}");
+            }
+        });
+    }
+}
+
+/// Row 7 (`Attributes.inc` `#ifdef GET_ATTR_NAMES`). Entered only inside
+/// the enum, A6 alone waives the table's hazard and cites the selector arm.
+/// A unit that enters the table again after `at` with the selector defined
+/// takes that arm, and the same hazard is an A6 live conflict.
+#[test]
+fn row7_table_selector_taken_in_a_later_instance_is_a_live_conflict() {
+    const ASK: &str = "#include \"attrs.h\"
+namespace llvm {
+class A;
+struct B;
+}
+";
+    const LIVE: &str = "#include \"attrs.h\"
+namespace llvm {
+class A;
+struct B;
+}
+#define GET_NAMES
+#include \"tbl.inc\"
+";
+    let files = [("tbl.inc", TABLE_INC), ("attrs.h", ATTRS_H)];
+    for compat in COMPATS {
+        with_unit("wp5409-row7-ask", compat, ASK, &files, |u| {
+            let ctx = format!("row7 ask {compat}");
+            let r = hazards_before(&u, ASK, "struct B;", &a6());
+            let cited = admitted_with_a6(&r, &ctx);
+            assert!(cited.contains(&pair("tbl.inc", "#ifdef GET_NAMES")), "{ctx}: {cited:?}");
+        });
+        with_unit("wp5409-row7-live", compat, LIVE, &files, |u| {
+            let ctx = format!("row7 live {compat}");
+            let r = hazards_before(&u, LIVE, "struct B;", &a6());
+            let (rule, opener) = first_blocking(&r, &ctx);
+            assert_eq!(rule, PlacementHazardRule::A6LiveConflict, "{ctx}");
+            assert_eq!(base(&opener), "tbl.inc", "{ctx}");
+        });
+    }
+}
+
+/// Row 9 (glibc `<sys/cdefs.h>` line 142, the `#else` of `#ifdef
+/// __cplusplus`). A C++ unit cites the `#else` and its skipped definitions;
+/// a C command takes that arm but never has a namespace cut live.
+#[test]
+fn row9_cplusplus_else_is_charged_in_cpp() {
+    const UNIT9: &str = "#include \"cd.h\"
+#include \"comp.h\"
+CD_BEGIN
+NOINL void g(void);
+CD_END
+namespace n {
+int x;
+}
+#include \"late.h\"
+";
+    let files = [("comp.h", COMP_H), ("late.h", LATE_H), ("cd.h", CDEFS_H)];
+    for compat in COMPATS {
+        with_unit("wp5409-row9", compat, UNIT9, &files, |u| {
+            let ctx = format!("row9 {compat}");
+            let r = hazards_before(&u, UNIT9, "int x;", &a56());
+            let cited = admitted_with_a6(&r, &ctx);
+            let charged = a6_receipts(&r, PlacementHazardRule::R1InactiveBranch);
+            for (file, text) in [("cd.h", "#else"), ("cd.h", "#define CD_BEGIN")] {
+                assert!(charged.contains(&pair(file, text)), "{ctx}: {charged:?}");
+                assert!(cited.contains(&pair(file, text)), "{ctx}: {cited:?}");
+            }
+        });
     }
 }
