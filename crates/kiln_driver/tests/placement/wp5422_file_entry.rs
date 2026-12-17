@@ -6,6 +6,7 @@
 //! `NotEntered`. A closed world of commands reading one header normally,
 //! only through a precompiled prefix, or not at all pins the three answers.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -500,7 +501,10 @@ fn fatal_stop_is_stopped_early() {
         run("wp5422-limit", compat, &["-ferror-limit=1"], unit, &[("h.h", H)], true, |fe| {
             stopped(fe, unit, &format!("{compat} -ferror-limit=1"));
         });
-        let mut many: String = (0..25).map(|i| format!("int a{i} = nope{i};\n")).collect();
+        let mut many = String::new();
+        for i in 0..25 {
+            writeln!(many, "int a{i} = nope{i};").unwrap();
+        }
         many.push_str("#include \"h.h\"\n");
         run("wp5422-limit-default", compat, &[], &many, &[("h.h", H)], true, |fe| {
             stopped(fe, &many, &format!("{compat} default limit"));
