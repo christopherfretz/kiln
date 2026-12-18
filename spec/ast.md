@@ -21437,7 +21437,10 @@ special-member, type-trait, and partial-specialization match attempts:
     row at the operator's declarator-id token (never a parameter's type row).
     A comparison found deleted after a subobject comparison looked up
     non-member operators has that `DeclInit` row whether or not keys are
-    recorded (§18.16.7, WP-5437). The sink
+    recorded, and whatever its return type is spelled as: a written return
+    type that is a name (`B` for `using B = bool`, `std::strong_ordering`)
+    still takes the attempts, but the row is made all the same (§18.16.7,
+    WP-5437). The sink
     accepts a `DefaultedCmpMember` row for any `Entity { entity, .. }` owner
     with `first(cause) == first(entity)`, regardless of the row's `spec`.
   - *`new`-expressions and `delete`-expressions:* a `new`-expression separates
@@ -23604,8 +23607,9 @@ non-member operators without a row:
   form ([stmt.expand]/5.2) forms `begin + i`, `begin - begin`, `!=`
   (or a rewritten `==`), `++` and `*` on the iterator;
 - a `decl-init` row caused by a function: the row at the declarator-id
-  of a deleted defaulted comparison, where its subobject comparisons'
-  attempts go (§18.15.2). Those comparisons look up `==` for `==`
+  of a deleted defaulted comparison whose subobject comparisons looked up
+  non-member operators (§18.15.2), whatever its return type is spelled
+  as. Those comparisons look up `==` for `==`
   ([class.eq]), the operator and its rewritten candidates for a secondary
   comparison (`!=` and `==`; `<`, `<=`, `>` or `>=` and `<=>`,
   [class.compare.secondary]), and `<=>`, `==` and `<` for `<=>`
@@ -23687,7 +23691,9 @@ rows (§18.15.2), with the lookups of its subobject comparisons. When one
 of those looked up non-member operators (a class or enumeration
 subobject), Sema makes the comparison's `decl-init` row at its
 declarator-id, with or without keys, keyed as its subobject rows would
-be. A comparison deleted because a directive brings a candidate that
+be. The row does not depend on where the attempts go: a return type
+written as a name (a typedef of `bool`, `std::strong_ordering`) takes
+them, but the comparison still has its row. A comparison deleted because a directive brings a candidate that
 makes `x == x` ambiguous is then a gap, not `Exact []`.
 
 **Route evidence.** The query reads each row once: main entries,
