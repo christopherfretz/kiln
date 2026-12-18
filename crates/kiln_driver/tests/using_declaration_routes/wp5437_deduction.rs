@@ -528,6 +528,12 @@ Outer o2 = o1;
     let r = run("wp5437-ics-noplace", &src, EQ, &[19]);
     assert!(r.answer.contains("  TokenLess(type-query @-) ImplicitLookup\n"), "{}", r.answer);
     assert!(type_queries(&r).contains(&"type-query@-"), "{:#?}", r.rows);
+    // It names the trait, so the query anchors it on the trait's operators.
+    assert!(
+        r.dump.contains("token-less  ?  type-query(__is_trivially_equality_comparable) -> "),
+        "{}",
+        r.dump
+    );
 }
 
 /// Twins: the conversion deduced before the directive (an earlier `==`
