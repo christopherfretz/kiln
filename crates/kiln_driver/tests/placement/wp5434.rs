@@ -392,6 +392,40 @@ fn wp5434_inner_macro_redefined_between_uses() {
     }
 }
 
+/// The forwarder is redefined between two uses to call another pasting
+/// macro: both definitions are walked at each call.
+#[test]
+fn wp5434_forwarder_redefined_between_uses() {
+    let h = guard(
+        "#define NEST_CN(s) s##_Test\n#define NEST_OT(s) s##_Other\n\
+         #define NEST_TEST(s) int NEST_CN(s)\n",
+    );
+    let unit = edit(
+        "NEST_TEST(First);\n#undef NEST_TEST\n#define NEST_TEST(s) int NEST_OT(s)\nNEST_TEST(Paste);\n",
+    );
+    let products = ["First_Other", "First_Test", "Paste_Other", "Paste_Test"];
+    assert_eq!(
+        seen("wp5434-fwd-redef", &unit, &h, &a57()),
+        Seen::Ok {
+            assumptions: PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO
+                .union(PlacementAssumptions::A7_PASTE_PRODUCTS),
+            a5: AssumedExternalMacros::None,
+            a7: AssumedPasteProducts::Known(set(&[
+                "First",
+                "First_Other",
+                "First_Test",
+                "Paste",
+                "Paste_Other",
+                "Paste_Test"
+            ])),
+        }
+    );
+    if let Some(formed) = clang_formed("wp5434-fwd-redef-clang", &unit, &[("gtest.h", &h)]) {
+        assert_eq!(formed, set(&["First_Test", "Paste_Other"]));
+        assert!(formed.is_subset(&set(&products)));
+    }
+}
+
 /// The argument is a macro another configuration can define differently
 /// (`#ifndef`): the product changes with it.
 #[test]
