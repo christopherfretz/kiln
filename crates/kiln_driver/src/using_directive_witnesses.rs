@@ -11,7 +11,7 @@ use kiln_ast::stmt::StmtKind;
 use kiln_ast::written_refs::{
     QualLink, QualStep, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup,
     RefRole, RefUdirPath, Route, RouteKind, RouteSetId, RouteState, SpecRefId, SubstKeyId,
-    TokenLessId, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRefId,
+    TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRefId,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
@@ -452,9 +452,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             match self.anchor(r) {
                 Anchor::No => {}
                 Anchor::Clear => continue,
-                Anchor::Operators(ops) => {
-                    let early =
-                        ran_at.is_some_and(|at| tu_order(self.sm, at, q.at) == TuOrder::Before);
+                anchor @ (Anchor::Operators(ops) | Anchor::LateOperators(ops)) => {
+                    let early = matches!(anchor, Anchor::Operators(_))
+                        && ran_at.is_some_and(|at| tu_order(self.sm, at, q.at) == TuOrder::Before);
                     if !early
                         && ops.iter().any(|&op| self.name_hit(q, DeclName::operator(op), false))
                     {
@@ -516,9 +516,12 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// have rows of their own: its written names, the rows of its
     /// substitutions and instantiations, its conversion, constructor,
     /// allocation, structured-binding and range-for rows, and the unit's
-    /// lookups in `std`. Two kinds of construct also look up non-member
+    /// lookups in `std`. Three kinds of construct also look up non-member
     /// operators without a row: an expansion statement over an iterator
-    /// ([stmt.expand]/5.2) and a type trait that forms a comparison.
+    /// ([stmt.expand]/5.2), a type trait that forms a comparison or an
+    /// indirection ([`type_query`]), and a deleted defaulted comparison,
+    /// whose subobject comparisons' attempts go to a `decl-init` row at its
+    /// declarator-id (§18.15.2).
     fn anchor(&mut self, r: &TokenLessSelection) -> Anchor {
         if r.entity.is_some()
             || r.found.is_some()
@@ -535,8 +538,12 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             TokenLessRole::DeclInit if self.expansion_colon(r.loc) => {
                 Anchor::Operators(EXPANSION_OPERATORS)
             }
-            TokenLessRole::DeclInit
-            | TokenLessRole::LambdaCapture
+            // The row of a function is a defaulted comparison's
+            // (`Sema::attach_cmp_attempts`).
+            TokenLessRole::DeclInit => {
+                self.function_cause(r).map_or(Anchor::Clear, |f| self.comparison(f))
+            }
+            TokenLessRole::LambdaCapture
             | TokenLessRole::DecltypeScope
             | TokenLessRole::ReturnInit
             | TokenLessRole::ThrowInit
@@ -544,6 +551,35 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             TokenLessRole::TypeQuery => type_query(word_at(self.sm, r.loc)),
             _ => Anchor::No,
         }
+    }
+
+    /// The function that caused row `r`, if any.
+    fn function_cause(&self, r: &TokenLessSelection) -> Option<DeclId> {
+        let TokenLessCause::Decl(d) = r.cause else { return None };
+        self.ast.decls.function(d).is_some().then_some(d)
+    }
+
+    /// The operators a defaulted comparison `f` looks up for its subobject
+    /// comparisons, from the class's context ([class.compare.default]): `==`
+    /// for `==` ([class.eq]), `x @ y` with its rewritten candidates for a
+    /// secondary comparison ([class.compare.secondary]), and `<=>`, or the
+    /// `==` and `<` of a synthesized three-way comparison, for `<=>`
+    /// ([class.spaceship]). It may run after a later directive, when the
+    /// comparison is first used, so the row has no position. A function
+    /// that is none of these is read as a lookup of any name.
+    fn comparison(&self, f: DeclId) -> Anchor {
+        use OverloadedOperator as O;
+        let ops: &'static [O] = match self.ast.decls.get(f).name().as_operator() {
+            Some(O::EqualEqual) => &[O::EqualEqual],
+            Some(O::ExclaimEqual) => &[O::ExclaimEqual, O::EqualEqual],
+            Some(O::Less) => &[O::Less, O::Spaceship],
+            Some(O::LessEqual) => &[O::LessEqual, O::Spaceship],
+            Some(O::Greater) => &[O::Greater, O::Spaceship],
+            Some(O::GreaterEqual) => &[O::GreaterEqual, O::Spaceship],
+            Some(O::Spaceship) => &[O::Spaceship, O::EqualEqual, O::Less],
+            _ => return Anchor::No,
+        };
+        Anchor::LateOperators(ops)
     }
 
     /// Whether `loc` is the `:` of an expansion statement.
@@ -1615,8 +1651,11 @@ enum Anchor {
     No,
     /// No lookup without a row of its own can use a directive.
     Clear,
-    /// The non-member lookups of these operators run without a row.
+    /// The non-member lookups of these operators run without a row, where
+    /// the row's construct is.
     Operators(&'static [OverloadedOperator]),
+    /// The same, at a position that is not proven.
+    LateOperators(&'static [OverloadedOperator]),
 }
 
 /// The operators an iterating expansion statement uses on its iterator:
@@ -1633,11 +1672,15 @@ const EXPANSION_OPERATORS: &[OverloadedOperator] = &[
 
 /// The lookups of a `type-query` row's operator or trait keyword.
 /// `sizeof`, `alignof`, `typeid` and the like complete and instantiate
-/// types, whose lookups have rows. A type trait that forms an
-/// initialization, assignment or invocation uses class member lookups,
-/// and `=` has no non-member candidates ([over.match.oper]/3.2). The
-/// comparison traits look up their non-member operators from the
-/// translation unit. Any other keyword is read as a lookup of any name.
+/// types, whose lookups have rows. The cleared traits read types and
+/// classes, or form an initialization, assignment or destruction, which
+/// look up constructors, conversion functions, assignment operators and
+/// destructors as class members only, and `=` has no non-member
+/// candidates ([over.match.oper]/3.2). The comparison traits look up
+/// their non-member operators from the translation unit, and so do
+/// `__is_invocable` and `__is_nothrow_invocable` for the `*t1` of a
+/// pointer to member whose object is not of its class ([func.require]/1.3,
+/// /1.6). Any other keyword is read as a lookup of any name.
 #[allow(clippy::too_many_lines)] // One line per trait.
 fn type_query(word: Option<&str>) -> Anchor {
     let Some(word) = word else { return Anchor::No };
@@ -1655,12 +1698,13 @@ fn type_query(word: Option<&str>) -> Anchor {
         return Anchor::Clear;
     }
     let Some(t) = TypeTrait::from_name(word) else { return Anchor::No };
-    let comparison = match t {
+    let operator = match t {
         TypeTrait::IsTriviallyEqualityComparable => "==",
         TypeTrait::LtSynthesizesFromSpaceship => "<",
         TypeTrait::LeSynthesizesFromSpaceship => "<=",
         TypeTrait::GtSynthesizesFromSpaceship => ">",
         TypeTrait::GeSynthesizesFromSpaceship => ">=",
+        TypeTrait::IsInvocable | TypeTrait::IsNothrowInvocable => "*",
         // Each of these is listed, so that a new trait gets a decision.
         TypeTrait::HasNothrowAssign
         | TypeTrait::HasNothrowConstructor
@@ -1747,11 +1791,9 @@ fn type_query(word: Option<&str>) -> Anchor {
         | TypeTrait::IsRvalueExpr
         | TypeTrait::TypesCompatible
         | TypeTrait::IsStructural
-        | TypeTrait::IsInvocable
-        | TypeTrait::IsNothrowInvocable
         | TypeTrait::StructuredBindingSize => return Anchor::Clear,
     };
-    operator_names(comparison).map_or(Anchor::No, Anchor::Operators)
+    operator_names(operator).map_or(Anchor::No, Anchor::Operators)
 }
 
 /// The identifier or keyword spelled at `loc`.
