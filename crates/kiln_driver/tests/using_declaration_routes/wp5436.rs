@@ -571,6 +571,88 @@ using namespace mason;
     assert_eq!(answer, "Unknown\n  TokenLess(decl-init @use.cpp:4:22) ImplicitLookup\n");
 }
 
+/// The `decl-init` row's gap.
+const CMP_GAP: &str = "Unknown\n  TokenLess(decl-init @use.cpp:4:22) ImplicitLookup\n";
+
+/// The answer for a moved `mason::operator{moved}`, when `W`'s defaulted
+/// `decl` is deleted: `V` has no comparison, and the template `operator{op}`
+/// fails its substitution, whose attempt goes to the one `decl-init` row
+/// at the declarator-id (§18.15.2). `mason` declares every comparison, so
+/// each moved operator has a declaration the directive brings.
+fn deleted_comparison(tag: &str, op: &str, ret: &str, decl: &str, moved: &str) -> String {
+    let src = format!(
+        "namespace mason {{ struct Z {{}}; int operator<=>(Z, Z); bool operator==(Z, Z); \
+         bool operator!=(Z, Z); bool operator<(Z, Z); bool operator<=(Z, Z); \
+         bool operator>(Z, Z); bool operator>=(Z, Z); }}
+template <class T, class = typename T::nope> {ret} operator{op}(const T&, const T&);
+struct V {{}};
+struct W {{ V v; {decl} }};
+using namespace mason;
+"
+    );
+    let spelled: String = moved
+        .chars()
+        .map(|c| match c {
+            '<' => 'l',
+            '>' => 'g',
+            '=' => 'e',
+            _ => 'n',
+        })
+        .collect();
+    let name = format!("wp5436-cmp-{tag}-{spelled}");
+    let moved = format!("operator{moved}");
+    let (answer, rows) = run(&name, "c++20", &[("use.cpp", &src)], &[(&["mason"], &moved)]);
+    assert_eq!(rows, ["decl-init@use.cpp:4:22"], "{decl}");
+    answer
+}
+
+/// A deleted defaulted `<`, `<=`, `>` or `>=` looks up `x @ y` with its
+/// rewritten `<=>` candidates ([class.compare.secondary],
+/// [over.match.oper]/3.4), but no `==`.
+#[test]
+fn keeps_deleted_defaulted_relational_comparison_anchors_gaps() {
+    for (tag, op) in [("lt", "<"), ("le", "<="), ("gt", ">"), ("ge", ">=")] {
+        let decl = format!("bool operator{op}(const W&) const = default;");
+        for (moved, expected) in [("<=>", CMP_GAP), (op, CMP_GAP), ("==", "Exact\n")] {
+            assert_eq!(
+                deleted_comparison(tag, op, "bool", &decl, moved),
+                expected,
+                "{decl} moved operator{moved}"
+            );
+        }
+    }
+}
+
+/// A deleted defaulted `!=` looks up `x != y` with its rewritten `==`
+/// candidates ([class.compare.secondary], [over.match.oper]/3.4), but no
+/// `<=>`.
+#[test]
+fn keeps_a_deleted_defaulted_inequality_anchor_a_gap() {
+    let decl = "bool operator!=(const W&) const = default;";
+    for (moved, expected) in [("==", CMP_GAP), ("!=", CMP_GAP), ("<=>", "Exact\n")] {
+        assert_eq!(
+            deleted_comparison("ne", "!=", "bool", decl, moved),
+            expected,
+            "moved operator{moved}"
+        );
+    }
+}
+
+/// A deleted defaulted `<=>` looks up `<=>`, and `==` and `<` for a
+/// synthesized three-way comparison ([class.spaceship]), but no `!=`.
+#[test]
+fn keeps_each_operator_of_a_deleted_defaulted_three_way_comparison_anchor() {
+    let decl = "auto operator<=>(const W&) const = default;";
+    for (moved, expected) in [("<=>", CMP_GAP), ("==", CMP_GAP), ("<", CMP_GAP), ("!=", "Exact\n")]
+    {
+        assert_eq!(
+            deleted_comparison("ss", "<=>", "int", decl, moved),
+            expected,
+            "moved operator{moved}"
+        );
+    }
+}
+
 /// A token-less selection after the directive keeps its witness: the
 /// range-for `!=` found `mason::operator!=` through the directive.
 #[test]
