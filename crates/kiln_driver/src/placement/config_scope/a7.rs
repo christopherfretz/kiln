@@ -127,6 +127,9 @@ pub(super) struct Index {
     taint: bool,
     paste_sites: super::pieces::TestSites,
     closures: FxHashMap<String, PasteClosure>,
+    // Running-text sites of names with no `##` of their own whose
+    // replacement forwards an argument to a paste (WP-5434).
+    forwarders: FxHashMap<String, PasteClosure>,
     receipts: FxHashMap<Loc, Vec<Receipt>>,
 }
 
@@ -164,6 +167,8 @@ pub(super) struct Proofs {
     skipped: Vec<(Loc, Loc, Span, Names)>,
     bodies: Vec<Body>,
     products: FxHashMap<Symbol, Names>,
+    // Closed names whose products depend on the arguments of each call.
+    forwarding: FxHashSet<Symbol>,
 }
 
 fn builtin(name: &str) -> bool {
@@ -335,7 +340,13 @@ impl Context<'_> {
         if !self.regular(sym) {
             return Err(PasteUnclosed::IrregularDefinition);
         }
-        let defs = &self.inputs.definitions[&sym];
+        let args = self.call_args(sym, after)?;
+        self.chains(names, sym, &args, outer, &mut Names::new())
+    }
+
+    /// The written arguments of a complete call of `sym` in `after`.
+    fn call_args(&self, sym: Symbol, after: &[Atom]) -> Result<Vec<Vec<Arg>>, PasteUnclosed> {
+        let defs = self.inputs.definitions.get(&sym).ok_or(PasteUnclosed::IrregularDefinition)?;
         let args = if defs[0].function {
             arguments(after, defs[0].params.len()).ok_or(PasteUnclosed::IrregularSite)?
         } else if after.first() == Some(&Atom::Punct(Punct::LParen)) {
@@ -343,6 +354,24 @@ impl Context<'_> {
         } else {
             Vec::new()
         };
+        Ok(args
+            .iter()
+            .map(|a| a.iter().map(|&atom| Arg { atom, replaced: false }).collect())
+            .collect())
+    }
+
+    /// The products of every `##` chain of `sym`'s definitions for these
+    /// arguments. A pasted operand that macro replacement produced from a
+    /// forwarded argument goes into `forwarded` (WP-5434).
+    fn chains(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        sym: Symbol,
+        args: &[Vec<Arg>],
+        outer: &[Symbol],
+        forwarded: &mut Names,
+    ) -> Result<Vec<PasteProduct>, PasteUnclosed> {
+        let defs = &self.inputs.definitions[&sym];
         let mut products = Vec::new();
         for d in defs {
             let mut i = 0;
@@ -356,19 +385,23 @@ impl Context<'_> {
                     let atom = match d.body[i] {
                         Atom::Ident(s, _) if d.params.contains(&s) => {
                             let pos = d.params.iter().position(|&p| p == s).expect("parameter");
-                            let [arg] = args[pos] else {
+                            let [arg] = args[pos][..] else {
                                 return Err(PasteUnclosed::ArgumentNotOneToken);
                             };
-                            if let Atom::Ident(a, _) = arg {
-                                if outer.contains(a) {
+                            if let Atom::Ident(a, _) = arg.atom {
+                                if outer.contains(&a) {
                                     return Err(PasteUnclosed::ArgumentForwarded);
                                 }
-                                let n = self.syms.as_str(*a);
+                                let n = self.syms.as_str(a);
                                 if builtin(n) || names.contains_key(n) {
                                     return Err(PasteUnclosed::ArgumentIsMacro);
                                 }
+                                if arg.replaced {
+                                    self.forwarded_ident(names, a)?;
+                                    forwarded.insert(n.to_owned());
+                                }
                             }
-                            *arg
+                            arg.atom
                         }
                         other => other,
                     };
@@ -409,6 +442,144 @@ impl Context<'_> {
         }
         Ok(products)
     }
+
+    /// An identifier that reaches a `##` operand after macro replacement of a
+    /// forwarded argument must itself be plain: another configuration's
+    /// definition of it would change the product.
+    fn forwarded_ident(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        sym: Symbol,
+    ) -> Result<(), PasteUnclosed> {
+        match self.classify(names, sym)? {
+            PasteProductClass::Plain => Ok(()),
+            _ => Err(PasteUnclosed::ArgumentIsMacro),
+        }
+    }
+
+    /// A user macro whose read definitions agree on form and arity, none
+    /// variadic or in the prefix, and that has no macro-stack operation.
+    fn forwarder(&self, sym: Symbol) -> bool {
+        let Some(e) = self.table.entries.get(&sym) else { return false };
+        if e.has_paste {
+            return self.regular(sym);
+        }
+        let Some(defs) = self.inputs.definitions.get(&sym) else { return false };
+        e.user_def
+            && !e.platform_def
+            && !e.defined_in_prefix
+            && !self.table.pragma_pushed_or_popped.contains(&sym)
+            && defs.iter().all(|d| {
+                !d.irregular
+                    && d.function == defs[0].function
+                    && d.params.len() == defs[0].params.len()
+                    && !d.body.iter().any(|t| matches!(t, Atom::Ident(s, _) if matches!(self.syms.as_str(*s), "__VA_ARGS__" | "__VA_OPT__")))
+            })
+    }
+
+    /// Evaluate the call of `sym` at a site whose replacement reaches a
+    /// paste through a forwarded parameter (WP-5434). Every paste chain of
+    /// `sym` and of each `paste*` macro its replacement lists call, at any
+    /// depth, is evaluated with the arguments substituted from this call.
+    /// An argument substituted outside a `#` or `##` operand is macro
+    /// replaced first ([cpp.subst]), so it must have no macro evidence, and
+    /// an identifier of it that reaches a `##` operand joins `forwarded`.
+    fn expand(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        sym: Symbol,
+        args: &[Vec<Arg>],
+        walk: &mut Walk,
+        products: &mut Vec<PasteProduct>,
+        forwarded: &mut Names,
+    ) -> Result<(), PasteUnclosed> {
+        walk.calls += 1;
+        if walk.calls > MAX_FORWARD_CALLS || walk.depth >= MAX_FORWARD_DEPTH || !self.forwarder(sym)
+        {
+            return Err(PasteUnclosed::IrregularDefinition);
+        }
+        if self.table.entries[&sym].has_paste {
+            products.extend(self.chains(names, sym, args, &[], forwarded)?);
+        }
+        walk.depth += 1;
+        for d in &self.inputs.definitions[&sym] {
+            for (i, &atom) in d.body.iter().enumerate() {
+                let Atom::Ident(callee, _) = atom else { continue };
+                if d.params.contains(&callee)
+                    || operand(&d.body, i)
+                    || !self.table.entries.get(&callee).is_some_and(|e| e.paste_star)
+                {
+                    continue;
+                }
+                if !self.forwarder(callee) {
+                    return Err(PasteUnclosed::IrregularDefinition);
+                }
+                let raw = self.call_args(callee, &d.body[i + 1..])?;
+                let mut call = Vec::with_capacity(raw.len());
+                for written in raw {
+                    let mut arg = Vec::with_capacity(written.len());
+                    for t in written {
+                        match t.atom {
+                            Atom::Punct(Punct::Hash | Punct::HashHash) => {
+                                return Err(PasteUnclosed::ArgumentForwarded);
+                            }
+                            Atom::Ident(p, _) if d.params.contains(&p) => {
+                                let pos = d.params.iter().position(|&q| q == p).expect("parameter");
+                                for x in &args[pos] {
+                                    if let Atom::Ident(a, _) = x.atom {
+                                        let n = self.syms.as_str(a);
+                                        if builtin(n) || names.contains_key(n) {
+                                            return Err(PasteUnclosed::ArgumentIsMacro);
+                                        }
+                                    }
+                                    arg.push(Arg { atom: x.atom, replaced: true });
+                                }
+                            }
+                            _ => arg.push(t),
+                        }
+                    }
+                    call.push(arg);
+                }
+                self.expand(names, callee, &call, walk, products, forwarded)?;
+            }
+        }
+        walk.depth -= 1;
+        Ok(())
+    }
+
+    /// The products and forwarded identifiers of a forwarding call at a
+    /// running-text site.
+    fn forwarded_site(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        sym: Symbol,
+        after: &[Atom],
+    ) -> Result<(Vec<PasteProduct>, Names), PasteUnclosed> {
+        if !self.forwarder(sym) {
+            return Err(PasteUnclosed::IrregularDefinition);
+        }
+        let args = self.call_args(sym, after)?;
+        let (mut products, mut forwarded) = (Vec::new(), Names::new());
+        self.expand(names, sym, &args, &mut Walk::default(), &mut products, &mut forwarded)?;
+        Ok((products, forwarded))
+    }
+}
+
+/// One argument token at an evaluated call, and whether macro replacement
+/// of a forwarded argument produced it.
+#[derive(Clone, Copy)]
+struct Arg {
+    atom: Atom,
+    replaced: bool,
+}
+
+const MAX_FORWARD_DEPTH: usize = 32;
+const MAX_FORWARD_CALLS: usize = 4096;
+
+#[derive(Default)]
+struct Walk {
+    depth: usize,
+    calls: usize,
 }
 
 fn add_plain(names: &mut Names, products: &[PasteProduct]) {
@@ -605,7 +776,8 @@ impl Proofs {
                 }
             }
         }
-        for body in self.bodies.drain(..) {
+        let bodies = std::mem::take(&mut self.bodies);
+        for body in &bodies {
             for (i, &atom) in body.tokens.iter().enumerate() {
                 let Atom::Ident(s, _) = atom else { continue };
                 if body.params.contains(&s)
@@ -618,6 +790,10 @@ impl Proofs {
                 let outcome = ctx.site(&self.index.names, s, after, &body.params);
                 match &outcome {
                     Ok(p) => add_plain(self.products.entry(body.of).or_default(), p),
+                    // Evaluated at each call with its arguments (WP-5434).
+                    Err(PasteUnclosed::ArgumentForwarded) => {
+                        self.forwarding.insert(body.of);
+                    }
                     Err(_) => {
                         failed.insert(body.of);
                     }
@@ -631,6 +807,7 @@ impl Proofs {
                         live: body.live,
                         outcome,
                     },
+                    &Names::new(),
                 );
             }
         }
@@ -645,7 +822,12 @@ impl Proofs {
                     if failed.insert(parent) {
                         pending.push(parent);
                     }
-                } else if let Some(from) = self.products.get(&s).cloned() {
+                    continue;
+                }
+                if self.forwarding.contains(&s) && self.forwarding.insert(parent) {
+                    pending.push(parent);
+                }
+                if let Some(from) = self.products.get(&s).cloned() {
                     let to = self.products.entry(parent).or_default();
                     let old = to.len();
                     to.extend(from);
@@ -658,6 +840,8 @@ impl Proofs {
         if self.unread {
             return;
         }
+        let forwarders: FxHashMap<Symbol, bool> =
+            self.forwarding.iter().map(|&s| (s, ctx.forwarder(s))).collect();
         let mut seen = FxHashSet::default();
         while let Some(s) = user.pop() {
             if !seen.insert(s) {
@@ -671,9 +855,60 @@ impl Proofs {
                 e.unstable_evidence = true;
             } else {
                 e.a7_closed = true;
+                if let Some(&regular) = forwarders.get(&s)
+                    && !e.has_paste
+                {
+                    self.index.forwarders.insert(
+                        syms.as_str(s).to_owned(),
+                        PasteClosure {
+                            regular,
+                            sites: Vec::new(),
+                            products: regular.then(Names::new),
+                        },
+                    );
+                }
             }
             if let Some(next) = parents.get(&s) {
                 user.extend(next);
+            }
+        }
+        // A forwarder called in a replacement list: its products are known
+        // there only when no argument names an enclosing parameter.
+        let ctx = Context { table, inputs, syms, opts };
+        for body in &bodies {
+            for (i, &atom) in body.tokens.iter().enumerate() {
+                let Atom::Ident(s, _) = atom else { continue };
+                if body.params.contains(&s)
+                    || operand(&body.tokens, i)
+                    || !self.index.forwarders.contains_key(syms.as_str(s))
+                {
+                    continue;
+                }
+                let after = &body.tokens[i + 1..];
+                let len = group_len(after);
+                let mut forwarded = Names::new();
+                let outcome = if after[..len]
+                    .iter()
+                    .any(|t| matches!(t, Atom::Ident(p, _) if body.params.contains(p)))
+                {
+                    Err(PasteUnclosed::ArgumentForwarded)
+                } else {
+                    ctx.forwarded_site(&self.index.names, s, after).map(|(p, f)| {
+                        forwarded = f;
+                        p
+                    })
+                };
+                self.index.site(
+                    syms.as_str(s),
+                    PasteSite {
+                        file: body.file.clone(),
+                        byte_range: (body.ranges[i].0, body.ranges[i + len].1),
+                        kind: PasteSiteKind::Body { of: syms.as_str(body.of).to_owned() },
+                        live: body.live,
+                        outcome,
+                    },
+                    &forwarded,
+                );
             }
         }
     }
@@ -739,7 +974,7 @@ impl Proofs {
                 );
             }
         }
-        for cl in self.index.closures.values_mut() {
+        for cl in self.index.closures.values_mut().chain(self.index.forwarders.values_mut()) {
             cl.sites.sort_by(|a, b| (&a.file, a.byte_range).cmp(&(&b.file, b.byte_range)));
             if self.unread {
                 cl.products = None;
@@ -787,12 +1022,22 @@ impl Proofs {
                 continue;
             }
             let mut names = self.products.get(&sym).cloned().unwrap_or_default();
-            if e.has_paste {
+            let forwarding = e.a7_closed && self.forwarding.contains(&sym);
+            if e.has_paste || forwarding {
                 let tokens = atoms.get_or_init(|| event_atoms(sm, ctx.syms, events));
                 let after = &tokens[i + 1..];
-                let outcome = ctx.site(&self.index.names, sym, after, &[]);
+                let mut forwarded = Names::new();
+                let outcome = if forwarding {
+                    ctx.forwarded_site(&self.index.names, sym, after).map(|(p, f)| {
+                        forwarded = f;
+                        p
+                    })
+                } else {
+                    ctx.site(&self.index.names, sym, after, &[])
+                };
                 if let Ok(p) = &outcome {
                     add_plain(&mut names, p);
+                    names.extend(forwarded.iter().cloned());
                 } else {
                     self.invalid.insert((pp.is_none(), span.lo));
                 }
@@ -808,6 +1053,7 @@ impl Proofs {
                     PasteSiteKind::Text,
                     live,
                     outcome,
+                    &forwarded,
                 );
                 if self.invalid.contains(&(pp.is_none(), span.lo)) {
                     continue;
@@ -859,7 +1105,10 @@ impl Proofs {
                 {
                     defined_operand = true;
                 }
-                TokKind::Identifier(s) if self.index.closures.contains_key(ctx.syms.as_str(s)) => {
+                TokKind::Identifier(s)
+                    if self.index.closures.contains_key(ctx.syms.as_str(s))
+                        || self.index.forwarders.contains_key(ctx.syms.as_str(s)) =>
+                {
                     self.index.located_site(
                         sm,
                         ctx.syms.as_str(s),
@@ -868,6 +1117,7 @@ impl Proofs {
                         PasteSiteKind::Directive,
                         live,
                         Err(PasteUnclosed::IrregularSite),
+                        &Names::new(),
                     );
                 }
                 _ => {}
@@ -894,12 +1144,16 @@ fn event_atoms(sm: &SourceManager, syms: &Interner, events: &[ScanEvent]) -> Vec
 }
 
 impl Index {
-    fn site(&mut self, name: &str, site: PasteSite) {
-        let Some(summary) = self.closures.get_mut(name) else { return };
+    fn site(&mut self, name: &str, site: PasteSite, forwarded: &Names) {
+        let Some(summary) = self.closures.get_mut(name).or_else(|| self.forwarders.get_mut(name))
+        else {
+            return;
+        };
         match &site.outcome {
             Ok(p) => {
                 if let Some(names) = summary.products.as_mut() {
                     add_plain(names, p);
+                    names.extend(forwarded.iter().cloned());
                 }
             }
             Err(_) => summary.products = None,
@@ -917,6 +1171,7 @@ impl Index {
         kind: PasteSiteKind,
         live: bool,
         outcome: Result<Vec<PasteProduct>, PasteUnclosed>,
+        forwarded: &Names,
     ) {
         let Some((file, start)) = sm.offset_of(lo) else { return };
         let end = sm.offset_of(hi).map_or(start, |(_, x)| x);
@@ -929,6 +1184,7 @@ impl Index {
                 live,
                 outcome,
             },
+            forwarded,
         );
     }
 
@@ -1091,7 +1347,9 @@ pub fn paste_closure(ast: &Ast, sm: &SourceManager, pp: &PpRecord, name: &str) -
     {
         return PasteClosure::default();
     }
-    query(ast, sm, pp).and_then(|q| q.closures.get(name).cloned()).unwrap_or_default()
+    query(ast, sm, pp)
+        .and_then(|q| q.closures.get(name).or_else(|| q.forwarders.get(name)).cloned())
+        .unwrap_or_default()
 }
 
 /// Check each spelling against the command's complete read-text inventory.

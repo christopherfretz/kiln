@@ -141,6 +141,10 @@ namespace llvm { class A; struct AAMDNodes; }   // cut before struct AAMDNodes
 | direct `HANDLE_VALUE(Function)`, `Name##Val,` | refused | refused | admitted, A5 + A7, products `{FunctionVal}` |
 | forwarded, `Name,` | `A5ExternalMacro` refused | admitted, A5 | admitted |
 
+Since WP-5434 the first row is admitted under A5 + A6 + A7 too: a call of a forwarder closes per
+call, and the receipt is `{Function, FunctionVal}` (the forwarded identifier and the product). The
+body site in `HANDLE_GLOBAL` still reports `ArgumentForwarded`.
+
 Negative twins, all refused under A5 + A6 + A7: a product that is a scope
 keyword (`Name##space` forming `namespace`, `ProductScopeToken`), a product
 with a definition in another configuration (`#ifdef ALT` /

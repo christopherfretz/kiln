@@ -4786,16 +4786,17 @@ The position must satisfy each step in order.
    (including `%:%:`) must consist of at most 32 identifier, parameter or
    pp-number operands. Stringized, backslash-spelled and missing operands
    fail. An object-like site has no following paren group. A function-like
-   site has exactly one complete group in the same file or replacement
-   list, split at top-level commas to the agreed arity. Each argument
-   pasted by any read definition must consist of a single identifier or
-   pp-number as written, with no backslash. An identifier must be absent
-   from the read name table and cannot be a builtin, preprocessing
-   operator or parameter of an enclosing definition. Forwarding a paste
-   argument and calling through a bare alias both fail. Directive uses
-   never close. Definition names and unexpanded operands of `defined`,
-   `#ifdef`, `#ifndef` and their `#elif` forms are tests or declarations,
-   outside the set of expansion sites.
+   site has one complete group in the same file or replacement list, split
+   at top-level commas to the agreed arity. A group that follows it is
+   ordinary text, since no product is a function-like macro (WP-5434).
+   Each argument pasted by any read definition must consist of a single
+   identifier or pp-number as written, with no backslash. An identifier
+   must be absent from the read name table and cannot be a builtin or
+   preprocessing operator. A parameter of an enclosing definition closes
+   only per call, as a forwarded argument (see below). Calling through a
+   bare alias fails. Directive uses never close. Definition names and
+   unexpanded operands of `defined`, `#ifdef`, `#ifndef` and their `#elif`
+   forms are tests or declarations, outside the set of expansion sites.
 
    Substitute unexpanded argument spellings as in `[cpp.concat]`. Every
    contiguous run of two or more operands must lex to a single identifier
@@ -4816,6 +4817,35 @@ The position must satisfy each step in order.
      preprocessing operator, builtin or identifier with a name-table entry.
      Parentheses and square brackets must balance, and every comma must
      occur within parentheses.
+
+   **Forwarded paste arguments (WP-5434).** A user name is a *forwarder*
+   when one of its replacement lists calls a pasting name, directly or
+   through other `paste*` names, with an argument that holds one of its own
+   parameters. Its products depend on each call, so it closes per call. A
+   forwarder needs no `##` of its own, but its read definitions must agree
+   on form and arity, none variadic, in the prefix or naming
+   `__VA_ARGS__` or `__VA_OPT__`, and it must have no macro-stack
+   operation. At a call in running text, A7 evaluates the whole chain with
+   the written arguments: every `##` chain of the called name and of each
+   `paste*` name that any of its read definitions calls, to any depth, with
+   each parameter replaced by the argument of that call. Every called
+   `paste*` name needs one complete group in the same replacement list, and
+   a called argument holding `#` or `##` fails. An argument substituted
+   outside a `#` or `##` operand is macro-replaced first (`[cpp.subst]`),
+   so none of its identifiers may have a read name-table entry or be a
+   builtin. An identifier that reaches a `##` operand after such a
+   replacement must be plain in the sense above, and it joins
+   `assumed_paste_products` with the products, since another
+   configuration's definition of it changes them: for
+   `#define CN(s) s##_Test` and `#define TEST(s) int CN(s)`, `TEST(Paste)`
+   requires `Paste` and `Paste_Test`. A product follows the rules above.
+   Every read definition of every name on the way is used, so a
+   redefinition between two calls gives the union. The walk fails beyond
+   32 nested calls or 4096 calls. A failed call leaves the mention unclosed.
+   `paste_closure` of a forwarder with no `##` reports its calls in running
+   text and in replacement lists (a call that forwards an enclosing
+   parameter as `ArgumentForwarded`), and its product set includes the
+   forwarded identifiers.
 
    All paste sites reachable in replacement lists must close. All sites
    inside the mention's argument groups are checked too. A7 records

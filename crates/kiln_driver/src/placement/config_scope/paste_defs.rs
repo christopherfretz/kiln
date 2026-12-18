@@ -39,7 +39,7 @@ impl Inputs {
     }
 }
 
-/// Raw arguments at a complete, single-group call in this token sequence.
+/// Raw arguments at a complete call in this token sequence.
 pub(super) fn arguments(tokens: &[Atom], arity: usize) -> Option<Vec<&[Atom]>> {
     let [Atom::Punct(Punct::LParen), rest @ ..] = tokens else { return None };
     let mut depth = 0usize;
@@ -53,9 +53,9 @@ pub(super) fn arguments(tokens: &[Atom], arity: usize) -> Option<Vec<&[Atom]>> {
                 if arity != 0 || i != 0 {
                     args.push(&rest[start..i]);
                 }
-                return (args.len() == arity
-                    && rest.get(i + 1) != Some(&Atom::Punct(Punct::LParen)))
-                .then_some(args);
+                // A group after the call is ordinary text: no product is a
+                // function-like macro (WP-5434).
+                return (args.len() == arity).then_some(args);
             }
             Atom::Punct(Punct::Comma) if depth == 0 => {
                 args.push(&rest[start..i]);

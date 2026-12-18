@@ -307,7 +307,6 @@ fn wp5315_arguments_must_be_one_unbound_written_token() {
         ("tested", "#ifdef Info\n#endif", "MK(Info)"),
         ("platform", "", "MK(__linux__)"),
         ("builtin", "", "MK(__LINE__)"),
-        ("forward", "#define F(x) MK(x)", "F(Info)"),
         ("alias", "#define F MK", "F(Info)"),
         ("indirect", "#define F(m,x) m(x)", "F(MK,Info)"),
         ("bare", "", "MK"),
@@ -319,13 +318,35 @@ fn wp5315_arguments_must_be_one_unbound_written_token() {
         ("spliced", "", "MK(In\\\nfo)"),
         ("universal", "", r"MK(\u03b1)"),
         ("nested", "", "MK(MK(One))"),
-        ("second group", "", "MK(One)()"),
         ("wrong count", "", "MK(One,Two)"),
     ] {
         refuse(label, &format!("{setup}\n{CONDITIONAL}"), call, &[]);
     }
     for flag in ["-DInfo=Other", "-UInfo", "-Ditem_Info=Other", "-Uitem_Info"] {
         refuse(flag, CONDITIONAL, "MK(Info)", &[flag]);
+    }
+    // WP-5434: a forwarded written argument closes per call, and a group
+    // after a complete call is ordinary text (no product is a function-like
+    // macro), so each of these answers exactly as the direct call.
+    let dir = scratch::scratch("wp5315-forward");
+    let answer = |call: &str, compat: &str, scope: PpRecordScope| {
+        let source = format!(
+            "namespace n {{ int start();\n#define F(x) MK(x)\n{CONDITIONAL}\n#if 0\n{call}\n#endif\nint end();\n}}"
+        );
+        native(&dir, &source, &[]);
+        let mut out = String::new();
+        with_front_end(&dir, compat, &[], &source, scope, |u| {
+            let enabled = PlacementOptions::with_a5_discover_all().with_a7_discover_all();
+            out = format!("{:?}", u.at_opts(before(&source, "int end"), &enabled));
+        });
+        out
+    };
+    for compat in COMPATS {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for (call, direct) in [("F(Info)", "MK(Info)"), ("MK(One)()", "MK(One)")] {
+                assert_eq!(answer(call, compat, scope), answer(direct, compat, scope), "{call}");
+            }
+        }
     }
 }
 
@@ -555,12 +576,24 @@ fn wp5315_definition_and_site_boundaries() {
         ("split site", "#include \"left.h\"\n(Info);"),
         ("skipped include", "#if 0\n#include UNKNOWN_FILE\n#endif\nint MK(Info);"),
         ("computed include", "#define item_Info \"empty.h\"\n#include MK(Info)"),
-        ("forwarding", "#define INNER(x) MK(x)\n#define OUTER(x) INNER(x)\nint OUTER(Info);"),
     ] {
         let source = format!("{CONDITIONAL}namespace n {{\n{code}\nint end(); }}");
         held(&dir, label, &source, &[]);
     }
     held(&dir, "namespace head", &format!("{CONDITIONAL}namespace MK(Info) {{ int end(); }}"), &[]);
+    // WP-5434: a call that forwards its written argument through two levels
+    // closes, and the receipt names the argument with the product.
+    let source = format!(
+        "{CONDITIONAL}namespace n {{\n#define INNER(x) MK(x)\n#define OUTER(x) INNER(x)\nint OUTER(Info);\nint end(); }}"
+    );
+    native(&dir, &source, &[]);
+    for compat in COMPATS {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(&dir, compat, &[], &source, scope, |u| {
+                replay(&u, before(&source, "int end"), &[], &["Info", "item_Info"]);
+            });
+        }
+    }
 }
 
 #[test]
