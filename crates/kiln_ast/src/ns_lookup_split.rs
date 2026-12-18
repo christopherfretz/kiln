@@ -168,6 +168,63 @@ pub struct SplitDirectivePair<'a> {
     pub guard: Option<SplitGuardedImport<'a>>,
 }
 
+/// An empty opening chain of a directive pair's original nominee, inserted
+/// at file scope before the outermost opening that encloses the pair's
+/// retained directive (WP-5433). It declares the same namespaces as every
+/// other opening of the nominee's chain, so the retained leg can nominate
+/// the retained part of a nominee whose earlier openings all move.
+#[derive(Clone, Copy, Debug)]
+pub struct SplitRetainedStub<'a> {
+    /// The retained directive of the pair this stub serves.
+    pub directive: DeclId,
+    /// Insertion before the original token at a file-scope declaration
+    /// boundary, in the directive's file and include opening.
+    pub at: Loc,
+    /// The stub's absolute namespace path, from the old root to the pair's
+    /// original nominee.
+    pub path: &'a [Symbol],
+    /// Stable plan identity of the inserted stub.
+    pub id: u64,
+}
+
+/// Why kiln refuses a [`SplitRetainedStub`] (WP-5433).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SplitRetainedStubRefusal {
+    /// No directive pair in the set has the stub's directive.
+    NoPair,
+    /// A second stub for the same directive, or a stub identifier that
+    /// another stub or a guarded import of the set also uses.
+    Duplicate,
+    /// The path does not name the pair's original nominee from the global
+    /// namespace, or the old root is not a member of the global namespace.
+    WrongPath,
+    /// A namespace of the path is inline: the stub, written without
+    /// `inline`, could become its first opening ([namespace.def.general]).
+    InlineNamespace(DeclId),
+    /// The site is not a file position, or it lies in a macro invocation.
+    MacroSite,
+    /// `namespace` or a path component is an active macro at the site.
+    MacroName(Symbol),
+    /// The site is not a certified namespace-scope declaration boundary.
+    NotDeclarationBoundary,
+    /// The site lies inside a namespace opening, a class, a function or
+    /// another declaration rather than at file scope.
+    NotFileScope,
+    /// The site is in a different file or include opening than the directive.
+    DifferentOpening,
+    /// The site does not precede the directive.
+    AfterDirective,
+    /// The site precedes the first opening of this namespace of the path,
+    /// so the stub would declare it earlier and could change what a lookup
+    /// of its name finds between the two.
+    PrecedesFirstOpening(DeclId),
+    /// A declaration other than the namespace itself has a path component's
+    /// name in the scope that holds it, or in that scope's inline namespace
+    /// set: the stub could conflict with it ([basic.scope.scope]) or make a
+    /// lookup of the name ambiguous.
+    ConflictingDeclaration(DeclId),
+}
+
 /// Why a multi-pair split directive set could not be validated (WP-5398).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SplitDirectivePairConflict {
@@ -185,6 +242,8 @@ pub enum SplitDirectivePairConflict {
     /// pair's guarded import duplicates an ordinary added directive target;
     /// names the offending directive.
     OverlappingNominee(DeclId),
+    /// A retained-nominee stub for this directive was refused (WP-5433).
+    RetainedStub(DeclId, SplitRetainedStubRefusal),
 }
 
 impl SplitDirectivePairConflict {
@@ -196,7 +255,8 @@ impl SplitDirectivePairConflict {
             Self::DuplicateDirective(d)
             | Self::DuplicateGuardId(d)
             | Self::DifferentOpening(d)
-            | Self::OverlappingNominee(d) => Some(d),
+            | Self::OverlappingNominee(d)
+            | Self::RetainedStub(d, _) => Some(d),
         }
     }
 }
@@ -344,15 +404,18 @@ enum NsStart {
     Opening(DeclId),
     /// Reopen of `opening` at cut boundary `at` (directly or via a descendant).
     Reopen { opening: DeclId, at: Loc },
-    /// A nested stub inserted at file scope. The translation unit anchors its provenance.
-    Stub { tu: DeclId, at: Loc },
+    /// A nested stub inserted at file scope. `anchor` is the translation unit
+    /// for a guard stub of a destination namespace, or the namespace's own
+    /// primary declaration for a retained-nominee stub (WP-5433), so a raw
+    /// lookup entry for it names that namespace.
+    Stub { anchor: DeclId, at: Loc },
 }
 
 impl NsStart {
     fn opening_decl(self) -> DeclId {
         match self {
             NsStart::Opening(op) | NsStart::Reopen { opening: op, .. } => op,
-            NsStart::Stub { tu, .. } => tu,
+            NsStart::Stub { anchor, .. } => anchor,
         }
     }
 
@@ -416,6 +479,9 @@ pub(super) struct OpeningSplit {
     /// The respelled directives' positions, in translation-unit order.
     respelled_order: Vec<(Loc, DeclId)>,
     pair_guards: Vec<(Loc, Vec<Symbol>, u64)>,
+    /// Retained-nominee stubs: the pair's retained directive and the
+    /// namespaces the stub opens, outermost first (WP-5433).
+    retained_stubs: Vec<(DeclId, Vec<DeclId>)>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
     /// Written directives and namespace aliases for which the caller found
     /// no certifiable respelling of the projected target. They resolve by text.
@@ -628,7 +694,7 @@ impl OpeningSplit {
             if self.parent(ast, ns) != Some(parent) {
                 return Err(guard_refuse);
             }
-            self.record_start(ns, NsStart::Stub { tu: ast.tu, at: guard.at });
+            self.record_start(ns, NsStart::Stub { anchor: ast.tu, at: guard.at });
             parent = ns;
         }
         if check_added_overlap
@@ -672,6 +738,171 @@ impl OpeningSplit {
         Ok(())
     }
 
+    /// Installs the retained-nominee stubs of a directive pair set (WP-5433).
+    /// Each stub opens its pair's original nominee chain at its site, as the
+    /// same namespaces that every other opening of the chain declares.
+    /// [`Self::check_retained_stubs`] completes the checks once the
+    /// projection can answer lookups.
+    pub(super) fn set_retained_stubs(
+        &mut self,
+        ast: &Ast,
+        sm: &SourceManager,
+        pairs: &[SplitDirectivePair<'_>],
+        stubs: &[SplitRetainedStub<'_>],
+    ) -> Result<(), NsViewError> {
+        use SplitRetainedStubRefusal as S;
+        let mut seen_directives = HashSet::with_capacity(stubs.len());
+        let mut seen_ids: HashSet<u64> =
+            pairs.iter().filter_map(|pair| pair.guard.map(|guard| guard.id)).collect();
+        for stub in split_directive_inputs_in_tu_order(ast, sm, stubs, &[]).0 {
+            let directive = stub.directive;
+            let refuse = |reason| {
+                NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::RetainedStub(
+                    directive, reason,
+                ))
+            };
+            if !pairs.iter().any(|pair| pair.retained_directive == directive) {
+                return Err(refuse(S::NoPair));
+            }
+            if !seen_directives.insert(directive) || !seen_ids.insert(stub.id) {
+                return Err(refuse(S::Duplicate));
+            }
+            let unanswerable = NsViewError::Unanswerable(directive);
+            let target = ast.using_target(directive).ok_or(unanswerable)?;
+            let nominee = ast.primary_context(ast.resolve_alias(target));
+            let directive_at =
+                sm.expansion_loc(ast.decl_extent(directive).ok_or(unanswerable)?.name.lo);
+            let chain = self
+                .install_retained_stub(ast, sm, directive_at, nominee, stub.at, stub.path)
+                .map_err(refuse)?;
+            self.retained_stubs.push((directive, chain));
+        }
+        Ok(())
+    }
+
+    /// Checks one retained-nominee stub at `at` against the directive at
+    /// `directive_at` that nominates `nominee`, records the stub as a start
+    /// of every namespace of the nominee's chain, and returns that chain.
+    fn install_retained_stub(
+        &mut self,
+        ast: &Ast,
+        sm: &SourceManager,
+        directive_at: Loc,
+        nominee: DeclId,
+        at: Loc,
+        path: &[Symbol],
+    ) -> Result<Vec<DeclId>, SplitRetainedStubRefusal> {
+        use SplitRetainedStubRefusal as S;
+        // The stub names its namespaces from the global namespace, so the
+        // old root must be a member of it.
+        if semantic_namespace(ast, self.root) != ast.tu {
+            return Err(S::WrongPath);
+        }
+        let chain: Vec<DeclId> = Self::chain_from_root(ast, self.root, nominee)
+            .ok_or(S::WrongPath)?
+            .into_iter()
+            .map(|ns| ast.primary_context(ns))
+            .collect();
+        if chain.len() != path.len()
+            || chain
+                .iter()
+                .zip(path)
+                .any(|(&ns, &name)| ast.decls.get(ns).name().as_ident() != Some(name))
+            || chain.iter().any(|ns| !self.affected_primaries.contains(ns))
+        {
+            return Err(S::WrongPath);
+        }
+        if let Some(&inline) = chain.iter().find(|&&ns| ast.is_inline_namespace(ns)) {
+            return Err(S::InlineNamespace(inline));
+        }
+        if !at.is_file() || sm.offset_of(at).is_none() {
+            return Err(S::MacroSite);
+        }
+        let bounds = sm.entry_bounds(at).ok_or(S::MacroSite)?;
+        if sm.entry_bounds(directive_at) != Some(bounds) {
+            return Err(S::DifferentOpening);
+        }
+        if !loc_lt(sm, at, directive_at) {
+            return Err(S::AfterDirective);
+        }
+        // A file-scope site lies strictly inside no declaration of the
+        // translation unit: not in a namespace opening, a class, a function,
+        // a linkage specification or between a declaration's tokens. A
+        // declaration written in macro invocations spans those invocations,
+        // their argument text included.
+        for member in ast.members(ast.tu) {
+            let Some(ext) = ast.decl_extent(member) else { continue };
+            let (lo, hi) = (sm.expansion_span(ext.full.lo).lo, sm.expansion_span(ext.full.hi).hi);
+            if loc_lt(sm, lo, at) && loc_lt(sm, at, hi) {
+                return Err(S::NotFileScope);
+            }
+        }
+        // Each namespace must already be declared at the site in the
+        // original unit. Every lookup of its name after the site then finds
+        // the same namespace with or without the stub.
+        for &ns in &chain {
+            let declared = ast.redecls_of(ns).any(|opening| {
+                let loc = sm.expansion_loc(ast.decls.get(opening).loc());
+                ast.modules.owner(opening).unit == 0 && loc.is_file() && loc_lt(sm, loc, at)
+            });
+            if !declared {
+                return Err(S::PrecedesFirstOpening(ns));
+            }
+        }
+        for &ns in &chain {
+            self.record_start(NsRef::Real(ns), NsStart::Stub { anchor: ns, at });
+        }
+        Ok(chain)
+    }
+
+    /// The lookup checks of the installed retained-nominee stubs, in the
+    /// order [`Self::set_retained_stubs`] installed them: in the scope that
+    /// holds each namespace of a stub's chain, and in that scope's inline
+    /// namespace set, the whole unit declares nothing else with the
+    /// namespace's name (WP-5433). The checks read declarations only, never
+    /// a nomination, so a client respelling (WP-5432) cannot change them.
+    pub(super) fn check_retained_stubs(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+    ) -> Result<(), NsViewError> {
+        let view = &lookup.view;
+        let ast = view.ast;
+        for (directive, chain) in &self.retained_stubs {
+            let directive = *directive;
+            let unanswerable = NsViewError::Unanswerable(directive);
+            let mut scope = NsRef::Real(ast.tu);
+            for &ns in chain {
+                // The installed chain spells the stub's path.
+                let component = ast.decls.get(ns).name().as_ident().ok_or(unanswerable)?;
+                let owned = view
+                    .finish(self.own(
+                        lookup,
+                        scope,
+                        DeclName::ident(component),
+                        LookupKind::All,
+                        LookupLimit::EndOfTu,
+                        true,
+                    ))
+                    .map_err(|_| unanswerable)?;
+                if let Some(&other) = owned.raw.iter().find(|&&d| {
+                    ast.decls.get(d).kind() != DeclKind::Namespace || ast.primary_context(d) != ns
+                }) {
+                    return Err(NsViewError::InvalidDirectivePairs(
+                        SplitDirectivePairConflict::RetainedStub(
+                            directive,
+                            SplitRetainedStubRefusal::ConflictingDeclaration(other),
+                        ),
+                    ));
+                }
+                if owned.raw.is_empty() || !owned.new.is_empty() {
+                    return Err(unanswerable);
+                }
+                scope = NsRef::Real(ns);
+            }
+        }
+        Ok(())
+    }
+
     /// Installs the client respellings of written using-directives
     /// (WP-5432), after the directive pairs and before any lookup. The
     /// nominations are resolved later, in translation-unit order with the
@@ -696,7 +927,7 @@ impl OpeningSplit {
                 .flatten()
                 .map(|key| (key, ext.name.lo))
         };
-        for respelling in respellings {
+        for respelling in split_directive_inputs_in_tu_order(ast, sm, &[], respellings).1 {
             let d = respelling.directive;
             let node = ast.decls.get(d);
             if node.kind() != DeclKind::UsingDirective
@@ -1065,6 +1296,7 @@ impl OpeningSplit {
             respelled: HashMap::new(),
             respelled_order: Vec::new(),
             pair_guards: Vec::new(),
+            retained_stubs: Vec::new(),
             written_targets: RefCell::new(HashMap::new()),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
@@ -3178,6 +3410,48 @@ fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
     .then_some((lo, hi))
 }
 
+/// Where a directive a stub or respelling names sorts in translation-unit
+/// order: its name, or its location when it has no written name. An
+/// identifier outside the unit sorts first.
+fn directive_order_loc(ast: &Ast, directive: DeclId) -> Loc {
+    if directive.index() as usize > ast.decls.len() {
+        return Loc::INVALID;
+    }
+    ast.decl_extent(directive)
+        .map(|ext| ext.name.lo)
+        .filter(|loc| loc.is_valid())
+        .unwrap_or_else(|| ast.decls.get(directive).loc())
+}
+
+/// The retained-nominee stubs and the client directive respellings of a
+/// split in the order every projection and requalification session takes
+/// them in (WP-5435): translation-unit order of their directives, then
+/// declaration ID; stubs of one directive then by site, identifier and path.
+/// Which stub or respelling a refusal names therefore does not depend on
+/// the order the caller lists them in. Two respellings of one directive are
+/// refused either way.
+#[must_use]
+pub fn split_directive_inputs_in_tu_order<'s>(
+    ast: &Ast,
+    sm: &SourceManager,
+    stubs: &[SplitRetainedStub<'s>],
+    respellings: &[SplitDirectiveRespelling<'s>],
+) -> (Vec<SplitRetainedStub<'s>>, Vec<SplitDirectiveRespelling<'s>>) {
+    let by_directive = |a: DeclId, b: DeclId| {
+        tu_cmp(sm, directive_order_loc(ast, a), directive_order_loc(ast, b)).then_with(|| a.cmp(&b))
+    };
+    let mut stubs = stubs.to_vec();
+    stubs.sort_by(|a, b| {
+        by_directive(a.directive, b.directive)
+            .then_with(|| tu_cmp(sm, a.at, b.at))
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.path.cmp(b.path))
+    });
+    let mut respellings = respellings.to_vec();
+    respellings.sort_by(|a, b| by_directive(a.directive, b.directive));
+    (stubs, respellings)
+}
+
 fn loc_lt(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     if a == b {
         return false;
@@ -4089,6 +4363,142 @@ mod tests {
         );
     }
 
+    /// WP-5433: a retained-nominee stub reopens the original nominee where
+    /// every earlier opening moves, so the rooted retained spelling names it
+    /// at a later site ([namespace.def.general], [basic.lookup.qual]). The
+    /// stub is refused for a wrong path, after the directive, before every
+    /// opening of the namespace, and inside a file-scope declaration.
+    #[test]
+    fn retained_stub_reopens_the_original_nominee() {
+        use SplitRetainedStubRefusal as S;
+        // Line 1 moves; lines 2 and 3 are blank; line 4 is retained.
+        let src = "namespace legacy {}\n\n\nnamespace legacy {}\n";
+        let path =
+            std::env::temp_dir().join(format!("kiln-retained-stub-{}.cpp", std::process::id()));
+        std::fs::write(&path, src).expect("write stub test source");
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).expect("load stub test source");
+        let _ = std::fs::remove_file(&path);
+        let loc_off = |off: usize| sm.loc(file, u32::try_from(off).unwrap());
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.decl_extents.set_on(true);
+        let tu = ast.tu;
+        let (legacy_sym, mason_sym) = (interner.intern("legacy"), interner.intern("mason"));
+        let (legacy1, legacy4) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let mut ns = |off, prev| {
+                b.namespace(
+                    DeclHead::new(tu, DeclName::ident(legacy_sym), loc_off(off)),
+                    false,
+                    prev,
+                )
+            };
+            let legacy1 = ns(10, None);
+            (legacy1, ns(32, Some(legacy1)))
+        };
+        record_namespace_opening(&mut ast, &sm, file, legacy1, (0, 10, 6), (17, 18));
+        record_namespace_opening(&mut ast, &sm, file, legacy4, (22, 32, 6), (39, 40));
+
+        let segments =
+            [SplitSegment { opening: legacy1, start: None, end: None, side: SplitSide::Moved }];
+        let new_split = || {
+            OpeningSplit::with_segments_through(&ast, &sm, None, &segments, mason_sym, None)
+                .expect("split")
+        };
+        let legacy = ast.primary_context(legacy1);
+        let directive_at = loc_off(21);
+        let resolve = |split: OpeningSplit| {
+            let mut lookup =
+                NamespaceLookupAt::new(&ast, &sm, &NsCounterfactual::NONE).expect("exact lookup");
+            lookup.split = Some(Box::new(split));
+            lookup.resolve_split_nomination(
+                NsRef::Real(tu),
+                directive_at,
+                false,
+                &[legacy_sym],
+                true,
+            )
+        };
+        // Without the stub the retained spelling names nothing at line 3.
+        assert_eq!(resolve(new_split()), Ok(None));
+
+        let mut split = new_split();
+        let mut install = |at: usize, path: &[Symbol]| {
+            split.install_retained_stub(&ast, &sm, directive_at, legacy, loc_off(at), path)
+        };
+        for path in [&[mason_sym][..], &[], &[legacy_sym, legacy_sym]] {
+            assert_eq!(install(20, path), Err(S::WrongPath));
+        }
+        assert_eq!(install(22, &[legacy_sym]), Err(S::AfterDirective));
+        assert_eq!(install(0, &[legacy_sym]), Err(S::PrecedesFirstOpening(legacy)));
+        assert_eq!(install(18, &[legacy_sym]), Err(S::NotFileScope));
+        assert_eq!(install(20, &[legacy_sym]), Ok(vec![legacy]));
+        assert_eq!(resolve(split), Ok(Some(NsRef::Real(legacy))));
+    }
+
+    /// WP-5433: a stub spells its chain from the global namespace, so a
+    /// split whose old root is nested in another namespace has no stub: a
+    /// file-scope `namespace legacy {}` would declare a different namespace
+    /// ([namespace.def.general]).
+    #[test]
+    fn retained_stub_needs_an_old_root_in_the_global_namespace() {
+        let src = "namespace outer { namespace legacy {} }\n\n\nnamespace outer { namespace legacy {} }\n";
+        let path = std::env::temp_dir()
+            .join(format!("kiln-retained-stub-nested-{}.cpp", std::process::id()));
+        std::fs::write(&path, src).expect("write stub test source");
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).expect("load stub test source");
+        let _ = std::fs::remove_file(&path);
+        let loc_off = |off: usize| sm.loc(file, u32::try_from(off).unwrap());
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.decl_extents.set_on(true);
+        let tu = ast.tu;
+        let (outer_sym, legacy_sym, mason_sym) =
+            (interner.intern("outer"), interner.intern("legacy"), interner.intern("mason"));
+        let (outer1, legacy1, outer4, legacy4) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let mut ns = |ctx, sym, off, prev| {
+                b.namespace(DeclHead::new(ctx, DeclName::ident(sym), loc_off(off)), false, prev)
+            };
+            let outer1 = ns(tu, outer_sym, 10, None);
+            let legacy1 = ns(outer1, legacy_sym, 28, None);
+            let outer4 = ns(tu, outer_sym, 52, Some(outer1));
+            let legacy4 = ns(outer4, legacy_sym, 70, Some(legacy1));
+            (outer1, legacy1, outer4, legacy4)
+        };
+        for (decl, head, braces) in [
+            (outer1, (0, 10, 5), (16, 38)),
+            (legacy1, (18, 28, 6), (35, 36)),
+            (outer4, (42, 52, 5), (58, 80)),
+            (legacy4, (60, 70, 6), (77, 78)),
+        ] {
+            record_namespace_opening(&mut ast, &sm, file, decl, head, braces);
+        }
+
+        let segments =
+            [SplitSegment { opening: legacy1, start: None, end: None, side: SplitSide::Moved }];
+        let mut split = OpeningSplit::with_segments_through(
+            &ast,
+            &sm,
+            Some(legacy1),
+            &segments,
+            mason_sym,
+            None,
+        )
+        .expect("split");
+        let legacy = ast.primary_context(legacy1);
+        for path in [&[legacy_sym][..], &[outer_sym, legacy_sym]] {
+            assert_eq!(
+                split.install_retained_stub(&ast, &sm, loc_off(41), legacy, loc_off(40), path),
+                Err(SplitRetainedStubRefusal::WrongPath),
+            );
+        }
+    }
+
     /// The unit of [`respelled_directive_is_resolved_at_the_directive`]: a
     /// retained and a moved opening of `legacy`, an unrelated `other`, and
     /// `using namespace legacy;` (`directive`, with its written row), a
@@ -4156,14 +4566,18 @@ mod tests {
     fn respelled_unit() -> RespelledUnit {
         use crate::written_refs::{RefLookup, RefQualifier, RefRole, WrittenRef};
 
+        // Every call gets its own file: tests calling this fixture run in
+        // parallel in one process, and each removes its file once loaded.
+        static SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let src = concat!(
             "namespace legacy { int keep; }\n",
             "namespace legacy { int moved; }\n",
             "namespace other {}\n",
             "using namespace legacy;\n",
         );
-        let path =
-            std::env::temp_dir().join(format!("kiln-respelled-udir-{}.cpp", std::process::id()));
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir()
+            .join(format!("kiln-respelled-udir-{}-{serial}.cpp", std::process::id()));
         std::fs::write(&path, src).expect("write respelled test source");
         let sm = SourceManager::new();
         let file = sm.load_file(&path).expect("load respelled test source");
@@ -4311,6 +4725,59 @@ mod tests {
             refused(&unlike),
             NsViewError::InvalidDirectiveRespelling(C::UnrespelledCopy(_))
         ));
+    }
+
+    /// WP-5435: which of two refused respellings is named does not depend
+    /// on the order the client lists them: the one earlier in the unit is.
+    /// The composed constructor, like every pair constructor, needs a pair.
+    #[test]
+    fn respellings_are_taken_in_unit_order() {
+        use SplitDirectiveRespellingConflict as C;
+        let unit = respelled_unit();
+        let (ast, sm) = (&unit.ast, &unit.sm);
+        let sym = |s| ast.symbols().intern(s);
+        let acme = [sym("acme")];
+        let segments =
+            [SplitSegment { opening: unit.moved, start: None, end: None, side: SplitSide::Moved }];
+        let build = |respellings: &[SplitDirectiveRespelling<'_>]| {
+            NamespaceLookupAt::with_respelled_split_segments(
+                ast,
+                sm,
+                None,
+                &segments,
+                sym("acme"),
+                &[],
+                respellings,
+            )
+        };
+        let composed = NamespaceLookupAt::with_respelled_split_directive_pairs_and_stubs(
+            ast,
+            sm,
+            &segments,
+            sym("acme"),
+            &[],
+            &[],
+            &[],
+            &both((unit.directive, unit.copy), &acme, &acme),
+        );
+        assert_eq!(
+            composed.err(),
+            Some(NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty))
+        );
+
+        // `moved` (a namespace, not a directive) is declared before the
+        // directive whose copy is not written in the file.
+        let not_a_directive = respell(unit.moved, &acme, &acme);
+        let unwritten = respell(unit.unwritten, &acme, &acme);
+        for (i, list) in
+            [[not_a_directive, unwritten], [unwritten, not_a_directive]].iter().enumerate()
+        {
+            assert_eq!(
+                build(list).err(),
+                Some(NsViewError::InvalidDirectiveRespelling(C::NotADirective(unit.moved))),
+                "{i}"
+            );
+        }
     }
 
     /// WP-5428 r1 F1: the retained proof is walked once per primary and

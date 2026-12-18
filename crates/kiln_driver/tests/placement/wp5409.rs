@@ -4,7 +4,8 @@
 //! the includer defines the leaf macro with a paste (`Name##Val,`). These
 //! tests pin the current A5/A7 boundary (spec/ast.md, Rule P and A7):
 //! a direct call of the pasting macro closes under A7, a call forwarded
-//! through another macro's parameter does not, and a plain leaf needs no A7.
+//! through another macro's parameter closes per call since WP-5434 (the
+//! receipt names the forwarded identifier too), and a plain leaf needs no A7.
 //! The negative twins keep A7 closed for a product that is a scope keyword,
 //! a product with a definition in another configuration and an operand with
 //! a definition in another configuration.
@@ -145,11 +146,12 @@ fn forwarded_outcomes(u: &Unit<'_>) -> Vec<(PasteSiteKind, Result<(), PasteUnclo
         .collect()
 }
 
-/// The forwarded table refuses under every policy. A7 does not close a
-/// paste site whose argument is a parameter of an enclosing definition, so
-/// the open `HANDLE_GLOBAL` stays hot and the mention raises R2.
+/// The forwarded table refuses without A7. Under A7 the call of the
+/// forwarder closes per call (WP-5434): the receipt names the forwarded
+/// identifier with the product, and a replay that lacks either refuses.
+/// The body site in `HANDLE_GLOBAL` itself still forwards a parameter.
 #[test]
-fn forwarded_paste_table_stays_refused_under_a5_a6_a7() {
+fn forwarded_paste_table_is_admitted_under_a5_a6_a7() {
     let header = enum_header("", "Name##Val,");
     for compat in COMPATS {
         with_files(
@@ -157,12 +159,32 @@ fn forwarded_paste_table_stays_refused_under_a5_a6_a7() {
             compat,
             &[("value.h", &header), ("table.def", TABLE_FORWARDED)],
             |u| {
-                for (label, opts) in [("off", off()), ("a56", a56()), ("a567", a567())] {
+                for (label, opts) in [("off", off()), ("a56", a56())] {
                     let ctx = format!("{compat} {label}");
                     let report = hazards_at_cut(&u, &opts);
                     let (rule, opener) = first_blocking(&report, &ctx);
                     assert_eq!(rule, PlacementHazardRule::R2UnstableMacro, "{ctx}");
                     assert!(opener.ends_with("table.def"), "{ctx}: opener {opener}");
+                }
+                let receipt = ["Function", "FunctionVal"];
+                let report = hazards_at_cut(&u, &a567());
+                let ev = report.verdict.as_ref().unwrap_or_else(|r| panic!("{compat} a567: {r:?}"));
+                assert_eq!(
+                    ev.assumptions,
+                    PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                        .union(PlacementAssumptions::A7_PASTE_PRODUCTS),
+                    "{compat}"
+                );
+                assert_eq!(
+                    ev.assumed_paste_products,
+                    AssumedPasteProducts::Known(receipt.iter().map(|&n| n.to_owned()).collect()),
+                    "{compat}"
+                );
+                let replay = hazards_at_cut(&u, &a56().with_a7_allowlist(receipt));
+                assert_eq!(replay.verdict, report.verdict, "{compat} replay");
+                for kept in receipt {
+                    let partial = hazards_at_cut(&u, &a56().with_a7_allowlist([kept]));
+                    first_blocking(&partial, &format!("{compat} only {kept}"));
                 }
                 let outcomes = forwarded_outcomes(&u);
                 assert!(

@@ -17,7 +17,8 @@ pub use kiln_ast::ns_lookup::{
     BoundarySide, ProjectedNamespace, SplitDirectiveId, SplitDirectivePair,
     SplitDirectivePairConflict, SplitDirectiveRespelling, SplitDirectiveRespellingConflict,
     SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
-    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitSide,
+    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitRetainedStub,
+    SplitRetainedStubRefusal, SplitSide,
 };
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
@@ -766,8 +767,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             (edited_openings, segments),
             new_root,
             added,
-            None,
-            &[],
+            split::SplitDirectiveInput::Segments(&[]),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
@@ -853,8 +853,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             (edited_openings, segments),
             new_name,
             added,
-            None,
-            &[],
+            split::SplitDirectiveInput::Segments(&[]),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
@@ -942,11 +941,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(split::SplitDirectivePairsInput {
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
                 pairs: &pairs,
+                stubs: &[],
+                respellings: &[],
                 allow_root_and_empty_dest: false,
             }),
-            &[],
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1008,8 +1008,85 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(split::SplitDirectivePairsInput { pairs, allow_root_and_empty_dest: true }),
-            &[],
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
+                pairs,
+                stubs: &[],
+                respellings: &[],
+                allow_root_and_empty_dest: true,
+            }),
+            options,
+        )
+        .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
+    }
+
+    /// [`Self::with_split_directive_pairs`] with retained-nominee stubs
+    /// (WP-5433). Each [`SplitRetainedStub`] inserts `namespace a { namespace
+    /// b {} }` for its pair's original nominee `::a::b` at a file-scope
+    /// declaration boundary before the outermost opening that encloses the
+    /// pair's directive, so the rooted retained leg nominates the nominee
+    /// when every earlier opening of it moves. The stub opens the same
+    /// namespaces as every other opening of the chain.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs`], and
+    /// [`RequalReason::DirectivePairs`] with
+    /// [`SplitDirectivePairConflict::RetainedStub`] naming the directive and
+    /// the [`SplitRetainedStubRefusal`] when a stub's site, path or effect on
+    /// other lookups cannot be certified.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_split_directive_pairs_and_stubs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        stubs: &[SplitRetainedStub<'_>],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        Self::with_split_directive_pairs_and_stubs_options(
+            ast,
+            sm,
+            pp,
+            openings,
+            new_root,
+            added,
+            (pairs, stubs),
+            &DEFAULT_PLACEMENT_OPTIONS,
+        )
+    }
+
+    /// Like [`Self::with_split_directive_pairs_and_stubs`], threading caller
+    /// opt-in [`PlacementOptions`] into every placement check, the stub
+    /// sites' included.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs_and_stubs`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_split_directive_pairs_and_stubs_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        (pairs, stubs): (&[SplitDirectivePair<'_>], &[SplitRetainedStub<'_>]),
+        options: &PlacementOptions,
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(
+            ast,
+            sm,
+            pp,
+            None,
+            openings,
+            new_root,
+            added,
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
+                pairs,
+                stubs,
+                respellings: &[],
+                allow_root_and_empty_dest: true,
+            }),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1059,8 +1136,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            None,
-            respellings,
+            split::SplitDirectiveInput::Segments(respellings),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1094,8 +1170,94 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(split::SplitDirectivePairsInput { pairs, allow_root_and_empty_dest: true }),
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
+                pairs,
+                stubs: &[],
+                respellings,
+                allow_root_and_empty_dest: true,
+            }),
+            options,
+        )
+        .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
+    }
+
+    /// [`Self::with_split_directive_pairs`] with retained-nominee stubs
+    /// ([`Self::with_split_directive_pairs_and_stubs`], WP-5433) and client
+    /// respellings of written using-directives
+    /// ([`Self::with_respelled_split_directive_pairs`], WP-5432) in one
+    /// session (WP-5435): for a unit that includes a header whose directive
+    /// the client retargets and another whose directive it keeps as a pair
+    /// with a stub. One projection holds both, so each respelling is
+    /// resolved at its directive with the stubs before it, and every lookup,
+    /// the pairs' legs included, reads the respelled nominations and the
+    /// stubbed namespaces. Either slice may be empty: the session is then
+    /// exactly the one the other constructor builds. Stubs and respellings
+    /// are taken in translation-unit order of their directives, so the
+    /// answer, a refusal included, does not depend on the order they are
+    /// listed in.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs_and_stubs`] and
+    /// [`Self::with_respelled_split_directive_pairs`]; stubs are checked
+    /// before respellings. A pair's retained directive, which every stub
+    /// serves, cannot also be respelled: [`RequalReason::DirectiveRespelling`]
+    /// with [`SplitDirectiveRespellingConflict::PairDirective`] naming it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_respelled_split_directive_pairs_and_stubs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        (pairs, stubs): (&[SplitDirectivePair<'_>], &[SplitRetainedStub<'_>]),
+        respellings: &[SplitDirectiveRespelling<'_>],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        Self::with_respelled_split_directive_pairs_and_stubs_options(
+            ast,
+            sm,
+            pp,
+            openings,
+            new_root,
+            added,
+            (pairs, stubs),
             respellings,
+            &DEFAULT_PLACEMENT_OPTIONS,
+        )
+    }
+
+    /// Like [`Self::with_respelled_split_directive_pairs_and_stubs`],
+    /// threading caller opt-in [`PlacementOptions`] into every placement
+    /// check, the stub sites' included.
+    ///
+    /// # Errors
+    /// As [`Self::with_respelled_split_directive_pairs_and_stubs`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_respelled_split_directive_pairs_and_stubs_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        (pairs, stubs): (&[SplitDirectivePair<'_>], &[SplitRetainedStub<'_>]),
+        respellings: &[SplitDirectiveRespelling<'_>],
+        options: &PlacementOptions,
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(
+            ast,
+            sm,
+            pp,
+            None,
+            openings,
+            new_root,
+            added,
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
+                pairs,
+                stubs,
+                respellings,
+                allow_root_and_empty_dest: true,
+            }),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))

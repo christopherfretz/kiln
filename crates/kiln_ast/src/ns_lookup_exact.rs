@@ -35,8 +35,9 @@ pub use split::{
     BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitDirectivePairConflict,
     SplitDirectiveRespelling, SplitDirectiveRespellingConflict, SplitGuardedImport,
     SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration,
-    SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead,
-    SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
+    SplitRedeclarations, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegment, SplitSide,
+    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
+    split_decl_file_spans, split_directive_inputs_in_tu_order,
 };
 use synthetic::{Installed, SyntheticOverlay, inserted_before_site};
 
@@ -877,8 +878,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             segments,
             new_root,
             directives,
-            (&[pair], false),
-            &[],
+            (&[pair], &[], &[]),
+            false,
         )
     }
 
@@ -905,8 +906,42 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             segments,
             new_root,
             directives,
-            (pairs, true),
-            &[],
+            (pairs, &[], &[]),
+            true,
+        )
+    }
+
+    /// [`Self::with_split_directive_pairs`] with retained-nominee stubs
+    /// (WP-5433): each stub inserts an empty opening chain of its pair's
+    /// original nominee at a file-scope site before the outermost opening
+    /// that encloses the pair's directive, so the rooted retained leg
+    /// nominates that nominee even when every earlier opening of it moves.
+    /// The stub declares the same namespaces as every other opening of the
+    /// chain, later retained ones included. The caller certifies the site
+    /// as a declaration boundary in file text; kiln checks the rest itself.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs`], and
+    /// [`NsViewError::InvalidDirectivePairs`] with
+    /// [`SplitDirectivePairConflict::RetainedStub`] naming the directive and
+    /// a [`SplitRetainedStubRefusal`] when a stub is refused.
+    pub fn with_split_directive_pairs_and_stubs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        stubs: &[SplitRetainedStub<'_>],
+    ) -> Result<Self, NsViewError> {
+        Self::with_split_directive_pairs_inner(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            (pairs, stubs, &[]),
+            true,
         )
     }
 
@@ -933,8 +968,50 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             segments,
             new_root,
             directives,
-            (pairs, true),
-            respellings,
+            (pairs, &[], respellings),
+            true,
+        )
+    }
+
+    /// [`Self::with_split_directive_pairs`] with retained-nominee stubs
+    /// ([`Self::with_split_directive_pairs_and_stubs`], WP-5433) and client
+    /// respellings of written using-directives
+    /// ([`Self::with_respelled_split_directive_pairs`], WP-5432) in one
+    /// projection (WP-5435). Every stub and respelling is installed before
+    /// the first nomination is read, so each respelling is resolved at its
+    /// directive with the stubs that precede it, and each pair's retained
+    /// leg with the respellings that precede it. Either slice may be empty:
+    /// the projection is then exactly the one the other constructor builds.
+    /// Stubs and respellings are taken in translation-unit order of their
+    /// directives, not in slice order, so the answer, a refusal included,
+    /// does not depend on how the caller lists them. A pair's retained
+    /// directive, which every stub serves, cannot also be respelled.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs_and_stubs`] and
+    /// [`Self::with_respelled_split_directive_pairs`]. Stubs are checked
+    /// before respellings. A directive that is both stubbed and respelled is
+    /// refused with [`NsViewError::InvalidDirectiveRespelling`] and
+    /// [`SplitDirectiveRespellingConflict::PairDirective`] naming it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_respelled_split_directive_pairs_and_stubs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        stubs: &[SplitRetainedStub<'_>],
+        respellings: &[SplitDirectiveRespelling<'_>],
+    ) -> Result<Self, NsViewError> {
+        Self::with_split_directive_pairs_inner(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            (pairs, stubs, respellings),
+            true,
         )
     }
 
@@ -944,8 +1021,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         segments: &[SplitSegment],
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
-        (pairs, allow_root_and_empty_dest): (&[SplitDirectivePair<'_>], bool),
-        respellings: &[SplitDirectiveRespelling<'_>],
+        (pairs, stubs, respellings): (
+            &[SplitDirectivePair<'_>],
+            &[SplitRetainedStub<'_>],
+            &[SplitDirectiveRespelling<'_>],
+        ),
+        allow_root_and_empty_dest: bool,
     ) -> Result<Self, NsViewError> {
         if pairs.is_empty() {
             return Err(NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty));
@@ -959,8 +1040,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         let mut split = OpeningSplit::with_segments(ast, sm, None, segments, new_root)?;
         let canonical = split.set_pairs(ast, sm, directives, pairs, allow_root_and_empty_dest)?;
+        split.set_retained_stubs(ast, sm, &canonical, stubs)?;
         split.set_respellings(ast, sm, respellings)?;
         lookup.split = Some(Box::new(split));
+        lookup.split.as_ref().expect("split lookup").check_retained_stubs(&lookup)?;
         for pair in &canonical {
             if let Some(guard) = pair.guard {
                 lookup.split.as_ref().expect("split lookup").check_guard_stub(&lookup, guard)?;
