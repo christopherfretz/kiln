@@ -4786,16 +4786,17 @@ The position must satisfy each step in order.
    (including `%:%:`) must consist of at most 32 identifier, parameter or
    pp-number operands. Stringized, backslash-spelled and missing operands
    fail. An object-like site has no following paren group. A function-like
-   site has exactly one complete group in the same file or replacement
-   list, split at top-level commas to the agreed arity. Each argument
-   pasted by any read definition must consist of a single identifier or
-   pp-number as written, with no backslash. An identifier must be absent
-   from the read name table and cannot be a builtin, preprocessing
-   operator or parameter of an enclosing definition. Forwarding a paste
-   argument and calling through a bare alias both fail. Directive uses
-   never close. Definition names and unexpanded operands of `defined`,
-   `#ifdef`, `#ifndef` and their `#elif` forms are tests or declarations,
-   outside the set of expansion sites.
+   site has one complete group in the same file or replacement list, split
+   at top-level commas to the agreed arity. A group that follows it is
+   ordinary text, since no product is a function-like macro (WP-5434).
+   Each argument pasted by any read definition must consist of a single
+   identifier or pp-number as written, with no backslash. An identifier
+   must be absent from the read name table and cannot be a builtin or
+   preprocessing operator. A parameter of an enclosing definition closes
+   only per call, as a forwarded argument (see below). Calling through a
+   bare alias fails. Directive uses never close. Definition names and
+   unexpanded operands of `defined`, `#ifdef`, `#ifndef` and their `#elif`
+   forms are tests or declarations, outside the set of expansion sites.
 
    Substitute unexpanded argument spellings as in `[cpp.concat]`. Every
    contiguous run of two or more operands must lex to a single identifier
@@ -4817,6 +4818,39 @@ The position must satisfy each step in order.
      Parentheses and square brackets must balance, and every comma must
      occur within parentheses.
 
+   **Forwarded paste arguments (WP-5434).** A user name is a *forwarder*
+   when one of its replacement lists calls a pasting name, directly or
+   through other `paste*` names, with an argument that holds one of its own
+   parameters. Its products depend on each call, so it closes per call. A
+   forwarder needs no `##` of its own, but its read definitions must agree
+   on form and arity, none variadic, in the prefix or naming
+   `__VA_ARGS__` or `__VA_OPT__`, and it must have no macro-stack
+   operation. At a call in running text, A7 evaluates the whole chain with
+   the written arguments: every `##` chain of the called name and of each
+   `paste*` name that any of its read definitions calls, to any depth, with
+   each parameter replaced by the argument of that call. Every called
+   `paste*` name needs one complete group in the same replacement list, and
+   a called argument holding `#` or `##` fails. An argument substituted
+   outside a `#` or `##` operand is macro-replaced first (`[cpp.subst]`),
+   so none of its identifiers may have a read name-table entry or be a
+   builtin. An identifier that reaches a `##` operand after such a
+   replacement must be plain in the sense above, and it joins
+   `assumed_paste_products` with the products, since another
+   configuration's definition of it changes them: for
+   `#define CN(s) s##_Test` and `#define TEST(s) int CN(s)`, `TEST(Paste)`
+   requires `Paste` and `Paste_Test`. A product follows the rules above.
+   Every read definition of every name on the way is used, so a
+   redefinition between two calls gives the union, and so does an
+   `#undef` between two calls. After `#undef CN`, a later `TEST(Paste)`
+   leaves `int CN(Paste)` as text, yet its receipt still names `Paste` and
+   `Paste_Test`: the union is a superset of what the unit forms. The walk
+   fails beyond 32 nested calls or 4096 calls. A failed call leaves the
+   mention unclosed.
+   `paste_closure` of a forwarder with no `##` reports its calls in running
+   text and in replacement lists (a call that forwards an enclosing
+   parameter as `ArgumentForwarded`), and its product set includes the
+   forwarded identifiers.
+
    All paste sites reachable in replacement lists must close. All sites
    inside the mention's argument groups are checked too. A7 records
    `A7-paste-products` for each proof used and takes the union of all its
@@ -4826,6 +4860,17 @@ The position must satisfy each step in order.
    can accompany `AssumedPasteProducts::None`. No unknown receipt exists.
    A6 does not remove entries from the name table or omit alternative
    definitions when evaluating a site.
+
+   **Receipts and moved entities (WP-5434).** The receipt lists every name
+   a paste can form at the mention, and A7 does not check those names
+   against a move plan; the client must. Placement has no model of what a
+   cut moves. A caller that moves entities must match every receipt name
+   against its moved set and treat a formed reference to a moved entity as
+   its own concern, since a mover cannot rewrite text formed by a paste.
+   This also covers a direct paste: with
+   `#define CALL(s) legacy::s##ve()`, `CALL(mo)` forms `move` but closes
+   statically (Rule P), so the cut is admitted with no assumption and no
+   receipt, and the caller has to find that reference itself.
 
    Use `with_a7_discover_all()` to collect names. For every name in the
    union, the caller must establish absence of external and platform
@@ -8633,6 +8678,101 @@ Single-pair sessions (`pairs.len() == 1`, including
 the multi-pair same-opening, lexical-context, guard-file, and overlap checks
 and preserve the existing single-pair contract unchanged (including
 cross-file guards and unguarded block-scope directives).
+
+Retained-nominee stubs (WP-5433). A pair's guard models only a stub of the
+new root. When every opening of the retained nominee that precedes the
+directive moves, the rooted retained leg names nothing at the directive
+([namespace.udir], [basic.lookup.qual]), and without a stub the session
+refuses (`NsViewError::Unanswerable(directive)` from the projection,
+`RequalReason::NoEvidence` from the session). `with_split_directive_pairs_and_stubs`
+(session, with `_options`; projection
+`NamespaceLookupAt::with_split_directive_pairs_and_stubs`) takes the pairs
+and a slice of `SplitRetainedStub { directive, at, path, id }`: an empty
+opening chain `namespace a { namespace b { } }` the caller writes at `at`,
+spelled by `path` from the global namespace, for the pair whose retained
+directive is `directive`. `id` is the caller's stable plan identity. The
+session has the multi-pair semantics of `with_split_directive_pairs` (the
+split root may be the nominee).
+
+Stubs with client respellings (WP-5435). `with_respelled_split_directive_pairs_and_stubs`
+(session, with `_options`; projection
+`NamespaceLookupAt::with_respelled_split_directive_pairs_and_stubs`) takes
+the pairs, the stubs and the client respellings of written directives
+(WP-5432) in one projection. With an empty stub slice it answers as
+`with_respelled_split_directive_pairs`; with an empty respelling slice, as
+`with_split_directive_pairs_and_stubs`. Every stub is installed, and every
+respelling is checked against the pairs, before any nomination is read;
+then the respellings are resolved in translation-unit order as above. A
+respelling is therefore resolved at its directive with every stub that
+precedes it: `acme::acme` written in a reopening of `legacy` after a stub
+`namespace legacy { namespace acme {} }` finds the stub's `legacy::acme`,
+which has no member `acme`, and is refused (`WrongTarget`), as a compiler
+rejects the edited text ([basic.lookup.unqual], [namespace.qual]). The stub
+checks read declarations only (the path, the site, the first opening of
+each namespace and the declarations of each name in its holding scope),
+never a nomination, so no respelling can change them. A directive that is
+both a stubbed pair's retained directive and respelled is refused by name
+(`PairDirective`). Every constructor takes the stubs and the respellings in
+translation-unit order of their directives (ties by site, identity and
+path; `split_directive_inputs_in_tu_order`, which the session and the
+projection share), so which of several refusals is reported does not
+depend on the order the client lists them.
+
+With an accepted stub:
+
+- the stub is an opening of the original nominee chain, the same
+  namespaces that every other old-root opening declares, including later
+  retained openings ([namespace.def.general]);
+- at the directive the retained leg resolves to the original nominee:
+  `split_directive_nominee` and `split_directive_respelling` with the
+  retained spelling answer `NsRef::Real(nominee)`;
+- exact lookups through both legs use the stub's start, so the pair can
+  certify.
+
+The checks below do not depend on the side an opening takes, so
+`split_directive_pair_independence` needs no evidence of its own for a
+stub.
+
+Each stub is refused by name with `RequalReason::DirectivePairs`
+(`NsViewError::InvalidDirectivePairs`) carrying
+`SplitDirectivePairConflict::RetainedStub(directive, reason)`. The
+projection checks, in this order:
+
+- `NoPair`: no pair has `directive` as its retained directive;
+- `Duplicate`: a second stub for the directive, or an `id` equal to
+  another stub's or a guard's;
+- `WrongPath`: the old root is not a member of the global namespace, or
+  `path` does not spell the chain from it to the directive's original
+  nominee, or a namespace of that chain has no opening plan;
+- `InlineNamespace(ns)`: the chain has an inline namespace. A stub written
+  without `inline` could become its first opening once the openings before
+  it move ([namespace.def.inline]);
+- `MacroSite`: `at` is not a file location of the unit;
+- `DifferentOpening`: `at` is in another file or include opening than the
+  directive;
+- `AfterDirective`: `at` does not precede the directive;
+- `NotFileScope`: `at` lies strictly inside a declaration of the global
+  namespace (a namespace opening, a class, a function, a linkage
+  specification, a declaration's tokens or the macro invocations that
+  write them);
+- `PrecedesFirstOpening(ns)`: no opening of `ns` in the unit precedes `at`.
+  With an earlier opening, every lookup of the name at or after `at` in the
+  original unit already finds `ns` ([basic.scope.scope],
+  [basic.lookup.general]), so the stub changes no other lookup: not one that
+  finds another entity of the name through a using-directive or an enclosing
+  scope, nor one that is ambiguous ([namespace.udir]);
+- `ConflictingDeclaration(d)`: the scope that holds the chain's namespace,
+  with its inline set, declares `d` of the same name anywhere in the unit,
+  and `d` is not an opening of that namespace ([basic.scope.scope]).
+
+The session certifies the site in file text first and refuses with the
+same conflict, naming the stub's site: `MacroSite` for a position inside a
+macro invocation, `DifferentOpening`, `NotDeclarationBoundary` for a
+position that placement cannot certify as a member boundary (a `namespace`
+macro active at the site makes the scope structure uncertifiable),
+`NotFileScope` for a boundary inside a namespace opening, and
+`MacroName(component)` when a component of `path` is an active macro at
+the site.
 
 The caller can construct either alternative from the same split and
 ordinary inserted directives. Both alternatives keep every opening and

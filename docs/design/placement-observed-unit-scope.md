@@ -604,6 +604,20 @@ a variadic forwarder; a forwarder with a second read definition that does not fo
 paste. Read definitions of the forwarders in skipped arms and skipped headers. Replay with an
 allowlist that lacks a forwarded identifier must refuse.
 
+*As built (WP-5434).* Built for the nested-macro shape reduced from real code (a test macro that
+forwards its name to an inner macro which pastes it, three levels deep, with a class body). A name
+whose replacement forwards a parameter to a paste is a *forwarder*. It closes per call: at each call
+in running text A7 walks the whole chain with the written arguments, through every read definition,
+and the receipt holds the products and the forwarded identifiers (`TEST(Paste)` over
+`CN(s) s##_Test` requires `Paste` and `Paste_Test`). A forwarded argument must not hold a name with
+a name-table entry or a builtin anywhere it is substituted, not only at the paste operand, since its
+replacement could change the inner call's arguments. A forwarder needs no `##` of its own but must
+be regular and nonvariadic. The walk is bounded at 32 nested calls and 4096 calls. A paren group
+after a complete call is now ordinary text (`CLASS_NAME_(a, b)() = default;`). A redefinition of the
+inner macro between two calls gives the union of both definitions' products, as for a direct paste.
+`spec/ast.md` A7 ("Forwarded paste arguments") states the rule; tests are in
+`tests/placement/wp5434.rs`.
+
 ### Not proposed now (rank 6)
 
 Compound include guards in A4 (`#if !defined(A) || !defined(B)`) and a readable-closure proof for
