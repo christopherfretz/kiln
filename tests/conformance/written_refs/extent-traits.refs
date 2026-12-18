@@ -439,4 +439,5 @@ token-less  38:48  defaulted-cmp-member[0] -> EqM<int>::operator==@37:45 in=EqD:
 token-less  38:48  defaulted-cmp-member[0] -> EqM<long>::operator==@37:45 in=EqD::operator==@38:48 spec=EqD<long>@38:27 how=member adl-ns=:: adl-cls=EqM@37:27 adl-bring=::<-EqM@37:27 routes=none
 token-less  40:61  builtin-conversion -> (builtin) in=IB::IB<T>@40:32 how=builtin
 token-less  50:32  defaulted-cmp-member[0] -> EqT<int>::operator==<int, true>@47:58 found=EqT<int>::operator==@47:58 in=OL::operator==@49:47 spec=OL<int>::operator==@50:32 how=member adl-ns=:: adl-cls=EqT@46:27 adl-bring=::<-EqT@46:27 routes=none
+token-less  71:44  type-query -> (none) in=EqTriv@71:26 spec=EqTriv@71:26
 token-less  77:88  builtin-conversion -> (builtin) in=NdA@77:26 how=builtin

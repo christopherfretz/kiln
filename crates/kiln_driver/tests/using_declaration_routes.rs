@@ -535,3 +535,9 @@ mod dependent;
 mod directive_witness;
 #[path = "using_declaration_routes/wp5436.rs"]
 mod wp5436;
+#[path = "using_declaration_routes/wp5437.rs"]
+mod wp5437;
+#[path = "using_declaration_routes/wp5437_cmp_return.rs"]
+mod wp5437_cmp_return;
+#[path = "using_declaration_routes/wp5437_deduction.rs"]
+mod wp5437_deduction;

@@ -78,6 +78,9 @@ struct Cx {
     recorded: Vec<kiln_ast::written_refs::TokenLessSelection>,
     /// Selection attempts collected per subobject ordinal (WP-4790 D8).
     attempts: Vec<(u32, crate::written_keys::AttemptBuf)>,
+    /// Whether a subobject comparison looked up non-member operators,
+    /// which a deletion leaves without a row (WP-5437).
+    looked_up: bool,
 }
 
 impl Sema<'_, '_> {
@@ -109,9 +112,13 @@ impl Sema<'_, '_> {
             subobj_index: 0,
             recorded: Vec::new(),
             attempts: Vec::new(),
+            looked_up: false,
         };
         let r = self.analyze_top(&mut cx);
         self.special.cmp.exclude = saved;
+        if r.deleted && !diagnose && cx.looked_up && self.records_written_refs() {
+            self.note_token_less_cmp_lookups(f);
+        }
         if !r.deleted && !diagnose && self.records_written_refs() {
             for row in cx.recorded {
                 let row_idx = row.index;
@@ -154,6 +161,7 @@ impl Sema<'_, '_> {
             subobj_index: 0,
             recorded: Vec::new(),
             attempts: Vec::new(),
+            looked_up: false,
         };
         let _ = self.analyze_top(&mut cx);
         self.special.cmp.exclude = saved;
@@ -328,6 +336,7 @@ impl Sema<'_, '_> {
         let t = self.ety(xi);
         let arg_class = self.ast.types.as_record(t);
         let overloadable = arg_class.is_some() || self.ast.types.as_enum(t).is_some();
+        cx.looked_up |= overloadable;
         let (mut set, out, _, _) = self.oper_set(
             OperForm::Binary(bop),
             op,

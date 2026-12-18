@@ -448,7 +448,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         let ast = self.ast;
         let refs = &ast.written_refs;
         for (id, r) in refs.token_less_entries() {
-            let ran_at = token_less_ran_at(r);
+            // A deleted defaulted comparison's lookups ran when its class
+            // was completed or it was used, not at its declarator-id.
+            let ran_at = if self.function_cause(r).is_some() { None } else { token_less_ran_at(r) };
             match self.anchor(r) {
                 Anchor::No => {}
                 Anchor::Clear => continue,
@@ -521,7 +523,10 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// ([stmt.expand]/5.2), a type trait that forms a comparison or an
     /// indirection ([`type_query`]), and a deleted defaulted comparison,
     /// whose subobject comparisons' attempts go to a `decl-init` row at its
-    /// declarator-id (§18.15.2).
+    /// declarator-id (§18.15.2). Sema makes such a trait's row whenever its
+    /// evaluation ran those lookups, and the deleted comparison's row
+    /// whenever its subobject comparisons looked up non-member operators
+    /// (WP-5437).
     fn anchor(&mut self, r: &TokenLessSelection) -> Anchor {
         if r.entity.is_some()
             || r.found.is_some()
@@ -548,7 +553,12 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             | TokenLessRole::ReturnInit
             | TokenLessRole::ThrowInit
             | TokenLessRole::NewInit => Anchor::Clear,
-            TokenLessRole::TypeQuery => type_query(word_at(self.sm, r.loc)),
+            // A row a failed deduction kept is at its call, or at the
+            // place that holds it, or has no position, and names its
+            // trait by index (WP-5437).
+            TokenLessRole::TypeQuery => {
+                type_query(r.kept_type_query_keyword().or_else(|| word_at(self.sm, r.loc)))
+            }
             _ => Anchor::No,
         }
     }
@@ -1697,6 +1707,10 @@ fn type_query(word: Option<&str>) -> Anchor {
     ) {
         return Anchor::Clear;
     }
+    // `__builtin_invoke`'s `*t1` on an object not of the member's class.
+    if word == "__builtin_invoke" {
+        return Anchor::Operators(&[OverloadedOperator::Star]);
+    }
     let Some(t) = TypeTrait::from_name(word) else { return Anchor::No };
     let operator = match t {
         TypeTrait::IsTriviallyEqualityComparable => "==",
@@ -1809,7 +1823,9 @@ fn word_at(sm: &SourceManager, loc: Loc) -> Option<&str> {
 /// construct is parsed. A defaulted comparison's member comparisons are
 /// formed when it is defined ([class.compare.default]), a closure's
 /// special members when they are used, and a coroutine's promise and
-/// final-suspend lookups at the end of its body, so those have none.
+/// final-suspend lookups at the end of its body, so those have none. Nor
+/// does a row without a position (a trait row a failed deduction kept
+/// where no place could hold it, WP-5437).
 fn token_less_ran_at(r: &TokenLessSelection) -> Option<Loc> {
     let in_place = matches!(
         r.role,
@@ -1833,7 +1849,7 @@ fn token_less_ran_at(r: &TokenLessSelection) -> Option<Loc> {
             | TokenLessRole::ThrowInit
             | TokenLessRole::NewInit
     );
-    (in_place && r.spec.is_none() && !r.is_dependent()).then_some(r.loc)
+    (in_place && r.spec.is_none() && !r.is_dependent() && r.loc.is_valid()).then_some(r.loc)
 }
 
 /// The order of two locations in the translation unit's token stream.
@@ -2043,5 +2059,27 @@ W operator+(W, W); bool operator!(W); W &operator*(W); int g(W);
         .unwrap();
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A trait row a failed deduction kept where no place could hold it
+    /// has no position, so it never ran before a directive (WP-5437).
+    #[test]
+    fn a_row_without_a_position_has_no_place_in_the_unit() {
+        let row = TokenLessSelection {
+            cause: TokenLessCause::None,
+            loc: kiln_source::Loc::INVALID,
+            holder: None,
+            spec: None,
+            entity: None,
+            found: None,
+            udir: None,
+            adl: None,
+            routes: None,
+            index: TokenLessSelection::kept_type_query_index(None),
+            role: TokenLessRole::TypeQuery,
+            how: RefLookup::None,
+            flags: 0,
+        };
+        assert_eq!(super::token_less_ran_at(&row), None);
     }
 }

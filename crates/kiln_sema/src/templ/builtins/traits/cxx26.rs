@@ -69,6 +69,11 @@ impl Sema<'_, '_> {
                 s.enter_unevaluated();
                 let l = operand(s, a);
                 let r = operand(s, b);
+                // A class or enumeration operand looks up the non-member
+                // operators, which no row records (WP-5437).
+                if s.overloadable_operand(l) || s.overloadable_operand(r) {
+                    s.trait_oper_lookups = s.trait_oper_lookups.wrapping_add(1);
+                }
                 let e = s.binary_operator(op, l, r, None, loc);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
