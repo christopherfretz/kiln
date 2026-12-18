@@ -752,7 +752,7 @@ fn get_t_specs(ast: &Ast, holder: &str, kind: DeclKind) -> Vec<TypeId> {
     out
 }
 
-struct Spelled {
+struct SpellingRecord {
     canonical: String,
     spelled: String,
     kinds: Vec<&'static str>,
@@ -773,7 +773,7 @@ fn arg_kind(ast: &Ast, a: kiln_ast::types::TemplateArg) -> &'static str {
     }
 }
 
-fn spelled_of(ast: &Ast, spec: TypeId) -> Spelled {
+fn spelled_of(ast: &Ast, spec: TypeId) -> SpellingRecord {
     let names = kiln_ast::dump::AstNames::new(ast);
     let info = ast.types.alias_converted_info(spec).expect("alias_converted_info");
     let (mut canonical, mut spelled) = (String::new(), String::new());
@@ -785,7 +785,7 @@ fn spelled_of(ast: &Ast, spec: TypeId) -> Spelled {
         ast.types.args(info.args).len(),
         "spelled and converted positions align"
     );
-    Spelled { canonical, spelled, kinds }
+    SpellingRecord { canonical, spelled, kinds }
 }
 
 /// The brief's shape without `<variant>`: a dependent `get_t<0, V>` reached
