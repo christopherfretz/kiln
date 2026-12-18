@@ -201,6 +201,69 @@ impl SplitDirectivePairConflict {
     }
 }
 
+/// A client respelling of a written using-directive's nomination in a split
+/// projection (WP-5432): the directive's text after `using namespace` is
+/// replaced by `written`, which must nominate the namespace at `target`.
+#[derive(Clone, Copy, Debug)]
+pub struct SplitDirectiveRespelling<'a> {
+    /// The written using-directive whose nomination is replaced.
+    pub directive: DeclId,
+    /// Components of the new nomination, in source order.
+    pub written: &'a [Symbol],
+    /// The new nomination starts with `::`.
+    pub rooted: bool,
+    /// The projected namespace the respelled directive must nominate, as its
+    /// canonical path from global scope. It must be the retained or moved
+    /// part of the directive's original nominee.
+    pub target: &'a [Symbol],
+}
+
+/// Why a client respelling of a written using-directive was refused
+/// (WP-5432). Each variant names the offending directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SplitDirectiveRespellingConflict {
+    /// The declaration is not a written using-directive: a namespace alias,
+    /// the implicit directive of an unnamed namespace, or another
+    /// declaration.
+    NotADirective(DeclId),
+    /// The directive, or a token of it, is written in a macro expansion.
+    MacroWritten(DeclId),
+    /// The same directive is respelled more than once.
+    DuplicateDirective(DeclId),
+    /// The split already reads the directive by a respelling it infers for a
+    /// wholly renamed nominee or a retained part (WP-5136, WP-5160).
+    InferredRespelling(DeclId),
+    /// The directive is the retained directive of a directive pair.
+    PairDirective(DeclId),
+    /// Another inclusion of the same directive text is not respelled the
+    /// same way. Names that copy.
+    UnrespelledCopy(DeclId),
+    /// The target is not the retained or moved part of the directive's
+    /// original nominee.
+    ForeignTarget(DeclId),
+    /// At the directive, the target path does not find a namespace with
+    /// that canonical path, or the respelled nomination does not find
+    /// exactly that namespace.
+    WrongTarget(DeclId),
+}
+
+impl SplitDirectiveRespellingConflict {
+    /// The directive this conflict names.
+    #[must_use]
+    pub const fn decl(self) -> DeclId {
+        match self {
+            Self::NotADirective(d)
+            | Self::MacroWritten(d)
+            | Self::DuplicateDirective(d)
+            | Self::InferredRespelling(d)
+            | Self::PairDirective(d)
+            | Self::UnrespelledCopy(d)
+            | Self::ForeignTarget(d)
+            | Self::WrongTarget(d) => d,
+        }
+    }
+}
+
 /// A whole-unit emptiness proof for one part of a split namespace: the
 /// prospective moved part (`split_nominee_emptiness`) or the retained part
 /// (`split_retained_emptiness`).
@@ -309,6 +372,13 @@ struct Directive {
     target: NsRef,
 }
 
+/// A client respelling installed in a split (WP-5432).
+struct RespelledDirective {
+    written: Vec<Symbol>,
+    rooted: bool,
+    target: Vec<Symbol>,
+}
+
 #[derive(Clone)]
 struct RecordedAddedDirective {
     at: Loc,
@@ -341,6 +411,10 @@ pub(super) struct OpeningSplit {
     directives: HashMap<NsRef, Vec<Directive>>,
     added_directives: Vec<RecordedAddedDirective>,
     retained_directives: Vec<(DeclId, Vec<Symbol>)>,
+    /// Client respellings of written using-directives (WP-5432).
+    respelled: HashMap<DeclId, RespelledDirective>,
+    /// The respelled directives' positions, in translation-unit order.
+    respelled_order: Vec<(Loc, DeclId)>,
     pair_guards: Vec<(Loc, Vec<Symbol>, u64)>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
     /// Written directives and namespace aliases for which the caller found
@@ -595,6 +669,89 @@ impl OpeningSplit {
             }
             scope = *next;
         }
+        Ok(())
+    }
+
+    /// Installs the client respellings of written using-directives
+    /// (WP-5432), after the directive pairs and before any lookup. The
+    /// nominations are resolved later, in translation-unit order with the
+    /// added directives ([`NamespaceLookupAt::add_split_directives_and_guards`]).
+    pub(super) fn set_respellings(
+        &mut self,
+        ast: &Ast,
+        sm: &SourceManager,
+        respellings: &[SplitDirectiveRespelling<'_>],
+    ) -> Result<(), NsViewError> {
+        use SplitDirectiveRespellingConflict as C;
+        let refuse = |c| Err(NsViewError::InvalidDirectiveRespelling(c));
+        let text_key = |d: DeclId| {
+            let ext = ast.decl_extent(d)?;
+            let spans = [ext.full.lo, ext.full.hi, ext.name.lo, ext.name.hi];
+            let qual = ext.qual.is_valid().then_some(ext.qual);
+            spans
+                .into_iter()
+                .chain(qual)
+                .all(|loc| loc.is_file() && sm.offset_of(loc).is_some())
+                .then(|| sm.offset_of(ext.name.lo))
+                .flatten()
+                .map(|key| (key, ext.name.lo))
+        };
+        for respelling in respellings {
+            let d = respelling.directive;
+            let node = ast.decls.get(d);
+            if node.kind() != DeclKind::UsingDirective
+                || node.has(DeclFlags::IMPLICIT)
+                || ast.using_target(d).is_none()
+            {
+                return refuse(C::NotADirective(d));
+            }
+            let Some((_, at)) = text_key(d) else { return refuse(C::MacroWritten(d)) };
+            if self.retained_directives.iter().any(|&(id, _)| id == d) {
+                return refuse(C::PairDirective(d));
+            }
+            let respelled = RespelledDirective {
+                written: respelling.written.to_vec(),
+                rooted: respelling.rooted,
+                target: respelling.target.to_vec(),
+            };
+            if self.respelled.insert(d, respelled).is_some() {
+                return refuse(C::DuplicateDirective(d));
+            }
+            self.respelled_order.push((at, d));
+        }
+        if self.respelled.is_empty() {
+            return Ok(());
+        }
+        // One file text delivered more than once declares one directive per
+        // inclusion. The edit changes them all, so all must be respelled
+        // alike.
+        let mut copies: HashMap<_, Vec<DeclId>> = HashMap::new();
+        for d in ast.decls.ids() {
+            let node = ast.decls.get(d);
+            if node.kind() == DeclKind::UsingDirective
+                && !node.has(DeclFlags::IMPLICIT)
+                && let Some((key, _)) = text_key(d)
+            {
+                copies.entry(key).or_default().push(d);
+            }
+        }
+        let mut order: Vec<_> = self.respelled_order.clone();
+        order.sort_by(|a, b| tu_cmp(sm, a.0, b.0).then_with(|| a.1.cmp(&b.1)));
+        for &(_, d) in &order {
+            let Some((key, _)) = text_key(d) else { continue };
+            let mine = &self.respelled[&d];
+            for &copy in copies.get(&key).into_iter().flatten() {
+                let same = self.respelled.get(&copy).is_some_and(|other| {
+                    other.written == mine.written
+                        && other.rooted == mine.rooted
+                        && other.target == mine.target
+                });
+                if !same {
+                    return refuse(C::UnrespelledCopy(copy));
+                }
+            }
+        }
+        self.respelled_order = order;
         Ok(())
     }
 
@@ -905,6 +1062,8 @@ impl OpeningSplit {
             directives: HashMap::new(),
             added_directives: Vec::new(),
             retained_directives: Vec::new(),
+            respelled: HashMap::new(),
+            respelled_order: Vec::new(),
             pair_guards: Vec::new(),
             written_targets: RefCell::new(HashMap::new()),
             dangling: HashSet::new(),
@@ -2599,10 +2758,49 @@ impl OpeningSplit {
             }
             return Err(refuse);
         }
-        if let Some(target) = lookup.resolve_split_nomination(scope, at, false, &path, global)?
+        if let Some(respelled) = self.respelled.get(&decl) {
+            let target = self.resolve_respelled(
+                lookup,
+                decl,
+                (scope, at),
+                original,
+                respelled,
+                (&path, global),
+            )?;
+            self.renamed.borrow_mut().insert(decl);
+            return Ok(target);
+        }
+        let (target, inferred) = self.read_written_nomination(
+            lookup,
+            decl,
+            (scope, at),
+            original,
+            alias,
+            (&path, global),
+        )?;
+        if inferred {
+            self.renamed.borrow_mut().insert(decl);
+        }
+        Ok(target)
+    }
+
+    /// The nomination of written directive or alias `decl` by its text, or by
+    /// a respelling the split infers (`true`): to a wholly renamed target, or
+    /// to a directive's retained part.
+    fn read_written_nomination(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        decl: DeclId,
+        (scope, at): (NsRef, Loc),
+        original: DeclId,
+        alias: bool,
+        (path, global): (&[Symbol], bool),
+    ) -> Result<(NsRef, bool), NsViewError> {
+        let refuse = NsViewError::Unanswerable(decl);
+        if let Some(target) = lookup.resolve_split_nomination(scope, at, false, path, global)?
             && self.original(target) == original
         {
-            return Ok(target);
+            return Ok((target, false));
         }
         // A wholly renamed target can resolve by its rooted path or a
         // visible relative tail. A divided using-directive can use its
@@ -2633,11 +2831,63 @@ impl OpeningSplit {
                 }
             }
             if reachable {
-                self.renamed.borrow_mut().insert(decl);
-                return Ok(nominee);
+                return Ok((nominee, true));
             }
         }
         Err(refuse)
+    }
+
+    /// The nomination of written using-directive `decl` under the client's
+    /// respelling (WP-5432). Kiln resolves both the target path and the
+    /// respelled nomination at the directive itself, in this projection: the
+    /// target must be the retained or moved part of the original nominee and
+    /// the respelled nomination must find exactly it.
+    fn resolve_respelled(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        decl: DeclId,
+        (scope, at): (NsRef, Loc),
+        original: DeclId,
+        respelled: &RespelledDirective,
+        (path, global): (&[Symbol], bool),
+    ) -> Result<NsRef, NsViewError> {
+        use SplitDirectiveRespellingConflict as C;
+        let conflict = |c: fn(DeclId) -> C| NsViewError::InvalidDirectiveRespelling(c(decl));
+        // A directive the split already reads by an inferred respelling has
+        // that respelling as its contract (WP-5136): a second one is refused.
+        if matches!(
+            self.read_written_nomination(
+                lookup,
+                decl,
+                (scope, at),
+                original,
+                false,
+                (path, global)
+            ),
+            Ok((_, true))
+        ) {
+            return Err(conflict(C::InferredRespelling));
+        }
+        let target = lookup
+            .resolve_split_nomination(scope, at, false, &respelled.target, true)?
+            .ok_or_else(|| conflict(C::WrongTarget))?;
+        if lookup.path(target)?.as_deref() != Some(respelled.target.as_slice()) {
+            return Err(conflict(C::WrongTarget));
+        }
+        if self.original(target) != original {
+            return Err(conflict(C::ForeignTarget));
+        }
+        if lookup.resolve_split_nomination(
+            scope,
+            at,
+            false,
+            &respelled.written,
+            respelled.rooted,
+        )? != Some(target)
+        {
+            return Err(conflict(C::WrongTarget));
+        }
+        Ok(target)
     }
 
     /// The part of namespace `primary` that stays on the retained side, when
@@ -3392,7 +3642,7 @@ impl NamespaceLookupAt<'_, '_> {
                 .copied()
                 .filter(|&primary| split.retained_part(primary).is_some()),
         );
-        if directive_nominees.is_empty() {
+        if directive_nominees.is_empty() && split.respelled.is_empty() {
             return Vec::new();
         }
         let view = &self.view;
@@ -3406,7 +3656,8 @@ impl NamespaceLookupAt<'_, '_> {
                 return None;
             }
             let nominee = view.ns_primary(ast.using_target(directive)?);
-            directive_nominees.contains(&nominee).then_some((id, directive))
+            (directive_nominees.contains(&nominee) || split.respelled.contains_key(&directive))
+                .then_some((id, directive))
         });
         let alias_rows = ast.written_refs.namespace_alias_rows();
         let aliases = alias_rows.iter().filter_map(|&id| {
@@ -3458,8 +3709,20 @@ impl NamespaceLookupAt<'_, '_> {
     ) -> Self {
         if let Some(split) = &mut self.split {
             split.dangling.extend(directives);
+            // Nominations read during construction (the respellings are
+            // resolved eagerly) are read again.
+            split.clear_lookup_memos();
+            self.last_site.set(None);
+            self.added_conflicts.take();
         }
         self
+    }
+
+    /// Whether `directive` is respelled by the client in this split
+    /// projection ([`Self::with_respelled_split_segments`]).
+    #[must_use]
+    pub fn split_directive_respelled(&self, directive: DeclId) -> bool {
+        self.split.as_ref().is_some_and(|split| split.respelled.contains_key(&directive))
     }
 
     fn split_directive(&self, directive: DeclId) -> Result<&OpeningSplit, NsViewError> {
@@ -3515,7 +3778,11 @@ impl NamespaceLookupAt<'_, '_> {
                 .then_with(|| boundary_rank(a.at_boundary).cmp(&boundary_rank(b.at_boundary)))
                 .then_with(|| directive_tie_rank(*id_a).cmp(&directive_tie_rank(*id_b)))
         });
+        let mut respelled_checked = 0;
         for (id, directive) in ordered {
+            // A respelled directive before this insertion is resolved first,
+            // so a refusal names it rather than the insertion.
+            self.check_respellings_before(sm, Some(directive.at), &mut respelled_checked)?;
             let invalid = || NsViewError::InvalidAddedDirective(directive.at);
             self.view.check_decl(directive.opening)?;
             if !matches!(
@@ -3567,6 +3834,26 @@ impl NamespaceLookupAt<'_, '_> {
                 target_path: directive.target.to_vec(),
                 before_boundary,
             });
+        }
+        self.check_respellings_before(sm, None, &mut respelled_checked)
+    }
+
+    /// Resolves the respelled directives before `limit` (all when `None`)
+    /// from position `next` of their translation-unit order (WP-5432).
+    fn check_respellings_before(
+        &self,
+        sm: &SourceManager,
+        limit: Option<Loc>,
+        next: &mut usize,
+    ) -> Result<(), NsViewError> {
+        let split = self.split.as_ref().expect("split lookup");
+        while let Some(&(at, directive)) = split.respelled_order.get(*next) {
+            if limit.is_some_and(|limit| tu_cmp(sm, at, limit) != std::cmp::Ordering::Less) {
+                break;
+            }
+            *next += 1;
+            self.view.take_fail();
+            split.written_target(self, directive)?;
         }
         Ok(())
     }
@@ -3800,6 +4087,230 @@ mod tests {
             nominate,
             (yaml2, yaml3),
         );
+    }
+
+    /// The unit of [`respelled_directive_is_resolved_at_the_directive`]: a
+    /// retained and a moved opening of `legacy`, an unrelated `other`, and
+    /// `using namespace legacy;` (`directive`, with its written row), a
+    /// second declaration of the same text (`copy`, as from a header
+    /// delivered twice) and a directive with no written extent
+    /// (`unwritten`).
+    struct RespelledUnit {
+        sm: SourceManager,
+        ast: Ast,
+        moved: DeclId,
+        retained: DeclId,
+        directive: DeclId,
+        copy: DeclId,
+        unwritten: DeclId,
+    }
+
+    /// A written `using namespace` of `nominee` at file scope, with its
+    /// `(full, name)` extent when it is written in the file.
+    fn directive_decl(
+        ast: &mut Ast,
+        nominee: DeclId,
+        extent: Option<(Span, Span)>,
+        loc: Loc,
+    ) -> DeclId {
+        use crate::decl::{DeclMisc, NewDecl, Payload};
+        let tu = ast.tu;
+        let d = ast.decls.push(
+            NewDecl {
+                kind: DeclKind::UsingDirective,
+                flags: DeclFlags::empty(),
+                misc: DeclMisc::default(),
+                name: DeclName::EMPTY,
+                ctx: Some(tu),
+                loc,
+                ty: None,
+            },
+            Payload::None(crate::ids::RawId::raw(nominee)),
+        );
+        // The unwritten directive is not a member: its unknown text would
+        // leave every lookup in the unit unanswerable.
+        let Some((full, name)) = extent else { return d };
+        if ast.decls.member_list(tu).is_some() {
+            ast.decls.append_member(tu, d);
+        }
+        ast.decl_extents.set(d, DeclExtent { full, name, ..DeclExtent::default() });
+        d
+    }
+
+    fn respell<'s>(
+        directive: DeclId,
+        written: &'s [Symbol],
+        target: &'s [Symbol],
+    ) -> SplitDirectiveRespelling<'s> {
+        SplitDirectiveRespelling { directive, written, rooted: true, target }
+    }
+
+    fn both<'s>(
+        (directive, copy): (DeclId, DeclId),
+        written: &'s [Symbol],
+        target: &'s [Symbol],
+    ) -> [SplitDirectiveRespelling<'s>; 2] {
+        [respell(directive, written, target), respell(copy, written, target)]
+    }
+
+    fn respelled_unit() -> RespelledUnit {
+        use crate::written_refs::{RefLookup, RefQualifier, RefRole, WrittenRef};
+
+        let src = concat!(
+            "namespace legacy { int keep; }\n",
+            "namespace legacy { int moved; }\n",
+            "namespace other {}\n",
+            "using namespace legacy;\n",
+        );
+        let path =
+            std::env::temp_dir().join(format!("kiln-respelled-udir-{}.cpp", std::process::id()));
+        std::fs::write(&path, src).expect("write respelled test source");
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).expect("load respelled test source");
+        let _ = std::fs::remove_file(&path);
+        let loc_off = |off: usize| sm.loc(file, u32::try_from(off).unwrap());
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.decl_extents.set_on(true);
+        ast.written_refs.set_on(true);
+        let tu = ast.tu;
+        let line = |n: usize| src.split_inclusive('\n').take(n).map(str::len).sum::<usize>();
+        let (legacy_sym, other_sym) = (interner.intern("legacy"), interner.intern("other"));
+        let (retained, moved, other) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let mut ns = |sym, off, prev| {
+                b.namespace(DeclHead::new(tu, DeclName::ident(sym), loc_off(off)), false, prev)
+            };
+            let retained = ns(legacy_sym, 10, None);
+            let moved = ns(legacy_sym, line(1) + 10, Some(retained));
+            let other = ns(other_sym, line(2) + 10, None);
+            for (ns, sym, off) in [(retained, "keep", 23), (moved, "moved", line(1) + 23)] {
+                b.var(
+                    DeclHead::new(ns, DeclName::ident(interner.intern(sym)), loc_off(off)),
+                    QualType::INT,
+                    VarSpec::new(),
+                    None,
+                );
+            }
+            (retained, moved, other)
+        };
+        for (decl, start, len) in [(retained, 0, 6), (moved, line(1), 6), (other, line(2), 5)] {
+            let end = line(if decl == other {
+                3
+            } else if decl == moved {
+                2
+            } else {
+                1
+            }) - 2;
+            record_namespace_opening(
+                &mut ast,
+                &sm,
+                file,
+                decl,
+                (start, start + 10, len),
+                (start + 11 + len, end),
+            );
+        }
+        let at = line(3);
+        let (name_lo, name_hi) = (loc_off(at + 16), loc_off(at + 22));
+        let full = Span::new(loc_off(at), loc_off(at + 23));
+        let name = Span::new(name_lo, name_hi);
+        let directive = directive_decl(&mut ast, retained, Some((full, name)), name_lo);
+        let copy = directive_decl(&mut ast, retained, Some((full, name)), name_lo);
+        let unwritten = directive_decl(&mut ast, retained, None, name_lo);
+        ast.add_using_directive(tu, retained);
+        ast.written_refs.push(WrittenRef {
+            range: Span::new(name_lo, name_hi),
+            entity: Some(retained),
+            found: None,
+            enclosing: Some(directive),
+            qualifier: RefQualifier::NONE,
+            role: RefRole::UsingDirective,
+            flags: 0,
+            extra_flags: 0,
+            how: RefLookup::Unqualified,
+        });
+        RespelledUnit { sm, ast, moved, retained, directive, copy, unwritten }
+    }
+
+    /// WP-5432: a client respelling of a written using-directive is resolved
+    /// at the directive, in the projection: its target path must find a
+    /// namespace with exactly that path that is a part of the original
+    /// nominee, and its written path must find the same namespace. A
+    /// directive that is not written in a file, listed twice, or declared
+    /// again by the same text without the same respelling is refused.
+    #[test]
+    fn respelled_directive_is_resolved_at_the_directive() {
+        use SplitDirectiveRespellingConflict as C;
+        let unit = respelled_unit();
+        let (ast, sm) = (&unit.ast, &unit.sm);
+        let sym = |s| ast.symbols().intern(s);
+        let (acme, legacy, other, nope) =
+            ([sym("acme")], [sym("legacy")], [sym("other")], [sym("nope")]);
+        let segments =
+            [SplitSegment { opening: unit.moved, start: None, end: None, side: SplitSide::Moved }];
+        let pair = (unit.directive, unit.copy);
+        let build = |respellings: &[SplitDirectiveRespelling<'_>]| {
+            NamespaceLookupAt::with_respelled_split_segments(
+                ast,
+                sm,
+                None,
+                &segments,
+                sym("acme"),
+                &[],
+                respellings,
+            )
+        };
+        let refused = |respellings: &[SplitDirectiveRespelling<'_>]| {
+            let Err(err) = build(respellings) else { panic!("respelling accepted") };
+            err
+        };
+        let invalid = NsViewError::InvalidDirectiveRespelling;
+
+        // Today's reading: the text finds the retained part.
+        let plain = build(&[]).unwrap();
+        let retained = plain.split_directive_nominee(unit.directive).unwrap();
+        assert!(matches!(retained, NsRef::Real(_)), "{retained:?}");
+        assert_eq!(plain.split_directive_renamed(unit.directive), Ok(None));
+        assert!(!plain.split_directive_respelled(unit.directive));
+
+        // Respelled to the moved part.
+        let lookup = build(&both(pair, &acme, &acme)).unwrap();
+        let moved = lookup.split_directive_nominee(unit.directive).unwrap();
+        assert!(matches!(moved, NsRef::New(_)), "{moved:?}");
+        assert_eq!(lookup.path(moved), Ok(Some(acme.to_vec())));
+        assert_eq!(lookup.split_directive_renamed(unit.directive), Ok(Some(moved)));
+        assert_eq!(lookup.split_directive_nominee(unit.copy), Ok(moved));
+        assert!(lookup.split_directive_respelled(unit.directive));
+        assert!(!lookup.split_directive_respelled(unit.unwritten));
+        // Respelled to its own retained part, by its own path.
+        let lookup = build(&both(pair, &legacy, &legacy)).unwrap();
+        assert_eq!(lookup.split_directive_nominee(unit.directive), Ok(retained));
+
+        assert_eq!(refused(&both(pair, &nope, &nope)), invalid(C::WrongTarget(unit.directive)));
+        assert_eq!(refused(&both(pair, &legacy, &acme)), invalid(C::WrongTarget(unit.directive)));
+        assert_eq!(refused(&both(pair, &acme, &legacy)), invalid(C::WrongTarget(unit.directive)));
+        assert_eq!(refused(&both(pair, &other, &other)), invalid(C::ForeignTarget(unit.directive)));
+        assert_eq!(
+            refused(&[respell(unit.retained, &acme, &acme)]),
+            invalid(C::NotADirective(unit.retained))
+        );
+        assert_eq!(
+            refused(&[respell(unit.unwritten, &acme, &acme)]),
+            invalid(C::MacroWritten(unit.unwritten))
+        );
+        let twice = [respell(unit.directive, &acme, &acme), respell(unit.directive, &acme, &acme)];
+        assert_eq!(refused(&twice), invalid(C::DuplicateDirective(unit.directive)));
+        assert_eq!(
+            refused(&[respell(unit.directive, &acme, &acme)]),
+            invalid(C::UnrespelledCopy(unit.copy))
+        );
+        let unlike = [respell(unit.directive, &acme, &acme), respell(unit.copy, &legacy, &legacy)];
+        assert!(matches!(
+            refused(&unlike),
+            NsViewError::InvalidDirectiveRespelling(C::UnrespelledCopy(_))
+        ));
     }
 
     /// WP-5428 r1 F1: the retained proof is walked once per primary and
