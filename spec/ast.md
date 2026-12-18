@@ -8647,7 +8647,9 @@ opening chain `namespace a { namespace b { } }` the caller writes at `at`,
 spelled by `path` from the global namespace, for the pair whose retained
 directive is `directive`. `id` is the caller's stable plan identity. The
 session has the multi-pair semantics of `with_split_directive_pairs` (the
-split root may be the nominee).
+split root may be the nominee). No constructor takes both retained-nominee
+stubs and client directive respellings (WP-5432); a client that needs both
+in one session needs a new entry point.
 
 With an accepted stub:
 

@@ -767,8 +767,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             (edited_openings, segments),
             new_root,
             added,
-            None,
-            &[],
+            split::SplitDirectiveInput::Segments(&[]),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
@@ -854,8 +853,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             (edited_openings, segments),
             new_name,
             added,
-            None,
-            &[],
+            split::SplitDirectiveInput::Segments(&[]),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
@@ -943,12 +941,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(split::SplitDirectivePairsInput {
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
                 pairs: &pairs,
-                stubs: &[],
+                extras: split::PairExtras::Respellings(&[]),
                 allow_root_and_empty_dest: false,
             }),
-            &[],
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1010,12 +1007,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(split::SplitDirectivePairsInput {
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
                 pairs,
-                stubs: &[],
+                extras: split::PairExtras::Respellings(&[]),
                 allow_root_and_empty_dest: true,
             }),
-            &[],
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1083,8 +1079,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(split::SplitDirectivePairsInput { pairs, stubs, allow_root_and_empty_dest: true }),
-            &[],
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
+                pairs,
+                extras: split::PairExtras::Stubs(stubs),
+                allow_root_and_empty_dest: true,
+            }),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1134,8 +1133,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            None,
-            respellings,
+            split::SplitDirectiveInput::Segments(respellings),
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1169,12 +1167,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            Some(split::SplitDirectivePairsInput {
+            split::SplitDirectiveInput::Pairs(split::SplitDirectivePairsInput {
                 pairs,
-                stubs: &[],
+                extras: split::PairExtras::Respellings(respellings),
                 allow_root_and_empty_dest: true,
             }),
-            respellings,
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))

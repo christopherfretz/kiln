@@ -17,9 +17,9 @@ use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ns_lookup::SplitSegment;
 use kiln_driver::{
-    OpeningWrapSegment, SplitDirectivePair, SplitDirectivePairConflict, SplitGuardedImport,
-    SplitOpeningIndependence, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegmentRefusal,
-    SplitSide, respell_admissible,
+    OpeningWrapSegment, PlacementOptions, SplitDirectivePair, SplitDirectivePairConflict,
+    SplitDirectiveRespelling, SplitGuardedImport, SplitOpeningIndependence, SplitRetainedStub,
+    SplitRetainedStubRefusal, SplitSegmentRefusal, SplitSide, respell_admissible,
 };
 use kiln_pp::PpRecord;
 use kiln_source::symbol::Symbol;
@@ -459,6 +459,108 @@ fn repro_certifies_with_a_stub_and_is_refused_without() {
 #[test]
 fn qualified_only_variant_certifies_with_a_stub_and_is_refused_without() {
     REPRO.main(USE_QUALIFIED).run(check_repro);
+}
+
+/// Post-merge pin for WP-5432 and WP-5433: a session carries either
+/// retained-nominee stubs or client directive respellings, never both, and
+/// each alone still certifies on the repro both packages reduce. Stubs
+/// alone: `kbtest.h`'s directive kept as a pair with a stub. Respellings
+/// alone: `kbtest.h`'s directive respelled to `::mason`, in a segments
+/// session and in a pair session that keeps `main.cpp`'s directive as a
+/// pair.
+#[test]
+fn after_the_merge_stubs_alone_and_respellings_alone_each_certify() {
+    REPRO.run(|fx| {
+        let tag = fx.tag();
+        let tu = NsRef::Real(fx.ast.tu);
+        let rows = [
+            ("kbtest.h", "f(APInt a)", "APInt"),
+            ("kbtest.h", "1ul == a", "=="),
+            ("main.cpp", "legacy::stays()", "stays"),
+            ("main.cpp", "f(APInt{1})", "APInt"),
+            ("main.cpp", "f(APInt{1})", "f"),
+        ];
+
+        // Stubs alone (`with_split_directive_pairs_and_stubs`).
+        let plan = Plan::repro(fx, Some(fx.at("kbtest.h", SITE)), &["legacy"]);
+        let stubbed = plan.session(fx).unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(stubbed.respelled_directives(), [], "{tag}");
+        for (file, spelling, token) in rows {
+            let row = fx.row(file, spelling, token);
+            assert_eq!(
+                respell_admissible(&stubbed, row, 0, tu, false),
+                Ok(vec![]),
+                "{tag} stubs: {file} {token}"
+            );
+        }
+
+        // Respellings alone (`with_respelled_split_segments` and
+        // `with_respelled_split_directive_pairs`).
+        let kbtest = fx.directive("kbtest.h");
+        let mason = fx.sym(&["mason"]);
+        let legacy = fx.sym(&["legacy"]);
+        let resp = [SplitDirectiveRespelling {
+            directive: kbtest,
+            written: &mason,
+            rooted: true,
+            target: &mason,
+        }];
+        let openings = Plan::moved(fx);
+        let segments: Vec<_> = openings
+            .iter()
+            .map(|&opening| OpeningWrapSegment {
+                opening,
+                start: None,
+                end: None,
+                side: SplitSide::Moved,
+            })
+            .collect();
+        let options = PlacementOptions::default();
+        let segmented = RequalSession::with_respelled_split_segments(
+            fx.ast,
+            fx.sm,
+            fx.pp,
+            (&openings, &segments),
+            mason[0],
+            &[],
+            &resp,
+            &options,
+        )
+        .unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let pair = SplitDirectivePair {
+            retained_directive: fx.directive("main.cpp"),
+            retained: &legacy,
+            guard: Some(SplitGuardedImport {
+                at: fx.at("main.cpp", "int main"),
+                target: &mason,
+                id: GUARD_ID,
+            }),
+        };
+        let paired = RequalSession::with_respelled_split_directive_pairs(
+            fx.ast,
+            fx.sm,
+            fx.pp,
+            (&openings, &segments),
+            mason[0],
+            &[],
+            &[pair],
+            &resp,
+            &options,
+        )
+        .unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let kb_row = fx.row("kbtest.h", "using namespace legacy;", "legacy");
+        for (kind, session) in [("segments", &segmented), ("pair", &paired)] {
+            assert_eq!(session.respelled_directives(), [kb_row], "{tag} {kind}");
+            for (file, spelling, token) in rows {
+                let row = fx.row(file, spelling, token);
+                assert_eq!(
+                    respell_admissible(session, row, 0, tu, false).map(|_| ()),
+                    Ok(()),
+                    "{tag} {kind}: {file} {token}"
+                );
+            }
+        }
+    });
 }
 
 /// clang compiles and runs the repro, its qualified-only variant, and both
