@@ -510,3 +510,24 @@ fn over_gaps_a_comparison_deleted_before_the_directive() {
     assert_eq!(answer, "Exact\nUnknown\n  TokenLess(decl-init @use.cpp:5:61) ImplicitLookup\n");
     has_row(&rows, "decl-init@use.cpp:5:61");
 }
+
+/// A class template's defaulted comparison, deleted in its specialization
+/// for `W` (its lookups are those of its definition, after the
+/// directive): the specialization is formed through a concept's
+/// requirement and through a variable.
+#[test]
+fn gaps_a_deleted_comparison_of_a_specialization() {
+    for (name, use_) in
+        [("wp5437-cmp-concept", "static_assert(!Eq<Bx<W>>);"), ("wp5437-cmp-var", "Bx<W> b;")]
+    {
+        let src = format!(
+            "{DELETED}using namespace mason;\ntemplate <class T> struct Bx {{ T w; bool operator==(const Bx &) const = default; }};\ntemplate <class T> concept Eq = requires (T a) {{ a == a; }};\n{use_}\n"
+        );
+        let (answer, rows) = run(name, &[("use.cpp", &src)], EQ);
+        assert_eq!(
+            answer, "Unknown\n  TokenLess(decl-init @use.cpp:5:42) ImplicitLookup\n",
+            "{name}"
+        );
+        has_row(&rows, "decl-init@use.cpp:5:42");
+    }
+}
