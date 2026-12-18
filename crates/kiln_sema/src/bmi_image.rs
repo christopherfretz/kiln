@@ -8067,7 +8067,7 @@ impl Sema<'_, '_> {
     fn image_alias_converted(&mut self, img: &Image, tys: &mut Vec<QualType>, ids: &[DeclId]) {
         let error = TemplateArg::ty(QualType::ERROR);
         // A list holding the error argument, or a pack that does.
-        let has_error = |types: &kiln_ast::types::TypeContext, l: kiln_ast::ArgListId| {
+        let has_error = |types: &TypeContext, l: kiln_ast::ArgListId| {
             types.args(l).iter().any(|&a| {
                 a == error
                     || matches!(a.view(), kiln_ast::types::ArgView::Pack(p)

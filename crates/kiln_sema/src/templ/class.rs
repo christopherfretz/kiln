@@ -1150,30 +1150,27 @@ impl Sema<'_, '_> {
                 out.push(c);
                 continue;
             }
-            match c.view() {
-                ArgView::Pack(l) => {
-                    let rest = w.get(wi..).unwrap_or_default();
-                    wi = w.len();
-                    if aligned
-                        && rest.len() == self.ast.types.args(l).len()
-                        && !rest.iter().any(|&a| matches!(a.view(), ArgView::Pack(_)))
-                    {
-                        out.push(TemplateArg::pack(self.ast.types.arg_list(rest)));
-                    } else {
-                        aligned = false;
-                        out.push(c);
-                    }
+            if let ArgView::Pack(l) = c.view() {
+                let rest = w.get(wi..).unwrap_or_default();
+                wi = w.len();
+                if aligned
+                    && rest.len() == self.ast.types.args(l).len()
+                    && !rest.iter().any(|&a| matches!(a.view(), ArgView::Pack(_)))
+                {
+                    out.push(TemplateArg::pack(self.ast.types.arg_list(rest)));
+                } else {
+                    aligned = false;
+                    out.push(c);
                 }
-                _ => {
-                    let a = w.get(wi).copied().filter(|&a| {
-                        aligned
-                            && !matches!(a.view(), ArgView::Pack(_))
-                            && !self.is_pack_expansion_arg(a)
-                    });
-                    aligned = a.is_some();
-                    out.push(a.unwrap_or(c));
-                    wi += 1;
-                }
+            } else {
+                let a = w.get(wi).copied().filter(|&a| {
+                    aligned
+                        && !matches!(a.view(), ArgView::Pack(_))
+                        && !self.is_pack_expansion_arg(a)
+                });
+                aligned = a.is_some();
+                out.push(a.unwrap_or(c));
+                wi += 1;
             }
         }
         self.ast.types.arg_list(&out)
