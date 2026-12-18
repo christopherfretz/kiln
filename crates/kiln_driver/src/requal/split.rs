@@ -1154,9 +1154,7 @@ fn validate_retained_stubs(
         if !pairs.iter().any(|pair| pair.retained_directive == directive) {
             return Err(refuse(S::NoPair));
         }
-        if !at.is_file() {
-            return Err(refuse(S::MacroSite));
-        }
+        // A macro location has no file offset.
         let (file, offset) = sm.offset_of(at).ok_or_else(|| refuse(S::MacroSite))?;
         let (base, _) = sm.entry_bounds(at).ok_or_else(|| refuse(S::MacroSite))?;
         let directive_at = ast
