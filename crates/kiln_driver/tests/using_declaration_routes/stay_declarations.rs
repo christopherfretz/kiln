@@ -581,10 +581,11 @@ fn refuses_a_declaration_without_a_key() {
     let members = format!(
         "{LIBRARY}template<int... N> struct seq {{}};
 namespace legacy {{
-  struct Zip {{
+  template<class... T> struct Zip {{
     template<int... N> int begin_impl(seq<N...>) const {{ return 0; }}
     int begin() const {{ return begin_impl(seq<0, 1>{{}}); }}
   }};
+  inline int zipped = Zip<int, long>{{}}.begin();
   template<class T> T *keep(T *p) {{ return p; }}
 }}
 int use_local() {{ struct L {{}} l; return legacy::keep(&l) != nullptr; }}
@@ -593,6 +594,7 @@ int use_local() {{ struct L {{}} l; return legacy::keep(&l) != nullptr; }}
     let dependent = format!(
         "{LIBRARY}namespace legacy {{ template<bool B> void ptr(void (*)() noexcept(B)) = delete; }}\n"
     );
+    let closure = format!("{LIBRARY}namespace legacy {{ void take(decltype([] {{}})); }}\n");
     for compat in [19, 22] {
         let plan = plan(&dir, compat);
         let stay = plan.keys(&["s0"]);
@@ -624,6 +626,20 @@ int use_local() {{ struct L {{}} l; return legacy::keep(&l) != nullptr; }}
             fe.ast.decls.get(d).kind()
         });
         assert_eq!(report.value, Some(DeclKind::FunctionTemplate));
+        // A namespace-scope function whose parameter is the type of a
+        // lambda in an unevaluated operand has no key either.
+        std::fs::write(dir.join("main.cpp"), &closure).unwrap();
+        let report = run(&dir, compat, &[], true, |fe| {
+            let set = StaySet { keys: &stay, ..StaySet::default() };
+            let answer =
+                fe.first_stay_declaration(StayNominee::Decl(namespace(fe, &["legacy"])), &set);
+            let FirstStayDeclaration::Unknown(StayUnknown::Unkeyable(d)) = answer else {
+                panic!("{answer:?}")
+            };
+            let node = fe.ast.decls.get(d);
+            (node.kind(), node.name().as_ident().map(|x| fe.ast.symbols().as_str(x).to_owned()))
+        });
+        assert_eq!(report.value, Some((DeclKind::Function, Some("take".to_owned()))));
         // A declared stayer decides the answer.
         let with_stayer = format!("{binding}namespace legacy {{ int s0(); }}\n");
         let first = yes(answer(&dir, compat, &with_stayer, &[], &stay));

@@ -24083,16 +24083,18 @@ is found. Exempt are declarations a key cannot name:
   linkage;
 - the pattern of a template: the template's own declaration is walked
   and must have a key;
-- a specialization, partial specialization, member specialization or
-  instantiation (an instantiation for a local class has no key), whose
-  template is declared before it;
+- a function or variable template specialization or instantiation (an
+  instantiation for a local class has no key), whose template is
+  declared before it;
 - a member of a class or enumeration (a member function template whose
   parameter is a pack expansion has no key): it stays with its class or
   enumeration, which is declared before it. An unscoped enumerator is
   matched by its key like any declaration, and its enumeration is the
   declaration that must have one.
 
-Implicit declarations and friends are not exempt. A client that must ask
+Implicit declarations and friends are not exempt, nor is a function
+whose parameter is the type of a lambda in an unevaluated operand
+(`void take(decltype([] {}))`), which has no key. A client that must ask
 about an entity without a key passes its `DeclId`. A `Yes` is never
 withheld for an unkeyable declaration, because the hit is a declaration
 of a staying member whatever the others are. Some namespace-scope

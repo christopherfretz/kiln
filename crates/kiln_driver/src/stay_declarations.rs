@@ -362,8 +362,8 @@ impl<'a> Walk<'a> {
     /// entity that has no key in any parse (internal linkage, an unnamed
     /// namespace, an unnamed class or enumeration), the pattern of a
     /// template, which the template's own declaration stands for, and a
-    /// specialization or instantiation, whose template is declared before
-    /// it.
+    /// function or variable template specialization or instantiation, whose
+    /// template is declared before it.
     fn must_key(&self, d: DeclId) -> bool {
         let ast = self.ast;
         let node = ast.decls.get(d);
@@ -391,17 +391,11 @@ impl<'a> Walk<'a> {
         }
         // An unnamed class or enumeration without a typedef name for linkage
         // has no name to find; its members are matched by their own keys.
-        let first = ast.first(d);
         !(ast.formal_linkage(d) == Linkage::Internal
             || ast.in_anonymous_namespace(d)
             || node.name().is_empty() && ast.decls.typedef_for_anon(d).is_none()
             || ast.described_template(d).is_some()
-            || [d, first].into_iter().any(|x| {
-                ast.spec_info(x).is_some()
-                    || ast.partial_spec_info(x).is_some()
-                    || ast.member_spec_info(x).is_some()
-                    || ast.templates.instantiated_from_map(x).is_some()
-            }))
+            || ast.spec_info(d).is_some())
     }
 
     fn hit(&self, d: DeclId) -> Hit {
