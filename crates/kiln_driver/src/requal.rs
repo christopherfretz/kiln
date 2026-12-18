@@ -2913,9 +2913,27 @@ fn verify_split_ool_body_rows(
         {
             continue;
         }
-        respell_admissible(session, row_id, 0, tu, false).map_err(|_| R::QualifierUnstable)?;
+        match respell_admissible(session, row_id, 0, tu, false) {
+            Ok(_) => {}
+            Err(R::DependentName) if dependent_body_row_unchanged(session, row_id) => {}
+            Err(_) => return Err(R::QualifierUnstable),
+        }
     }
     Ok(())
+}
+
+/// A dependent unqualified call or dependent operator expression in a moving
+/// out-of-line body binds by unqualified lookup in the template definition
+/// context plus argument-dependent lookup at each instantiation
+/// (`[temp.dep.candidate]/1`, `[temp.res.general]/1`). The as-written query
+/// cannot certify it (`DependentName`). It keeps its meaning when the
+/// dependent-site check, whose definition lookup starts from the projected
+/// owner, loses and gains no candidate under every template-id parse mode
+/// (WP-5426). Anything else, including missing keys, refuses.
+fn dependent_body_row_unchanged(session: &RequalSession<'_, '_>, row_id: WrittenRefId) -> bool {
+    [TemplateIdObserver::CXX17, TemplateIdObserver::CXX20].into_iter().all(|observer| {
+        dependent_site_admissible(session, row_id, observer).is_ok_and(|lost| lost.is_empty())
+    })
 }
 
 fn is_local_or_class_scoped_ref(ast: &Ast, row: &WrittenRef) -> bool {

@@ -6278,7 +6278,15 @@ unqualified (or unrooted relative-qualified leader) written reference after its
 declarator-id (`WrittenRefCoverage::rows_covering`), refusing when any such
 reference does not certify identically as-written from the projected owner or
 lacks usable evidence so respelling the declarator can never silently rebind an
-interior name (`[basic.lookup.unqual]`, `[over.match]`). In a non-split counterfactual, for
+interior name (`[basic.lookup.unqual]`, `[over.match]`). A dependent unqualified
+call or dependent operator expression, which the as-written query refuses with
+`DependentName`, counts as certified when `dependent_site_admissible` (§4.3.1)
+answers with no lost candidate under both the C++17 and C++20 template-id
+observers: its definition-context lookup then finds the same candidates from
+the projected owner, and argument-dependent lookup gains and loses none
+(`[temp.dep.candidate]/1`; WP-5426). Without substitution keys, or with any
+lost candidate or refusal, the declarator still refuses with
+`QualifierUnstable`. In a non-split counterfactual, for
 a kept non-friend, non-specialization, non-`extern "C"` namespace function or
 function-template `RefRole::Redecl` declarator, both `respell_admissible` and
 `respell_namespace_declarator_admissible` certify when the edited found set
