@@ -329,7 +329,8 @@ static_assert(!__builtin_lt_synthesizes_from_spaceship(lib::P, lib::P));
 }
 
 /// A trait that looks nothing up records no row: built-in comparisons of
-/// scalars, and `__is_invocable` on an object of the member's class.
+/// scalars, and `__is_invocable` on an object of the member's class or a
+/// pointer to one (whose `*` is built in).
 #[test]
 fn records_no_row_for_a_trait_without_operator_lookups() {
     let (answer, rows) = run(
@@ -341,6 +342,7 @@ fn records_no_row_for_a_trait_without_operator_lookups() {
                 "bool te = __is_trivially_equality_comparable(int);
 bool tl = __builtin_lt_synthesizes_from_spaceship(int, long);
 bool ti = __is_invocable(int lib::P::*, lib::P &);
+bool tp = __is_invocable(int lib::P::*, lib::P *);
 ",
             ),
         )],
