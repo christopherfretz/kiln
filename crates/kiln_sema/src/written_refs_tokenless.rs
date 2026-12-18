@@ -2329,14 +2329,29 @@ impl Sema<'_, '_> {
     /// made whether or not keys are recorded. Where the row would have no
     /// key (partial specialization matching, or an enclosing row with the
     /// same key), it is keyed by the innermost instantiation frame's entity
-    /// instead, so it has no position.
-    pub(crate) fn note_token_less_trait_lookups(&mut self, loc: Loc) {
+    /// instead, so it has no position. `kept` is the index of the row a
+    /// failed deduction keeps for these lookups
+    /// ([`TokenLessSelection::kept_type_query_index`]).
+    pub(crate) fn note_token_less_trait_lookups(&mut self, loc: Loc, kept: u32) {
+        let id = self.push_type_query_row(loc, 0);
+        if self.trait_oper_watch > 0 {
+            self.trait_oper_sites.push((id, kept));
+        }
+    }
+
+    /// Pushes a `type-query` row at `loc` with `index`, keyed by the
+    /// innermost instantiation frame's entity where it would have no key.
+    fn push_type_query_row(
+        &mut self,
+        loc: Loc,
+        index: u32,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let row = |s: &mut Self, spec: Option<DeclId>| {
             s.push_token_less_row(
                 TokenLessCause::None,
                 loc,
                 TokenLessRole::TypeQuery,
-                0,
+                index,
                 None,
                 None,
                 RefLookup::None,
@@ -2346,11 +2361,47 @@ impl Sema<'_, '_> {
                 spec,
             )
         };
-        if row(self, None).is_some() {
-            return;
+        if let Some(id) = row(self, None) {
+            return Some(id);
         }
-        if let Some(owner) = self.token_less_frame_owner() {
-            row(self, Some(owner));
+        let owner = self.token_less_frame_owner()?;
+        row(self, Some(owner))
+    }
+
+    /// A function template deduction begins: the trait rows made until it
+    /// ends are watched ([`Self::end_trait_oper_watch`]). Returns the mark.
+    pub(crate) fn begin_trait_oper_watch(&mut self) -> usize {
+        self.trait_oper_watch += 1;
+        self.trait_oper_sites.len()
+    }
+
+    /// The deduction that began at `mark` ended; `failed_at` is its call
+    /// when it failed. A failed deduction drops the rows it made, the
+    /// trait rows with them, but the directive the trait's lookups saw
+    /// may be what made it fail: an operator it brings makes `x == x` or
+    /// `*p` ambiguous, the trait false, and SFINAE removes the template,
+    /// so overload resolution picks another function. Each trait row
+    /// made since `mark` that is gone is replaced by a `type-query` row
+    /// at the call, which names the trait by its index and has the
+    /// call's position (spec/ast.md §18.16.7, WP-5437). The sites stay
+    /// for an enclosing deduction, whose own failure can drop the new row.
+    pub(crate) fn end_trait_oper_watch(&mut self, mark: usize, failed_at: Option<Loc>) {
+        self.trait_oper_watch -= 1;
+        if let Some(at) = failed_at
+            && self.records_written_refs()
+        {
+            for i in mark..self.trait_oper_sites.len() {
+                let (id, kept) = self.trait_oper_sites[i];
+                let live = id
+                    .is_some_and(|id| self.ast.written_refs.token_less_id_at(id.index()).is_some());
+                if !live {
+                    let id = self.push_type_query_row(at, kept);
+                    self.trait_oper_sites[i].0 = id;
+                }
+            }
+        }
+        if self.trait_oper_watch == 0 {
+            self.trait_oper_sites.clear();
         }
     }
 

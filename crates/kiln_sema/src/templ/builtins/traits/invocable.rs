@@ -174,7 +174,8 @@ impl Sema<'_, '_> {
         let r = self.builtin_invoke_expr(callee, args, rparen);
         if self.trait_oper_lookups != lookups && self.records_written_refs() {
             let at = self.begin_loc(callee);
-            self.note_token_less_trait_lookups(at);
+            let kept = kiln_ast::written_refs::TokenLessSelection::kept_type_query_index(None);
+            self.note_token_less_trait_lookups(at, kept);
         }
         if self.ast.written_refs.subst_keys_on() {
             let mut attempts = crate::written_keys::AttemptBuf::new();

@@ -16,7 +16,7 @@ use super::wp5436::{Moved, describe, directives, members, token_less_rows};
 /// The answer for each main-file directive of `use.cpp` in `files`, and the
 /// unit's token-less rows, with keys recorded or not. The answers under
 /// compat 19 and 22 must agree.
-fn run_with(
+pub(super) fn run_with(
     name: &str,
     files: &[(&str, &str)],
     moved: &[Moved<'_>],
@@ -26,7 +26,7 @@ fn run_with(
 }
 
 /// [`run_with`] under the clang compat versions `compats`.
-fn run_compat(
+pub(super) fn run_compat(
     name: &str,
     files: &[(&str, &str)],
     moved: &[Moved<'_>],
@@ -76,11 +76,11 @@ fn run(name: &str, files: &[(&str, &str)], moved: &[Moved<'_>]) -> (String, Vec<
     run_with(name, files, moved, true)
 }
 
-fn has_row(rows: &[String], row: &str) {
+pub(super) fn has_row(rows: &[String], row: &str) {
     assert!(rows.iter().any(|r| r == row), "no {row} row in {rows:#?}");
 }
 
-fn no_type_query(rows: &[String]) {
+pub(super) fn no_type_query(rows: &[String]) {
     assert!(!rows.iter().any(|r| r.starts_with("type-query@")), "type-query rows in {rows:#?}");
 }
 

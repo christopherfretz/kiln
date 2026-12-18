@@ -1131,6 +1131,13 @@ pub struct Sema<'a, 'sm> {
     /// without a row, counted so that each trait can tell whether its
     /// evaluation ran one (spec/ast.md §18.16.7, WP-5437).
     pub(crate) trait_oper_lookups: u32,
+    /// The trait rows made while a function template deduction is open,
+    /// with each trait's kept-row index, so that a deduction that fails
+    /// can keep a row at its call for those whose row it dropped
+    /// (spec/ast.md §18.16.7, WP-5437).
+    pub(crate) trait_oper_sites: Vec<(Option<kiln_ast::written_refs::TokenLessId>, u32)>,
+    /// The function template deductions open that watch `trait_oper_sites`.
+    pub(crate) trait_oper_watch: u32,
     /// The parser's nesting depth of GNU `__extension__`. It silences
     /// default-off extension diagnostics in this scope (clang's
     /// `ExtensionRAIIObject` and `AllExtensionsSilenced`).
@@ -1973,6 +1980,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             failures: std::cell::Cell::new(0),
             emitted_failures: std::cell::Cell::new(0),
             trait_oper_lookups: 0,
+            trait_oper_sites: Vec::new(),
+            trait_oper_watch: 0,
             extensions_silenced: std::cell::Cell::new(0),
             designator_rewarn: kiln_source::fx::FxHashMap::default(),
             null_deref_rewarn: kiln_source::fx::FxHashMap::default(),

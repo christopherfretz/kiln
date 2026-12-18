@@ -22443,7 +22443,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `LambdaCapture` (`lambda-capture`) | `Decl(Field)` (the closure's implicit capture field; retargeted from the init-capture `Var` when built) | each lambda capture owns its own capture initialization, completion, and closure special-member selections apart from any captured variable's earlier declaration; `loc` is the capture name (or capture-default for implicit captures); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`); `index` = 0-based capture ordinal |
 | `DecltypeScope` (`decltype-scope`) | `None` | a `decltype(e)::` or `template [: r :]<args>::` nested-name-specifier has no written class name of its own; `loc` is the `decltype` / `template` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `ReturnInit` (`return-init`) | `None` | a `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (or GNU statement-expression `({ ...; e; })` result copy-initialization) has no written type ref apart from its own statement; `loc` is the `return` keyword (or result expression start for GNU statement expressions); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
-| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437) | `None` (`None`) |
+| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437); a failed deduction's replacement row is at its call instead, with `index` naming the trait (§18.16.7) | `None` (`None`) |
 | `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `SelectedCtor` (`selected-ctor`) | `Expr` (`CXXConstructExpr` or `CXXTemporaryObjectExpr`) | records the constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, explicit/functional cast, `new T(...)`, `catch (T e)`, or same-class variable copy-initialization site whose `TypeHead` performer (`Written` or `SpecEntry`) does not itself record a selected function; `loc` is the construct's head token; emitted on demand **only** when `-fkiln-written-ref-keys` is enabled, a valid constructor is selected, and at least one selection attempt occurs (zero rows in keys-off mode, for attempt-free sites, or when no constructor is selected; WP-5013) | selected `CXXConstructor` (`found` = ctor template when specialized, `Member`) |
@@ -23652,11 +23652,35 @@ gap. A row keyed by a specialization has no position, so it is a gap
 whenever the names can reach a moved declaration, even when the
 specialization was instantiated before the directive. The row records no
 scope, so a trait whose scope does not see the directive (one in another
-namespace) is also a gap. Rows of a deduction that failed are dropped
-with the rest of its rows: a specialization that was not formed is named
-by no recorded reference. `__builtin_invoke` is rewritten to the call it
+namespace) is also a gap. `__builtin_invoke` is rewritten to the call it
 denotes, and gets the same row at its name when its `*t1` looked up the
 non-member `operator*`.
+
+**Trait lookups of a failed deduction (WP-5437).** A function template
+deduction that fails drops the rows it made: a specialization that was
+not formed is named by no recorded reference (§18.9.3). Its trait rows
+go with them, but their lookups cannot: the directive they saw may be
+what made the deduction fail. An operator the directive brings makes
+`x == x` (or `*p`, or `x <=> y`) ambiguous, the trait false, and SFINAE
+removes the template ([temp.deduct]/8), so overload resolution picks
+another function. Sema watches the trait rows made while a deduction is
+open. When the deduction fails, each of those rows that is gone is
+replaced by a `type-query` row at the deduction's call (the callee's
+name), keyed as a row made there would be. That row names the trait by
+its index (one more than the trait's code, 256 for `__builtin_invoke`),
+and the dump prints the keyword after the role:
+`type-query(__is_trivially_equality_comparable)`. The witness query
+anchors it on the trait's operators, as it anchors the trait row. Its
+position is the call, so a deduction that failed wholly before the
+directive is clear, and one inside a template's instantiation is keyed
+by that specialization and has no position. A deduction nested in a
+failed one keeps its row with the enclosing specialization, so the
+enclosing deduction, whose failure drops that row, keeps one at its own
+call. Nothing else of the failed deduction survives: its other rows are
+dropped as before, and a trait row that outlived the deduction (one
+keyed by a class template specialization whose partial specialization
+match ran inside it, or a constraint's) is not replaced. A deduction
+that failed without such a lookup makes no row.
 
 A defaulted comparison found deleted drops its `defaulted-cmp-member`
 rows (§18.15.2), with the lookups of its subobject comparisons. When one

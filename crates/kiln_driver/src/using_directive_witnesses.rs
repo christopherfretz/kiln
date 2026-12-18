@@ -553,7 +553,11 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             | TokenLessRole::ReturnInit
             | TokenLessRole::ThrowInit
             | TokenLessRole::NewInit => Anchor::Clear,
-            TokenLessRole::TypeQuery => type_query(word_at(self.sm, r.loc)),
+            // A row a failed deduction kept is at its call and names its
+            // trait by index (WP-5437).
+            TokenLessRole::TypeQuery => {
+                type_query(r.kept_type_query_keyword().or_else(|| word_at(self.sm, r.loc)))
+            }
             _ => Anchor::No,
         }
     }

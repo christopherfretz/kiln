@@ -123,7 +123,8 @@ impl Sema<'_, '_> {
             res
         };
         if self.trait_oper_lookups != lookups && self.records_written_refs() {
-            self.note_token_less_trait_lookups(loc);
+            let kept = kiln_ast::written_refs::TokenLessSelection::kept_type_query_index(Some(t));
+            self.note_token_less_trait_lookups(loc, kept);
         }
         res
     }

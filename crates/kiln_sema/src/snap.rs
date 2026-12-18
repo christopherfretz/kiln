@@ -81,6 +81,8 @@
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
 //! | `recent_toks` | scratch | the last tokens the parser consumed, read only while a name it just parsed is recorded (WP-3866) |
 //! | `trait_oper_lookups` | scratch | delta counter of the non-member operator lookups builtin traits ran, read only within one trait's build (WP-5437) |
+//! | `trait_oper_sites` | scratch | the trait rows made inside open function template deductions, empty between deductions (WP-5437) |
+//! | `trait_oper_watch` | scratch | the open deductions watching `trait_oper_sites`, 0 between deductions (WP-5437) |
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
@@ -304,7 +306,8 @@ macro_rules! sema_fields {
                 key_scopes, alias_guide_scope, spec_key_kind, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
-                written_walk_prov, lmarks, emitted_failures, trait_oper_lookups, delayed_diag_seq],
+                written_walk_prov, lmarks, emitted_failures, trait_oper_lookups, trait_oper_sites,
+                trait_oper_watch, delayed_diag_seq],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],

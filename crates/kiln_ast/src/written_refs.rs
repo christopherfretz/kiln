@@ -1621,6 +1621,34 @@ impl TokenLessSelection {
     pub const fn is_dependent(&self) -> bool {
         self.flags & TOKEN_LESS_DEPENDENT != 0
     }
+
+    /// The `index` of the `type-query` row a failed deduction keeps for
+    /// the non-member operator lookups of trait `t` (`None`:
+    /// `__builtin_invoke`) that it ran (spec/ast.md §18.16.7, WP-5437):
+    /// one more than the trait's code, or 256. Every other `type-query`
+    /// row has index 0 and its keyword at its position.
+    #[must_use]
+    pub const fn kept_type_query_index(t: Option<crate::expr::TypeTrait>) -> u32 {
+        match t {
+            Some(t) => 1 + t as u32,
+            None => 256,
+        }
+    }
+
+    /// The keyword of a `type-query` row a failed deduction kept, whose
+    /// position is the call that ran the deduction
+    /// ([`Self::kept_type_query_index`]); `None` for any other row.
+    #[must_use]
+    pub fn kept_type_query_keyword(&self) -> Option<&'static str> {
+        if self.role != TokenLessRole::TypeQuery || self.index == 0 {
+            return None;
+        }
+        if self.index == 256 {
+            return Some("__builtin_invoke");
+        }
+        let code = u8::try_from(self.index - 1).ok()?;
+        crate::expr::TypeTrait::from_u8(code).map(crate::expr::TypeTrait::spelling)
+    }
 }
 
 /// A rebuilt overload set whose resolution's rows are collected after
@@ -7960,6 +7988,9 @@ impl WrittenRefs {
         l.push_str(r.role.spelling());
         if r.role.is_indexed() {
             let _ = write!(l, "[{}]", r.index);
+        }
+        if let Some(k) = r.kept_type_query_keyword() {
+            let _ = write!(l, "({k})");
         }
         l.push_str(" -> ");
         let use_canon = r.spec.is_some();
