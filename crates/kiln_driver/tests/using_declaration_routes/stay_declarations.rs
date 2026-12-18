@@ -535,14 +535,20 @@ fn takes_the_nominee_and_members_by_key_under_a_namespace_rule() {
 fn refuses_a_declaration_without_a_key() {
     let dir = scratch("stay-unkeyable");
     // A structured binding inhabits the namespace and has no key. Internal
-    // entities and an unnamed class have no key in any parse, and a
-    // using-directive declares no entity.
+    // entities and an unnamed class (and its members) have no key in any
+    // parse, a using-directive declares no entity, and implicit deduction
+    // guides and a class template's friends are not found through the
+    // namespace by name.
     let internal = format!(
         "{LIBRARY}namespace legacy {{
   static int hidden_count;
   namespace {{ int unnamed_member; using Alias = int; }}
-  struct {{ int x; }} unnamed_object;
+  struct {{ int x; int get() {{ return x; }} }} unnamed_object;
   using namespace other;
+  template<class T> struct Box {{ Box(T) {{}} }};
+  Box boxed{{1}};
+  template<class T> struct Pal {{ friend void touch(Pal) {{}} }};
+  Pal<int> pal;
 }}
 "
     );
@@ -683,5 +689,30 @@ fn answers_unknown_for_precompiled_and_module_input() {
             query("export module own;\nexport namespace legacy { int moved_fn(); }\n", &[]),
             FirstStayDeclaration::Unknown(StayUnknown::Module)
         );
+    }
+}
+
+/// A header unit imported from its module file: its declarations come from
+/// the image, which the walk does not read.
+#[test]
+fn answers_unknown_for_an_imported_header_unit() {
+    let dir = scratch("stay-header-unit");
+    std::fs::write(dir.join("hu.h"), "namespace legacy { int s0(); }\n").unwrap();
+    for compat in [19, 22] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        let plan = plan(&dir, compat);
+        let keys = plan.keys(&["s0"]);
+        let set = StaySet { keys: &keys, ..StaySet::default() };
+        kiln(&dir, &["-std=c++20", &compat_flag, "-fmodule-header", "hu.h", "-o", "hu.pcm"]);
+        std::fs::write(
+            dir.join("main.cpp"),
+            "import \"hu.h\";\nnamespace legacy { int moved_fn(); }\n",
+        )
+        .unwrap();
+        let report = run(&dir, compat, &["-fmodule-file=hu.pcm"], true, |fe| {
+            fe.first_stay_declaration(StayNominee::Decl(namespace(fe, &["legacy"])), &set)
+        });
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert_eq!(report.value, Some(FirstStayDeclaration::Unknown(StayUnknown::Module)));
     }
 }

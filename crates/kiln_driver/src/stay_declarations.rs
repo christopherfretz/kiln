@@ -229,9 +229,9 @@ impl<'a> Walk<'a> {
         let mut first: Option<Hit> = None;
         let mut unkeyable = None;
         for d in ast.decls.ids() {
-            let Some((homes, direct)) = self.home(d) else { continue };
+            let Some((ns, direct)) = self.home(d) else { continue };
             // The nominee's own openings have its parent as their home.
-            if !homes.into_iter().any(|ns| self.is_below(ns)) {
+            if !self.is_below(ns) {
                 continue;
             }
             match self.matches(d) {
@@ -266,21 +266,18 @@ impl<'a> Walk<'a> {
     }
 
     /// The namespace (primary) that `d` inhabits or is a member of a class
-    /// of, once by its entity and once by its written context, and whether
-    /// `d` inhabits it directly. `None` for a declaration
+    /// of, and whether `d` inhabits it directly. `None` for a declaration
     /// in a block or function parameter scope, other than a block-scope
     /// function or `extern` variable, which inhabits the innermost
     /// enclosing namespace ([basic.scope.block], [dcl.meaning.general]/3).
-    fn home(&self, d: DeclId) -> Option<([DeclId; 2], bool)> {
+    fn home(&self, d: DeclId) -> Option<(DeclId, bool)> {
         let ast = self.ast;
         let node = ast.decls.get(d);
         if matches!(node.kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
-            let parent = ast.primary_context(ast.semantic_parent(d)?);
-            return Some(([parent; 2], true));
+            return Some((ast.primary_context(ast.semantic_parent(d)?), true));
         }
         if let Some(ns) = kiln_abi::mangle::local_extern_ns(ast, d) {
-            let ns = ast.primary_context(ns);
-            return Some(([ns; 2], true));
+            return Some((ast.primary_context(ns), true));
         }
         let mut c = node.ctx()?;
         let mut direct = true;
@@ -291,18 +288,12 @@ impl<'a> Walk<'a> {
                     // A tag redeclared out of line keeps the written
                     // namespace as its context; its entity is where its
                     // first declaration is ([dcl.meaning.general]).
-                    let written = ast.primary_context(c);
-                    return Some(([ast.enclosing_namespace(d), written], direct));
+                    return Some((ast.enclosing_namespace(d), direct));
                 }
                 DeclKind::LinkageSpec | DeclKind::Export => {}
-                // A structured binding inhabits the scope of its
-                // decomposition declaration ([dcl.struct.bind]).
-                DeclKind::Var if node.kind() == DeclKind::Binding => {}
-                // An unscoped enumerator inhabits the enumeration's scope
-                // ([dcl.enum]/11).
-                DeclKind::Enum if !ast.is_scoped_enum(c) && direct => {
-                    direct = node.kind() == DeclKind::EnumConstant;
-                }
+                // An enumerator, even one an unscoped enumeration declares
+                // in the namespace ([dcl.enum]/11), is declared with its
+                // enumeration, which comes first.
                 DeclKind::Enum
                 | DeclKind::CXXRecord
                 | DeclKind::ClassTemplateSpecialization
@@ -383,7 +374,6 @@ impl<'a> Walk<'a> {
                 | DeclKind::Typedef
                 | DeclKind::TypeAlias
                 | DeclKind::Enum
-                | DeclKind::EnumConstant
                 | DeclKind::CXXRecord
                 | DeclKind::Function
                 | DeclKind::Var

@@ -24051,20 +24051,17 @@ the namespace it inhabits or is a member of a class of:
   declarations are transparent);
 - a block-scope function or `extern` variable inhabits the innermost
   enclosing namespace ([basic.scope.block], [dcl.meaning.general]/3);
-- any other declaration walks its contexts up to a namespace: linkage
-  specifications and export declarations are transparent, a structured
-  binding inhabits the scope of its decomposition declaration, an
-  unscoped enumerator inhabits the enumeration's scope ([dcl.enum]/11),
-  and a class, class template, specialization, function template,
-  variable template, alias template, concept, friend or enumeration in
-  between makes the declaration a member rather than an inhabitant. A
-  declaration in a function, block, requires-expression or parameter
-  scope (other than the block-scope ones above) has no home and is never
-  a member of a namespace;
-- a declaration counts when either its entity's enclosing namespace or
-  its written namespace context is the nominee or nested in it, so a tag
-  redeclared out of line and a friend first declared in a class of the
-  nominee are both found.
+- any other declaration walks its contexts up to a namespace and takes
+  its entity's enclosing namespace (a tag redeclared out of line is where
+  its first declaration is). Linkage specifications and export
+  declarations are transparent. A class, class template, specialization,
+  function template, variable template, alias template, concept, friend
+  or enumeration in between makes the declaration a member rather than
+  a direct inhabitant; that includes an unscoped enumerator, which
+  inhabits the namespace ([dcl.enum]/11) but is declared with its
+  enumeration. A declaration in a function, block, requires-expression
+  or parameter scope (other than the block-scope ones above) has no home
+  and is never a member of a namespace.
 
 The nominee's own openings are not members. A declaration whose entity
 is in `stay` is a hit.
@@ -24074,15 +24071,15 @@ made may still be a staying member. The walk answers
 `Unknown(Unkeyable(d))` for the first such declaration that inhabits the
 nominee (or a nested namespace) directly, when no hit is found, unless the
 declaration cannot be a member a key names: it is not a namespace, namespace alias,
-using-declaration, typedef, alias declaration, enumeration, enumerator, class,
+using-declaration, typedef, alias declaration, enumeration, class,
 function, variable, binding or template; or it is implicit, a friend
 (found only by argument-dependent lookup), of internal linkage, in an
 unnamed namespace, an unnamed class or enumeration without a name for
 linkage (an unnamed unscoped enumeration with an enumerator is not
 exempt), or a specialization, partial specialization, member
 specialization or instantiation, whose template is declared before it. A
-member of a class never makes the answer `Unknown`: it stays with its
-class, which is declared before it. A client that must ask about an
+member of a class or enumeration never makes the answer `Unknown`: it
+stays with its class or enumeration, which is declared before it. A client that must ask about an
 entity without a key passes its `DeclId`. A `Yes` is never withheld for
 an unkeyable declaration, because the hit is a declaration of a staying
 member whatever the others are.
@@ -24123,7 +24120,7 @@ declared and never `No`:
 | member declared only in a later reopening | every declaration is walked |
 | block-scope `extern` or function | inhabits the enclosing namespace |
 | class member | member of a class of the nominee |
-| precompiled, module or stopped-early input | `Unknown`, never `No` |
+| precompiled, module, header-unit or stopped-early input | `Unknown`, never `No` |
 
 A using-directive in the nominee is not an entity and is not reported.
 
