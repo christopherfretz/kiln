@@ -187,7 +187,7 @@ impl<'a> Case<'a> {
         ];
         command.extend(args.iter().map(|a| (*a).to_owned()));
         command.push("unit.cpp".into());
-        let res = run_front_end("kiln++", &command, opts, |fe| summary(fe)).unwrap();
+        let res = run_front_end("kiln++", &command, opts, summary).unwrap();
         assert_eq!((res.errors, res.driver_errors), (0, 0), "{} {compat} {args:?}", self.label);
         res.value.unwrap()
     }
@@ -242,7 +242,7 @@ fn summary(fe: &FrontEnd<'_, '_>) -> Vec<String> {
 }
 
 /// The verdict at the cut: the evidence's A5 set, or the reason kind and
-/// the first blocking hazard's rule, A5 payload, and raising file:line.
+/// the first blocking hazard's rule, A5 payload, and raising `file:line`.
 fn outcome(report: &PlacementHazardReport) -> String {
     match &report.verdict {
         Ok(ev) => format!("ok {:?} a5={:?}", ev.assumptions.tags(), ev.assumed_external_macros),
@@ -412,7 +412,7 @@ fn wp5431_target_without_platform_definition_refused() {
         .expect(
             &[
                 &refused(5, "Unknown(MacroAlias)")[..4],
-                &[r#"discover: err other R4H4GapInclude a5=None unknown=None/None at dem.h:3"#
+                &["discover: err other R4H4GapInclude a5=None unknown=None/None at dem.h:3"
                     .to_owned()],
                 &refused(5, "Unknown(MacroAlias)")[5..],
             ]
@@ -540,11 +540,11 @@ fn wp5431_alias_pasting_arguments_refused() {
         "int pq = p; CHECK(p, q);",
     ).expect(
         &[
-            r#"off: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5"#,
-            r#"allow: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5"#,
+            "off: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5",
+            "allow: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5",
             r#"allow+a7: ok ["A5-external-defs-neutral", "A7-paste-products"] a5=Known({"CHECK"})"#,
-            r#"allow-target: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5"#,
-            r#"discover: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5"#,
+            "allow-target: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5",
+            "discover: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:5",
             "neutral: Unknown(TokenPaste) []",
             "neutral+a6: Unknown(TokenPaste) []",
             "neutral+allow+a6: Unknown(TokenPaste) []",
@@ -561,11 +561,11 @@ fn wp5431_target_pasting_argument_refused() {
         .util("NS_BEGIN\n", "struct p_t {};\nNS_BEGIN\n")
         .arg("-DNDEBUG").expect(
         &[
-            r#"off: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6"#,
-            r#"allow: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6"#,
-            r#"allow+a7: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6"#,
-            r#"allow-target: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6"#,
-            r#"discover: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6"#,
+            "off: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6",
+            "allow: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6",
+            "allow+a7: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6",
+            "allow-target: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6",
+            "discover: err ConditionalArmChangesScope R2UnstableMacro a5=None unknown=None/None at util.h:6",
             "neutral: Unknown(TokenPaste) []",
             "neutral+a6: Unknown(TokenPaste) []",
             "neutral+allow+a6: Unknown(TokenPaste) []",
