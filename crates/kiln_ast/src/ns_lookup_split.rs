@@ -3709,9 +3709,11 @@ impl NamespaceLookupAt<'_, '_> {
     ) -> Self {
         if let Some(split) = &mut self.split {
             split.dangling.extend(directives);
-            // Nominations read during construction are read again.
-            split.written_targets.get_mut().clear();
-            split.renamed.get_mut().clear();
+            // Nominations read during construction (the respellings are
+            // resolved eagerly) are read again.
+            split.clear_lookup_memos();
+            self.last_site.set(None);
+            self.added_conflicts.take();
         }
         self
     }

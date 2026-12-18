@@ -297,6 +297,11 @@ fn respelled_header_directive_proves_the_old_leg() {
                 "{kind}"
             );
         }
+        // The pair independence proof does not cover client respellings.
+        assert_eq!(
+            paired.split_directive_pair_independence(&[], &[]),
+            kiln_driver::SplitOpeningIndependence::Unknown
+        );
     });
 }
 
@@ -392,24 +397,34 @@ fn R(conflict: SplitDirectiveRespellingConflict) -> RequalReason {
     RequalReason::DirectiveRespelling(conflict)
 }
 
-/// An unrooted `acme` at the directive finds the unnamed namespace's own
-/// `acme`, not the moved `::acme`: refused.
+/// An unrooted `acme` at the directive finds the enclosing namespace's own
+/// `acme`, not the moved `::acme`: refused. In an unnamed namespace the
+/// two are also ambiguous from the enclosing scope; in a named one only the
+/// directive's own scope sees the shadowing namespace.
 #[test]
 fn respelling_shadowed_at_the_directive_is_refused() {
-    let kbtest = "#include \"kb.h\"\nnamespace { namespace acme {} using namespace legacy; constexpr bool f(APInt a) { return 1ul == a; } }\n";
-    repro(kbtest, USE, |fe| {
-        let d = directive(fe, "kbtest.h");
-        let acme = [sym(fe, "acme")];
-        let resp = [SplitDirectiveRespelling {
-            directive: d,
-            written: &acme,
-            rooted: false,
-            target: &acme,
-        }];
-        assert_eq!(refusal(respelled(fe, &["kb.h"], &resp), d), R(C::WrongTarget(d)));
-        // Rooted, it finds the moved namespace.
-        assert!(respelled(fe, &["kb.h"], &[to_acme(d, &acme)]).is_ok());
-    });
+    for kbtest in [
+        "#include \"kb.h\"\nnamespace { namespace acme {} using namespace legacy; constexpr bool f(APInt a) { return 1ul == a; } }\n",
+        "#include \"kb.h\"\nnamespace wrap { namespace acme {} using namespace legacy; constexpr bool f(APInt a) { return 1ul == a; } }\nusing wrap::f;\n",
+    ] {
+        repro(kbtest, USE, |fe| {
+            let d = directive(fe, "kbtest.h");
+            let acme = [sym(fe, "acme")];
+            let resp = [SplitDirectiveRespelling {
+                directive: d,
+                written: &acme,
+                rooted: false,
+                target: &acme,
+            }];
+            assert_eq!(
+                refusal(respelled(fe, &["kb.h"], &resp), d),
+                R(C::WrongTarget(d)),
+                "{kbtest}"
+            );
+            // Rooted, it finds the moved namespace.
+            assert!(respelled(fe, &["kb.h"], &[to_acme(d, &acme)]).is_ok(), "{kbtest}");
+        });
+    }
 }
 
 /// `kbtest.h` names the stayer `stays` (from an earlier retained header)
