@@ -8634,6 +8634,79 @@ the multi-pair same-opening, lexical-context, guard-file, and overlap checks
 and preserve the existing single-pair contract unchanged (including
 cross-file guards and unguarded block-scope directives).
 
+Retained-nominee stubs (WP-5433). A pair's guard models only a stub of the
+new root. When every opening of the retained nominee that precedes the
+directive moves, the rooted retained leg names nothing at the directive
+([namespace.udir], [basic.lookup.qual]), and without a stub the session
+refuses (`NsViewError::Unanswerable(directive)` from the projection,
+`RequalReason::NoEvidence` from the session). `with_split_directive_pairs_and_stubs`
+(session, with `_options`; projection
+`NamespaceLookupAt::with_split_directive_pairs_and_stubs`) takes the pairs
+and a slice of `SplitRetainedStub { directive, at, path, id }`: an empty
+opening chain `namespace a { namespace b { } }` the caller writes at `at`,
+spelled by `path` from the global namespace, for the pair whose retained
+directive is `directive`. `id` is the caller's stable plan identity. The
+session has the multi-pair semantics of `with_split_directive_pairs` (the
+split root may be the nominee). No constructor takes both retained-nominee
+stubs and client directive respellings (WP-5432); a client that needs both
+in one session needs a new entry point.
+
+With an accepted stub:
+
+- the stub is an opening of the original nominee chain, the same
+  namespaces that every other old-root opening declares, including later
+  retained openings ([namespace.def.general]);
+- at the directive the retained leg resolves to the original nominee:
+  `split_directive_nominee` and `split_directive_respelling` with the
+  retained spelling answer `NsRef::Real(nominee)`;
+- exact lookups through both legs use the stub's start, so the pair can
+  certify.
+
+The checks below do not depend on the side an opening takes, so
+`split_directive_pair_independence` needs no evidence of its own for a
+stub.
+
+Each stub is refused by name with `RequalReason::DirectivePairs`
+(`NsViewError::InvalidDirectivePairs`) carrying
+`SplitDirectivePairConflict::RetainedStub(directive, reason)`. The
+projection checks, in this order:
+
+- `NoPair`: no pair has `directive` as its retained directive;
+- `Duplicate`: a second stub for the directive, or an `id` equal to
+  another stub's or a guard's;
+- `WrongPath`: the old root is not a member of the global namespace, or
+  `path` does not spell the chain from it to the directive's original
+  nominee, or a namespace of that chain has no opening plan;
+- `InlineNamespace(ns)`: the chain has an inline namespace. A stub written
+  without `inline` could become its first opening once the openings before
+  it move ([namespace.def.inline]);
+- `MacroSite`: `at` is not a file location of the unit;
+- `DifferentOpening`: `at` is in another file or include opening than the
+  directive;
+- `AfterDirective`: `at` does not precede the directive;
+- `NotFileScope`: `at` lies strictly inside a declaration of the global
+  namespace (a namespace opening, a class, a function, a linkage
+  specification, a declaration's tokens or the macro invocations that
+  write them);
+- `PrecedesFirstOpening(ns)`: no opening of `ns` in the unit precedes `at`.
+  With an earlier opening, every lookup of the name at or after `at` in the
+  original unit already finds `ns` ([basic.scope.scope],
+  [basic.lookup.general]), so the stub changes no other lookup: not one that
+  finds another entity of the name through a using-directive or an enclosing
+  scope, nor one that is ambiguous ([namespace.udir]);
+- `ConflictingDeclaration(d)`: the scope that holds the chain's namespace,
+  with its inline set, declares `d` of the same name anywhere in the unit,
+  and `d` is not an opening of that namespace ([basic.scope.scope]).
+
+The session certifies the site in file text first and refuses with the
+same conflict, naming the stub's site: `MacroSite` for a position inside a
+macro invocation, `DifferentOpening`, `NotDeclarationBoundary` for a
+position that placement cannot certify as a member boundary (a `namespace`
+macro active at the site makes the scope structure uncertifiable),
+`NotFileScope` for a boundary inside a namespace opening, and
+`MacroName(component)` when a component of `path` is an active macro at
+the site.
+
 The caller can construct either alternative from the same split and
 ordinary inserted directives. Both alternatives keep every opening and
 segment that the split produces independently of the guard, including empty

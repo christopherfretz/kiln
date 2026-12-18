@@ -55,9 +55,9 @@ pub use exact::{
     QualifierStepProbe, RequalTag, SplitDirectiveId, SplitDirectivePair,
     SplitDirectivePairConflict, SplitDirectiveRespelling, SplitDirectiveRespellingConflict,
     SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
-    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide,
-    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, TerminalStepProbe,
-    is_split_instantiation_backing, split_decl_file_spans,
+    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitRetainedStub,
+    SplitRetainedStubRefusal, SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead,
+    SplitWatchedQuery, TerminalStepProbe, is_split_instantiation_backing, split_decl_file_spans,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 
