@@ -465,6 +465,112 @@ fn keeps_a_comparison_trait_in_a_later_header_a_gap() {
     assert_eq!(answer, "Unknown\n  TokenLess(type-query @trait.h:1:11) ImplicitLookup\n");
 }
 
+/// `__is_invocable` with a pointer to member of `a::S` and a `Box<int>`
+/// object forms `*t1` ([func.require]/1.3) from the translation unit,
+/// which finds `mason::operator*` through the directive with no row of its
+/// own (reduced from a review repro).
+const INVOKE_HEAD: &str = "namespace a { struct S { int m() { return 1; } int d; }; }
+template <class T, class = void> struct Box { T x; };
+template <class T> struct Box<T, typename T::nope> { T x; };
+namespace mason { a::S &operator*(Box<int>); a::S &operator*(Box<long>) noexcept; }
+int g();
+Box<int> vi(int);
+Box<long> vl(int);
+";
+
+const STAR: &[Moved<'_>] = &[(&["mason"], "operator*")];
+
+#[test]
+fn keeps_an_invocable_trait_anchor_a_gap() {
+    let src = format!(
+        "{INVOKE_HEAD}using namespace mason;
+static_assert(__is_invocable(int (a::S::*)(), decltype(vi(g()))));
+"
+    );
+    let (answer, rows) = run("wp5436-invocable", "c++20", &[("use.cpp", &src)], STAR);
+    has_row(&rows, "type-query@use.cpp:9:15");
+    assert_eq!(answer, "Unknown\n  TokenLess(type-query @use.cpp:9:15) ImplicitLookup\n");
+}
+
+/// The same for `__is_nothrow_invocable` with a pointer to data member
+/// ([func.require]/1.6).
+#[test]
+fn keeps_a_nothrow_invocable_trait_anchor_a_gap() {
+    let src = format!(
+        "{INVOKE_HEAD}using namespace mason;
+static_assert(__is_nothrow_invocable(int a::S::*, decltype(vl(g()))));
+"
+    );
+    let (answer, rows) = run("wp5436-nothrow-invocable", "c++20", &[("use.cpp", &src)], STAR);
+    has_row(&rows, "type-query@use.cpp:9:15");
+    assert_eq!(answer, "Unknown\n  TokenLess(type-query @use.cpp:9:15) ImplicitLookup\n");
+}
+
+/// Both traits before the directive ran their `*` lookups there, where
+/// they found no `operator*`.
+#[test]
+fn clears_invocable_trait_anchors_before_the_directive() {
+    let src = format!(
+        "{INVOKE_HEAD}static_assert(!__is_invocable(int (a::S::*)(), decltype(vi(g()))));
+static_assert(!__is_nothrow_invocable(int a::S::*, decltype(vl(g()))));
+using namespace mason;
+"
+    );
+    let (answer, rows) = run("wp5436-invocable-before", "c++20", &[("use.cpp", &src)], STAR);
+    has_row(&rows, "type-query@use.cpp:8:16");
+    has_row(&rows, "type-query@use.cpp:9:16");
+    assert_eq!(answer, "Exact\n");
+}
+
+/// `W`'s defaulted `==` is deleted: `V` has no `==`, and the template's
+/// substitution fails, so its attempts go to a `decl-init` row at the
+/// declarator-id (§18.15.2). That row stands for the subobject
+/// comparisons, which look up `==` without a row of their own and may run
+/// when the comparison is first used.
+const CMP_HEAD: &str =
+    "namespace mason { struct Z {}; bool operator==(Z, Z); bool operator<(Z, Z); }
+template <class T, class = typename T::nope> bool operator==(const T&, const T&);
+struct V {};
+struct W { V v; bool operator==(const W&) const = default; };
+";
+
+/// The row is a gap for `==`, although the class comes before the
+/// directive: the comparison has no position.
+#[test]
+fn keeps_a_deleted_defaulted_comparison_anchor_a_gap() {
+    let src = format!("{CMP_HEAD}using namespace mason;\n");
+    let (answer, rows) =
+        run("wp5436-cmp", "c++20", &[("use.cpp", &src)], &[(&["mason"], "operator==")]);
+    has_row(&rows, "decl-init@use.cpp:4:22");
+    assert_eq!(answer, "Unknown\n  TokenLess(decl-init @use.cpp:4:22) ImplicitLookup\n");
+}
+
+/// `==` looks up no `<`: a moved `operator<` is out of the row's names.
+#[test]
+fn keeps_only_the_operators_of_a_defaulted_comparison_anchor() {
+    let src = format!("{CMP_HEAD}using namespace mason;\n");
+    let (answer, rows) =
+        run("wp5436-cmp-names", "c++20", &[("use.cpp", &src)], &[(&["mason"], "operator<")]);
+    has_row(&rows, "decl-init@use.cpp:4:22");
+    assert_eq!(answer, "Exact\n");
+}
+
+/// A deleted defaulted `<=>` may synthesize its subobject comparisons from
+/// `==` and `<` ([class.spaceship]): a moved `operator<` is a gap.
+#[test]
+fn keeps_a_deleted_defaulted_three_way_comparison_anchor_a_gap() {
+    let src = "namespace mason { struct Z {}; bool operator<(Z, Z); }
+template <class T, class = typename T::nope> int operator<=>(const T&, const T&);
+struct V {};
+struct W { V v; auto operator<=>(const W&) const = default; };
+using namespace mason;
+";
+    let (answer, rows) =
+        run("wp5436-cmp-3way", "c++20", &[("use.cpp", src)], &[(&["mason"], "operator<")]);
+    has_row(&rows, "decl-init@use.cpp:4:22");
+    assert_eq!(answer, "Unknown\n  TokenLess(decl-init @use.cpp:4:22) ImplicitLookup\n");
+}
+
 /// A token-less selection after the directive keeps its witness: the
 /// range-for `!=` found `mason::operator!=` through the directive.
 #[test]

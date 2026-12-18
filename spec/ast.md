@@ -23554,8 +23554,9 @@ that runs where its construct is: the initialization, conversion,
 constructor, structured-binding, range-for and conditional-operator
 selections and the anchor rows below (WP-5436). A selection that may run
 later has no position: a defaulted comparison's member comparisons
-([class.compare.default]), a closure's special members, and a coroutine's
-promise, allocation and await selections.
+([class.compare.default]) and its `decl-init` anchor row, a closure's
+special members, and a coroutine's promise, allocation and await
+selections.
 Two positions in one macro expansion are in the order of their tokens in
 it: each is followed outward through argument and nested expansions until
 both are in one expansion entry. When the order of two positions cannot be
@@ -23596,36 +23597,45 @@ which no directive reaches, or have rows of their own: the construct's
 written names, its substitution and instantiation rows, its conversion,
 constructor, allocation, structured-binding and range-for rows, and the
 unit's lookups in `std` (`ImplicitLookup` below). Such a row is clear,
-neither a witness nor a gap, with three exceptions that look up non-member
-operators without a row:
+neither a witness nor a gap, with these exceptions, which look up
+non-member operators without a row:
 
 - a `decl-init` row at the `:` of an expansion statement. The iterating
   form ([stmt.expand]/5.2) forms `begin + i`, `begin - begin`, `!=`
   (or a rewritten `==`), `++` and `*` on the iterator;
-- a `decl-init` row caused by a defaulted comparison (at its
-  declarator-id). Its subobject comparisons look up its operator, `==`
-  for `!=`, `<=>` for a relational operator, and for `<=>` also the `==`
-  and `<` it may be synthesized from ([class.compare.default],
-  [class.compare.secondary], [class.spaceship]/1). Its lookups run when
-  the comparison is analyzed, not at the declarator-id, so the row has no
-  position;
-- a `type-query` row of a trait that looks up non-member operators:
-  `__is_trivially_equality_comparable` looks up `==` on a class (and on
-  its bases and members), `__builtin_lt_synthesizes_from_spaceship` and
-  its `le`, `gt` and `ge` forms look up their operator and `<=>` on a
-  class or enumeration operand, and `__is_invocable` and
-  `__is_nothrow_invocable` look up `*` on the object of a pointer to
-  member that is not of the member's class ([func.require]/1.2, 1.5), as
-  does `__builtin_invoke`, whose row is at its name.
+- a `decl-init` row caused by a function: the row at the declarator-id
+  of a deleted defaulted comparison, where its subobject comparisons'
+  attempts go (§18.15.2). Those comparisons look up `==` for `==`
+  ([class.eq]), the operator and its rewritten candidates for a secondary
+  comparison (`!=` and `==`; `<`, `<=`, `>` or `>=` and `<=>`,
+  [class.compare.secondary]), and `<=>`, `==` and `<` for `<=>`
+  ([class.spaceship]). They may run when the comparison is first used,
+  so the row has no position. A row of a function that is no comparison
+  operator is read as a lookup of any name (`UnresolvedName`);
+- a `type-query` row of a comparison trait: `__is_trivially_equality_comparable`
+  looks up `==`, and `__builtin_lt_synthesizes_from_spaceship` and its `le`,
+  `gt` and `ge` forms look up their operator and `<=>`, from the translation
+  unit;
+- a `type-query` row of `__is_invocable` or `__is_nothrow_invocable`: for
+  a pointer to member whose object operand is not of its class or a class
+  derived from it, nor a `std::reference_wrapper`, `INVOKE` forms `*t1`
+  ([func.require]/1.3, /1.6), which looks up `*` from the translation unit,
+  as does `__builtin_invoke`, whose row is at its name. Its other forms, `t1.*f` (`.*` is not overloadable) and the call of an
+  object (`operator()` and conversion functions, [over.call.object]), use
+  no non-member lookup.
 
-These three are `ImplicitLookup` gaps when those operator names can reach a
+These are `ImplicitLookup` gaps when those operator names can reach a
 moved declaration. A `type-query` row is read by the keyword spelled at
 its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
-`typeid` complete types, and every other trait forms an initialization,
-assignment or invocation, which uses member lookups and an `=` with no
-non-member candidates ([over.match.oper]/3.2), or looks nothing up. A
-keyword that is none of these keeps the row an `UnresolvedName` lookup of
-any name.
+`typeid` complete types. Every other trait reads types and classes
+(their bits, layout, bases and fields), selects special members as class
+members, or forms an initialization (`__is_constructible`,
+`__is_convertible`, the reference-from-temporary traits), an assignment
+(`__is_assignable`) or a destruction, which look up constructors,
+conversion functions, assignment operators and destructors as class
+members only; `=` has no non-member candidates ([over.match.oper]/3.2).
+A keyword that is none of these keeps the row an `UnresolvedName` lookup
+of any name.
 
 **Trait lookup rows (WP-5437).** The lookups of those traits run inside a
 substitution trial, where no route is recorded, so they have no rows of
@@ -23707,8 +23717,9 @@ every case it cannot settle is a gap:
   qualified lookups in `std`, such as `std::initializer_list` or a
   comparison category, when qualified lookup in `std` follows the
   directive and the directive reaches a moved declaration, and the
-  operator lookups of an expansion statement or a comparison trait (anchor
-  rows, above), on the anchor row, when the directive reaches a moved
+  operator lookups of an expansion statement, a deleted defaulted
+  comparison, a comparison trait or an invocability trait (anchor rows,
+  above), on the anchor row, when the directive reaches a moved
   declaration of one of their operator names. No directive
   brings an allocation function, because those are global
   ([basic.stc.dynamic.general]).
