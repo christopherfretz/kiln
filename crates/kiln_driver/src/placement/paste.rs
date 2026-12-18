@@ -99,11 +99,14 @@ pub struct MacroNamePresence {
 /// Command-local status of a product spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MacroNameStatus {
-    /// No macro evidence in a complete command.
+    /// No macro evidence in a complete command. Never answered for a
+    /// command with a preprocessing error or whose preprocessing stopped
+    /// early at a fatal error (WP-5424).
     Absent,
     /// The name cannot be treated as absent.
     Present(MacroNamePresence),
-    /// An incomplete record or a test that cannot be replayed.
+    /// An incomplete record, a command whose text was not all read, or a
+    /// test that cannot be replayed.
     Unknown(UnknownNeutralityReason),
 }
 

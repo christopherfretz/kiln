@@ -613,6 +613,16 @@ pub enum UnknownNeutralityReason {
     OpaqueDefinition,
     /// A conditional test may have manufactured the queried name.
     DerivedTest,
+    /// The command had a preprocessing error
+    /// ([`kiln_pp::PpRecord::has_preprocessing_error`]): the record need not
+    /// show every definition the command's text would make (WP-5424).
+    PreprocessingError,
+    /// Preprocessing stopped early at a fatal error (the error limit,
+    /// `-Wfatal-errors`, any fatal diagnostic;
+    /// [`kiln_pp::PpRecord::stopped_early`]): the record does not show the
+    /// rest of the main file or the files it would include, so a
+    /// definition, `#undef` or `#include` there is unseen (WP-5424).
+    StoppedEarly,
 }
 
 /// Per-command head-neutrality verdict for one queried external macro name
@@ -1411,6 +1421,16 @@ pub fn placement_hazards_in(
 /// [`ExternalMacroNeutrality::Unknown`] with
 /// [`UnknownNeutralityReason::IncompleteRecord`] otherwise.
 ///
+/// A command whose text was not all read never answers
+/// [`ExternalMacroNeutrality::HeadNeutral`]: after a preprocessing error it
+/// answers [`UnknownNeutralityReason::PreprocessingError`], and when
+/// preprocessing stopped early at a fatal error
+/// [`UnknownNeutralityReason::StoppedEarly`] (a record gap answers
+/// [`UnknownNeutralityReason::IncompleteRecord`] first) where it would
+/// answer `HeadNeutral`. An answer that is already `Unknown` keeps its
+/// reason, and a [`ExternalMacroNeutrality::NonNeutral`] witness from a
+/// definition the command read still takes precedence (WP-5424).
+///
 /// Uses default options (A6 OFF): any never-entered skipped `#include`
 /// (including inside a skipped conditional arm or false `#if __has_include`)
 /// returns [`ExternalMacroNeutrality::Unknown`] with
@@ -1440,6 +1460,11 @@ pub fn external_macro_neutrality(
 /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] and every waived
 /// [`WaivedArmTarget::SkippedInclude`] site in
 /// [`ExternalMacroNeutralityEvidence::assumed_observed_arms`].
+///
+/// A command whose text was not all read never answers
+/// [`ExternalMacroNeutrality::HeadNeutral`] under any option set: it
+/// answers as [`external_macro_neutrality`] describes, with no assumptions
+/// and no waived sites (WP-5424).
 #[must_use]
 pub fn external_macro_neutrality_with_options(
     ast: &Ast,
@@ -1957,7 +1982,10 @@ impl crate::front_end::FrontEnd<'_, '_> {
     /// compile command (spec/ast.md §4.3.1, WP-5278). Returns
     /// [`ExternalMacroNeutrality::Unknown`] with
     /// [`UnknownNeutralityReason::IncompleteRecord`] when the run did not
-    /// request a full preprocessing record.
+    /// request a full preprocessing record, and never
+    /// [`ExternalMacroNeutrality::HeadNeutral`] for a command whose text was
+    /// not all read (a preprocessing error, a stop at a fatal error; see
+    /// [`external_macro_neutrality`], WP-5424).
     #[must_use]
     pub fn external_macro_neutrality(&self, name: &str) -> ExternalMacroNeutrality {
         let Some(pp) = self.pp.record() else {

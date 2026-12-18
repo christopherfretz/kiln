@@ -21862,6 +21862,23 @@ fn macro_neutrality_record_complete(pp: &PpRecord) -> bool {
         && !pp.incs().iter().any(|inc| inc.outcome == IncOutcome::Imported)
 }
 
+/// Why a command cannot prove a name head-neutral or absent at all: its
+/// text was not all read (WP-5424). A record gap reports
+/// [`UnknownNeutralityReason::IncompleteRecord`] first, then a
+/// preprocessing error, then a stop at a fatal error (the order of
+/// `file_entry_liveness`). `None` for a complete, error-free unit.
+pub(super) fn unit_unread_reason(pp: &PpRecord) -> Option<UnknownNeutralityReason> {
+    if !pp.has_preprocessing_error() && !pp.stopped_early() {
+        None
+    } else if !macro_neutrality_record_complete(pp) {
+        Some(UnknownNeutralityReason::IncompleteRecord)
+    } else if pp.has_preprocessing_error() {
+        Some(UnknownNeutralityReason::PreprocessingError)
+    } else {
+        Some(UnknownNeutralityReason::StoppedEarly)
+    }
+}
+
 /// Per-command external-macro head-neutrality query with default options
 /// (A6 OFF; spec/ast.md §4.3.1, WP-5278 / WP-5282).
 pub(crate) fn external_macro_neutrality(
@@ -21900,8 +21917,49 @@ impl<'a> MaybeCachedArms<'a> {
 /// Per-command external-macro head-neutrality query accepting caller opt-in
 /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
 /// (spec/ast.md §4.3.1, WP-5282).
-#[allow(clippy::too_many_lines)]
+///
+/// A unit whose text was not all read (a preprocessing error, or a stop at
+/// a fatal error) never answers `HeadNeutral`, whatever route proved it:
+/// an unread definition, `#undef` or `#include` could change it, so the
+/// answer is `Unknown` with [`unit_unread_reason`], with no assumption or
+/// receipt. An answer that is already `Unknown` keeps its own reason and
+/// provenance. A `NonNeutral` witness stands: it is built only from
+/// definitions in the record, which the command read, and such a definition
+/// is a definition of the command whatever follows it (WP-5424).
 pub(crate) fn external_macro_neutrality_with_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    name: &str,
+    options: &PlacementOptions,
+) -> ExternalMacroNeutralityEvidence {
+    let evidence = neutrality_with_options_read(ast, sm, pp, name, options);
+    match unit_unread_reason(pp) {
+        Some(reason) if evidence.verdict == ExternalMacroNeutrality::HeadNeutral => {
+            let verdict = ExternalMacroNeutrality::Unknown(reason);
+            ExternalMacroNeutralityEvidence {
+                unknown_provenance: provenance::neutrality(
+                    ast,
+                    sm,
+                    Some(pp),
+                    name,
+                    options,
+                    &verdict,
+                ),
+                verdict,
+                assumptions: PlacementAssumptions::NONE,
+                assumed_observed_arms: AssumedObservedArms::None,
+                assumed_paste_products: AssumedPasteProducts::None,
+            }
+        }
+        _ => evidence,
+    }
+}
+
+/// [`external_macro_neutrality_with_options`] over what the record shows,
+/// before the unread-unit gate.
+#[allow(clippy::too_many_lines)]
+fn neutrality_with_options_read(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,

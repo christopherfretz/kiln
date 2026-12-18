@@ -21,6 +21,7 @@ use super::{
     UnknownNeutralityReason, check_skipped_inclusions_for_neutrality, collect_entered_files,
     has_live_never_entered_header, is_fixed_builtin_macro, is_pp_cond_builtin_op, is_scope_keyword,
     is_type_head_keyword, lex_paste, macro_neutrality_record_complete, simple_hazard, site_of_span,
+    unit_unread_reason,
 };
 
 #[derive(Default)]
@@ -1080,10 +1081,14 @@ pub(super) fn enabled<'a>(
 }
 
 /// Return the direct paste sites and products for this command. Missing or
-/// incomplete Full records never return a closed set.
+/// incomplete Full records, and units whose text was not all read (a
+/// preprocessing error, a stop at a fatal error), never return a closed set.
 #[must_use]
 pub fn paste_closure(ast: &Ast, sm: &SourceManager, pp: &PpRecord, name: &str) -> PasteClosure {
-    if pp.scope() != PpRecordScope::Full || !macro_neutrality_record_complete(pp) {
+    if pp.scope() != PpRecordScope::Full
+        || !macro_neutrality_record_complete(pp)
+        || unit_unread_reason(pp).is_some()
+    {
         return PasteClosure::default();
     }
     query(ast, sm, pp).and_then(|q| q.closures.get(name).cloned()).unwrap_or_default()
@@ -1114,6 +1119,12 @@ pub fn macro_name_status(
         ];
     };
     let entered = collect_entered_files(pp);
+    // A unit whose text was not all read proves no absence. Nor does it
+    // give a `Present` witness: the inventory scans whole entered buffers,
+    // so a witness could come from text past the stop that was never
+    // preprocessed. Only builtin presence and `Unknown` answers stand
+    // (WP-5424).
+    let unread = unit_unread_reason(pp).map(|reason| plain(MacroNameStatus::Unknown(reason)));
     let absent = if index.taint {
         plain(MacroNameStatus::Unknown(UnknownNeutralityReason::DerivedTest))
     } else if has_live_never_entered_header(pp, &entered) {
@@ -1149,9 +1160,11 @@ pub fn macro_name_status(
                     true,
                 )))
             } else if let Some(p) = index.names.get(name) {
-                plain(MacroNameStatus::Present(p.clone()))
+                unread.clone().unwrap_or_else(|| plain(MacroNameStatus::Present(p.clone())))
             } else if index.paste_sites.can_form(name) {
                 plain(MacroNameStatus::Unknown(UnknownNeutralityReason::DerivedTest))
+            } else if let (Some(unread), MacroNameStatus::Absent) = (&unread, &absent.verdict) {
+                unread.clone()
             } else {
                 absent.clone()
             }

@@ -3376,6 +3376,37 @@ The position must satisfy each step in order.
        conditional arms and false `#if __has_include(...)` groups), an opaque
        builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
        record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+       **A unit whose text was not all read (WP-5424):** a command with a
+       preprocessing error (`PpRecord::has_preprocessing_error`) answers
+       `Unknown(PreprocessingError)`, and a command whose preprocessing
+       stopped early (`PpRecord::stopped_early`: the parser stopped reading
+       tokens at a fatal error, such as the error limit, `-Wfatal-errors` or
+       any fatal diagnostic, so the rest of the main file and what it would
+       include were never preprocessed) answers `Unknown(StoppedEarly)`; a
+       record gap above reports `IncompleteRecord` first, then
+       `PreprocessingError`, then `StoppedEarly` (the order of
+       `file_entry_liveness`). Such a command never answers `HeadNeutral`,
+       including proven absence, under any `PlacementOptions`: the gate is
+       applied to the query's one result, so a `HeadNeutral` from any route
+       (A5, A6 or A7 credit included) becomes `Unknown` with that reason and
+       carries no assumption, waived site or paste receipt. An answer that
+       is already `Unknown` keeps its own reason and provenance (such as the
+       `#include` site of a missing header, `NeverEnteredHeader`); it was
+       not certified, and the unit's reason would hide the more specific
+       one. A `NonNeutral` witness stands: it is built only from
+       definitions in the record, which the command read (before the stop,
+       if any), and such a definition is a definition of the command
+       whatever the unread text holds (a definition read before an unread
+       `#undef` still counts; an unread definition is never seen).
+       `macro_name_status` likewise answers `Unknown` with the same reason
+       instead of `Absent`, and instead of a `Present` witness other than a
+       builtin, since its inventory scans whole entered buffers and could
+       name a definition past the stop that was never preprocessed; its
+       other `Unknown` answers stand. `paste_closure` reports no product set
+       for such a command (the product scan also reads whole buffers). The
+       `FrontEnd` methods answer as the free functions, and
+       `with_imported_unknown` carries the reason into a merged answer like
+       any other `Unknown`;
        Each replacement-list call can discharge a paste when its sole raw
        argument is exactly one preprocessing-number token. Every recorded
        definition of the helper must have one non-variadic parameter and just
@@ -4770,13 +4801,17 @@ The position must satisfy each step in order.
    and preserves the receipt. The two full-record queries also have
    `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
    a witness, or `Unknown` for incomplete evidence, unexamined headers or
-   a possible derived test. In the absence of a stronger presence witness,
+   a possible derived test; a command with a preprocessing error or whose
+   preprocessing stopped early answers `Unknown(PreprocessingError)` or
+   `Unknown(StoppedEarly)` instead of `Absent` or a non-builtin `Present`
+   (WP-5424). In the absence of a stronger presence witness,
    a name that can be formed by a test site's pieces, or an incomplete
    conditional reach proof under A1, gives `Unknown(DerivedTest)`.
    A6 can cover never-entered skipped includes with
    the same receipt as external neutrality. `paste_closure` reports every
    direct site in the command and its products or failure. Its product
-   set is unavailable if any site fails. The options-aware external
+   set is unavailable if any site fails, and for a command whose text was
+   not all read (WP-5424). The options-aware external
    neutrality query can discharge `TokenPaste` only for a regular name
    closed at every site of the command, with the same A7 evidence.
    Other neutrality obligations continue to apply.
