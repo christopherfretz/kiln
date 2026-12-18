@@ -8547,6 +8547,41 @@ nominating the part disqualifies it. Later textual openings are included.
 An unproved placement or nomination refuses, as do bounded projections,
 imported module inputs, and restored PCH prefixes.
 
+`split_retained_emptiness(nominee)` (WP-5428) checks the other side: that
+nothing of namespace `nominee` (any opening of it) stays in its retained part
+across the complete observing translation unit. It reports, in this order:
+
+- `Forwarder(i)`: a forwarder installed in the retained part;
+- `AddedDirective(id)`: an added or guarded directive placed in the retained
+  part or nominating it;
+- `Declaration(d)`: a declaration of any kind placed in the retained part,
+  including a namespace alias, a written using-directive, a
+  using-declaration, and declarations inside linkage specifications and
+  export blocks, in any opening, file or header of the unit;
+- `Declaration(opening)`: a nested namespace opening (inline or not) with a
+  retained segment;
+- `Declaration(opening)`: any retained opening, segment or reopening of the
+  namespace itself, even an empty one.
+
+`Empty` means the edited unit has no retained namespace of that name, so no
+lookup can find it. The answer is the projection's own test, not a parallel
+one: a written using-directive or namespace alias is read by a respelling as
+nominating a wholly moved namespace (`respelled_directives`,
+`split_directive_renamed`, `projected_respell_target`) only when this proof
+is `Empty`. A client that respells such a directive to the moved namespace
+(for example `using namespace sys::fs;` to `using namespace ::acme::sys::fs;`)
+uses `Ok(Empty)` as its guard; `split_nominee_emptiness` answers for the
+moved counterpart instead. Out-of-line definitions, explicit specializations
+and friend redeclarations written outside the namespace's openings belong to
+the entity they redeclare ([namespace.memdef], [temp.expl.spec]) and project
+with it; a class whose friend declaration introduces a member is itself a
+declaration placed in the opening that holds it. The proof refuses for a
+site-bounded projection, a unit that imports a module, an opening of the
+namespace without an opening plan (a namespace outside the renamed one), and
+a member whose placement across a cut is unproved. Under a module import a
+written directive is therefore no longer read as nominating a wholly moved
+namespace.
+
 `retained_namespace_lookup` replays a namespace qualifier, an alias target
 or an unqualified namespace member at the written site under the complete
 post-edit directive set through the exact split lookup engine. The role and

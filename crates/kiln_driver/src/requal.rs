@@ -1024,6 +1024,38 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         self.edited_lookup()?.split_nominee_emptiness(retained).map_err(lookup_refusal)
     }
 
+    /// Proves that nothing of namespace `nominee` (any opening of it) stays
+    /// in its retained part across this observing unit: no forwarder, added
+    /// directive, declaration, alias, using-directive or using-declaration,
+    /// nested namespace opening, opening, segment or reopening (WP-5428).
+    /// `Ok(SplitNomineeEmptiness::Empty)` is the contractual guard for
+    /// respelling a written directive to the wholly moved namespace: the
+    /// session reads a directive as nominating the moved namespace
+    /// ([`Self::respelled_directives`], [`projected_respell_target`]) only
+    /// when this answer is `Empty`, by calling the same check.
+    ///
+    /// # Errors
+    /// The session is not a split session, the unit imports a module, an
+    /// opening of `nominee` is outside the renamed namespace, or a member's
+    /// placement cannot be established.
+    pub fn split_retained_emptiness(
+        &self,
+        nominee: DeclId,
+    ) -> Result<SplitNomineeEmptiness, RequalReason> {
+        self.edited_lookup()?.split_retained_emptiness(nominee).map_err(lookup_refusal)
+    }
+
+    /// The number of retained-emptiness walks the edited lookup has run, and
+    /// the number of primaries whose proof it holds now. Test support.
+    ///
+    /// # Errors
+    ///
+    /// Refuses when the edited lookup cannot be built.
+    #[doc(hidden)]
+    pub fn split_retained_proof_walks(&self) -> Result<(u32, usize), RequalReason> {
+        Ok(self.edited_lookup()?.split_retained_proof_walks())
+    }
+
     /// Replays a retained written namespace qualifier or namespace-alias
     /// target in this split alternative, including every winning nomination
     /// and a [`RetainedLookupOutcome`] classification relative to the pre-edit
