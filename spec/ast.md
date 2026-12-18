@@ -24179,9 +24179,9 @@ is found. Exempt are declarations a key cannot name:
 - a member of a class or enumeration: it stays with its class or
   enumeration, which is declared before it. Some members have no key: a
   member function template whose parameter is the type of a lambda in an
-  unevaluated operand, and, in LLVM's `STLExtras.h`, the member function
-  templates `begin_impl` of the class template `zippy`, which without
-  this exemption made every LLVM unit below `Unknown` for `llvm`. An unscoped enumerator is
+  unevaluated operand, and member function templates of some real-code
+  class templates (reduced from real code), which without this exemption
+  made every unit of a large code base `Unknown` for its root namespace. An unscoped enumerator is
   matched by its key like any declaration, and its enumeration is the
   declaration that must have one.
 
@@ -24193,8 +24193,8 @@ withheld for an unkeyable declaration, because the hit is a declaration
 of a staying member whatever the others are. Some namespace-scope
 declarations of real code have no key: in the GCC 14 `<new>`, the deleted
 `std::launder` overload for a function pointer with a value-dependent
-`noexcept` gives `Unknown(Unkeyable)` for `std`. In four LLVM units
-(below) no declaration under `llvm` was unkeyable.
+`noexcept` gives `Unknown(Unkeyable)` for `std`. In four units of a large
+code base (below) no declaration under its root namespace was unkeyable.
 
 **Incomplete units.** These come first, in this order, and override a
 hit, because a missing declaration could come before it:
@@ -24239,14 +24239,11 @@ A using-directive in the nominee is not an entity and is not reported.
 **Cost.** One pass over the declarations. Homes of namespaces are
 memoized; keys are made once per entity and only for declarations in or
 below the nominee, and only when `keys` is non-empty. In a debug build
-with `llvm` as the nominee and one key that matches nothing (every
-declaration under `llvm` keyed), the query took 47 ms on LLVM
-`lib/Support/APInt.cpp` (69k declarations), 53 ms on
-`unittests/Support/KnownBitsTest.cpp` (112k), 0.8 to 1.3 s on
-`lib/IR/Verifier.cpp` (289k) and 1.3 to 1.5 s on
-`lib/Transforms/InstCombine/InstructionCombining.cpp` (401k) over
-repeated runs on a shared host, and 10 to 66 ms with an empty set. All
-four answered `No`.
+on four units of a large C++ code base (69k to 401k declarations), with
+its root namespace as the nominee and one key that matches nothing (every
+declaration under it keyed), the query took 47 ms to 1.5 s over repeated
+runs on a shared host, and 10 to 66 ms with an empty set. All four
+answered `No`.
 
 The tests are in `using_declaration_routes/stay_declarations.rs`.
 
