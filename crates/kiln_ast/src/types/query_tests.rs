@@ -8,7 +8,7 @@ use super::kinds::{BuiltinType, Quals, TypeFlags, TypeKind};
 use super::layout::TargetTypes;
 use super::node::{ConstArray, Key, Shape, shape};
 
-use crate::ids::{DeclId, ExprId, QualType, RawId, TypeId};
+use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, TypeId};
 
 /// The pre-WP-655 bodies, kept as the reference.
 mod reference {
@@ -314,10 +314,13 @@ fn alias_converted_info_tracks_written_defaults_and_snap() {
         c.arg_list(&[TemplateArg::profile(profile), TemplateArg::ty(QualType::INT)]);
     let converted = c.canonical_args(converted_raw);
     let spec = c.template_specialization(tmpl, written, Some(ttp), true);
-    c.note_alias_converted(spec.ty(), written, converted, 1);
+    // WP-5440: the written expression and the default as substituted.
+    let spelled =
+        c.arg_list(&[TemplateArg::expr(expr, Some(profile)), TemplateArg::ty(QualType::INT)]);
+    c.note_alias_converted(spec.ty(), written, converted, spelled, 1);
 
     let info = c.alias_converted_info(spec.ty()).expect("substituted alias");
-    assert_eq!(info, AliasConvertedArgs { args: converted, written: 1 });
+    assert_eq!(info, AliasConvertedArgs { args: converted, written: 1, spelled });
     assert_eq!(c.alias_converted(spec.ty(), written), converted);
     let elems = c.args(info.args);
     assert_eq!(elems.len(), 2);
@@ -327,16 +330,28 @@ fn alias_converted_info_tracks_written_defaults_and_snap() {
     // 2. Trailing empty pack is never considered defaulted, even past `written`.
     let empty_pack = TemplateArg::pack(c.arg_list(&[]));
     assert!(!info.is_defaulted(1, empty_pack));
-    assert!(!AliasConvertedArgs { args: converted, written: 0 }.is_defaulted(0, empty_pack));
+    let none = AliasConvertedArgs { args: converted, written: 0, spelled: ArgListId::EMPTY };
+    assert!(!none.is_defaulted(0, empty_pack));
 
     // 3. All-written canonical alias omits map entry but reconstructs full info.
     let all_written =
         c.arg_list(&[TemplateArg::ty(QualType::INT), TemplateArg::ty(QualType::LONG)]);
     let spec_all = c.template_specialization(tmpl, all_written, Some(QualType::INT), true);
-    c.note_alias_converted(spec_all.ty(), all_written, all_written, 2);
+    c.note_alias_converted(spec_all.ty(), all_written, all_written, all_written, 2);
     assert_eq!(c.alias_converted_entry(spec_all.ty()), None);
     let info_all = c.alias_converted_info(spec_all.ty()).expect("all-written alias");
-    assert_eq!(info_all, AliasConvertedArgs { args: all_written, written: 2 });
+    assert_eq!(
+        info_all,
+        AliasConvertedArgs { args: all_written, written: 2, spelled: all_written }
+    );
+
+    // 3b. WP-5440: all written and canonical, but spelled otherwise (a
+    // written argument the conversion replaced): the entry is stored.
+    let as_written = c.arg_list(&[TemplateArg::ty(QualType::INT), TemplateArg::expr(expr, None)]);
+    let spec_sp = c.template_specialization(tmpl, all_written, Some(QualType::LONG), true);
+    c.note_alias_converted(spec_sp.ty(), all_written, all_written, as_written, 2);
+    let info_sp = AliasConvertedArgs { args: all_written, written: 2, spelled: as_written };
+    assert_eq!(c.alias_converted_entry(spec_sp.ty()), Some(info_sp));
     assert!(!info_all.is_defaulted(0, c.args(info_all.args)[0]));
     assert!(!info_all.is_defaulted(1, c.args(info_all.args)[1]));
 
@@ -360,5 +375,6 @@ fn alias_converted_info_tracks_written_defaults_and_snap() {
     assert_eq!(restored.alias_converted_info(spec.ty()), Some(info));
     assert_eq!(restored.alias_converted_info(qspec.ty()), Some(info));
     assert_eq!(restored.alias_converted_info(spec_all.ty()), Some(info_all));
+    assert_eq!(restored.alias_converted_info(spec_sp.ty()), Some(info_sp));
     assert_eq!(restored.alias_converted_info(unsub.ty()), None);
 }

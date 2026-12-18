@@ -347,9 +347,12 @@ impl Snap for TypeContext {
         let nns = crate::ast::timed(r, "TypeContext.nns")?;
         let args: ArgTable = crate::ast::timed(r, "TypeContext.args")?;
         if alias_converted.iter().any(|(&spec, &info)| {
+            let len = |l: ArgListId| args.lists[l.index() as usize].len;
             spec.index() as usize >= store.nodes.len()
                 || info.args.index() as usize >= args.lists.len()
-                || usize::from(info.written) > args.lists[info.args.index() as usize].len as usize
+                || info.spelled.index() as usize >= args.lists.len()
+                || usize::from(info.written) > len(info.args) as usize
+                || info.spelled != ArgListId::EMPTY && len(info.spelled) != len(info.args)
         }) {
             return Err(r.invalid::<Self>("alias_converted entry out of range"));
         }

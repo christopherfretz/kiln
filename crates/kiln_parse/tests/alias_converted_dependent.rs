@@ -2,7 +2,8 @@
 //! full canonical converted argument tuple and first-default index for
 //! dependent alias template specialization sites as well as non-dependent ones
 //! ([temp.alias]/2, [temp.arg.general]/9, spec/ast.md §18.14.13,
-//! spec/sema-templates.md §4.10).
+//! spec/sema-templates.md §4.10), and since WP-5440 the spelled form of the
+//! same positions (`AliasConvertedArgs::spelled`).
 
 use std::sync::Arc;
 
@@ -706,5 +707,232 @@ template<class V> using u4 = v_t<V, sizeof(V)>;
             .subst_key_of(SubstKind::DefaultArg, v_t, prefix2_u4, params[2].raw())
             .unwrap_or_else(|| panic!("compat={compat} u4: slot 2 DefaultArg key must match"));
         assert_eq!(key_u3, key_u4, "compat={compat}: same canonical prefix yields same key");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WP-5440: `AliasConvertedArgs::spelled` keeps the converted arguments as the
+// source spelled them (spec/ast.md §18.14.13): a written value argument stays
+// the template-id's own expression (never its converted value), and a
+// defaulted `decltype` keeps its operand, while canonical-only parts stay
+// visible and a really changed spelling still differs.
+// ---------------------------------------------------------------------------
+
+const SPELLED_DECLS: &str = "\
+// reduced from real code
+template<class T> T &&value();
+template<class T> T as(T);
+template<unsigned long N, class T> struct Alt { using type = T; };
+template<unsigned long N, class T> using alt_t = typename Alt<N, T>::type;
+template<unsigned long N, class V, class A = decltype(as(value<V>())), class T = alt_t<N, A>>
+using get_t = T;
+namespace old { constexpr int zero = 0; }
+namespace fresh { constexpr int zero = 0; }
+";
+
+/// The `get_t` alias specializations under declaration `holder`'s type (a
+/// function template's or an alias template's pattern), in source order of
+/// first appearance.
+fn get_t_specs(ast: &Ast, holder: &str, kind: DeclKind) -> Vec<TypeId> {
+    let get_t = ast.first(find_decl(ast, "get_t", DeclKind::TypeAliasTemplate));
+    let d = find_decl(ast, holder, kind);
+    let q = match kind {
+        DeclKind::TypeAliasTemplate => {
+            let pat = ast.template_info(ast.first(d)).and_then(|i| i.pattern).expect("pattern");
+            ast.decls.typedef(pat).expect("typedef").underlying
+        }
+        DeclKind::FunctionTemplate => {
+            let pat = ast.template_info(ast.first(d)).and_then(|i| i.pattern).expect("pattern");
+            ast.decls.get(pat).ty().expect("function type")
+        }
+        _ => ast.decls.typedef(d).expect("typedef").underlying,
+    };
+    let mut out = Vec::new();
+    collect_alias_specs(ast, q, get_t, &mut out);
+    out
+}
+
+struct Spelled {
+    canonical: String,
+    spelled: String,
+    kinds: Vec<&'static str>,
+}
+
+fn arg_kind(ast: &Ast, a: kiln_ast::types::TemplateArg) -> &'static str {
+    match a.view() {
+        ArgView::Type(q) => match ast.types.view(q.ty()) {
+            TypeView::Decltype { .. } => "decltype",
+            TypeView::DependentDecltype(_) => "dependent-decltype",
+            _ => "type",
+        },
+        ArgView::Expr { .. } => "expr",
+        ArgView::Value { .. } => "value",
+        ArgView::Profile(_) => "profile",
+        ArgView::Pack(_) => "pack",
+        _ => "other",
+    }
+}
+
+fn spelled_of(ast: &Ast, spec: TypeId) -> Spelled {
+    let names = kiln_ast::dump::AstNames::new(ast);
+    let info = ast.types.alias_converted_info(spec).expect("alias_converted_info");
+    let (mut canonical, mut spelled) = (String::new(), String::new());
+    kiln_ast::types::write_arg_list(&ast.types, &names, info.args, &mut canonical);
+    kiln_ast::types::write_arg_list(&ast.types, &names, info.spelled, &mut spelled);
+    let kinds = ast.types.args(info.spelled).iter().map(|&a| arg_kind(ast, a)).collect();
+    assert_eq!(
+        ast.types.args(info.spelled).len(),
+        ast.types.args(info.args).len(),
+        "spelled and converted positions align"
+    );
+    Spelled { canonical, spelled, kinds }
+}
+
+/// The brief's shape without `<variant>`: a dependent `get_t<0, V>` reached
+/// through a function template (its declaration and an instantiation from a
+/// call) keeps the written `0` and the default's `decltype` operand, where the
+/// canonical record holds the value `0` and an operand-less dependent decltype.
+#[test]
+fn dependent_alias_spelled_keeps_written_value_and_decltype_operand() {
+    let src = format!(
+        "{SPELLED_DECLS}\
+template<class V> get_t<0, V> pick(V v);
+int use() {{ return pick(1); }}
+"
+    );
+    for compat in [19u32, 22u32] {
+        let ast = parse_with_keys(&src, compat);
+        let specs = get_t_specs(&ast, "pick", DeclKind::FunctionTemplate);
+        assert_eq!(specs.len(), 1, "compat={compat}");
+        let info = ast.types.alias_converted_info(specs[0]).expect("info");
+        let conv = ast.types.args(info.args);
+        assert_eq!(value_u128(&ast, conv[0]), Some(0), "compat={compat}: canonical value 0");
+        assert_eq!(arg_kind(&ast, conv[2]), "dependent-decltype", "compat={compat}");
+        let s = spelled_of(&ast, specs[0]);
+        assert_eq!(s.kinds, ["expr", "type", "decltype", "type"], "compat={compat}: {}", s.spelled);
+        assert!(s.spelled.starts_with("<0, V, decltype(as(value<V>()))"), "{}", s.spelled);
+        // Canonical-only parts stay in `args`, untouched.
+        assert!(s.canonical.starts_with("<0, type-parameter-0-0"), "{}", s.canonical);
+    }
+}
+
+/// Twins: the same canonical tuple spelled through two namespaces (a moved
+/// namespace) or two macros keeps two different spelled lists, so a real
+/// spelling change is still visible; an identical spelling (and a different
+/// order of the uses in the unit) gives an identical spelled list.
+#[test]
+fn alias_spelled_changes_only_with_the_spelling() {
+    let src = format!(
+        "{SPELLED_DECLS}\
+#define ZERO_A old::zero
+#define ZERO_B fresh::zero
+template<class V> get_t<old::zero, V> via_old(V v);
+template<class V> get_t<fresh::zero, V> via_fresh(V v);
+template<class V> get_t<ZERO_A, V> via_macro_a(V v);
+template<class V> get_t<ZERO_B, V> via_macro_b(V v);
+template<class V> get_t<0, V> lit_a(V v);
+template<class V> get_t<0, V> lit_b(V v);
+"
+    );
+    let reordered = format!(
+        "{SPELLED_DECLS}\
+template<class V> get_t<0, V> lit_b(V v);
+int u() {{ return lit_b(1); }}
+template<class V> get_t<0, V> lit_a(V v);
+"
+    );
+    for compat in [19u32, 22u32] {
+        let ast = parse_with_keys(&src, compat);
+        let one = |name: &str| {
+            let specs = get_t_specs(&ast, name, DeclKind::FunctionTemplate);
+            assert_eq!(specs.len(), 1, "compat={compat} {name}");
+            spelled_of(&ast, specs[0])
+        };
+        let (o, f, ma, mb, la, lb) = (
+            one("via_old"),
+            one("via_fresh"),
+            one("via_macro_a"),
+            one("via_macro_b"),
+            one("lit_a"),
+            one("lit_b"),
+        );
+        for s in [&o, &f, &ma, &mb] {
+            assert_eq!(s.canonical, la.canonical, "compat={compat}: one canonical tuple");
+            assert_eq!(s.kinds[0], "expr", "compat={compat}: {}", s.spelled);
+        }
+        assert!(o.spelled.starts_with("<old::zero, "), "{}", o.spelled);
+        assert!(f.spelled.starts_with("<fresh::zero, "), "{}", f.spelled);
+        assert_ne!(o.spelled, f.spelled, "compat={compat}: moved namespace still differs");
+        assert_ne!(ma.spelled, mb.spelled, "compat={compat}: changed macro still differs");
+        assert_eq!(la.spelled, lb.spelled, "compat={compat}: same spelling, same record");
+
+        let other = parse_with_keys(&reordered, compat);
+        for name in ["lit_a", "lit_b"] {
+            let specs = get_t_specs(&other, name, DeclKind::FunctionTemplate);
+            let s = spelled_of(&other, specs[0]);
+            assert_eq!(s.spelled, la.spelled, "compat={compat} {name}: unit order");
+            assert_eq!(s.kinds, la.kinds, "compat={compat} {name}: unit order");
+        }
+    }
+}
+
+/// Twins: a non-dependent site, a site nested in another alias, an explicit
+/// third argument, and a trailing pack (dependent and non-dependent).
+#[test]
+fn alias_spelled_non_dependent_nested_explicit_and_pack_sites() {
+    let src = format!(
+        "{SPELLED_DECLS}\
+using fixed = get_t<0, int>;
+template<class V> using outer = get_t<0, V>;
+template<class V> outer<V> through_outer(V v);
+template<class V> get_t<0, V, decltype(as(value<V>()))> third(V v);
+template<unsigned long N, class... Ts> using pk_t = Alt<N, int>;
+template<class... Vs> pk_t<0, Vs...> dep_pack(Vs... v);
+using fixed_pack = pk_t<0, int, long>;
+template<class... Ts> using pk_outer = pk_t<0, Ts...>;
+using nested_pack = pk_outer<int, long>;
+"
+    );
+    for compat in [19u32, 22u32] {
+        let ast = parse_with_keys(&src, compat);
+
+        // Non-dependent: the decltype default is a sugared, non-dependent
+        // `decltype` with its operand; the value argument stays written.
+        let specs = get_t_specs(&ast, "fixed", DeclKind::TypeAlias);
+        let s = spelled_of(&ast, specs[0]);
+        assert_eq!(s.kinds, ["expr", "type", "decltype", "type"], "compat={compat} fixed");
+        assert!(s.spelled.starts_with("<0, int, decltype(as(value<int>()))"), "{}", s.spelled);
+
+        // Nested in another alias's pattern.
+        let specs = get_t_specs(&ast, "outer", DeclKind::TypeAliasTemplate);
+        let s = spelled_of(&ast, specs[0]);
+        assert_eq!(s.kinds, ["expr", "type", "decltype", "type"], "compat={compat} outer");
+
+        // Explicit third argument: the written `decltype` itself.
+        let specs = get_t_specs(&ast, "third", DeclKind::FunctionTemplate);
+        let s = spelled_of(&ast, specs[0]);
+        assert_eq!(s.kinds, ["expr", "type", "decltype", "type"], "compat={compat} third");
+        assert!(s.spelled.starts_with("<0, V, decltype(as(value<V>()))"), "{}", s.spelled);
+
+        // Trailing packs: the written arguments, grouped as the pack.
+        let pk_t = ast.first(find_decl(&ast, "pk_t", DeclKind::TypeAliasTemplate));
+        for (holder, kind, want) in [
+            ("dep_pack", DeclKind::FunctionTemplate, "<0, Vs...>"),
+            ("fixed_pack", DeclKind::TypeAlias, "<0, int, long>"),
+            ("nested_pack", DeclKind::TypeAlias, "<0, int, long>"),
+        ] {
+            let d = find_decl(&ast, holder, kind);
+            let q = if kind == DeclKind::TypeAlias {
+                ast.decls.typedef(d).expect("typedef").underlying
+            } else {
+                let pat = ast.template_info(ast.first(d)).and_then(|i| i.pattern).expect("pattern");
+                ast.decls.get(pat).ty().expect("function type")
+            };
+            let mut specs = Vec::new();
+            collect_alias_specs(&ast, q, pk_t, &mut specs);
+            let s = spelled_of(&ast, specs[0]);
+            assert_eq!(s.kinds, ["expr", "pack"], "compat={compat} {holder}");
+            assert_eq!(s.spelled, want, "compat={compat} {holder}");
+        }
     }
 }

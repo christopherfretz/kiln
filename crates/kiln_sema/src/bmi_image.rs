@@ -290,7 +290,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 223 (WP-5379) preserves attribute syntax on function declarations
 /// even when semantic analysis discarded the attribute. Older images cannot
 /// establish the absence of attributes on redeclarations.
-pub const IMAGE_VERSION: u32 = 223;
+/// Version 224 (WP-5440) adds each `alias_converted` row's spelled argument
+/// list (`AliasConvertedArgs::spelled`) after its canonical arguments, empty
+/// when the producer could not encode it.
+pub const IMAGE_VERSION: u32 = 224;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -970,12 +973,14 @@ struct DeclRec {
 }
 
 /// WP-5197: canonical converted arguments and leading written count for a
-/// carried alias template specialization type (`TypeContext::alias_converted`).
+/// carried alias template specialization type (`TypeContext::alias_converted`);
+/// WP-5440: the same positions as the source spelled them (empty: none).
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct AliasConvRec {
     ty: u32,
     written: u16,
     args: Vec<ArgRec>,
+    spelled: Vec<ArgRec>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -2106,6 +2111,7 @@ fn encode_alias_converted(w: &mut Wr, rows: &[AliasConvRec]) {
         w.u32(row.ty);
         w.u16(row.written);
         w.args(&row.args);
+        w.args(&row.spelled);
     }
 }
 
@@ -2116,7 +2122,8 @@ fn decode_alias_converted(r: &mut Rd<'_>) -> Res<Vec<AliasConvRec>> {
         let ty = r.u32()?;
         let written = r.u16()?;
         let args = r.args()?;
-        out.push(AliasConvRec { ty, written, args });
+        let spelled = r.args()?;
+        out.push(AliasConvRec { ty, written, args, spelled });
     }
     if !out.windows(2).all(|w| w[0].ty < w[1].ty) {
         return bad("alias converted rows not ascending");
@@ -2148,32 +2155,51 @@ fn validate_alias_converted(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         if !is_alias_tst(img, row.ty) {
             return bad("bad alias converted type");
         }
-        let mut k = 0;
-        let mut count = 0usize;
-        while k < row.args.len() {
-            match row.args[k] {
-                ArgRec::Pack(n) => {
-                    let Some(elems) = row.args[k + 1..].get(..n as usize) else {
-                        return bad("bad alias converted pack");
-                    };
-                    if !elems.iter().all(|a| written::written_arg_rec_ok(img, a, qref_ok)) {
-                        return bad("bad alias converted pack element");
-                    }
-                    k += 1 + n as usize;
-                    count += 1;
-                }
-                ref a if written::written_arg_rec_ok(img, a, qref_ok) => {
-                    k += 1;
-                    count += 1;
-                }
-                _ => return bad("bad alias converted argument"),
-            }
-        }
-        if usize::from(row.written) > count {
+        let count = alias_converted_positions(img, &row.args, qref_ok)?;
+        if usize::from(row.written) > count.len() {
             return bad("bad alias converted written count");
+        }
+        // WP-5440: the spelled list has the same positions, each pack as
+        // many elements.
+        if !row.spelled.is_empty()
+            && alias_converted_positions(img, &row.spelled, qref_ok)? != count
+        {
+            return bad("bad alias converted spelling");
         }
     }
     Ok(())
+}
+
+/// The positions of an `alias_converted` row's argument list: for each,
+/// its pack's element count (`None` for a single argument), every
+/// argument checked.
+fn alias_converted_positions(
+    img: &Image,
+    args: &[ArgRec],
+    qref_ok: &dyn Fn(QRef) -> bool,
+) -> Res<Vec<Option<u32>>> {
+    let mut k = 0;
+    let mut out = Vec::new();
+    while k < args.len() {
+        match args[k] {
+            ArgRec::Pack(n) => {
+                let Some(elems) = args[k + 1..].get(..n as usize) else {
+                    return bad("bad alias converted pack");
+                };
+                if !elems.iter().all(|a| written::written_arg_rec_ok(img, a, qref_ok)) {
+                    return bad("bad alias converted pack element");
+                }
+                k += 1 + n as usize;
+                out.push(Some(n));
+            }
+            ref a if written::written_arg_rec_ok(img, a, qref_ok) => {
+                k += 1;
+                out.push(None);
+            }
+            _ => return bad("bad alias converted argument"),
+        }
+    }
+    Ok(out)
 }
 fn decode_eval_rejected_decls(r: &mut Rd<'_>) -> Res<Vec<(u32, u8)>> {
     let n = r.count(5)?;
@@ -6004,7 +6030,17 @@ impl Writer<'_, '_, '_> {
                 }
                 let m = self.marks();
                 match self.spelling_arg_recs(info.args, false) {
-                    Ok(args) => out.push(AliasConvRec { ty: ty_idx, written: info.written, args }),
+                    Ok(args) => {
+                        // A spelling the image cannot encode is left out
+                        // alone (WP-5440): the importer then has none.
+                        let ms = self.marks();
+                        let spelled =
+                            self.spelling_arg_recs(info.spelled, false).unwrap_or_else(|_| {
+                                self.rollback(ms);
+                                Vec::new()
+                            });
+                        out.push(AliasConvRec { ty: ty_idx, written: info.written, args, spelled });
+                    }
                     Err(_) => self.rollback(m),
                 }
             }
@@ -8030,6 +8066,14 @@ impl Sema<'_, '_> {
     /// skipped alone.
     fn image_alias_converted(&mut self, img: &Image, tys: &mut Vec<QualType>, ids: &[DeclId]) {
         let error = TemplateArg::ty(QualType::ERROR);
+        // A list holding the error argument, or a pack that does.
+        let has_error = |types: &kiln_ast::types::TypeContext, l: kiln_ast::ArgListId| {
+            types.args(l).iter().any(|&a| {
+                a == error
+                    || matches!(a.view(), kiln_ast::types::ArgView::Pack(p)
+                        if types.args(p).contains(&error))
+            })
+        };
         for row in &img.alias_converted {
             let spec_q = self.image_ty(img, tys, ids, QRef { ty: BUILTINS + 1 + row.ty, quals: 0 });
             let TypeView::TemplateSpecialization {
@@ -8041,7 +8085,7 @@ impl Sema<'_, '_> {
             else {
                 continue;
             };
-            for a in &row.args {
+            for a in row.args.iter().chain(&row.spelled) {
                 if let ArgRec::Expr(i, _) = *a {
                     let _ = self.image_texpr_build(img, tys, ids, i);
                 }
@@ -8049,20 +8093,25 @@ impl Sema<'_, '_> {
             let Some(args) = self.image_args_with_packs(img, tys, ids, &row.args, false) else {
                 continue;
             };
-            let has_error = |l: kiln_ast::ArgListId| self.ast.types.args(l).contains(&error);
-            if has_error(args)
-                || self.ast.types.args(args).iter().any(|a| match a.view() {
-                    kiln_ast::types::ArgView::Pack(l) => has_error(l),
-                    _ => false,
-                })
-            {
+            if has_error(&self.ast.types, args) {
                 continue;
             }
             let canon = self.ast.types.canonical_args(args);
+            // A spelling the importer cannot rebuild is dropped alone
+            // (WP-5440): the entry then has none.
+            let spelled = if row.spelled.is_empty() {
+                None
+            } else {
+                self.image_args_with_packs(img, tys, ids, &row.spelled, false)
+            };
+            let spelled = spelled
+                .filter(|&l| !has_error(&self.ast.types, l))
+                .unwrap_or(kiln_ast::ArgListId::EMPTY);
             self.ast.types.note_alias_converted(
                 spec_q.ty(),
                 spec_written,
                 canon,
+                spelled,
                 usize::from(row.written),
             );
         }
@@ -9634,13 +9683,22 @@ mod tests {
             ty: alias_ty_idx,
             written: 1,
             args: vec![ArgRec::Type(q(int)), ArgRec::Pack(1), ArgRec::Type(q(int))],
+            spelled: vec![ArgRec::Type(q(int)), ArgRec::Pack(1), ArgRec::Type(q(int))],
         }];
+        assert_eq!(decode(&encode(&ok_img)), Ok(ok_img.clone()));
+        // WP-5440: a row without a spelling round-trips too.
+        ok_img.alias_converted[0].spelled.clear();
         assert_eq!(decode(&encode(&ok_img)), Ok(ok_img));
 
         let bad_cases: Vec<(&str, Vec<AliasConvRec>)> = vec![
             (
                 "non-alias type index",
-                vec![AliasConvRec { ty: 0, written: 0, args: vec![ArgRec::Type(q(int))] }],
+                vec![AliasConvRec {
+                    ty: 0,
+                    written: 0,
+                    args: vec![ArgRec::Type(q(int))],
+                    spelled: vec![],
+                }],
             ),
             (
                 "type index out of range",
@@ -9648,6 +9706,7 @@ mod tests {
                     ty: img.types.len() as u32,
                     written: 0,
                     args: vec![ArgRec::Type(q(int))],
+                    spelled: vec![],
                 }],
             ),
             (
@@ -9661,6 +9720,7 @@ mod tests {
                         ArgRec::Type(q(int)),
                         ArgRec::Type(q(int)),
                     ],
+                    spelled: vec![],
                 }],
             ),
             (
@@ -9669,13 +9729,42 @@ mod tests {
                     ty: alias_ty_idx,
                     written: 0,
                     args: vec![ArgRec::Pack(2), ArgRec::Type(q(int))],
+                    spelled: vec![],
+                }],
+            ),
+            (
+                "spelling with another pack length",
+                vec![AliasConvRec {
+                    ty: alias_ty_idx,
+                    written: 1,
+                    args: vec![ArgRec::Type(q(int)), ArgRec::Pack(1), ArgRec::Type(q(int))],
+                    spelled: vec![ArgRec::Type(q(int)), ArgRec::Pack(0)],
+                }],
+            ),
+            (
+                "spelling with fewer positions",
+                vec![AliasConvRec {
+                    ty: alias_ty_idx,
+                    written: 1,
+                    args: vec![ArgRec::Type(q(int)), ArgRec::Type(q(int))],
+                    spelled: vec![ArgRec::Type(q(int))],
                 }],
             ),
             (
                 "duplicate / non-ascending type index",
                 vec![
-                    AliasConvRec { ty: alias_ty_idx, written: 1, args: vec![ArgRec::Type(q(int))] },
-                    AliasConvRec { ty: alias_ty_idx, written: 1, args: vec![ArgRec::Type(q(int))] },
+                    AliasConvRec {
+                        ty: alias_ty_idx,
+                        written: 1,
+                        args: vec![ArgRec::Type(q(int))],
+                        spelled: vec![],
+                    },
+                    AliasConvRec {
+                        ty: alias_ty_idx,
+                        written: 1,
+                        args: vec![ArgRec::Type(q(int))],
+                        spelled: vec![],
+                    },
                 ],
             ),
         ];

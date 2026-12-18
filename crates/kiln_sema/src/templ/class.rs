@@ -1110,8 +1110,73 @@ impl Sema<'_, '_> {
         written_count: usize,
     ) -> QualType {
         let t = self.ast.types.template_specialization(name, written, Some(u), true);
-        self.ast.types.note_alias_converted(t.ty(), written, conv.canonical, written_count);
+        let spelled = self.alias_spelled_args(written, conv.sugared, written_count);
+        self.ast.types.note_alias_converted(
+            t.ty(),
+            written,
+            conv.canonical,
+            spelled,
+            written_count,
+        );
         t
+    }
+
+    /// The converted arguments `sugared` of an alias template-id written
+    /// with `written`, each position in the form the source spelled it
+    /// (`AliasConvertedArgs::spelled`, spec/ast.md §18.14.13, WP-5440):
+    /// a position before `written_count` takes the template-id's own
+    /// argument (a value argument its expression, not the value the
+    /// conversion made of it), a trailing pack the written arguments it
+    /// took; a defaulted position keeps the conversion's sugared default.
+    /// From the first position whose written arguments do not line up one
+    /// to one (a substituted pack, an expansion outside the trailing pack,
+    /// a pack of another length) on, positions keep the converted form.
+    fn alias_spelled_args(
+        &mut self,
+        written: ArgListId,
+        sugared: ArgListId,
+        written_count: usize,
+    ) -> ArgListId {
+        let w = self.ast.types.args(written).to_vec();
+        let conv = self.ast.types.args(sugared).to_vec();
+        let mut out = Vec::with_capacity(conv.len());
+        // Once a written argument does not line up with one position (a
+        // substituted `Pack` or an expansion outside the trailing pack),
+        // every later position keeps its converted form.
+        let mut wi = 0usize;
+        let mut aligned = true;
+        for (i, &c) in conv.iter().enumerate() {
+            if i >= written_count {
+                out.push(c);
+                continue;
+            }
+            match c.view() {
+                ArgView::Pack(l) => {
+                    let rest = w.get(wi..).unwrap_or_default();
+                    wi = w.len();
+                    if aligned
+                        && rest.len() == self.ast.types.args(l).len()
+                        && !rest.iter().any(|&a| matches!(a.view(), ArgView::Pack(_)))
+                    {
+                        out.push(TemplateArg::pack(self.ast.types.arg_list(rest)));
+                    } else {
+                        aligned = false;
+                        out.push(c);
+                    }
+                }
+                _ => {
+                    let a = w.get(wi).copied().filter(|&a| {
+                        aligned
+                            && !matches!(a.view(), ArgView::Pack(_))
+                            && !self.is_pack_expansion_arg(a)
+                    });
+                    aligned = a.is_some();
+                    out.push(a.unwrap_or(c));
+                    wi += 1;
+                }
+            }
+        }
+        self.ast.types.arg_list(&out)
     }
 
     /// clang 19's `enable_if_t` rewrite (`CheckTemplateIdType`,

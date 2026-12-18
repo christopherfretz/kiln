@@ -562,6 +562,11 @@ misses from required evaluations inside constexpr bodies
 (spec/ast.md §18.14.11). A reader replays provisional versions 341 and 342
 because their snapshots can lack the latter evidence.
 
+Version 347 (WP-5440) adds `AliasConvertedArgs::spelled` to the
+`TypeContext::alias_converted` values: the converted arguments as the
+source spelled them (spec/ast.md §18.14.13), validated on restore (in
+range, and empty or as many positions as the canonical arguments).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

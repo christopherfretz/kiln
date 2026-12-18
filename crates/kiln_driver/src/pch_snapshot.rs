@@ -507,7 +507,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// the preprocessing record. Its contents are skipped by the encoder.
 /// Version 346 (WP-5417) carries the candidate routes through
 /// using-directives of written and token-less calls and operators.
-pub(crate) const FORMAT_VERSION: u32 = 346;
+/// Version 347 (WP-5440) adds `AliasConvertedArgs::spelled` to
+/// `TypeContext::alias_converted` values (validated on restore: in range,
+/// as many positions as the canonical arguments, or empty).
+pub(crate) const FORMAT_VERSION: u32 = 347;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

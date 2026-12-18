@@ -968,6 +968,7 @@ impl<'a> Reach<'a> {
         }
         if let Some(&c) = types.alias_converted.get(&t) {
             self.mark_args(c.args);
+            self.mark_args(c.spelled);
         }
         let mark_operand = |r: &mut Self, o: ExprOperand| match o {
             ExprOperand::Expr(e) => r.mark_expr(e),
