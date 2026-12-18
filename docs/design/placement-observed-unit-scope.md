@@ -97,7 +97,12 @@ hazard list and no assumption about unread text takes part in it.
   edit, as does a unit that reads an opening's body start but not a cut inside it (the cut sits in
   an arm that unit skips, so the tail after the cut would move in one unit and not in the other).
   A unit that reads none of a group needs nothing from it: a command that includes only one of two
-  cut headers is admitted when each header's cuts pair only with its own opening. Before WP-5439,
+  cut headers is admitted when each header's cuts pair only with its own opening. A written
+  reference whose meaning relies on a cut (it names a declaration inside the cut opening, such as a
+  qualifier in a .cpp respelled because a header's cut moves its target) is a dependent of that
+  opening's group, so a unit that reads the reference but not the cut (it skips the header, or the
+  cut's arm) refuses the edit, while a unit that reads only the header needs nothing from the .cpp.
+  Before WP-5439,
   C5 read "every unit in which *any* position is live admits *all* of them", which refuses that
   command and misses the dead-arm cut.
 
@@ -338,8 +343,10 @@ whose only sites are `After` the cut gets no narrower obligation.
   `directive_assumed_*` accessors, which then return `None`. Move-invariance checks (`exact_path`,
   `macro_state_stable`) are per-command checks and stay in force.
 - **Pairing (WP-5439).** A split session also observes the positions it relies on besides its
-  insertions (each cut opening's body start, each pair's retained directive, each respelled written
-  directive, the body start of an opening that starts a namespace a directive nominates), and every
+  insertions (each cut opening's body start, each pair's retained directive and each respelled
+  written directive when it is in a group, the body start of an opening that starts a namespace a
+  directive nominates, and every written reference that relies on a cut,
+  `reference_observed_placements()`), and every
   entry carries `pairing: ObservedPairing`: `Unpaired`, or the groups it belongs to, each with its
   kind (`SplitOpening`, `DirectivePair`, `Nomination`) and role (`Member`, `Dependent`,
   `Provider`). C5 is checked over these groups. A dependency the session relies on but cannot

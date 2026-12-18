@@ -8,13 +8,16 @@
 //! ([`ObservedPairing`]) and refuses the session when one cannot be named.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use kiln_ast::DeclId;
 use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsRef, NsViewError, SplitDirectivePair,
     SplitDirectiveRespelling, SplitNamespaceStart, SplitRetainedStub, SplitUsingDirective,
+    split_decl_file_spans,
 };
+use kiln_ast::written_refs::{WrittenRef, WrittenRefId};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
 
@@ -23,7 +26,7 @@ use super::split_reopen::opening_body_bounds;
 use super::{RequalReason, RequalSession};
 use crate::placement::{
     ObservedGroupKind, ObservedPairMembership, ObservedPairRole, ObservedPairing,
-    ObservedPlacement, ScopeClaim, placement_admissible_with_base_and_options,
+    ObservedPlacement, ScopeClaim, observe_lexical_cut, placement_admissible_with_base_and_options,
 };
 
 /// A position of the observing unit: file and decoded byte offset, as an
@@ -50,6 +53,9 @@ struct Group {
     kind: ObservedGroupKind,
     /// For a cut opening's group, the opening's `{`.
     brace: Option<Site>,
+    /// For a cut opening's group, the opening (every component of
+    /// `namespace a::b {`).
+    openings: Vec<DeclId>,
     members: Vec<(Site, ObservedPairRole)>,
     /// The unit location of each member, where the plan knows it.
     locs: Vec<Option<Loc>>,
@@ -57,7 +63,11 @@ struct Group {
 
 impl Group {
     fn new(kind: ObservedGroupKind) -> Self {
-        Self { kind, brace: None, members: Vec::new(), locs: Vec::new() }
+        Self { kind, brace: None, openings: Vec::new(), members: Vec::new(), locs: Vec::new() }
+    }
+
+    fn has(&self, site: Site) -> bool {
+        self.members.iter().any(|&(s, _)| s == site)
     }
 
     fn add(&mut self, site: Site, role: ObservedPairRole, at: Option<Loc>) {
@@ -85,9 +95,11 @@ enum Needed {
 
 /// Under A8, observes the positions the session relies on besides its
 /// certified insertions (each cut opening's body start, each pair's
-/// retained directive, each respelled written directive, and each opening
-/// body that starts a namespace a directive nominates) and gives every
-/// observation its pairing record. Fleet sessions are left as they are.
+/// retained directive and each respelled written directive that ends up in
+/// a group, each opening body that starts a namespace a directive
+/// nominates, and every written reference that relies on a cut) and gives
+/// every observation its pairing record. Fleet sessions are left as they
+/// are.
 ///
 /// # Errors
 /// [`RequalReason::ObservedPairing`] when a position the session relies on
@@ -101,6 +113,7 @@ pub(super) fn pair_observations(
     }
     let (mut groups, needed) = plan_groups(session, input)?;
     let observed = observe_needed(session, &needed)?;
+    let references = observe_references(session, &mut groups)?;
     let state = session.placement_state.as_deref_mut().ok_or_else(|| {
         SplitSegmentRefusal::new(None, None, None, None, RequalReason::ObservedPairing)
     })?;
@@ -114,6 +127,17 @@ pub(super) fn pair_observations(
             list.push(observation);
         }
     }
+    for observation in references {
+        let listed = state
+            .split_cut_or_paste_observed
+            .iter()
+            .chain(&state.directive_observed)
+            .chain(&state.reference_observed)
+            .any(|o| *o == observation);
+        if !listed {
+            state.reference_observed.push(observation);
+        }
+    }
     let sm = session.sm;
     let site_of = |o: &ObservedPlacement| (o.witness.file.clone(), o.witness.offset);
     let name_of = |(file, offset): Site| (sm.file_name(file).to_owned(), offset);
@@ -122,7 +146,12 @@ pub(super) fn pair_observations(
     for group in &mut groups {
         let Some((file, brace)) = group.brace else { continue };
         let name = sm.file_name(file);
-        for o in state.split_cut_or_paste_observed.iter().chain(&state.directive_observed) {
+        let all = state
+            .split_cut_or_paste_observed
+            .iter()
+            .chain(&state.directive_observed)
+            .chain(&state.reference_observed);
+        for o in all {
             let inside = o.witness.file == name
                 && o.witness.openings.iter().any(|opening| opening.brace == brace);
             if inside {
@@ -142,6 +171,7 @@ pub(super) fn pair_observations(
                 .split_cut_or_paste_observed
                 .iter()
                 .chain(&state.directive_observed)
+                .chain(&state.reference_observed)
                 .any(|o| site_of(o) == key);
             if !found {
                 return Err(SplitSegmentRefusal::new(
@@ -176,7 +206,11 @@ pub(super) fn pair_observations(
             ObservedPairing::Paired(memberships)
         }
     };
-    for list in [&mut state.split_cut_or_paste_observed, &mut state.directive_observed] {
+    for list in [
+        &mut state.split_cut_or_paste_observed,
+        &mut state.directive_observed,
+        &mut state.reference_observed,
+    ] {
         for o in list.iter_mut() {
             o.pairing = pairing_of(o);
         }
@@ -227,6 +261,8 @@ impl Planner<'_, '_, '_> {
         self.site(at).ok_or_else(|| refuse_at(Some(at), opening, decl))
     }
 
+    /// Records that `site` must be observed if it ends up in a group;
+    /// [`plan_groups`] drops it otherwise.
     fn need(&mut self, site: Site, what: Needed) {
         if !self.needed.iter().any(|&(n, _)| n == site) {
             self.needed.push((site, what));
@@ -277,7 +313,11 @@ impl Planner<'_, '_, '_> {
                 groups.push((body_site, group));
                 groups.len() - 1
             };
-            groups[index].1.add(cut_site, ObservedPairRole::Member, Some(cut));
+            let group = &mut groups[index].1;
+            if !group.openings.contains(&opening) {
+                group.openings.push(opening);
+            }
+            group.add(cut_site, ObservedPairRole::Member, Some(cut));
         }
         Ok(groups.into_iter().map(|(_, g)| g).collect())
     }
@@ -431,7 +471,23 @@ fn plan_groups(
     for dependent in planner.dependents(lookup, input)? {
         groups.extend(planner.nomination_group(lookup, &dependent)?);
     }
-    Ok((groups, planner.needed))
+    // A written directive inside a cut opening depends on its cuts, which
+    // decide its side of the split.
+    let (ast, sm) = (session.ast, session.sm);
+    for &(site, what) in &planner.needed {
+        let Needed::Directive(_, at) = what else { continue };
+        for group in &mut groups {
+            if group.openings.iter().any(|&opening| encloses(ast, sm, opening, at)) {
+                group.add(site, ObservedPairRole::Dependent, Some(at));
+            }
+        }
+    }
+    // Only a position that ends up in a group is observed, and refused when
+    // it cannot be: one in no group is a link the session does not rely on.
+    groups.retain(Group::pairs_anything);
+    let mut needed = planner.needed;
+    needed.retain(|&(site, _)| groups.iter().any(|group| group.has(site)));
+    Ok((groups, needed))
 }
 
 /// Whether `at` lies inside the body of `opening`, in the same entered
@@ -513,4 +569,108 @@ fn observe_needed(
         out.push((observed, matches!(what, Needed::Body { .. })));
     }
     Ok(out)
+}
+
+/// Observes every written reference whose meaning relies on a cut, and adds
+/// it as a dependent to the group of each cut opening it relies on: one
+/// that lies inside a cut opening (the opening's cuts decide the side its
+/// lookup starts from) or that names a declaration with a declaration inside
+/// one (the cuts decide the namespace that declaration lands in, and so the
+/// spelling that names it). The session certifies the respelling of such a
+/// reference, or its spelling as written, only on that cut. A reference
+/// that relies on a cut and cannot be observed refuses the session.
+fn observe_references(
+    session: &RequalSession<'_, '_>,
+    groups: &mut [Group],
+) -> Result<Vec<ObservedPlacement>, SplitSegmentRefusal> {
+    let (ast, sm) = (session.ast, session.sm);
+    let cut_openings: Vec<(usize, DeclId)> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(index, group)| group.openings.iter().map(move |&opening| (index, opening)))
+        .collect();
+    if cut_openings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let inside = |at: Loc, into: &mut Vec<usize>| {
+        for &(index, opening) in &cut_openings {
+            if !into.contains(&index) && encloses(ast, sm, opening, at) {
+                into.push(index);
+            }
+        }
+    };
+    let mut by_decl: HashMap<DeclId, Vec<usize>> = HashMap::new();
+    let mut out: Vec<ObservedPlacement> = Vec::new();
+    for (row, entry) in ast.written_refs.iter() {
+        let at = sm.expansion_loc(entry.range.lo);
+        let mut relies = Vec::new();
+        inside(at, &mut relies);
+        for decl in named_decls(ast, row, entry) {
+            let found = by_decl.entry(decl).or_insert_with(|| {
+                let mut found = Vec::new();
+                for redecl in std::iter::once(decl).chain(ast.redecls_of(decl)) {
+                    for (lo, _) in split_decl_file_spans(ast, sm, redecl).into_iter().flatten() {
+                        inside(lo, &mut found);
+                    }
+                }
+                found
+            });
+            for &index in found.iter() {
+                if !relies.contains(&index) {
+                    relies.push(index);
+                }
+            }
+        }
+        if relies.is_empty() {
+            continue;
+        }
+        let refuse = || refuse_at(Some(at), None, entry.entity);
+        let site = sm.offset_of(at).ok_or_else(refuse)?;
+        let observed = observe_position(session, at, site).ok_or_else(refuse)?;
+        for index in relies {
+            groups[index].add(site, ObservedPairRole::Dependent, Some(at));
+        }
+        if !out.contains(&observed) {
+            out.push(observed);
+        }
+    }
+    Ok(out)
+}
+
+/// The declarations a written reference names: what it denotes, what
+/// lookup found, the declaration it declares, every recorded lookup route
+/// and the definition-time found set of a dependent name.
+fn named_decls(ast: &kiln_ast::Ast, row: WrittenRefId, entry: &WrittenRef) -> Vec<DeclId> {
+    let refs = &ast.written_refs;
+    let mut out: Vec<DeclId> = Vec::new();
+    let mut add = |decl: DeclId| {
+        if !out.contains(&decl) {
+            out.push(decl);
+        }
+    };
+    entry.entity.into_iter().chain(entry.found).chain(refs.declared(row)).for_each(&mut add);
+    refs.routes(row).iter().for_each(|route| add(route.found));
+    if let Some(set) = refs.found_at_definition(row) {
+        set.decls.iter().for_each(|found| add(found.found));
+    }
+    out
+}
+
+/// The A8 observation of a written position `at` at `site`: its one live
+/// instance and its enclosing namespace openings.
+fn observe_position(
+    session: &RequalSession<'_, '_>,
+    at: Loc,
+    (file, offset): Site,
+) -> Option<ObservedPlacement> {
+    let (ast, sm) = (session.ast, session.sm);
+    let (base, _) = sm.entry_bounds(at)?;
+    let mut opening = super::lexical_opening(session, at).ok()?;
+    while opening != ast.tu && ast.namespace_def(opening).is_none() {
+        opening = ast.decls.lexical_ctx(opening).filter(|&up| up != opening)?;
+    }
+    if opening != ast.tu && !encloses(ast, sm, opening, at) {
+        return None;
+    }
+    observe_lexical_cut(ast, sm, session.pp, file, offset, base, opening).ok()
 }

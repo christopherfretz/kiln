@@ -142,6 +142,9 @@ struct RequalPlacementState {
     split_cut_or_paste_observed: Vec<ObservedPlacement>,
     /// One A8 observation per distinct certified added directive or guard.
     directive_observed: Vec<ObservedPlacement>,
+    /// One A8 observation per distinct written reference that relies on a
+    /// cut of a split session (WP-5439).
+    reference_observed: Vec<ObservedPlacement>,
 }
 
 /// Placement evidence accumulated over a set of certified positions (split
@@ -173,6 +176,7 @@ impl RequalPlacementState {
             directive_products: directives.products,
             split_cut_or_paste_observed: cuts.observed,
             directive_observed: directives.observed,
+            reference_observed: Vec::new(),
         }
     }
 }
@@ -519,9 +523,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// A split session also observes the positions its edit relies on
     /// besides its insertions (WP-5439), after those of their list: the
     /// start of each cut opening's body and of each opening that starts a
-    /// namespace a directive nominates (with the split cuts), and each
+    /// namespace a directive nominates (with the split cuts), each
     /// directive pair's retained directive and each respelled written
-    /// directive (with the directives). Every entry carries its
+    /// directive that is in a group (with the directives), and then every
+    /// written reference that relies on a cut
+    /// ([`Self::reference_observed_placements`]). Every entry carries its
     /// [`ObservedPlacement::pairing`]: the groups of positions a unit must
     /// read together, over this whole list (a position listed once carries
     /// every group it belongs to). Placements are unpaired.
@@ -534,7 +540,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             observed: state.split_cut_or_paste_observed.clone(),
             ..SiteEvidence::default()
         };
-        for observed in &state.directive_observed {
+        for observed in state.directive_observed.iter().chain(&state.reference_observed) {
             all.observe(observed.clone());
         }
         all.observed
@@ -561,6 +567,28 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     #[must_use]
     pub fn directive_observed_placements(&self) -> &[ObservedPlacement] {
         self.placement_state.as_deref().map_or(&[], |s| &s.directive_observed)
+    }
+
+    /// Under A8, the observation of every written reference whose meaning
+    /// relies on a cut of this split session (WP-5439), in written-reference
+    /// order, except one already listed by
+    /// [`Self::split_cut_observed_placements`] or
+    /// [`Self::directive_observed_placements`]: a reference that lies inside
+    /// a cut opening, or that names a declaration (what it denotes, what
+    /// lookup found, a route or a definition-time candidate, or any
+    /// redeclaration of these) lying inside one. Each is an
+    /// [`crate::ObservedPairRole::Dependent`] of the
+    /// [`crate::ObservedGroupKind::SplitOpening`] group of every cut opening it
+    /// relies on: the session certifies its respelling, or its spelling as
+    /// written, from that opening's cuts. Positions only, one per written
+    /// position (several references at one position are one entry). Empty
+    /// for a session that is not a split and under fleet scope.
+    #[must_use]
+    pub fn reference_observed_placements(&self) -> &[ObservedPlacement] {
+        if !self.opening_split {
+            return &[];
+        }
+        self.placement_state.as_deref().map_or(&[], |s| &s.reference_observed)
     }
 
     /// Uses the actual, independently admissible paste offsets for added
@@ -2175,10 +2203,13 @@ pub enum RequalReason {
     /// Under A8 ([`ScopeClaim::ObservedUnit`]), the session relies on a
     /// position it cannot pair with the positions that rely on it (WP-5439):
     /// the start of a cut opening's body, a directive pair's retained
-    /// directive, a respelled written directive or a namespace start a
-    /// directive needs has no observation (its own A8 placement check
-    /// refuses, or no observed position starts the namespace before the
-    /// directive). The refusal's boundary and declaration name the position.
+    /// directive, a respelled written directive (each when it is in a
+    /// group), a namespace start a directive needs, or a written reference
+    /// that relies on a cut has no observation (its own A8 check refuses,
+    /// for example a reference live in two instances of its file, or no
+    /// observed position starts the namespace before the directive). The
+    /// refusal's boundary and declaration name the position (for a
+    /// reference, its position and the declaration it denotes).
     ObservedPairing,
     /// Not a refusal: keep the declaration exactly as written. No respelling
     /// is certified because none is needed. Given for an unqualified

@@ -3073,7 +3073,19 @@ need: the start of each cut opening's body (the position just past its
 `{` token, live wherever the opening is) and of each opening whose first
 segment starts a namespace a directive nominates (split cuts), each
 directive pair's retained directive and each respelled written directive
-(directives). Every entry carries `ObservedPlacement::pairing`, an
+(directives), each only when it ends up in a group below (a respelled
+directive whose nominee the split keeps, outside every cut opening, is in
+none and is not observed). It also observes every written reference whose
+meaning relies on a cut (`RequalSession::reference_observed_placements`,
+after the directives, in written-reference order, one entry per written
+position): one that lies inside a cut opening, or that names a declaration
+(its entity, what lookup found, its declared declaration, a recorded route
+or a definition-time candidate, or any redeclaration of these) with a
+declaration span inside one. The session certifies such a reference's
+respelling, or its spelling as written, only on that opening's cuts,
+whichever query certifies it (`respell_admissible` and its forms, the
+declarator, dependent-site and template-id queries); a token-pasted name is
+observed at its expansion. Every entry carries `ObservedPlacement::pairing`, an
 `ObservedPairing`: `Unpaired`, or `Paired` with every group the position
 belongs to (`ObservedPairMembership { group, kind, role }`, by ascending
 group number; a position listed once carries every group, and the group
@@ -3081,7 +3093,8 @@ numbers are one numbering over all three lists). A group has any number of
 positions, and a group of one is not recorded. The kinds:
 `ObservedGroupKind::SplitOpening` (members: one cut opening's cuts and body
 start, components of one `namespace a::b {` being one opening; dependents:
-every other observed position inside that opening), `DirectivePair`
+every other observed position inside that opening, and every observed
+reference that relies on it), `DirectivePair`
 (members: the retained directive, the guard and the pair's stubs) and
 `Nomination` (dependent: an added, retained or respelled directive that
 nominates a namespace the split creates; providers: every observed
@@ -3094,14 +3107,16 @@ a unit that reads one `Member` reads every member; a unit that reads a
 `Dependent` reads every member and, when the group has providers, one
 `Provider`; a provider needs nothing. Placements are `Unpaired`, and so is
 every entry of a session without a split. When the session relies on a
-position it cannot observe (one of those above whose A8 check refuses or
-has no file position, such as a respelled directive at block scope), or a
+position it cannot observe (one of those above in a group whose A8 check
+refuses or has no file position, such as a respelled directive at block
+scope that nominates a namespace the split creates, or a reference that
+relies on a cut and is live in two instances of its file), or a
 directive's nominee has no observed start before it, the A8 session
 refuses with `RequalReason::ObservedPairing`, naming the position and the
-opening or directive. A direct placement answer is always `Unpaired`.
-Qualifier respellings certified after construction and header renames are
-no observed positions, and a directive that nominates a namespace the split
-keeps has no `Nomination` group. Every `*_assumed_*` accessor then returns `None`, and the assumption
+opening, directive or referenced declaration. A direct placement answer is
+always `Unpaired`. Header renames and openings moved whole without a cut
+are no observed positions, and a directive that nominates a namespace the
+split keeps has no `Nomination` group. Every `*_assumed_*` accessor then returns `None`, and the assumption
 sets are `A8-observed-unit` wherever a position was certified.
 `RequalSession::placement_hazards` on such a session reports the A8 verdict
 and observation the session certified with at each of its positions. Every

@@ -293,7 +293,9 @@ pub enum ObservedGroupKind {
     /// cut's close and reopen are one inserted text at one position) and the
     /// start of its body, the position just after its `{`, which is live
     /// wherever the opening is. Dependents: every other observed position
-    /// inside the opening, whose side of the split its cuts decide.
+    /// inside the opening, whose side of the split its cuts decide, and
+    /// every observed written reference that names a declaration inside the
+    /// opening, whose spelling its cuts decide.
     SplitOpening,
     /// One split directive pair. Members: its retained directive (the
     /// respelled written directive), its guarded import, when it has one,

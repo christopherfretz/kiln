@@ -42,13 +42,26 @@ impl Tree {
 
     /// Runs the command whose main file is `main`.
     fn run(&self, main: &str, compat: &str, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+        self.run_defining(main, &[], compat, check);
+    }
+
+    /// Runs the command whose main file is `main`, with `-D` of each of
+    /// `defines`.
+    fn run_defining(
+        &self,
+        main: &str,
+        defines: &[&str],
+        compat: &str,
+        check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    ) {
         let path = self.0.0.join(main);
-        let args = vec![
+        let mut args = vec![
             "-std=c++17".to_owned(),
             "-fsyntax-only".to_owned(),
             format!("-fclang-compat={compat}"),
-            path.to_string_lossy().into_owned(),
         ];
+        args.extend(defines.iter().map(|d| format!("-D{d}")));
+        args.push(path.to_string_lossy().into_owned());
         let mut opts = FrontEndOptions::default();
         opts.written_refs = true;
         opts.decl_extents = true;
@@ -202,8 +215,19 @@ fn replay(
     main: &str,
     observed: &[ObservedPlacement],
 ) -> (Vec<bool>, Vec<u32>) {
+    replay_defining(tree, compat, main, &[], observed)
+}
+
+/// [`replay`] for the command `main` with `-D` of each of `defines`.
+fn replay_defining(
+    tree: &Tree,
+    compat: &str,
+    main: &str,
+    defines: &[&str],
+    observed: &[ObservedPlacement],
+) -> (Vec<bool>, Vec<u32>) {
     let result = std::sync::Mutex::new(None);
-    tree.run(main, compat, |fe| {
+    tree.run_defining(main, defines, compat, |fe| {
         let read: Vec<bool> = observed.iter().map(|o| reads(fe, o)).collect();
         let groups = broken(observed, &read);
         *result.lock().unwrap() = Some((read, groups));
@@ -654,8 +678,20 @@ fn respelled<'a, 'c>(
     marker: &str,
     opt: &PlacementOptions,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
+    respelled_to(fe, main, marker, "acme", opt)
+}
+
+/// [`respelled`], with the directive respelled `using namespace ::<to>;`.
+fn respelled_to<'a, 'c>(
+    fe: &'a FrontEnd<'a, 'c>,
+    main: (&str, &str),
+    marker: &str,
+    to: &str,
+    opt: &PlacementOptions,
+) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     let legacy = [opening(fe, "kb.h", "legacy"), opening(fe, "after.h", "legacy")];
     let acme = [sym(fe, "acme")];
+    let to = [sym(fe, to)];
     let segs = legacy.map(|opening| OpeningWrapSegment {
         opening,
         start: None,
@@ -664,9 +700,9 @@ fn respelled<'a, 'c>(
     });
     let respellings = [SplitDirectiveRespelling {
         directive: written_directive(fe, main, marker),
-        written: &acme,
+        written: &to,
         rooted: true,
-        target: &acme,
+        target: &to,
     }];
     RequalSession::with_respelled_split_segments(
         fe.ast,
@@ -685,18 +721,24 @@ fn respelled<'a, 'c>(
 /// block scope has no namespace-scope
 /// position to observe: under A8 the session refuses with
 /// `ObservedPairing`, naming the directive, where fleet scope admits it.
+/// Its twin whose nominee the split keeps (respelled `::legacy`, outside
+/// every cut opening) joins no group, so it is not observed and the session
+/// is admitted under A8 as under fleet scope.
 #[test]
 fn wp5439_respelled_directive_pairs_or_refuses() {
     let tu = "#include \"kb.h\"\n#include \"late.h\"\nusing namespace legacy;\n\
               int f() { return S{1}.v; }\n#include \"after.h\"\n";
     let block = "#include \"kb.h\"\n#include \"late.h\"\n\
                  int f() { using namespace legacy; return S{1}.v; }\n#include \"after.h\"\n";
+    let kept = "#include \"kb.h\"\n#include \"late.h\"\n\
+                int f() { using namespace legacy; return stays(); }\n#include \"after.h\"\n";
     let tree = Tree::new(&[
         ("kb.h", KB_H),
         ("late.h", LATE_H),
         ("after.h", AFTER_H),
         ("main.cpp", tu),
         ("block.cpp", block),
+        ("kept.cpp", kept),
     ]);
     for compat in COMPATS {
         tree.run("main.cpp", compat, |fe| {
@@ -719,6 +761,14 @@ fn wp5439_respelled_directive_pairs_or_refuses() {
             let err = respelled(fe, ("block.cpp", block), "legacy;", &a8()).unwrap_err();
             assert_eq!(err.reason, RequalReason::ObservedPairing, "{compat}: {err:?}");
             assert_eq!(err.decl, Some(written_directive(fe, ("block.cpp", block), "legacy;")));
+        });
+        tree.run("kept.cpp", compat, |fe| {
+            let main = ("kept.cpp", kept);
+            respelled_to(fe, main, "legacy;", "legacy", &PlacementOptions::off())
+                .unwrap_or_else(|e| panic!("{compat}: fleet {e:?}"));
+            let session = respelled_to(fe, main, "legacy;", "legacy", &a8())
+                .unwrap_or_else(|e| panic!("{compat}: a kept nominee joins no group: {e:?}"));
+            assert!(session.observed_placements().is_empty(), "{compat}");
         });
     }
 }
@@ -880,6 +930,243 @@ fn wp5439_directive_pair_stub_is_a_member() {
             assert_eq!(group(&directives[1]), (g, kind, role), "{compat}");
             assert_eq!(broken(directives, &[false, true]), [g], "{compat}");
             assert!(broken(directives, &[true, true]).is_empty(), "{compat}");
+        });
+    }
+}
+
+/// A header whose cut sits inside an `#if !SOME_MACRO` arm after
+/// `namespace root {`; the other arm declares the same functions.
+const Q_H: &str = "#ifndef Q_H
+#define Q_H
+namespace root {
+int keep();
+#if !SOME_MACRO
+int a1();
+int a2();
+#else
+int a1();
+int a2();
+#endif
+}
+#endif
+";
+
+/// The coordinator's shape for a qualifier (WP-5439 r2): a cut in a header
+/// and, in the .cpp, a qualified reference to a function the cut moves. The
+/// session certifies the reference's respelling (`::moved::a2`) only on
+/// that cut, so the reference is observed as a `SplitOpening` dependent of
+/// the cut's group. A command that reads the .cpp but not the header, or
+/// the header's body start with the cut's arm dead, breaks that group; a
+/// command that reads the header alone breaks nothing.
+#[test]
+fn wp5439_qualifier_in_source_depends_on_header_cut() {
+    let main = "#ifndef NO_Q\n#include \"q.h\"\n#else\nnamespace root { int a2(); }\n#endif\n\
+                int use() { return root::a2(); }\n";
+    let header_only = "#include \"q.h\"\nint other();\n";
+    let tree = Tree::new(&[("q.h", Q_H), ("main.cpp", main), ("other.cpp", header_only)]);
+    for compat in COMPATS {
+        let observed = std::sync::Mutex::new(Vec::new());
+        tree.run("main.cpp", compat, |fe| {
+            let root = opening(fe, "q.h", "root");
+            let moved = sym(fe, "moved");
+            let segs = split_at(root, at(fe, ("q.h", Q_H), "int a2();"));
+            let build = |opt: &PlacementOptions| {
+                RequalSession::with_split_segments_options(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[root],
+                    &segs,
+                    moved,
+                    &[],
+                    opt,
+                )
+            };
+            let fleet = build(&PlacementOptions::off()).unwrap_or_else(|e| panic!("{e:?}"));
+            assert!(fleet.reference_observed_placements().is_empty());
+            let session = build(&a8()).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            // The session certifies the qualifier's respelling.
+            let qualified = past(main, "return root::");
+            let row = fe
+                .ast
+                .written_refs
+                .iter()
+                .find(|(_, r)| {
+                    fe.sm.offset_of(r.range.lo).map(|(_, o)| o) == Some(qualified)
+                        && r.role != RefRole::Nns
+                })
+                .unwrap()
+                .0;
+            let path = kiln_driver::respell_admissible_projected(&session, row, 1, true)
+                .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(path, [moved], "{compat}");
+            let cuts = session.split_cut_observed_placements();
+            assert_eq!(
+                sites(cuts),
+                [s("q.h", off(Q_H, "int a2();")), s("q.h", past(Q_H, "namespace root {"))]
+            );
+            let references = session.reference_observed_placements();
+            assert_eq!(sites(references), [s("main.cpp", qualified)], "{compat}");
+            let (g_cut, kind, role) = group(&cuts[0]);
+            assert_eq!((kind, role), (ObservedGroupKind::SplitOpening, ObservedPairRole::Member));
+            assert_eq!(
+                group(&references[0]),
+                (g_cut, ObservedGroupKind::SplitOpening, ObservedPairRole::Dependent),
+                "{compat}: the qualifier is in the cut's group"
+            );
+            let all = session.observed_placements();
+            assert_eq!(all.len(), 3, "{compat}");
+            assert_eq!(all[2], references[0]);
+            observed.lock().unwrap().extend(all);
+        });
+        let observed = observed.into_inner().unwrap();
+        let (g_cut, ..) = group(&observed[0]);
+        let (read, groups) = replay(&tree, compat, "main.cpp", &observed);
+        assert_eq!(read, [true; 3], "{compat}");
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+        // The .cpp without the header: the qualifier is read, its cut is not.
+        let (read, groups) = replay_defining(&tree, compat, "main.cpp", &["NO_Q"], &observed);
+        assert_eq!(read, [false, false, true], "{compat}");
+        assert_eq!(groups, [g_cut], "{compat}: reads the qualifier but not its cut");
+        // The header's body start with the cut's arm dead.
+        let (read, groups) =
+            replay_defining(&tree, compat, "main.cpp", &["SOME_MACRO=1"], &observed);
+        assert_eq!(read, [false, true, true], "{compat}");
+        assert_eq!(groups, [g_cut], "{compat}: the cut's arm is dead");
+        // A provider-free reader of the header alone needs nothing from the
+        // .cpp.
+        let (read, groups) = replay(&tree, compat, "other.cpp", &observed);
+        assert_eq!(read, [true, true, false], "{compat}");
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+    }
+}
+
+/// A reference that relies on a cut and cannot be observed refuses the
+/// session under A8 with `ObservedPairing`, naming the reference and what it
+/// denotes, where fleet scope admits it: here a file entered twice, so the
+/// reference has two live instances. A reference made by token pasting is
+/// observed at its expansion, in the cut's group like a written one.
+#[test]
+fn wp5439_reference_in_two_instances_refuses() {
+    let twice = "#include \"q.h\"\nint use() {\nint sum = 0;\n\
+                 #include \"use.def\"\n#include \"use.def\"\nreturn sum;\n}\n";
+    let pasted = "#include \"q.h\"\n#define CALL(n) root::a##n()\nint use() { return CALL(2); }\n";
+    let tree = Tree::new(&[
+        ("q.h", Q_H),
+        ("use.def", "sum += root::a2();\n"),
+        ("twice.cpp", twice),
+        ("pasted.cpp", pasted),
+    ]);
+    let build = |fe: &FrontEnd<'_, '_>, opt: &PlacementOptions| {
+        let root = opening(fe, "q.h", "root");
+        let segs = split_at(root, at(fe, ("q.h", Q_H), "int a2();"));
+        RequalSession::with_split_segments_options(
+            fe.ast,
+            fe.sm,
+            fe.pp.record().unwrap(),
+            &[root],
+            &segs,
+            sym(fe, "moved"),
+            &[],
+            opt,
+        )
+        .map(|session| session.observed_placements())
+    };
+    for compat in COMPATS {
+        tree.run("twice.cpp", compat, |fe| {
+            build(fe, &PlacementOptions::off()).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let err = build(fe, &a8()).unwrap_err();
+            assert_eq!(err.reason, RequalReason::ObservedPairing, "{compat}: {err:?}");
+            let a2 = fe
+                .ast
+                .written_refs
+                .iter()
+                .find(|(_, r)| Some(r.range.lo) == err.boundary)
+                .and_then(|(_, r)| r.entity);
+            assert!(a2.is_some() && err.decl == a2, "{compat}: {err:?}");
+            let (file, _) = fe.sm.offset_of(err.boundary.unwrap()).unwrap();
+            assert!(fe.sm.file_name(file).ends_with("use.def"), "{compat}");
+        });
+        tree.run("pasted.cpp", compat, |fe| {
+            let all = build(fe, &a8()).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert_eq!(
+                sites(&all),
+                [
+                    s("q.h", off(Q_H, "int a2();")),
+                    s("q.h", past(Q_H, "namespace root {")),
+                    s("pasted.cpp", off(pasted, "CALL(2)")),
+                ],
+                "{compat}"
+            );
+            let (g_cut, ..) = group(&all[0]);
+            assert_eq!(
+                group(&all[2]),
+                (g_cut, ObservedGroupKind::SplitOpening, ObservedPairRole::Dependent)
+            );
+        });
+    }
+}
+
+/// A written directive whose nominee the split keeps is observed when it
+/// lies inside a cut opening, as a `SplitOpening` dependent of that
+/// opening: the cut decides its side of the split. The reference it
+/// writes (its nominee's name) lies inside the opening too, and is a
+/// dependent of the same group. A reference inside a cut opening relies on
+/// the cut whatever it names: here a call of a function declared outside
+/// every opening.
+#[test]
+fn wp5439_written_positions_inside_a_cut_opening() {
+    let main = "namespace other { int ext(); }\nnamespace llvm {\nusing namespace other;\n\
+                struct A;\ninline int b() { return ext(); }\nstruct C;\n}\n";
+    let tree = Tree::new(&[("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let file = ("main.cpp", main);
+            let llvm = opening(fe, "main.cpp", "llvm");
+            let segs = split_at(llvm, at(fe, file, "struct C;"));
+            let other = [sym(fe, "other")];
+            let respellings = [SplitDirectiveRespelling {
+                directive: written_directive(fe, file, "other;"),
+                written: &other,
+                rooted: true,
+                target: &other,
+            }];
+            let build = |opt: &PlacementOptions| {
+                RequalSession::with_respelled_split_segments(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    (&[llvm], &segs),
+                    sym(fe, "moved"),
+                    &[],
+                    &respellings,
+                    opt,
+                )
+            };
+            build(&PlacementOptions::off()).unwrap_or_else(|e| panic!("{compat}: fleet {e:?}"));
+            let session = build(&a8()).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let cuts = session.split_cut_observed_placements();
+            assert_eq!(
+                sites(cuts),
+                [s("main.cpp", off(main, "struct C;")), s("main.cpp", past(main, "llvm {"))]
+            );
+            let (g, kind, _) = group(&cuts[0]);
+            assert_eq!(kind, ObservedGroupKind::SplitOpening);
+            let directives = session.directive_observed_placements();
+            assert_eq!(sites(directives), [s("main.cpp", off(main, "using namespace other;"))]);
+            assert_eq!(group(&directives[0]), (g, kind, ObservedPairRole::Dependent));
+            let references = session.reference_observed_placements();
+            assert_eq!(
+                sites(references),
+                [
+                    s("main.cpp", past(main, "using namespace ")),
+                    s("main.cpp", past(main, "return "))
+                ],
+                "{compat}"
+            );
+            for reference in references {
+                assert_eq!(group(reference), (g, kind, ObservedPairRole::Dependent), "{compat}");
+            }
         });
     }
 }
