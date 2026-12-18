@@ -12,7 +12,7 @@ use kiln_ast::ns_lookup::{
     SplitDirectivePairConflict, SplitDirectiveRespelling, SplitNamespaceBinding,
     SplitOpeningIndependence, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegment, SplitSide,
     SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
-    split_decl_file_spans,
+    split_decl_file_spans, split_directive_inputs_in_tu_order,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -797,19 +797,15 @@ pub(super) enum SplitDirectiveInput<'a> {
     Pairs(SplitDirectivePairsInput<'a>),
 }
 
+/// A directive-pair session's input. Besides its pairs it carries
+/// retained-nominee stubs (WP-5433) and client respellings of written
+/// directives (WP-5432), each possibly empty, in one projection (WP-5435).
 #[derive(Clone, Copy)]
 pub(super) struct SplitDirectivePairsInput<'a> {
     pub(super) pairs: &'a [SplitDirectivePair<'a>],
-    pub(super) extras: PairExtras<'a>,
+    pub(super) stubs: &'a [SplitRetainedStub<'a>],
+    pub(super) respellings: &'a [SplitDirectiveRespelling<'a>],
     pub(super) allow_root_and_empty_dest: bool,
-}
-
-/// What a directive-pair session carries besides its pairs: retained-nominee
-/// stubs (WP-5433) or client respellings (WP-5432), never both.
-#[derive(Clone, Copy)]
-pub(super) enum PairExtras<'a> {
-    Stubs(&'a [SplitRetainedStub<'a>]),
-    Respellings(&'a [SplitDirectiveRespelling<'a>]),
 }
 
 impl<'a> SplitDirectiveInput<'a> {
@@ -823,12 +819,12 @@ impl<'a> SplitDirectiveInput<'a> {
     fn respellings(self) -> &'a [SplitDirectiveRespelling<'a>] {
         match self {
             Self::Segments(respellings)
-            | Self::Pairs(SplitDirectivePairsInput {
-                extras: PairExtras::Respellings(respellings),
-                ..
-            }) => respellings,
-            Self::Pairs(_) => &[],
+            | Self::Pairs(SplitDirectivePairsInput { respellings, .. }) => respellings,
         }
+    }
+
+    fn stubs(self) -> &'a [SplitRetainedStub<'a>] {
+        self.pairs().map_or(&[], |input| input.stubs)
     }
 }
 
@@ -846,10 +842,19 @@ pub(super) fn build_split_session<'a, 'c>(
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
     let directive_pairs = directive_input.pairs();
-    let respellings = directive_input.respellings();
+    // The order the projection takes them in, so the session's own site and
+    // certification checks name the same stub or respelling.
+    let (stubs, respellings) = split_directive_inputs_in_tu_order(
+        ast,
+        sm,
+        directive_input.stubs(),
+        directive_input.respellings(),
+    );
+    let (stubs, respellings) = (stubs.as_slice(), respellings.as_slice());
     debug_assert!(
-        respellings.is_empty() || directive_pairs.is_none_or(|p| p.allow_root_and_empty_dest),
-        "respellings are threaded only through the multi-pair constructor"
+        (respellings.is_empty() && stubs.is_empty())
+            || directive_pairs.is_none_or(|p| p.allow_root_and_empty_dest),
+        "stubs and respellings are threaded only through the multi-pair constructors"
     );
 
     if let Some(input) = directive_pairs
@@ -914,9 +919,7 @@ pub(super) fn build_split_session<'a, 'c>(
             &effective,
             &mut directive_meta,
         )?);
-        if let PairExtras::Stubs(stubs) = input.extras {
-            directive_ev.merge(validate_retained_stubs(&session, input.pairs, stubs)?);
-        }
+        directive_ev.merge(validate_retained_stubs(&session, input.pairs, stubs)?);
     }
 
     let lowered: Vec<_> = segments
@@ -924,19 +927,10 @@ pub(super) fn build_split_session<'a, 'c>(
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
     let build_lookup = || match directive_pairs {
-        Some(input) if input.allow_root_and_empty_dest => match input.extras {
-            PairExtras::Respellings(respellings) => {
-                NamespaceLookupAt::with_respelled_split_directive_pairs(
-                    ast,
-                    sm,
-                    &lowered,
-                    new_root,
-                    &directives,
-                    input.pairs,
-                    respellings,
-                )
-            }
-            PairExtras::Stubs(stubs) => NamespaceLookupAt::with_split_directive_pairs_and_stubs(
+        // One projection holds the stubs and the respellings together
+        // (WP-5435); either may be empty.
+        Some(input) if input.allow_root_and_empty_dest => {
+            NamespaceLookupAt::with_respelled_split_directive_pairs_and_stubs(
                 ast,
                 sm,
                 &lowered,
@@ -944,8 +938,9 @@ pub(super) fn build_split_session<'a, 'c>(
                 &directives,
                 input.pairs,
                 stubs,
-            ),
-        },
+                respellings,
+            )
+        }
         Some(input) => NamespaceLookupAt::with_split_directive_pair(
             ast,
             sm,
