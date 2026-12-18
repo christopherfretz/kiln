@@ -3272,6 +3272,36 @@ The position must satisfy each step in order.
      its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
+
+     **Alias to a platform name (WP-5431).** An alias `n` whose target `t`
+     A2'(ii) closes names only `n`, so `Known({n})` rather than `Unknown`
+     (for example `#ifndef CHECK / #include <assert.h> / #define CHECK(e, m)
+     assert((e) && (m)) / #endif`). The rule: `n` has a single read
+     replacement list, alias-shaped (`t`, `(t)` or `t(...)`); `t` has a read
+     platform definition, no read user definition, is not open (no `-D`,
+     `-U` or definedness test), has no user `#undef` or macro-stack change,
+     and every read definition of `t` (live and skipped platform text) is
+     head-neutral with no unproved paste; and every identifier any read
+     definition of `t` references, transitively, is closed the same way or
+     has no read definition and is not open (A2'(iii)). Any other name in
+     that closure (user-defined, open, `#undef`ed, pushed or popped, or not
+     head-neutral) leaves `Unknown`. The alias itself may be open: that is
+     the point. Its own unread external definitions are exactly what the A5
+     waiver for `n` assumes head-neutral, so `n` must be in an allowlist (an
+     allowlist of `t`'s names does not admit), and an observer that defines
+     `n` on its command line to something that is not head-neutral breaks
+     only that waiver. The target needs no waiver: A3' forbids an external
+     definition of a non-open `t`, and A2'(ii) makes every unread definition
+     of `t` and of the platform names it reaches transparent. The closure
+     stops at those names and at undefined non-open names (A2'(iii)); it
+     never follows into user text. A platform `assert` defined under both
+     arms of `NDEBUG` qualifies with `NDEBUG` on or off: `NDEBUG` is open but
+     is only tested around the definitions, never referenced by them, and
+     both arms' definitions are read platform text. As for any platform
+     name, A2'(ii) checks Rule B, balance, mixed forms and pastes of the
+     read platform definitions but assumes them free of scope keywords. The
+     other references of the alias (its arguments) keep their ordinary
+     checks.
      For placement (WP-5297), an object-like macro whose read replacements
      are exactly `__builtin_unreachable()` or `__assume(false)` can name its
      own A5 dependency when the call head and argument identifiers have no
@@ -3365,7 +3395,11 @@ The position must satisfy each step in order.
        (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
        a reference cycle `A -> B -> A` with no non-neutral branch, or a reference
        to a macro whose own verdict is `Unknown` for any reason other than
-       `TokenPaste`),
+       `TokenPaste`; when `options.a6_observed_configurations` is `true`, an
+       alias's reference to the target that the A5 alias rule above closes
+       by A2'(ii) is discharged instead, using the same closed-alias set as
+       placement, and the answer records `A2_PLATFORM` (WP-5431); other
+       references of that alias are not),
        an unproved skipped `#define` (`skipped_macros` records its source
        span), `push_macro`/`pop_macro`, a never-entered `#include`
        (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
@@ -8557,6 +8591,41 @@ descendant opening, an owned declaration, or an alias or directive
 nominating the part disqualifies it. Later textual openings are included.
 An unproved placement or nomination refuses, as do bounded projections,
 imported module inputs, and restored PCH prefixes.
+
+`split_retained_emptiness(nominee)` (WP-5428) checks the other side: that
+nothing of namespace `nominee` (any opening of it) stays in its retained part
+across the complete observing translation unit. It reports, in this order:
+
+- `Forwarder(i)`: a forwarder installed in the retained part;
+- `AddedDirective(id)`: an added or guarded directive placed in the retained
+  part or nominating it;
+- `Declaration(d)`: a declaration of any kind placed in the retained part,
+  including a namespace alias, a written using-directive, a
+  using-declaration, and declarations inside linkage specifications and
+  export blocks, in any opening, file or header of the unit;
+- `Declaration(opening)`: a nested namespace opening (inline or not) with a
+  retained segment;
+- `Declaration(opening)`: any retained opening, segment or reopening of the
+  namespace itself, even an empty one.
+
+`Empty` means the edited unit has no retained namespace of that name, so no
+lookup can find it. The answer is the projection's own test, not a parallel
+one: a written using-directive or namespace alias is read by a respelling as
+nominating a wholly moved namespace (`respelled_directives`,
+`split_directive_renamed`, `projected_respell_target`) only when this proof
+is `Empty`. A client that respells such a directive to the moved namespace
+(for example `using namespace sys::fs;` to `using namespace ::acme::sys::fs;`)
+uses `Ok(Empty)` as its guard; `split_nominee_emptiness` answers for the
+moved counterpart instead. Out-of-line definitions, explicit specializations
+and friend redeclarations written outside the namespace's openings belong to
+the entity they redeclare ([namespace.memdef], [temp.expl.spec]) and project
+with it; a class whose friend declaration introduces a member is itself a
+declaration placed in the opening that holds it. The proof refuses for a
+site-bounded projection, a unit that imports a module, an opening of the
+namespace without an opening plan (a namespace outside the renamed one), and
+a member whose placement across a cut is unproved. Under a module import a
+written directive is therefore no longer read as nominating a wholly moved
+namespace.
 
 `retained_namespace_lookup` replays a namespace qualifier, an alias target
 or an unqualified namespace member at the written site under the complete

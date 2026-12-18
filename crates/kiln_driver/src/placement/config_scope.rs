@@ -20,6 +20,7 @@ mod include_operand;
 mod numeric_fallback;
 mod observed;
 mod pieces;
+mod platform_alias;
 mod pragma_ops;
 pub(super) mod provenance;
 mod records;
@@ -1676,6 +1677,8 @@ struct NameTable {
     specifier_chains: FxHashSet<CondIx>,
     /// A platform definition of `__attribute__` may do more than erase its argument.
     opaque_platform_attribute: bool,
+    /// Aliases whose target A2'(ii) closes, to that target (WP-5431).
+    a2_closed_aliases: FxHashMap<Symbol, Symbol>,
 }
 
 mod cond_reach;
@@ -1718,6 +1721,7 @@ impl NameTable {
             observed_ft_arms: FxHashMap::default(),
             specifier_chains: FxHashSet::default(),
             opaque_platform_attribute: false,
+            a2_closed_aliases: FxHashMap::default(),
         }
     }
 
@@ -2460,11 +2464,15 @@ impl NameTable {
             }
         }
 
+        // An alias to a target A2'(ii) closes names only itself (WP-5431).
+        self.a2_closed_aliases = platform_alias::closed_aliases(self, interner);
+
         // 2c. Apply Rule P (unclosed paste reference in any non-platform name)
         //     and seed base `hot`, `hot_a5`, and `unstable`.
         for &sym in &syms {
             let is_platform = self.entries[&sym].is_platform();
             let pragma_tainted = self.all_unstable || self.pragma_pushed_or_popped.contains(&sym);
+            let closed_alias = self.a2_closed_aliases.contains_key(&sym);
             let e = self.entries.get_mut(&sym).expect("key exists");
             let local_bracket_closed = e.local_bracket_closed;
             if local_bracket_closed {
@@ -2500,7 +2508,7 @@ impl NameTable {
                 e.hot_a5 = fails_hn || (pragma_tainted && e.annotation_deps.is_none());
                 e.a5_deps = if e.hot_a5 {
                     A5Deps::None
-                } else if e.has_alias_def {
+                } else if e.has_alias_def && !closed_alias {
                     A5Deps::Unknown(
                         ExternalMacroUnknown::MacroAlias,
                         vec![interner.as_str(sym).to_owned()],
@@ -4504,6 +4512,9 @@ pub(crate) struct ConfigScopeIndex {
     /// when the table fell closed (`all_unstable`, incomplete reach, BMI image,
     /// or `defined` in macro). Reused by A2' neutrality eligibility (WP-5380).
     open_names: Option<FxHashSet<String>>,
+    /// `NameTable::a2_closed_aliases` by name; empty when the table fell
+    /// closed (WP-5431).
+    a2_closed_aliases: FxHashMap<String, String>,
     /// Per-operand A6 guard-arm receipts for identifiers kept out of
     /// `open_names` by an observed conditional `#ifndef`-guarded feature-test/0
     /// wrapper (WP-5380).
@@ -7024,6 +7035,7 @@ impl ConfigScopeIndex {
                 a7: a7::Index::default(),
                 definition_credits: FxHashMap::default(),
                 open_names: None,
+                a2_closed_aliases: FxHashMap::default(),
                 observed_ft_wrapper_arms: FxHashMap::default(),
                 has_bmi_image: true,
                 any_unread_skipped_include: false,
@@ -8040,6 +8052,17 @@ impl ConfigScopeIndex {
             && complete
             && !has_bmi_image
             && table.defined_in_macro == DefinedInMacro::Absent;
+        let a2_closed_aliases = if table_closed_ok {
+            table
+                .a2_closed_aliases
+                .iter()
+                .map(|(&alias, &target)| {
+                    (interner.as_str(alias).to_owned(), interner.as_str(target).to_owned())
+                })
+                .collect()
+        } else {
+            FxHashMap::default()
+        };
         let open_names = table_closed_ok.then(|| {
             table
                 .entries
@@ -8071,6 +8094,7 @@ impl ConfigScopeIndex {
             a7,
             definition_credits,
             open_names,
+            a2_closed_aliases,
             observed_ft_wrapper_arms,
             has_bmi_image,
             any_unread_skipped_include,
@@ -20718,6 +20742,11 @@ struct NeutralityIndex<'a> {
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
     a7: Option<(&'a a7::Index, &'a super::A7PasteProductPolicy)>,
     assumed_products: Option<BTreeSet<String>>,
+    /// Close an alias's reference to the target A2'(ii) closes (WP-5431).
+    a2_alias_credit: bool,
+    a2_aliases: OnceCell<Option<FxHashMap<String, String>>>,
+    /// Some reference was closed by A2'(ii) through `a2_alias_credit`.
+    a2_assumed: bool,
 }
 
 impl<'a> NeutralityIndex<'a> {
@@ -20783,7 +20812,31 @@ impl<'a> NeutralityIndex<'a> {
             memo: FxHashMap::default(),
             a7: None,
             assumed_products: None,
+            a2_alias_credit: false,
+            a2_aliases: OnceCell::new(),
+            a2_assumed: false,
         }
+    }
+
+    /// True iff `target` is the target A2'(ii) closes for the alias `name`,
+    /// from the same `platform_alias::closed_aliases` placement uses
+    /// (WP-5431). False unless the caller enabled the credit, or when no
+    /// placement index is available.
+    fn a2_closes_alias(&self, name: &str, target: &str) -> bool {
+        if !self.a2_alias_credit {
+            return false;
+        }
+        let (ast, sm, pp) = (self.ast, self.sm, self.pp);
+        self.a2_aliases
+            .get_or_init(|| {
+                let pindex = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
+                    super::source_instances(sm, pp)
+                })?;
+                Some(a7::any_observed_or_build(ast, sm, pp, pindex).a2_closed_aliases.clone())
+            })
+            .as_ref()
+            .and_then(|aliases| aliases.get(name))
+            .is_some_and(|closed| closed == target)
     }
 
     pub(super) fn skipped_pragmas(&self) -> &SkippedPragmaState {
@@ -20935,6 +20988,11 @@ impl<'a> NeutralityIndex<'a> {
                 }
                 ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste) => {
                     ref_unknown = Some(UnknownNeutralityReason::TokenPaste);
+                }
+                // A2'(ii) makes every unread definition of the closed
+                // target transparent; its read ones were checked.
+                ExternalMacroNeutrality::Unknown(_) if self.a2_closes_alias(name, ref_name) => {
+                    self.a2_assumed = true;
                 }
                 ExternalMacroNeutrality::Unknown(_) => {
                     ref_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
@@ -22024,6 +22082,8 @@ fn neutrality_with_options_read(
     let arms = std::cell::LazyCell::new(|| MaybeCachedArms::for_unit(ast, sm, pp));
     let mut index = NeutralityIndex::new(ast, sm, pp);
     index.a7 = a7::enabled(ast, sm, pp, options).map(|proofs| (proofs, &options.a7));
+    // Like the A2' skipped-include exemption, never assumed silently.
+    index.a2_alias_credit = options.a6_observed_configurations;
     let mut fallback = None;
     let mut external = A5Deps::None;
     if let Some(&interned) = index.all_macro_names.get(name) {
@@ -22160,6 +22220,9 @@ fn neutrality_with_options_read(
                 }
             }
             let mut result = neutral_evidence(&external, &deps, inc_assumptions);
+            if index.a2_assumed {
+                result.assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+            }
             if let Some(names) = index.assumed_products {
                 result.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
                 if !names.is_empty() {
@@ -22674,6 +22737,7 @@ mod tests {
             a7: a7::Index::default(),
             definition_credits: FxHashMap::default(),
             open_names: None,
+            a2_closed_aliases: FxHashMap::default(),
             observed_ft_wrapper_arms: FxHashMap::default(),
             has_bmi_image: false,
             any_unread_skipped_include: false,
@@ -23029,6 +23093,7 @@ mod tests {
                 a7: a7::Index::default(),
                 definition_credits: FxHashMap::default(),
                 open_names: None,
+                a2_closed_aliases: FxHashMap::default(),
                 observed_ft_wrapper_arms: FxHashMap::default(),
                 macro_sites: provenance::Index::default(),
                 skipped_sources: None,
@@ -23254,6 +23319,7 @@ mod tests {
             a7: a7::Index::default(),
             definition_credits: FxHashMap::default(),
             open_names: None,
+            a2_closed_aliases: FxHashMap::default(),
             observed_ft_wrapper_arms: FxHashMap::default(),
             macro_sites: provenance::Index::default(),
             skipped_sources: None,
@@ -24286,6 +24352,7 @@ mod tests {
                 }],
                 open_operands: FxHashMap::default(),
                 open_names: None,
+                a2_closed_aliases: FxHashMap::default(),
                 observed_ft_wrapper_arms: FxHashMap::default(),
                 rule_e_skipped_assumptions: Vec::new(),
                 rule_e_a5_skipped_sites: Vec::new(),
