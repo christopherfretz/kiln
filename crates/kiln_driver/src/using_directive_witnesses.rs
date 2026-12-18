@@ -1975,3 +1975,86 @@ fn cached_key<'k>(
 ) -> Option<&'k [u8]> {
     cache.entry(d).or_insert_with(|| decl_identity_key(ast, sm, d, rename)).as_deref()
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_ast::names::{DeclName, OverloadedOperator as O};
+    use kiln_ast::written_refs::{RefLookup, TokenLessCause, TokenLessRole, TokenLessSelection};
+
+    use super::{Anchor, MovedDeclarations, UsingDirectiveWitnessIndex};
+    use crate::front_end::{FrontEndOptions, run_front_end};
+
+    /// The operators a `decl-init` row caused by each function looks up
+    /// without a row: a defaulted comparison's by its operator, and any name
+    /// (`None`) for a function that is no comparison. Kiln makes a
+    /// function's `decl-init` row only for a defaulted comparison
+    /// (`Sema::attach_cmp_attempts`), so this pins the other arm directly.
+    #[test]
+    fn decl_init_anchor_of_a_function() {
+        let source = "struct W {};
+bool operator==(W, W); bool operator!=(W, W); bool operator<(W, W); bool operator<=(W, W);
+bool operator>(W, W); bool operator>=(W, W); int operator<=>(W, W);
+W operator+(W, W); bool operator!(W); W &operator*(W); int g(W);
+";
+        let dir = std::env::temp_dir().join(format!("kiln-wp5436-cmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cmp.cpp");
+        std::fs::write(&file, source).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let options = FrontEndOptions { written_refs: true, ..Default::default() };
+        let report = run_front_end("kiln++", &args, options, |fe| {
+            let ast = fe.ast;
+            let mut index =
+                UsingDirectiveWitnessIndex::new(ast, fe.sm, MovedDeclarations::Decls(&[]));
+            let mut anchor = |name: DeclName| {
+                let f = ast.lookup_local(ast.tu, name).iter().next().unwrap();
+                let row = TokenLessSelection {
+                    cause: TokenLessCause::Decl(f),
+                    loc: ast.decls.get(f).loc(),
+                    holder: Some(f),
+                    spec: None,
+                    entity: None,
+                    found: None,
+                    udir: None,
+                    adl: None,
+                    routes: None,
+                    index: 0,
+                    role: TokenLessRole::DeclInit,
+                    how: RefLookup::None,
+                    flags: 0,
+                };
+                match index.anchor(&row) {
+                    Anchor::LateOperators(ops) => Some(ops.to_vec()),
+                    Anchor::No => None,
+                    Anchor::Clear => panic!("cleared"),
+                    Anchor::Operators(_) => panic!("positioned"),
+                }
+            };
+            let cmp = [
+                (O::EqualEqual, &[O::EqualEqual][..]),
+                (O::ExclaimEqual, &[O::ExclaimEqual, O::EqualEqual]),
+                (O::Less, &[O::Less, O::Spaceship]),
+                (O::LessEqual, &[O::LessEqual, O::Spaceship]),
+                (O::Greater, &[O::Greater, O::Spaceship]),
+                (O::GreaterEqual, &[O::GreaterEqual, O::Spaceship]),
+                (O::Spaceship, &[O::Spaceship, O::EqualEqual, O::Less]),
+            ];
+            for (op, ops) in cmp {
+                assert_eq!(anchor(DeclName::operator(op)).as_deref(), Some(ops), "{op:?}");
+            }
+            for op in [O::Plus, O::Exclaim, O::Star] {
+                assert_eq!(anchor(DeclName::operator(op)), None, "{op:?}");
+            }
+            let g = DeclName::ident(ast.symbols().get("g").unwrap());
+            assert_eq!(anchor(g), None);
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
