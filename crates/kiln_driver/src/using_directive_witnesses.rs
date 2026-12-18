@@ -450,8 +450,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         for (id, r) in refs.token_less_entries() {
             // A deleted defaulted comparison's lookups ran when its class
             // was completed or it was used, not at its declarator-id.
-            let ran_at =
-                if self.function_cause(r).is_some() { None } else { token_less_ran_at(r) };
+            let ran_at = if self.function_cause(r).is_some() { None } else { token_less_ran_at(r) };
             match self.anchor(r) {
                 Anchor::No => {}
                 Anchor::Clear => continue,
