@@ -3799,15 +3799,15 @@ fn variant_visit_alias_specs_keep_spelled_args() {
         return;
     }
     // Two alternatives, then a refactoring client's one-alternative unit
-    // (reduced from real code) before and after moving `llvm` to `mason`.
+    // (reduced from real code) before and after moving `before_ns` to `after_ns`.
     let two = "#include <variant>\n\
                struct V { int operator()(int) const; int operator()(double) const; };\n\
                int f(std::variant<int, double> &v) { return std::visit(V{}, v); }\n";
     let one = "#include <variant>\n\
-               namespace llvm { inline int g() { return 1; } }\n\
+               namespace before_ns { inline int g() { return 1; } }\n\
                struct Vis { int operator()(int) const { return 0; } };\n\
-               int use() { std::variant<int> v; return std::visit(Vis{}, v) + llvm::g(); }\n";
-    let moved = one.replace("llvm", "mason");
+               int use() { std::variant<int> v; return std::visit(Vis{}, v) + before_ns::g(); }\n";
+    let moved = one.replace("before_ns", "after_ns");
     for compat in [19, 22] {
         let mut spelled_records = Vec::new();
         for src in [two.to_owned(), one.to_owned(), moved.clone()] {
