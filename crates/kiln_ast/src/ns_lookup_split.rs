@@ -201,12 +201,15 @@ impl SplitDirectivePairConflict {
     }
 }
 
-/// A whole-unit emptiness proof for a prospective moved namespace.
+/// A whole-unit emptiness proof for one part of a split namespace: the
+/// prospective moved part (`split_nominee_emptiness`) or the retained part
+/// (`split_retained_emptiness`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitNomineeEmptiness {
     /// No projected declaration, subnamespace, alias or directive names this part.
     Empty,
     /// A projected declaration, nested namespace, alias, or written directive.
+    /// For the retained part, also an opening that has a retained segment.
     Declaration(DeclId),
     /// An added directive that nominates this part or is in its scope.
     AddedDirective(SplitDirectiveId),
@@ -723,6 +726,94 @@ impl OpeningSplit {
             if self.written_target(lookup, decl)? == part {
                 return Ok(E::Declaration(decl));
             }
+        }
+        Ok(E::Empty)
+    }
+
+    /// The whole-unit proof that nothing of namespace `primary` stays in its
+    /// retained part. It is the only test for a wholly moved namespace:
+    /// [`Self::renamed_whole`] reads a written nomination as the moved
+    /// namespace only when this returns `Ok(Empty)`, and
+    /// [`NamespaceLookupAt::split_retained_emptiness`] returns it unchanged.
+    ///
+    /// The retained part exists only through retained openings, segments and
+    /// reopenings of the namespace. Each kind of content that could stay is
+    /// checked in turn, so the answer names the most specific one: a
+    /// forwarder, an added directive placed in or nominating the part, a
+    /// declaration of any kind placed in it, a nested namespace opening on
+    /// the retained side, then any retained opening, segment or reopening.
+    /// Synthesized members are placed like written ones, so a member whose
+    /// placement across a cut is unknown refuses.
+    fn retained_emptiness(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        primary: DeclId,
+    ) -> Result<SplitNomineeEmptiness, NsViewError> {
+        use SplitNomineeEmptiness as E;
+        let view = &lookup.view;
+        let ast = view.ast;
+        let refuse = NsViewError::Unanswerable(primary);
+        let sm = view.exact.as_ref().ok_or(refuse)?.sm;
+        // A site-bounded split omits later openings, and an imported module
+        // can open the namespace outside this unit's opening plans.
+        if self.bounded || ast.modules.units.first().is_some_and(|unit| !unit.imports.is_empty()) {
+            return Err(refuse);
+        }
+        let part = NsRef::Real(primary);
+        if let Some(overlay) = view.synthetic_overlay()
+            && let Some((index, _)) = overlay.items().find(|(_, item)| item.scope == part)
+        {
+            return Ok(E::Forwarder(index));
+        }
+        let mut added: Vec<_> = self
+            .directives
+            .iter()
+            .flat_map(|(&scope, directives)| directives.iter().map(move |d| (scope, d)))
+            .filter(|&(scope, d)| scope == part || d.target == part)
+            .map(|(_, d)| d.id)
+            .collect();
+        added.sort_by_key(|&id| directive_tie_rank(id));
+        if let Some(&id) = added.first() {
+            return Ok(E::AddedDirective(id));
+        }
+        let openings: Vec<_> = ast.redecls_of(primary).collect();
+        // Every opening of the namespace in this unit has a plan, so the
+        // retained starts below are complete.
+        if let Some(&opening) = openings.iter().find(|op| !self.openings.contains_key(op)) {
+            return Err(NsViewError::Unanswerable(opening));
+        }
+        let mut nested = None;
+        for &opening in &openings {
+            let mut work: Vec<_> = ast.members(opening).collect();
+            work.reverse();
+            while let Some(member) = work.pop() {
+                let node = ast.decls.get(member);
+                if matches!(node.kind(), DeclKind::Export | DeclKind::LinkageSpec) {
+                    work.extend(ast.members(member).collect::<Vec<_>>().into_iter().rev());
+                    continue;
+                }
+                if node.kind() == DeclKind::Namespace {
+                    // A nested opening's plan is recorded with its parent's.
+                    // A retained segment of it also starts this part.
+                    if nested.is_none()
+                        && self.openings.get(&member).is_some_and(|plan| {
+                            plan.segments.iter().any(|s| s.side == SplitSide::Retained)
+                        })
+                    {
+                        nested = Some(member);
+                    }
+                    continue;
+                }
+                if self.decl_scope(ast, sm, member)? == part {
+                    return Ok(E::Declaration(member));
+                }
+            }
+        }
+        if let Some(opening) = nested {
+            return Ok(E::Declaration(opening));
+        }
+        if let Some(start) = self.ns_starts.get(&part).and_then(|starts| starts.first()) {
+            return Ok(E::Declaration(start.opening_decl()));
         }
         Ok(E::Empty)
     }
@@ -2494,7 +2585,7 @@ impl OpeningSplit {
             && at.is_file()
             && !self.dangling.contains(&decl)
             && let Some(nominee) = self
-                .renamed_whole(original)
+                .renamed_whole(lookup, original)
                 .or_else(|| if alias { None } else { self.retained_part(original) })
         {
             let mut reachable = false;
@@ -2532,14 +2623,17 @@ impl OpeningSplit {
         .then_some(kept)
     }
 
-    /// The destination of namespace `primary` when the split moves every
-    /// opening and segment of it, so no part stays on the retained side.
-    fn renamed_whole(&self, primary: DeclId) -> Option<NsRef> {
-        let starts = |ns| self.ns_starts.get(&ns).is_some_and(|starts| !starts.is_empty());
-        if starts(NsRef::Real(primary)) {
-            return None;
-        }
-        self.by_original.get(&primary).copied().filter(|&ns| starts(ns))
+    /// The destination of namespace `primary` when the split moves it whole:
+    /// the moved part has an opening, and [`Self::retained_emptiness`] proves
+    /// that nothing of it stays on the retained side.
+    fn renamed_whole(&self, lookup: &NamespaceLookupAt<'_, '_>, primary: DeclId) -> Option<NsRef> {
+        let moved = self
+            .by_original
+            .get(&primary)
+            .copied()
+            .filter(|ns| self.ns_starts.get(ns).is_some_and(|starts| !starts.is_empty()))?;
+        matches!(self.retained_emptiness(lookup, primary), Ok(SplitNomineeEmptiness::Empty))
+            .then_some(moved)
     }
 
     pub(super) fn retained_directive_path(&self, decl: DeclId) -> Option<&[Symbol]> {
@@ -2947,6 +3041,30 @@ impl NamespaceLookupAt<'_, '_> {
         view.finish(empty)
     }
 
+    /// Checks that nothing of namespace `nominee` (any opening of it) stays
+    /// in its retained part, across the complete observing unit: no
+    /// forwarder, added directive, declaration, alias, written directive or
+    /// using-declaration, nested namespace opening, opening, segment or
+    /// reopening. `Empty` means the edited unit has no retained namespace of
+    /// this name, so no lookup can find it. A written directive or alias is
+    /// read as nominating the moved namespace by a respelling
+    /// ([`Self::split_directive_renamed`]) only when this proof is `Empty`:
+    /// both answers come from the same check.
+    ///
+    /// # Errors
+    /// The view is not a split projection, the split is site-bounded, the
+    /// unit imports a module, an opening of `nominee` has no opening plan
+    /// (it is outside the renamed namespace), or a member's placement cannot
+    /// be established.
+    pub fn split_retained_emptiness(
+        &self,
+        nominee: DeclId,
+    ) -> Result<SplitNomineeEmptiness, NsViewError> {
+        self.view.check_decl(nominee)?;
+        let split = self.split.as_ref().ok_or(NsViewError::Unanswerable(nominee))?;
+        split.retained_emptiness(self, self.view.ast.primary_context(nominee))
+    }
+
     /// Resolves a namespace nomination at one site in an in-place segment split.
     /// The caller certifies the opening, cut and insertion boundaries as for
     /// [`Self::with_split_segments`]. If a later opening prevents constructing
@@ -3226,7 +3344,7 @@ impl NamespaceLookupAt<'_, '_> {
             .by_original
             .keys()
             .copied()
-            .filter(|&primary| split.renamed_whole(primary).is_some())
+            .filter(|&primary| split.renamed_whole(self, primary).is_some())
             .collect();
         let mut directive_nominees = renamed.clone();
         directive_nominees.extend(
@@ -3530,7 +3648,8 @@ mod tests {
 
     /// `[namespace.def]`: a site-bounded split projection omits openings
     /// strictly after its bound and therefore cannot certify whole-unit
-    /// emptiness of a prospective moved nested namespace.
+    /// emptiness of a prospective moved nested namespace, or of the retained
+    /// part of one.
     #[test]
     fn bounded_split_refuses_nominee_emptiness() {
         let src = concat!(
@@ -3615,5 +3734,13 @@ mod tests {
             NamespaceLookupAt::new(&ast, &sm, &NsCounterfactual::NONE).expect("exact lookup");
         bounded.split = Some(Box::new(split));
         assert_eq!(bounded.split_nominee_emptiness(yaml2), Err(NsViewError::Unanswerable(yaml2)));
+
+        // WP-5428: the retained part of `yaml` is its empty retained opening,
+        // and a bounded projection cannot prove the retained part either.
+        assert_eq!(
+            unbounded.split_retained_emptiness(yaml3),
+            Ok(SplitNomineeEmptiness::Declaration(yaml2)),
+        );
+        assert_eq!(bounded.split_retained_emptiness(yaml2), Err(NsViewError::Unanswerable(yaml2)));
     }
 }
