@@ -9,9 +9,10 @@ use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitDirectivePair,
-    SplitDirectivePairConflict, SplitNamespaceBinding, SplitOpeningIndependence, SplitRetainedStub,
-    SplitRetainedStubRefusal, SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead,
-    SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
+    SplitDirectivePairConflict, SplitDirectiveRespelling, SplitNamespaceBinding,
+    SplitOpeningIndependence, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegment, SplitSide,
+    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
+    split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -787,11 +788,48 @@ fn validate_cut_boundaries(
     Ok((reopen_chains, evidence))
 }
 
+/// The directive input of a split session: either no directive pair, with
+/// the client's respellings of written directives (WP-5432, possibly none),
+/// or directive pairs.
+#[derive(Clone, Copy)]
+pub(super) enum SplitDirectiveInput<'a> {
+    Segments(&'a [SplitDirectiveRespelling<'a>]),
+    Pairs(SplitDirectivePairsInput<'a>),
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SplitDirectivePairsInput<'a> {
     pub(super) pairs: &'a [SplitDirectivePair<'a>],
-    pub(super) stubs: &'a [SplitRetainedStub<'a>],
+    pub(super) extras: PairExtras<'a>,
     pub(super) allow_root_and_empty_dest: bool,
+}
+
+/// What a directive-pair session carries besides its pairs: retained-nominee
+/// stubs (WP-5433) or client respellings (WP-5432), never both.
+#[derive(Clone, Copy)]
+pub(super) enum PairExtras<'a> {
+    Stubs(&'a [SplitRetainedStub<'a>]),
+    Respellings(&'a [SplitDirectiveRespelling<'a>]),
+}
+
+impl<'a> SplitDirectiveInput<'a> {
+    fn pairs(self) -> Option<SplitDirectivePairsInput<'a>> {
+        match self {
+            Self::Segments(_) => None,
+            Self::Pairs(input) => Some(input),
+        }
+    }
+
+    fn respellings(self) -> &'a [SplitDirectiveRespelling<'a>] {
+        match self {
+            Self::Segments(respellings)
+            | Self::Pairs(SplitDirectivePairsInput {
+                extras: PairExtras::Respellings(respellings),
+                ..
+            }) => respellings,
+            Self::Pairs(_) => &[],
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -803,10 +841,16 @@ pub(super) fn build_split_session<'a, 'c>(
     (edited_openings, segments): (&[DeclId], &[OpeningWrapSegment]),
     new_root: Symbol,
     added: &[AddedUsingDirective<'_>],
-    directive_pairs: Option<SplitDirectivePairsInput<'_>>,
+    directive_input: SplitDirectiveInput<'_>,
     placement_options: &PlacementOptions,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
+    let directive_pairs = directive_input.pairs();
+    let respellings = directive_input.respellings();
+    debug_assert!(
+        respellings.is_empty() || directive_pairs.is_none_or(|p| p.allow_root_and_empty_dest),
+        "respellings are threaded only through the multi-pair constructor"
+    );
 
     if let Some(input) = directive_pairs
         && input.pairs.is_empty()
@@ -870,7 +914,9 @@ pub(super) fn build_split_session<'a, 'c>(
             &effective,
             &mut directive_meta,
         )?);
-        directive_ev.merge(validate_retained_stubs(&session, input.pairs, input.stubs)?);
+        if let PairExtras::Stubs(stubs) = input.extras {
+            directive_ev.merge(validate_retained_stubs(&session, input.pairs, stubs)?);
+        }
     }
 
     let lowered: Vec<_> = segments
@@ -878,17 +924,28 @@ pub(super) fn build_split_session<'a, 'c>(
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
     let build_lookup = || match directive_pairs {
-        Some(input) if input.allow_root_and_empty_dest => {
-            NamespaceLookupAt::with_split_directive_pairs_and_stubs(
+        Some(input) if input.allow_root_and_empty_dest => match input.extras {
+            PairExtras::Respellings(respellings) => {
+                NamespaceLookupAt::with_respelled_split_directive_pairs(
+                    ast,
+                    sm,
+                    &lowered,
+                    new_root,
+                    &directives,
+                    input.pairs,
+                    respellings,
+                )
+            }
+            PairExtras::Stubs(stubs) => NamespaceLookupAt::with_split_directive_pairs_and_stubs(
                 ast,
                 sm,
                 &lowered,
                 new_root,
                 &directives,
                 input.pairs,
-                input.stubs,
-            )
-        }
+                stubs,
+            ),
+        },
         Some(input) => NamespaceLookupAt::with_split_directive_pair(
             ast,
             sm,
@@ -897,13 +954,14 @@ pub(super) fn build_split_session<'a, 'c>(
             &directives,
             input.pairs[0],
         ),
-        None => NamespaceLookupAt::with_rooted_split_segments(
+        None => NamespaceLookupAt::with_respelled_split_segments(
             ast,
             sm,
             Some(old_root_primary),
             &lowered,
             new_root,
             &directives,
+            respellings,
         ),
     };
     let lookup =
@@ -935,9 +993,48 @@ pub(super) fn build_split_session<'a, 'c>(
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
     session.edited.set(Ok(Box::new(lookup))).expect("new requalification session");
-    resolve_dangling_directives(session, build_lookup, |err| {
-        map_view_error(ast, sm, err, &effective, &directive_meta)
-    })
+    let map_err = |err| map_view_error(ast, sm, err, &effective, &directive_meta);
+    let session = resolve_dangling_directives(session, build_lookup, map_err)?;
+    certify_respellings(&session, respellings, map_err)?;
+    Ok(session)
+}
+
+/// Checks each client respelling on the final session (WP-5432): its
+/// nomination still resolves under the dangling set, and its text certifies
+/// on the directive's row as a whole-nomination respelling.
+fn certify_respellings(
+    session: &RequalSession<'_, '_>,
+    respellings: &[SplitDirectiveRespelling<'_>],
+    map_err: impl Fn(NsViewError) -> SplitSegmentRefusal,
+) -> Result<(), SplitSegmentRefusal> {
+    let ast = session.ast;
+    for respelling in respellings {
+        let directive = respelling.directive;
+        let refuse = |reason| SplitSegmentRefusal::new(None, None, None, Some(directive), reason);
+        let lookup = session.edited_lookup().map_err(refuse)?;
+        let target = lookup.split_directive_nominee(directive).map_err(&map_err)?;
+        let row = ast
+            .written_refs
+            .iter()
+            .find(|(_, row)| {
+                row.role == RefRole::UsingDirective && row.enclosing == Some(directive)
+            })
+            .map(|(id, _)| id)
+            .ok_or_else(|| refuse(RequalReason::NoEvidence))?;
+        let original = written_name(session, row, ast.written_refs.get(row)).map_err(refuse)?;
+        let replaced = u8::try_from(original.qualifier.len() + 1)
+            .map_err(|_| refuse(RequalReason::UnsupportedForm))?;
+        super::respell_admissible_written(
+            session,
+            row,
+            replaced,
+            target,
+            respelling.written,
+            respelling.rooted,
+        )
+        .map_err(refuse)?;
+    }
+    Ok(())
 }
 
 fn resolve_dangling_directives<'a, 'c>(
@@ -1364,6 +1461,10 @@ fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<Decl
     let Ok(lookup) = session.edited_lookup() else { return Vec::new() };
     let mut dangling = Vec::new();
     for (id, directive) in lookup.split_renamed_directive_candidates() {
+        // A client respelling is certified on its own (WP-5432).
+        if lookup.split_directive_respelled(directive) {
+            continue;
+        }
         let Ok(Some(nominee)) = lookup.split_directive_renamed(directive) else { continue };
         let row = session.ast.written_refs.get(id);
         let replaced = written_name(session, id, row)
@@ -2281,6 +2382,10 @@ fn map_view_error(
                 .decl()
                 .map_or((None, None), |d| decl_segment_context(ast, sm, d, effective));
             SplitSegmentRefusal::new(seg, op, None, conflict.decl(), reason)
+        }
+        NsViewError::InvalidDirectiveRespelling(conflict) => {
+            let (seg, op) = decl_segment_context(ast, sm, conflict.decl(), effective);
+            SplitSegmentRefusal::new(seg, op, None, Some(conflict.decl()), reason)
         }
         NsViewError::SplitRedeclaration(d)
         | NsViewError::InlineNamespaceCollision(d)
