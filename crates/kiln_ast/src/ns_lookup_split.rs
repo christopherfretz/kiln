@@ -754,7 +754,7 @@ impl OpeningSplit {
         let mut seen_directives = HashSet::with_capacity(stubs.len());
         let mut seen_ids: HashSet<u64> =
             pairs.iter().filter_map(|pair| pair.guard.map(|guard| guard.id)).collect();
-        for stub in stubs {
+        for stub in canonical_stubs(ast, sm, stubs) {
             let directive = stub.directive;
             let refuse = |reason| {
                 NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::RetainedStub(
@@ -855,26 +855,25 @@ impl OpeningSplit {
         Ok(chain)
     }
 
-    /// The lookup checks of the installed retained-nominee stubs: in the
-    /// scope that holds each namespace of a stub's chain, and in that
-    /// scope's inline namespace set, the whole unit declares nothing else
-    /// with the namespace's name (WP-5433).
+    /// The lookup checks of the installed retained-nominee stubs, in the
+    /// order [`Self::set_retained_stubs`] installed them: in the scope that
+    /// holds each namespace of a stub's chain, and in that scope's inline
+    /// namespace set, the whole unit declares nothing else with the
+    /// namespace's name (WP-5433). The checks read declarations only, never
+    /// a nomination, so a client respelling (WP-5432) cannot change them.
     pub(super) fn check_retained_stubs(
         &self,
         lookup: &NamespaceLookupAt<'_, '_>,
-        stubs: &[SplitRetainedStub<'_>],
     ) -> Result<(), NsViewError> {
         let view = &lookup.view;
         let ast = view.ast;
-        for stub in stubs {
-            let unanswerable = NsViewError::Unanswerable(stub.directive);
-            let Some((_, chain)) =
-                self.retained_stubs.iter().find(|(directive, _)| *directive == stub.directive)
-            else {
-                return Err(unanswerable);
-            };
+        for (directive, chain) in &self.retained_stubs {
+            let directive = *directive;
+            let unanswerable = NsViewError::Unanswerable(directive);
             let mut scope = NsRef::Real(ast.tu);
-            for (&ns, &component) in chain.iter().zip(stub.path) {
+            for &ns in chain {
+                // The installed chain spells the stub's path.
+                let component = ast.decls.get(ns).name().as_ident().ok_or(unanswerable)?;
                 let owned = view
                     .finish(self.own(
                         lookup,
@@ -890,7 +889,7 @@ impl OpeningSplit {
                 }) {
                     return Err(NsViewError::InvalidDirectivePairs(
                         SplitDirectivePairConflict::RetainedStub(
-                            stub.directive,
+                            directive,
                             SplitRetainedStubRefusal::ConflictingDeclaration(other),
                         ),
                     ));
@@ -928,7 +927,7 @@ impl OpeningSplit {
                 .flatten()
                 .map(|key| (key, ext.name.lo))
         };
-        for respelling in respellings {
+        for respelling in canonical_respellings(ast, sm, respellings) {
             let d = respelling.directive;
             let node = ast.decls.get(d);
             if node.kind() != DeclKind::UsingDirective
@@ -3411,6 +3410,55 @@ fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
     .then_some((lo, hi))
 }
 
+/// Where a directive a stub or respelling names sorts in translation-unit
+/// order: its name, or its location when it has no written name. An
+/// identifier outside the unit sorts first.
+fn directive_order_loc(ast: &Ast, directive: DeclId) -> Loc {
+    if directive.index() as usize > ast.decls.len() {
+        return Loc::INVALID;
+    }
+    ast.decl_extent(directive)
+        .map(|ext| ext.name.lo)
+        .filter(|loc| loc.is_valid())
+        .unwrap_or_else(|| ast.decls.get(directive).loc())
+}
+
+/// The stubs in translation-unit order of their directives, then of their
+/// sites, then by identifier (WP-5435), as the pairs are
+/// ([`OpeningSplit::set_pairs`]): which stub a refusal names does not depend
+/// on the order the caller lists them in.
+fn canonical_stubs<'s>(
+    ast: &Ast,
+    sm: &SourceManager,
+    stubs: &[SplitRetainedStub<'s>],
+) -> Vec<SplitRetainedStub<'s>> {
+    let mut canonical = stubs.to_vec();
+    canonical.sort_by(|a, b| {
+        tu_cmp(sm, directive_order_loc(ast, a.directive), directive_order_loc(ast, b.directive))
+            .then_with(|| a.directive.cmp(&b.directive))
+            .then_with(|| tu_cmp(sm, a.at, b.at))
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.path.cmp(b.path))
+    });
+    canonical
+}
+
+/// The respellings in translation-unit order of their directives (WP-5435):
+/// which respelling a refusal names does not depend on the order the caller
+/// lists them in. Two respellings of one directive are refused either way.
+fn canonical_respellings<'s>(
+    ast: &Ast,
+    sm: &SourceManager,
+    respellings: &[SplitDirectiveRespelling<'s>],
+) -> Vec<SplitDirectiveRespelling<'s>> {
+    let mut canonical = respellings.to_vec();
+    canonical.sort_by(|a, b| {
+        tu_cmp(sm, directive_order_loc(ast, a.directive), directive_order_loc(ast, b.directive))
+            .then_with(|| a.directive.cmp(&b.directive))
+    });
+    canonical
+}
+
 fn loc_lt(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     if a == b {
         return false;
@@ -4680,6 +4728,59 @@ mod tests {
             refused(&unlike),
             NsViewError::InvalidDirectiveRespelling(C::UnrespelledCopy(_))
         ));
+    }
+
+    /// WP-5435: which of two refused respellings is named does not depend
+    /// on the order the client lists them: the one earlier in the unit is.
+    /// The composed constructor, like every pair constructor, needs a pair.
+    #[test]
+    fn respellings_are_taken_in_unit_order() {
+        use SplitDirectiveRespellingConflict as C;
+        let unit = respelled_unit();
+        let (ast, sm) = (&unit.ast, &unit.sm);
+        let sym = |s| ast.symbols().intern(s);
+        let acme = [sym("acme")];
+        let segments =
+            [SplitSegment { opening: unit.moved, start: None, end: None, side: SplitSide::Moved }];
+        let build = |respellings: &[SplitDirectiveRespelling<'_>]| {
+            NamespaceLookupAt::with_respelled_split_segments(
+                ast,
+                sm,
+                None,
+                &segments,
+                sym("acme"),
+                &[],
+                respellings,
+            )
+        };
+        let composed = NamespaceLookupAt::with_respelled_split_directive_pairs_and_stubs(
+            ast,
+            sm,
+            &segments,
+            sym("acme"),
+            &[],
+            &[],
+            &[],
+            &both((unit.directive, unit.copy), &acme, &acme),
+        );
+        assert_eq!(
+            composed.err(),
+            Some(NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty))
+        );
+
+        // `moved` (a namespace, not a directive) is declared before the
+        // directive whose copy is not written in the file.
+        let not_a_directive = respell(unit.moved, &acme, &acme);
+        let unwritten = respell(unit.unwritten, &acme, &acme);
+        for (i, list) in
+            [[not_a_directive, unwritten], [unwritten, not_a_directive]].iter().enumerate()
+        {
+            assert_eq!(
+                build(list).err(),
+                Some(NsViewError::InvalidDirectiveRespelling(C::NotADirective(unit.moved))),
+                "{i}"
+            );
+        }
     }
 
     /// WP-5428 r1 F1: the retained proof is walked once per primary and

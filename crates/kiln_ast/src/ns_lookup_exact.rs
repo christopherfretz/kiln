@@ -973,6 +973,48 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         )
     }
 
+    /// [`Self::with_split_directive_pairs`] with retained-nominee stubs
+    /// ([`Self::with_split_directive_pairs_and_stubs`], WP-5433) and client
+    /// respellings of written using-directives
+    /// ([`Self::with_respelled_split_directive_pairs`], WP-5432) in one
+    /// projection (WP-5435). Every stub and respelling is installed before
+    /// the first nomination is read, so each respelling is resolved at its
+    /// directive with the stubs that precede it, and each pair's retained
+    /// leg with the respellings that precede it. Either slice may be empty:
+    /// the projection is then exactly the one the other constructor builds.
+    /// Stubs and respellings are taken in translation-unit order of their
+    /// directives, not in slice order, so the answer, a refusal included,
+    /// does not depend on how the caller lists them. A pair's retained
+    /// directive, which every stub serves, cannot also be respelled.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs_and_stubs`] and
+    /// [`Self::with_respelled_split_directive_pairs`]. Stubs are checked
+    /// before respellings. A directive that is both stubbed and respelled is
+    /// refused with [`NsViewError::InvalidDirectiveRespelling`] and
+    /// [`SplitDirectiveRespellingConflict::PairDirective`] naming it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_respelled_split_directive_pairs_and_stubs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        stubs: &[SplitRetainedStub<'_>],
+        respellings: &[SplitDirectiveRespelling<'_>],
+    ) -> Result<Self, NsViewError> {
+        Self::with_split_directive_pairs_inner(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            (pairs, stubs, respellings),
+            true,
+        )
+    }
+
     fn with_split_directive_pairs_inner(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -1001,7 +1043,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         split.set_retained_stubs(ast, sm, &canonical, stubs)?;
         split.set_respellings(ast, sm, respellings)?;
         lookup.split = Some(Box::new(split));
-        lookup.split.as_ref().expect("split lookup").check_retained_stubs(&lookup, stubs)?;
+        lookup.split.as_ref().expect("split lookup").check_retained_stubs(&lookup)?;
         for pair in &canonical {
             if let Some(guard) = pair.guard {
                 lookup.split.as_ref().expect("split lookup").check_guard_stub(&lookup, guard)?;

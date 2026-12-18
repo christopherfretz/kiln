@@ -8647,9 +8647,30 @@ opening chain `namespace a { namespace b { } }` the caller writes at `at`,
 spelled by `path` from the global namespace, for the pair whose retained
 directive is `directive`. `id` is the caller's stable plan identity. The
 session has the multi-pair semantics of `with_split_directive_pairs` (the
-split root may be the nominee). No constructor takes both retained-nominee
-stubs and client directive respellings (WP-5432); a client that needs both
-in one session needs a new entry point.
+split root may be the nominee).
+
+Stubs with client respellings (WP-5435). `with_respelled_split_directive_pairs_and_stubs`
+(session, with `_options`; projection
+`NamespaceLookupAt::with_respelled_split_directive_pairs_and_stubs`) takes
+the pairs, the stubs and the client respellings of written directives
+(WP-5432) in one projection. With an empty stub slice it answers as
+`with_respelled_split_directive_pairs`; with an empty respelling slice, as
+`with_split_directive_pairs_and_stubs`. Every stub is installed, and every
+respelling is checked against the pairs, before any nomination is read;
+then the respellings are resolved in translation-unit order as above. A
+respelling is therefore resolved at its directive with every stub that
+precedes it: `acme::acme` written in a reopening of `legacy` after a stub
+`namespace legacy { namespace acme {} }` finds the stub's `legacy::acme`,
+which has no member `acme`, and is refused (`WrongTarget`), as a compiler
+rejects the edited text ([basic.lookup.unqual], [namespace.qual]). The stub
+checks read declarations only (the path, the site, the first opening of
+each namespace and the declarations of each name in its holding scope),
+never a nomination, so no respelling can change them. A directive that is
+both a stubbed pair's retained directive and respelled is refused by name
+(`PairDirective`). Every constructor takes the stubs and the respellings in
+translation-unit order of their directives (ties by site, identity and
+path), so which of several refusals is reported does not depend on the
+order the client lists them.
 
 With an accepted stub:
 
