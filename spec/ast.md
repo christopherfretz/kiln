@@ -24176,9 +24176,12 @@ is found. Exempt are declarations a key cannot name:
 - a function or variable template specialization or instantiation (an
   instantiation for a local class has no key), whose template is
   declared before it;
-- a member of a class or enumeration (a member function template whose
-  parameter is a pack expansion has no key): it stays with its class or
-  enumeration, which is declared before it. An unscoped enumerator is
+- a member of a class or enumeration: it stays with its class or
+  enumeration, which is declared before it. Some members have no key: a
+  member function template whose parameter is the type of a lambda in an
+  unevaluated operand, and, in LLVM's `STLExtras.h`, the member function
+  templates `begin_impl` of the class template `zippy`, which without
+  this exemption made every LLVM unit below `Unknown` for `llvm`. An unscoped enumerator is
   matched by its key like any declaration, and its enumeration is the
   declaration that must have one.
 

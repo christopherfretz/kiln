@@ -579,13 +579,8 @@ fn refuses_a_declaration_without_a_key() {
         "{LIBRARY}namespace legacy {{ struct P {{ int a, b; }}; auto [pa, pb] = P{{}}; }}\n"
     );
     let members = format!(
-        "{LIBRARY}template<int... N> struct seq {{}};
-namespace legacy {{
-  template<class... T> struct Zip {{
-    template<int... N> int begin_impl(seq<N...>) const {{ return 0; }}
-    int begin() const {{ return begin_impl(seq<0, 1>{{}}); }}
-  }};
-  inline int zipped = Zip<int, long>{{}}.begin();
+        "{LIBRARY}namespace legacy {{
+  struct Holder {{ template<class T> void take(T, decltype([] {{}})); }};
   template<class T> T *keep(T *p) {{ return p; }}
 }}
 int use_local() {{ struct L {{}} l; return legacy::keep(&l) != nullptr; }}
@@ -606,8 +601,8 @@ int use_local() {{ struct L {{}} l; return legacy::keep(&l) != nullptr; }}
         };
         // Matching declarations decide without keys.
         assert_eq!(answer(&dir, compat, &binding, &[], &[]), FirstStayDeclaration::No);
-        // Reduced from real code: a member function template whose
-        // parameter is a pack expansion, and an instantiation of a
+        // A member function template whose parameter is the type of a
+        // lambda in an unevaluated operand, and an instantiation of a
         // function template for a local class, have no key; the member
         // stays with its class and the instantiation follows its template.
         assert_eq!(answer(&dir, compat, &members, &[], &stay), FirstStayDeclaration::No);
