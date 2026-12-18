@@ -24004,6 +24004,143 @@ the inference, and runs no lookup for it.
 
 The tests are in `using_declaration_routes/directive_witness.rs`.
 
+#### 18.16.8 First declaration of a staying member (WP-5442)
+
+`FrontEnd::first_stay_declaration(nominee, stay)` answers, for one
+translation unit, whether a member of a namespace that is to stay is
+declared in that namespace or in a namespace nested in it, and where the
+first such declaration is. A refactoring client that moves some members
+of a namespace elsewhere asks it to learn whether a using-directive for
+the namespace still has something to nominate.
+
+- `nominee` is `StayNominee::Decl(d)`, any opening of the namespace in
+  this parse, or `StayNominee::Key(k)`, the namespace's identity key
+  (§18.12.9) under the rule of `stay.rename`. A `Decl` that is not a
+  namespace is `Unknown(NotNamespace)`. A key that no namespace of the
+  unit has gives `No`: nothing inhabits a namespace the unit never opens.
+- `stay` (`StaySet`) holds `decls`, declarations of this parse matched by
+  entity (first declaration or entity key, so any redeclaration
+  matches), and `keys`, identity keys compared with `decl_identity_key`
+  of this parse's declarations under the optional `rename` rule. These
+  are the key forms of `MovedDeclarations` (§18.16.7).
+
+The answer is one of three:
+
+- `Yes(StayDeclaration)`: the first declaration in unit order of a
+  staying member in or below the nominee. It names the declaration
+  (`decl`, which may be a redeclaration), the member's first declaration
+  (`member`), the member's key under the rule (`key`, `None` when it has
+  none), and its `position`: the file name and byte offset of the
+  declaration's expansion location (the outermost macro invocation for a
+  declaration a macro produced) and the `InstanceKey` of the entered
+  instance of that file that holds it (the key `position_liveness`
+  reports), so a header included twice names the right entry.
+- `No`: the unit's declarations are complete and none of them declares a
+  staying member there.
+- `Unknown(reason)`: the unit cannot prove either answer.
+
+**What is read.** The query walks every declaration of the AST once, in
+creation order, and never stops early: a later declaration may come
+first in unit order (a block-scope declaration in a member function body
+that is parsed after the class), so the minimum is taken over all of
+them by `decl_order::token_cmp` (§4.6), then by `DeclId`. Each declaration's home is
+the namespace it inhabits or is a member of a class of:
+
+- a namespace's home is its semantic parent (an inline namespace is a
+  member of its enclosing namespace; linkage specifications and export
+  declarations are transparent);
+- a block-scope function or `extern` variable inhabits the innermost
+  enclosing namespace ([basic.scope.block], [dcl.meaning.general]/3);
+- any other declaration walks its contexts up to a namespace: linkage
+  specifications and export declarations are transparent, a structured
+  binding inhabits the scope of its decomposition declaration, an
+  unscoped enumerator inhabits the enumeration's scope ([dcl.enum]/11),
+  and a class, class template, specialization, function template,
+  variable template, alias template, concept, friend or enumeration in
+  between makes the declaration a member rather than an inhabitant. A
+  declaration in a function, block, requires-expression or parameter
+  scope (other than the block-scope ones above) has no home and is never
+  a member of a namespace;
+- a declaration counts when either its entity's enclosing namespace or
+  its written namespace context is the nominee or nested in it, so a tag
+  redeclared out of line and a friend first declared in a class of the
+  nominee are both found.
+
+The nominee's own openings are not members. A declaration whose entity
+is in `stay` is a hit.
+
+**Unkeyable declarations.** With keys, a declaration whose key cannot be
+made may still be a staying member. The walk answers
+`Unknown(Unkeyable(d))` for the first such declaration that inhabits the
+nominee (or a nested namespace) directly, when no hit is found, unless the
+declaration cannot be a member a key names: it is not a namespace, namespace alias,
+using-declaration, typedef, alias declaration, enumeration, enumerator, class,
+function, variable, binding or template; or it is implicit, a friend
+(found only by argument-dependent lookup), of internal linkage, in an
+unnamed namespace, an unnamed class or enumeration without a name for
+linkage (an unnamed unscoped enumeration with an enumerator is not
+exempt), or a specialization, partial specialization, member
+specialization or instantiation, whose template is declared before it. A
+member of a class never makes the answer `Unknown`: it stays with its
+class, which is declared before it. A client that must ask about an
+entity without a key passes its `DeclId`. A `Yes` is never withheld for
+an unkeyable declaration, because the hit is a declaration of a staying
+member whatever the others are.
+
+**Incomplete units.** These come first, in this order, and override a
+hit, because a missing declaration could come before it:
+
+- no preprocessing record (`FrontEndOptions::pp_record` off): `NoRecord`;
+- preprocessing stopped at a fatal error (`-Wfatal-errors`, the error
+  limit): `StoppedEarly`;
+- a preprocessing error (a missing header, `#error`):
+  `PreprocessingError`;
+- a restored precompiled prefix: `Precompiled`. The front-end entry
+  refuses `-include-pch`, so through `FrontEnd` this is a guard;
+- an imported module or header unit, a module image, or a module unit:
+  `Module`, since the image's declarations are not walked;
+- a record that ran out of locations or was truncated:
+  `IncompleteRecord`;
+- an error that is not a promoted warning: `Errors`, since recovery can
+  drop a declaration.
+
+`SHADOW_INCOMPLETE` does not make the answer `Unknown`: it loses shadow
+detail, not declarations.
+
+**Completeness.** Every case below gives `Yes` when a staying member is
+declared and never `No`:
+
+| case | how it is found |
+|---|---|
+| redeclaration, earlier in a header than the definition | matched by entity; first by unit order |
+| friend declaration inhabiting the nominee | friend's written context and entity namespace |
+| declaration a macro produced | AST declaration; position at the invocation |
+| inline or nested namespace | home walks the namespace's parents |
+| `extern "C"` member | linkage specification is transparent |
+| header included after the directive | every declaration is walked |
+| explicit or partial specialization, explicit instantiation | their own declarations, keyed |
+| using-declaration | its own entity, keyed |
+| member declared only in a later reopening | every declaration is walked |
+| block-scope `extern` or function | inhabits the enclosing namespace |
+| class member | member of a class of the nominee |
+| precompiled, module or stopped-early input | `Unknown`, never `No` |
+
+A using-directive in the nominee is not an entity and is not reported.
+
+**Cost.** One pass over the declarations. Homes of namespaces are
+memoized; keys are made once per entity and only for declarations in or
+below the nominee, and only when `keys` is non-empty. In a debug build
+with `llvm` as the nominee and one key that matches nothing (every
+declaration under `llvm` keyed), the query took 43 ms on LLVM
+`lib/Support/APInt.cpp` (69k declarations), 48 ms on
+`unittests/Support/KnownBitsTest.cpp` (112k), 0.80 s on
+`lib/IR/Verifier.cpp` (289k) and 1.25 s on
+`lib/Transforms/InstCombine/InstructionCombining.cpp` (401k), and 10 to
+66 ms with an empty set. All four answered `No`: no declaration under
+`llvm` was unkeyable.
+
+The tests are in `using_declaration_routes/stay_declarations.rs`.
+
 ### 18.17 Lookup-time marks (WP-3918)
 
 A client that asks "would this name still find the same declaration if

@@ -2066,7 +2066,8 @@ impl crate::front_end::FrontEnd<'_, '_> {
 }
 
 /// The key of the entered source instance that holds file location `at`
-/// (spec/ast.md §4.3.1), or `None` when the location is in no entered
+/// (the key `position_liveness` reports, spec/ast.md "Namespace paste
+/// positions"), or `None` when the location is in no entered
 /// instance or the walk breaks before the main file or the predefines.
 pub(crate) fn instance_key_at(
     ast: &Ast,

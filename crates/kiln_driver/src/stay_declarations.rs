@@ -230,9 +230,8 @@ impl<'a> Walk<'a> {
         let mut unkeyable = None;
         for d in ast.decls.ids() {
             let Some((homes, direct)) = self.home(d) else { continue };
-            // The nominee's own openings are not its members.
-            let own = ast.decls.get(d).kind() == DeclKind::Namespace && ast.first(d) == nominee;
-            if own || !homes.into_iter().any(|ns| self.is_below(ns)) {
+            // The nominee's own openings have its parent as their home.
+            if !homes.into_iter().any(|ns| self.is_below(ns)) {
                 continue;
             }
             match self.matches(d) {
