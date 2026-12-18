@@ -377,4 +377,17 @@ fn alias_converted_info_tracks_written_defaults_and_snap() {
     assert_eq!(restored.alias_converted_info(spec_all.ty()), Some(info_all));
     assert_eq!(restored.alias_converted_info(spec_sp.ty()), Some(info_sp));
     assert_eq!(restored.alias_converted_info(unsub.ty()), None);
+
+    // 7. WP-5440: a snapshot whose spelled list does not have the converted
+    // list's positions is refused; an empty one (no spelling known) is not.
+    let mut empty: TypeContext = kiln_snap::from_bytes(&bytes).expect("valid snapshot");
+    empty.note_alias_converted(spec.ty(), written, converted, ArgListId::EMPTY, 1);
+    let empty_bytes = kiln_snap::to_bytes(&empty);
+    let back: TypeContext = kiln_snap::from_bytes(&empty_bytes).expect("empty spelling is valid");
+    assert_eq!(back.alias_converted_info(spec.ty()).map(|i| i.spelled), Some(ArgListId::EMPTY));
+    let mut short = restored;
+    let one = short.arg_list(&[TemplateArg::ty(QualType::INT)]);
+    short.note_alias_converted(spec.ty(), written, converted, one, 1);
+    let short_bytes = kiln_snap::to_bytes(&short);
+    assert!(kiln_snap::from_bytes::<TypeContext>(&short_bytes).is_err(), "misaligned spelling");
 }

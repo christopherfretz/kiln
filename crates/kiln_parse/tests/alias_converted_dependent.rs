@@ -891,6 +891,8 @@ template<class... Vs> pk_t<0, Vs...> dep_pack(Vs... v);
 using fixed_pack = pk_t<0, int, long>;
 template<class... Ts> using pk_outer = pk_t<0, Ts...>;
 using nested_pack = pk_outer<int, long>;
+template<int... Ns> using vp_t = Alt<0, int>;
+using value_pack = vp_t<old::zero, 1>;
 "
     );
     for compat in [19u32, 22u32] {
@@ -934,5 +936,22 @@ using nested_pack = pk_outer<int, long>;
             assert_eq!(s.kinds, ["expr", "pack"], "compat={compat} {holder}");
             assert_eq!(s.spelled, want, "compat={compat} {holder}");
         }
+
+        // A pack of values: its elements stay the written expressions.
+        let vp_t = ast.first(find_decl(&ast, "vp_t", DeclKind::TypeAliasTemplate));
+        let q = ast.decls.typedef(find_decl(&ast, "value_pack", DeclKind::TypeAlias)).unwrap();
+        let mut specs = Vec::new();
+        collect_alias_specs(&ast, q.underlying, vp_t, &mut specs);
+        let info = ast.types.alias_converted_info(specs[0]).expect("value pack info");
+        let s = spelled_of(&ast, specs[0]);
+        assert_eq!(s.spelled, "<old::zero, 1>", "compat={compat} value_pack");
+        let [ArgView::Pack(sp), ArgView::Pack(cv)] =
+            [ast.types.args(info.spelled)[0].view(), ast.types.args(info.args)[0].view()]
+        else {
+            panic!("compat={compat} value_pack: one pack position");
+        };
+        let kinds = |l| ast.types.args(l).iter().map(|&a| arg_kind(&ast, a)).collect::<Vec<_>>();
+        assert_eq!(kinds(sp), ["expr", "expr"], "compat={compat} value_pack spelled");
+        assert_eq!(kinds(cv), ["value", "value"], "compat={compat} value_pack converted");
     }
 }
