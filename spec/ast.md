@@ -8482,6 +8482,67 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
 
+**Client respellings of written directives (WP-5432).** A client may retarget
+a written `using namespace` directive whose nominee the split divides: for
+example a header's `using namespace legacy;`, where every name the client
+needs through it moves to the new root, is rewritten `using namespace
+::acme;`. `NamespaceLookupAt::with_respelled_split_segments` and
+`with_respelled_split_directive_pairs`, and the `RequalSession`
+constructors of the same names, take a list of `SplitDirectiveRespelling
+{ directive, written, rooted, target }`: the directive, its new nomination
+as written (with a leading `::` when `rooted`), and the canonical path from
+the translation unit of the namespace it must nominate. The other
+constructors pass an empty list. Kiln never takes the target on trust:
+
+- The respelling is installed before any lookup. `directive` must be a
+  written `UsingDirective` (`NotADirective` for an alias or an implicit
+  directive), every token of it must be file text (`MacroWritten`), it is
+  listed once (`DuplicateDirective`), and it is not the retained directive
+  of a pair (`PairDirective`). One file text delivered more than once (a
+  header without a guard) declares one directive per inclusion. All of them
+  must be listed with the same respelling (`UnrespelledCopy` names the first
+  that is not).
+- The respellings are resolved in translation-unit order, interleaved with
+  the added directives. Each is resolved at the directive itself, in its
+  scope, with the earlier written, respelled and added nominations. The
+  rooted `target` must find a namespace whose projected path is exactly
+  `target`, and `written` must find that same namespace (`WrongTarget`:
+  no namespace yet at the directive, another namespace, an alias's name, or
+  a shadowing declaration). The namespace must be the retained or moved part
+  of the directive's original nominee (`ForeignTarget`), so whole-unit proofs
+  that index directives by nominee (`split_nominee_emptiness`,
+  `split_retained_emptiness`) keep seeing it. A directive the split already
+  reads by an inferred respelling (a wholly moved nominee, above) keeps that
+  contract, and a client respelling of it is refused (`InferredRespelling`).
+- A refusal is `NsViewError::InvalidDirectiveRespelling`, which
+  requalification reports as `RequalReason::DirectiveRespelling` with the
+  directive as the refusal's `decl`.
+
+From then on the projection reads the directive as nominating `target`,
+exactly where the text nomination would apply: a lookup at a site before the
+directive does not see it, and every later lookup reaching it, directly,
+through the enclosing namespace of an unnamed namespace that holds it
+(`[namespace.udir]/2` transitivity) or through another nomination, is answered
+against `target`. A name that found something else through the written text
+gets a changed answer or loses it: an unqualified name that found a stayer
+through the directive no longer finds it, and a call whose selected overload
+stayed, or a use of the whole overload set, is refused (`QualifierUnstable`). A call that selected a moved overload
+keeps its meaning under the subset rule for unqualified calls. Argument-
+dependent lookup reads the projected associated namespaces as before.
+Directives that are not listed, macro-written directives and aliases resolve
+as above.
+
+The `RequalSession` constructors also certify the respelled text on the
+directive's `UsingDirective` row: `respell_admissible_written` with the whole
+nomination replaced must accept `written` for `target`, so new components are
+checked for macro state and glued `::`, and a row with no single file text
+(for example a header included twice) refuses with that check's reason
+(`NoEvidence`). `respelled_directives` lists each respelled directive's row
+beside the inferred ones, and `split_directive_renamed` returns its target.
+`split_directive_respelled` tells a client respelling from an inferred one.
+The independence proof (`split_directive_pair_independence`) does not cover
+a projection with client respellings and answers `Unknown`.
+
 ###### Renaming a namespace below the top level
 
 `RequalSession::with_nested_split_segments(ast, sm, pp, root, edited_openings,
@@ -8617,6 +8678,79 @@ Single-pair sessions (`pairs.len() == 1`, including
 the multi-pair same-opening, lexical-context, guard-file, and overlap checks
 and preserve the existing single-pair contract unchanged (including
 cross-file guards and unguarded block-scope directives).
+
+Retained-nominee stubs (WP-5433). A pair's guard models only a stub of the
+new root. When every opening of the retained nominee that precedes the
+directive moves, the rooted retained leg names nothing at the directive
+([namespace.udir], [basic.lookup.qual]), and without a stub the session
+refuses (`NsViewError::Unanswerable(directive)` from the projection,
+`RequalReason::NoEvidence` from the session). `with_split_directive_pairs_and_stubs`
+(session, with `_options`; projection
+`NamespaceLookupAt::with_split_directive_pairs_and_stubs`) takes the pairs
+and a slice of `SplitRetainedStub { directive, at, path, id }`: an empty
+opening chain `namespace a { namespace b { } }` the caller writes at `at`,
+spelled by `path` from the global namespace, for the pair whose retained
+directive is `directive`. `id` is the caller's stable plan identity. The
+session has the multi-pair semantics of `with_split_directive_pairs` (the
+split root may be the nominee). No constructor takes both retained-nominee
+stubs and client directive respellings (WP-5432); a client that needs both
+in one session needs a new entry point.
+
+With an accepted stub:
+
+- the stub is an opening of the original nominee chain, the same
+  namespaces that every other old-root opening declares, including later
+  retained openings ([namespace.def.general]);
+- at the directive the retained leg resolves to the original nominee:
+  `split_directive_nominee` and `split_directive_respelling` with the
+  retained spelling answer `NsRef::Real(nominee)`;
+- exact lookups through both legs use the stub's start, so the pair can
+  certify.
+
+The checks below do not depend on the side an opening takes, so
+`split_directive_pair_independence` needs no evidence of its own for a
+stub.
+
+Each stub is refused by name with `RequalReason::DirectivePairs`
+(`NsViewError::InvalidDirectivePairs`) carrying
+`SplitDirectivePairConflict::RetainedStub(directive, reason)`. The
+projection checks, in this order:
+
+- `NoPair`: no pair has `directive` as its retained directive;
+- `Duplicate`: a second stub for the directive, or an `id` equal to
+  another stub's or a guard's;
+- `WrongPath`: the old root is not a member of the global namespace, or
+  `path` does not spell the chain from it to the directive's original
+  nominee, or a namespace of that chain has no opening plan;
+- `InlineNamespace(ns)`: the chain has an inline namespace. A stub written
+  without `inline` could become its first opening once the openings before
+  it move ([namespace.def.inline]);
+- `MacroSite`: `at` is not a file location of the unit;
+- `DifferentOpening`: `at` is in another file or include opening than the
+  directive;
+- `AfterDirective`: `at` does not precede the directive;
+- `NotFileScope`: `at` lies strictly inside a declaration of the global
+  namespace (a namespace opening, a class, a function, a linkage
+  specification, a declaration's tokens or the macro invocations that
+  write them);
+- `PrecedesFirstOpening(ns)`: no opening of `ns` in the unit precedes `at`.
+  With an earlier opening, every lookup of the name at or after `at` in the
+  original unit already finds `ns` ([basic.scope.scope],
+  [basic.lookup.general]), so the stub changes no other lookup: not one that
+  finds another entity of the name through a using-directive or an enclosing
+  scope, nor one that is ambiguous ([namespace.udir]);
+- `ConflictingDeclaration(d)`: the scope that holds the chain's namespace,
+  with its inline set, declares `d` of the same name anywhere in the unit,
+  and `d` is not an opening of that namespace ([basic.scope.scope]).
+
+The session certifies the site in file text first and refuses with the
+same conflict, naming the stub's site: `MacroSite` for a position inside a
+macro invocation, `DifferentOpening`, `NotDeclarationBoundary` for a
+position that placement cannot certify as a member boundary (a `namespace`
+macro active at the site makes the scope structure uncertifiable),
+`NotFileScope` for a boundary inside a namespace opening, and
+`MacroName(component)` when a component of `path` is an active macro at
+the site.
 
 The caller can construct either alternative from the same split and
 ordinary inserted directives. Both alternatives keep every opening and

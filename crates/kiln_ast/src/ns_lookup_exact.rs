@@ -33,9 +33,11 @@ use split::OpeningSplit;
 mod synthetic;
 pub use split::{
     BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitDirectivePairConflict,
-    SplitGuardedImport, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
-    SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide, SplitUsingDirective,
-    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
+    SplitDirectiveRespelling, SplitDirectiveRespellingConflict, SplitGuardedImport,
+    SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration,
+    SplitRedeclarations, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegment, SplitSide,
+    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
+    split_decl_file_spans,
 };
 use synthetic::{Installed, SyntheticOverlay, inserted_before_site};
 
@@ -811,9 +813,47 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
+        Self::with_respelled_split_segments(ast, sm, root, segments, new_root, directives, &[])
+    }
+
+    /// [`Self::with_rooted_split_segments`] with client respellings of
+    /// written using-directives (WP-5432). Each listed directive's
+    /// nomination is read as its respelling everywhere in the projection:
+    /// every lookup that reaches the directive, at any later point of the
+    /// unit, sees the respelled nomination, and lookups before the directive
+    /// do not see it. Kiln resolves the respelling at the directive itself:
+    /// `target` must find, by its rooted path, a namespace with that
+    /// canonical path that is the retained or moved part of the directive's
+    /// original nominee, and `written` must find exactly that namespace.
+    /// Directives not listed keep their reading by text or by an inferred
+    /// respelling.
+    ///
+    /// # Errors
+    /// As [`Self::with_rooted_split_segments`]. A respelling that cannot be
+    /// installed or resolved gives
+    /// [`NsViewError::InvalidDirectiveRespelling`] naming the directive:
+    /// not a written using-directive (an alias or an implicit directive),
+    /// written in a macro expansion, listed twice, the retained directive of
+    /// a pair, read by an inferred respelling, another inclusion of the same
+    /// text respelled differently or not at all, a target that is not a part
+    /// of the original nominee, or a nomination that does not find the
+    /// target at the directive.
+    pub fn with_respelled_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        root: Option<DeclId>,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        respellings: &[SplitDirectiveRespelling<'_>],
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
-        lookup.split =
-            Some(Box::new(OpeningSplit::with_segments(ast, sm, root, segments, new_root)?));
+        for respelling in respellings {
+            lookup.view.check_decl(respelling.directive)?;
+        }
+        let mut split = OpeningSplit::with_segments(ast, sm, root, segments, new_root)?;
+        split.set_respellings(ast, sm, respellings)?;
+        lookup.split = Some(Box::new(split));
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }
@@ -838,7 +878,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             segments,
             new_root,
             directives,
-            &[pair],
+            (&[pair], &[], &[]),
             false,
         )
     }
@@ -860,7 +900,77 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         directives: &[SplitUsingDirective<'_>],
         pairs: &[SplitDirectivePair<'_>],
     ) -> Result<Self, NsViewError> {
-        Self::with_split_directive_pairs_inner(ast, sm, segments, new_root, directives, pairs, true)
+        Self::with_split_directive_pairs_inner(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            (pairs, &[], &[]),
+            true,
+        )
+    }
+
+    /// [`Self::with_split_directive_pairs`] with retained-nominee stubs
+    /// (WP-5433): each stub inserts an empty opening chain of its pair's
+    /// original nominee at a file-scope site before the outermost opening
+    /// that encloses the pair's directive, so the rooted retained leg
+    /// nominates that nominee even when every earlier opening of it moves.
+    /// The stub declares the same namespaces as every other opening of the
+    /// chain, later retained ones included. The caller certifies the site
+    /// as a declaration boundary in file text; kiln checks the rest itself.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs`], and
+    /// [`NsViewError::InvalidDirectivePairs`] with
+    /// [`SplitDirectivePairConflict::RetainedStub`] naming the directive and
+    /// a [`SplitRetainedStubRefusal`] when a stub is refused.
+    pub fn with_split_directive_pairs_and_stubs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        stubs: &[SplitRetainedStub<'_>],
+    ) -> Result<Self, NsViewError> {
+        Self::with_split_directive_pairs_inner(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            (pairs, stubs, &[]),
+            true,
+        )
+    }
+
+    /// [`Self::with_split_directive_pairs`] with client respellings of
+    /// written using-directives, read as for
+    /// [`Self::with_respelled_split_segments`] (WP-5432). A pair's retained
+    /// directive cannot also be respelled.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs`] and
+    /// [`Self::with_respelled_split_segments`].
+    pub fn with_respelled_split_directive_pairs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        respellings: &[SplitDirectiveRespelling<'_>],
+    ) -> Result<Self, NsViewError> {
+        Self::with_split_directive_pairs_inner(
+            ast,
+            sm,
+            segments,
+            new_root,
+            directives,
+            (pairs, &[], respellings),
+            true,
+        )
     }
 
     fn with_split_directive_pairs_inner(
@@ -869,7 +979,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         segments: &[SplitSegment],
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
-        pairs: &[SplitDirectivePair<'_>],
+        (pairs, stubs, respellings): (
+            &[SplitDirectivePair<'_>],
+            &[SplitRetainedStub<'_>],
+            &[SplitDirectiveRespelling<'_>],
+        ),
         allow_root_and_empty_dest: bool,
     ) -> Result<Self, NsViewError> {
         if pairs.is_empty() {
@@ -879,9 +993,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         for pair in pairs {
             lookup.view.check_decl(pair.retained_directive)?;
         }
+        for respelling in respellings {
+            lookup.view.check_decl(respelling.directive)?;
+        }
         let mut split = OpeningSplit::with_segments(ast, sm, None, segments, new_root)?;
         let canonical = split.set_pairs(ast, sm, directives, pairs, allow_root_and_empty_dest)?;
+        split.set_retained_stubs(ast, sm, &canonical, stubs)?;
+        split.set_respellings(ast, sm, respellings)?;
         lookup.split = Some(Box::new(split));
+        lookup.split.as_ref().expect("split lookup").check_retained_stubs(&lookup, stubs)?;
         for pair in &canonical {
             if let Some(guard) = pair.guard {
                 lookup.split.as_ref().expect("split lookup").check_guard_stub(&lookup, guard)?;
