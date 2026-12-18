@@ -2065,6 +2065,22 @@ impl crate::front_end::FrontEnd<'_, '_> {
     }
 }
 
+/// The key of the entered source instance that holds file location `at`
+/// (spec/ast.md §4.3.1), or `None` when the location is in no entered
+/// instance or the walk breaks before the main file or the predefines.
+pub(crate) fn instance_key_at(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    at: Loc,
+) -> Option<InstanceKey> {
+    let index =
+        ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))?;
+    let (base, _) = sm.entry_bounds(at)?;
+    let counts = unit_scope::InstanceCounts::new(sm, index);
+    unit_scope::instance_key(sm, pp, index, &counts, base)
+}
+
 pub(crate) fn source_instances(sm: &SourceManager, pp: &PpRecord) -> PlacementSources {
     let mut src = PlacementSources::default();
     if let Some(file) = pp.main_file() {
