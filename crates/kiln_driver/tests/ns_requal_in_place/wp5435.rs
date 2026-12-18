@@ -217,9 +217,12 @@ impl Fx<'_> {
 
 /// A client plan: `kb.h`'s `legacy` openings move to `acme`, with directive
 /// pairs, retained-nominee stubs and respellings.
+/// A pair: its directive, retained path, and guard site, path and id.
+type PairPlan = (DeclId, Vec<Symbol>, Option<(Loc, Vec<Symbol>, u64)>);
+
 #[derive(Clone, Default)]
 struct Plan {
-    pairs: Vec<(DeclId, Vec<Symbol>, Option<(Loc, Vec<Symbol>, u64)>)>,
+    pairs: Vec<PairPlan>,
     stubs: Vec<(DeclId, Loc, Vec<Symbol>, u64)>,
     respellings: Vec<(DeclId, Vec<Symbol>, bool, Vec<Symbol>)>,
 }
@@ -523,7 +526,7 @@ fn edited_program(order: (&str, &str), stub: bool) -> String {
 fn body(text: &str) -> String {
     text.lines()
         .filter(|l| !l.starts_with("#include") && !l.starts_with("#pragma"))
-        .map(|l| format!("{l}\n"))
+        .flat_map(|l| [l, "\n"])
         .collect()
 }
 
@@ -773,11 +776,11 @@ fn answers(
     (session.respelled_directives(), rows.iter().map(|&row| fx.as_written(session, row)).collect())
 }
 
-/// (5) Each alone, through the new constructor with an empty slice for the
-/// other and through the WP-5432 and WP-5433 constructors, gives the same
+/// (5) Respellings alone, through the new constructor with no stub and
+/// through `with_respelled_split_directive_pairs` (WP-5432), give the same
 /// answer: the same refusal, or the same respelled rows and verdicts.
 #[test]
-fn each_alone_certifies_as_before() {
+fn respellings_alone_certify_as_before() {
     let options = PlacementOptions::default();
     respelled_only().run(|fx| {
         let tag = fx.tag();
@@ -842,6 +845,13 @@ fn each_alone_certifies_as_before() {
             );
         }
     });
+}
+
+/// (5) Stubs alone, through the new constructor with no respelling and
+/// through `with_split_directive_pairs_and_stubs` (WP-5433), give the same
+/// answer: the same refusal, or the same rows and verdicts.
+#[test]
+fn stubs_alone_certify_as_before() {
     stubbed_only().run(|fx| {
         let tag = fx.tag();
         let kbpair = fx.directive("kbpair.h");
