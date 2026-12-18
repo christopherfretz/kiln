@@ -2319,6 +2319,49 @@ impl Sema<'_, '_> {
         self.finish_token_less_site_attempts(loc, TokenLessRole::DecltypeScope, attempts);
     }
 
+    /// The `type-query` row at trait keyword `loc` whose evaluation looked
+    /// up non-member operators, which no row of their own records: `==`
+    /// for `__is_trivially_equality_comparable`, the relational operator
+    /// and `<=>` for a `__builtin_*_synthesizes_from_spaceship` trait, and
+    /// `*` on the object of an `__is_invocable` pointer to member. The
+    /// witness query reads the row as those lookups (spec/ast.md §18.16.7,
+    /// WP-5437), so it is made whether or not keys are recorded. Where the
+    /// row would have no key (partial specialization matching, or an
+    /// enclosing row with the same key), it is keyed by the innermost
+    /// instantiation frame's entity instead, so it has no position.
+    pub(crate) fn note_token_less_trait_lookups(&mut self, loc: Loc) {
+        let row = |s: &mut Self, spec: Option<DeclId>| {
+            s.push_token_less_row(
+                TokenLessCause::None,
+                loc,
+                TokenLessRole::TypeQuery,
+                0,
+                None,
+                None,
+                RefLookup::None,
+                None,
+                None,
+                0,
+                spec,
+            )
+        };
+        if row(self, None).is_some() {
+            return;
+        }
+        let tu = self.ast.tu;
+        let owner = self
+            .inst
+            .stack
+            .frames
+            .iter()
+            .rev()
+            .flat_map(|f| [f.entity, f.template])
+            .find(|&d| d != tu);
+        if let Some(owner) = owner {
+            row(self, Some(owner));
+        }
+    }
+
     // -- 4. new / delete (§18.15.2) ------------------------------------------
 
     /// Records `OperatorNew` (and the matching usual or placement

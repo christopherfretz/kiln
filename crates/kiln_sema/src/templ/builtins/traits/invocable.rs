@@ -137,6 +137,11 @@ impl Sema<'_, '_> {
             }
         }
         let obj = self.declval_operand(q, at);
+        // `*t1` on a class or enumeration looks up the non-member
+        // `operator*`, which no row records (WP-5437).
+        if self.overloadable_operand(obj) {
+            self.trait_oper_lookups = self.trait_oper_lookups.wrapping_add(1);
+        }
         self.act_on_unary(UnaryOp::Deref, obj, at)
     }
 

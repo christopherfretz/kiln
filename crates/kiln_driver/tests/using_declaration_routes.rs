@@ -535,3 +535,5 @@ mod dependent;
 mod directive_witness;
 #[path = "using_declaration_routes/wp5436.rs"]
 mod wp5436;
+#[path = "using_declaration_routes/wp5437.rs"]
+mod wp5437;

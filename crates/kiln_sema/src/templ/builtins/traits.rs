@@ -102,22 +102,28 @@ impl Sema<'_, '_> {
             let d = self.diag(DiagId::sema_deprecated_builtin, loc).arg(t.spelling()).arg(rep);
             self.emit(d.per_instantiation());
         }
-        if let Some(p) = performer {
-            return self.with_collected_selection_place(Some(p), |s| {
+        let lookups = self.trait_oper_lookups;
+        let res = if let Some(p) = performer {
+            self.with_collected_selection_place(Some(p), |s| {
                 s.build_type_trait(t, args, loc, rparen)
-            });
-        }
-        let collecting = self.push_attempt_collector();
-        let res = self.build_type_trait(t, args, loc, rparen);
-        if collecting {
-            let attempts = self.pop_attempt_collector();
-            if !attempts.is_empty() {
-                self.finish_token_less_site_attempts(
-                    loc,
-                    kiln_ast::written_refs::TokenLessRole::TypeQuery,
-                    attempts,
-                );
+            })
+        } else {
+            let collecting = self.push_attempt_collector();
+            let res = self.build_type_trait(t, args, loc, rparen);
+            if collecting {
+                let attempts = self.pop_attempt_collector();
+                if !attempts.is_empty() {
+                    self.finish_token_less_site_attempts(
+                        loc,
+                        kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                        attempts,
+                    );
+                }
             }
+            res
+        };
+        if self.trait_oper_lookups != lookups && self.records_written_refs() {
+            self.note_token_less_trait_lookups(loc);
         }
         res
     }

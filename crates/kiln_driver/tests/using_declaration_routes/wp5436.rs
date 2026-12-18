@@ -30,7 +30,7 @@ fn parse(path: &Path, std: &str, compat: u8, check: impl FnOnce(&FrontEnd<'_, '_
 }
 
 /// Every declaration named `name` in the namespace at `path`.
-fn members(fe: &FrontEnd<'_, '_>, path: &[&str], name: &str) -> Vec<DeclId> {
+pub(super) fn members(fe: &FrontEnd<'_, '_>, path: &[&str], name: &str) -> Vec<DeclId> {
     let ast = fe.ast;
     let ident = |s: &str| DeclName::ident(ast.symbols().get(s).unwrap());
     let mut ns = ast.tu;
@@ -50,7 +50,7 @@ fn members(fe: &FrontEnd<'_, '_>, path: &[&str], name: &str) -> Vec<DeclId> {
 }
 
 /// The using-directives of the main file, in source order.
-fn directives(fe: &FrontEnd<'_, '_>) -> Vec<DeclId> {
+pub(super) fn directives(fe: &FrontEnd<'_, '_>) -> Vec<DeclId> {
     fe.ast
         .written_refs
         .iter()
@@ -115,7 +115,7 @@ fn lookup(fe: &FrontEnd<'_, '_>, l: DirectiveLookup) -> String {
 }
 
 /// The answer, one line per witness or gap.
-fn describe(fe: &FrontEnd<'_, '_>, answer: &UsingDirectiveWitnesses) -> String {
+pub(super) fn describe(fe: &FrontEnd<'_, '_>, answer: &UsingDirectiveWitnesses) -> String {
     let mut out = String::new();
     match answer {
         UsingDirectiveWitnesses::Exact(ws) => {
@@ -152,7 +152,7 @@ fn describe(fe: &FrontEnd<'_, '_>, answer: &UsingDirectiveWitnesses) -> String {
 }
 
 /// The token-less rows of the unit, as `role@file:line:col`.
-fn token_less_rows(fe: &FrontEnd<'_, '_>) -> Vec<String> {
+pub(super) fn token_less_rows(fe: &FrontEnd<'_, '_>) -> Vec<String> {
     fe.ast
         .written_refs
         .token_less_entries()
@@ -161,7 +161,7 @@ fn token_less_rows(fe: &FrontEnd<'_, '_>) -> Vec<String> {
 }
 
 /// A moved declaration: the names of its namespaces, then its own name.
-type Moved<'a> = (&'a [&'a str], &'a str);
+pub(super) type Moved<'a> = (&'a [&'a str], &'a str);
 
 /// The answer for each main-file directive of `use.cpp` in `files`, and the
 /// unit's token-less rows. The answers under compat 19 and 22 must agree.

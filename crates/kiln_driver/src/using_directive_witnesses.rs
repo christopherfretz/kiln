@@ -518,7 +518,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// allocation, structured-binding and range-for rows, and the unit's
     /// lookups in `std`. Two kinds of construct also look up non-member
     /// operators without a row: an expansion statement over an iterator
-    /// ([stmt.expand]/5.2) and a type trait that forms a comparison.
+    /// ([stmt.expand]/5.2), and a type trait that forms a comparison or
+    /// dereferences an invocation's object. Sema makes such a trait's row
+    /// whenever its evaluation ran those lookups (WP-5437).
     fn anchor(&mut self, r: &TokenLessSelection) -> Anchor {
         if r.entity.is_some()
             || r.found.is_some()
@@ -1636,8 +1638,10 @@ const EXPANSION_OPERATORS: &[OverloadedOperator] = &[
 /// types, whose lookups have rows. A type trait that forms an
 /// initialization, assignment or invocation uses class member lookups,
 /// and `=` has no non-member candidates ([over.match.oper]/3.2). The
-/// comparison traits look up their non-member operators from the
-/// translation unit. Any other keyword is read as a lookup of any name.
+/// comparison traits look up their non-member operators, and so does
+/// `__is_invocable` for the `*t1` of a pointer to member whose object is
+/// not of its class ([func.require]/1.2, 1.5). Any other keyword is read
+/// as a lookup of any name.
 #[allow(clippy::too_many_lines)] // One line per trait.
 fn type_query(word: Option<&str>) -> Anchor {
     let Some(word) = word else { return Anchor::No };
@@ -1655,12 +1659,13 @@ fn type_query(word: Option<&str>) -> Anchor {
         return Anchor::Clear;
     }
     let Some(t) = TypeTrait::from_name(word) else { return Anchor::No };
-    let comparison = match t {
+    let operator = match t {
         TypeTrait::IsTriviallyEqualityComparable => "==",
         TypeTrait::LtSynthesizesFromSpaceship => "<",
         TypeTrait::LeSynthesizesFromSpaceship => "<=",
         TypeTrait::GtSynthesizesFromSpaceship => ">",
         TypeTrait::GeSynthesizesFromSpaceship => ">=",
+        TypeTrait::IsInvocable | TypeTrait::IsNothrowInvocable => "*",
         // Each of these is listed, so that a new trait gets a decision.
         TypeTrait::HasNothrowAssign
         | TypeTrait::HasNothrowConstructor
@@ -1747,11 +1752,9 @@ fn type_query(word: Option<&str>) -> Anchor {
         | TypeTrait::IsRvalueExpr
         | TypeTrait::TypesCompatible
         | TypeTrait::IsStructural
-        | TypeTrait::IsInvocable
-        | TypeTrait::IsNothrowInvocable
         | TypeTrait::StructuredBindingSize => return Anchor::Clear,
     };
-    operator_names(comparison).map_or(Anchor::No, Anchor::Operators)
+    operator_names(operator).map_or(Anchor::No, Anchor::Operators)
 }
 
 /// The identifier or keyword spelled at `loc`.

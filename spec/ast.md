@@ -22440,7 +22440,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `LambdaCapture` (`lambda-capture`) | `Decl(Field)` (the closure's implicit capture field; retargeted from the init-capture `Var` when built) | each lambda capture owns its own capture initialization, completion, and closure special-member selections apart from any captured variable's earlier declaration; `loc` is the capture name (or capture-default for implicit captures); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`); `index` = 0-based capture ordinal |
 | `DecltypeScope` (`decltype-scope`) | `None` | a `decltype(e)::` or `template [: r :]<args>::` nested-name-specifier has no written class name of its own; `loc` is the `decltype` / `template` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `ReturnInit` (`return-init`) | `None` | a `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (or GNU statement-expression `({ ...; e; })` result copy-initialization) has no written type ref apart from its own statement; `loc` is the `return` keyword (or result expression start for GNU statement expressions); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
-| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437) | `None` (`None`) |
 | `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `SelectedCtor` (`selected-ctor`) | `Expr` (`CXXConstructExpr` or `CXXTemporaryObjectExpr`) | records the constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, explicit/functional cast, `new T(...)`, `catch (T e)`, or same-class variable copy-initialization site whose `TypeHead` performer (`Written` or `SpecEntry`) does not itself record a selected function; `loc` is the construct's head token; emitted on demand **only** when `-fkiln-written-ref-keys` is enabled, a valid constructor is selected, and at least one selection attempt occurs (zero rows in keys-off mode, for attempt-free sites, or when no constructor is selected; WP-5013) | selected `CXXConstructor` (`found` = ctor template when specialized, `Member`) |
@@ -23599,18 +23599,41 @@ operators without a row:
 - a `decl-init` row at the `:` of an expansion statement. The iterating
   form ([stmt.expand]/5.2) forms `begin + i`, `begin - begin`, `!=`
   (or a rewritten `==`), `++` and `*` on the iterator;
-- a `type-query` row of a comparison trait: `__is_trivially_equality_comparable`
-  looks up `==`, and `__builtin_lt_synthesizes_from_spaceship` and its `le`,
-  `gt` and `ge` forms look up their operator and `<=>`, from the translation
-  unit.
+- a `type-query` row of a trait that looks up non-member operators:
+  `__is_trivially_equality_comparable` looks up `==` on a class (and on
+  its bases and members), `__builtin_lt_synthesizes_from_spaceship` and
+  its `le`, `gt` and `ge` forms look up their operator and `<=>` on a
+  class or enumeration operand, and `__is_invocable` and
+  `__is_nothrow_invocable` look up `*` on the object of a pointer to
+  member that is not of the member's class ([func.require]/1.2, 1.5).
 
 These two are `ImplicitLookup` gaps when those operator names can reach a
 moved declaration. A `type-query` row is read by the keyword spelled at
 its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
 `typeid` complete types, and every other trait forms an initialization,
 assignment or invocation, which uses member lookups and an `=` with no
-non-member candidates ([over.match.oper]/3.2). A keyword that is none of
-these keeps the row an `UnresolvedName` lookup of any name.
+non-member candidates ([over.match.oper]/3.2), or looks nothing up. A
+keyword that is none of these keeps the row an `UnresolvedName` lookup of
+any name.
+
+**Trait lookup rows (WP-5437).** The lookups of those traits run inside a
+substitution trial, where no route is recorded, so they have no rows of
+their own. Sema makes the trait's `type-query` row whenever its evaluation
+ran one of them, with or without `-fkiln-written-ref-keys`, and never for
+a trait that looked nothing up (scalar operands, or an `__is_invocable`
+object of the member's class). The row is that of the attempt placement
+above when one exists. A trait evaluated where a row would get no key
+(while a partial specialization's arguments are matched, or under an
+enclosing row of the same key) gets a row keyed by the innermost
+instantiation frame's entity. A row with a position, written before the
+directive, is clear, so a trait evaluated before the directive is not a
+gap. A row keyed by a specialization has no position, so it is a gap
+whenever the names can reach a moved declaration, even when the
+specialization was instantiated before the directive. The row records no
+scope, so a trait whose scope does not see the directive (one in another
+namespace) is also a gap. Rows of a deduction that failed are dropped
+with the rest of its rows: a specialization that was not formed is named
+by no recorded reference.
 
 **Route evidence.** The query reads each row once: main entries,
 definition-time candidates, per-specialization rows, substitution rows and

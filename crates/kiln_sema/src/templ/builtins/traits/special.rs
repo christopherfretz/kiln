@@ -189,6 +189,9 @@ impl Sema<'_, '_> {
         let operand_ty = self.ast.types.qualify(class, Quals::CONST);
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
+        // `==` on the class looks up its non-member operators, which no
+        // row records (WP-5437).
+        self.trait_oper_lookups = self.trait_oper_lookups.wrapping_add(1);
         let found = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
