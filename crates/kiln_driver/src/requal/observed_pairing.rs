@@ -117,27 +117,7 @@ pub(super) fn pair_observations(
     let state = session.placement_state.as_deref_mut().ok_or_else(|| {
         SplitSegmentRefusal::new(None, None, None, None, RequalReason::ObservedPairing)
     })?;
-    for (observation, to_cuts) in observed {
-        let list = if to_cuts {
-            &mut state.split_cut_or_paste_observed
-        } else {
-            &mut state.directive_observed
-        };
-        if !list.contains(&observation) {
-            list.push(observation);
-        }
-    }
-    for observation in references {
-        let listed = state
-            .split_cut_or_paste_observed
-            .iter()
-            .chain(&state.directive_observed)
-            .chain(&state.reference_observed)
-            .any(|o| *o == observation);
-        if !listed {
-            state.reference_observed.push(observation);
-        }
-    }
+    record(state, observed, references);
     let sm = session.sm;
     let site_of = |o: &ObservedPlacement| (o.witness.file.clone(), o.witness.offset);
     let name_of = |(file, offset): Site| (sm.file_name(file).to_owned(), offset);
@@ -216,6 +196,37 @@ pub(super) fn pair_observations(
         }
     }
     Ok(())
+}
+
+/// Adds the new observations to their lists: each needed position to the
+/// split-cut list (`true`) or the directive list, and each reference to the
+/// reference list, unless an equal observation is already listed.
+fn record(
+    state: &mut super::RequalPlacementState,
+    observed: Vec<(ObservedPlacement, bool)>,
+    references: Vec<ObservedPlacement>,
+) {
+    for (observation, to_cuts) in observed {
+        let list = if to_cuts {
+            &mut state.split_cut_or_paste_observed
+        } else {
+            &mut state.directive_observed
+        };
+        if !list.contains(&observation) {
+            list.push(observation);
+        }
+    }
+    for observation in references {
+        let listed = state
+            .split_cut_or_paste_observed
+            .iter()
+            .chain(&state.directive_observed)
+            .chain(&state.reference_observed)
+            .any(|o| *o == observation);
+        if !listed {
+            state.reference_observed.push(observation);
+        }
+    }
 }
 
 /// The groups of a session and the positions without an observation yet
