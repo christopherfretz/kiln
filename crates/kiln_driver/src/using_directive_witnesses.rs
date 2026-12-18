@@ -1993,8 +1993,8 @@ W operator+(W, W); bool operator!(W); W &operator*(W); int g(W);
             "-fsyntax-only".to_owned(),
             file.to_string_lossy().into_owned(),
         ];
-        let opts = FrontEndOptions { written_refs: true, ..Default::default() };
-        let report = run_front_end("kiln++", &args, opts, |fe| {
+        let options = FrontEndOptions { written_refs: true, ..Default::default() };
+        let report = run_front_end("kiln++", &args, options, |fe| {
             let ast = fe.ast;
             let mut index =
                 UsingDirectiveWitnessIndex::new(ast, fe.sm, MovedDeclarations::Decls(&[]));
