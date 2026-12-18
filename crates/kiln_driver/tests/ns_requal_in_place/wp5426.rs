@@ -162,6 +162,64 @@ template <class T> T detail::twice(T x) { return x + x; }
 int main() { return detail::twice(0); }
 ";
 
+/// A dependent call whose definition-context set loses an overload that is
+/// not selected in this unit: `helper(long)` stays behind while `twice`
+/// and `helper(int)` move. The recorded `twice(0)` selection survives, so
+/// the dependent-site check answers `Ok` with a non-empty lost set; a
+/// `twice(0L)` elsewhere would rebind from `helper(long)` to `helper(int)`.
+const LOST_UNSELECTED: &str = "\
+namespace legacy { namespace detail { template <class T> T twice(T); inline int helper(int) { return 0; } struct Stayer { int s(); }; inline long helper(long) { return 1; } } }
+using namespace legacy;
+template <class T> T detail::twice(T x) { return helper(x); }
+int main() { return detail::twice(0); }
+";
+
+/// `LOST_UNSELECTED` with a `twice(0L)` call: returns 1.
+const LOST_UNSELECTED_LONG: &str = "\
+namespace legacy { namespace detail { template <class T> T twice(T); inline int helper(int) { return 0; } struct Stayer { int s(); }; inline long helper(long) { return 1; } } }
+using namespace legacy;
+template <class T> T detail::twice(T x) { return helper(x); }
+int main() { return int(detail::twice(0L)); }
+";
+
+/// The same program after the split and the unrooted respelling: returns 0.
+const LOST_UNSELECTED_LONG_EDITED: &str = "\
+namespace legacy { namespace detail { struct Stayer { int s(); }; inline long helper(long) { return 1; } } }
+namespace acme { namespace detail { template <class T> T twice(T); inline int helper(int) { return 0; } } }
+using namespace ::legacy;
+template <class T> T acme::detail::twice(T x) { return helper(x); }
+int main() { return int(acme::detail::twice(0L)); }
+";
+
+/// Compiles and runs `program` with `clang++-<compat>`; `None` when the
+/// compiler is missing.
+fn clang_exit_code(sources: &Sources, compat: &str, program: &str) -> Option<i32> {
+    let path = sources.0.join("exit_code.cpp");
+    std::fs::write(&path, program).unwrap();
+    let exe = path.with_extension("run");
+    let compiler = format!("clang++-{compat}");
+    let output = match std::process::Command::new(&compiler)
+        .arg("-std=c++2c")
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+    {
+        Ok(output) => output,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping oracle {compiler}: {err}");
+            return None;
+        }
+        Err(err) => panic!("could not run {compiler}: {err}"),
+    };
+    assert!(
+        output.status.success(),
+        "{compiler}: {}\n{program}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::process::Command::new(exe).status().unwrap().code()
+}
+
 /// Runs `check` on `main.cpp` of `sources`, with substitution keys when
 /// `keys` is set (the dependent-site evidence, WP-5250).
 fn check_unit(
@@ -518,5 +576,44 @@ fn lost_definition_candidates_and_split_redeclarations_stay_refused() {
                 });
             }
         });
+    }
+}
+
+/// (e) r1 F1: the dependent-site check answers `Ok` but loses the
+/// unselected `helper(long)` from the definition-context set. The lost set
+/// alone keeps the declarator refused: a `twice(0L)` call returns 1 as
+/// written and 0 after the edit.
+#[test]
+fn unselected_lost_definition_candidate_stays_refused() {
+    let sources = Sources::new("", LOST_UNSELECTED);
+    for compat in ["19", "22"] {
+        check_unit(&sources, compat, true, |fe| {
+            let helper_long = loc(fe, LOST_UNSELECTED, "helper(long)");
+            for guarded in [true, false] {
+                with_session(fe, LOST_UNSELECTED, guarded, |session| {
+                    // Both observers agree (checked in `body_site`).
+                    let lost = body_site(fe, session, LOST_UNSELECTED)
+                        .unwrap_or_else(|e| panic!("guarded={guarded}: {e:?}"));
+                    assert!(lost.adl.is_empty(), "{lost:?}");
+                    let [only] = lost.definition.as_slice() else {
+                        panic!("expected one lost definition candidate: {lost:?}");
+                    };
+                    assert_eq!(
+                        only.name.as_ident().map(|s| fe.ast.symbols().as_str(s)),
+                        Some("helper")
+                    );
+                    assert_eq!(fe.ast.decls.get(only.decl).loc(), helper_long, "{lost:?}");
+                    refused(fe, session, LOST_UNSELECTED, "T detail::twice", R::QualifierUnstable);
+                });
+            }
+        });
+        if let Some(code) = clang_exit_code(&sources, compat, LOST_UNSELECTED_LONG) {
+            assert_eq!(code, 1, "clang++-{compat} as written");
+            assert_eq!(
+                clang_exit_code(&sources, compat, LOST_UNSELECTED_LONG_EDITED),
+                Some(0),
+                "clang++-{compat} edited"
+            );
+        }
     }
 }
