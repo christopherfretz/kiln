@@ -484,7 +484,8 @@ fn gaps_failed_deductions_of_other_conversions() {
 }
 
 /// `__is_convertible` and `__is_constructible` deduce in a trial of their
-/// own: the row is at the trait, beside the trait's own row.
+/// own, of an operand made at its type: the row is at that operand,
+/// beside the trait's own row at its keyword.
 #[test]
 fn gaps_failed_deductions_of_convertibility_traits() {
     let src = format!(

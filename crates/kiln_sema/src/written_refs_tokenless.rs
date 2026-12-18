@@ -2418,8 +2418,8 @@ impl Sema<'_, '_> {
     /// `kept` ([`TokenLessSelection::kept_type_query_index`]), at the first
     /// place where a row can be made: `call`, then each place of
     /// [`Sema::trait_oper_places`] from the innermost out (an enclosing
-    /// deduction's call, the expression a conversion converts, the trait
-    /// being evaluated). Where none can hold it, the row has no position
+    /// deduction's call, the expression a conversion converts). Where none
+    /// can hold it, the row has no position
     /// ([`Self::push_unplaced_type_query_row`]): the witness query then
     /// reads it as lookups that may have run after any directive. Never
     /// `None` while the table records (spec/ast.md §18.16.7, WP-5437).
@@ -2926,33 +2926,30 @@ impl Sema<'_, '_> {
     /// innermost instantiation frame's entity.
     pub(crate) fn note_token_less_cmp_lookups(&mut self, f: DeclId) {
         let loc = self.ast.decls.get(self.ast.definition(f).unwrap_or(f)).loc();
+        if !loc.is_valid() {
+            return;
+        }
         let override_spec = if self.inst.stack.is_empty() && self.ast.instantiated_from(f).is_some()
         {
             self.ast.decls.get(f).ctx().map(|c| self.ast.first(c))
         } else {
             None
         };
-        // A declarator-id without a location still gets the row: the query
-        // reads it by its function, and its lookups have no position anyway.
-        let spec = if loc.is_valid() {
-            match self.resolve_token_less_spec(
-                loc,
-                TokenLessRole::DeclInit,
-                0,
-                None,
-                override_spec,
-                true,
-            ) {
-                TokenLessSpec::Skip => match self.token_less_frame_owner() {
-                    Some(owner) => Some(owner),
-                    None => return,
-                },
-                decision => decision.key(),
-            }
-        } else {
-            override_spec.or_else(|| self.unplaced_token_less_key())
+        let spec = match self.resolve_token_less_spec(
+            loc,
+            TokenLessRole::DeclInit,
+            0,
+            None,
+            override_spec,
+            true,
+        ) {
+            TokenLessSpec::Skip => match self.token_less_frame_owner() {
+                Some(owner) => Some(owner),
+                None => return,
+            },
+            decision => decision.key(),
         };
-        let id = self.push_token_less_resolved(
+        let _ = self.push_token_less_resolved(
             TokenLessCause::Decl(self.ast.first(f)),
             loc,
             spec,
@@ -2965,10 +2962,6 @@ impl Sema<'_, '_> {
             None,
             None,
             0,
-        );
-        debug_assert!(
-            id.is_some() || !self.records_written_refs(),
-            "a deleted comparison's operator lookups have a row"
         );
     }
 

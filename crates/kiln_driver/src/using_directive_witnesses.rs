@@ -2060,4 +2060,26 @@ W operator+(W, W); bool operator!(W); W &operator*(W); int g(W);
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A trait row a failed deduction kept where no place could hold it
+    /// has no position, so it never ran before a directive (WP-5437).
+    #[test]
+    fn a_row_without_a_position_has_no_place_in_the_unit() {
+        let row = TokenLessSelection {
+            cause: TokenLessCause::None,
+            loc: kiln_source::Loc::INVALID,
+            holder: None,
+            spec: None,
+            entity: None,
+            found: None,
+            udir: None,
+            adl: None,
+            routes: None,
+            index: TokenLessSelection::kept_type_query_index(None),
+            role: TokenLessRole::TypeQuery,
+            how: RefLookup::None,
+            flags: 0,
+        };
+        assert_eq!(super::token_less_ran_at(&row), None);
+    }
 }

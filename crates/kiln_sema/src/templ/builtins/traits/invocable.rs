@@ -171,9 +171,9 @@ impl Sema<'_, '_> {
     ) -> Option<ExprId> {
         let expr_mark = self.ast.exprs.len();
         let lookups = self.trait_oper_lookups;
-        let at = if self.records_written_refs() { self.begin_loc(callee) } else { Loc::INVALID };
-        let r = self.with_trait_oper_place(at, |s| s.builtin_invoke_expr(callee, args, rparen));
+        let r = self.builtin_invoke_expr(callee, args, rparen);
         if self.trait_oper_lookups != lookups && self.records_written_refs() {
+            let at = self.begin_loc(callee);
             let kept = kiln_ast::written_refs::TokenLessSelection::kept_type_query_index(None);
             self.note_token_less_trait_lookups(at, kept);
         }

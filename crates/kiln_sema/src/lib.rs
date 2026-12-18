@@ -1141,8 +1141,8 @@ pub struct Sema<'a, 'sm> {
     /// Where a trait row that a failed deduction keeps can go when its
     /// deduction has no call, innermost last: the call (or, without one,
     /// the converted expression) of each open function template
-    /// deduction, and the trait or `__builtin_invoke` being evaluated
-    /// (spec/ast.md §18.16.7, WP-5437).
+    /// deduction, and the expression a conversion function template's
+    /// deduction converts (spec/ast.md §18.16.7, WP-5437).
     pub(crate) trait_oper_places: Vec<Loc>,
     /// The parser's nesting depth of GNU `__extension__`. It silences
     /// default-off extension diagnostics in this scope (clang's

@@ -23681,12 +23681,13 @@ to convert `k(C{})`'s argument, a copy-initialization's, a return's, a
 contextual conversion to `bool`'s, an operator's operand or a converted
 constant expression. Its row goes to the expression converted (`C{}`, at
 its start). Where that has no location either, the row goes to the
-nearest enclosing place that can hold one: the call of an enclosing open
-deduction, or the keyword of the trait (or the name of the
-`__builtin_invoke`) whose evaluation formed the conversion
-(`__is_convertible(C, P)`; a trait evaluated outside any template forms
-it in a trial whose only frame is the translation unit's, and the row is
-made at the pattern, as the trait's own row is). A speculative trial that
+nearest enclosing place that can hold one, the call of an enclosing open
+deduction. A trait that forms a conversion (`__is_convertible(C, P)`,
+`__is_constructible(D, P)`) converts operands it makes at its type
+arguments, so the row is at the operand (`C`); a trait evaluated outside
+any template forms the conversion in a trial whose only frame is the
+translation unit's, and the row is made at the pattern, as the trait's
+own row at its keyword is. A speculative trial that
 rolls its rows back keeps the kept ones (§18.15.1), so a C++20 `return c;`
 whose rvalue trial fails that way and falls back to a copy keeps its row
 at `c`. Where no place can (none has a location, or
@@ -23718,8 +23719,7 @@ rows (§18.15.2), with the lookups of its subobject comparisons. When one
 of those looked up non-member operators (a class or enumeration
 subobject), Sema makes the comparison's `decl-init` row at its
 declarator-id, with or without keys, keyed as its subobject rows would
-be (a declarator-id without a location gives a row without a position,
-which the query reads by its function all the same). The row does not depend on where the attempts go: a return type
+be. The row does not depend on where the attempts go: a return type
 written as a name (a typedef of `bool`, `std::strong_ordering`) takes
 them, but the comparison still has its row. A comparison deleted because a directive brings a candidate that
 makes `x == x` ambiguous is then a gap, not `Exact []`.
