@@ -11,6 +11,8 @@
 //! witness from a definition the command read (before the stop) still
 //! takes precedence.
 
+use std::fmt::Write as _;
+
 use kiln_driver::front_end::FrontEnd;
 use kiln_driver::{
     AssumedObservedArms, ExternalMacroNeutrality as N, ExternalMacroNeutralityEvidence,
@@ -101,7 +103,7 @@ fn fatal_stop_is_unknown() {
         });
         let mut many = LATE.to_owned();
         for i in 0..25 {
-            many.push_str(&format!("int a{i} = nope{i};\n"));
+            writeln!(many, "int a{i} = nope{i};").unwrap();
         }
         many.push_str(TAIL);
         run("wp5424-limit-default", compat, &[], &many, &[("h.h", H)], true, |fe| {
