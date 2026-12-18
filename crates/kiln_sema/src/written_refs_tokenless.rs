@@ -191,10 +191,23 @@ impl Sema<'_, '_> {
     }
 
     /// Drops token-less rows recorded at the caller's specialization level
-    /// since `mark` (spec/ast.md §18.15.1, discarded speculative captures).
+    /// since `mark` (spec/ast.md §18.15.1, discarded speculative captures),
+    /// except the trait rows a failed deduction kept: the trial's outcome
+    /// decides what the program does next (a `return`'s implicit move
+    /// falling back to a copy), and those lookups decided it (§18.16.7,
+    /// WP-5437).
     pub(crate) fn rollback_token_less(&mut self, mark: Option<(u32, Option<DeclId>)>) {
-        if let Some((tl, spec)) = mark {
-            self.ast.written_refs.drop_token_less_matching(tl, |s| s == spec);
+        let Some((tl, spec)) = mark else { return };
+        let refs = &self.ast.written_refs;
+        kiln_ast::expr::note_search_steps(u64::from(refs.token_less_mark().saturating_sub(tl)));
+        let drop: Vec<kiln_ast::written_refs::TokenLessId> = (tl as usize
+            ..refs.token_less_len_raw())
+            .filter_map(|i| refs.token_less_id_at(i))
+            .filter(|(_, r)| r.spec == spec && r.kept_type_query_keyword().is_none())
+            .map(|(id, _)| id)
+            .collect();
+        for id in drop {
+            self.ast.written_refs.drop_token_less_row(id);
         }
     }
 
@@ -2331,16 +2344,28 @@ impl Sema<'_, '_> {
     /// same key), it is keyed by the innermost instantiation frame's entity
     /// instead, so it has no position. `kept` is the index of the row a
     /// failed deduction keeps for these lookups
-    /// ([`TokenLessSelection::kept_type_query_index`]).
+    /// ([`TokenLessSelection::kept_type_query_index`]); a row that cannot
+    /// be made at `loc` is made as a kept one ([`Self::push_kept_trait_row`]),
+    /// so that the lookups always have a row.
     pub(crate) fn note_token_less_trait_lookups(&mut self, loc: Loc, kept: u32) {
-        let id = self.push_type_query_row(loc, 0);
+        let id = self.push_type_query_row(loc, 0).or_else(|| self.push_kept_trait_row(None, kept));
+        debug_assert!(
+            id.is_some() || !self.records_written_refs(),
+            "a trait's operator lookups always have a row"
+        );
         if self.trait_oper_watch > 0 {
             self.trait_oper_sites.push((id, kept));
         }
     }
 
     /// Pushes a `type-query` row at `loc` with `index`, keyed by the
-    /// innermost instantiation frame's entity where it would have no key.
+    /// innermost instantiation frame's entity where it would have no key,
+    /// and at the pattern where every frame is the translation unit's and
+    /// no specialization is being written (a trial outside any template,
+    /// such as `__is_convertible`'s, where the row is what it would be
+    /// without the trial). `None` when no row can be made there: `loc` is
+    /// invalid, or the row is inside an implicit special member's
+    /// definition.
     fn push_type_query_row(
         &mut self,
         loc: Loc,
@@ -2364,38 +2389,146 @@ impl Sema<'_, '_> {
         if let Some(id) = row(self, None) {
             return Some(id);
         }
-        let owner = self.token_less_frame_owner()?;
-        row(self, Some(owner))
+        if let Some(owner) = self.token_less_frame_owner() {
+            return row(self, Some(owner));
+        }
+        if !loc.is_valid()
+            || self.in_implicit_special_def()
+            || self.ast.written_refs.spec_key().is_some()
+        {
+            return None;
+        }
+        self.push_token_less_resolved(
+            TokenLessCause::None,
+            loc,
+            None,
+            TokenLessRole::TypeQuery,
+            index,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            None,
+            0,
+        )
     }
 
-    /// A function template deduction begins: the trait rows made until it
-    /// ends are watched ([`Self::end_trait_oper_watch`]). Returns the mark.
-    pub(crate) fn begin_trait_oper_watch(&mut self) -> usize {
+    /// Pushes the `type-query` row that keeps trait lookups, named by
+    /// `kept` ([`TokenLessSelection::kept_type_query_index`]), at the first
+    /// place where a row can be made: `call`, then each place of
+    /// [`Sema::trait_oper_places`] from the innermost out (an enclosing
+    /// deduction's call, the expression a conversion converts, the trait
+    /// being evaluated). Where none can hold it, the row has no position
+    /// ([`Self::push_unplaced_type_query_row`]): the witness query then
+    /// reads it as lookups that may have run after any directive. Never
+    /// `None` while the table records (spec/ast.md §18.16.7, WP-5437).
+    fn push_kept_trait_row(
+        &mut self,
+        call: Option<Loc>,
+        kept: u32,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        if let Some(at) = call
+            && let Some(id) = self.push_type_query_row(at, kept)
+        {
+            return Some(id);
+        }
+        for i in (0..self.trait_oper_places.len()).rev() {
+            let at = self.trait_oper_places[i];
+            if let Some(id) = self.push_type_query_row(at, kept) {
+                return Some(id);
+            }
+        }
+        self.push_unplaced_type_query_row(kept)
+    }
+
+    /// Pushes a `type-query` row named by `kept` without a position, keyed
+    /// as a row made here would be, else by the innermost instantiation
+    /// frame's entity, else at the pattern ([`Self::push_kept_trait_row`]).
+    fn push_unplaced_type_query_row(
+        &mut self,
+        kept: u32,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        let spec = self.unplaced_token_less_key();
+        self.push_token_less_resolved(
+            TokenLessCause::None,
+            Loc::INVALID,
+            spec,
+            TokenLessRole::TypeQuery,
+            kept,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            None,
+            0,
+        )
+    }
+
+    /// The key of a token-less row that has no position: the current
+    /// specialization's ([`Self::written_spec_key`]) inside an
+    /// instantiation, else the innermost instantiation frame's entity,
+    /// else none (the pattern).
+    fn unplaced_token_less_key(&self) -> Option<DeclId> {
+        if self.inst.stack.is_empty() && self.ast.written_refs.spec_key().is_none() {
+            return None;
+        }
+        self.written_spec_key().or_else(|| self.token_less_frame_owner())
+    }
+
+    /// Runs `f` with `at` as the innermost place a kept trait row can go
+    /// ([`Sema::trait_oper_places`]) while the table records.
+    pub(crate) fn with_trait_oper_place<R>(
+        &mut self,
+        at: Loc,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !at.is_valid() || !self.records_written_refs() {
+            return f(self);
+        }
+        let depth = self.trait_oper_places.len();
+        self.trait_oper_places.push(at);
+        let r = f(self);
+        self.trait_oper_places.truncate(depth);
+        r
+    }
+
+    /// A function template deduction begins at `call`: the trait rows made
+    /// until it ends are watched ([`Self::end_trait_oper_watch`]). A
+    /// deduction without a call (one a conversion runs) passes the
+    /// expression it converts, else an invalid location. Returns the mark.
+    pub(crate) fn begin_trait_oper_watch(&mut self, call: Loc) -> usize {
         self.trait_oper_watch += 1;
+        self.trait_oper_places.push(call);
         self.trait_oper_sites.len()
     }
 
-    /// The deduction that began at `mark` ended; `failed_at` is its call
-    /// when it failed. A failed deduction drops the rows it made, the
-    /// trait rows with them, but the directive the trait's lookups saw
-    /// may be what made it fail: an operator it brings makes `x == x` or
-    /// `*p` ambiguous, the trait false, and SFINAE removes the template,
-    /// so overload resolution picks another function. Each trait row
-    /// made since `mark` that is gone is replaced by a `type-query` row
-    /// at the call, which names the trait by its index and has the
-    /// call's position (spec/ast.md §18.16.7, WP-5437). The sites stay
-    /// for an enclosing deduction, whose own failure can drop the new row.
-    pub(crate) fn end_trait_oper_watch(&mut self, mark: usize, failed_at: Option<Loc>) {
+    /// The deduction that began at `mark` ended, and `failed`. A failed
+    /// deduction drops the rows it made, the trait rows with them, but the
+    /// directive the trait's lookups saw may be what made it fail: an
+    /// operator it brings makes `x == x` or `*p` ambiguous, the trait
+    /// false, and SFINAE removes the template, so overload resolution picks
+    /// another function. Each trait row made since `mark` that is gone is
+    /// replaced by a `type-query` row at the call, which names the trait by
+    /// its index and has the call's position. A deduction without a call (a
+    /// conversion function template, or a constructor template deduced
+    /// while an implicit conversion sequence is formed) puts it at the
+    /// expression the conversion converts, else at the nearest enclosing
+    /// place, else without a position ([`Self::push_kept_trait_row`]), and
+    /// never drops it (spec/ast.md §18.16.7, WP-5437). The sites stay for
+    /// an enclosing deduction, whose own failure can drop the new row.
+    pub(crate) fn end_trait_oper_watch(&mut self, mark: usize, failed: bool) {
         self.trait_oper_watch -= 1;
-        if let Some(at) = failed_at
-            && self.records_written_refs()
-        {
+        let call = self.trait_oper_places.pop();
+        if failed && self.records_written_refs() {
             for i in mark..self.trait_oper_sites.len() {
                 let (id, kept) = self.trait_oper_sites[i];
                 let live = id
                     .is_some_and(|id| self.ast.written_refs.token_less_id_at(id.index()).is_some());
                 if !live {
-                    let id = self.push_type_query_row(at, kept);
+                    let id = self.push_kept_trait_row(call, kept);
+                    debug_assert!(id.is_some(), "a failed deduction's kept trait row was dropped");
                     self.trait_oper_sites[i].0 = id;
                 }
             }
@@ -2793,30 +2926,33 @@ impl Sema<'_, '_> {
     /// innermost instantiation frame's entity.
     pub(crate) fn note_token_less_cmp_lookups(&mut self, f: DeclId) {
         let loc = self.ast.decls.get(self.ast.definition(f).unwrap_or(f)).loc();
-        if !loc.is_valid() {
-            return;
-        }
         let override_spec = if self.inst.stack.is_empty() && self.ast.instantiated_from(f).is_some()
         {
             self.ast.decls.get(f).ctx().map(|c| self.ast.first(c))
         } else {
             None
         };
-        let spec = match self.resolve_token_less_spec(
-            loc,
-            TokenLessRole::DeclInit,
-            0,
-            None,
-            override_spec,
-            true,
-        ) {
-            TokenLessSpec::Skip => match self.token_less_frame_owner() {
-                Some(owner) => Some(owner),
-                None => return,
-            },
-            decision => decision.key(),
+        // A declarator-id without a location still gets the row: the query
+        // reads it by its function, and its lookups have no position anyway.
+        let spec = if loc.is_valid() {
+            match self.resolve_token_less_spec(
+                loc,
+                TokenLessRole::DeclInit,
+                0,
+                None,
+                override_spec,
+                true,
+            ) {
+                TokenLessSpec::Skip => match self.token_less_frame_owner() {
+                    Some(owner) => Some(owner),
+                    None => return,
+                },
+                decision => decision.key(),
+            }
+        } else {
+            override_spec.or_else(|| self.unplaced_token_less_key())
         };
-        let _ = self.push_token_less_resolved(
+        let id = self.push_token_less_resolved(
             TokenLessCause::Decl(self.ast.first(f)),
             loc,
             spec,
@@ -2829,6 +2965,10 @@ impl Sema<'_, '_> {
             None,
             None,
             0,
+        );
+        debug_assert!(
+            id.is_some() || !self.records_written_refs(),
+            "a deleted comparison's operator lookups have a row"
         );
     }
 

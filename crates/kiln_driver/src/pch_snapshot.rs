@@ -510,7 +510,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 347 (WP-5437) adds the skipped scratch counter
 /// `Sema::trait_oper_lookups`. Version 348 (WP-5437) adds the skipped
 /// scratch fields `Sema::trait_oper_sites` and `Sema::trait_oper_watch`.
-pub(crate) const FORMAT_VERSION: u32 = 348;
+/// Version 349 (WP-5437) adds the skipped scratch field
+/// `Sema::trait_oper_places`.
+pub(crate) const FORMAT_VERSION: u32 = 349;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

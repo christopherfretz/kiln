@@ -1625,8 +1625,9 @@ impl TokenLessSelection {
     /// The `index` of the `type-query` row a failed deduction keeps for
     /// the non-member operator lookups of trait `t` (`None`:
     /// `__builtin_invoke`) that it ran (spec/ast.md §18.16.7, WP-5437):
-    /// one more than the trait's code, or 256. Every other `type-query`
-    /// row has index 0 and its keyword at its position.
+    /// one more than the trait's code, or 256. A trait row that cannot be
+    /// made at its keyword has it too. Every other `type-query` row has
+    /// index 0 and its keyword at its position.
     #[must_use]
     pub const fn kept_type_query_index(t: Option<crate::expr::TypeTrait>) -> u32 {
         match t {
@@ -1636,8 +1637,9 @@ impl TokenLessSelection {
     }
 
     /// The keyword of a `type-query` row a failed deduction kept, whose
-    /// position is the call that ran the deduction
-    /// ([`Self::kept_type_query_index`]); `None` for any other row.
+    /// position is the call that ran the deduction, else the place that
+    /// holds it, else none ([`Self::kept_type_query_index`]); `None` for
+    /// any other row.
     #[must_use]
     pub fn kept_type_query_keyword(&self) -> Option<&'static str> {
         if self.role != TokenLessRole::TypeQuery || self.index == 0 {

@@ -103,13 +103,16 @@ impl Sema<'_, '_> {
             self.emit(d.per_instantiation());
         }
         let lookups = self.trait_oper_lookups;
+        // The trait is where a deduction its evaluation runs without a
+        // call keeps its trait rows (WP-5437).
+        let build = |s: &mut Self| {
+            s.with_trait_oper_place(loc, |s| s.build_type_trait(t, args, loc, rparen))
+        };
         let res = if let Some(p) = performer {
-            self.with_collected_selection_place(Some(p), |s| {
-                s.build_type_trait(t, args, loc, rparen)
-            })
+            self.with_collected_selection_place(Some(p), build)
         } else {
             let collecting = self.push_attempt_collector();
-            let res = self.build_type_trait(t, args, loc, rparen);
+            let res = build(self);
             if collecting {
                 let attempts = self.pop_attempt_collector();
                 if !attempts.is_empty() {

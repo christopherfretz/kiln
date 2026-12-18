@@ -2184,7 +2184,14 @@ impl Sema<'_, '_> {
         }
         let loc = set.loc;
         let obj = self.has_explicit_object(pattern).then_some(set.args[0]);
-        match self.deduce_conversion(ft, to, obj, loc) {
+        // A conversion set has no location: a trait row the deduction
+        // keeps goes to the expression converted (WP-5437).
+        let place = match set.args.first().and_then(|a| a.expr) {
+            Some(e) if !loc.is_valid() && self.records_written_refs() => self.begin_loc(e),
+            _ => Loc::INVALID,
+        };
+        let r = self.with_trait_oper_place(place, |s| s.deduce_conversion(ft, to, obj, loc));
+        match r {
             Ok(spec) => {
                 let n = set.cands.len();
                 self.add_conversion_candidate(set, spec, found, to, opts);

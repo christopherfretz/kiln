@@ -1138,6 +1138,12 @@ pub struct Sema<'a, 'sm> {
     pub(crate) trait_oper_sites: Vec<(Option<kiln_ast::written_refs::TokenLessId>, u32)>,
     /// The function template deductions open that watch `trait_oper_sites`.
     pub(crate) trait_oper_watch: u32,
+    /// Where a trait row that a failed deduction keeps can go when its
+    /// deduction has no call, innermost last: the call (or, without one,
+    /// the converted expression) of each open function template
+    /// deduction, and the trait or `__builtin_invoke` being evaluated
+    /// (spec/ast.md §18.16.7, WP-5437).
+    pub(crate) trait_oper_places: Vec<Loc>,
     /// The parser's nesting depth of GNU `__extension__`. It silences
     /// default-off extension diagnostics in this scope (clang's
     /// `ExtensionRAIIObject` and `AllExtensionsSilenced`).
@@ -1982,6 +1988,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             trait_oper_lookups: 0,
             trait_oper_sites: Vec::new(),
             trait_oper_watch: 0,
+            trait_oper_places: Vec::new(),
             extensions_silenced: std::cell::Cell::new(0),
             designator_rewarn: kiln_source::fx::FxHashMap::default(),
             null_deref_rewarn: kiln_source::fx::FxHashMap::default(),

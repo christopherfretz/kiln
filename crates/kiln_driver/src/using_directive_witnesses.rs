@@ -553,7 +553,8 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             | TokenLessRole::ReturnInit
             | TokenLessRole::ThrowInit
             | TokenLessRole::NewInit => Anchor::Clear,
-            // A row a failed deduction kept is at its call and names its
+            // A row a failed deduction kept is at its call, or at the
+            // place that holds it, or has no position, and names its
             // trait by index (WP-5437).
             TokenLessRole::TypeQuery => {
                 type_query(r.kept_type_query_keyword().or_else(|| word_at(self.sm, r.loc)))
@@ -1822,7 +1823,9 @@ fn word_at(sm: &SourceManager, loc: Loc) -> Option<&str> {
 /// construct is parsed. A defaulted comparison's member comparisons are
 /// formed when it is defined ([class.compare.default]), a closure's
 /// special members when they are used, and a coroutine's promise and
-/// final-suspend lookups at the end of its body, so those have none.
+/// final-suspend lookups at the end of its body, so those have none. Nor
+/// does a row without a position (a trait row a failed deduction kept
+/// where no place could hold it, WP-5437).
 fn token_less_ran_at(r: &TokenLessSelection) -> Option<Loc> {
     let in_place = matches!(
         r.role,
@@ -1846,7 +1849,7 @@ fn token_less_ran_at(r: &TokenLessSelection) -> Option<Loc> {
             | TokenLessRole::ThrowInit
             | TokenLessRole::NewInit
     );
-    (in_place && r.spec.is_none() && !r.is_dependent()).then_some(r.loc)
+    (in_place && r.spec.is_none() && !r.is_dependent() && r.loc.is_valid()).then_some(r.loc)
 }
 
 /// The order of two locations in the translation unit's token stream.

@@ -63,6 +63,10 @@ pub(super) fn directives(fe: &FrontEnd<'_, '_>) -> Vec<DeclId> {
 }
 
 fn place(fe: &FrontEnd<'_, '_>, loc: kiln_source::Loc) -> String {
+    // A row without a position (WP-5437).
+    if !loc.is_valid() {
+        return "-".to_owned();
+    }
     let p = fe.sm.presumed_line_col(fe.sm.spelling_loc(loc)).unwrap();
     let name = Path::new(p.file_name).file_name().unwrap().to_string_lossy().into_owned();
     format!("{name}:{}:{}", p.line, p.col)

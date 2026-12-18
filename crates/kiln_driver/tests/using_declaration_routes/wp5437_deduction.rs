@@ -379,3 +379,215 @@ static_assert(sizeof(f(1)) == sizeof(Tag<int>));
     assert!(r.dump.contains("type-query(__is_trivially_equality_comparable) -> "), "{}", r.dump);
     assert!(spec("int") > 0, "{}", r.dump);
 }
+
+// -- deductions without a call -------------------------------------------------------
+
+/// One line: `W<T>::type` is `lib::P` whatever `T` is, so the trait's
+/// lookups run however a template is deduced.
+const W: &str = "template <class T> struct W { using type = lib::P; };\n";
+
+/// A conversion function template, deduced inside an implicit conversion
+/// sequence (which has no location).
+const CONV: &str = "struct C { template <class T, class = typename en<__is_trivially_equality_comparable(T)>::type> operator T() const; };\n";
+
+/// The same, beside a non-template conversion to `lib::P`.
+const CONV2: &str = "struct C2 { template <class T, class = typename en<__is_trivially_equality_comparable(T)>::type> operator T() const; operator lib::P() const; };\n";
+
+/// A converting constructor template.
+const CTOR: &str = "struct D { template <class T, class = typename en<__is_trivially_equality_comparable(T)>::type> D(T); };\n";
+
+/// The reviewer's repros: a conversion function template and a converting
+/// constructor template whose deduction a conversion of `k`'s argument
+/// runs. With the directive the deduction fails, the conversion is not
+/// viable and `k(...)` is picked; the row is at the converted expression.
+#[test]
+fn gaps_a_failed_deduction_of_a_conversion() {
+    let forms = [
+        (
+            format!(
+                "{CONV}int k(lib::P); long k(...);\nusing namespace mason;\nstatic_assert(sizeof(k(C{{}})) == sizeof(long));\n"
+            ),
+            "9:24",
+        ),
+        (
+            format!(
+                "{CTOR}int k(D); long k(...);\nusing namespace mason;\nstatic_assert(sizeof(k(lib::P{{}})) == sizeof(long));\n"
+            ),
+            "9:24",
+        ),
+    ];
+    for (i, (form, at)) in forms.into_iter().enumerate() {
+        let src = format!("{EQ_HEAD}{W}{form}");
+        let r = run(&format!("wp5437-ics-repro{i}"), &src, EQ, BOTH);
+        assert_eq!(r.answer, gap(at), "{form}: {:#?}", r.rows);
+        assert_eq!(type_queries(&r), [format!("type-query@use.cpp:{at}")], "{form}");
+    }
+}
+
+/// The same conversions in a template instantiated after the directive:
+/// the row is at the converted expression, keyed by the specialization.
+#[test]
+fn gaps_a_failed_deduction_of_a_conversion_in_an_instantiation() {
+    let forms = [(CONV, "int k(lib::P);", "C", "g<C>"), (CTOR, "int k(D);", "lib::P", "g<lib::P>")];
+    for (i, (head, k, arg, spec)) in forms.into_iter().enumerate() {
+        let src = format!(
+            "{EQ_HEAD}{W}{head}{k} long k(...);
+template <class X> constexpr int g() {{ return sizeof(k(X{{}})); }}
+using namespace mason;
+static_assert(g<{arg}>() == sizeof(long));
+"
+        );
+        let r = run(&format!("wp5437-ics-inst{i}"), &src, EQ, BOTH);
+        assert_eq!(r.answer, gap("8:56"), "{spec}: {:#?}", r.rows);
+        assert_eq!(type_queries(&r), ["type-query@use.cpp:8:56"], "{spec}");
+        assert!(
+            r.dump.contains(&format!(
+                "type-query(__is_trivially_equality_comparable) -> (none) in=g@use.cpp:8:34 spec={spec}@"
+            )),
+            "{}",
+            r.dump
+        );
+    }
+}
+
+/// Every other conversion that deduces without a call: the row is at the
+/// expression converted (an operand, an initializer, a default argument,
+/// a template argument, the operand of `return` that a C++20 implicit
+/// move first tries as an rvalue).
+#[test]
+fn gaps_failed_deductions_of_other_conversions() {
+    let cb = "struct CB { template <class T, class = typename en<__is_trivially_equality_comparable(typename W<T>::type)>::type> operator T() const; operator bool() const; };\n";
+    let ci = "struct CI { template <class T, class = typename en<__is_trivially_equality_comparable(typename W<T>::type)>::type> constexpr operator T() const { return T(); } constexpr operator int() const { return 1; } };\n";
+    let cr = "struct CR { template <class T, class = typename en<__is_trivially_equality_comparable(typename W<T>::type)>::type> operator T &() const; operator const lib::P &() const; };\n";
+    let forms = [
+        ("copy-init", format!("{CONV2}using namespace mason;\nlib::P a1 = C2{{}};\n"), "8:13"),
+        ("return", format!("{CONV2}template <class X> lib::P r3(X x) {{ return x; }}\nusing namespace mason;\nlib::P a3 = r3(C2{{}});\n"), "7:44"),
+        ("contextual", format!("{cb}using namespace mason;\nbool a4() {{ if (CB{{}}) return true; return false; }}\n"), "8:17"),
+        ("operand", format!("{CONV}int operator+(lib::P, int); long operator+(C, int);\nusing namespace mason;\nlong a5 = C{{}} + 1;\n"), "9:11"),
+        ("default", format!("{CONV2}using namespace mason;\nint a6f(lib::P p = C2{{}});\n"), "8:20"),
+        ("default-tmpl", format!("{CONV2}template <class X> int a6g(lib::P p = X{{}}) {{ return 0; }}\nusing namespace mason;\nint a6 = a6g<C2>();\n"), "7:39"),
+        ("nttp", format!("{ci}template <int N> struct I {{}};\nusing namespace mason;\nI<CI{{}}> a7;\n"), "9:3"),
+        ("nsdmi", format!("{CONV}int k(lib::P); long k(...);\ntemplate <class X> struct M {{ int m = sizeof(k(X{{}})); }};\nusing namespace mason;\nint a13 = M<C>{{}}.m;\n"), "8:48"),
+        ("nested", format!("{CONV}int k(lib::P); long k(...);\ntemplate <class T> auto gg(T t) -> decltype(k(t), char());\nlong gg(...);\nusing namespace mason;\nstatic_assert(sizeof(gg(C{{}})) == sizeof(char));\n"), "8:47"),
+        ("reference", format!("{cr}using namespace mason;\nconst lib::P &a21 = CR{{}};\n"), "8:21"),
+        ("new", format!("{CTOR}using namespace mason;\nstruct NE {{ NE(D); NE(lib::P, int = 0); }};\nNE *a23 = new NE(lib::P{{}});\n"), "9:18"),
+        ("assign", format!("{CONV2}using namespace mason;\nvoid a25(lib::P &p) {{ p = C2{{}}; }}\n"), "8:27"),
+        ("member-tmpl", format!("{CONV}int k(lib::P); long k(...);\nstruct S {{ template <class X> static constexpr int g() {{ return sizeof(k(X{{}})); }} }};\nusing namespace mason;\nstatic_assert(S::g<C>() == sizeof(long));\n"), "8:74"),
+        ("implicit-move", "struct C3 {};\nstruct R { template <class T, class = typename en<!__is_reference(T)>::type, class = typename en<__is_trivially_equality_comparable(typename W<T>::type)>::type> R(T &&); R(C3 &); };\nusing namespace mason;\nR b1() { C3 c; return c; }\n".to_owned(), "9:23"),
+    ];
+    for (name, form, at) in forms {
+        let src = format!("{EQ_HEAD}{W}{form}");
+        let r = run(&format!("wp5437-ics-{name}"), &src, EQ, BOTH);
+        assert_eq!(r.answer, gap(at), "{name}: {:#?}", r.rows);
+        assert_eq!(type_queries(&r), [format!("type-query@use.cpp:{at}")], "{name}");
+    }
+}
+
+/// `__is_convertible` and `__is_constructible` deduce in a trial of their
+/// own: the row is at the trait, beside the trait's own row.
+#[test]
+fn gaps_failed_deductions_of_convertibility_traits() {
+    let src = format!(
+        "{EQ_HEAD}{W}{CONV}{CTOR}using namespace mason;
+static_assert(!__is_convertible(C, lib::P));
+static_assert(!__is_constructible(D, lib::P));
+static_assert(!__is_nothrow_convertible(lib::P, D));
+"
+    );
+    let r = run("wp5437-ics-traits", &src, EQ, BOTH);
+    assert_eq!(
+        r.answer,
+        "Unknown\n  TokenLess(type-query @use.cpp:9:33) ImplicitLookup\n  TokenLess(type-query @use.cpp:10:38) ImplicitLookup\n  TokenLess(type-query @use.cpp:11:41) ImplicitLookup\n",
+        "{:#?}",
+        r.rows
+    );
+    for (line, col) in [(9, 33), (10, 38), (11, 41)] {
+        assert!(
+            r.dump.contains(&format!(
+                "token-less  use.cpp:{line}:{col}  type-query(__is_trivially_equality_comparable) -> "
+            )),
+            "{}",
+            r.dump
+        );
+    }
+}
+
+/// A row nothing can hold has no position, and gaps: under compat 19 the
+/// implicit copy constructor of `Outer` deduces `DD`'s constructor
+/// template for its member, in a definition that holds no rows.
+#[test]
+fn gaps_a_failed_deduction_with_no_place() {
+    let src = format!(
+        "{EQ_HEAD}{W}struct DD {{ DD(); DD(const DD &); template <class T, class = typename en<__is_trivially_equality_comparable(typename W<T>::type)>::type> DD(T &); }};
+struct Outer {{ DD d; }};
+using namespace mason;
+Outer o1;
+Outer o2 = o1;
+"
+    );
+    let r = run("wp5437-ics-noplace", &src, EQ, &[19]);
+    assert!(r.answer.contains("  TokenLess(type-query @-) ImplicitLookup\n"), "{}", r.answer);
+    assert!(type_queries(&r).contains(&"type-query@-"), "{:#?}", r.rows);
+}
+
+/// Twins: the conversion deduced before the directive (an earlier `==`
+/// already makes it fail), the directive bringing another namespace's
+/// `==`, the moved declaration a member operator or no operator at all.
+/// Each keeps its row and clears.
+#[test]
+fn clears_failed_deductions_of_conversions_the_directive_does_not_reach() {
+    let k = "int k(lib::P); long k(...);\n";
+    let call = "static_assert(sizeof(k(C{})) == sizeof(long));\n";
+    let forms: [(&str, String, &[Moved<'_>], &str); 6] = [
+        (
+            "before",
+            format!(
+                "bool operator==(const lib::P &, const lib::P &);\n{CONV}{k}{call}using namespace mason;\n"
+            ),
+            EQ,
+            "9:24",
+        ),
+        (
+            "before-ctor",
+            format!(
+                "bool operator==(const lib::P &, const lib::P &);\n{CTOR}int k(D); long k(...);\nstatic_assert(sizeof(k(lib::P{{}})) == sizeof(long));\nusing namespace mason;\n"
+            ),
+            EQ,
+            "9:24",
+        ),
+        (
+            "before-trait",
+            format!(
+                "bool operator==(const lib::P &, const lib::P &);\n{CONV}static_assert(!__is_convertible(C, lib::P));\nusing namespace mason;\n"
+            ),
+            EQ,
+            "8:33",
+        ),
+        (
+            "miss",
+            format!(
+                "namespace lib2 {{ bool operator==(const lib::P &, const lib::P &); }}\n{CONV}{k}using namespace lib2;\n{call}"
+            ),
+            EQ,
+            "10:24",
+        ),
+        (
+            "member",
+            format!("{CONV}{k}using namespace mason;\n{call}"),
+            &[(&["lib", "P"], "operator==")],
+            "9:24",
+        ),
+        (
+            "other",
+            format!("namespace mason {{ int count(); }}\n{CONV}{k}using namespace mason;\n{call}"),
+            &[(&["mason"], "count")],
+            "10:24",
+        ),
+    ];
+    for (name, form, moved, at) in forms {
+        let src = format!("{EQ_HEAD}{W}{form}");
+        let r = run(&format!("wp5437-ics-twin-{name}"), &src, moved, BOTH);
+        assert_eq!(r.answer, "Exact\n", "{name}: {:#?}", r.rows);
+        assert!(r.rows.contains(&format!("type-query@use.cpp:{at}")), "{name}: {:#?}", r.rows);
+    }
+}
