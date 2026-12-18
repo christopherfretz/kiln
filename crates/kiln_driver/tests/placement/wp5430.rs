@@ -560,3 +560,102 @@ fn wp5430_platform_definition() {
         arm_refused(PlacementHazardRule::A5ExternalMacro),
     );
 }
+
+/// The default arm of the table defines `NODE`: it is dead in every `C'`
+/// that reaches it through a bracket, so the table is still admitted.
+#[test]
+fn wp5430_default_define_in_dead_arm_admitted() {
+    let t = nodes_def("#ifndef NODE\n#define NODE(x)\n#endif", "", true);
+    assert_eq!(twin("wp5430-default", &plain(), &t, &[], &[], &[]), admitted());
+}
+
+/// A scope-changing default `#define NODE` with only bracketed includes
+/// keeps its refusal.
+#[test]
+fn wp5430_scope_changing_default_define_refused() {
+    let t = nodes_def("#ifndef NODE\n#define NODE(x) } namespace q {\n#endif", "", true);
+    assert_eq!(
+        twin("wp5430-default-scope", &plain(), &t, &[], &[], &[]),
+        arm_refused(PlacementHazardRule::R2UnstableMacro),
+    );
+}
+
+const OPERAND_TABLE: &str = "#ifndef NODE
+#error Define NODE
+#endif
+NODE(A)
+NODE(B)
+#undef NODE
+";
+
+const OPERAND_UNIT: &str = "namespace mason {
+#include NODE(x)
+enum class Kind {
+#define NODE(X) X,
+#include \"nodes.def\"
+};
+struct Later;
+}
+";
+
+/// A computed `#include` names `NODE` before the first bracket: a `-D NODE`
+/// picks the header (`-DNODE(x)="evil.h"` puts the cut in `::other` with
+/// clang and GCC), so `NODE` stays open.
+#[test]
+fn wp5430_include_operand_names_node() {
+    let files = [
+        ("nodes.def", OPERAND_TABLE),
+        ("inc.h", "struct Inc;\n"),
+        ("evil.h", "} namespace other {\n"),
+    ];
+    for opts in [PlacementOptions::default(), allow(&[]), allow(&[]).with_a7_discover_all()] {
+        assert_eq!(
+            seen_in("wp5430-operand", OPERAND_UNIT, &files, &["-DNODE(x)=\"inc.h\""], &opts),
+            refused(
+                PlacementHazardRule::R1InactiveBranch,
+                "ConditionalArmChangesScope",
+                "nodes.def:1"
+            ),
+        );
+    }
+}
+
+/// A header this run skipped names `NODE` in an `#include` operand. Before
+/// the cut, the skipped computed include refuses by itself.
+#[test]
+fn wp5430_skipped_header_include_operand() {
+    let h = plain_header("", "#ifdef ALT\n#include \"alt.h\"\n#endif\n", "X,", "");
+    assert_eq!(
+        twin(
+            "wp5430-skipped-operand",
+            &h,
+            &table(),
+            &[("alt.h", "#include NODE(x)\n")],
+            &[],
+            &["ALT"],
+        ),
+        refused(PlacementHazardRule::R1SkippedInclude, "ConditionalArmChangesScope", "dem.h:4"),
+    );
+}
+
+/// A header this run skipped after the cut names `NODE` in an `#include`
+/// operand: the skipped include is no hazard there, and `NODE` still stays
+/// open (WP-5314 item 2).
+#[test]
+fn wp5430_skipped_header_include_operand_after_cut() {
+    let unit = "#include \"dem.h\"
+namespace mason {
+struct Later;
+}
+#ifdef ALT
+#include \"alt.h\"
+#endif
+";
+    let files =
+        [("dem.h", plain()), ("nodes.def", table()), ("alt.h", "#include NODE(x)\n".to_owned())];
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    assert_eq!(
+        seen_in("wp5430-skipped-operand-late", unit, &files, &[], &allow(&["ALT"])),
+        arm_refused(PlacementHazardRule::R2UnstableMacro),
+    );
+}

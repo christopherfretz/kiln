@@ -5264,7 +5264,9 @@ The position must satisfy each step in order.
      3. `n` meets the eligibility facts of WP-5314 item 2 other than the
         conditional and command-line ones: a user `#define` and an `#undef`,
         no platform or prefix-file definition, no skipped-arm or
-        skipped-header `#define`/`#undef` or unattributed directive, no
+        skipped-header `#define`/`#undef` (except in a bracket's own dead
+        `#ifndef n` arm) or unattributed directive, no `#include`-operand
+        occurrence (live or in a skipped header), no
         `push_macro`/`pop_macro`, not `defined` or a built-in.
      Because each bracket spans the table's `#include`, no position is
      provably outside it: the WP-5314 "provably undefined" treatment of

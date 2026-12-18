@@ -101,7 +101,7 @@ fn region_step(
 
 /// The open names a bracket could close: eligible as for WP-5314, named in
 /// no macro body (which expands them wherever the body is used) and in no
-/// text this run did not enter.
+/// text or `#include` operand this run did not enter.
 fn candidates(
     interner: &Interner,
     skipped_cache: &SkippedHeaderCache,
@@ -120,8 +120,16 @@ fn candidates(
     }
     for raw in skipped_cache.files.values() {
         for ev in &raw.events {
-            if let ScanEvent::MacroOp { sym, .. } | ScanEvent::Ident { sym, .. } = ev {
-                cands.remove(sym);
+            match ev {
+                ScanEvent::MacroOp { sym, .. } | ScanEvent::Ident { sym, .. } => {
+                    cands.remove(sym);
+                }
+                ScanEvent::Include { operand_idents, .. } => {
+                    for sym in operand_idents {
+                        cands.remove(sym);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -211,6 +219,11 @@ pub(super) fn detect(
                     if cands.contains(&sym) =>
                 {
                     bad.insert(sym);
+                }
+                // A computed `#include` naming `N` uses whatever `N` is in
+                // each `C'` (WP-5314 item 2).
+                ScanEvent::Include { ref operand_idents, .. } => {
+                    bad.extend(operand_idents.iter().filter(|s| cands.contains(s)));
                 }
                 _ => {}
             }
