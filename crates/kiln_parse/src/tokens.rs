@@ -658,6 +658,9 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         let next = self.base + self.toks.len();
         loop {
             if self.diags.has_fatal() {
+                // The preprocessor has not delivered `Eof` yet: the rest
+                // of the input is never preprocessed (WP-5422).
+                self.pp.note_stopped_early();
                 self.push_eof();
                 return;
             }

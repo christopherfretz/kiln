@@ -96,7 +96,7 @@ impl NameEntry {
     ) -> A6Deps {
         // The ordinary table can also use a skipped definition without
         // a retry. It needs the same whole-command preprocessing check.
-        if !self.reduced.is_empty() && pp.has_preprocessing_error() {
+        if !self.reduced.is_empty() && (pp.has_preprocessing_error() || pp.stopped_early()) {
             return A6Deps::Conflict;
         }
         // WP-5313 does not credit phase-sensitive directive text.
@@ -337,7 +337,7 @@ pub(super) fn neutrality(
     {
         return None;
     }
-    if pp.has_preprocessing_error() {
+    if pp.has_preprocessing_error() || pp.stopped_early() {
         return None;
     }
     let index = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {

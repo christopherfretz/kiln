@@ -1496,6 +1496,12 @@ thread_local! {
 /// recording this translation unit (WP-5344).
 const PP_ERROR_BIT: u8 = 1 << 5;
 
+/// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the
+/// preprocessor's consumer stopped reading tokens before the end of the
+/// input (the parser after a fatal error), so the rest of the main file and
+/// what it would include were never preprocessed (WP-5422).
+const STOPPED_EARLY_BIT: u8 = 1 << 6;
+
 /// [`RecordFlags`] that the preprocessor may set through a shared
 /// reference ([`PpRecord::set_plain_flag`]) while queries read them from
 /// any thread, plus private record-level validity bits above `GAPS_MASK`.
@@ -1728,6 +1734,12 @@ record_methods! {
     /// recording this translation unit (WP-5344).
     pub(crate) fn mark_preprocessing_error(&self) {
         self.flags.insert_status(PP_ERROR_BIT);
+    }
+
+    /// Notes that the consumer stopped reading tokens before the end of the
+    /// input (WP-5422).
+    pub(crate) fn mark_stopped_early(&self) {
+        self.flags.insert_status(STOPPED_EARLY_BIT);
     }
 
     /// Installs `file` as the record's main file, returning any prior main file
@@ -2658,6 +2670,16 @@ record_methods! {
     /// recording this translation unit (WP-5344).
     pub fn has_preprocessing_error(&self) -> bool {
         self.flags.raw() & PP_ERROR_BIT != 0
+    }
+
+    /// True if preprocessing stopped early: the preprocessor's consumer
+    /// stopped reading tokens before the end of the input (the parser after
+    /// a fatal error: the error limit, `-Wfatal-errors`, any fatal
+    /// diagnostic), so the record does not show the rest of the main file
+    /// or the files it would include (WP-5422). Set even when only the
+    /// end-of-file token was left to read.
+    pub fn stopped_early(&self) -> bool {
+        self.flags.raw() & STOPPED_EARLY_BIT != 0
     }
 
     /// The bytes the record holds: its tables, and the definitions only it

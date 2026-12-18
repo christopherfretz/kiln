@@ -62,6 +62,10 @@ mod wp5409;
 mod wp5412_scope;
 #[path = "placement/wp5416_records.rs"]
 mod wp5416_records;
+#[path = "placement/wp5422_file_entry.rs"]
+mod wp5422_file_entry;
+#[path = "placement/wp5424_neutrality.rs"]
+mod wp5424_neutrality;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

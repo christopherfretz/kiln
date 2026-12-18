@@ -223,12 +223,47 @@ pub struct ObservedPlacement {
 }
 // PlacementEvidence gains: pub observed: Option<ObservedPlacement>   (Some iff ObservedUnit)
 pub fn position_liveness(ast, sm, pp, file, offset) -> PositionLiveness;   // + FrontEnd method
+pub enum FileEntryLiveness { Entered(Vec<InstanceKey>), NotEntered, Unknown(FileEntryUnknown) }
+pub fn file_entry_liveness(ast, sm, pp, path: &str, content: FileContentId)
+    -> FileEntryLiveness;                                                 // + FrontEnd method (WP-5422)
 ```
 
 `position_liveness` needs no option and answers for refused cuts too, so the caller reads liveness
 from kiln in every unit: no instance means the file is not in the unit, none live means the group is
 skipped, more than one live is the `MultipleInstances` refusal. It uses step 1's liveness function,
 including the rule for a paste at the `#` of a continuing or closing conditional directive.
+
+`file_entry_liveness` (WP-5422) decides whether a command belongs to the set `U` of a file at all,
+keyed by the path the command names the file by and its content, so the caller does not read "this
+unit never reads the header" from which buffers a unit holds. It reads the same source instances as
+`position_liveness`: `Entered` lists their keys; `NotEntered` is stated only when the record proves
+the command entered no file with that path (complete record, no preprocessing error, preprocessing
+that ran to the end of the input, no precompiled input, no `#embed`, the path absent on disk or
+holding the caller's bytes, no other read file that is an alias of the path, no `#line` naming it
+or a file with its final path component); anything else is
+`Unknown` with its reason, which the caller treats as a missing answer (C2). A unit whose parser
+stopped at a fatal error (the error limit, `-Wfatal-errors`) never preprocessed the rest of its main
+file, so its record says `PpRecord::stopped_early` and every path is `Unknown(StoppedEarly)`;
+`position_liveness` and the placement queries (A8 included) refuse it with `NoRecord` (one reason
+on every path), since the instances after the stop are missing. A command that reads
+the header only through `-include-pch` is `Unknown(Precompiled)`, and so is any command with a
+precompiled prefix for a file it does not show entered (`Unknown(RecordGap)` when the prefix's
+record was not carried). A header that was only probed
+(`__has_include`) or reached by an include in a skipped group is `NotEntered`: no text of it was
+read. The same path with other content is `Unknown(ContentMismatch)`, and so is a path not entered
+whose file on disk holds other bytes than the caller's. Another read file is an alias of the path
+(`Unknown(PathAlias)`) when it has the same normalised path, the same bytes, or the same file
+identity on disk: the device and inode or the resolved path, from the load-time key the source
+manager recorded and from `stat`, so a symbolic link, a hard link or another spelling on a
+case-insensitive file system is caught even after the file was rewritten. A query reads only its own
+path from disk: the read buffers' identities and content ids are computed once per front end, at its
+first query, and cached beside the placement index; a buffer that did not resolve then
+stays `IdentityUnknown` for the command. A read
+header that only shares the final path component (`a/Utils.h` against `b/Utils.h`) with other bytes
+and another identity does not block `NotEntered`. Where identity cannot be shown (a file read from
+disk that no longer resolves, a query path that is no readable regular file, no file identities off
+Unix) the answer is `Unknown(IdentityUnknown)`; a buffer made in memory read no file and is compared
+by name and bytes. Path normalisation and the full rule set are in spec/ast.md §4.3.1.
 
 The witness lists the namespace openings that enclose the cut. Step 4 already guarantees that all of
 them lie in the cut's own file instance and that the file is entered at translation-unit scope
@@ -301,8 +336,9 @@ An A8 answer refuses, with an existing reason, when its claim cannot be stated i
 can check:
 
 - any refusal of steps 1 to 6, unchanged, with its existing reason;
-- an incomplete record (`NoRecord`), or a preprocessing error anywhere in the command
-  (`UnknownText`): the observation is not the build's;
+- an incomplete record (`NoRecord`, including preprocessing that stopped early at a fatal error),
+  or a preprocessing error anywhere in the command (`UnknownText`): the observation is not the
+  build's;
 - a witness that cannot be stated (`UnknownText`): the head or `{` of an enclosing opening is not
   physical text of the live instance (a macro-made opening), the file has no stable name, or the
   live instance has no key.
@@ -380,8 +416,8 @@ second, later instance of `inttypes.h`.
 **Rows 2 to 6, `stdarg.h:47/56/61/66/71`, includes skipped in the asking units (whole-unit
 neutrality receipt for an open name).** The arms are taken by a plain `<cstdarg>`, as in
 `PrettyStackTrace.cpp`.
-- *Cut A:* that command never enters `Allocator.h`. `position_liveness` shows no instance, so it
-  carries no obligation. Under fleet scope the at-live wording of 1.4 closes it.
+- *Cut A:* that command never enters `Allocator.h`. `file_entry_liveness` answers `NotEntered`, so
+  it carries no obligation. Under fleet scope the at-live wording of 1.4 closes it.
 - *Cuts in `raw_ostream.h`:* the command enters `raw_ostream.h` before its `<cstdarg>`. A8 admits
   it. Records: `IncludeState` for each site in the `stdarg.h` instance entered before the cut, not
   entered, order `Before`. The later plain instance is `After`.

@@ -3047,6 +3047,12 @@ live `InstanceKey`, the `PositionLiveness` and the `ScopeWitness`);
 offset)` and `FrontEnd::position_liveness(file, offset)` report the liveness of
 a position in every entered instance of its file, for refused cuts too, and
 return `NoRecord` or `UnknownText` where an A8 answer would fail closed.
+`file_entry_liveness(ast, sm, pp, path, content)` and
+`FrontEnd::file_entry_liveness(path, content)` (WP-5422) answer whether the
+command entered the file named `path` with `FileContentId` `content`:
+`FileEntryLiveness::Entered(keys)` (the instance keys `position_liveness`
+lists), `NotEntered` (the record proves no entry), or
+`Unknown(FileEntryUnknown)`, never `NotEntered` when not proved (§4.3.1).
 Under A8 every finding of an admitted hazard report carries
 `PlacementHazard::observed: Some(ObservedHazard)` (instance, `CutOrder`,
 `ObservedObligation`, `demoted`; WP-5416, §4.3.1; `IncludeState` is reserved
@@ -3370,6 +3376,37 @@ The position must satisfy each step in order.
        conditional arms and false `#if __has_include(...)` groups), an opaque
        builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
        record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+       **A unit whose text was not all read (WP-5424):** a command with a
+       preprocessing error (`PpRecord::has_preprocessing_error`) answers
+       `Unknown(PreprocessingError)`, and a command whose preprocessing
+       stopped early (`PpRecord::stopped_early`: the parser stopped reading
+       tokens at a fatal error, such as the error limit, `-Wfatal-errors` or
+       any fatal diagnostic, so the rest of the main file and what it would
+       include were never preprocessed) answers `Unknown(StoppedEarly)`; a
+       record gap above reports `IncompleteRecord` first, then
+       `PreprocessingError`, then `StoppedEarly` (the order of
+       `file_entry_liveness`). Such a command never answers `HeadNeutral`,
+       including proven absence, under any `PlacementOptions`: the gate is
+       applied to the query's one result, so a `HeadNeutral` from any route
+       (A5, A6 or A7 credit included) becomes `Unknown` with that reason and
+       carries no assumption, waived site or paste receipt. An answer that
+       is already `Unknown` keeps its own reason and provenance (such as the
+       `#include` site of a missing header, `NeverEnteredHeader`); it was
+       not certified, and the unit's reason would hide the more specific
+       one. A `NonNeutral` witness stands: it is built only from
+       definitions in the record, which the command read (before the stop,
+       if any), and such a definition is a definition of the command
+       whatever the unread text holds (a definition read before an unread
+       `#undef` still counts; an unread definition is never seen).
+       `macro_name_status` likewise answers `Unknown` with the same reason
+       instead of `Absent`, and instead of a `Present` witness other than a
+       builtin, since its inventory scans whole entered buffers and could
+       name a definition past the stop that was never preprocessed; its
+       other `Unknown` answers stand. `paste_closure` reports no product set
+       for such a command (the product scan also reads whole buffers). The
+       `FrontEnd` methods answer as the free functions, and
+       `with_imported_unknown` carries the reason into a merged answer like
+       any other `Unknown`;
        Each replacement-list call can discharge a paste when its sole raw
        argument is exactly one preprocessing-number token. Every recorded
        definition of the helper must have one non-variadic parameter and just
@@ -4764,13 +4801,17 @@ The position must satisfy each step in order.
    and preserves the receipt. The two full-record queries also have
    `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
    a witness, or `Unknown` for incomplete evidence, unexamined headers or
-   a possible derived test. In the absence of a stronger presence witness,
+   a possible derived test; a command with a preprocessing error or whose
+   preprocessing stopped early answers `Unknown(PreprocessingError)` or
+   `Unknown(StoppedEarly)` instead of `Absent` or a non-builtin `Present`
+   (WP-5424). In the absence of a stronger presence witness,
    a name that can be formed by a test site's pieces, or an incomplete
    conditional reach proof under A1, gives `Unknown(DerivedTest)`.
    A6 can cover never-entered skipped includes with
    the same receipt as external neutrality. `paste_closure` reports every
    direct site in the command and its products or failure. Its product
-   set is unavailable if any site fails. The options-aware external
+   set is unavailable if any site fails, and for a command whose text was
+   not all read (WP-5424). The options-aware external
    neutrality query can discharge `TokenPaste` only for a regular name
    closed at every site of the command, with the same A7 evidence.
    Other neutrality obligations continue to apply.
@@ -4788,8 +4829,14 @@ The position must satisfy each step in order.
    as a fleet claim. The assumption set is exactly `A8-observed-unit`.
 
    An A8 answer refuses with the step 1 to 6 reason, unchanged; with
-   `NoRecord` when the record is incomplete; and with `UnknownText` when
-   the command had a preprocessing error anywhere, when the file has no
+   `NoRecord` when the record is incomplete, which includes a record whose
+   preprocessing stopped early (`PpRecord::stopped_early`: the parser
+   stopped reading tokens at a fatal error, such as the error limit or
+   `-Wfatal-errors`, so the rest of the main file and what it would
+   include were never preprocessed; step 1 refuses it for every scope,
+   and every placement query, `position_liveness` and the A8 gate give
+   it this one reason, WP-5422); and with `UnknownText` when the
+   command had a preprocessing error anywhere, when the file has no
    stable name (empty, `-`, `<...>`, or shared by two file entries), when
    the live instance has no key, or when the head (`namespace`, or a
    leading `inline`) or `{` of an enclosing opening is not physical text
@@ -4815,7 +4862,132 @@ The position must satisfy each step in order.
    read through a precompiled prefix or an imported or builtin buffer.
    An inclusion that an include guard or `#pragma once` skips reads no
    text of the file, so it is not an entered instance: the position cannot
-   be live there, and it is not listed.
+   be live there, and it is not listed. `position_liveness` answers
+   `NoRecord` for a location-space or truncation gap and for a record
+   whose preprocessing stopped early (the instances after the stop are
+   missing, WP-5422; as step 1), and
+   `UnknownText` for a preprocessing error. A stopped-early record gets
+   `NoRecord` from every query that answers a `PlacementReason`, never
+   `UnknownText`.
+
+   *File entry (WP-5422).* `file_entry_liveness` answers, from the
+   command's record (its source instances, as `position_liveness` reads
+   them) and never from which buffers its source manager holds, whether the
+   command entered a file named by path and content. The path and every
+   buffer name are normalised alike: a relative path is joined onto the
+   command's working directory, and `.` components and repeated separators
+   are dropped; `..` and symbolic links are kept, as clang's
+   `make_absolute` keeps them. A buffer is named as the command line or the
+   include search named it (`InstanceKey::file`). The content is the
+   `FileContentId` of the decoded text, as in the witness.
+   - `Entered(keys)`: one buffer has the path, the command entered it from
+     source text with that content, and no other file the command read has
+     the same content; `keys` are its instance keys in unit order, all
+     `entered`. It needs a usable record (no location-space or truncation
+     gap), no preprocessing error and preprocessing that did not stop
+     early, as `position_liveness`.
+   - `NotEntered`: the record proves the command entered no file with that
+     path, under any content. It needs, beyond the above, a record without
+     any coverage gap, no precompiled input at all (no restored snapshot
+     prefix, prefix main file, module image, imported header unit or
+     partial location table: their files need not be in this command's
+     record), no `#embed` of the file, the queried path absent on disk or
+     a regular file holding `content` (other bytes there are
+     `ContentMismatch`, even when no read buffer names the path), no other
+     read file that is an alias of the path (below), and no `#line`
+     directive or line marker that names the path or a file with the same
+     final path component. A line marker carries a name but no bytes, and
+     its name is relative to whatever produced the text, so it cannot be
+     checked by content or identity and stays fail-closed on the final
+     path component.
+   - `Unknown(reason)` otherwise: `NoRecord`, `RecordGap`,
+     `PreprocessingError`, `StoppedEarly` (preprocessing stopped early at
+     a fatal error, `PpRecord::stopped_early`: the record does not show the
+     rest of the main file; for every path, entered or not),
+     `UnstableName` (an empty, `-` or `<...>` path, a path without a final
+     file name such as `/`, or a name more than one buffer has),
+     `PathAlias`, `Precompiled` (the command reads the file, or may read
+     it, through precompiled input, including an inclusion that skipped
+     the file with no recorded entry), `ContentMismatch` (entered with
+     other content, or, for no entry, other bytes at the path on disk),
+     `Embedded`, `LineDirective`, `NoInstanceKey`, `IdentityUnknown` (a
+     file identity the proof needs cannot be shown, below).
+
+   *Aliases and file identity.* Another file the command read (entered,
+   read through precompiled input, or embedded) is an alias of the queried
+   path, and blocks both `Entered` and `NotEntered` with `PathAlias`, when
+   any of these holds:
+   1. the same normalised path;
+   2. the same content: its decoded text has `content`, or (for a file
+      that was not valid UTF-8) the bytes it was decoded from do;
+   3. the same file identity, read from the file system (`stat`,
+      following symbolic links; Unix only). The query's identity is read
+      when the query runs: the device and inode of the normalised path,
+      its resolved path (`realpath`) when it exists, or else its resolved
+      parent directory joined with its final component; for an entered
+      path also the load-time key the source manager recorded for the
+      matched buffer. A read buffer's identity is the load-time key the
+      source manager recorded when it opened the file
+      (`SourceManager::loaded_file_key`: device and inode, or the
+      canonical path), and the device and inode and the resolved path
+      that its path (as the command line or the include search named it,
+      joined onto the working directory) resolves to at the command's
+      first `file_entry_liveness` query (below). Equal device and inode,
+      or a load-time canonical path or a read buffer's resolved path
+      equal to the query's normalised or resolved path, make an alias: a
+      symbolic link, a hard link and another spelling on a
+      case-insensitive file system all do, whatever their names and even
+      after the file was rewritten in place or replaced at its path.
+
+   A file that only shares the final path component (`a/Utils.h` against
+   `b/Utils.h`) with other content and another identity is no alias, so
+   unrelated headers that share a name in different directories do not
+   turn a proof into `Unknown`.
+
+   The rule fails closed where identity is unknown (`IdentityUnknown`):
+   a read buffer that kiln read from disk (or that stands for a disk file,
+   such as a module file's recorded copy) whose path no longer resolves
+   on disk (deleted or moved before the command's first query); the
+   queried path existing as
+   something other than a readable regular file, or failing `stat` other
+   than with "not found"; a file an overlay created compared with a query
+   that does not exist on disk; and every disk-read buffer and query on a
+   target without file identities (not Unix). A buffer made in memory
+   (the predefines, the command line, a virtual file such as an in-memory
+   test input) read no file, so its identity is its name: it is an alias
+   only by path, by content, or when its name resolves on disk (at the
+   first query) to the query's identity (or, for a query absent on disk,
+   to the same resolved spelling). A query path absent on disk can still
+   be `NotEntered`: no file there could have been read under another name
+   unless a read buffer's load-time key or resolved spelling names it,
+   and a read buffer that vanished fails closed as above.
+
+   *Cost and caching (WP-5422).* Everything the rule reads per read
+   buffer (its normalised name, load-time key, decoded and original
+   content ids, and its device, inode and resolved paths on disk) is
+   computed once per front end and cached beside the placement index,
+   keyed like the index by the AST, the source manager and the record
+   (`Ast::placement_index`). The record and the source manager are
+   immutable once the run ends, so the cache is never invalidated; a
+   query reads only its own path from the file system (one `stat` and
+   one read, and a `realpath` when it exists). The disk identity of the
+   read buffers is captured at the command's first query and kept: a
+   read buffer that did not resolve on disk then fails closed
+   (`IdentityUnknown`) for every later query of the command, even if a
+   file reappears at its path, and one that resolved keeps the identity
+   it had, so deleting or replacing it later does not change the
+   answers. Within a file system that does not change between queries
+   the answers are those of reading every identity at each query.
+
+   A header kiln looked up or lexed but never entered (a `__has_include`
+   probe, an include in a skipped group, `InstanceKey::entered == false`)
+   is `NotEntered` when the rest holds: the command read no text of it. An
+   inclusion skipped by a guard or `#pragma once` after an entry adds no
+   key. A command that reads a header only through `-include-pch` answers
+   `Precompiled`, whether or not the PCH carried its record; a command
+   with a precompiled prefix that does not include it answers
+   `Precompiled` too, or `RecordGap` when the prefix's record was not
+   carried. Neither is `NotEntered`.
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every

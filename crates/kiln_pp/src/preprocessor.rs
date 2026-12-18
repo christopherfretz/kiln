@@ -1132,6 +1132,16 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.record.as_deref()
     }
 
+    /// Notes in the record that the consumer stopped reading tokens before
+    /// the end of the input ([`PpRecord::stopped_early`](crate::record::PpRecord::stopped_early);
+    /// the parser calls it when a fatal error ends its token stream,
+    /// WP-5422). Nothing without a record.
+    pub fn note_stopped_early(&self) {
+        if let Some(r) = self.record.as_deref() {
+            r.mark_stopped_early();
+        }
+    }
+
     /// Takes the preprocessing record out of the preprocessor, for a
     /// client that keeps it after the preprocessor is gone (to answer
     /// `written_range` and the other queries). Recording stops: from then
