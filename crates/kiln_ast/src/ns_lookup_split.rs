@@ -4579,8 +4579,12 @@ mod tests {
             "namespace other {}\n",
             "using namespace legacy;\n",
         );
-        let path =
-            std::env::temp_dir().join(format!("kiln-respelled-udir-{}.cpp", std::process::id()));
+        // Every call gets its own file: tests calling this fixture run in
+        // parallel in one process, and each removes its file once loaded.
+        static SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir()
+            .join(format!("kiln-respelled-udir-{}-{serial}.cpp", std::process::id()));
         std::fs::write(&path, src).expect("write respelled test source");
         let sm = SourceManager::new();
         let file = sm.load_file(&path).expect("load respelled test source");
