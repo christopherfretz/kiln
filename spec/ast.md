@@ -8597,8 +8597,11 @@ With an accepted stub:
   `split_directive_nominee` and `split_directive_respelling` with the
   retained spelling answer `NsRef::Real(nominee)`;
 - exact lookups through both legs use the stub's start, so the pair can
-  certify;
-- the stub is a watched site of `split_directive_pair_independence`.
+  certify.
+
+The checks below do not depend on the side an opening takes, so
+`split_directive_pair_independence` needs no evidence of its own for a
+stub.
 
 Each stub is refused by name with `RequalReason::DirectivePairs`
 (`NsViewError::InvalidDirectivePairs`) carrying
@@ -8819,8 +8822,7 @@ reader translation unit cannot change any of:
 1. the old and new directive nominations of every directive pair in a
    `with_split_directive_pair` or `with_split_directive_pairs` session (each
    rooted retained directive, every ordinary added directive, every optional
-   guarded stub and import, every retained-nominee stub (WP-5433), and every
-   prospective moved nominee chain);
+   guarded stub and import, and every prospective moved nominee chain);
 2. the binding of any watched retained written head in `watched_heads` (as
    replayed by `retained_namespace_lookup`);
 3. moved-nominee emptiness of every retained directive's nominee anywhere in

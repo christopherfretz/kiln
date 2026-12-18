@@ -405,9 +405,9 @@ pub(super) struct OpeningSplit {
     added_directives: Vec<RecordedAddedDirective>,
     retained_directives: Vec<(DeclId, Vec<Symbol>)>,
     pair_guards: Vec<(Loc, Vec<Symbol>, u64)>,
-    /// Retained-nominee stubs: insertion site and the namespaces they
-    /// declare, outermost first (WP-5433).
-    retained_stubs: Vec<(DeclId, Loc, Vec<DeclId>)>,
+    /// Retained-nominee stubs: the pair's retained directive and the
+    /// namespaces the stub opens, outermost first (WP-5433).
+    retained_stubs: Vec<(DeclId, Vec<DeclId>)>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
     /// Written directives and namespace aliases for which the caller found
     /// no certifiable respelling of the projected target. They resolve by text.
@@ -701,7 +701,7 @@ impl OpeningSplit {
             let chain = self
                 .install_retained_stub(ast, sm, directive_at, nominee, stub.at, stub.path)
                 .map_err(refuse)?;
-            self.retained_stubs.push((directive, stub.at, chain));
+            self.retained_stubs.push((directive, chain));
         }
         Ok(())
     }
@@ -794,8 +794,8 @@ impl OpeningSplit {
         let ast = view.ast;
         for stub in stubs {
             let unanswerable = NsViewError::Unanswerable(stub.directive);
-            let Some((_, _, chain)) =
-                self.retained_stubs.iter().find(|(directive, ..)| *directive == stub.directive)
+            let Some((_, chain)) =
+                self.retained_stubs.iter().find(|(directive, _)| *directive == stub.directive)
             else {
                 return Err(unanswerable);
             };
@@ -828,11 +828,6 @@ impl OpeningSplit {
             }
         }
         Ok(())
-    }
-
-    /// The insertion sites of the retained-nominee stubs.
-    pub(super) fn retained_stub_sites(&self) -> impl Iterator<Item = (Loc, &[DeclId])> + '_ {
-        self.retained_stubs.iter().map(|(_, at, chain)| (*at, chain.as_slice()))
     }
 
     pub(super) fn chain_from_root(ast: &Ast, root: DeclId, leaf: DeclId) -> Option<Vec<DeclId>> {
@@ -4113,6 +4108,67 @@ mod tests {
         assert_eq!(install(18, &[legacy_sym]), Err(S::NotFileScope));
         assert_eq!(install(20, &[legacy_sym]), Ok(vec![legacy]));
         assert_eq!(resolve(split), Ok(Some(NsRef::Real(legacy))));
+    }
+
+    /// WP-5433: a stub spells its chain from the global namespace, so a
+    /// split whose old root is nested in another namespace has no stub: a
+    /// file-scope `namespace legacy {}` would declare a different namespace
+    /// ([namespace.def.general]).
+    #[test]
+    fn retained_stub_needs_an_old_root_in_the_global_namespace() {
+        let src = "namespace outer { namespace legacy {} }\n\n\nnamespace outer { namespace legacy {} }\n";
+        let path = std::env::temp_dir()
+            .join(format!("kiln-retained-stub-nested-{}.cpp", std::process::id()));
+        std::fs::write(&path, src).expect("write stub test source");
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).expect("load stub test source");
+        let _ = std::fs::remove_file(&path);
+        let loc_off = |off: usize| sm.loc(file, u32::try_from(off).unwrap());
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.decl_extents.set_on(true);
+        let tu = ast.tu;
+        let (outer_sym, legacy_sym, mason_sym) =
+            (interner.intern("outer"), interner.intern("legacy"), interner.intern("mason"));
+        let (outer1, legacy1, outer4, legacy4) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let mut ns = |ctx, sym, off, prev| {
+                b.namespace(DeclHead::new(ctx, DeclName::ident(sym), loc_off(off)), false, prev)
+            };
+            let outer1 = ns(tu, outer_sym, 10, None);
+            let legacy1 = ns(outer1, legacy_sym, 28, None);
+            let outer4 = ns(tu, outer_sym, 52, Some(outer1));
+            let legacy4 = ns(outer4, legacy_sym, 70, Some(legacy1));
+            (outer1, legacy1, outer4, legacy4)
+        };
+        for (decl, head, braces) in [
+            (outer1, (0, 10, 5), (16, 38)),
+            (legacy1, (18, 28, 6), (35, 36)),
+            (outer4, (42, 52, 5), (58, 80)),
+            (legacy4, (60, 70, 6), (77, 78)),
+        ] {
+            record_namespace_opening(&mut ast, &sm, file, decl, head, braces);
+        }
+
+        let segments =
+            [SplitSegment { opening: legacy1, start: None, end: None, side: SplitSide::Moved }];
+        let mut split = OpeningSplit::with_segments_through(
+            &ast,
+            &sm,
+            Some(legacy1),
+            &segments,
+            mason_sym,
+            None,
+        )
+        .expect("split");
+        let legacy = ast.primary_context(legacy1);
+        for path in [&[legacy_sym][..], &[outer_sym, legacy_sym]] {
+            assert_eq!(
+                split.install_retained_stub(&ast, &sm, loc_off(41), legacy, loc_off(40), path),
+                Err(SplitRetainedStubRefusal::WrongPath),
+            );
+        }
     }
 
     /// WP-5428 r1 F1: the retained proof is walked once per primary and

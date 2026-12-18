@@ -18,8 +18,8 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ns_lookup::SplitSegment;
 use kiln_driver::{
     OpeningWrapSegment, SplitDirectivePair, SplitDirectivePairConflict, SplitGuardedImport,
-    SplitRetainedStub, SplitRetainedStubRefusal, SplitSegmentRefusal, SplitSide,
-    respell_admissible,
+    SplitOpeningIndependence, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegmentRefusal,
+    SplitSide, respell_admissible,
 };
 use kiln_pp::PpRecord;
 use kiln_source::symbol::Symbol;
@@ -718,5 +718,49 @@ fn stub_without_its_pair_or_duplicated_is_refused() {
         let mut plan = Plan::repro(fx, Some(site), &["legacy"]);
         plan.stubs[0].3 = GUARD_ID;
         assert_projection_refuses(fx, &plan, S::Duplicate);
+    });
+}
+
+/// The independence proof with a stub. A stub's checks do not depend on
+/// which side an opening takes (every opening of the chain counts for
+/// `PrecedesFirstOpening`, and every declaration of the name for
+/// `ConflictingDeclaration`), so the proof needs no stub-specific evidence:
+/// the moved and the later retained opening of `legacy` affect the pair, an
+/// inline namespace and an unrelated namespace of the global namespace do
+/// not.
+#[test]
+fn independence_with_a_stub() {
+    let late = format!("inline namespace q {{}}\nnamespace other {{}}\n{LATE}");
+    REPRO.late(&late).run(|fx| {
+        let plan = Plan::repro(fx, Some(fx.at("kbtest.h", SITE)), &["legacy"]);
+        let session = plan.session(fx).unwrap_or_else(|e| panic!("{}: {e:?}", fx.tag()));
+        let ast = fx.ast;
+        let named = |name: &str| {
+            let sym = ast.symbols().intern(name);
+            ast.namespace_defs()
+                .find(|n| {
+                    n.parent == ast.tu && ast.decls.get(n.decl).name().as_ident() == Some(sym)
+                })
+                .unwrap()
+                .decl
+        };
+        for (opening, expected) in [
+            (fx.legacy_openings("kb.h")[0], false),
+            (fx.legacy_openings("late.h")[0], false),
+            (named("q"), true),
+            (named("other"), true),
+        ] {
+            let expected = if expected {
+                SplitOpeningIndependence::Independent
+            } else {
+                SplitOpeningIndependence::Affected(vec![opening])
+            };
+            assert_eq!(
+                session.split_directive_pair_independence(&[opening], &[]),
+                expected,
+                "{}",
+                fx.tag()
+            );
+        }
     });
 }
