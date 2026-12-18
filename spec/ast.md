@@ -5255,7 +5255,8 @@ The position must satisfy each step in order.
         its first `#undef n` there is no `#include`, non-inert directive or
         lexer error, and no conditional directive other than at most one
         `#ifndef n` chain with no `#elif*`/`#else` whose `#endif` comes
-        before that `#undef`; `J` reaches that `#undef`;
+        before that `#undef` (its arm, dead in every `C'`, may hold any
+        text, such as a default `#define n`); `J` reaches that `#undef`;
      2. every running-text occurrence of `n`, every `#undef n` and every
         conditional directive naming `n` in a live user instance lies in
         such a bracket (the conditional being its `#ifndef n`), and `n`

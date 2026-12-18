@@ -178,7 +178,9 @@ fn forwarded_paste_table_stays_refused_under_a5_a6_a7() {
 }
 
 /// Calling the pasting macro directly closes under A7: the cut is admitted
-/// with A5 and A7, and the receipt names the product.
+/// with A7, and the receipt names the product. The includer brackets the
+/// table (`#define HANDLE_VALUE` right before the `#include`, `#undef` at its
+/// end), so `HANDLE_VALUE` closes without an A5 name (WP-5430).
 #[test]
 fn direct_paste_table_is_admitted_under_a5_a7() {
     let header = enum_header("", "Name##Val,");
@@ -196,7 +198,8 @@ fn direct_paste_table_is_admitted_under_a5_a7() {
                 }
                 let report = hazards_at_cut(&u, &a567());
                 let ev = report.verdict.as_ref().unwrap_or_else(|r| panic!("{compat} a567: {r:?}"));
-                assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+                assert!(!ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None, "{compat}");
                 assert!(ev.assumptions.contains(PlacementAssumptions::A7_PASTE_PRODUCTS));
                 assert_eq!(
                     ev.assumed_paste_products,

@@ -99,6 +99,35 @@ fn region_step(
     }
 }
 
+/// The open names a bracket could close: eligible as for WP-5314, named in
+/// no macro body (which expands them wherever the body is used) and in no
+/// text this run did not enter.
+fn candidates(
+    interner: &Interner,
+    skipped_cache: &SkippedHeaderCache,
+    table: &NameTable,
+) -> FxHashSet<Symbol> {
+    let mut cands: FxHashSet<Symbol> = table
+        .entries
+        .iter()
+        .filter(|&(&sym, e)| e.is_open() && bracket_eligible(table, interner, sym, e))
+        .map(|(&sym, _)| sym)
+        .collect();
+    for e in table.entries.values() {
+        for r in &e.body_refs {
+            cands.remove(r);
+        }
+    }
+    for raw in skipped_cache.files.values() {
+        for ev in &raw.events {
+            if let ScanEvent::MacroOp { sym, .. } | ScanEvent::Ident { sym, .. } = ev {
+                cands.remove(sym);
+            }
+        }
+    }
+    cands
+}
+
 /// Marks every open name whose whole use is X-macro brackets as a local
 /// bracket candidate (WP-5430).
 pub(super) fn detect(
@@ -112,26 +141,7 @@ pub(super) fn detect(
     if table.all_unstable {
         return;
     }
-    let mut cands: FxHashSet<Symbol> = table
-        .entries
-        .iter()
-        .filter(|&(&sym, e)| e.is_open() && bracket_eligible(table, interner, sym, e))
-        .map(|(&sym, _)| sym)
-        .collect();
-    // A macro body naming `N` expands it wherever the body is used.
-    for e in table.entries.values() {
-        for r in &e.body_refs {
-            cands.remove(r);
-        }
-    }
-    // Text kiln did not enter in this run is outside every bracket.
-    for raw in skipped_cache.files.values() {
-        for ev in &raw.events {
-            if let ScanEvent::MacroOp { sym, .. } | ScanEvent::Ident { sym, .. } = ev {
-                cands.remove(sym);
-            }
-        }
-    }
+    let cands = candidates(interner, skipped_cache, table);
     if cands.is_empty() {
         return;
     }
