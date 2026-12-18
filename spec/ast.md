@@ -8669,8 +8669,9 @@ never a nomination, so no respelling can change them. A directive that is
 both a stubbed pair's retained directive and respelled is refused by name
 (`PairDirective`). Every constructor takes the stubs and the respellings in
 translation-unit order of their directives (ties by site, identity and
-path), so which of several refusals is reported does not depend on the
-order the client lists them.
+path; `split_directive_inputs_in_tu_order`, which the session and the
+projection share), so which of several refusals is reported does not
+depend on the order the client lists them.
 
 With an accepted stub:
 

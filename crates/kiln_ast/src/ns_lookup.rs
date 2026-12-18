@@ -58,6 +58,7 @@ pub use exact::{
     SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitRetainedStub,
     SplitRetainedStubRefusal, SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead,
     SplitWatchedQuery, TerminalStepProbe, is_split_instantiation_backing, split_decl_file_spans,
+    split_directive_inputs_in_tu_order,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 

@@ -754,7 +754,7 @@ impl OpeningSplit {
         let mut seen_directives = HashSet::with_capacity(stubs.len());
         let mut seen_ids: HashSet<u64> =
             pairs.iter().filter_map(|pair| pair.guard.map(|guard| guard.id)).collect();
-        for stub in canonical_stubs(ast, sm, stubs) {
+        for stub in split_directive_inputs_in_tu_order(ast, sm, stubs, &[]).0 {
             let directive = stub.directive;
             let refuse = |reason| {
                 NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::RetainedStub(
@@ -927,7 +927,7 @@ impl OpeningSplit {
                 .flatten()
                 .map(|key| (key, ext.name.lo))
         };
-        for respelling in canonical_respellings(ast, sm, respellings) {
+        for respelling in split_directive_inputs_in_tu_order(ast, sm, &[], respellings).1 {
             let d = respelling.directive;
             let node = ast.decls.get(d);
             if node.kind() != DeclKind::UsingDirective
@@ -3423,40 +3423,33 @@ fn directive_order_loc(ast: &Ast, directive: DeclId) -> Loc {
         .unwrap_or_else(|| ast.decls.get(directive).loc())
 }
 
-/// The stubs in translation-unit order of their directives, then of their
-/// sites, then by identifier (WP-5435), as the pairs are
-/// ([`OpeningSplit::set_pairs`]): which stub a refusal names does not depend
-/// on the order the caller lists them in.
-fn canonical_stubs<'s>(
+/// The retained-nominee stubs and the client directive respellings of a
+/// split in the order every projection and requalification session takes
+/// them in (WP-5435): translation-unit order of their directives, then
+/// declaration ID; stubs of one directive then by site, identifier and path.
+/// Which stub or respelling a refusal names therefore does not depend on
+/// the order the caller lists them in. Two respellings of one directive are
+/// refused either way.
+#[must_use]
+pub fn split_directive_inputs_in_tu_order<'s>(
     ast: &Ast,
     sm: &SourceManager,
     stubs: &[SplitRetainedStub<'s>],
-) -> Vec<SplitRetainedStub<'s>> {
-    let mut canonical = stubs.to_vec();
-    canonical.sort_by(|a, b| {
-        tu_cmp(sm, directive_order_loc(ast, a.directive), directive_order_loc(ast, b.directive))
-            .then_with(|| a.directive.cmp(&b.directive))
+    respellings: &[SplitDirectiveRespelling<'s>],
+) -> (Vec<SplitRetainedStub<'s>>, Vec<SplitDirectiveRespelling<'s>>) {
+    let by_directive = |a: DeclId, b: DeclId| {
+        tu_cmp(sm, directive_order_loc(ast, a), directive_order_loc(ast, b)).then_with(|| a.cmp(&b))
+    };
+    let mut stubs = stubs.to_vec();
+    stubs.sort_by(|a, b| {
+        by_directive(a.directive, b.directive)
             .then_with(|| tu_cmp(sm, a.at, b.at))
             .then_with(|| a.id.cmp(&b.id))
             .then_with(|| a.path.cmp(b.path))
     });
-    canonical
-}
-
-/// The respellings in translation-unit order of their directives (WP-5435):
-/// which respelling a refusal names does not depend on the order the caller
-/// lists them in. Two respellings of one directive are refused either way.
-fn canonical_respellings<'s>(
-    ast: &Ast,
-    sm: &SourceManager,
-    respellings: &[SplitDirectiveRespelling<'s>],
-) -> Vec<SplitDirectiveRespelling<'s>> {
-    let mut canonical = respellings.to_vec();
-    canonical.sort_by(|a, b| {
-        tu_cmp(sm, directive_order_loc(ast, a.directive), directive_order_loc(ast, b.directive))
-            .then_with(|| a.directive.cmp(&b.directive))
-    });
-    canonical
+    let mut respellings = respellings.to_vec();
+    respellings.sort_by(|a, b| by_directive(a.directive, b.directive));
+    (stubs, respellings)
 }
 
 fn loc_lt(sm: &SourceManager, a: Loc, b: Loc) -> bool {

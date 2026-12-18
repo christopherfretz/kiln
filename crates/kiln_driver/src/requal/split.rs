@@ -12,7 +12,7 @@ use kiln_ast::ns_lookup::{
     SplitDirectivePairConflict, SplitDirectiveRespelling, SplitNamespaceBinding,
     SplitOpeningIndependence, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegment, SplitSide,
     SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
-    split_decl_file_spans,
+    split_decl_file_spans, split_directive_inputs_in_tu_order,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -828,43 +828,6 @@ impl<'a> SplitDirectiveInput<'a> {
     }
 }
 
-/// Where a directive a stub or respelling names sorts in translation-unit
-/// order: its name, or its location when it has no written name. An
-/// identifier outside the unit sorts first.
-fn directive_order_loc(ast: &Ast, directive: DeclId) -> Loc {
-    if directive.index() as usize > ast.decls.len() {
-        return Loc::INVALID;
-    }
-    ast.decl_extent(directive)
-        .map(|ext| ext.name.lo)
-        .filter(|loc| loc.is_valid())
-        .unwrap_or_else(|| ast.decls.get(directive).loc())
-}
-
-/// Stubs and respellings in translation-unit order of their directives
-/// (WP-5435), the order the projection takes them in: which one a refusal
-/// names does not depend on the order the caller lists them in.
-fn canonical_stubs_and_respellings<'s>(
-    ast: &Ast,
-    sm: &SourceManager,
-    stubs: &[SplitRetainedStub<'s>],
-    respellings: &[SplitDirectiveRespelling<'s>],
-) -> (Vec<SplitRetainedStub<'s>>, Vec<SplitDirectiveRespelling<'s>>) {
-    let by_directive = |a: DeclId, b: DeclId| {
-        tu_cmp(sm, directive_order_loc(ast, a), directive_order_loc(ast, b)).then_with(|| a.cmp(&b))
-    };
-    let mut stubs = stubs.to_vec();
-    stubs.sort_by(|a, b| {
-        by_directive(a.directive, b.directive)
-            .then_with(|| tu_cmp(sm, a.at, b.at))
-            .then_with(|| a.id.cmp(&b.id))
-            .then_with(|| a.path.cmp(b.path))
-    });
-    let mut respellings = respellings.to_vec();
-    respellings.sort_by(|a, b| by_directive(a.directive, b.directive));
-    (stubs, respellings)
-}
-
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn build_split_session<'a, 'c>(
     ast: &'a Ast,
@@ -879,7 +842,9 @@ pub(super) fn build_split_session<'a, 'c>(
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
     let directive_pairs = directive_input.pairs();
-    let (stubs, respellings) = canonical_stubs_and_respellings(
+    // The order the projection takes them in, so the session's own site and
+    // certification checks name the same stub or respelling.
+    let (stubs, respellings) = split_directive_inputs_in_tu_order(
         ast,
         sm,
         directive_input.stubs(),
