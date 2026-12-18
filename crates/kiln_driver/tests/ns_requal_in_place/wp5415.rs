@@ -17,9 +17,9 @@ use kiln_driver::exact_path::{
 };
 use kiln_driver::{
     AddedUsingDirective, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts,
-    BoundarySide, ObservedPlacement, OpeningWrapSegment, PlacementAssumptions, PlacementOptions,
-    ScopeClaim, SplitDirectivePair, SplitGuardedImport, SplitSegmentRefusal, SplitSide,
-    WitnessOpening, placement_admissible_with_options,
+    BoundarySide, ObservedPairing, ObservedPlacement, OpeningWrapSegment, PlacementAssumptions,
+    PlacementOptions, ScopeClaim, SplitDirectivePair, SplitGuardedImport, SplitSegmentRefusal,
+    SplitSide, WitnessOpening, placement_admissible_with_options,
 };
 use kiln_source::{FileId, Loc};
 
@@ -99,6 +99,12 @@ fn direct(fe: &FrontEnd<'_, '_>, source: &str, marker: &str) -> ObservedPlacemen
         .expect("an A8 answer carries its observation")
 }
 
+/// `observed` without its session pairing record (WP-5439), as a direct
+/// placement answer gives it.
+fn bare(observed: &ObservedPlacement) -> ObservedPlacement {
+    ObservedPlacement { pairing: ObservedPairing::Unpaired, ..observed.clone() }
+}
+
 /// Fleet scope refuses `marker` (the table's step-7 finding).
 fn fleet_refuses(fe: &FrontEnd<'_, '_>, source: &str, marker: &str) {
     let main = fe.main_file.unwrap();
@@ -131,7 +137,7 @@ fn assert_positions(
     let h = off(source, head);
     let name = head.trim_start_matches("namespace ").trim_end_matches(" {");
     for (observed, marker) in list.iter().zip(markers) {
-        assert_eq!(observed, &direct(fe, source, marker), "{marker:?}");
+        assert_eq!(bare(observed), direct(fe, source, marker), "{marker:?}");
         assert_eq!(observed.witness.file, fe.sm.file_name(main));
         assert_eq!(observed.instance.file, fe.sm.file_name(main));
         assert!(observed.instance.path.is_empty() && observed.instance.entered);
@@ -187,9 +193,9 @@ fn segment(
 
 /// `with_split_segments_options`: a split (one cut) and a wrap around a
 /// declaration (two cuts) behind the table refuse under fleet scope and
-/// admit under A8, with one observation per cut and per added directive. A
-/// directive at a cut is one position: it is listed once in the union and
-/// in each part.
+/// admit under A8, with one observation per cut and per added directive,
+/// then the start of the cut opening's body (WP-5439). A directive at a cut
+/// is one position: it is listed once in the union and in each part.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5415_split_and_wrap_behind_the_table() {
@@ -243,7 +249,8 @@ fn wp5415_split_and_wrap_behind_the_table() {
 
             let split_session = build(&split, &[], &a8()).unwrap_or_else(|e| panic!("{e:?}"));
             assert_no_receipts(&split_session, true, false);
-            let cuts = ["struct AAMDNodes;"];
+            // The cut, then the start of `llvm`'s body (WP-5439).
+            let cuts = ["struct AAMDNodes;", "\nclass A;"];
             assert_positions(
                 fe,
                 UNIT,
@@ -265,7 +272,7 @@ fn wp5415_split_and_wrap_behind_the_table() {
                 UNIT,
                 "namespace llvm {",
                 wrap_session.split_cut_observed_placements(),
-                &["struct AAMDNodes;", "int tail();"],
+                &["struct AAMDNodes;", "int tail();", "\nclass A;"],
             );
             assert_eq!(
                 wrap_session.observed_placements(),
@@ -293,13 +300,13 @@ fn wp5415_split_and_wrap_behind_the_table() {
                 UNIT,
                 "namespace llvm {",
                 &both.observed_placements(),
-                &["struct AAMDNodes;", "class A;"],
+                &["struct AAMDNodes;", "\nclass A;", "class A;"],
             );
 
             let shared = build(&split, &at_cut, &a8()).unwrap_or_else(|e| panic!("{e:?}"));
             assert_no_receipts(&shared, true, true);
             assert_eq!(
-                shared.split_cut_observed_placements(),
+                &shared.split_cut_observed_placements()[..1],
                 shared.directive_observed_placements()
             );
             assert_positions(fe, UNIT, "namespace llvm {", &shared.observed_placements(), &cuts);
@@ -437,15 +444,19 @@ fn wp5415_directive_pair_guard_behind_the_table() {
             let session =
                 build("void cl::keep()", &a8()).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
             assert_no_receipts(&session, false, true);
-            assert!(session.split_cut_observed_placements().is_empty());
+            // The added directive nominates `mason`, which the moved
+            // `legacy` opening before it starts (WP-5439).
+            let starts = session.split_cut_observed_placements();
+            assert_eq!(starts.len(), 1, "{starts:#?}");
+            assert_eq!(bare(&starts[0]), direct(fe, source, " struct Moved {};"));
             let directives = session.directive_observed_placements();
             assert_eq!(directives.len(), 2, "{directives:#?}");
-            assert_eq!(directives[0], direct(fe, source, "using namespace cl;"));
-            assert_eq!(directives[1], direct(fe, source, "void cl::keep()"));
+            assert_eq!(bare(&directives[0]), direct(fe, source, "using namespace cl;"));
+            assert_eq!(bare(&directives[1]), direct(fe, source, "void cl::keep()"));
             for observed in directives {
                 assert!(observed.witness.openings.is_empty(), "{observed:?}");
             }
-            assert_eq!(session.observed_placements(), directives);
+            assert_eq!(session.observed_placements()[1..], *directives);
             let all = build("void cl::keep()", &a8_all()).unwrap_or_else(|e| panic!("{e:?}"));
             assert_eq!(all.observed_placements(), session.observed_placements());
         });
@@ -792,7 +803,8 @@ fn wp5415_directive_pair_with_a_dead_guard_refuses_under_a8() {
                 .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
             assert_no_observations(&fleet);
             let live = build("void cl::keep()", &a8()).unwrap_or_else(|e| panic!("{e:?}"));
-            assert_eq!(live.directive_observed_placements().len(), 1);
+            // The guard, then the retained directive (WP-5439).
+            assert_eq!(live.directive_observed_placements().len(), 2);
             let dead_fleet = build("int dead_marker;", &PlacementOptions::off()).unwrap_err();
             assert_eq!(dead_fleet.reason, RequalReason::DirectiveSite, "{compat}");
             let dead_a8 = build("int dead_marker;", &a8()).unwrap_err();
@@ -903,9 +915,11 @@ fn wp5415_session_hazard_report_agrees_with_certification() {
             )
             .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
             let cut_seen = session_report(fe, &session, UNIT, "struct AAMDNodes;");
-            assert_eq!(cut_seen.as_slice(), session.split_cut_observed_placements(), "{compat}");
+            let cuts: Vec<_> = session.split_cut_observed_placements().iter().map(bare).collect();
+            assert_eq!(cut_seen.as_slice(), &cuts[..1], "{compat}");
             let dir_seen = session_report(fe, &session, UNIT, "class A;");
-            assert_eq!(dir_seen.as_slice(), session.directive_observed_placements(), "{compat}");
+            let dirs: Vec<_> = session.directive_observed_placements().iter().map(bare).collect();
+            assert_eq!(dir_seen.as_slice(), dirs, "{compat}");
             // Fleet scope refuses in both the report and the session.
             let fleet = probe(fe, PlacementOptions::off());
             for marker in ["struct AAMDNodes;", "class A;"] {
@@ -975,7 +989,8 @@ fn wp5415_session_hazard_report_agrees_with_certification() {
                 .into_iter()
                 .map(|marker| session_report(fe, &session, source, marker).expect(marker))
                 .collect();
-            assert_eq!(seen, session.directive_observed_placements(), "{compat}");
+            let dirs: Vec<_> = session.directive_observed_placements().iter().map(bare).collect();
+            assert_eq!(seen, dirs, "{compat}");
             assert!(build("int dead_marker;").is_err(), "{compat}");
             assert_eq!(session_report(fe, &session, source, "int dead_marker;"), None, "{compat}");
         });

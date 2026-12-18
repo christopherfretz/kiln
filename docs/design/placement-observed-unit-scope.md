@@ -89,9 +89,17 @@ hazard list and no assumption about unread text takes part in it.
   from kiln's answer for that unit. The caller never derives it.
 - **C4, agreement.** Every unit in which the position is live admits the cut, and all witnesses are
   equal, including the file's content identity.
-- **C5, whole edits.** For an edit with several positions (a wrap has two), every unit in which
-  *any* position is live admits *all* of them. A unit that reads the opening half and skips the
-  closing half refuses the edit.
+- **C5, whole edits.** Every unit that reads a position of the edit admits every position it
+  reads, and a unit that reads one member of a pair reads its partner, or the edit is refused. The
+  pairs are kiln's, never the caller's: each observed position of a session carries its pairing
+  record (WP-5439, `ObservedPlacement::pairing`), the groups of positions a unit must read
+  together. A unit that reads the opening half of a wrap and skips the closing half refuses the
+  edit, as does a unit that reads an opening's body start but not a cut inside it (the cut sits in
+  an arm that unit skips, so the tail after the cut would move in one unit and not in the other).
+  A unit that reads none of a group needs nothing from it: a command that includes only one of two
+  cut headers is admitted when each header's cuts pair only with its own opening. Before WP-5439,
+  C5 read "every unit in which *any* position is live admits *all* of them", which refuses that
+  command and misses the dead-arm cut.
 
 **Who discharges what.** Kiln keeps everything that needs a reader of the source: liveness, instance
 identity, steps 1 to 6, the witness, the list of findings. The caller keeps what only it can know:
@@ -329,6 +337,13 @@ whose only sites are `After` the cut gets no narrower obligation.
   `split_cut_observed_placements()` and `directive_observed_placements()`, beside the
   `directive_assumed_*` accessors, which then return `None`. Move-invariance checks (`exact_path`,
   `macro_state_stable`) are per-command checks and stay in force.
+- **Pairing (WP-5439).** A split session also observes the positions it relies on besides its
+  insertions (each cut opening's body start, each pair's retained directive, each respelled written
+  directive, the body start of an opening that starts a namespace a directive nominates), and every
+  entry carries `pairing: ObservedPairing`: `Unpaired`, or the groups it belongs to, each with its
+  kind (`SplitOpening`, `DirectivePair`, `Nomination`) and role (`Member`, `Dependent`,
+  `Provider`). C5 is checked over these groups. A dependency the session relies on but cannot
+  observe refuses the session with `RequalReason::ObservedPairing` instead of reading as unpaired.
 
 ### 2.5 Fail-closed rules
 

@@ -55,6 +55,7 @@ mod kept_qualified;
 mod landing;
 mod member;
 mod namespace_declarator;
+mod observed_pairing;
 mod operator;
 mod position;
 mod scopes;
@@ -514,6 +515,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Empty under fleet scope (WP-5415). The caller applies the agreement
     /// rule to these, across every command of its closed build, before it
     /// accepts the edit; an observation is never a fleet claim.
+    ///
+    /// A split session also observes the positions its edit relies on
+    /// besides its insertions (WP-5439), after those of their list: the
+    /// start of each cut opening's body and of each opening that starts a
+    /// namespace a directive nominates (with the split cuts), and each
+    /// directive pair's retained directive and each respelled written
+    /// directive (with the directives). Every entry carries its
+    /// [`ObservedPlacement::pairing`]: the groups of positions a unit must
+    /// read together, over this whole list (a position listed once carries
+    /// every group it belongs to). Placements are unpaired.
     #[must_use]
     pub fn observed_placements(&self) -> Vec<ObservedPlacement> {
         let Some(state) = self.placement_state.as_deref() else {
@@ -530,8 +541,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     }
 
     /// Under A8, the observation of every distinct certified split cut, in
-    /// certification order. Empty for a session that is not a split and
-    /// under fleet scope (WP-5415).
+    /// certification order, then of each opening body start the session
+    /// relies on (WP-5439), with the same pairing records as
+    /// [`Self::observed_placements`]. Empty for a session that is not a
+    /// split and under fleet scope (WP-5415).
     #[must_use]
     pub fn split_cut_observed_placements(&self) -> &[ObservedPlacement] {
         if !self.opening_split {
@@ -542,7 +555,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// Under A8, the observation of every distinct certified added
     /// using-directive site, including a split directive pair's guard, in
-    /// certification order. Empty under fleet scope (WP-5415).
+    /// certification order, then of each pair's retained directive and each
+    /// respelled written directive (WP-5439), with the same pairing records
+    /// as [`Self::observed_placements`]. Empty under fleet scope (WP-5415).
     #[must_use]
     pub fn directive_observed_placements(&self) -> &[ObservedPlacement] {
         self.placement_state.as_deref().map_or(&[], |s| &s.directive_observed)
@@ -2157,6 +2172,14 @@ pub enum RequalReason {
     Forwarder,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
+    /// Under A8 ([`ScopeClaim::ObservedUnit`]), the session relies on a
+    /// position it cannot pair with the positions that rely on it (WP-5439):
+    /// the start of a cut opening's body, a directive pair's retained
+    /// directive, a respelled written directive or a namespace start a
+    /// directive needs has no observation (its own A8 placement check
+    /// refuses, or no observed position starts the namespace before the
+    /// directive). The refusal's boundary and declaration name the position.
+    ObservedPairing,
     /// Not a refusal: keep the declaration exactly as written. No respelling
     /// is certified because none is needed. Given for an unqualified
     /// C-language-linkage definition outside the moved namespace whose name

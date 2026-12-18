@@ -3067,7 +3067,41 @@ returns all of them (split cuts and placements first, then directives, each
 in certification order); `RequalSession::split_cut_observed_placements` (split
 sessions only) and `RequalSession::directive_observed_placements` (added
 directives and guards) return the parts. All three are empty under fleet
-scope. Every `*_assumed_*` accessor then returns `None`, and the assumption
+scope. An A8 split session also observes the positions its edit relies on
+besides its insertions (WP-5439), appended to their part in this order of
+need: the start of each cut opening's body (the position just past its
+`{` token, live wherever the opening is) and of each opening whose first
+segment starts a namespace a directive nominates (split cuts), each
+directive pair's retained directive and each respelled written directive
+(directives). Every entry carries `ObservedPlacement::pairing`, an
+`ObservedPairing`: `Unpaired`, or `Paired` with every group the position
+belongs to (`ObservedPairMembership { group, kind, role }`, by ascending
+group number; a position listed once carries every group, and the group
+numbers are one numbering over all three lists). A group has any number of
+positions, and a group of one is not recorded. The kinds:
+`ObservedGroupKind::SplitOpening` (members: one cut opening's cuts and body
+start, components of one `namespace a::b {` being one opening; dependents:
+every other observed position inside that opening), `DirectivePair`
+(members: the retained directive, the guard and the pair's stubs) and
+`Nomination` (dependent: an added, retained or respelled directive that
+nominates a namespace the split creates; providers: every observed
+position that starts that namespace before it, a reopening cut, a stub or
+an opening's body start; none when the directive is inside an opening that
+starts it or at a cut that does). A unit *reads* a position when it is live
+in one of its instances (`position_liveness`; a unit that never entered the
+file reads none of it). The caller's rule, for every group and every unit:
+a unit that reads one `Member` reads every member; a unit that reads a
+`Dependent` reads every member and, when the group has providers, one
+`Provider`; a provider needs nothing. Placements are `Unpaired`, and so is
+every entry of a session without a split. When the session relies on a
+position it cannot observe (one of those above whose A8 check refuses or
+has no file position, such as a respelled directive at block scope), or a
+directive's nominee has no observed start before it, the A8 session
+refuses with `RequalReason::ObservedPairing`, naming the position and the
+opening or directive. A direct placement answer is always `Unpaired`.
+Qualifier respellings certified after construction and header renames are
+no observed positions, and a directive that nominates a namespace the split
+keeps has no `Nomination` group. Every `*_assumed_*` accessor then returns `None`, and the assumption
 sets are `A8-observed-unit` wherever a position was certified.
 `RequalSession::placement_hazards` on such a session reports the A8 verdict
 and observation the session certified with at each of its positions. Every

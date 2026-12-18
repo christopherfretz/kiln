@@ -227,6 +227,99 @@ pub struct ObservedPlacement {
     pub liveness: PositionLiveness,
     /// The enclosing openings.
     pub witness: ScopeWitness,
+    /// Which other observed positions of the same requalification session
+    /// this one must be read with (WP-5439). A direct placement answer and
+    /// a position the session relies on no other for, and no other on, are
+    /// [`ObservedPairing::Unpaired`].
+    pub pairing: ObservedPairing,
+}
+
+/// The pairing record of one observed position of a requalification
+/// session (spec/ast.md §4.3.1, WP-5439). A unit *reads* a position when the
+/// position is live in one of its instances ([`position_liveness`]); a unit
+/// that never entered the file reads none of its positions. Under the
+/// agreement rule, for every group of the session and every unit of the
+/// closed build:
+///
+/// - a unit that reads one [`ObservedPairRole::Member`] reads every member;
+/// - a unit that reads an [`ObservedPairRole::Dependent`] reads every
+///   member and, when the group has providers, at least one
+///   [`ObservedPairRole::Provider`];
+/// - a provider needs nothing from its group.
+///
+/// Otherwise the edit is refused. A group can have any number of members,
+/// dependents and providers, and a position can belong to several groups.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ObservedPairing {
+    /// The position is in no group: the session relies on no other observed
+    /// position for it, and on it for no other. Never "unknown": a
+    /// dependency the session relies on but cannot name refuses the session
+    /// instead.
+    #[default]
+    Unpaired,
+    /// Every group the position belongs to, by ascending group number;
+    /// never empty, one entry per group.
+    Paired(Vec<ObservedPairMembership>),
+}
+
+impl ObservedPairing {
+    /// The groups the position belongs to; empty when unpaired.
+    #[must_use]
+    pub fn groups(&self) -> &[ObservedPairMembership] {
+        match self {
+            Self::Unpaired => &[],
+            Self::Paired(groups) => groups,
+        }
+    }
+}
+
+/// One group an observed position belongs to (WP-5439).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ObservedPairMembership {
+    /// The group's number, unique within one session and stable across its
+    /// observation lists; numbers start at 0 and have no meaning across
+    /// sessions.
+    pub group: u32,
+    /// What the group certifies.
+    pub kind: ObservedGroupKind,
+    /// The position's role in the group.
+    pub role: ObservedPairRole,
+}
+
+/// What a group of observed positions certifies together (WP-5439).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ObservedGroupKind {
+    /// One cut namespace opening of a split. Members: each of its cuts (a
+    /// cut's close and reopen are one inserted text at one position) and the
+    /// start of its body, the position just after its `{`, which is live
+    /// wherever the opening is. Dependents: every other observed position
+    /// inside the opening, whose side of the split its cuts decide.
+    SplitOpening,
+    /// One split directive pair. Members: its retained directive (the
+    /// respelled written directive), its guarded import, when it has one,
+    /// and its retained-nominee stubs.
+    DirectivePair,
+    /// One using-directive (added, a pair's retained directive, or a client
+    /// respelling) that nominates a namespace the split creates. Dependent:
+    /// the directive. Providers: every observed position that starts that
+    /// namespace before it in the observing unit (a cut that reopens it, an
+    /// inserted stub that declares it, or the body start of an opening whose
+    /// first segment declares it). A directive inside an opening that
+    /// starts its nominee, or at a cut that does, needs no group: what it
+    /// needs is live wherever it is.
+    Nomination,
+}
+
+/// A position's role in one group (WP-5439); see [`ObservedPairing`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ObservedPairRole {
+    /// Needs every other member of the group, which needs it.
+    Member,
+    /// Needs every member and, when the group has providers, one provider.
+    Dependent,
+    /// Needed by the group's dependents (one provider suffices); needs
+    /// nothing from the group.
+    Provider,
 }
 
 /// Reports in which entered instances of `file` the position `offset` is
@@ -937,7 +1030,7 @@ pub(super) fn observe(
         offset,
         openings: witness_openings(ast, sm, base, opening, outer)?,
     };
-    Ok(ObservedPlacement { instance, liveness, witness })
+    Ok(ObservedPlacement { instance, liveness, witness, pairing: ObservedPairing::Unpaired })
 }
 
 /// A name that identifies the file across commands: not empty, not a
