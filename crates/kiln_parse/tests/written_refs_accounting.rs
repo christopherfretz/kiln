@@ -3789,6 +3789,7 @@ fn variant_visit_keys_are_spelled() {
 /// compat 19 and 22; and a unit whose only change moves an unrelated
 /// namespace keeps identical spelled records.
 #[test]
+#[allow(clippy::too_many_lines, reason = "walks the key roots of three units at two compat levels")]
 fn variant_visit_alias_specs_keep_spelled_args() {
     use kiln_ast::ids::QualType;
     use kiln_ast::types::{ArgView, TypeView};
@@ -3874,7 +3875,7 @@ fn variant_visit_alias_specs_keep_spelled_args() {
                             ArgView::Pack(l) => {
                                 st.extend(ast.types.args(l).iter().filter_map(|e| {
                                     if let ArgView::Type(t) = e.view() { Some(t) } else { None }
-                                }))
+                                }));
                             }
                             _ => {}
                         };
