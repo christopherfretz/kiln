@@ -6035,7 +6035,7 @@ impl Writer<'_, '_, '_> {
                         // alone (WP-5440): the importer then has none.
                         let ms = self.marks();
                         let spelled =
-                            self.spelling_arg_recs(info.spelled, false).unwrap_or_else(|_| {
+                            self.alias_spelled_arg_recs(info.spelled).unwrap_or_else(|_| {
                                 self.rollback(ms);
                                 Vec::new()
                             });

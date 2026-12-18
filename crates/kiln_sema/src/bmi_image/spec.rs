@@ -152,6 +152,42 @@ impl Writer<'_, '_, '_> {
         Ok(out)
     }
 
+    /// The image arguments of an alias specialization's spelled argument
+    /// list (`AliasConvertedArgs::spelled`, WP-5440), as
+    /// [`Self::spelling_arg_recs`] without holes, except that an expression
+    /// the image already holds (the type's own written argument) is referred
+    /// to again rather than copied, so the importer shares it as the source
+    /// does.
+    pub(super) fn alias_spelled_arg_recs(&mut self, list: kiln_ast::ArgListId) -> W<Vec<ArgRec>> {
+        let args: Vec<TemplateArg> = self.s.ast.types.args(list).to_vec();
+        let mut out = Vec::with_capacity(args.len());
+        for a in args {
+            if let ArgView::Pack(l) = a.view() {
+                let elems: Vec<TemplateArg> = self.s.ast.types.args(l).to_vec();
+                out.push(ArgRec::Pack(u32::try_from(elems.len()).map_err(|_| ARG)?));
+                for x in elems {
+                    out.push(self.shared_written_arg_rec(x)?);
+                }
+            } else {
+                out.push(self.shared_written_arg_rec(a)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// [`Self::written_arg_rec`], reusing an expression already in the image.
+    fn shared_written_arg_rec(&mut self, a: TemplateArg) -> W<ArgRec> {
+        if let ArgView::Expr { expr, profile } = a.view()
+            && let Some(&i) = self.texpr_memo.get(&expr)
+        {
+            if let Some(p) = profile {
+                self.profile_texprs.entry(p).or_insert(i);
+            }
+            return Ok(ArgRec::Expr(i, profile.is_some()));
+        }
+        self.written_arg_rec(a)
+    }
+
     /// The image argument of `a` as written: an expression argument as
     /// its expression.
     fn written_arg_rec(&mut self, a: TemplateArg) -> W<ArgRec> {
