@@ -461,9 +461,7 @@ fn gaps_a_comparison_deleted_by_a_directive_candidate() {
 /// directive reaches, and the moved `mason::operator==` is not reached.
 #[test]
 fn clears_a_deleted_comparison_whose_directive_misses_the_moved_operator() {
-    let src = format!(
-        "namespace mason {{ template <class T> struct Box {{}}; template <class T> bool operator==(const Box<T> &, const Box<T> &) {{ return true; }} }}\nstruct W {{ friend bool operator==(const W &, const W &) {{ return true; }} }};\nnamespace lib2 {{ bool operator==(const W &, const W &); }}\nusing namespace lib2;\nstruct S {{ W w; bool operator==(const S &) const = default; }};\n"
-    );
+    let src = "namespace mason { template <class T> struct Box {}; template <class T> bool operator==(const Box<T> &, const Box<T> &) { return true; } }\nstruct W { friend bool operator==(const W &, const W &) { return true; } };\nnamespace lib2 { bool operator==(const W &, const W &); }\nusing namespace lib2;\nstruct S { W w; bool operator==(const S &) const = default; };\n".to_string();
     let (answer, rows) = run("wp5437-cmp-deleted-other", &[("use.cpp", &src)], EQ);
     assert_eq!(answer, "Exact\n");
     has_row(&rows, "decl-init@use.cpp:5:22");
@@ -473,9 +471,7 @@ fn clears_a_deleted_comparison_whose_directive_misses_the_moved_operator() {
 /// its subobject row witnesses.
 #[test]
 fn witnesses_a_usable_comparison() {
-    let src = format!(
-        "namespace mason {{ template <class T> struct Box {{}}; template <class T> bool operator==(const Box<T> &, const Box<T> &) {{ return true; }} }}\nstruct W {{}};\nnamespace mason {{ bool operator==(const W &, const W &) {{ return false; }} }}\nusing namespace mason;\nstruct S {{ W w; bool operator==(const S &) const = default; }};\n"
-    );
+    let src = "namespace mason { template <class T> struct Box {}; template <class T> bool operator==(const Box<T> &, const Box<T> &) { return true; } }\nstruct W {};\nnamespace mason { bool operator==(const W &, const W &) { return false; } }\nusing namespace mason;\nstruct S { W w; bool operator==(const S &) const = default; };\n".to_string();
     let (answer, rows) = run("wp5437-cmp-usable", &[("use.cpp", &src)], EQ);
     assert!(
         answer.starts_with("Exact\n  TokenLess(defaulted-cmp-member")
