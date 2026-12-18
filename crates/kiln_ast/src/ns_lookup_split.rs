@@ -16,7 +16,7 @@ use crate::written_refs::{ElaboratedOutcome, WrittenRefId};
 use crate::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 #[path = "ns_lookup_split_indep.rs"]
@@ -355,6 +355,13 @@ pub(super) struct OpeningSplit {
     /// Cached lexical member sets (`ast.members(ctx)`) for O(1) membership
     /// checks when scanning template specialization redeclarations.
     lexical_members: RefCell<HashMap<DeclId, HashSet<DeclId>>>,
+    /// The retained-emptiness proof per namespace primary, shared by
+    /// [`Self::renamed_whole`] and the public query. Cleared whenever an
+    /// input of the proof changes: an added directive or the forwarder
+    /// overlay (openings, segments and starts are fixed at construction).
+    retained_proofs: RefCell<HashMap<DeclId, Result<SplitNomineeEmptiness, NsViewError>>>,
+    /// Number of retained-emptiness walks, for the once-per-primary test.
+    retained_walks: Cell<u32>,
 }
 
 impl OpeningSplit {
@@ -362,6 +369,7 @@ impl OpeningSplit {
         self.written_targets.get_mut().clear();
         self.renamed.get_mut().clear();
         self.template_specs_owners.get_mut().clear();
+        self.retained_proofs.get_mut().clear();
     }
 
     pub(super) fn is_bounded(&self) -> bool {
@@ -744,7 +752,24 @@ impl OpeningSplit {
     /// the retained side, then any retained opening, segment or reopening.
     /// Synthesized members are placed like written ones, so a member whose
     /// placement across a cut is unknown refuses.
+    ///
+    /// The answer is computed once per primary and kept in `retained_proofs`
+    /// until an added directive or the forwarder overlay changes.
     fn retained_emptiness(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        primary: DeclId,
+    ) -> Result<SplitNomineeEmptiness, NsViewError> {
+        if let Some(&proof) = self.retained_proofs.borrow().get(&primary) {
+            return proof;
+        }
+        self.retained_walks.set(self.retained_walks.get() + 1);
+        let proof = self.walk_retained_emptiness(lookup, primary);
+        self.retained_proofs.borrow_mut().insert(primary, proof);
+        proof
+    }
+
+    fn walk_retained_emptiness(
         &self,
         lookup: &NamespaceLookupAt<'_, '_>,
         primary: DeclId,
@@ -886,6 +911,8 @@ impl OpeningSplit {
             renamed: RefCell::new(HashSet::new()),
             template_specs_owners: RefCell::new(HashMap::new()),
             lexical_members: RefCell::new(HashMap::new()),
+            retained_proofs: RefCell::new(HashMap::new()),
+            retained_walks: Cell::new(0),
         };
 
         let mut affected = HashSet::new();
@@ -3065,6 +3092,17 @@ impl NamespaceLookupAt<'_, '_> {
         split.retained_emptiness(self, self.view.ast.primary_context(nominee))
     }
 
+    /// The number of retained-emptiness walks this split has run, and the
+    /// number of primaries whose proof it holds now. Each walk is kept until
+    /// an input of the proof changes, so a query reuses it. Test support.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn split_retained_proof_walks(&self) -> (u32, usize) {
+        self.split.as_ref().map_or((0, 0), |split| {
+            (split.retained_walks.get(), split.retained_proofs.borrow().len())
+        })
+    }
+
     /// Resolves a namespace nomination at one site in an in-place segment split.
     /// The caller certifies the opening, cut and insertion boundaries as for
     /// [`Self::with_split_segments`]. If a later opening prevents constructing
@@ -3512,6 +3550,8 @@ impl NamespaceLookupAt<'_, '_> {
                 return Err(invalid());
             }
             let split = self.split.as_mut().expect("split lookup");
+            // The retained-emptiness proof reads the added directives.
+            split.retained_proofs.get_mut().clear();
             split.directives.entry(scope).or_default().push(Directive {
                 id,
                 at: directive.at,
@@ -3715,7 +3755,7 @@ mod tests {
             SplitSegment { opening: legacy3, start: None, end: None, side: SplitSide::Moved },
         ];
 
-        let unbounded =
+        let mut unbounded =
             NamespaceLookupAt::with_split_segments(&ast, &sm, &segments, mason_sym, &[])
                 .expect("unbounded split");
         assert_eq!(
@@ -3742,5 +3782,53 @@ mod tests {
             Ok(SplitNomineeEmptiness::Declaration(yaml2)),
         );
         assert_eq!(bounded.split_retained_emptiness(yaml2), Err(NsViewError::Unanswerable(yaml2)));
+
+        // WP-5428 r1 F1: `::legacy::yaml` nominated after `yaml2`, in the
+        // retained `legacy2`, is the retained part's first evidence.
+        let path = [legacy_sym, yaml_sym];
+        let nominate = SplitUsingDirective {
+            at: loc_off(line2_end - 1),
+            opening: legacy2,
+            written: &path,
+            rooted: true,
+            target: &path,
+            at_boundary: None,
+        };
+        retained_proof_is_kept_until_an_input_changes(
+            &mut unbounded,
+            &sm,
+            nominate,
+            (yaml2, yaml3),
+        );
+    }
+
+    /// WP-5428 r1 F1: the retained proof is walked once per primary and
+    /// reused by every later query (public or internal), until an added
+    /// directive changes an input. `nominate` nominates the retained part
+    /// of `retained`, whose only evidence is the empty opening `retained`;
+    /// `moved` is its moved opening.
+    fn retained_proof_is_kept_until_an_input_changes(
+        lookup: &mut NamespaceLookupAt<'_, '_>,
+        sm: &SourceManager,
+        nominate: SplitUsingDirective<'_>,
+        (retained, moved): (DeclId, DeclId),
+    ) {
+        let (walks, held) = lookup.split_retained_proof_walks();
+        assert_eq!((walks, held), (1, 1));
+        for _ in 0..3 {
+            assert_eq!(
+                lookup.split_retained_emptiness(retained),
+                Ok(SplitNomineeEmptiness::Declaration(retained)),
+            );
+        }
+        let _ = lookup.split_renamed_directive_candidates();
+        let (walks, held) = lookup.split_retained_proof_walks();
+        assert_eq!(usize::try_from(walks).unwrap(), held, "one walk per primary");
+        lookup.add_split_directives(sm, &[nominate]).expect("added directive");
+        assert_eq!(
+            lookup.split_retained_emptiness(moved),
+            Ok(SplitNomineeEmptiness::AddedDirective(SplitDirectiveId::Inserted(0))),
+        );
+        assert_eq!(lookup.split_retained_proof_walks(), (walks + 1, 1));
     }
 }

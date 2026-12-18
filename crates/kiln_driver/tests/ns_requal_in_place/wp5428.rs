@@ -10,6 +10,7 @@
 //! directive as nominating the moved namespace only when it is `Empty`:
 //! every case checks that agreement.
 
+use std::fmt::Write as _;
 use std::process::Command;
 
 use kiln_ast::names::DeclName;
@@ -642,5 +643,141 @@ fn explicit_specialization_in_the_retained_nominee_is_retained() {
         let spec = fe.ast.members(nth_opening(fe, "main.cpp", "fs", 1)).next().unwrap();
         assert!(named(fe, spec, "t"));
         E::Declaration(spec)
+    });
+}
+
+/// The scaling fixture of r1 F1: `fs` with `m` more members, and `d`
+/// function bodies nominating it by `using namespace sys::fs;`.
+fn scaled(m: usize, d: usize) -> String {
+    let mut members = String::new();
+    for i in 0..m {
+        write!(members, "int m{i}(); ").unwrap();
+    }
+    let openings = OPENINGS.replacen(
+        "int h() { return 0; } ",
+        &format!("int h() {{ return 0; }} {members}"),
+        1,
+    );
+    let mut uses = String::new();
+    for i in 0..d {
+        writeln!(uses, "int use{i}() {{ using namespace sys::fs; return h(); }}").unwrap();
+    }
+    format!("{openings}using namespace legacy;\n{uses}int use() {{ return use0(); }}\n{MAIN}")
+}
+
+/// The rows of every written using-directive that nominates `fs`.
+fn fs_directive_rows(fe: &FrontEnd<'_, '_>, fs: DeclId) -> Vec<WrittenRefId> {
+    let ast = fe.ast;
+    let fs = ast.primary_context(fs);
+    ast.written_refs
+        .iter()
+        .filter(|(_, r)| r.role == RefRole::UsingDirective)
+        .filter(|(_, r)| {
+            r.enclosing
+                .and_then(|d| ast.using_target(d))
+                .is_some_and(|t| ast.primary_context(t) == fs)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Builds the split session of `scaled(m, d)` (c22, retained openings),
+/// lists its respelled directives, and hands `check` the session, the
+/// listing, the `fs` directive rows, `fs` and the time the session build and
+/// listing took.
+fn scaled_session(
+    m: usize,
+    d: usize,
+    check: impl FnOnce(
+        &RequalSession<'_, '_>,
+        &[WrittenRefId],
+        &[WrittenRefId],
+        DeclId,
+        std::time::Duration,
+    ) + Send,
+) {
+    let src = scaled(m, d);
+    Sources::new("", &src).check("22", |fe| {
+        let ast = fe.ast;
+        let openings: Vec<_> =
+            MOVED.iter().map(|&nth| nth_opening(fe, "main.cpp", "legacy", nth)).collect();
+        let fs = nth_opening(fe, "main.cpp", "fs", 0);
+        let rows = fs_directive_rows(fe, fs);
+        assert_eq!(rows.len(), d);
+        let pp = fe.pp.record().unwrap();
+        let acme = ast.symbols().intern("acme");
+        let start = std::time::Instant::now();
+        let session =
+            RequalSession::with_retained_openings(ast, fe.sm, pp, &openings, acme, &[]).unwrap();
+        let listed = session.respelled_directives();
+        let elapsed = start.elapsed();
+        check(&session, &listed, &rows, fs, elapsed);
+    });
+}
+
+/// r1 F1 timings: the session build and directive listing at the
+/// reviewer's sizes (directives / members of `fs`). Run with `--ignored
+/// --nocapture`.
+#[test]
+#[ignore = "timing probe"]
+fn retained_proof_scaling_timings() {
+    for (d, m) in [(2000, 100), (2000, 400), (8000, 400)] {
+        scaled_session(m, d, |_, listed, rows, _, elapsed| {
+            assert!(rows.iter().all(|row| listed.contains(row)));
+            eprintln!("WP-5428 timing d={d} m={m}: {elapsed:?}");
+        });
+    }
+}
+
+/// r1 F1: the proof is walked once per primary, whatever the number of
+/// directives, and every later query (the internal listing or the public
+/// proof) reuses it.
+#[test]
+fn retained_proof_is_walked_once_per_primary() {
+    let mut walks = Vec::new();
+    for d in [1, 40] {
+        scaled_session(8, d, |session, listed, rows, fs, _| {
+            assert!(rows.iter().all(|row| listed.contains(row)), "d={d}");
+            let (walked, held) = session.split_retained_proof_walks().unwrap();
+            assert!(walked > 0, "d={d}");
+            assert_eq!(usize::try_from(walked).unwrap(), held, "d={d}: one walk per primary");
+            assert_eq!(session.split_retained_emptiness(fs), Ok(E::Empty));
+            assert_eq!(session.respelled_directives(), listed);
+            assert_eq!(session.split_retained_proof_walks().unwrap(), (walked, held), "d={d}");
+            walks.push(walked);
+        });
+    }
+    assert_eq!(walks[0], walks[1], "the walks do not grow with the directives");
+}
+
+/// r1 F1: a forwarder installed after a query is an input of the proof, so
+/// the session does not serve the proof it walked before the forwarder.
+#[test]
+fn forwarder_installed_after_a_query_is_retained() {
+    let kept = "namespace legacy { namespace sys { namespace fs { /*paste*/ } } }\n";
+    let src = program(kept, PLACEMENTS[0].1);
+    Sources::new("", &src).check("22", |fe| {
+        let ast = fe.ast;
+        let sym = |s: &str| ast.symbols().intern(s);
+        let openings: Vec<_> =
+            MOVED.iter().map(|&nth| nth_opening(fe, "main.cpp", "legacy", nth)).collect();
+        let fs = nth_opening(fe, "main.cpp", "fs", 0);
+        let pp = fe.pp.record().unwrap();
+        let session =
+            RequalSession::with_retained_openings(ast, fe.sm, pp, &openings, sym("acme"), &[])
+                .unwrap();
+        let kept = nth_opening(fe, "main.cpp", "fs", 1);
+        assert_eq!(session.split_retained_emptiness(fs), Ok(E::Declaration(kept)));
+        let holder = [sym("acme"), sym("sys"), sym("fs")];
+        let spec = SyntheticUsing {
+            file: fe.main_file.unwrap(),
+            offset: u32::try_from(src.find("/*paste*/").unwrap()).unwrap(),
+            scope: NsRef::Real(ast.primary_context(fs)),
+            qualifier: &holder,
+            name: DeclName::ident(sym("h")),
+        };
+        let session = session.with_forwarders(&[spec]).unwrap();
+        assert_eq!(session.split_retained_emptiness(fs), Ok(E::Forwarder(0)));
+        agrees(fe, &session, fs, "c22");
     });
 }

@@ -1045,6 +1045,17 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         self.edited_lookup()?.split_retained_emptiness(nominee).map_err(lookup_refusal)
     }
 
+    /// The number of retained-emptiness walks the edited lookup has run, and
+    /// the number of primaries whose proof it holds now. Test support.
+    ///
+    /// # Errors
+    ///
+    /// Refuses when the edited lookup cannot be built.
+    #[doc(hidden)]
+    pub fn split_retained_proof_walks(&self) -> Result<(u32, usize), RequalReason> {
+        Ok(self.edited_lookup()?.split_retained_proof_walks())
+    }
+
     /// Replays a retained written namespace qualifier or namespace-alias
     /// target in this split alternative, including every winning nomination
     /// and a [`RetainedLookupOutcome`] classification relative to the pre-edit
