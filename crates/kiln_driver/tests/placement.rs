@@ -70,6 +70,8 @@ mod wp5424_neutrality;
 mod wp5430;
 #[path = "placement/wp5431.rs"]
 mod wp5431;
+#[path = "placement/wp5434.rs"]
+mod wp5434;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
