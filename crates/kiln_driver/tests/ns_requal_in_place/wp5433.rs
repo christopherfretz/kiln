@@ -121,7 +121,7 @@ struct Fixture<'f> {
     compat: &'f str,
 }
 
-impl<'f> Fixture<'f> {
+impl Fixture<'_> {
     fn file(self, name: &str) -> FileId {
         let sm = self.sm;
         sm.file_ids()
