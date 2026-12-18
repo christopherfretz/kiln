@@ -1231,13 +1231,16 @@ fn wp5439_unguarded_pair_joins_no_group() {
 /// What a reference names, beyond what it denotes, can lie inside a cut
 /// opening: the using-declaration that lookup found (the cut moves it, so
 /// `root::g` stops finding it), or a redeclaration of the function it
-/// denotes (the cut keeps it on the retained side). Either makes the
-/// reference a dependent of the cut's group.
+/// denotes (the cut keeps it on the retained side), before or after the
+/// declaration it denotes. Each makes the reference a dependent of the
+/// cut's group.
 #[test]
 fn wp5439_reference_through_what_it_names() {
     let main = "namespace ext { int g(); }\nnamespace root { int a2(); }\n\
                 namespace root {\nint a2();\nint a1();\nusing ext::g;\n}\n\
-                int use() { return root::g(); }\nint two() { return root::a2(); }\n";
+                namespace root { int a1(); }\n\
+                int use() { return root::g(); }\nint two() { return root::a2(); }\n\
+                int one() { return root::a1(); }\n";
     let tree = Tree::new(&[("main.cpp", main)]);
     for compat in COMPATS {
         tree.run("main.cpp", compat, |fe| {
@@ -1266,14 +1269,12 @@ fn wp5439_reference_through_what_it_names() {
             let cuts = session.split_cut_observed_placements();
             let (g, kind, _) = group(&cuts[0]);
             let references = session.reference_observed_placements();
-            for (marker, what) in
-                [("return root::", "the found using-declaration"), ("return root::a2", "")]
-            {
-                let at = if what.is_empty() {
-                    past(main, "int two() { return root::")
-                } else {
-                    past(main, marker)
-                };
+            for marker in [
+                "int use() { return root::",
+                "int two() { return root::",
+                "int one() { return root::",
+            ] {
+                let at = past(main, marker);
                 let reference = references
                     .iter()
                     .find(|o| site(o) == s("main.cpp", at))
