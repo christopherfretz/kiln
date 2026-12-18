@@ -4040,6 +4040,81 @@ mod tests {
         );
     }
 
+    /// WP-5433: a retained-nominee stub reopens the original nominee where
+    /// every earlier opening moves, so the rooted retained spelling names it
+    /// at a later site ([namespace.def.general], [basic.lookup.qual]). The
+    /// stub is refused for a wrong path, after the directive, before every
+    /// opening of the namespace, and inside a file-scope declaration.
+    #[test]
+    fn retained_stub_reopens_the_original_nominee() {
+        use SplitRetainedStubRefusal as S;
+        // Line 1 moves; lines 2 and 3 are blank; line 4 is retained.
+        let src = "namespace legacy {}\n\n\nnamespace legacy {}\n";
+        let path =
+            std::env::temp_dir().join(format!("kiln-retained-stub-{}.cpp", std::process::id()));
+        std::fs::write(&path, src).expect("write stub test source");
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).expect("load stub test source");
+        let _ = std::fs::remove_file(&path);
+        let loc_off = |off: usize| sm.loc(file, u32::try_from(off).unwrap());
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.decl_extents.set_on(true);
+        let tu = ast.tu;
+        let (legacy_sym, mason_sym) = (interner.intern("legacy"), interner.intern("mason"));
+        let (legacy1, legacy4) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let mut ns = |off, prev| {
+                b.namespace(
+                    DeclHead::new(tu, DeclName::ident(legacy_sym), loc_off(off)),
+                    false,
+                    prev,
+                )
+            };
+            let legacy1 = ns(10, None);
+            (legacy1, ns(32, Some(legacy1)))
+        };
+        record_namespace_opening(&mut ast, &sm, file, legacy1, (0, 10, 6), (17, 18));
+        record_namespace_opening(&mut ast, &sm, file, legacy4, (22, 32, 6), (39, 40));
+
+        let segments =
+            [SplitSegment { opening: legacy1, start: None, end: None, side: SplitSide::Moved }];
+        let new_split = || {
+            OpeningSplit::with_segments_through(&ast, &sm, None, &segments, mason_sym, None)
+                .expect("split")
+        };
+        let legacy = ast.primary_context(legacy1);
+        let directive_at = loc_off(21);
+        let resolve = |split: OpeningSplit| {
+            let mut lookup =
+                NamespaceLookupAt::new(&ast, &sm, &NsCounterfactual::NONE).expect("exact lookup");
+            lookup.split = Some(Box::new(split));
+            lookup.resolve_split_nomination(
+                NsRef::Real(tu),
+                directive_at,
+                false,
+                &[legacy_sym],
+                true,
+            )
+        };
+        // Without the stub the retained spelling names nothing at line 3.
+        assert_eq!(resolve(new_split()), Ok(None));
+
+        let mut split = new_split();
+        let mut install = |at: usize, path: &[Symbol]| {
+            split.install_retained_stub(&ast, &sm, directive_at, legacy, loc_off(at), path)
+        };
+        for path in [&[mason_sym][..], &[], &[legacy_sym, legacy_sym]] {
+            assert_eq!(install(20, path), Err(S::WrongPath));
+        }
+        assert_eq!(install(22, &[legacy_sym]), Err(S::AfterDirective));
+        assert_eq!(install(0, &[legacy_sym]), Err(S::PrecedesFirstOpening(legacy)));
+        assert_eq!(install(18, &[legacy_sym]), Err(S::NotFileScope));
+        assert_eq!(install(20, &[legacy_sym]), Ok(vec![legacy]));
+        assert_eq!(resolve(split), Ok(Some(NsRef::Real(legacy))));
+    }
+
     /// WP-5428 r1 F1: the retained proof is walked once per primary and
     /// reused by every later query (public or internal), until an added
     /// directive changes an input. `nominate` nominates the retained part
