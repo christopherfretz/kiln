@@ -396,6 +396,30 @@ fn wp5434_inner_macro_redefined_between_uses() {
     }
 }
 
+/// The inner macro is undefined between two uses, so the second call
+/// leaves `int NEST_CN(Paste);` as text. Every read definition is still
+/// used at each call: the union receipt is a sound superset of what clang
+/// forms.
+#[test]
+fn wp5434_inner_macro_undefined_between_uses() {
+    let h = guard(NESTED);
+    let unit = edit("NEST_TEST(First);\n#undef NEST_CN\nstruct Paste {};\nNEST_TEST(Paste);\n");
+    let receipt = set(&["First", "First_Test", "Paste", "Paste_Test"]);
+    assert_eq!(
+        seen("wp5434-undef", &unit, &h, &a57()),
+        Seen::Ok {
+            assumptions: PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO
+                .union(PlacementAssumptions::A7_PASTE_PRODUCTS),
+            a5: AssumedExternalMacros::None,
+            a7: AssumedPasteProducts::Known(receipt.clone()),
+        }
+    );
+    if let Some(formed) = clang_formed("wp5434-undef-clang", &unit, &[("gtest.h", &h)]) {
+        assert_eq!(formed, set(&["First_Test"]));
+        assert!(formed.is_subset(&receipt));
+    }
+}
+
 /// The forwarder is redefined between two uses to call another pasting
 /// macro: both definitions are walked at each call.
 #[test]
@@ -576,14 +600,26 @@ fn wp5434_product_is_a_keyword() {
     assert_eq!(text_sites(&c), vec![((19, 39), Err(PasteUnclosed::ProductScopeToken))]);
 }
 
-/// The product names an entity (`legacy::move`). Placement has no notion
-/// of what a caller moves; the receipt names the product so that a caller
-/// can match it against the entities it moves.
+/// The product names an entity (`legacy::move`). An A7 receipt lists the
+/// formed names and does not check them against what a cut moves
+/// (`spec/ast.md`, A7): a caller that moves entities matches every receipt
+/// name against its moved set, since a mover cannot rewrite text formed by
+/// a paste.
 #[test]
 fn wp5434_product_names_an_entity() {
     let h = guard("#define NEST_CN(s) s##ve\n#define NEST_CALL(s) legacy::NEST_CN(s)()\n");
     let unit = edit("namespace legacy { int move(); }\nint call() { return NEST_CALL(mo); }\n");
     assert_eq!(seen("wp5434-entity", &unit, &h, &a57()), a7_only(&["mo", "move"]));
+}
+
+/// The direct twin: a paste formed in the called macro itself closes
+/// statically, so the cut is admitted with no assumption and no receipt,
+/// as before WP-5434. The caller's move contract covers this case too.
+#[test]
+fn wp5434_direct_product_names_an_entity() {
+    let h = guard("#define NEST_CALL(s) legacy::s##ve()\n");
+    let unit = edit("namespace legacy { int move(); }\nint call() { return NEST_CALL(mo); }\n");
+    assert_eq!(seen("wp5434-entity-direct", &unit, &h, &a57()), admitted());
 }
 
 /// A variadic forwarder is not evaluated.

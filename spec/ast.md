@@ -4840,8 +4840,12 @@ The position must satisfy each step in order.
    `#define CN(s) s##_Test` and `#define TEST(s) int CN(s)`, `TEST(Paste)`
    requires `Paste` and `Paste_Test`. A product follows the rules above.
    Every read definition of every name on the way is used, so a
-   redefinition between two calls gives the union. The walk fails beyond
-   32 nested calls or 4096 calls. A failed call leaves the mention unclosed.
+   redefinition between two calls gives the union, and so does an
+   `#undef` between two calls. After `#undef CN`, a later `TEST(Paste)`
+   leaves `int CN(Paste)` as text, yet its receipt still names `Paste` and
+   `Paste_Test`: the union is a superset of what the unit forms. The walk
+   fails beyond 32 nested calls or 4096 calls. A failed call leaves the
+   mention unclosed.
    `paste_closure` of a forwarder with no `##` reports its calls in running
    text and in replacement lists (a call that forwards an enclosing
    parameter as `ArgumentForwarded`), and its product set includes the
@@ -4856,6 +4860,17 @@ The position must satisfy each step in order.
    can accompany `AssumedPasteProducts::None`. No unknown receipt exists.
    A6 does not remove entries from the name table or omit alternative
    definitions when evaluating a site.
+
+   **Receipts and moved entities (WP-5434).** The receipt lists every name
+   a paste can form at the mention, and A7 does not check those names
+   against a move plan; the client must. Placement has no model of what a
+   cut moves. A caller that moves entities must match every receipt name
+   against its moved set and treat a formed reference to a moved entity as
+   its own concern, since a mover cannot rewrite text formed by a paste.
+   This also covers a direct paste: with
+   `#define CALL(s) legacy::s##ve()`, `CALL(mo)` forms `move` but closes
+   statically (Rule P), so the cut is admitted with no assumption and no
+   receipt, and the caller has to find that reference itself.
 
    Use `with_a7_discover_all()` to collect names. For every name in the
    union, the caller must establish absence of external and platform
