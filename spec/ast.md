@@ -23686,6 +23686,14 @@ namespaces and further directives, visible to these lookups
 A lookup sees a directive only after it in translation-unit order
 ([basic.lookup.general]/2, [namespace.udir]/2). A row whose written entry
 comes before the directive's declaration is never a witness or a gap.
+The same holds for a token-less selection (§18.15) outside any template
+that runs where its construct is: the initialization, conversion,
+constructor, structured-binding, range-for and conditional-operator
+selections and the anchor rows below (WP-5436). A selection that may run
+later has no position: a defaulted comparison's member comparisons
+([class.compare.default]) and its `decl-init` anchor row, a closure's
+special members, and a coroutine's promise, allocation and await
+selections.
 Two positions in one macro expansion are in the order of their tokens in
 it: each is followed outward through argument and nested expansions until
 both are in one expansion entry. When the order of two positions cannot be
@@ -23715,6 +23723,57 @@ class. Only a type or class template name there can also be looked up in
 the context ([basic.lookup.classref]). Labels and designators use no
 namespace lookup.
 
+**Anchor rows (WP-5436).** A token-less row with the role `decl-init`,
+`lambda-capture`, `decltype-scope`, `return-init`, `type-query`,
+`throw-init` or `new-init`, with no entity, found declaration, route set
+or `RefLookup` (§18.15.2), selects nothing. It is where the construct's
+substitution attempts are placed. Its own lookups are class member
+lookups of constructors, conversion functions and destructors
+([over.match.ctor], [over.match.copy], [over.match.conv], [class.dtor]),
+which no directive reaches, or have rows of their own: the construct's
+written names, its substitution and instantiation rows, its conversion,
+constructor, allocation, structured-binding and range-for rows, and the
+unit's lookups in `std` (`ImplicitLookup` below). Such a row is clear,
+neither a witness nor a gap, with these exceptions, which look up
+non-member operators without a row:
+
+- a `decl-init` row at the `:` of an expansion statement. The iterating
+  form ([stmt.expand]/5.2) forms `begin + i`, `begin - begin`, `!=`
+  (or a rewritten `==`), `++` and `*` on the iterator;
+- a `decl-init` row caused by a function: the row at the declarator-id
+  of a deleted defaulted comparison, where its subobject comparisons'
+  attempts go (§18.15.2). Those comparisons look up `==` for `==`
+  ([class.eq]), the operator and its rewritten candidates for a secondary
+  comparison (`!=` and `==`; `<`, `<=`, `>` or `>=` and `<=>`,
+  [class.compare.secondary]), and `<=>`, `==` and `<` for `<=>`
+  ([class.spaceship]). They may run when the comparison is first used,
+  so the row has no position. A row of a function that is no comparison
+  operator is read as a lookup of any name (`UnresolvedName`);
+- a `type-query` row of a comparison trait: `__is_trivially_equality_comparable`
+  looks up `==`, and `__builtin_lt_synthesizes_from_spaceship` and its `le`,
+  `gt` and `ge` forms look up their operator and `<=>`, from the translation
+  unit;
+- a `type-query` row of `__is_invocable` or `__is_nothrow_invocable`: for
+  a pointer to member whose object operand is not of its class or a class
+  derived from it, nor a `std::reference_wrapper`, `INVOKE` forms `*t1`
+  ([func.require]/1.3, /1.6), which looks up `*` from the translation unit.
+  Its other forms, `t1.*f` (`.*` is not overloadable) and the call of an
+  object (`operator()` and conversion functions, [over.call.object]), use
+  no non-member lookup.
+
+These are `ImplicitLookup` gaps when those operator names can reach a
+moved declaration. A `type-query` row is read by the keyword spelled at
+its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
+`typeid` complete types. Every other trait reads types and classes
+(their bits, layout, bases and fields), selects special members as class
+members, or forms an initialization (`__is_constructible`,
+`__is_convertible`, the reference-from-temporary traits), an assignment
+(`__is_assignable`) or a destruction, which look up constructors,
+conversion functions, assignment operators and destructors as class
+members only; `=` has no non-member candidates ([over.match.oper]/3.2).
+A keyword that is none of these keeps the row an `UnresolvedName` lookup
+of any name.
+
 **Route evidence.** The query reads each row once: main entries,
 definition-time candidates, per-specialization rows, substitution rows and
 token-less selections. A complete route set (§18.16.4) is exact: each route
@@ -23739,7 +23798,19 @@ every case it cannot settle is a gap:
   cannot reach the directive. An unqualified row is also clear when its
   lookup stopped first in the found declaration's namespace scope: that
   scope encloses the use, and every scope of the use whose lookup can
-  follow the directive strictly encloses it ([basic.lookup.unqual]/2);
+  follow the directive strictly encloses it ([basic.lookup.unqual]/2).
+  After the qualified declarator-id of a declaration at namespace scope,
+  or the qualified class-head-name of a class defined there, the scopes
+  of the use continue from the class or namespace that it names, then
+  that scope's enclosing scopes
+  ([basic.lookup.unqual]/1, [class.mfct]/1, [class.static.data]/3,
+  [namespace.memdef]/2). That covers the parameters, the trailing return
+  type, default arguments, member initializers and the body, and the
+  initializer of a static data member. The leading decl-specifiers and
+  the qualifier itself are not after it, and a friend declaration keeps
+  the scopes of its class ([class.friend]/7). When the order of the use
+  and the declarator-id is not proven, the scopes are unknown and the
+  row is not clear (WP-5436). The same walk applies to the names below;
 - a dependent name without a definition-time lookup, or an unresolved
   name, when a namespace the directive reaches declares a moved
   declaration of that name (`DependentName`, `UnresolvedName`). The names
@@ -23753,7 +23824,11 @@ every case it cannot settle is a gap:
 - a lookup that the compiler runs without a row (`ImplicitLookup`): the
   qualified lookups in `std`, such as `std::initializer_list` or a
   comparison category, when qualified lookup in `std` follows the
-  directive and the directive reaches a moved declaration. No directive
+  directive and the directive reaches a moved declaration, and the
+  operator lookups of an expansion statement, a deleted defaulted
+  comparison, a comparison trait or an invocability trait (anchor rows,
+  above), on the anchor row, when the directive reaches a moved
+  declaration of one of their operator names. No directive
   brings an allocation function, because those are global
   ([basic.stc.dynamic.general]).
 
