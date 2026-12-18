@@ -575,8 +575,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`Self::split_cut_observed_placements`] or
     /// [`Self::directive_observed_placements`]: a reference that lies inside
     /// a cut opening, or that names a declaration (what it denotes, what
-    /// lookup found, a route or a definition-time candidate, or any
-    /// redeclaration of these) lying inside one. Each is an
+    /// lookup found, a route or a definition-time candidate, the
+    /// using-declaration of a shadow among these, or any redeclaration of
+    /// these) lying inside one. Each is an
     /// [`crate::ObservedPairRole::Dependent`] of the
     /// [`crate::ObservedGroupKind::SplitOpening`] group of every cut opening it
     /// relies on: the session certifies its respelling, or its spelling as

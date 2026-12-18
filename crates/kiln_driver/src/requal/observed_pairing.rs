@@ -639,7 +639,8 @@ fn observe_references(
 
 /// The declarations a written reference names: what it denotes, what
 /// lookup found, the declaration it declares, every recorded lookup route
-/// and the definition-time found set of a dependent name.
+/// and the definition-time found set of a dependent name, and the
+/// using-declaration of each of these that is a using-declaration's shadow.
 fn named_decls(ast: &kiln_ast::Ast, row: WrittenRefId, entry: &WrittenRef) -> Vec<DeclId> {
     let refs = &ast.written_refs;
     let mut out: Vec<DeclId> = Vec::new();
@@ -652,6 +653,14 @@ fn named_decls(ast: &kiln_ast::Ast, row: WrittenRefId, entry: &WrittenRef) -> Ve
     refs.routes(row).iter().for_each(|route| add(route.found));
     if let Some(set) = refs.found_at_definition(row) {
         set.decls.iter().for_each(|found| add(found.found));
+    }
+    // A using-declaration's shadow has no text of its own: it lies where its
+    // using-declaration does.
+    let introduced: Vec<DeclId> = out.iter().filter_map(|&decl| ast.shadow_using(decl)).collect();
+    for using in introduced {
+        if !out.contains(&using) {
+            out.push(using);
+        }
     }
     out
 }

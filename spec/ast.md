@@ -3080,8 +3080,9 @@ meaning relies on a cut (`RequalSession::reference_observed_placements`,
 after the directives, in written-reference order, one entry per written
 position): one that lies inside a cut opening, or that names a declaration
 (its entity, what lookup found, its declared declaration, a recorded route
-or a definition-time candidate, or any redeclaration of these) with a
-declaration span inside one. The session certifies such a reference's
+or a definition-time candidate, the using-declaration of any of these that
+is a shadow, or any redeclaration of these) with a declaration span inside
+one. The session certifies such a reference's
 respelling, or its spelling as written, only on that opening's cuts,
 whichever query certifies it (`respell_admissible` and its forms, the
 declarator, dependent-site and template-id queries); a token-pasted name is

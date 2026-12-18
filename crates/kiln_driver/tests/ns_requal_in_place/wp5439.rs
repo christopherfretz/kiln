@@ -1173,3 +1173,113 @@ fn wp5439_written_positions_inside_a_cut_opening() {
         });
     }
 }
+
+/// A directive pair without a guard or stubs certifies nothing between
+/// positions: its retained directive is in no group (its nominee, the
+/// retained `legacy::cl`, is kept), so it is not observed, and one written
+/// at block scope does not refuse the A8 session, as fleet scope admits it.
+#[test]
+fn wp5439_unguarded_pair_joins_no_group() {
+    let main = "namespace legacy { namespace cl { void keep(); } }\n\
+                namespace legacy { struct Moved {}; }\n\
+                int f() { using namespace legacy; using namespace cl; keep(); return 0; }\n";
+    let tree = Tree::new(&[("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let file = ("main.cpp", main);
+            let moved = fe
+                .ast
+                .namespace_defs()
+                .filter(|n| {
+                    fe.ast.decls.get(n.decl).name().as_ident().map(|s| fe.ast.symbols().as_str(s))
+                        == Some("legacy")
+                })
+                .map(|n| n.decl)
+                .nth(1)
+                .unwrap();
+            let new = sym(fe, "mason");
+            let segments = [OpeningWrapSegment {
+                opening: moved,
+                start: None,
+                end: None,
+                side: SplitSide::Moved,
+            }];
+            let path = [sym(fe, "legacy"), sym(fe, "cl")];
+            let build = |opt: &PlacementOptions| {
+                RequalSession::with_split_directive_pair_options(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    (&[moved], &segments),
+                    new,
+                    &[],
+                    SplitDirectivePair {
+                        retained_directive: written_directive(fe, file, "cl;"),
+                        retained: &path,
+                        guard: None,
+                    },
+                    opt,
+                )
+            };
+            build(&PlacementOptions::off()).unwrap_or_else(|e| panic!("{compat}: fleet {e:?}"));
+            let session = build(&a8()).unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            assert!(session.observed_placements().is_empty(), "{compat}");
+        });
+    }
+}
+
+/// What a reference names, beyond what it denotes, can lie inside a cut
+/// opening: the using-declaration that lookup found (the cut moves it, so
+/// `root::g` stops finding it), or a redeclaration of the function it
+/// denotes (the cut keeps it on the retained side). Either makes the
+/// reference a dependent of the cut's group.
+#[test]
+fn wp5439_reference_through_what_it_names() {
+    let main = "namespace ext { int g(); }\nnamespace root { int a2(); }\n\
+                namespace root {\nint a2();\nint a1();\nusing ext::g;\n}\n\
+                int use() { return root::g(); }\nint two() { return root::a2(); }\n";
+    let tree = Tree::new(&[("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let file = ("main.cpp", main);
+            let cut_opening = fe
+                .ast
+                .namespace_defs()
+                .filter(|n| {
+                    fe.ast.decls.get(n.decl).name().as_ident().map(|s| fe.ast.symbols().as_str(s))
+                        == Some("root")
+                })
+                .map(|n| n.decl)
+                .nth(1)
+                .unwrap();
+            let session = RequalSession::with_split_segments_options(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[cut_opening],
+                &split_at(cut_opening, at(fe, file, "using ext::g;")),
+                sym(fe, "moved"),
+                &[],
+                &a8(),
+            )
+            .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let cuts = session.split_cut_observed_placements();
+            let (g, kind, _) = group(&cuts[0]);
+            let references = session.reference_observed_placements();
+            for (marker, what) in
+                [("return root::", "the found using-declaration"), ("return root::a2", "")]
+            {
+                let at = if what.is_empty() {
+                    past(main, "int two() { return root::")
+                } else {
+                    past(main, marker)
+                };
+                let reference = references
+                    .iter()
+                    .find(|o| site(o) == s("main.cpp", at))
+                    .unwrap_or_else(|| panic!("{compat}: {marker} {:?}", sites(references)));
+                assert_eq!(group(reference), (g, kind, ObservedPairRole::Dependent), "{compat}");
+            }
+        });
+    }
+}
