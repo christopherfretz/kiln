@@ -390,4 +390,8 @@ fn alias_converted_info_tracks_written_defaults_and_snap() {
     short.note_alias_converted(spec.ty(), written, converted, one, 1);
     let short_bytes = kiln_snap::to_bytes(&short);
     assert!(kiln_snap::from_bytes::<TypeContext>(&short_bytes).is_err(), "misaligned spelling");
+    let far = ArgListId::new(1_000_000);
+    short.note_alias_converted(spec.ty(), written, converted, far, 1);
+    let far_bytes = kiln_snap::to_bytes(&short);
+    assert!(kiln_snap::from_bytes::<TypeContext>(&far_bytes).is_err(), "spelling out of range");
 }

@@ -893,6 +893,8 @@ template<class... Ts> using pk_outer = pk_t<0, Ts...>;
 using nested_pack = pk_outer<int, long>;
 template<int... Ns> using vp_t = Alt<0, int>;
 using value_pack = vp_t<old::zero, 1>;
+template<class V, class A = decltype(as(value<V>()))> using ign_t = int;
+template<class V> ign_t<V> ignore(V v);
 "
     );
     for compat in [19u32, 22u32] {
@@ -953,5 +955,24 @@ using value_pack = vp_t<old::zero, 1>;
         let kinds = |l| ast.types.args(l).iter().map(|&a| arg_kind(&ast, a)).collect::<Vec<_>>();
         assert_eq!(kinds(sp), ["expr", "expr"], "compat={compat} value_pack spelled");
         assert_eq!(kinds(cv), ["value", "value"], "compat={compat} value_pack converted");
+
+        // A default the alias does not use: its spelled `decltype` operand
+        // is held by the spelled list alone, and is reachable through it.
+        let ign_t = ast.first(find_decl(&ast, "ign_t", DeclKind::TypeAliasTemplate));
+        let d = ast.first(find_decl(&ast, "ignore", DeclKind::FunctionTemplate));
+        let pat = ast.template_info(d).and_then(|i| i.pattern).expect("pattern");
+        let mut specs = Vec::new();
+        collect_alias_specs(&ast, ast.decls.get(pat).ty().expect("type"), ign_t, &mut specs);
+        let info = ast.types.alias_converted_info(specs[0]).expect("ign_t info");
+        let ArgView::Type(dt) = ast.types.args(info.spelled)[1].view() else {
+            panic!("compat={compat} ign_t: a type default");
+        };
+        let TypeView::Decltype { expr, .. } = ast.types.view(dt.ty()) else {
+            panic!("compat={compat} ign_t: a spelled decltype");
+        };
+        assert!(
+            ast.reachable_exprs()[expr.index() as usize],
+            "compat={compat} ign_t: the spelled operand is reachable"
+        );
     }
 }
