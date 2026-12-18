@@ -1070,3 +1070,45 @@ fn list_order_does_not_change_the_answer() {
         });
     }
 }
+
+/// (6) Two respellings the projection accepts and the session refuses when
+/// it certifies the respelled text on the directives' rows: a macro `acme`
+/// is active at both (`#define acme acme` around each directive), so the
+/// new component cannot be written there. In every list order the refusal
+/// names the directive earlier in the unit.
+#[test]
+fn list_order_does_not_change_which_uncertified_respelling_is_named() {
+    let guarded = |text: &str| {
+        text.replace("namespace {", "#define acme acme\nnamespace {")
+            .replace("} }\n", "} }\n#undef acme\n")
+    };
+    let (kbtest, kbtest2) = (guarded(KBTEST), guarded(KBTEST2));
+    let unit = Unit::new(
+        &[
+            ("kb.h", KB),
+            ("kbtest.h", &kbtest),
+            ("kbtest2.h", &kbtest2),
+            ("kbpair.h", KBPAIR),
+            ("late.h", LATE),
+        ],
+        "#include \"kbtest.h\"\n#include \"kbpair.h\"\n#include \"kbtest2.h\"\n#include \"late.h\"\nint main() { return f(legacy::APInt{1}) && g(legacy::APInt{1}) && h(legacy::APInt{1}) && legacy::stays() == 2 ? 0 : 1; }\n",
+    );
+    unit.run(|fx| {
+        let tag = fx.tag();
+        let kbpair = fx.directive("kbpair.h");
+        let first = fx.directive("kbtest.h");
+        let plan = Plan::default()
+            .pair(fx, kbpair, &["legacy"], &["acme"])
+            .stub(fx, kbpair, &["legacy"])
+            .respell(fx, first, (&["acme"], true), &["acme"])
+            .respell(fx, fx.directive("kbtest2.h"), (&["acme"], true), &["acme"]);
+        assert!(plan.lookup(fx).is_ok(), "{tag}");
+        for p in [plan.clone(), plan.reversed()] {
+            assert_eq!(
+                refusal(p.session(fx), first),
+                RequalReason::QualifierIsMacro(fx.sym(&["acme"])[0]),
+                "{tag}"
+            );
+        }
+    });
+}
