@@ -4566,15 +4566,15 @@ mod tests {
     fn respelled_unit() -> RespelledUnit {
         use crate::written_refs::{RefLookup, RefQualifier, RefRole, WrittenRef};
 
+        // Every call gets its own file: tests calling this fixture run in
+        // parallel in one process, and each removes its file once loaded.
+        static SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let src = concat!(
             "namespace legacy { int keep; }\n",
             "namespace legacy { int moved; }\n",
             "namespace other {}\n",
             "using namespace legacy;\n",
         );
-        // Every call gets its own file: tests calling this fixture run in
-        // parallel in one process, and each removes its file once loaded.
-        static SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir()
             .join(format!("kiln-respelled-udir-{}-{serial}.cpp", std::process::id()));
