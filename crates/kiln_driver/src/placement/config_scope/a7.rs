@@ -461,14 +461,16 @@ impl Context<'_> {
     /// variadic or in the prefix, and that has no macro-stack operation.
     fn forwarder(&self, sym: Symbol) -> bool {
         let Some(e) = self.table.entries.get(&sym) else { return false };
-        if e.has_paste {
-            return self.regular(sym);
-        }
         let Some(defs) = self.inputs.definitions.get(&sym) else { return false };
-        e.user_def
-            && !e.platform_def
-            && !e.defined_in_prefix
-            && !self.table.pragma_pushed_or_popped.contains(&sym)
+        let entry = if e.has_paste {
+            self.regular(sym)
+        } else {
+            e.user_def
+                && !e.platform_def
+                && !e.defined_in_prefix
+                && !self.table.pragma_pushed_or_popped.contains(&sym)
+        };
+        entry
             && defs.iter().all(|d| {
                 !d.irregular
                     && d.function == defs[0].function

@@ -609,6 +609,24 @@ fn wp5434_recursive_forwarders() {
     }
 }
 
+/// A chain of forwarders is walked to 32 nested calls.
+#[test]
+fn wp5434_forwarding_depth_limit() {
+    let chain = |levels: usize| {
+        let mut h = "#define NEST_F0(s) s##_Test\n".to_owned();
+        for i in 1..=levels {
+            h.push_str(&format!("#define NEST_F{i}(s) NEST_F{}(s)\n", i - 1));
+        }
+        (guard(&h), edit(&format!("int NEST_F{levels}(Paste);\n")))
+    };
+    let (h, unit) = chain(31);
+    assert_eq!(seen("wp5434-depth-31", &unit, &h, &a57()), a7_only(&["Paste", "Paste_Test"]));
+    let (h, unit) = chain(32);
+    assert_eq!(seen("wp5434-depth-32", &unit, &h, &a57()), unknown_text("edit.cpp:2@23-31"));
+    let c = closure("wp5434-depth-32-closure", &unit, &h, "NEST_F32");
+    assert_eq!(text_sites(&c), vec![((23, 38), Err(PasteUnclosed::IrregularDefinition))]);
+}
+
 // Controls: the answers on the base of WP-5434.
 
 /// A direct paste in the invoked macro: static closure, no assumption.
