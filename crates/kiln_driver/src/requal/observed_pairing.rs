@@ -12,8 +12,8 @@ use std::cmp::Ordering;
 use kiln_ast::DeclId;
 use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::ns_lookup::{
-    BoundarySide, NsRef, NsViewError, SplitDirectivePair, SplitDirectiveRespelling,
-    SplitNamespaceStart, SplitRetainedStub, SplitUsingDirective,
+    BoundarySide, NamespaceLookupAt, NsRef, NsViewError, SplitDirectivePair,
+    SplitDirectiveRespelling, SplitNamespaceStart, SplitRetainedStub, SplitUsingDirective,
 };
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
@@ -184,120 +184,189 @@ pub(super) fn pair_observations(
     Ok(())
 }
 
-/// The groups of the session, and the positions without an observation yet
+/// The groups of a session and the positions without an observation yet
 /// that they name.
-fn plan_groups(
-    session: &RequalSession<'_, '_>,
-    input: &PairingInput<'_, '_>,
-) -> Result<(Vec<Group>, Vec<(Site, Needed)>), SplitSegmentRefusal> {
-    let ast = session.ast;
-    let sm = session.sm;
-    let refuse_at = |at: Option<Loc>, opening: Option<DeclId>, decl: Option<DeclId>| {
-        SplitSegmentRefusal::new(None, opening, at, decl, RequalReason::ObservedPairing)
-    };
-    let site = |at: Loc| sm.offset_of(at);
-    let mut needed: Vec<(Site, Needed)> = Vec::new();
-    let mut need = |s: Site, what: Needed| {
-        if !needed.iter().any(|&(n, _)| n == s) {
-            needed.push((s, what));
+type Plan = (Vec<Group>, Vec<(Site, Needed)>);
+
+/// A directive that may depend on a start of its nominee.
+struct Dependent {
+    site: Site,
+    at: Loc,
+    at_boundary: Option<BoundarySide>,
+    ns: NsRef,
+    decl: Option<DeclId>,
+}
+
+/// Plans the groups of one session.
+struct Planner<'s, 'a, 'c> {
+    session: &'s RequalSession<'a, 'c>,
+    opts: kiln_lex::LexOptions,
+    needed: Vec<(Site, Needed)>,
+}
+
+fn refuse_at(
+    at: Option<Loc>,
+    opening: Option<DeclId>,
+    decl: Option<DeclId>,
+) -> SplitSegmentRefusal {
+    SplitSegmentRefusal::new(None, opening, at, decl, RequalReason::ObservedPairing)
+}
+
+impl Planner<'_, '_, '_> {
+    fn site(&self, at: Loc) -> Option<Site> {
+        self.session.sm.offset_of(at)
+    }
+
+    /// `at`'s site, or the refusal naming `at`, `opening` and `decl`.
+    fn site_or(
+        &self,
+        at: Loc,
+        opening: Option<DeclId>,
+        decl: Option<DeclId>,
+    ) -> Result<Site, SplitSegmentRefusal> {
+        self.site(at).ok_or_else(|| refuse_at(Some(at), opening, decl))
+    }
+
+    fn need(&mut self, site: Site, what: Needed) {
+        if !self.needed.iter().any(|&(n, _)| n == site) {
+            self.needed.push((site, what));
         }
-    };
-    let opts = ast.placement_lex_options.ok_or_else(|| refuse_at(None, None, None))?;
-    // The start of an opening's body (just past its `{` token), live
-    // wherever the opening is, with the `{`'s own position.
-    let body = |opening: DeclId| -> Result<(Site, Site, Loc), SplitSegmentRefusal> {
+    }
+
+    /// The start of an opening's body (just past its `{` token), live
+    /// wherever the opening is, with the `{`'s own site and location.
+    fn body(&self, opening: DeclId) -> Result<(Site, Site, Loc), SplitSegmentRefusal> {
+        let (ast, sm) = (self.session.ast, self.session.sm);
         let def = ast.namespace_def(opening).ok_or_else(|| refuse_at(None, Some(opening), None))?;
         let refuse = || refuse_at(Some(def.lbrace), Some(opening), None);
-        let (body_lo, _) = opening_body_bounds(ast, sm, opts, def).ok_or_else(refuse)?;
-        let body_site = site(body_lo).ok_or_else(refuse)?;
-        let brace_site = site(sm.expansion_loc(def.lbrace)).ok_or_else(refuse)?;
+        let (body_lo, _) = opening_body_bounds(ast, sm, self.opts, def).ok_or_else(refuse)?;
+        let body_site = self.site(body_lo).ok_or_else(refuse)?;
+        let brace_site = self.site(sm.expansion_loc(def.lbrace)).ok_or_else(refuse)?;
         Ok((body_site, brace_site, def.lbrace))
-    };
-    let directive_site = |directive: DeclId| -> Result<(Site, Loc), SplitSegmentRefusal> {
-        let at = ast
+    }
+
+    /// A written directive's site and location.
+    fn directive_site(&self, directive: DeclId) -> Result<(Site, Loc), SplitSegmentRefusal> {
+        let at = self
+            .session
+            .ast
             .decl_extent(directive)
             .map(|ext| ext.full.lo)
             .ok_or_else(|| refuse_at(None, None, Some(directive)))?;
-        let s = site(at).ok_or_else(|| refuse_at(Some(at), None, Some(directive)))?;
-        Ok((s, at))
-    };
-
-    let mut groups = Vec::new();
-
-    // One group per cut opening: its cuts and its body start. Openings that
-    // share their brace (components of `namespace a::b {`) are one opening.
-    let mut opening_groups: Vec<(Site, Group)> = Vec::new();
-    for &(opening, cut) in input.cuts {
-        let (body_site, brace_site, brace) = body(opening)?;
-        let cut_site = site(cut).ok_or_else(|| refuse_at(Some(cut), Some(opening), None))?;
-        let index = if let Some(index) = opening_groups.iter().position(|(s, _)| *s == body_site) {
-            index
-        } else {
-            need(body_site, Needed::Body { opening, brace });
-            let mut group = Group::new(ObservedGroupKind::SplitOpening);
-            group.brace = Some(brace_site);
-            group.add(body_site, ObservedPairRole::Member, Some(brace));
-            opening_groups.push((body_site, group));
-            opening_groups.len() - 1
-        };
-        opening_groups[index].1.add(cut_site, ObservedPairRole::Member, Some(cut));
+        Ok((self.site_or(at, None, Some(directive))?, at))
     }
 
-    // One group per directive pair: the retained directive, its guard and
-    // its retained-nominee stubs.
-    let mut pair_groups = Vec::new();
-    for pair in input.pairs {
-        let (retained, retained_at) = directive_site(pair.retained_directive)?;
-        need(retained, Needed::Directive(pair.retained_directive, retained_at));
-        let mut group = Group::new(ObservedGroupKind::DirectivePair);
-        group.add(retained, ObservedPairRole::Member, Some(retained_at));
-        if let Some(guard) = pair.guard {
-            let guard_site = site(guard.at).ok_or_else(|| refuse_at(Some(guard.at), None, None))?;
-            group.add(guard_site, ObservedPairRole::Member, Some(guard.at));
+    /// One group per cut opening: its cuts and its body start. Openings
+    /// that share their brace (components of `namespace a::b {`) are one
+    /// opening.
+    fn opening_groups(
+        &mut self,
+        cuts: &[(DeclId, Loc)],
+    ) -> Result<Vec<Group>, SplitSegmentRefusal> {
+        let mut groups: Vec<(Site, Group)> = Vec::new();
+        for &(opening, cut) in cuts {
+            let (body_site, brace_site, brace) = self.body(opening)?;
+            let cut_site = self.site_or(cut, Some(opening), None)?;
+            let index = if let Some(index) = groups.iter().position(|(s, _)| *s == body_site) {
+                index
+            } else {
+                self.need(body_site, Needed::Body { opening, brace });
+                let mut group = Group::new(ObservedGroupKind::SplitOpening);
+                group.brace = Some(brace_site);
+                group.add(body_site, ObservedPairRole::Member, Some(brace));
+                groups.push((body_site, group));
+                groups.len() - 1
+            };
+            groups[index].1.add(cut_site, ObservedPairRole::Member, Some(cut));
         }
-        for stub in input.stubs.iter().filter(|s| s.directive == pair.retained_directive) {
-            let stub_site = site(stub.at).ok_or_else(|| refuse_at(Some(stub.at), None, None))?;
-            group.add(stub_site, ObservedPairRole::Member, Some(stub.at));
-        }
-        pair_groups.push(group);
+        Ok(groups.into_iter().map(|(_, g)| g).collect())
     }
 
-    // One group per directive that nominates a namespace the split creates:
-    // the directive and every observed start of that namespace before it.
-    let lookup = session
-        .edited_lookup()
-        .map_err(|reason| SplitSegmentRefusal::new(None, None, None, None, reason))?;
-    let new_paths = destination_paths(lookup).map_err(|_| refuse_at(None, None, None))?;
-    let mut dependents: Vec<(Site, Loc, Option<BoundarySide>, NsRef, Option<DeclId>)> = Vec::new();
-    for directive in input.directives {
-        let Some(&(ns, _)) = new_paths.iter().find(|(_, path)| path.as_slice() == directive.target)
-        else {
-            continue;
-        };
-        let s = site(directive.at).ok_or_else(|| refuse_at(Some(directive.at), None, None))?;
-        dependents.push((s, directive.at, directive.at_boundary, ns, None));
-    }
-    let written = input
-        .pairs
-        .iter()
-        .map(|pair| pair.retained_directive)
-        .chain(input.respellings.iter().map(|r| r.directive));
-    for directive in written {
-        let (s, at) = directive_site(directive)?;
-        need(s, Needed::Directive(directive, at));
-        let ns = lookup
-            .split_directive_nominee(directive)
-            .map_err(|_| refuse_at(Some(at), None, Some(directive)))?;
-        if matches!(ns, NsRef::New(_)) {
-            dependents.push((s, at, None, ns, Some(directive)));
+    /// One group per directive pair: the retained directive, its guard and
+    /// its retained-nominee stubs.
+    fn pair_groups(
+        &mut self,
+        input: &PairingInput<'_, '_>,
+    ) -> Result<Vec<Group>, SplitSegmentRefusal> {
+        let mut groups = Vec::new();
+        for pair in input.pairs {
+            let (retained, retained_at) = self.directive_site(pair.retained_directive)?;
+            self.need(retained, Needed::Directive(pair.retained_directive, retained_at));
+            let mut group = Group::new(ObservedGroupKind::DirectivePair);
+            group.add(retained, ObservedPairRole::Member, Some(retained_at));
+            if let Some(guard) = pair.guard {
+                let guard_site = self.site_or(guard.at, None, None)?;
+                group.add(guard_site, ObservedPairRole::Member, Some(guard.at));
+            }
+            for stub in input.stubs.iter().filter(|s| s.directive == pair.retained_directive) {
+                let stub_site = self.site_or(stub.at, None, Some(stub.directive))?;
+                group.add(stub_site, ObservedPairRole::Member, Some(stub.at));
+            }
+            groups.push(group);
         }
+        Ok(groups)
     }
-    let mut nomination_groups = Vec::new();
-    for (dependent, at, at_boundary, ns, decl) in dependents {
+
+    /// The directives whose nominee is a namespace the split creates: the
+    /// added ones, each pair's retained directive and each respelled one.
+    fn dependents(
+        &mut self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        input: &PairingInput<'_, '_>,
+    ) -> Result<Vec<Dependent>, SplitSegmentRefusal> {
+        let new_paths = destination_paths(lookup).map_err(|_| refuse_at(None, None, None))?;
+        let mut dependents = Vec::new();
+        for directive in input.directives {
+            let Some(&(ns, _)) =
+                new_paths.iter().find(|(_, path)| path.as_slice() == directive.target)
+            else {
+                continue;
+            };
+            dependents.push(Dependent {
+                site: self.site_or(directive.at, None, None)?,
+                at: directive.at,
+                at_boundary: directive.at_boundary,
+                ns,
+                decl: None,
+            });
+        }
+        let written = input
+            .pairs
+            .iter()
+            .map(|pair| pair.retained_directive)
+            .chain(input.respellings.iter().map(|r| r.directive));
+        for directive in written {
+            let (site, at) = self.directive_site(directive)?;
+            self.need(site, Needed::Directive(directive, at));
+            let ns = lookup
+                .split_directive_nominee(directive)
+                .map_err(|_| refuse_at(Some(at), None, Some(directive)))?;
+            if matches!(ns, NsRef::New(_)) {
+                dependents.push(Dependent {
+                    site,
+                    at,
+                    at_boundary: None,
+                    ns,
+                    decl: Some(directive),
+                });
+            }
+        }
+        Ok(dependents)
+    }
+
+    /// The group of `dependent` and every observed start of its nominee
+    /// before it; `None` when what it needs is at its own position or
+    /// encloses it.
+    fn nomination_group(
+        &mut self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        dependent: &Dependent,
+    ) -> Result<Option<Group>, SplitSegmentRefusal> {
+        let (ast, sm) = (self.session.ast, self.session.sm);
+        let at = dependent.at;
         let mut group = Group::new(ObservedGroupKind::Nomination);
-        group.add(dependent, ObservedPairRole::Dependent, Some(at));
-        let mut satisfied_here = false;
-        for start in lookup.split_namespace_starts(ns) {
+        group.add(dependent.site, ObservedPairRole::Dependent, Some(at));
+        for start in lookup.split_namespace_starts(dependent.ns) {
             let (start_at, provider) = match start {
                 SplitNamespaceStart::Reopen { at: cut, .. } => (cut, None),
                 SplitNamespaceStart::Stub { at: stub } => (stub, None),
@@ -305,10 +374,9 @@ fn plan_groups(
                     // An opening that encloses the directive is live wherever
                     // the directive is, before it: the witness shows it.
                     if encloses(ast, sm, opening, at) {
-                        satisfied_here = true;
-                        break;
+                        return Ok(None);
                     }
-                    let (body_site, _, brace) = body(opening)?;
+                    let (body_site, _, brace) = self.body(opening)?;
                     (brace, Some((body_site, Needed::Body { opening, brace })))
                 }
             };
@@ -316,7 +384,7 @@ fn plan_groups(
                 Ordering::Less => true,
                 Ordering::Equal => {
                     matches!(start, SplitNamespaceStart::Reopen { .. })
-                        && at_boundary == Some(BoundarySide::StartsSegment)
+                        && dependent.at_boundary == Some(BoundarySide::StartsSegment)
                 }
                 Ordering::Greater => false,
             };
@@ -325,33 +393,45 @@ fn plan_groups(
             }
             let provider_site = match provider {
                 Some((body_site, what)) => {
-                    need(body_site, what);
+                    self.need(body_site, what);
                     body_site
                 }
-                None => site(start_at).ok_or_else(|| refuse_at(Some(start_at), None, decl))?,
+                None => self.site_or(start_at, None, dependent.decl)?,
             };
-            if provider_site == dependent {
-                satisfied_here = true;
-                break;
+            if provider_site == dependent.site {
+                return Ok(None);
             }
             group.add(provider_site, ObservedPairRole::Provider, Some(start_at));
-        }
-        if satisfied_here {
-            continue;
         }
         if !group.pairs_anything() {
             // The projection resolved the nomination at `at`, so some start
             // precedes it; none that this session observes is a link it
             // cannot name.
-            return Err(refuse_at(Some(at), None, decl));
+            return Err(refuse_at(Some(at), None, dependent.decl));
         }
-        nomination_groups.push(group);
+        Ok(Some(group))
     }
+}
 
-    groups.extend(opening_groups.into_iter().map(|(_, g)| g));
-    groups.extend(pair_groups);
-    groups.extend(nomination_groups);
-    Ok((groups, needed))
+/// The groups of the session, and the positions without an observation yet
+/// that they name.
+fn plan_groups(
+    session: &RequalSession<'_, '_>,
+    input: &PairingInput<'_, '_>,
+) -> Result<Plan, SplitSegmentRefusal> {
+    let opts = session.ast.placement_lex_options.ok_or_else(|| refuse_at(None, None, None))?;
+    let mut planner = Planner { session, opts, needed: Vec::new() };
+    let mut groups = planner.opening_groups(input.cuts)?;
+    groups.extend(planner.pair_groups(input)?);
+    // One group per directive that nominates a namespace the split creates:
+    // the directive and every observed start of that namespace before it.
+    let lookup = session
+        .edited_lookup()
+        .map_err(|reason| SplitSegmentRefusal::new(None, None, None, None, reason))?;
+    for dependent in planner.dependents(lookup, input)? {
+        groups.extend(planner.nomination_group(lookup, &dependent)?);
+    }
+    Ok((groups, planner.needed))
 }
 
 /// Whether `at` lies inside the body of `opening`, in the same entered
@@ -390,7 +470,7 @@ fn dedup_groups(groups: &mut Vec<Group>) {
 
 /// The path of every destination namespace of the projection.
 fn destination_paths(
-    lookup: &kiln_ast::ns_lookup::NamespaceLookupAt<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
 ) -> Result<Vec<(NsRef, Vec<Symbol>)>, NsViewError> {
     let mut out = Vec::new();
     for index in 0..u32::MAX {
