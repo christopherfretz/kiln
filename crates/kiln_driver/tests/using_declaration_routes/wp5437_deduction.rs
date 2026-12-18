@@ -376,5 +376,6 @@ static_assert(sizeof(f(1)) == sizeof(Tag<int>));
     assert_eq!(type_queries(&r), ["type-query@use.cpp:9:22"]);
     let spec = |arg: &str| r.dump.lines().filter(|l| l.contains(&format!("spec=f<{arg}>"))).count();
     assert_eq!(spec("lib::P"), 0, "{}", r.dump);
+    assert!(r.dump.contains("type-query(__is_trivially_equality_comparable) -> "), "{}", r.dump);
     assert!(spec("int") > 0, "{}", r.dump);
 }
