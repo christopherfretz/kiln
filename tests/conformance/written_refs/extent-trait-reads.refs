@@ -353,6 +353,7 @@ keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[0]=false
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[1]=X<Tag<long>>
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[2]=int
 token-less  34:51  type-query -> (none) in=Conv@34:35 spec=Conv@34:35
+token-less  39:44  type-query -> (none) in=EqTriv@39:26 spec=EqTriv@39:26
 token-less  67:43  defaulted-cmp-member[0] -> (builtin) in=X::operator==@67:43 spec=X<Tag<long>>@67:27 how=builtin routes=none
 token-less  67:43  defaulted-cmp-member[0] -> (builtin) in=X::operator==@67:43 spec=X<TagC<long>>@67:27 how=builtin routes=none
 token-less  151:37  converting-ctor -> Name::Name@150:15 in=(anonymous)@151:35 how=member
