@@ -9,9 +9,9 @@ use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitDirectivePair,
-    SplitDirectivePairConflict, SplitNamespaceBinding, SplitOpeningIndependence, SplitSegment,
-    SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
-    is_split_instantiation_backing, split_decl_file_spans,
+    SplitDirectivePairConflict, SplitNamespaceBinding, SplitOpeningIndependence, SplitRetainedStub,
+    SplitRetainedStubRefusal, SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead,
+    SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -790,6 +790,7 @@ fn validate_cut_boundaries(
 #[derive(Clone, Copy)]
 pub(super) struct SplitDirectivePairsInput<'a> {
     pub(super) pairs: &'a [SplitDirectivePair<'a>],
+    pub(super) stubs: &'a [SplitRetainedStub<'a>],
     pub(super) allow_root_and_empty_dest: bool,
 }
 
@@ -869,6 +870,7 @@ pub(super) fn build_split_session<'a, 'c>(
             &effective,
             &mut directive_meta,
         )?);
+        directive_ev.merge(validate_retained_stubs(&session, input.pairs, input.stubs)?);
     }
 
     let lowered: Vec<_> = segments
@@ -877,13 +879,14 @@ pub(super) fn build_split_session<'a, 'c>(
         .collect();
     let build_lookup = || match directive_pairs {
         Some(input) if input.allow_root_and_empty_dest => {
-            NamespaceLookupAt::with_split_directive_pairs(
+            NamespaceLookupAt::with_split_directive_pairs_and_stubs(
                 ast,
                 sm,
                 &lowered,
                 new_root,
                 &directives,
                 input.pairs,
+                input.stubs,
             )
         }
         Some(input) => NamespaceLookupAt::with_split_directive_pair(
@@ -1116,6 +1119,80 @@ fn validate_directive_pair(
         }
         meta.extend(sites);
         evidence.merge(guard_ev);
+    }
+    Ok(evidence)
+}
+
+/// Certifies each retained-nominee stub site in file text (WP-5433): a
+/// live file position outside every macro invocation, a namespace-scope
+/// declaration boundary at file scope, in the directive's file and include
+/// opening, where neither `namespace` nor a path component is an active
+/// macro. The projection checks the path, the order and the effect on
+/// other lookups.
+fn validate_retained_stubs(
+    session: &RequalSession<'_, '_>,
+    pairs: &[SplitDirectivePair<'_>],
+    stubs: &[SplitRetainedStub<'_>],
+) -> Result<SiteEvidence, SplitSegmentRefusal> {
+    use RequalReason as R;
+    use SplitRetainedStubRefusal as S;
+    let ast = session.ast;
+    let sm = session.sm;
+    let mut evidence = SiteEvidence::default();
+    for stub in stubs {
+        let at = stub.at;
+        let directive = stub.directive;
+        let refuse = |reason| {
+            SplitSegmentRefusal::new(
+                None,
+                None,
+                Some(at),
+                Some(directive),
+                R::DirectivePairs(SplitDirectivePairConflict::RetainedStub(directive, reason)),
+            )
+        };
+        if !pairs.iter().any(|pair| pair.retained_directive == directive) {
+            return Err(refuse(S::NoPair));
+        }
+        if !at.is_file() {
+            return Err(refuse(S::MacroSite));
+        }
+        let (file, offset) = sm.offset_of(at).ok_or_else(|| refuse(S::MacroSite))?;
+        let (base, _) = sm.entry_bounds(at).ok_or_else(|| refuse(S::MacroSite))?;
+        let directive_at = ast
+            .decl_extent(directive)
+            .map(|ext| sm.expansion_loc(ext.name.lo))
+            .ok_or_else(|| refuse(S::DifferentOpening))?;
+        if sm.entry_bounds(directive_at).map(|(lo, _)| lo) != Some(base) {
+            return Err(refuse(S::DifferentOpening));
+        }
+        match check_source_site(session, Span::new(at, at), base) {
+            Ok(()) => {}
+            Err(R::InsideMacroInvocation) => return Err(refuse(S::MacroSite)),
+            Err(_) => return Err(refuse(S::NotDeclarationBoundary)),
+        }
+        let (ev, _) = placement_admissible_with_base_and_options(
+            ast,
+            sm,
+            session.pp,
+            file,
+            offset,
+            session.placement_options(),
+        )
+        .map_err(|_| refuse(S::NotDeclarationBoundary))?;
+        if ev.placement.opening != ast.tu {
+            return Err(refuse(S::NotFileScope));
+        }
+        evidence
+            .record(ev, session.placement_options())
+            .map_err(|()| refuse(S::NotDeclarationBoundary))?;
+        for word in
+            std::iter::once(ast.symbols().intern("namespace")).chain(stub.path.iter().copied())
+        {
+            if check_macro(session, word, at).is_err() {
+                return Err(refuse(S::MacroName(word)));
+            }
+        }
     }
     Ok(evidence)
 }

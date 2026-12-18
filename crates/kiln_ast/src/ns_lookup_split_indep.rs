@@ -371,6 +371,26 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             }
             fp.watched_sites.push((*guard_at, ast.tu));
         }
+        // Retained-nominee stub sites (WP-5433), and each name a stub
+        // declares, searched in its holder and that holder's inline set
+        // through the whole unit as the stub's conflict check does.
+        for (stub_at, chain) in self.split.retained_stub_sites() {
+            if !is_file_non_virtual(sm, stub_at) {
+                return Err(());
+            }
+            fp.watched_sites.push((stub_at, ast.tu));
+            let mut holder = NsRef::Real(ast.tu);
+            for &ns in chain {
+                fp.searched.push(SearchedSlot {
+                    ns: holder,
+                    name: ast.decls.get(ns).name(),
+                    kind: LookupKind::All,
+                    limit: LookupLimit::EndOfTu,
+                });
+                fp.record_inline_set(self.split, ast, holder);
+                holder = NsRef::Real(ns);
+            }
+        }
         fp.searched.push(SearchedSlot {
             ns: NsRef::Real(ast.tu),
             name: DeclName::ident(self.new_root),
