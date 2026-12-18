@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind};
+use kiln_ast::decl::DeclKind;
 use kiln_ast::decl_order::token_cmp;
 use kiln_ast::linkage::Linkage;
 use kiln_ast::{Ast, DeclId};
@@ -32,8 +32,8 @@ pub enum StayNominee<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StaySet<'a> {
     /// Declarations of this parse, matched by their entity: any
-    /// declaration whose first declaration or entity key ([`Ast::first`],
-    /// [`Ast::entity_key`]) is that of a listed one.
+    /// declaration whose entity key ([`Ast::entity_key`]) is that of a
+    /// listed one.
     pub decls: &'a [DeclId],
     /// Identity keys, compared with [`decl_identity_key`] of this parse's
     /// declarations under `rename`.
@@ -165,6 +165,11 @@ fn incomplete(ast: &Ast, sm: &SourceManager, pp: &PpRecord) -> Option<StayUnknow
     }
 }
 
+/// Whether `d` names a declaration of `ast` (ids run from 1 to `len`).
+fn is_decl(ast: &Ast, d: DeclId) -> bool {
+    (1..=ast.decls.len()).contains(&(d.index() as usize))
+}
+
 /// One declaration of a staying member.
 struct Hit {
     decl: DeclId,
@@ -178,7 +183,7 @@ struct Walk<'a> {
     ast: &'a Ast,
     sm: &'a SourceManager,
     rename: Option<NamespaceRename<'a>>,
-    /// The entities of [`StaySet::decls`]: first declarations and entity keys.
+    /// The entity keys of [`StaySet::decls`].
     decls: FxHashSet<DeclId>,
     keys: FxHashSet<&'a [u8]>,
     /// Identity keys by entity.
@@ -189,13 +194,8 @@ struct Walk<'a> {
 
 impl<'a> Walk<'a> {
     fn new(ast: &'a Ast, sm: &'a SourceManager, stay: &StaySet<'a>) -> Self {
-        let len = ast.decls.len();
-        let decls = stay
-            .decls
-            .iter()
-            .filter(|d| (d.index() as usize) < len)
-            .flat_map(|&d| [ast.first(d), ast.entity_key(d)])
-            .collect();
+        let decls =
+            stay.decls.iter().filter(|&&d| is_decl(ast, d)).map(|&d| ast.entity_key(d)).collect();
         Self {
             ast,
             sm,
@@ -211,9 +211,7 @@ impl<'a> Walk<'a> {
         let ast = self.ast;
         let nominee = match nominee {
             StayNominee::Decl(d) => {
-                if d.index() as usize >= ast.decls.len()
-                    || ast.decls.get(d).kind() != DeclKind::Namespace
-                {
+                if !is_decl(ast, d) || ast.decls.get(d).kind() != DeclKind::Namespace {
                     return FirstStayDeclaration::Unknown(StayUnknown::NotNamespace);
                 }
                 ast.first(d)
@@ -266,7 +264,8 @@ impl<'a> Walk<'a> {
     }
 
     /// The namespace (primary) that `d` inhabits or is a member of a class
-    /// of, and whether `d` inhabits it directly. `None` for a declaration
+    /// of, and whether `d` inhabits it directly rather than as a member of
+    /// a class or enumeration declared there. `None` for a declaration
     /// in a block or function parameter scope, other than a block-scope
     /// function or `extern` variable, which inhabits the innermost
     /// enclosing namespace ([basic.scope.block], [dcl.meaning.general]/3).
@@ -291,9 +290,10 @@ impl<'a> Walk<'a> {
                     return Some((ast.enclosing_namespace(d), direct));
                 }
                 DeclKind::LinkageSpec | DeclKind::Export => {}
-                // An enumerator, even one an unscoped enumeration declares
-                // in the namespace ([dcl.enum]/11), is declared with its
-                // enumeration, which comes first.
+                // A member of a class stays with its class, and an
+                // enumerator (even one an unscoped enumeration declares in
+                // the namespace, [dcl.enum]/11) with its enumeration; both
+                // are declared before their members.
                 DeclKind::Enum
                 | DeclKind::CXXRecord
                 | DeclKind::ClassTemplateSpecialization
@@ -337,7 +337,7 @@ impl<'a> Walk<'a> {
     /// because it has no key to compare.
     fn matches(&mut self, d: DeclId) -> Option<bool> {
         let ast = self.ast;
-        if self.decls.contains(&ast.first(d)) || self.decls.contains(&ast.entity_key(d)) {
+        if self.decls.contains(&ast.entity_key(d)) {
             return Some(true);
         }
         if self.keys.is_empty() {
@@ -357,11 +357,13 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether a declaration without a key may still be a staying member
-    /// that only a key could name. Exempt are a declaration that declares
-    /// no entity found by name lookup through a namespace, an entity that
-    /// has no key in any parse (internal linkage, an unnamed class), an
-    /// implicit declaration, a friend, and a template specialization or
-    /// instantiated member, whose template is declared before it.
+    /// that only a key could name. Exempt are a declaration of a kind no
+    /// key names (a member function, a field, a using-directive, ...), an
+    /// entity that has no key in any parse (internal linkage, an unnamed
+    /// namespace, an unnamed class or enumeration), the pattern of a
+    /// template, which the template's own declaration stands for, and a
+    /// specialization or instantiation, whose template is declared before
+    /// it.
     fn must_key(&self, d: DeclId) -> bool {
         let ast = self.ast;
         let node = ast.decls.get(d);
@@ -374,6 +376,7 @@ impl<'a> Walk<'a> {
                 | DeclKind::Typedef
                 | DeclKind::TypeAlias
                 | DeclKind::Enum
+                | DeclKind::EnumConstant
                 | DeclKind::CXXRecord
                 | DeclKind::Function
                 | DeclKind::Var
@@ -386,29 +389,19 @@ impl<'a> Walk<'a> {
         ) {
             return false;
         }
+        // An unnamed class or enumeration without a typedef name for linkage
+        // has no name to find; its members are matched by their own keys.
         let first = ast.first(d);
-        if node.has(DeclFlags::IMPLICIT)
-            || node.misc().friend() != FriendKind::None
-            || ast.formal_linkage(d) == Linkage::Internal
+        !(ast.formal_linkage(d) == Linkage::Internal
             || ast.in_anonymous_namespace(d)
+            || node.name().is_empty() && ast.decls.typedef_for_anon(d).is_none()
+            || ast.described_template(d).is_some()
             || [d, first].into_iter().any(|x| {
                 ast.spec_info(x).is_some()
                     || ast.partial_spec_info(x).is_some()
                     || ast.member_spec_info(x).is_some()
                     || ast.templates.instantiated_from_map(x).is_some()
-            })
-        {
-            return false;
-        }
-        // An unnamed class or enumeration without a typedef name for linkage
-        // has no name to find. An unnamed unscoped enumeration with an
-        // enumerator is named for linkage by it, and its enumerators are
-        // found by lookup.
-        if node.name().is_empty() && ast.decls.typedef_for_anon(d).is_none() {
-            return kind == DeclKind::Enum
-                && ast.decls.members(d).any(|m| ast.decls.get(m).kind() == DeclKind::EnumConstant);
-        }
-        true
+            }))
     }
 
     fn hit(&self, d: DeclId) -> Hit {

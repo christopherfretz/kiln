@@ -389,6 +389,29 @@ int legacy::b_second() {{ return 2; }}
         check_position(&by_decl, ("fwd.h", header), ("int a_first", "a_first"), Some(1));
         assert_eq!(by_decl.key, first.key);
     }
+    // A friend in a class template's pattern declares the entity first; the
+    // namespace-scope declaration listed by `DeclId` is not its first
+    // declaration in the redeclaration chain, but is the same entity.
+    let friend = format!(
+        "{LIBRARY}namespace legacy {{
+  template<class T> struct Pal {{ friend int pal_fn(int); }};
+  int pal_fn(int);
+}}
+"
+    );
+    std::fs::write(dir.join("main.cpp"), &friend).unwrap();
+    for compat in [19, 22] {
+        let report = run(&dir, compat, &[], true, |fe| {
+            let listed = declared(fe, &friend, "  int pal_fn", "pal_fn");
+            let set = StaySet { decls: &[listed], ..StaySet::default() };
+            let first =
+                yes(fe.first_stay_declaration(StayNominee::Decl(namespace(fe, &["legacy"])), &set));
+            assert_ne!(first.decl, listed);
+            first
+        });
+        let first = report.value.unwrap();
+        check_position(&first, ("main.cpp", &friend), ("friend int pal_fn", "pal_fn"), None);
+    }
     // A member function body is parsed after the class, so the block-scope
     // declaration in it is created after the later member but comes first
     // in the unit.
@@ -555,6 +578,21 @@ fn refuses_a_declaration_without_a_key() {
     let binding = format!(
         "{LIBRARY}namespace legacy {{ struct P {{ int a, b; }}; auto [pa, pb] = P{{}}; }}\n"
     );
+    let members = format!(
+        "{LIBRARY}template<int... N> struct seq {{}};
+namespace legacy {{
+  struct Zip {{
+    template<int... N> int begin_impl(seq<N...>) const {{ return 0; }}
+    int begin() const {{ return begin_impl(seq<0, 1>{{}}); }}
+  }};
+  template<class T> T *keep(T *p) {{ return p; }}
+}}
+int use_local() {{ struct L {{}} l; return legacy::keep(&l) != nullptr; }}
+"
+    );
+    let dependent = format!(
+        "{LIBRARY}namespace legacy {{ template<bool B> void ptr(void (*)() noexcept(B)) = delete; }}\n"
+    );
     for compat in [19, 22] {
         let plan = plan(&dir, compat);
         let stay = plan.keys(&["s0"]);
@@ -566,6 +604,26 @@ fn refuses_a_declaration_without_a_key() {
         };
         // Matching declarations decide without keys.
         assert_eq!(answer(&dir, compat, &binding, &[], &[]), FirstStayDeclaration::No);
+        // Reduced from real code: a member function template whose
+        // parameter is a pack expansion, and an instantiation of a
+        // function template for a local class, have no key; the member
+        // stays with its class and the instantiation follows its template.
+        assert_eq!(answer(&dir, compat, &members, &[], &stay), FirstStayDeclaration::No);
+        // Reduced from a standard library header: a function template
+        // whose parameter type has a value-dependent exception
+        // specification has no key, and neither has its pattern; the
+        // template is reported.
+        std::fs::write(dir.join("main.cpp"), &dependent).unwrap();
+        let report = run(&dir, compat, &[], true, |fe| {
+            let set = StaySet { keys: &stay, ..StaySet::default() };
+            let answer =
+                fe.first_stay_declaration(StayNominee::Decl(namespace(fe, &["legacy"])), &set);
+            let FirstStayDeclaration::Unknown(StayUnknown::Unkeyable(d)) = answer else {
+                panic!("{answer:?}")
+            };
+            fe.ast.decls.get(d).kind()
+        });
+        assert_eq!(report.value, Some(DeclKind::FunctionTemplate));
         // A declared stayer decides the answer.
         let with_stayer = format!("{binding}namespace legacy {{ int s0(); }}\n");
         let first = yes(answer(&dir, compat, &with_stayer, &[], &stay));
@@ -619,6 +677,32 @@ fn answers_unknown_when_the_unit_is_incomplete() {
             fe.first_stay_declaration(StayNominee::Decl(moved), &set)
         });
         assert_eq!(report.value, Some(unknown(StayUnknown::NotNamespace)));
+        // An id past the unit's declarations is no namespace; the last
+        // declaration of the unit is a valid nominee and member.
+        let last = |tail: &str| {
+            std::fs::write(dir.join("main.cpp"), format!("{stayer}{tail}")).unwrap();
+            run(&dir, compat, &[], true, |fe| {
+                let len = u32::try_from(fe.ast.decls.len()).unwrap();
+                let end = DeclId::new(len);
+                let legacy = StayNominee::Decl(namespace(fe, &["legacy"]));
+                let by_decl = StaySet { decls: &[end], ..StaySet::default() };
+                (
+                    fe.ast.decls.get(end).kind(),
+                    fe.first_stay_declaration(StayNominee::Decl(DeclId::new(len + 1)), &set),
+                    fe.first_stay_declaration(StayNominee::Decl(end), &set),
+                    fe.first_stay_declaration(legacy, &by_decl),
+                )
+            })
+            .value
+            .unwrap()
+        };
+        let (kind, past, end, _) = last("namespace legacy {}\n");
+        assert_eq!(kind, DeclKind::Namespace);
+        assert_eq!(past, unknown(StayUnknown::NotNamespace));
+        assert!(matches!(end, FirstStayDeclaration::Yes(_)), "{end:?}");
+        let (kind, _, _, by_decl) = last("namespace legacy { int last_var; }\n");
+        assert_eq!(kind, DeclKind::Var);
+        assert!(matches!(by_decl, FirstStayDeclaration::Yes(_)), "{by_decl:?}");
     }
 }
 

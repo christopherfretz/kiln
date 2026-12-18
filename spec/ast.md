@@ -24019,8 +24019,9 @@ the namespace still has something to nominate.
   namespace is `Unknown(NotNamespace)`. A key that no namespace of the
   unit has gives `No`: nothing inhabits a namespace the unit never opens.
 - `stay` (`StaySet`) holds `decls`, declarations of this parse matched by
-  entity (first declaration or entity key, so any redeclaration
-  matches), and `keys`, identity keys compared with `decl_identity_key`
+  entity key (`Ast::entity_key`, §4.4, so any redeclaration matches,
+  and so does a friend in a class template's pattern that declared the
+  entity first), and `keys`, identity keys compared with `decl_identity_key`
   of this parse's declarations under the optional `rename` rule. These
   are the key forms of `MovedDeclarations` (§18.16.7).
 
@@ -24068,21 +24069,37 @@ is in `stay` is a hit.
 
 **Unkeyable declarations.** With keys, a declaration whose key cannot be
 made may still be a staying member. The walk answers
-`Unknown(Unkeyable(d))` for the first such declaration that inhabits the
-nominee (or a nested namespace) directly, when no hit is found, unless the
-declaration cannot be a member a key names: it is not a namespace, namespace alias,
-using-declaration, typedef, alias declaration, enumeration, class,
-function, variable, binding or template; or it is implicit, a friend
-(found only by argument-dependent lookup), of internal linkage, in an
-unnamed namespace, an unnamed class or enumeration without a name for
-linkage (an unnamed unscoped enumeration with an enumerator is not
-exempt), or a specialization, partial specialization, member
-specialization or instantiation, whose template is declared before it. A
-member of a class or enumeration never makes the answer `Unknown`: it
-stays with its class or enumeration, which is declared before it. A client that must ask about an
-entity without a key passes its `DeclId`. A `Yes` is never withheld for
-an unkeyable declaration, because the hit is a declaration of a staying
-member whatever the others are.
+`Unknown(Unkeyable(d))` for the first such declaration in creation order
+that inhabits the nominee (or a nested namespace) directly, when no hit
+is found. Exempt are declarations a key cannot name:
+
+- a kind no key names: a member function, a field, a using-directive, a
+  using-enum-declaration, and the like (the kinds that count are
+  namespace, namespace alias, using-declaration, typedef, alias
+  declaration, enumeration, enumerator, class, function, variable,
+  binding and the templates);
+- an entity with no key in any parse: internal linkage, a member of an
+  unnamed namespace, an unnamed class or enumeration without a name for
+  linkage;
+- the pattern of a template: the template's own declaration is walked
+  and must have a key;
+- a specialization, partial specialization, member specialization or
+  instantiation (an instantiation for a local class has no key), whose
+  template is declared before it;
+- a member of a class or enumeration (a member function template whose
+  parameter is a pack expansion has no key): it stays with its class or
+  enumeration, which is declared before it. An unscoped enumerator is
+  matched by its key like any declaration, and its enumeration is the
+  declaration that must have one.
+
+Implicit declarations and friends are not exempt. A client that must ask
+about an entity without a key passes its `DeclId`. A `Yes` is never
+withheld for an unkeyable declaration, because the hit is a declaration
+of a staying member whatever the others are. Some namespace-scope
+declarations of real code have no key: in the GCC 14 `<new>`, the deleted
+`std::launder` overload for a function pointer with a value-dependent
+`noexcept` gives `Unknown(Unkeyable)` for `std`. In four LLVM units
+(below) no declaration under `llvm` was unkeyable.
 
 **Incomplete units.** These come first, in this order, and override a
 hit, because a missing declaration could come before it:
@@ -24110,7 +24127,7 @@ declared and never `No`:
 | case | how it is found |
 |---|---|
 | redeclaration, earlier in a header than the definition | matched by entity; first by unit order |
-| friend declaration inhabiting the nominee | friend's written context and entity namespace |
+| friend declaration inhabiting the nominee, also in a class template's pattern | home through the class; matched by entity key |
 | declaration a macro produced | AST declaration; position at the invocation |
 | inline or nested namespace | home walks the namespace's parents |
 | `extern "C"` member | linkage specification is transparent |
@@ -24128,13 +24145,13 @@ A using-directive in the nominee is not an entity and is not reported.
 memoized; keys are made once per entity and only for declarations in or
 below the nominee, and only when `keys` is non-empty. In a debug build
 with `llvm` as the nominee and one key that matches nothing (every
-declaration under `llvm` keyed), the query took 43 ms on LLVM
-`lib/Support/APInt.cpp` (69k declarations), 48 ms on
-`unittests/Support/KnownBitsTest.cpp` (112k), 0.80 s on
-`lib/IR/Verifier.cpp` (289k) and 1.25 s on
-`lib/Transforms/InstCombine/InstructionCombining.cpp` (401k), and 10 to
-66 ms with an empty set. All four answered `No`: no declaration under
-`llvm` was unkeyable.
+declaration under `llvm` keyed), the query took 47 ms on LLVM
+`lib/Support/APInt.cpp` (69k declarations), 53 ms on
+`unittests/Support/KnownBitsTest.cpp` (112k), 0.8 to 1.3 s on
+`lib/IR/Verifier.cpp` (289k) and 1.3 to 1.5 s on
+`lib/Transforms/InstCombine/InstructionCombining.cpp` (401k) over
+repeated runs on a shared host, and 10 to 66 ms with an empty set. All
+four answered `No`.
 
 The tests are in `using_declaration_routes/stay_declarations.rs`.
 
