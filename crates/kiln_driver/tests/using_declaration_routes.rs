@@ -533,3 +533,5 @@ static_assert(D::sf(2) == 1);
 mod dependent;
 #[path = "using_declaration_routes/directive_witness.rs"]
 mod directive_witness;
+#[path = "using_declaration_routes/wp5436.rs"]
+mod wp5436;

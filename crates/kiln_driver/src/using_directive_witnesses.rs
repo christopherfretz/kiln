@@ -4,12 +4,14 @@
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::exact_map::is_before_in_tu;
-use kiln_ast::ids::DeclId;
+use kiln_ast::expr::TypeTrait;
+use kiln_ast::ids::{DeclId, StmtId};
 use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_ast::stmt::StmtKind;
 use kiln_ast::written_refs::{
     QualLink, QualStep, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup,
     RefRole, RefUdirPath, Route, RouteKind, RouteSetId, RouteState, SpecRefId, SubstKeyId,
-    TokenLessId, TokenLessRole, Unrecorded, WrittenRefId,
+    TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRefId,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
@@ -159,6 +161,8 @@ pub struct UsingDirectiveWitnessIndex<'a> {
     keys: FxHashMap<DeclId, Option<Box<[u8]>>>,
     /// Inhabiting scopes of the directives that nominate each namespace.
     nominators: FxHashMap<DeclId, Vec<DeclId>>,
+    /// The `:` of every expansion statement, once a row needs them.
+    expansion_colons: Option<FxHashSet<Loc>>,
 }
 
 impl std::fmt::Debug for UsingDirectiveWitnessIndex<'_> {
@@ -201,8 +205,11 @@ struct Row<'r> {
     routes: Option<RouteSetId>,
     path: PathEvidence<'r>,
     names: &'r [DeclName],
-    /// Where the lookup ran.
+    /// Where the row's name is, which the scopes of its lookup depend on.
     at: Option<Loc>,
+    /// Where the lookup ran, when that is proven: a lookup there sees only
+    /// the declarations before it.
+    ran_at: Option<Loc>,
     call: Call,
 }
 
@@ -299,7 +306,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 nominators.entry(nominee).or_default().push(holder);
             }
         }
-        Self { ast, sm, moved, keys: FxHashMap::default(), nominators }
+        Self { ast, sm, moved, keys: FxHashMap::default(), nominators, expansion_colons: None }
     }
 
     /// Report every lookup in the unit that reached a moved declaration
@@ -371,6 +378,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 path: PathEvidence::of(refs.ref_udir_path_status(id), refs.ref_udir_path(id)),
                 names: refs.lookup_names(id),
                 at: Some(r.range.lo),
+                ran_at: Some(r.range.lo),
                 call: self.entry_call(id),
             };
             if row.dependent {
@@ -399,6 +407,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 path: PathEvidence::of(ast.spec_udir_path_status(r), ast.spec_udir_path(r)),
                 names: refs.spec_lookup_names(r),
                 at: Some(entry.range.lo),
+                ran_at: Some(entry.range.lo),
                 call: self.entry_call(r.entry),
             };
             self.row(q, &row, &|route| refs.spec_route_selected(r, route));
@@ -427,6 +436,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                     path: PathEvidence::of(ast.subst_udir_path_status(r), ast.subst_udir_path(r)),
                     names: refs.subst_lookup_names(r),
                     at: Some(entry.range.lo),
+                    ran_at: Some(entry.range.lo),
                     call: self.entry_call(r.entry),
                 };
                 self.row(q, &row, &|route| refs.subst_route_selected(r, route));
@@ -438,6 +448,24 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         let ast = self.ast;
         let refs = &ast.written_refs;
         for (id, r) in refs.token_less_entries() {
+            let ran_at = token_less_ran_at(r);
+            match self.anchor(r) {
+                Anchor::No => {}
+                Anchor::Clear => continue,
+                anchor @ (Anchor::Operators(ops) | Anchor::LateOperators(ops)) => {
+                    let early = matches!(anchor, Anchor::Operators(_))
+                        && ran_at.is_some_and(|at| tu_order(self.sm, at, q.at) == TuOrder::Before);
+                    if !early
+                        && ops.iter().any(|&op| self.name_hit(q, DeclName::operator(op), false))
+                    {
+                        q.gap(
+                            Some(DirectiveLookup::TokenLess(id)),
+                            DirectiveWitnessUnknown::ImplicitLookup,
+                        );
+                    }
+                    continue;
+                }
+            }
             let row = Row {
                 lookup: DirectiveLookup::TokenLess(id),
                 entry: None,
@@ -451,6 +479,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 path: PathEvidence::Absent,
                 names: refs.token_less_lookup_names(r),
                 at: Some(r.loc),
+                ran_at,
                 // Range-for `begin`/`end` and structured-binding `get` use
                 // argument-dependent lookup only ([stmt.ranged]/1,
                 // [dcl.struct.bind]/4); the other selections are member or
@@ -474,6 +503,97 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                     || Some(ast.first(ast.strip_shadow(route.found))) == selected
             });
         }
+    }
+
+    /// What the construct of an on-demand anchor row looks up (spec/ast.md
+    /// §18.16.7). An anchor row (`decl-init`, `lambda-capture`,
+    /// `decltype-scope`, `return-init`, `type-query`, `throw-init`,
+    /// `new-init`) records no selection: it is where the construct's
+    /// substitution attempts are placed (§18.15.2). The construct's own
+    /// lookups are class member lookups of constructors, conversion
+    /// functions and destructors ([over.match.ctor], [over.match.copy],
+    /// [over.match.conv], [class.dtor]), which no directive reaches, or
+    /// have rows of their own: its written names, the rows of its
+    /// substitutions and instantiations, its conversion, constructor,
+    /// allocation, structured-binding and range-for rows, and the unit's
+    /// lookups in `std`. Three kinds of construct also look up non-member
+    /// operators without a row: an expansion statement over an iterator
+    /// ([stmt.expand]/5.2), a type trait that forms a comparison or an
+    /// indirection ([`type_query`]), and a deleted defaulted comparison,
+    /// whose subobject comparisons' attempts go to a `decl-init` row at its
+    /// declarator-id (§18.15.2).
+    fn anchor(&mut self, r: &TokenLessSelection) -> Anchor {
+        if r.entity.is_some()
+            || r.found.is_some()
+            || r.how != RefLookup::None
+            || r.routes.is_some()
+            || r.udir.is_some()
+            || r.adl.is_some()
+        {
+            return Anchor::No;
+        }
+        match r.role {
+            // At the `:` of an expansion statement, the iterating form
+            // looks up `+`, `-`, `!=`, `++` and `*` on its iterator.
+            TokenLessRole::DeclInit if self.expansion_colon(r.loc) => {
+                Anchor::Operators(EXPANSION_OPERATORS)
+            }
+            // The row of a function is a defaulted comparison's
+            // (`Sema::attach_cmp_attempts`).
+            TokenLessRole::DeclInit => {
+                self.function_cause(r).map_or(Anchor::Clear, |f| self.comparison(f))
+            }
+            TokenLessRole::LambdaCapture
+            | TokenLessRole::DecltypeScope
+            | TokenLessRole::ReturnInit
+            | TokenLessRole::ThrowInit
+            | TokenLessRole::NewInit => Anchor::Clear,
+            TokenLessRole::TypeQuery => type_query(word_at(self.sm, r.loc)),
+            _ => Anchor::No,
+        }
+    }
+
+    /// The function that caused row `r`, if any.
+    fn function_cause(&self, r: &TokenLessSelection) -> Option<DeclId> {
+        let TokenLessCause::Decl(d) = r.cause else { return None };
+        self.ast.decls.function(d).is_some().then_some(d)
+    }
+
+    /// The operators a defaulted comparison `f` looks up for its subobject
+    /// comparisons, from the class's context ([class.compare.default]): `==`
+    /// for `==` ([class.eq]), `x @ y` with its rewritten candidates for a
+    /// secondary comparison ([class.compare.secondary]), and `<=>`, or the
+    /// `==` and `<` of a synthesized three-way comparison, for `<=>`
+    /// ([class.spaceship]). It may run after a later directive, when the
+    /// comparison is first used, so the row has no position. A function
+    /// that is none of these is read as a lookup of any name.
+    fn comparison(&self, f: DeclId) -> Anchor {
+        use OverloadedOperator as O;
+        let ops: &'static [O] = match self.ast.decls.get(f).name().as_operator() {
+            Some(O::EqualEqual) => &[O::EqualEqual],
+            Some(O::ExclaimEqual) => &[O::ExclaimEqual, O::EqualEqual],
+            Some(O::Less) => &[O::Less, O::Spaceship],
+            Some(O::LessEqual) => &[O::LessEqual, O::Spaceship],
+            Some(O::Greater) => &[O::Greater, O::Spaceship],
+            Some(O::GreaterEqual) => &[O::GreaterEqual, O::Spaceship],
+            Some(O::Spaceship) => &[O::Spaceship, O::EqualEqual, O::Less],
+            _ => return Anchor::No,
+        };
+        Anchor::LateOperators(ops)
+    }
+
+    /// Whether `loc` is the `:` of an expansion statement.
+    fn expansion_colon(&mut self, loc: Loc) -> bool {
+        let stmts = &self.ast.stmts;
+        self.expansion_colons
+            .get_or_insert_with(|| {
+                (0..=stmts.len())
+                    .filter_map(|i| StmtId::try_new(u32::try_from(i).ok()?))
+                    .filter(|&s| stmts.get(s).kind() == StmtKind::CXXExpansionStmt)
+                    .map(|s| stmts.expansion_data(s).colon)
+                    .collect()
+            })
+            .contains(&loc)
     }
 
     /// A dependent entry: its definition-time candidates are bound, and
@@ -644,7 +764,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         if !matches!(self.qualifier(row), Qualifier::None | Qualifier::Unknown) {
             return;
         }
-        if !self.sees(q, row.context) {
+        if !self.sees(q, row) {
             return;
         }
         let routes = refs.routes_of(set);
@@ -659,7 +779,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             }
             if self
                 .home_namespace(route.found)
-                .is_some_and(|home| self.scope_stops_first(q, row.context, home))
+                .is_some_and(|home| self.scope_stops_first(q, row, home))
             {
                 return;
             }
@@ -841,7 +961,8 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 _ if (row.call == Call::Name && ignores_classes) || declared.is_empty() => {}
                 _ => return false,
             }
-            cur = ast.decls.lexical_ctx(d);
+            let Ok(next) = self.lookup_parent(d, row.at) else { return false };
+            cur = next;
         }
         false
     }
@@ -896,7 +1017,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     fn name_stops_first(&self, q: &Query, row: &Row<'_>, name: DeclName) -> bool {
         let ast = self.ast;
         let Some(at) = row.at else { return false };
-        let Some((lexical, seeing)) = self.lookup_scopes(q, row.context) else { return false };
+        let Some((lexical, seeing)) = self.lookup_scopes(q, row) else { return false };
         if seeing.is_empty() {
             return true;
         }
@@ -947,9 +1068,12 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// so a specialization's row is placed at its written entry. A
     /// complete-class context cannot hold a namespace-scope directive, and
     /// a lookup outside a block cannot see the block's directive.
+    ///
+    /// A token-less selection outside a template runs where its construct
+    /// is, except the ones whose lookups may run later
+    /// ([`token_less_ran_at`]).
     fn before_directive(&self, q: &Query, row: &Row<'_>) -> bool {
-        let Some(id) = row.entry else { return false };
-        tu_order(self.sm, self.ast.written_refs.get(id).range.lo, q.at) == TuOrder::Before
+        row.ran_at.is_some_and(|at| tu_order(self.sm, at, q.at) == TuOrder::Before)
     }
 
     /// A name after `.` or `->` is looked up in the object's class. Only a
@@ -976,7 +1100,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             Qualifier::Class => false,
             Qualifier::Namespace(ns) => self.qualified_sees(q, ns),
             Qualifier::Unknown => true,
-            Qualifier::None => !self.scope_stops_first(q, row.context, home),
+            Qualifier::None => !self.scope_stops_first(q, row, home),
         };
         if !possible {
             return None;
@@ -1250,9 +1374,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         out
     }
 
-    /// Whether an unqualified lookup from `context` that found a
-    /// declaration of namespace `home` stopped before any scope where the
-    /// directive's names appear.
+    /// Whether the row's unqualified lookup, which found a declaration of
+    /// namespace `home`, stopped before any scope where the directive's
+    /// names appear.
     ///
     /// Lookup stops at the first scope with a declaration. A declaration
     /// that lookup found existed then and is a member of `home`'s scope and
@@ -1260,7 +1384,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// lookup, and every scope of the lookup that can follow the directive
     /// strictly encloses it, the lookup stopped there first
     /// ([basic.lookup.unqual], [namespace.udir]/2).
-    fn scope_stops_first(&self, q: &Query, context: Option<DeclId>, home: DeclId) -> bool {
+    fn scope_stops_first(&self, q: &Query, row: &Row<'_>, home: DeclId) -> bool {
         let ast = self.ast;
         let mut visible = vec![home];
         let mut ns = home;
@@ -1269,7 +1393,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             visible.push(parent);
             ns = parent;
         }
-        let Some((lexical, seeing)) = self.lookup_scopes(q, context) else { return false };
+        let Some((lexical, seeing)) = self.lookup_scopes(q, row) else { return false };
         if seeing.is_empty() {
             return true;
         }
@@ -1279,24 +1403,20 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             .any(|&s| seeing.iter().all(|&h| self.strictly_encloses(h, s)))
     }
 
-    /// Whether an unqualified lookup from `context` can follow the
-    /// directive.
-    fn sees(&self, q: &Query, context: Option<DeclId>) -> bool {
-        self.lookup_scopes(q, context).is_none_or(|(_, seeing)| !seeing.is_empty())
+    /// Whether the row's unqualified lookup can follow the directive.
+    fn sees(&self, q: &Query, row: &Row<'_>) -> bool {
+        self.lookup_scopes(q, row).is_none_or(|(_, seeing)| !seeing.is_empty())
     }
 
-    /// The lexical scopes of an unqualified lookup from `context`, inner
-    /// first, and the scopes of the lookup that can follow the directive.
-    /// `None` when the walk did not reach the translation unit.
-    fn lookup_scopes(
-        &self,
-        q: &Query,
-        context: Option<DeclId>,
-    ) -> Option<(Vec<DeclId>, Vec<DeclId>)> {
+    /// The scopes of the row's unqualified lookup, inner first
+    /// ([`Self::lookup_parent`]), and the scopes of the lookup that can
+    /// follow the directive. `None` when the walk did not reach the
+    /// translation unit.
+    fn lookup_scopes(&self, q: &Query, row: &Row<'_>) -> Option<(Vec<DeclId>, Vec<DeclId>)> {
         let ast = self.ast;
         let mut lexical = Vec::new();
         let mut seeing = Vec::new();
-        let mut cur = context;
+        let mut cur = row.context;
         for _ in 0..MAX_WALK {
             let Some(d) = cur else { break };
             lexical.push(self.scope_of(d));
@@ -1309,7 +1429,7 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
                 }
                 semantic = ast.semantic_parent(s);
             }
-            cur = ast.decls.lexical_ctx(d);
+            cur = self.lookup_parent(d, row.at).ok()?;
         }
         if cur.is_some() {
             return None;
@@ -1321,6 +1441,51 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             seeing.push(ast.tu);
         }
         Some((lexical, seeing))
+    }
+
+    /// The scope that an unqualified lookup at `at` searches after the
+    /// scope of `d`, which encloses `at`: the lexical parent, except after
+    /// the qualified declarator-id of a declaration at namespace scope.
+    /// The names after it (parameters, trailing return type, default
+    /// arguments, member initializers and body, or a static data member's
+    /// initializer) are looked up in the scope it names and that scope's
+    /// enclosing scopes, which include the lexical ones ([basic.lookup.unqual]/1,
+    /// [class.mfct]/1, [class.static.data]/3, [namespace.memdef]/2). Its
+    /// leading decl-specifiers and the qualifier itself are not after it.
+    /// The same holds in a class defined with a qualified class-head-name.
+    /// A friend declaration is lexically in its class ([class.friend]/7)
+    /// and keeps the lexical walk. `Err` when the order of `at` and the
+    /// declarator-id is not proven.
+    fn lookup_parent(&self, d: DeclId, at: Option<Loc>) -> Result<Option<DeclId>, Unproven> {
+        let ast = self.ast;
+        let lexical = ast.decls.lexical_ctx(d);
+        if ast.decl_qualifier(d).is_none() || !lexical.is_some_and(|l| self.at_namespace_scope(l)) {
+            return Ok(lexical);
+        }
+        let Some(at) = at else { return Err(Unproven) };
+        match tu_order(self.sm, ast.decls.get(d).loc(), at) {
+            TuOrder::Before => ast.semantic_parent(d).map(Some).ok_or(Unproven),
+            TuOrder::After => Ok(lexical),
+            TuOrder::Unknown => Err(Unproven),
+        }
+    }
+
+    /// Whether lexical context `l` is a namespace scope, looking through
+    /// linkage specifications and `export` declarations.
+    fn at_namespace_scope(&self, l: DeclId) -> bool {
+        let ast = self.ast;
+        let mut l = l;
+        for _ in 0..MAX_WALK {
+            match ast.decls.get(l).kind() {
+                DeclKind::Namespace | DeclKind::TranslationUnit => return true,
+                DeclKind::LinkageSpec | DeclKind::Export => {
+                    let Some(parent) = ast.decls.lexical_ctx(l) else { return false };
+                    l = parent;
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn scope_of(&self, d: DeclId) -> DeclId {
@@ -1475,6 +1640,202 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     }
 }
 
+/// An order or scope that could not be proven.
+#[derive(Debug)]
+struct Unproven;
+
+/// What the construct of an on-demand anchor row looks up.
+#[derive(Clone, Copy)]
+enum Anchor {
+    /// Not an anchor row: the row is read as a lookup.
+    No,
+    /// No lookup without a row of its own can use a directive.
+    Clear,
+    /// The non-member lookups of these operators run without a row, where
+    /// the row's construct is.
+    Operators(&'static [OverloadedOperator]),
+    /// The same, at a position that is not proven.
+    LateOperators(&'static [OverloadedOperator]),
+}
+
+/// The operators an iterating expansion statement uses on its iterator:
+/// `begin + i`, `begin - begin` and `end - begin`, `begin + i != end` (or
+/// a rewritten `==`), `++begin` and `*iter` ([stmt.expand]/5.2).
+const EXPANSION_OPERATORS: &[OverloadedOperator] = &[
+    OverloadedOperator::Plus,
+    OverloadedOperator::Minus,
+    OverloadedOperator::ExclaimEqual,
+    OverloadedOperator::EqualEqual,
+    OverloadedOperator::PlusPlus,
+    OverloadedOperator::Star,
+];
+
+/// The lookups of a `type-query` row's operator or trait keyword.
+/// `sizeof`, `alignof`, `typeid` and the like complete and instantiate
+/// types, whose lookups have rows. The cleared traits read types and
+/// classes, or form an initialization, assignment or destruction, which
+/// look up constructors, conversion functions, assignment operators and
+/// destructors as class members only, and `=` has no non-member
+/// candidates ([over.match.oper]/3.2). The comparison traits look up
+/// their non-member operators from the translation unit, and so do
+/// `__is_invocable` and `__is_nothrow_invocable` for the `*t1` of a
+/// pointer to member whose object is not of its class ([func.require]/1.3,
+/// /1.6). Any other keyword is read as a lookup of any name.
+#[allow(clippy::too_many_lines)] // One line per trait.
+fn type_query(word: Option<&str>) -> Anchor {
+    let Some(word) = word else { return Anchor::No };
+    if matches!(
+        word,
+        "sizeof"
+            | "alignof"
+            | "_Alignof"
+            | "__alignof"
+            | "__alignof__"
+            | "__datasizeof"
+            | "vec_step"
+            | "typeid"
+    ) {
+        return Anchor::Clear;
+    }
+    let Some(t) = TypeTrait::from_name(word) else { return Anchor::No };
+    let operator = match t {
+        TypeTrait::IsTriviallyEqualityComparable => "==",
+        TypeTrait::LtSynthesizesFromSpaceship => "<",
+        TypeTrait::LeSynthesizesFromSpaceship => "<=",
+        TypeTrait::GtSynthesizesFromSpaceship => ">",
+        TypeTrait::GeSynthesizesFromSpaceship => ">=",
+        TypeTrait::IsInvocable | TypeTrait::IsNothrowInvocable => "*",
+        // Each of these is listed, so that a new trait gets a decision.
+        TypeTrait::HasNothrowAssign
+        | TypeTrait::HasNothrowConstructor
+        | TypeTrait::HasNothrowCopy
+        | TypeTrait::HasNothrowMoveAssign
+        | TypeTrait::HasTrivialAssign
+        | TypeTrait::HasTrivialDefaultConstructor
+        | TypeTrait::HasTrivialCopy
+        | TypeTrait::HasTrivialDestructor
+        | TypeTrait::HasTrivialMoveAssign
+        | TypeTrait::HasTrivialMoveConstructor
+        | TypeTrait::HasUniqueObjectRepresentations
+        | TypeTrait::HasVirtualDestructor
+        | TypeTrait::IsAbstract
+        | TypeTrait::IsAggregate
+        | TypeTrait::IsArithmetic
+        | TypeTrait::IsArray
+        | TypeTrait::IsBoundedArray
+        | TypeTrait::IsClass
+        | TypeTrait::IsCompleteType
+        | TypeTrait::IsCompound
+        | TypeTrait::IsConst
+        | TypeTrait::IsDestructible
+        | TypeTrait::IsEmpty
+        | TypeTrait::IsEnum
+        | TypeTrait::IsFinal
+        | TypeTrait::IsFloatingPoint
+        | TypeTrait::IsFunction
+        | TypeTrait::IsFundamental
+        | TypeTrait::IsIntegral
+        | TypeTrait::IsLiteral
+        | TypeTrait::IsLiteralType
+        | TypeTrait::IsLvalueReference
+        | TypeTrait::IsMemberFunctionPointer
+        | TypeTrait::IsMemberObjectPointer
+        | TypeTrait::IsMemberPointer
+        | TypeTrait::IsNothrowDestructible
+        | TypeTrait::IsNullptr
+        | TypeTrait::IsObject
+        | TypeTrait::IsPod
+        | TypeTrait::IsPointer
+        | TypeTrait::IsPolymorphic
+        | TypeTrait::IsReference
+        | TypeTrait::IsReferenceable
+        | TypeTrait::IsRvalueReference
+        | TypeTrait::IsScalar
+        | TypeTrait::IsScopedEnum
+        | TypeTrait::IsSigned
+        | TypeTrait::IsStandardLayout
+        | TypeTrait::IsTrivial
+        | TypeTrait::IsTriviallyCopyable
+        | TypeTrait::IsTriviallyDestructible
+        | TypeTrait::IsTriviallyRelocatable
+        | TypeTrait::IsUnboundedArray
+        | TypeTrait::IsUnion
+        | TypeTrait::IsUnsigned
+        | TypeTrait::IsVoid
+        | TypeTrait::IsVolatile
+        | TypeTrait::CanPassInRegs
+        | TypeTrait::IsBitwiseCloneable
+        | TypeTrait::IsImplicitLifetime
+        | TypeTrait::IsCppTriviallyRelocatable
+        | TypeTrait::IsBaseOf
+        | TypeTrait::IsVirtualBaseOf
+        | TypeTrait::IsSame
+        | TypeTrait::IsSameAs
+        | TypeTrait::IsAssignable
+        | TypeTrait::IsConvertible
+        | TypeTrait::IsConvertibleTo
+        | TypeTrait::IsLayoutCompatible
+        | TypeTrait::IsNothrowAssignable
+        | TypeTrait::IsNothrowConvertible
+        | TypeTrait::IsPointerInterconvertibleBaseOf
+        | TypeTrait::IsTriviallyAssignable
+        | TypeTrait::ReferenceBindsToTemporary
+        | TypeTrait::ReferenceConstructsFromTemporary
+        | TypeTrait::ReferenceConvertsFromTemporary
+        | TypeTrait::IsConstructible
+        | TypeTrait::IsNothrowConstructible
+        | TypeTrait::IsTriviallyConstructible
+        | TypeTrait::ArrayRank
+        | TypeTrait::ArrayExtent
+        | TypeTrait::IsLvalueExpr
+        | TypeTrait::IsRvalueExpr
+        | TypeTrait::TypesCompatible
+        | TypeTrait::IsStructural
+        | TypeTrait::StructuredBindingSize => return Anchor::Clear,
+    };
+    operator_names(operator).map_or(Anchor::No, Anchor::Operators)
+}
+
+/// The identifier or keyword spelled at `loc`.
+fn word_at(sm: &SourceManager, loc: Loc) -> Option<&str> {
+    let (file, offset) = sm.offset_of(sm.spelling_loc(loc))?;
+    let text = sm.text(file).get(offset as usize..)?;
+    let end = text.find(|c: char| c != '_' && !c.is_ascii_alphanumeric()).unwrap_or(text.len());
+    (end > 0).then(|| &text[..end])
+}
+
+/// Where a token-less selection's lookups ran, when proven: at its
+/// construct, for a selection outside any template whose lookups run as the
+/// construct is parsed. A defaulted comparison's member comparisons are
+/// formed when it is defined ([class.compare.default]), a closure's
+/// special members when they are used, and a coroutine's promise and
+/// final-suspend lookups at the end of its body, so those have none.
+fn token_less_ran_at(r: &TokenLessSelection) -> Option<Loc> {
+    let in_place = matches!(
+        r.role,
+        TokenLessRole::RangeBegin
+            | TokenLessRole::RangeEnd
+            | TokenLessRole::RangeNe
+            | TokenLessRole::RangeInc
+            | TokenLessRole::RangeDeref
+            | TokenLessRole::TupleSize
+            | TokenLessRole::TupleElement
+            | TokenLessRole::Get
+            | TokenLessRole::ConversionFunction
+            | TokenLessRole::ConvertingCtor
+            | TokenLessRole::BuiltinConversion
+            | TokenLessRole::ConditionalArm
+            | TokenLessRole::SelectedCtor
+            | TokenLessRole::DeclInit
+            | TokenLessRole::DecltypeScope
+            | TokenLessRole::ReturnInit
+            | TokenLessRole::TypeQuery
+            | TokenLessRole::ThrowInit
+            | TokenLessRole::NewInit
+    );
+    (in_place && r.spec.is_none() && !r.is_dependent()).then_some(r.loc)
+}
+
 /// The order of two locations in the translation unit's token stream.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TuOrder {
@@ -1600,4 +1961,87 @@ fn cached_key<'k>(
     d: DeclId,
 ) -> Option<&'k [u8]> {
     cache.entry(d).or_insert_with(|| decl_identity_key(ast, sm, d, rename)).as_deref()
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_ast::names::{DeclName, OverloadedOperator as O};
+    use kiln_ast::written_refs::{RefLookup, TokenLessCause, TokenLessRole, TokenLessSelection};
+
+    use super::{Anchor, MovedDeclarations, UsingDirectiveWitnessIndex};
+    use crate::front_end::{FrontEndOptions, run_front_end};
+
+    /// The operators a `decl-init` row caused by each function looks up
+    /// without a row: a defaulted comparison's by its operator, and any name
+    /// (`None`) for a function that is no comparison. Kiln makes a
+    /// function's `decl-init` row only for a defaulted comparison
+    /// (`Sema::attach_cmp_attempts`), so this pins the other arm directly.
+    #[test]
+    fn decl_init_anchor_of_a_function() {
+        let source = "struct W {};
+bool operator==(W, W); bool operator!=(W, W); bool operator<(W, W); bool operator<=(W, W);
+bool operator>(W, W); bool operator>=(W, W); int operator<=>(W, W);
+W operator+(W, W); bool operator!(W); W &operator*(W); int g(W);
+";
+        let dir = std::env::temp_dir().join(format!("kiln-wp5436-cmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cmp.cpp");
+        std::fs::write(&file, source).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let options = FrontEndOptions { written_refs: true, ..Default::default() };
+        let report = run_front_end("kiln++", &args, options, |fe| {
+            let ast = fe.ast;
+            let mut index =
+                UsingDirectiveWitnessIndex::new(ast, fe.sm, MovedDeclarations::Decls(&[]));
+            let mut anchor = |name: DeclName| {
+                let f = ast.lookup_local(ast.tu, name).iter().next().unwrap();
+                let row = TokenLessSelection {
+                    cause: TokenLessCause::Decl(f),
+                    loc: ast.decls.get(f).loc(),
+                    holder: Some(f),
+                    spec: None,
+                    entity: None,
+                    found: None,
+                    udir: None,
+                    adl: None,
+                    routes: None,
+                    index: 0,
+                    role: TokenLessRole::DeclInit,
+                    how: RefLookup::None,
+                    flags: 0,
+                };
+                match index.anchor(&row) {
+                    Anchor::LateOperators(ops) => Some(ops.to_vec()),
+                    Anchor::No => None,
+                    Anchor::Clear => panic!("cleared"),
+                    Anchor::Operators(_) => panic!("positioned"),
+                }
+            };
+            let cmp = [
+                (O::EqualEqual, &[O::EqualEqual][..]),
+                (O::ExclaimEqual, &[O::ExclaimEqual, O::EqualEqual]),
+                (O::Less, &[O::Less, O::Spaceship]),
+                (O::LessEqual, &[O::LessEqual, O::Spaceship]),
+                (O::Greater, &[O::Greater, O::Spaceship]),
+                (O::GreaterEqual, &[O::GreaterEqual, O::Spaceship]),
+                (O::Spaceship, &[O::Spaceship, O::EqualEqual, O::Less]),
+            ];
+            for (op, ops) in cmp {
+                assert_eq!(anchor(DeclName::operator(op)).as_deref(), Some(ops), "{op:?}");
+            }
+            for op in [O::Plus, O::Exclaim, O::Star] {
+                assert_eq!(anchor(DeclName::operator(op)), None, "{op:?}");
+            }
+            let g = DeclName::ident(ast.symbols().get("g").unwrap());
+            assert_eq!(anchor(g), None);
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
