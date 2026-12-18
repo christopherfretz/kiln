@@ -4105,8 +4105,55 @@ mod tests {
         unwritten: DeclId,
     }
 
-    fn respelled_unit() -> RespelledUnit {
+    /// A written `using namespace` of `nominee` at file scope, with its
+    /// `(full, name)` extent when it is written in the file.
+    fn directive_decl(
+        ast: &mut Ast,
+        nominee: DeclId,
+        extent: Option<(Span, Span)>,
+        loc: Loc,
+    ) -> DeclId {
         use crate::decl::{DeclMisc, NewDecl, Payload};
+        let tu = ast.tu;
+        let d = ast.decls.push(
+            NewDecl {
+                kind: DeclKind::UsingDirective,
+                flags: DeclFlags::empty(),
+                misc: DeclMisc::default(),
+                name: DeclName::EMPTY,
+                ctx: Some(tu),
+                loc,
+                ty: None,
+            },
+            Payload::None(crate::ids::RawId::raw(nominee)),
+        );
+        // The unwritten directive is not a member: its unknown text would
+        // leave every lookup in the unit unanswerable.
+        let Some((full, name)) = extent else { return d };
+        if ast.decls.member_list(tu).is_some() {
+            ast.decls.append_member(tu, d);
+        }
+        ast.decl_extents.set(d, DeclExtent { full, name, ..DeclExtent::default() });
+        d
+    }
+
+    fn respell<'s>(
+        directive: DeclId,
+        written: &'s [Symbol],
+        target: &'s [Symbol],
+    ) -> SplitDirectiveRespelling<'s> {
+        SplitDirectiveRespelling { directive, written, rooted: true, target }
+    }
+
+    fn both<'s>(
+        (directive, copy): (DeclId, DeclId),
+        written: &'s [Symbol],
+        target: &'s [Symbol],
+    ) -> [SplitDirectiveRespelling<'s>; 2] {
+        [respell(directive, written, target), respell(copy, written, target)]
+    }
+
+    fn respelled_unit() -> RespelledUnit {
         use crate::written_refs::{RefLookup, RefQualifier, RefRole, WrittenRef};
 
         let src = concat!(
@@ -4167,39 +4214,11 @@ mod tests {
         }
         let at = line(3);
         let (name_lo, name_hi) = (loc_off(at + 16), loc_off(at + 22));
-        let mut directive_decl = |extent: bool| {
-            let d = ast.decls.push(
-                NewDecl {
-                    kind: DeclKind::UsingDirective,
-                    flags: DeclFlags::empty(),
-                    misc: DeclMisc::default(),
-                    name: DeclName::EMPTY,
-                    ctx: Some(tu),
-                    loc: name_lo,
-                    ty: None,
-                },
-                Payload::None(crate::ids::RawId::raw(retained)),
-            );
-            // The unwritten directive is not a member: its unknown text
-            // would leave every lookup in the unit unanswerable.
-            if extent && ast.decls.member_list(tu).is_some() {
-                ast.decls.append_member(tu, d);
-            }
-            if extent {
-                ast.decl_extents.set(
-                    d,
-                    DeclExtent {
-                        full: Span::new(loc_off(at), loc_off(at + 23)),
-                        name: Span::new(name_lo, name_hi),
-                        ..DeclExtent::default()
-                    },
-                );
-            }
-            d
-        };
-        let directive = directive_decl(true);
-        let copy = directive_decl(true);
-        let unwritten = directive_decl(false);
+        let full = Span::new(loc_off(at), loc_off(at + 23));
+        let name = Span::new(name_lo, name_hi);
+        let directive = directive_decl(&mut ast, retained, Some((full, name)), name_lo);
+        let copy = directive_decl(&mut ast, retained, Some((full, name)), name_lo);
+        let unwritten = directive_decl(&mut ast, retained, None, name_lo);
         ast.add_using_directive(tu, retained);
         ast.written_refs.push(WrittenRef {
             range: Span::new(name_lo, name_hi),
@@ -4231,20 +4250,6 @@ mod tests {
             ([sym("acme")], [sym("legacy")], [sym("other")], [sym("nope")]);
         let segments =
             [SplitSegment { opening: unit.moved, start: None, end: None, side: SplitSide::Moved }];
-        fn respell<'s>(
-            directive: DeclId,
-            written: &'s [Symbol],
-            target: &'s [Symbol],
-        ) -> SplitDirectiveRespelling<'s> {
-            SplitDirectiveRespelling { directive, written, rooted: true, target }
-        }
-        fn both<'s>(
-            (directive, copy): (DeclId, DeclId),
-            written: &'s [Symbol],
-            target: &'s [Symbol],
-        ) -> [SplitDirectiveRespelling<'s>; 2] {
-            [respell(directive, written, target), respell(copy, written, target)]
-        }
         let pair = (unit.directive, unit.copy);
         let build = |respellings: &[SplitDirectiveRespelling<'_>]| {
             NamespaceLookupAt::with_respelled_split_segments(
@@ -4258,7 +4263,8 @@ mod tests {
             )
         };
         let refused = |respellings: &[SplitDirectiveRespelling<'_>]| {
-            build(respellings).err().expect("respelling refused")
+            let Err(err) = build(respellings) else { panic!("respelling accepted") };
+            err
         };
         let invalid = NsViewError::InvalidDirectiveRespelling;
 

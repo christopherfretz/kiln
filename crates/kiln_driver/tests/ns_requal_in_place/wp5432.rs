@@ -78,8 +78,10 @@ fn row(
         .written_refs
         .iter()
         .find(|(_, r)| r.role == role && fe.sm.offset_of(fe.sm.expansion_loc(r.range.lo)) == want)
-        .map(|(id, _)| id)
-        .unwrap_or_else(|| panic!("missing {role:?} row at {token} of {needle:?} in {name}"))
+        .map_or_else(
+            || panic!("missing {role:?} row at {token} of {needle:?} in {name}"),
+            |(id, _)| id,
+        )
 }
 
 /// The written using-directives of file `name`, in declaration order.
@@ -122,7 +124,7 @@ fn segments(fe: &FrontEnd<'_, '_>, files: &[&str]) -> (Vec<DeclId>, Vec<OpeningW
 }
 
 /// The respelling of `directive` to `::acme` (or `written`).
-fn to_acme<'s>(directive: DeclId, acme: &'s [Symbol]) -> SplitDirectiveRespelling<'s> {
+fn to_acme(directive: DeclId, acme: &[Symbol]) -> SplitDirectiveRespelling<'_> {
     SplitDirectiveRespelling { directive, written: acme, rooted: true, target: acme }
 }
 
@@ -150,12 +152,12 @@ fn refusal(
     result: Result<RequalSession<'_, '_>, SplitSegmentRefusal>,
     decl: DeclId,
 ) -> RequalReason {
-    let refusal = result.err().expect("the respelled session is refused");
+    let Some(refusal) = result.err() else { panic!("the respelled session is accepted") };
     assert_eq!(refusal.decl, Some(decl), "{refusal:?}");
     refusal.reason
 }
 
-/// The kiln_ast split lookup of the same projection.
+/// The `kiln_ast` split lookup of the same projection.
 fn ast_lookup<'a, 'c>(
     fe: &'a FrontEnd<'a, 'c>,
     moved: &[&str],
