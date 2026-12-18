@@ -2323,12 +2323,13 @@ impl Sema<'_, '_> {
     /// up non-member operators, which no row of their own records: `==`
     /// for `__is_trivially_equality_comparable`, the relational operator
     /// and `<=>` for a `__builtin_*_synthesizes_from_spaceship` trait, and
-    /// `*` on the object of an `__is_invocable` pointer to member. The
-    /// witness query reads the row as those lookups (spec/ast.md §18.16.7,
-    /// WP-5437), so it is made whether or not keys are recorded. Where the
-    /// row would have no key (partial specialization matching, or an
-    /// enclosing row with the same key), it is keyed by the innermost
-    /// instantiation frame's entity instead, so it has no position.
+    /// `*` on the object of a pointer to member for `__is_invocable` and
+    /// `__builtin_invoke` (whose `loc` is its name). The witness query reads
+    /// the row as those lookups (spec/ast.md §18.16.7, WP-5437), so it is
+    /// made whether or not keys are recorded. Where the row would have no
+    /// key (partial specialization matching, or an enclosing row with the
+    /// same key), it is keyed by the innermost instantiation frame's entity
+    /// instead, so it has no position.
     pub(crate) fn note_token_less_trait_lookups(&mut self, loc: Loc) {
         let row = |s: &mut Self, spec: Option<DeclId>| {
             s.push_token_less_row(
@@ -2348,18 +2349,17 @@ impl Sema<'_, '_> {
         if row(self, None).is_some() {
             return;
         }
-        let tu = self.ast.tu;
-        let owner = self
-            .inst
-            .stack
-            .frames
-            .iter()
-            .rev()
-            .flat_map(|f| [f.entity, f.template])
-            .find(|&d| d != tu);
-        if let Some(owner) = owner {
+        if let Some(owner) = self.token_less_frame_owner() {
             row(self, Some(owner));
         }
+    }
+
+    /// The innermost instantiation frame's entity (or template) other than
+    /// the translation unit: the key of a row that must be recorded where
+    /// no specialization key applies.
+    fn token_less_frame_owner(&self) -> Option<DeclId> {
+        let tu = self.ast.tu;
+        self.inst.stack.frames.iter().rev().flat_map(|f| [f.entity, f.template]).find(|&d| d != tu)
     }
 
     // -- 4. new / delete (§18.15.2) ------------------------------------------
@@ -2732,6 +2732,54 @@ impl Sema<'_, '_> {
     }
 
     // -- 6. Defaulted comparisons (§18.15.2) ---------------------------------
+
+    /// The `decl-init` row at the declarator-id of defaulted comparison `f`,
+    /// found deleted after its subobject comparisons looked up non-member
+    /// operators: the deletion drops their `defaulted-cmp-member` rows, so
+    /// this row stands for those lookups in the witness query (spec/ast.md
+    /// §18.15.2, §18.16.7, WP-5437). It is made whether or not keys are
+    /// recorded, and keyed as a subobject row would be, else by the
+    /// innermost instantiation frame's entity.
+    pub(crate) fn note_token_less_cmp_lookups(&mut self, f: DeclId) {
+        let loc = self.ast.decls.get(self.ast.definition(f).unwrap_or(f)).loc();
+        if !loc.is_valid() {
+            return;
+        }
+        let override_spec = if self.inst.stack.is_empty() && self.ast.instantiated_from(f).is_some()
+        {
+            self.ast.decls.get(f).ctx().map(|c| self.ast.first(c))
+        } else {
+            None
+        };
+        let spec = match self.resolve_token_less_spec(
+            loc,
+            TokenLessRole::DeclInit,
+            0,
+            None,
+            override_spec,
+            true,
+        ) {
+            TokenLessSpec::Skip => match self.token_less_frame_owner() {
+                Some(owner) => Some(owner),
+                None => return,
+            },
+            decision => decision.key(),
+        };
+        let _ = self.push_token_less_resolved(
+            TokenLessCause::Decl(self.ast.first(f)),
+            loc,
+            spec,
+            TokenLessRole::DeclInit,
+            0,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            None,
+            0,
+        );
+    }
 
     /// Builds one `TokenLessSelection` row for a subobject comparison in
     /// defaulted comparison `f` at `index` (buffered in `analyze_cmp` and

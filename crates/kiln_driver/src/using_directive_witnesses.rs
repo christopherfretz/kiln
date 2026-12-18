@@ -2,7 +2,7 @@
 //! using-directive (spec/ast.md §18.16.7).
 
 use kiln_ast::Ast;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, Defaulted};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::TypeTrait;
 use kiln_ast::ids::{DeclId, StmtId};
@@ -11,7 +11,7 @@ use kiln_ast::stmt::StmtKind;
 use kiln_ast::written_refs::{
     QualLink, QualStep, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup,
     RefRole, RefUdirPath, Route, RouteKind, RouteSetId, RouteState, SpecRefId, SubstKeyId,
-    TokenLessId, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRefId,
+    TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRefId,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
@@ -448,7 +448,10 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
         let ast = self.ast;
         let refs = &ast.written_refs;
         for (id, r) in refs.token_less_entries() {
-            let ran_at = token_less_ran_at(r);
+            // A deleted defaulted comparison's lookups ran when its class
+            // was completed or it was used, not at its declarator-id.
+            let ran_at =
+                if self.defaulted_cmp_operators(r).is_some() { None } else { token_less_ran_at(r) };
             match self.anchor(r) {
                 Anchor::No => {}
                 Anchor::Clear => continue,
@@ -520,7 +523,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
     /// operators without a row: an expansion statement over an iterator
     /// ([stmt.expand]/5.2), and a type trait that forms a comparison or
     /// dereferences an invocation's object. Sema makes such a trait's row
-    /// whenever its evaluation ran those lookups (WP-5437).
+    /// whenever its evaluation ran those lookups, and the `decl-init` row
+    /// of a defaulted comparison deleted after its subobject comparisons
+    /// looked up non-member operators (WP-5437).
     fn anchor(&mut self, r: &TokenLessSelection) -> Anchor {
         if r.entity.is_some()
             || r.found.is_some()
@@ -537,6 +542,9 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             TokenLessRole::DeclInit if self.expansion_colon(r.loc) => {
                 Anchor::Operators(EXPANSION_OPERATORS)
             }
+            TokenLessRole::DeclInit if let Some(ops) = self.defaulted_cmp_operators(r) => {
+                Anchor::Operators(ops)
+            }
             TokenLessRole::DeclInit
             | TokenLessRole::LambdaCapture
             | TokenLessRole::DecltypeScope
@@ -545,6 +553,38 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             | TokenLessRole::NewInit => Anchor::Clear,
             TokenLessRole::TypeQuery => type_query(word_at(self.sm, r.loc)),
             _ => Anchor::No,
+        }
+    }
+
+    /// The operators the subobject comparisons of the defaulted comparison
+    /// that caused `decl-init` row `r` look up: its own, `==` for `!=`, `<=>`
+    /// for a relational operator, and for `<=>` also the `==` and `<` it
+    /// may be synthesized from ([class.compare.default], [class.spaceship]/1).
+    fn defaulted_cmp_operators(
+        &self,
+        r: &TokenLessSelection,
+    ) -> Option<&'static [OverloadedOperator]> {
+        use OverloadedOperator as O;
+        let TokenLessCause::Decl(d) = r.cause else { return None };
+        if r.role != TokenLessRole::DeclInit {
+            return None;
+        }
+        let ast = self.ast;
+        let defaulted = ast
+            .redecls_of(d)
+            .any(|x| ast.decls.function(x).is_some_and(|f| f.spec.defaulted() != Defaulted::No));
+        if !defaulted {
+            return None;
+        }
+        match ast.decls.get(d).name().as_operator()? {
+            O::EqualEqual => Some(&[O::EqualEqual]),
+            O::ExclaimEqual => Some(&[O::ExclaimEqual, O::EqualEqual]),
+            O::Spaceship => Some(&[O::Spaceship, O::EqualEqual, O::Less]),
+            O::Less => Some(&[O::Less, O::Spaceship]),
+            O::Greater => Some(&[O::Greater, O::Spaceship]),
+            O::LessEqual => Some(&[O::LessEqual, O::Spaceship]),
+            O::GreaterEqual => Some(&[O::GreaterEqual, O::Spaceship]),
+            _ => None,
         }
     }
 
@@ -1657,6 +1697,10 @@ fn type_query(word: Option<&str>) -> Anchor {
             | "typeid"
     ) {
         return Anchor::Clear;
+    }
+    // `__builtin_invoke`'s `*t1` on an object not of the member's class.
+    if word == "__builtin_invoke" {
+        return Anchor::Operators(&[OverloadedOperator::Star]);
     }
     let Some(t) = TypeTrait::from_name(word) else { return Anchor::No };
     let operator = match t {

@@ -160,7 +160,9 @@ impl Sema<'_, '_> {
     /// and the rewrite creates no row recording them: the `__builtin_invoke`
     /// name's row records the builtin, not the selection, so it cannot
     /// perform them. Their keys are refused as `unswept:hook` (spec/ast.md
-    /// §18.14.12).
+    /// §18.14.12). A `*t1` that looks up the non-member `operator*` gets a
+    /// `type-query` row at the `__builtin_invoke` name, as a trait's does
+    /// (§18.16.7, WP-5437).
     pub(crate) fn builtin_invoke(
         &mut self,
         callee: ExprId,
@@ -168,7 +170,12 @@ impl Sema<'_, '_> {
         rparen: Loc,
     ) -> Option<ExprId> {
         let expr_mark = self.ast.exprs.len();
+        let lookups = self.trait_oper_lookups;
         let r = self.builtin_invoke_expr(callee, args, rparen);
+        if self.trait_oper_lookups != lookups && self.records_written_refs() {
+            let at = self.begin_loc(callee);
+            self.note_token_less_trait_lookups(at);
+        }
         if self.ast.written_refs.subst_keys_on() {
             let mut attempts = crate::written_keys::AttemptBuf::new();
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
@@ -238,6 +245,11 @@ impl Sema<'_, '_> {
                 }
                 return self.act_on_call(m, &[], loc, loc);
             }
+        }
+        // `*t1` on a class or enumeration looks up the non-member
+        // `operator*`, which no row records (WP-5437).
+        if self.overloadable_operand(t1) {
+            self.trait_oper_lookups = self.trait_oper_lookups.wrapping_add(1);
         }
         self.act_on_unary(UnaryOp::Deref, t1, loc)
     }

@@ -22,12 +22,23 @@ fn run_with(
     moved: &[Moved<'_>],
     keys: bool,
 ) -> (String, Vec<String>) {
+    run_compat(name, files, moved, keys, &[19, 22])
+}
+
+/// [`run_with`] under the clang compat versions `compats`.
+fn run_compat(
+    name: &str,
+    files: &[(&str, &str)],
+    moved: &[Moved<'_>],
+    keys: bool,
+    compats: &[u32],
+) -> (String, Vec<String>) {
     let dir = scratch(name);
     for (file, text) in files {
         std::fs::write(dir.join(file), text).unwrap();
     }
     let mut first: Option<(String, Vec<String>)> = None;
-    for compat in [19, 22] {
+    for &compat in compats {
         let mut answer = String::new();
         let mut rows = Vec::new();
         let path = dir.join("use.cpp");
@@ -350,4 +361,152 @@ bool tp = __is_invocable(int lib::P::*, lib::P *);
     );
     no_type_query(&rows);
     assert_eq!(answer, "Exact\n");
+}
+
+// -- WP-5437 scope extension: `__is_invocable` with no anchor row ----------------
+
+/// `a::Ptr` is dereferenced by `mason::operator*` only; `a::S::m` is a
+/// member function, whose object `*t1` is formed ([func.require]/1.2).
+const INVOKE: &str = "namespace a { struct Ptr {}; struct S { int m() { return 1; } }; }
+namespace mason { a::S &operator*(a::Ptr); }
+";
+
+const STAR: &[Moved<'_>] = &[(&["mason"], "operator*")];
+
+/// Both invocation traits at namespace scope after the directive.
+#[test]
+fn gaps_invocable_traits_on_a_member_function_pointer() {
+    let src = format!(
+        "{INVOKE}using namespace mason;\nstatic_assert(__is_invocable(int (a::S::*)(), a::Ptr));\nstatic_assert(!__is_nothrow_invocable(int (a::S::*)(), a::Ptr));\n"
+    );
+    let (answer, rows) = run("wp5437-invoke-ns", &[("use.cpp", &src)], STAR);
+    assert_eq!(
+        answer,
+        "Unknown
+  TokenLess(type-query @use.cpp:4:15) ImplicitLookup
+  TokenLess(type-query @use.cpp:5:16) ImplicitLookup
+"
+    );
+    has_row(&rows, "type-query@use.cpp:4:15");
+}
+
+/// Both invocation traits in function templates defined before the
+/// directive and specialized after it.
+#[test]
+fn gaps_invocable_traits_in_templates() {
+    let src = format!(
+        "{INVOKE}template <class F, class O> constexpr bool inv() {{ return __is_invocable(F, O); }}\ntemplate <class F, class O> constexpr bool ninv() {{ return __is_nothrow_invocable(F, O); }}\nusing namespace mason;\nstatic_assert(inv<int (a::S::*)(), a::Ptr>());\nstatic_assert(!ninv<int (a::S::*)(), a::Ptr>());\n"
+    );
+    let (answer, rows) = run("wp5437-invoke-tmpl", &[("use.cpp", &src)], STAR);
+    assert_eq!(
+        answer,
+        "Unknown
+  TokenLess(type-query @use.cpp:3:59) ImplicitLookup
+  TokenLess(type-query @use.cpp:4:60) ImplicitLookup
+"
+    );
+    has_row(&rows, "type-query@use.cpp:3:59");
+}
+
+/// `__builtin_invoke` (clang 21 on) forms the same `*t1`; its row is at
+/// its name. An object of the member's class, or a pointer to one (whose
+/// `*` is built in), forms none.
+#[test]
+fn gaps_builtin_invoke_on_a_member_function_pointer() {
+    let src = format!(
+        "{INVOKE}using namespace mason;\nint r = __builtin_invoke(&a::S::m, a::Ptr{{}});\nint s = __builtin_invoke(&a::S::m, a::S{{}});\nint t = __builtin_invoke(&a::S::m, static_cast<a::S *>(nullptr));\n"
+    );
+    let (answer, rows) =
+        run_compat("wp5437-builtin-invoke", &[("use.cpp", &src)], STAR, true, &[22]);
+    assert_eq!(answer, "Unknown\n  TokenLess(type-query @use.cpp:4:9) ImplicitLookup\n");
+    has_row(&rows, "type-query@use.cpp:4:9");
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.starts_with("type-query@use.cpp:5:")
+                || r.starts_with("type-query@use.cpp:6:")),
+        "{rows:#?}"
+    );
+}
+
+// -- WP-5437 scope extension: a deleted defaulted comparison -----------------------
+
+/// `w == w` in `S`'s defaulted `==` finds `W`'s hidden friend by
+/// argument-dependent lookup and `mason::operator==` through the
+/// directive: ambiguous, so the comparison is deleted
+/// ([class.compare.default]/2) and its subobject row is dropped.
+const DELETED: &str = "namespace mason { template <class T> struct Box {}; template <class T> bool operator==(const Box<T> &, const Box<T> &) { return true; } }
+struct W { friend bool operator==(const W &, const W &) { return true; } };
+namespace mason { bool operator==(const W &, const W &) { return false; } }
+";
+
+const EQ: &[Moved<'_>] = &[(&["mason"], "operator==")];
+
+#[test]
+fn gaps_a_comparison_deleted_by_a_directive_candidate() {
+    let src = format!(
+        "{DELETED}using namespace mason;\nstruct S {{ W w; bool operator==(const S &) const = default; }};\n"
+    );
+    for keys in [true, false] {
+        let (answer, rows) = run_with("wp5437-cmp-deleted", &[("use.cpp", &src)], EQ, keys);
+        assert_eq!(
+            answer, "Unknown\n  TokenLess(decl-init @use.cpp:5:22) ImplicitLookup\n",
+            "keys {keys}"
+        );
+        has_row(&rows, "decl-init@use.cpp:5:22");
+    }
+}
+
+/// The comparison is deleted by a candidate of `lib2`, which the
+/// directive reaches, and the moved `mason::operator==` is not reached.
+#[test]
+fn clears_a_deleted_comparison_whose_directive_misses_the_moved_operator() {
+    let src = format!(
+        "namespace mason {{ template <class T> struct Box {{}}; template <class T> bool operator==(const Box<T> &, const Box<T> &) {{ return true; }} }}\nstruct W {{ friend bool operator==(const W &, const W &) {{ return true; }} }};\nnamespace lib2 {{ bool operator==(const W &, const W &); }}\nusing namespace lib2;\nstruct S {{ W w; bool operator==(const S &) const = default; }};\n"
+    );
+    let (answer, rows) = run("wp5437-cmp-deleted-other", &[("use.cpp", &src)], EQ);
+    assert_eq!(answer, "Exact\n");
+    has_row(&rows, "decl-init@use.cpp:5:22");
+}
+
+/// Without the friend the comparison selects `mason::operator==`, which
+/// its subobject row witnesses.
+#[test]
+fn witnesses_a_usable_comparison() {
+    let src = format!(
+        "namespace mason {{ template <class T> struct Box {{}}; template <class T> bool operator==(const Box<T> &, const Box<T> &) {{ return true; }} }}\nstruct W {{}};\nnamespace mason {{ bool operator==(const W &, const W &) {{ return false; }} }}\nusing namespace mason;\nstruct S {{ W w; bool operator==(const S &) const = default; }};\n"
+    );
+    let (answer, rows) = run("wp5437-cmp-usable", &[("use.cpp", &src)], EQ);
+    assert!(
+        answer.starts_with("Exact\n  TokenLess(defaulted-cmp-member")
+            && answer.contains("found=mason::operator=="),
+        "{answer}"
+    );
+    assert!(!rows.iter().any(|r| r.starts_with("decl-init@")), "{rows:#?}");
+}
+
+/// A comparison deleted for a reference member looks nothing up, and
+/// records no row.
+#[test]
+fn records_no_row_for_a_comparison_deleted_without_lookups() {
+    let src = format!(
+        "{DELETED}using namespace mason;\nstruct R {{ int &r; bool operator==(const R &) const = default; }};\n"
+    );
+    let (answer, rows) = run("wp5437-cmp-ref", &[("use.cpp", &src)], EQ);
+    assert_eq!(answer, "Exact\n");
+    assert!(!rows.iter().any(|r| r.starts_with("decl-init@")), "{rows:#?}");
+}
+
+/// A comparison's lookups run when it is analyzed, so its row has no
+/// position, as its subobject rows have none: one deleted before the
+/// directive (by `lib2`'s candidate) is still read as a lookup that may
+/// have used it.
+#[test]
+fn over_gaps_a_comparison_deleted_before_the_directive() {
+    let src = format!(
+        "{DELETED}namespace lib2 {{ bool operator==(const W &, const W &); }}\nnamespace use2 {{ using namespace lib2; struct S {{ W w; bool operator==(const S &) const = default; }}; }}\nusing namespace mason;\n"
+    );
+    let (answer, rows) = run("wp5437-cmp-early", &[("use.cpp", &src)], EQ);
+    assert_eq!(answer, "Exact\nUnknown\n  TokenLess(decl-init @use.cpp:5:61) ImplicitLookup\n");
+    has_row(&rows, "decl-init@use.cpp:5:61");
 }

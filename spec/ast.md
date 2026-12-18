@@ -21434,7 +21434,10 @@ special-member, type-trait, and partial-specialization match attempts:
     secondary operators). When no row exists (a deleted comparison or skipped
     row), attempts link to `decl_type_performer(f)` when placed (written return
     type or declarator-id row), else to an on-demand `TokenLessRole::DeclInit`
-    row at the operator's declarator-id token (never a parameter's type row). The sink
+    row at the operator's declarator-id token (never a parameter's type row).
+    A comparison found deleted after a subobject comparison looked up
+    non-member operators has that `DeclInit` row whether or not keys are
+    recorded (§18.16.7, WP-5437). The sink
     accepts a `DefaultedCmpMember` row for any `Entity { entity, .. }` owner
     with `first(cause) == first(entity)`, regardless of the row's `spec`.
   - *`new`-expressions and `delete`-expressions:* a `new`-expression separates
@@ -23593,21 +23596,29 @@ which no directive reaches, or have rows of their own: the construct's
 written names, its substitution and instantiation rows, its conversion,
 constructor, allocation, structured-binding and range-for rows, and the
 unit's lookups in `std` (`ImplicitLookup` below). Such a row is clear,
-neither a witness nor a gap, with two exceptions that look up non-member
+neither a witness nor a gap, with three exceptions that look up non-member
 operators without a row:
 
 - a `decl-init` row at the `:` of an expansion statement. The iterating
   form ([stmt.expand]/5.2) forms `begin + i`, `begin - begin`, `!=`
   (or a rewritten `==`), `++` and `*` on the iterator;
+- a `decl-init` row caused by a defaulted comparison (at its
+  declarator-id). Its subobject comparisons look up its operator, `==`
+  for `!=`, `<=>` for a relational operator, and for `<=>` also the `==`
+  and `<` it may be synthesized from ([class.compare.default],
+  [class.compare.secondary], [class.spaceship]/1). Its lookups run when
+  the comparison is analyzed, not at the declarator-id, so the row has no
+  position;
 - a `type-query` row of a trait that looks up non-member operators:
   `__is_trivially_equality_comparable` looks up `==` on a class (and on
   its bases and members), `__builtin_lt_synthesizes_from_spaceship` and
   its `le`, `gt` and `ge` forms look up their operator and `<=>` on a
   class or enumeration operand, and `__is_invocable` and
   `__is_nothrow_invocable` look up `*` on the object of a pointer to
-  member that is not of the member's class ([func.require]/1.2, 1.5).
+  member that is not of the member's class ([func.require]/1.2, 1.5), as
+  does `__builtin_invoke`, whose row is at its name.
 
-These two are `ImplicitLookup` gaps when those operator names can reach a
+These three are `ImplicitLookup` gaps when those operator names can reach a
 moved declaration. A `type-query` row is read by the keyword spelled at
 its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
 `typeid` complete types, and every other trait forms an initialization,
@@ -23633,7 +23644,17 @@ specialization was instantiated before the directive. The row records no
 scope, so a trait whose scope does not see the directive (one in another
 namespace) is also a gap. Rows of a deduction that failed are dropped
 with the rest of its rows: a specialization that was not formed is named
-by no recorded reference.
+by no recorded reference. `__builtin_invoke` is rewritten to the call it
+denotes, and gets the same row at its name when its `*t1` looked up the
+non-member `operator*`.
+
+A defaulted comparison found deleted drops its `defaulted-cmp-member`
+rows (§18.15.2), with the lookups of its subobject comparisons. When one
+of those looked up non-member operators (a class or enumeration
+subobject), Sema makes the comparison's `decl-init` row at its
+declarator-id, with or without keys, keyed as its subobject rows would
+be. A comparison deleted because a directive brings a candidate that
+makes `x == x` ambiguous is then a gap, not `Exact []`.
 
 **Route evidence.** The query reads each row once: main entries,
 definition-time candidates, per-specialization rows, substitution rows and
