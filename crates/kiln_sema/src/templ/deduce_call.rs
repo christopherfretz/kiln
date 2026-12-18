@@ -649,6 +649,8 @@ impl Sema<'_, '_> {
         // pattern (spec/sema-lambda.md §3.5, WP-1077).
         let site = self.templated_function(ft).map(|p| self.begin_signature_mangling(ft, p));
         let wmark = self.written_spec_mark();
+        let converted = call.and_then(|(args, _)| args.iter().find_map(|a| a.expr));
+        let trait_mark = self.begin_trait_oper_watch(loc, converted);
         let caller = self.deduction_caller_mark();
         let written_lookup = self.begin_written_substitution_attempt(ft, caller);
         let default_attempt = self.begin_deduced_default_attempt();
@@ -697,6 +699,7 @@ impl Sema<'_, '_> {
         if let Some(m) = wmark {
             self.end_written_spec_deduction(m, ft, r.as_ref().ok().copied());
         }
+        self.end_trait_oper_watch(trait_mark, r.is_err());
         if let Some(site) = site {
             self.end_signature_mangling(site);
         }

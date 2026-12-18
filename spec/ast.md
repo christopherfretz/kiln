@@ -21624,7 +21624,13 @@ special-member, type-trait, and partial-specialization match attempts:
     secondary operators). When no row exists (a deleted comparison or skipped
     row), attempts link to `decl_type_performer(f)` when placed (written return
     type or declarator-id row), else to an on-demand `TokenLessRole::DeclInit`
-    row at the operator's declarator-id token (never a parameter's type row). The sink
+    row at the operator's declarator-id token (never a parameter's type row).
+    A comparison found deleted after a subobject comparison looked up
+    non-member operators has that `DeclInit` row whether or not keys are
+    recorded, and whatever its return type is spelled as: a written return
+    type that is a name (`B` for `using B = bool`, `std::strong_ordering`)
+    still takes the attempts, but the row is made all the same (§18.16.7,
+    WP-5437). The sink
     accepts a `DefaultedCmpMember` row for any `Entity { entity, .. }` owner
     with `first(cause) == first(entity)`, regardless of the row's `spec`.
   - *`new`-expressions and `delete`-expressions:* a `new`-expression separates
@@ -22594,9 +22600,13 @@ trials whose AST nodes are thrown away — e.g. `static_cast`-to-array
 conversion probes, `two_phase_call` / `two_phase_operator`, and
 expansion-statement fallback probes) roll back the token-less rows
 recorded at the caller's specialization level since the capture began
-(`Sema::rollback_token_less` -> `WrittenRefs::drop_token_less_matching`),
+(`Sema::rollback_token_less`, which drops each with
+`WrittenRefs::drop_token_less_row`),
 while preserving rows from any nested template instantiation that
-succeeded and was cached. SFINAE deduction failure drops rows recorded
+succeeded and was cached, and the trait rows a failed deduction kept
+(§18.16.7): the trial's outcome decides what the program does next (a
+C++20 `return`'s implicit move, tried first as an rvalue, falls back to
+a copy), and those lookups decided it. SFINAE deduction failure drops rows recorded
 for the failed template or specialization just like `SpecRef` (§18.9.3).
 
 #### 18.15.2 Roles and causes
@@ -22630,7 +22640,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `LambdaCapture` (`lambda-capture`) | `Decl(Field)` (the closure's implicit capture field; retargeted from the init-capture `Var` when built) | each lambda capture owns its own capture initialization, completion, and closure special-member selections apart from any captured variable's earlier declaration; `loc` is the capture name (or capture-default for implicit captures); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`); `index` = 0-based capture ordinal |
 | `DecltypeScope` (`decltype-scope`) | `None` | a `decltype(e)::` or `template [: r :]<args>::` nested-name-specifier has no written class name of its own; `loc` is the `decltype` / `template` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `ReturnInit` (`return-init`) | `None` | a `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (or GNU statement-expression `({ ...; e; })` result copy-initialization) has no written type ref apart from its own statement; `loc` is the `return` keyword (or result expression start for GNU statement expressions); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
-| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437); a failed deduction's replacement row is at its call instead (else at the expression converted or an enclosing place, else without a position), with `index` naming the trait (§18.16.7) | `None` (`None`) |
 | `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `SelectedCtor` (`selected-ctor`) | `Expr` (`CXXConstructExpr` or `CXXTemporaryObjectExpr`) | records the constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, explicit/functional cast, `new T(...)`, `catch (T e)`, or same-class variable copy-initialization site whose `TypeHead` performer (`Written` or `SpecEntry`) does not itself record a selected function; `loc` is the construct's head token; emitted on demand **only** when `-fkiln-written-ref-keys` is enabled, a valid constructor is selected, and at least one selection attempt occurs (zero rows in keys-off mode, for attempt-free sites, or when no constructor is selected; WP-5013) | selected `CXXConstructor` (`found` = ctor template when specialized, `Member`) |
@@ -23736,6 +23746,14 @@ namespaces and further directives, visible to these lookups
 A lookup sees a directive only after it in translation-unit order
 ([basic.lookup.general]/2, [namespace.udir]/2). A row whose written entry
 comes before the directive's declaration is never a witness or a gap.
+The same holds for a token-less selection (§18.15) outside any template
+that runs where its construct is: the initialization, conversion,
+constructor, structured-binding, range-for and conditional-operator
+selections and the anchor rows below (WP-5436). A selection that may run
+later has no position: a defaulted comparison's member comparisons
+([class.compare.default]) and its `decl-init` anchor row, a closure's
+special members, and a coroutine's promise, allocation and await
+selections.
 Two positions in one macro expansion are in the order of their tokens in
 it: each is followed outward through argument and nested expansions until
 both are in one expansion entry. When the order of two positions cannot be
@@ -23765,6 +23783,137 @@ class. Only a type or class template name there can also be looked up in
 the context ([basic.lookup.classref]). Labels and designators use no
 namespace lookup.
 
+**Anchor rows (WP-5436).** A token-less row with the role `decl-init`,
+`lambda-capture`, `decltype-scope`, `return-init`, `type-query`,
+`throw-init` or `new-init`, with no entity, found declaration, route set
+or `RefLookup` (§18.15.2), selects nothing. It is where the construct's
+substitution attempts are placed. Its own lookups are class member
+lookups of constructors, conversion functions and destructors
+([over.match.ctor], [over.match.copy], [over.match.conv], [class.dtor]),
+which no directive reaches, or have rows of their own: the construct's
+written names, its substitution and instantiation rows, its conversion,
+constructor, allocation, structured-binding and range-for rows, and the
+unit's lookups in `std` (`ImplicitLookup` below). Such a row is clear,
+neither a witness nor a gap, with these exceptions, which look up
+non-member operators without a row:
+
+- a `decl-init` row at the `:` of an expansion statement. The iterating
+  form ([stmt.expand]/5.2) forms `begin + i`, `begin - begin`, `!=`
+  (or a rewritten `==`), `++` and `*` on the iterator;
+- a `decl-init` row caused by a function: the row at the declarator-id
+  of a deleted defaulted comparison whose subobject comparisons looked up
+  non-member operators (§18.15.2), whatever its return type is spelled
+  as. Those comparisons look up `==` for `==`
+  ([class.eq]), the operator and its rewritten candidates for a secondary
+  comparison (`!=` and `==`; `<`, `<=`, `>` or `>=` and `<=>`,
+  [class.compare.secondary]), and `<=>`, `==` and `<` for `<=>`
+  ([class.spaceship]). They may run when the comparison is first used,
+  so the row has no position. A row of a function that is no comparison
+  operator is read as a lookup of any name (`UnresolvedName`);
+- a `type-query` row of a comparison trait: `__is_trivially_equality_comparable`
+  looks up `==`, and `__builtin_lt_synthesizes_from_spaceship` and its `le`,
+  `gt` and `ge` forms look up their operator and `<=>`, from the translation
+  unit;
+- a `type-query` row of `__is_invocable` or `__is_nothrow_invocable`: for
+  a pointer to member whose object operand is not of its class or a class
+  derived from it, nor a `std::reference_wrapper`, `INVOKE` forms `*t1`
+  ([func.require]/1.3, /1.6), which looks up `*` from the translation unit,
+  as does `__builtin_invoke`, whose row is at its name. Its other forms, `t1.*f` (`.*` is not overloadable) and the call of an
+  object (`operator()` and conversion functions, [over.call.object]), use
+  no non-member lookup.
+
+These are `ImplicitLookup` gaps when those operator names can reach a
+moved declaration. A `type-query` row is read by the keyword spelled at
+its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
+`typeid` complete types. Every other trait reads types and classes
+(their bits, layout, bases and fields), selects special members as class
+members, or forms an initialization (`__is_constructible`,
+`__is_convertible`, the reference-from-temporary traits), an assignment
+(`__is_assignable`) or a destruction, which look up constructors,
+conversion functions, assignment operators and destructors as class
+members only; `=` has no non-member candidates ([over.match.oper]/3.2).
+A keyword that is none of these keeps the row an `UnresolvedName` lookup
+of any name.
+
+**Trait lookup rows (WP-5437).** The lookups of those traits run inside a
+substitution trial, where no route is recorded, so they have no rows of
+their own. Sema makes the trait's `type-query` row whenever its evaluation
+ran one of them, with or without `-fkiln-written-ref-keys`, and never for
+a trait that looked nothing up (scalar operands, or an `__is_invocable`
+object of the member's class). The row is that of the attempt placement
+above when one exists. A trait evaluated where a row would get no key
+(while a partial specialization's arguments are matched, or under an
+enclosing row of the same key) gets a row keyed by the innermost
+instantiation frame's entity. A row with a position, written before the
+directive, is clear, so a trait evaluated before the directive is not a
+gap. A row keyed by a specialization has no position, so it is a gap
+whenever the names can reach a moved declaration, even when the
+specialization was instantiated before the directive. The row records no
+scope, so a trait whose scope does not see the directive (one in another
+namespace) is also a gap. `__builtin_invoke` is rewritten to the call it
+denotes, and gets the same row at its name when its `*t1` looked up the
+non-member `operator*`.
+
+**Trait lookups of a failed deduction (WP-5437).** A function template
+deduction that fails drops the rows it made: a specialization that was
+not formed is named by no recorded reference (§18.9.3). Its trait rows
+go with them, but their lookups cannot: the directive they saw may be
+what made the deduction fail. An operator the directive brings makes
+`x == x` (or `*p`, or `x <=> y`) ambiguous, the trait false, and SFINAE
+removes the template ([temp.deduct]/8), so overload resolution picks
+another function. Sema watches the trait rows made while a deduction is
+open. When the deduction fails, each of those rows that is gone is
+replaced by a `type-query` row at the deduction's call (the callee's
+name), keyed as a row made there would be. A deduction run while an
+implicit conversion sequence is formed has no call: a conversion function
+template ([temp.deduct.conv]) or a converting constructor template deduced
+to convert `k(C{})`'s argument, a copy-initialization's, a return's, a
+contextual conversion to `bool`'s, an operator's operand or a converted
+constant expression. Its row goes to the expression converted (`C{}`, at
+its start). Where that has no location either, the row goes to the
+nearest enclosing place that can hold one, the call of an enclosing open
+deduction. A trait that forms a conversion (`__is_convertible(C, P)`,
+`__is_constructible(D, P)`) converts operands it makes at its type
+arguments, so the row is at the operand (`C`); a trait evaluated outside
+any template forms the conversion in a trial whose only frame is the
+translation unit's, and the row is made at the pattern, as the trait's
+own row at its keyword is. A speculative trial that
+rolls its rows back keeps the kept ones (§18.15.1), so a C++20 `return c;`
+whose rvalue trial fails that way and falls back to a copy keeps its row
+at `c`. Where no place can (none has a location, or
+the row would be made in an implicit special member's definition, where
+token-less rows are not made), the row has no position: it is keyed as a
+row made there would be, else by the innermost instantiation frame's
+entity, else at the pattern, and the witness query reads it as lookups
+that may have run after any directive, a gap whenever the trait's
+operators can reach a moved declaration. A kept row is never dropped
+(debug builds assert it). A trait row that cannot be made at its keyword
+is made the same way, as a kept one. That row names the trait by
+its index (one more than the trait's code, 256 for `__builtin_invoke`),
+and the dump prints the keyword after the role:
+`type-query(__is_trivially_equality_comparable)`. The witness query
+anchors it on the trait's operators, as it anchors the trait row. Its
+position is the call (or the expression converted), so a deduction that
+failed wholly before the directive is clear, and one inside a template's instantiation is keyed
+by that specialization and has no position. A deduction nested in a
+failed one keeps its row with the enclosing specialization, so the
+enclosing deduction, whose failure drops that row, keeps one at its own
+call. Nothing else of the failed deduction survives: its other rows are
+dropped as before, and a trait row that outlived the deduction (one
+keyed by a class template specialization whose partial specialization
+match ran inside it, or a constraint's) is not replaced. A deduction
+that failed without such a lookup makes no row.
+
+A defaulted comparison found deleted drops its `defaulted-cmp-member`
+rows (§18.15.2), with the lookups of its subobject comparisons. When one
+of those looked up non-member operators (a class or enumeration
+subobject), Sema makes the comparison's `decl-init` row at its
+declarator-id, with or without keys, keyed as its subobject rows would
+be. The row does not depend on where the attempts go: a return type
+written as a name (a typedef of `bool`, `std::strong_ordering`) takes
+them, but the comparison still has its row. A comparison deleted because a directive brings a candidate that
+makes `x == x` ambiguous is then a gap, not `Exact []`.
+
 **Route evidence.** The query reads each row once: main entries,
 definition-time candidates, per-specialization rows, substitution rows and
 token-less selections. A complete route set (§18.16.4) is exact: each route
@@ -23789,7 +23938,19 @@ every case it cannot settle is a gap:
   cannot reach the directive. An unqualified row is also clear when its
   lookup stopped first in the found declaration's namespace scope: that
   scope encloses the use, and every scope of the use whose lookup can
-  follow the directive strictly encloses it ([basic.lookup.unqual]/2);
+  follow the directive strictly encloses it ([basic.lookup.unqual]/2).
+  After the qualified declarator-id of a declaration at namespace scope,
+  or the qualified class-head-name of a class defined there, the scopes
+  of the use continue from the class or namespace that it names, then
+  that scope's enclosing scopes
+  ([basic.lookup.unqual]/1, [class.mfct]/1, [class.static.data]/3,
+  [namespace.memdef]/2). That covers the parameters, the trailing return
+  type, default arguments, member initializers and the body, and the
+  initializer of a static data member. The leading decl-specifiers and
+  the qualifier itself are not after it, and a friend declaration keeps
+  the scopes of its class ([class.friend]/7). When the order of the use
+  and the declarator-id is not proven, the scopes are unknown and the
+  row is not clear (WP-5436). The same walk applies to the names below;
 - a dependent name without a definition-time lookup, or an unresolved
   name, when a namespace the directive reaches declares a moved
   declaration of that name (`DependentName`, `UnresolvedName`). The names
@@ -23803,7 +23964,11 @@ every case it cannot settle is a gap:
 - a lookup that the compiler runs without a row (`ImplicitLookup`): the
   qualified lookups in `std`, such as `std::initializer_list` or a
   comparison category, when qualified lookup in `std` follows the
-  directive and the directive reaches a moved declaration. No directive
+  directive and the directive reaches a moved declaration, and the
+  operator lookups of an expansion statement, a deleted defaulted
+  comparison, a comparison trait or an invocability trait (anchor rows,
+  above), on the anchor row, when the directive reaches a moved
+  declaration of one of their operator names. No directive
   brings an allocation function, because those are global
   ([basic.stc.dynamic.general]).
 
