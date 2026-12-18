@@ -66,6 +66,8 @@ mod wp5416_records;
 mod wp5422_file_entry;
 #[path = "placement/wp5424_neutrality.rs"]
 mod wp5424_neutrality;
+#[path = "placement/wp5430.rs"]
+mod wp5430;
 #[path = "placement/wp5431.rs"]
 mod wp5431;
 

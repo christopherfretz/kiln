@@ -28,6 +28,7 @@ mod skipped_definition;
 mod text_shape;
 #[cfg(test)]
 mod wp5319_headers;
+mod xmacro_bracket;
 
 use pragma_ops::SkippedPragmaState;
 
@@ -1557,6 +1558,10 @@ struct NameEntry {
     /// plus Rule-B, paren/bracket balance, inert-pragma cleanliness, and
     /// consistent object-/function-like kind.
     local_bracket_closed: bool,
+    /// The local bracket candidate is an X-macro bracket (WP-5430): it spans
+    /// the `#include` of the table, so `local_bracket_ranges` is empty and
+    /// no position is provably outside it.
+    xmacro_bracket: bool,
 }
 
 impl NameEntry {
@@ -1591,7 +1596,11 @@ impl NameEntry {
         at: Loc,
         any_unread_skipped_include: bool,
     ) -> bool {
-        if !self.local_bracket_closed || self.cmdline || any_unread_skipped_include {
+        if !self.local_bracket_closed
+            || self.xmacro_bracket
+            || self.cmdline
+            || any_unread_skipped_include
+        {
             return false;
         }
         !inst_base.is_some_and(|base| {
@@ -4441,6 +4450,8 @@ struct Pass1Deferred {
     /// skipped, guard or non-guard), used to disqualify local define/`#undef`
     /// brackets (WP-5314).
     cond_mentioned: FxHashSet<Symbol>,
+    /// Every such directive per name, for X-macro brackets (WP-5430).
+    cond_sites: FxHashMap<Symbol, Vec<xmacro_bracket::CondSite>>,
 }
 
 /// Classification of an inclusion site for Rule E (single entry).
@@ -4923,6 +4934,12 @@ impl SkippedHeaderCache {
                                 );
                                 for &sym in &cond_scan.all_idents {
                                     deferred.cond_mentioned.insert(sym);
+                                    deferred.cond_sites.entry(sym).or_default().push(
+                                        xmacro_bracket::CondSite {
+                                            hash: None,
+                                            clean_ifndef: false,
+                                        },
+                                    );
                                 }
                                 let is_own_guard_opener =
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
@@ -7477,6 +7494,15 @@ impl ConfigScopeIndex {
             &raw_instances,
             &skipped_cache,
             &deferred.cond_mentioned,
+            &mut table,
+        );
+        // X-macro tables bracketed by their includer (WP-5430).
+        xmacro_bracket::detect(
+            pp,
+            &interner,
+            &raw_instances,
+            &skipped_cache,
+            &deferred.cond_sites,
             &mut table,
         );
 
@@ -12079,6 +12105,14 @@ fn lex_user_instance(
                         let cond_scan = scan_cond_directive(sm, &mut lexer, interner, opts, ck);
                         for &sym in &cond_scan.all_idents {
                             deferred.cond_mentioned.insert(sym);
+                            deferred.cond_sites.entry(sym).or_default().push(
+                                xmacro_bracket::CondSite {
+                                    hash: Some(hash),
+                                    clean_ifndef: ck == CondKind::Ifndef
+                                        && cond_scan.not_defined_guard == Some(sym)
+                                        && cond_scan.all_idents.len() == 1,
+                                },
+                            );
                         }
                         if let Some(&cix) = expected_conds.get(cond_cursor)
                             && pp.cond(cix).hash == hash
@@ -12609,20 +12643,11 @@ fn detect_local_undef_brackets(
         .entries
         .iter()
         .filter_map(|(&sym, e)| {
-            let name = interner.as_str(sym);
             let cmdline_differing = e.cmdline && e.has_differing_defs;
-            (e.user_def
-                && e.has_undef
-                && !e.platform_def
-                && !e.defined_in_prefix
+            (bracket_eligible(table, interner, sym, e)
                 && !e.tested
                 && !cmdline_differing
-                && !e.disqualified_for_local_bracket
-                && !table.pragma_pushed_or_popped.contains(&sym)
-                && e.pragma_targets.is_empty()
-                && !cond_mentioned.contains(&sym)
-                && name != "defined"
-                && !is_fixed_builtin_macro(name))
+                && !cond_mentioned.contains(&sym))
             .then_some(sym)
         })
         .collect();
@@ -12909,6 +12934,23 @@ fn detect_local_undef_brackets(
             e.local_bracket_referrers = body_referrers.remove(&sym).unwrap_or_default();
         }
     }
+}
+
+/// The user-macro facts every local bracket needs (WP-5314), shared with
+/// X-macro brackets (WP-5430): a user `#define` and an `#undef`, no platform
+/// or prefix definition, no skipped or unattributed directive, no
+/// `push_macro`/`pop_macro`, and not `defined` or a built-in.
+fn bracket_eligible(table: &NameTable, interner: &Interner, sym: Symbol, e: &NameEntry) -> bool {
+    let name = interner.as_str(sym);
+    e.user_def
+        && e.has_undef
+        && !e.platform_def
+        && !e.defined_in_prefix
+        && !e.disqualified_for_local_bracket
+        && !table.pragma_pushed_or_popped.contains(&sym)
+        && e.pragma_targets.is_empty()
+        && name != "defined"
+        && !is_fixed_builtin_macro(name)
 }
 
 /// Returns true for preprocessor built-in predicate operators whose balanced

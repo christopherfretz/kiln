@@ -5277,6 +5277,51 @@ The position must satisfy each step in order.
      unclosable paste still refuses, while a closed `##` helper (such as
      `GTEST_IMPL_CMP_HELPER_` in `gtest.h`) or a test-local assertion wrapper
      certifies cleanly with no spurious hazard.
+     *X-macro brackets (WP-5430):* An open user macro `n` (tested or named
+     on the command line) whose every use is an X-macro table bracketed by
+     its includer is a local bracket candidate too, and closes under item 4
+     above, when all of the following hold:
+     1. every `#define n` lies in a live, record-consistent user instance
+        `I` and is directly followed (no other preprocessing event between)
+        by an `#include` (not `#include_next` or `#import`) of a literal
+        header name (no macro in the operand) that entered a user instance
+        `J`; from the start of `J` to
+        its first `#undef n` there is no `#include`, non-inert directive or
+        lexer error, and no conditional directive other than at most one
+        `#ifndef n` chain with no `#elif*`/`#else` whose `#endif` comes
+        before that `#undef` (its arm, dead in every `C'`, may hold any
+        text, such as a default `#define n`); `J` reaches that `#undef`;
+     2. every running-text occurrence of `n`, every `#undef n` and every
+        conditional directive naming `n` in a live user instance lies in
+        such a bracket (the conditional being its `#ifndef n`), and `n`
+        occurs in no skipped header and in no macro's `#define` body; and
+     3. `n` meets the eligibility facts of WP-5314 item 2 other than the
+        conditional and command-line ones: a user `#define` and an `#undef`,
+        no platform or prefix-file definition, no skipped-arm or
+        skipped-header `#define`/`#undef` (except in a bracket's own dead
+        `#ifndef n` arm) or unattributed directive, no `#include`-operand
+        occurrence (live or in a skipped header), no
+        `push_macro`/`pop_macro`, not `defined` or a built-in.
+     Because each bracket spans the table's `#include`, no position is
+     provably outside it: the WP-5314 "provably undefined" treatment of
+     outside occurrences does not apply to `n`. Names the definitions use,
+     and `##` products of them, are checked as for WP-5314 (A5/A7 still
+     apply; reduced from LLVM's demangler X-macro, whose `K##NodeKind`
+     leaf needs A7 and no A5 name).
+     *Soundness:* In every `C'`, the `#define n` and the `#include` run
+     together or not at all (no event separates them), and the include
+     enters the same file (A3'). From the `#define` to the `#undef`, nothing
+     can change `n`: no other `#include`, no conditional that could select
+     different text, no `#define`/`#undef` of `n`. A `-D n` of `C'` is
+     replaced by the in-file `#define` (`[cpp.replace]/2` makes a differing
+     redefinition ill-formed; Clang 19/22 warn with `-Wmacro-redefined`, GCC
+     warns `"n" redefined`, and both use the new definition: checked with
+     `-DNODE`, `-DNODE=}`, `-DNODE(x)=}namespace r{`, `-DNODE(x)=x` and
+     `-UNODE`, which all preprocess the reduced table identically). So every
+     occurrence and test of `n` inside a bracket sees the same definition in
+     every `C'`, the `#ifndef n` arm is dead in every `C'`, and, as no
+     occurrence, test or body reference of `n` lies outside a bracket, no
+     outside definition of `n` reaches any token.
    - **Mention:** a running-text identifier `n` that has a read definition or
      is open, together with every paren group directly following it.
      `Hot(m)` holds if `hot*(n)`, its groups break B, a group (counted or
