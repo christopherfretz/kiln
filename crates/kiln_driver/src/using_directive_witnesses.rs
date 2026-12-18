@@ -530,17 +530,17 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             return Anchor::No;
         }
         match r.role {
-            TokenLessRole::LambdaCapture
-            | TokenLessRole::DecltypeScope
-            | TokenLessRole::ReturnInit
-            | TokenLessRole::ThrowInit
-            | TokenLessRole::NewInit => Anchor::Clear,
             // At the `:` of an expansion statement, the iterating form
             // looks up `+`, `-`, `!=`, `++` and `*` on its iterator.
             TokenLessRole::DeclInit if self.expansion_colon(r.loc) => {
                 Anchor::Operators(EXPANSION_OPERATORS)
             }
-            TokenLessRole::DeclInit => Anchor::Clear,
+            TokenLessRole::DeclInit
+            | TokenLessRole::LambdaCapture
+            | TokenLessRole::DecltypeScope
+            | TokenLessRole::ReturnInit
+            | TokenLessRole::ThrowInit
+            | TokenLessRole::NewInit => Anchor::Clear,
             TokenLessRole::TypeQuery => type_query(word_at(self.sm, r.loc)),
             _ => Anchor::No,
         }
@@ -1638,6 +1638,7 @@ const EXPANSION_OPERATORS: &[OverloadedOperator] = &[
 /// and `=` has no non-member candidates ([over.match.oper]/3.2). The
 /// comparison traits look up their non-member operators from the
 /// translation unit. Any other keyword is read as a lookup of any name.
+#[allow(clippy::too_many_lines)] // One line per trait.
 fn type_query(word: Option<&str>) -> Anchor {
     let Some(word) = word else { return Anchor::No };
     if matches!(
