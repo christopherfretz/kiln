@@ -3786,7 +3786,8 @@ fn variant_visit_keys_are_spelled() {
 /// (`AliasConvertedArgs::spelled`, spec/ast.md §18.14.13): the written `0`
 /// (the canonical list holds its value) and the defaulted `decltype` with its
 /// operand (the canonical list holds an operand-less dependent decltype), at
-/// compat 19 and 22.
+/// compat 19 and 22; and a unit whose only change moves an unrelated
+/// namespace keeps identical spelled records.
 #[test]
 fn variant_visit_alias_specs_keep_spelled_args() {
     use kiln_ast::ids::QualType;
@@ -3796,117 +3797,147 @@ fn variant_visit_alias_specs_keep_spelled_args() {
     if Host::new().is_none() {
         return;
     }
-    let src = "#include <variant>\n\
+    // Two alternatives, then a refactoring client's one-alternative unit
+    // (reduced from real code) before and after moving `llvm` to `mason`.
+    let two = "#include <variant>\n\
                struct V { int operator()(int) const; int operator()(double) const; };\n\
                int f(std::variant<int, double> &v) { return std::visit(V{}, v); }\n";
+    let one = "#include <variant>\n\
+               namespace llvm { inline int g() { return 1; } }\n\
+               struct Vis { int operator()(int) const { return 0; } };\n\
+               int use() { std::variant<int> v; return std::visit(Vis{}, v) + llvm::g(); }\n";
+    let moved = one.replace("llvm", "mason");
     for compat in [19, 22] {
-        let worker = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
-            let host = Host::new().expect("the host's headers");
-            let sm = SourceManager::new();
-            let main = sm.add_virtual("visit.cpp", src.to_owned()).expect("location space");
-            let interner = Arc::new(Interner::new());
-            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-            let opts = ParseOptions {
-                written_ref_keys: true,
-                clang_compat: compat,
-                ..parse_options(Some(&host))
-            };
-            let pp = preprocessor_with_options(&sm, &engine, &interner, main, Some(&host), &opts);
-            let limits = ConstexprLimits::default();
-            let (tu, _) = parse_preprocessed(
-                pp,
-                Arc::clone(&interner),
-                &engine,
-                host.target(),
-                &opts,
-                limits,
-            );
-            assert_eq!(engine.error_count(), 0, "compat {compat}: the TU compiles");
-            let ast = &tu.ast;
-            let name_of = |d| {
-                let mut n = String::new();
-                kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut n);
-                n
-            };
-            let kind = |a: kiln_ast::types::TemplateArg| match a.view() {
-                ArgView::Type(q) => match ast.types.view(q.ty()) {
-                    TypeView::Decltype { .. } => "decltype",
-                    TypeView::DependentDecltype(_) => "dependent-decltype",
-                    _ => "type",
-                },
-                ArgView::Expr { .. } => "expr",
-                ArgView::Value { .. } => "value",
-                _ => "other",
-            };
-            let (mut dependent, mut bad) = (0, Vec::new());
-            for (id, k) in ast.written_refs.subst_keys() {
-                if k.kind != SubstKind::Alias || !name_of(k.template).ends_with("__visit_result_t")
-                {
-                    continue;
-                }
-                let Some(root) = ast.written_refs.subst_spelling(id).and_then(|sp| sp.root) else {
-                    continue;
+        let mut spelled_records = Vec::new();
+        for src in [two.to_owned(), one.to_owned(), moved.clone()] {
+            let worker = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+                let host = Host::new().expect("the host's headers");
+                let sm = SourceManager::new();
+                let main = sm.add_virtual("visit.cpp", src).expect("location space");
+                let interner = Arc::new(Interner::new());
+                let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+                let opts = ParseOptions {
+                    written_ref_keys: true,
+                    clang_compat: compat,
+                    ..parse_options(Some(&host))
                 };
-                let mut stack: Vec<QualType> = vec![root];
-                let mut seen = Vec::new();
-                while let Some(cur) = stack.pop() {
-                    if seen.contains(&cur.ty()) {
+                let pp =
+                    preprocessor_with_options(&sm, &engine, &interner, main, Some(&host), &opts);
+                let limits = ConstexprLimits::default();
+                let (tu, _) = parse_preprocessed(
+                    pp,
+                    Arc::clone(&interner),
+                    &engine,
+                    host.target(),
+                    &opts,
+                    limits,
+                );
+                assert_eq!(engine.error_count(), 0, "compat {compat}: the TU compiles");
+                let ast = &tu.ast;
+                let name_of = |d| {
+                    let mut n = String::new();
+                    kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut n);
+                    n
+                };
+                let kind = |a: kiln_ast::types::TemplateArg| match a.view() {
+                    ArgView::Type(q) => match ast.types.view(q.ty()) {
+                        TypeView::Decltype { .. } => "decltype",
+                        TypeView::DependentDecltype(_) => "dependent-decltype",
+                        _ => "type",
+                    },
+                    ArgView::Expr { .. } => "expr",
+                    ArgView::Value { .. } => "value",
+                    _ => "other",
+                };
+                let (mut dependent, mut bad, mut records) = (0, Vec::new(), Vec::new());
+                for (id, k) in ast.written_refs.subst_keys() {
+                    if k.kind != SubstKind::Alias
+                        || !name_of(k.template).ends_with("__visit_result_t")
+                    {
                         continue;
                     }
-                    seen.push(cur.ty());
-                    let push = |a: kiln_ast::types::TemplateArg, st: &mut Vec<QualType>| match a
-                        .view()
-                    {
-                        ArgView::Type(t) => st.push(t),
-                        ArgView::Pack(l) => st.extend(ast.types.args(l).iter().filter_map(|e| {
-                            if let ArgView::Type(t) = e.view() { Some(t) } else { None }
-                        })),
-                        _ => {}
+                    let Some(root) = ast.written_refs.subst_spelling(id).and_then(|sp| sp.root)
+                    else {
+                        continue;
                     };
-                    match ast.types.view(cur.ty()) {
-                        TypeView::TemplateSpecialization { name, args, underlying, alias } => {
-                            for &a in ast.types.args(args) {
-                                push(a, &mut stack);
-                            }
-                            if let Some(u) = underlying {
-                                stack.push(u);
-                            }
-                            let is_get_t = alias
-                                && ast
-                                    .types
-                                    .template_decl(name)
-                                    .is_some_and(|d| name_of(d).ends_with("__get_t"));
-                            if !is_get_t || !ast.types.is_dependent(cur) {
-                                continue;
-                            }
-                            let info = ast.types.alias_converted_info(cur.ty()).expect("info");
-                            let conv: Vec<_> =
-                                ast.types.args(info.args).iter().map(|&a| kind(a)).collect();
-                            let spelled: Vec<_> =
-                                ast.types.args(info.spelled).iter().map(|&a| kind(a)).collect();
-                            dependent += 1;
-                            if conv[..3] != ["value", "type", "dependent-decltype"]
-                                || spelled[..3] != ["expr", "type", "decltype"]
-                            {
-                                bad.push(format!("converted {conv:?}, spelled {spelled:?}"));
-                            }
+                    let mut stack: Vec<QualType> = vec![root];
+                    let mut seen = Vec::new();
+                    while let Some(cur) = stack.pop() {
+                        if seen.contains(&cur.ty()) {
+                            continue;
                         }
-                        TypeView::PackExpansion { pattern: inner, .. }
-                        | TypeView::Elaborated { named: inner, .. }
-                        | TypeView::LValueRef(inner)
-                        | TypeView::RValueRef(inner)
-                        | TypeView::Typedef { underlying: inner, .. }
-                        | TypeView::Using { underlying: inner, .. }
-                        | TypeView::SubstTemplateTypeParm { replacement: inner, .. } => {
-                            stack.push(inner);
+                        seen.push(cur.ty());
+                        let push = |a: kiln_ast::types::TemplateArg, st: &mut Vec<QualType>| match a
+                            .view()
+                        {
+                            ArgView::Type(t) => st.push(t),
+                            ArgView::Pack(l) => {
+                                st.extend(ast.types.args(l).iter().filter_map(|e| {
+                                    if let ArgView::Type(t) = e.view() { Some(t) } else { None }
+                                }))
+                            }
+                            _ => {}
+                        };
+                        match ast.types.view(cur.ty()) {
+                            TypeView::TemplateSpecialization { name, args, underlying, alias } => {
+                                for &a in ast.types.args(args) {
+                                    push(a, &mut stack);
+                                }
+                                if let Some(u) = underlying {
+                                    stack.push(u);
+                                }
+                                let is_get_t = alias
+                                    && ast
+                                        .types
+                                        .template_decl(name)
+                                        .is_some_and(|d| name_of(d).ends_with("__get_t"));
+                                if !is_get_t || !ast.types.is_dependent(cur) {
+                                    continue;
+                                }
+                                let info = ast.types.alias_converted_info(cur.ty()).expect("info");
+                                let conv: Vec<_> =
+                                    ast.types.args(info.args).iter().map(|&a| kind(a)).collect();
+                                let spelled: Vec<_> =
+                                    ast.types.args(info.spelled).iter().map(|&a| kind(a)).collect();
+                                dependent += 1;
+                                let names = kiln_ast::dump::AstNames::new(ast);
+                                let mut text = String::new();
+                                kiln_ast::types::write_arg_list(
+                                    &ast.types,
+                                    &names,
+                                    info.spelled,
+                                    &mut text,
+                                );
+                                records.push(text);
+                                if conv[..3] != ["value", "type", "dependent-decltype"]
+                                    || spelled[..3] != ["expr", "type", "decltype"]
+                                {
+                                    bad.push(format!("converted {conv:?}, spelled {spelled:?}"));
+                                }
+                            }
+                            TypeView::PackExpansion { pattern: inner, .. }
+                            | TypeView::Elaborated { named: inner, .. }
+                            | TypeView::LValueRef(inner)
+                            | TypeView::RValueRef(inner)
+                            | TypeView::Typedef { underlying: inner, .. }
+                            | TypeView::Using { underlying: inner, .. }
+                            | TypeView::SubstTemplateTypeParm { replacement: inner, .. } => {
+                                stack.push(inner);
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
-            }
-            assert!(bad.is_empty(), "compat {compat}:\n{}", bad.join("\n"));
-            assert!(dependent > 0, "compat {compat}: a dependent __get_t in a key's root");
-        });
-        worker.expect("a thread").join().expect("no panic");
+                assert!(bad.is_empty(), "compat {compat}:\n{}", bad.join("\n"));
+                assert!(dependent > 0, "compat {compat}: a dependent __get_t in a key's root");
+                records.sort();
+                records
+            });
+            spelled_records.push(worker.expect("a thread").join().expect("no panic"));
+        }
+        assert_eq!(
+            spelled_records[1], spelled_records[2],
+            "compat {compat}: moving an unrelated namespace keeps the spelled records"
+        );
     }
 }
