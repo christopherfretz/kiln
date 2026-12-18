@@ -2496,11 +2496,16 @@ impl Sema<'_, '_> {
 
     /// A function template deduction begins at `call`: the trait rows made
     /// until it ends are watched ([`Self::end_trait_oper_watch`]). A
-    /// deduction without a call (one a conversion runs) passes the
-    /// expression it converts, else an invalid location. Returns the mark.
-    pub(crate) fn begin_trait_oper_watch(&mut self, call: Loc) -> usize {
+    /// deduction without a call (one a conversion runs) keeps its rows at
+    /// the expression it converts, its first argument `converted`, else at
+    /// no place of its own. Returns the mark.
+    pub(crate) fn begin_trait_oper_watch(&mut self, call: Loc, converted: Option<ExprId>) -> usize {
+        let place = match converted {
+            Some(e) if !call.is_valid() && self.records_written_refs() => self.begin_loc(e),
+            _ => call,
+        };
         self.trait_oper_watch += 1;
-        self.trait_oper_places.push(call);
+        self.trait_oper_places.push(place);
         self.trait_oper_sites.len()
     }
 
