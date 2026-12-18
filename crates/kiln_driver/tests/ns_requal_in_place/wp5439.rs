@@ -11,9 +11,10 @@
 //! `file_entry_liveness`, the queries a caller has.
 
 use kiln_driver::{
-    AddedUsingDirective, FileEntryLiveness, ObservedGroupKind, ObservedPairRole, ObservedPlacement,
-    OpeningWrapSegment, PlacementOptions, SplitDirectivePair, SplitDirectiveRespelling,
-    SplitGuardedImport, SplitSegmentRefusal, SplitSide, file_entry_liveness, position_liveness,
+    AddedUsingDirective, BoundarySide, FileEntryLiveness, ObservedGroupKind, ObservedPairRole,
+    ObservedPlacement, OpeningWrapSegment, PlacementOptions, SplitDirectivePair,
+    SplitDirectiveRespelling, SplitGuardedImport, SplitRetainedStub, SplitSegmentRefusal,
+    SplitSide, file_entry_liveness, position_liveness,
 };
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
@@ -769,6 +770,116 @@ fn wp5439_position_inside_a_cut_opening_depends_on_its_cuts() {
             assert!(broken(&all, &[true, true, true]).is_empty());
             assert_eq!(broken(&all, &[false, true, true]), [g], "{compat}: cut unread");
             assert!(broken(&all, &[true, true, false]).is_empty(), "{compat}");
+        });
+    }
+}
+
+/// A directive placed at a cut, starting the segment the cut reopens, that
+/// nominates the namespace the cut reopens needs no other position: the
+/// reopen is at its own position. It is the cut's entry, a member of the
+/// opening's group only.
+#[test]
+fn wp5439_directive_at_its_nominees_reopen() {
+    let main = "namespace llvm {\nstruct A;\nstruct B;\n}\n";
+    let tree = Tree::new(&[("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let file = ("main.cpp", main);
+            let llvm = opening(fe, "main.cpp", "llvm");
+            let moved = [sym(fe, "moved")];
+            let cut = at(fe, file, "struct B;");
+            let added = [AddedUsingDirective {
+                at: cut,
+                written: &moved,
+                rooted: true,
+                target: &moved,
+                at_boundary: Some(BoundarySide::StartsSegment),
+            }];
+            let session = RequalSession::with_split_segments_options(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[llvm],
+                &split_at(llvm, cut),
+                moved[0],
+                &added,
+                &a8(),
+            )
+            .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let directives = session.directive_observed_placements();
+            assert_eq!(sites(directives), [s("main.cpp", off(main, "struct B;"))]);
+            assert_eq!(
+                groups(&directives[0]),
+                [(0, ObservedGroupKind::SplitOpening, ObservedPairRole::Member)],
+                "{compat}"
+            );
+            assert_eq!(session.observed_placements().len(), 2, "{compat}: the cut and the body");
+        });
+    }
+}
+
+const STUB_KB: &str = "namespace legacy { struct APInt { int v; }; }\n";
+const STUB_KBTEST: &str = "#include \"kb.h\"\nnamespace { using namespace legacy; inline int f(APInt a) { return a.v; } }\n";
+const STUB_LATE: &str = "namespace legacy { int stays(); }\n";
+const STUB_MAIN: &str =
+    "#include \"kbtest.h\"\n#include \"late.h\"\nint main() { return f(APInt{1}); }\n";
+
+/// A directive pair whose retained leg needs a retained-nominee stub (every
+/// earlier opening of `legacy` moves): the stub is a member of the pair's
+/// group with the retained directive, and a command that reads the
+/// directive but not the stub breaks it.
+#[test]
+fn wp5439_directive_pair_stub_is_a_member() {
+    let tree = Tree::new(&[
+        ("kb.h", STUB_KB),
+        ("kbtest.h", STUB_KBTEST),
+        ("late.h", STUB_LATE),
+        ("main.cpp", STUB_MAIN),
+    ]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let kbtest = ("kbtest.h", STUB_KBTEST);
+            let kb = opening(fe, "kb.h", "legacy");
+            let segs = [OpeningWrapSegment {
+                opening: kb,
+                start: None,
+                end: None,
+                side: SplitSide::Moved,
+            }];
+            let directive = written_directive(fe, kbtest, "legacy;");
+            let legacy = [sym(fe, "legacy")];
+            let stub_at = at(fe, kbtest, "namespace {");
+            let pair = SplitDirectivePair {
+                retained_directive: directive,
+                retained: &legacy,
+                guard: None,
+            };
+            let stub = SplitRetainedStub { directive, at: stub_at, path: &legacy, id: 0x5439_0002 };
+            let session = RequalSession::with_split_directive_pairs_and_stubs_options(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                (&[kb], &segs),
+                sym(fe, "mason"),
+                &[],
+                (&[pair], &[stub]),
+                &a8(),
+            )
+            .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let directives = session.directive_observed_placements();
+            assert_eq!(
+                sites(directives),
+                [
+                    s("kbtest.h", off(STUB_KBTEST, "namespace {")),
+                    s("kbtest.h", off(STUB_KBTEST, "using namespace legacy;")),
+                ],
+                "{compat}"
+            );
+            let (g, kind, role) = group(&directives[0]);
+            assert_eq!((kind, role), (ObservedGroupKind::DirectivePair, ObservedPairRole::Member));
+            assert_eq!(group(&directives[1]), (g, kind, role), "{compat}");
+            assert_eq!(broken(directives, &[false, true]), [g], "{compat}");
+            assert!(broken(directives, &[true, true]).is_empty(), "{compat}");
         });
     }
 }
