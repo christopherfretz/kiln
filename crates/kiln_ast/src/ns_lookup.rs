@@ -53,10 +53,11 @@ pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, LookupProbeCandidate,
     NamespaceLookupAt, PositionedLookup, ProjectedNamespace, QualifiedLookupProbe,
     QualifierStepProbe, RequalTag, SplitDirectiveId, SplitDirectivePair,
-    SplitDirectivePairConflict, SplitGuardedImport, SplitNamespaceBinding, SplitNomination,
-    SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations,
-    SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
-    TerminalStepProbe, is_split_instantiation_backing, split_decl_file_spans,
+    SplitDirectivePairConflict, SplitDirectiveRespelling, SplitDirectiveRespellingConflict,
+    SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
+    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide,
+    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, TerminalStepProbe,
+    is_split_instantiation_backing, split_decl_file_spans,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 
@@ -729,6 +730,9 @@ pub enum NsViewError {
     InvalidAddedDirective(Loc),
     /// A multi-pair split directive set failed validation.
     InvalidDirectivePairs(SplitDirectivePairConflict),
+    /// A client respelling of a written using-directive in a split
+    /// projection failed validation (WP-5432).
+    InvalidDirectiveRespelling(SplitDirectiveRespellingConflict),
     /// This synthetic using-declaration has no exact placement or brought set.
     InvalidSynthetic(u32),
     /// This lookup cannot order or classify the synthetic using-declaration.
@@ -825,6 +829,9 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::InvalidDirectivePairs(conflict) => {
                 write!(f, "invalid split directive pair set: {conflict:?}")
+            }
+            NsViewError::InvalidDirectiveRespelling(conflict) => {
+                write!(f, "invalid split directive respelling: {conflict:?}")
             }
             NsViewError::InvalidSynthetic(i) => {
                 write!(f, "synthetic using-declaration {i} has no exact placement or brought set")

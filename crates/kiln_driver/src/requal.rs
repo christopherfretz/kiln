@@ -15,9 +15,9 @@ use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 pub use kiln_ast::ns_lookup::{
     BoundarySide, ProjectedNamespace, SplitDirectiveId, SplitDirectivePair,
-    SplitDirectivePairConflict, SplitGuardedImport, SplitNamespaceBinding, SplitNomination,
-    SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations,
-    SplitSide,
+    SplitDirectivePairConflict, SplitDirectiveRespelling, SplitDirectiveRespellingConflict,
+    SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
+    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitSide,
 };
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
@@ -767,6 +767,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             new_root,
             added,
             None,
+            &[],
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
@@ -853,6 +854,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             new_name,
             added,
             None,
+            &[],
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
@@ -944,6 +946,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 pairs: &pairs,
                 allow_root_and_empty_dest: false,
             }),
+            &[],
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1006,6 +1009,93 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             new_root,
             added,
             Some(split::SplitDirectivePairsInput { pairs, allow_root_and_empty_dest: true }),
+            &[],
+            options,
+        )
+        .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
+    }
+
+    /// Like [`Self::with_split_segments_options`], with client respellings
+    /// of written using-directives (WP-5432). The session reads each listed
+    /// directive's nomination as its respelling: every lookup that reaches
+    /// the directive, at any later point of the unit and through any chain
+    /// of nominations, is answered against the respelled nomination, so a
+    /// name that found something else through it before gets a changed
+    /// answer or a refusal from the usual checks. Lookups before the
+    /// directive do not see it. Kiln never takes the target on trust: both
+    /// `target` (by its rooted path) and `written` are resolved at the
+    /// directive in the projection and must find the same namespace, which
+    /// must be the retained or moved part of the directive's original
+    /// nominee. The respelled text must also certify on the directive's row
+    /// ([`respell_admissible_written`] replacing the whole nomination: no
+    /// macro-written token, no active macro named like a component, no
+    /// glued `::`). Each respelled directive is listed by
+    /// [`Self::respelled_directives`]. Directives not listed keep their
+    /// reading by text or by an inferred respelling (WP-5136).
+    ///
+    /// # Errors
+    /// As [`Self::with_split_segments`]. A respelling that cannot be
+    /// installed or resolved refuses with
+    /// [`RequalReason::DirectiveRespelling`] naming the directive (see
+    /// [`SplitDirectiveRespellingConflict`]); a respelled text that does not
+    /// certify on its row refuses with that check's reason, and the
+    /// refusal's `decl` is the directive.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_respelled_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        respellings: &[SplitDirectiveRespelling<'_>],
+        options: &PlacementOptions,
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(
+            ast,
+            sm,
+            pp,
+            None,
+            openings,
+            new_root,
+            added,
+            None,
+            respellings,
+            options,
+        )
+        .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
+    }
+
+    /// Like [`Self::with_split_directive_pairs_options`], with client
+    /// respellings of written using-directives read as for
+    /// [`Self::with_respelled_split_segments`] (WP-5432). A pair's retained
+    /// directive cannot also be respelled.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pairs`] and
+    /// [`Self::with_respelled_split_segments`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_respelled_split_directive_pairs(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        pairs: &[SplitDirectivePair<'_>],
+        respellings: &[SplitDirectiveRespelling<'_>],
+        options: &PlacementOptions,
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(
+            ast,
+            sm,
+            pp,
+            None,
+            openings,
+            new_root,
+            added,
+            Some(split::SplitDirectivePairsInput { pairs, allow_root_and_empty_dest: true }),
+            respellings,
             options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
@@ -1169,7 +1259,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// longer nominates a part of its nominee, and the session answers every
     /// other query as if the client had respelled it. The client must respell
     /// each of them with a spelling certified on its row; a plan that leaves
-    /// one as written is not certified. Empty for a session that is not a
+    /// one as written is not certified. The directives the client respelled
+    /// itself ([`Self::with_respelled_split_segments`], WP-5432) are listed
+    /// too, so the same check covers them. Empty for a session that is not a
     /// split session.
     #[must_use]
     pub fn respelled_directives(&self) -> Vec<WrittenRefId> {
@@ -1896,6 +1988,9 @@ pub enum RequalReason {
     DirectiveNomination,
     /// A multi-pair split directive set failed validation.
     DirectivePairs(SplitDirectivePairConflict),
+    /// A client respelling of a written using-directive failed validation
+    /// (WP-5432).
+    DirectiveRespelling(SplitDirectiveRespellingConflict),
     /// A synthetic using-declaration failed admission.
     Forwarder,
     /// The unit lacks reliable evidence of the edit position or its lookup.
@@ -1916,6 +2011,9 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
         }
         NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
         NsViewError::InvalidDirectivePairs(conflict) => RequalReason::DirectivePairs(conflict),
+        NsViewError::InvalidDirectiveRespelling(conflict) => {
+            RequalReason::DirectiveRespelling(conflict)
+        }
         NsViewError::InvalidSynthetic(_) => RequalReason::Forwarder,
         _ => RequalReason::NoEvidence,
     }
