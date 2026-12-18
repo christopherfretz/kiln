@@ -1166,6 +1166,9 @@ fn wp5439_written_positions_inside_a_cut_opening() {
             );
             for reference in references {
                 assert_eq!(group(reference), (g, kind, ObservedPairRole::Dependent), "{compat}");
+                let names: Vec<_> =
+                    reference.witness.openings.iter().map(|o| o.name.as_deref()).collect();
+                assert_eq!(names, [Some("llvm")], "{compat}: the witness names its opening");
             }
         });
     }
