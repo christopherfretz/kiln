@@ -22237,6 +22237,30 @@ entry when wrapping `nns::template A<...>`. Carried across PCH snapshots
 and module declaration images (`alias_converted` section, `IMAGE_VERSION =
 209`).
 
+**Spelled converted arguments (WP-5440).** `args` is canonical, so a written
+non-dependent value argument is only its value (`0` written as `0`, `N` or
+`ns::zero` alike) and a dependent `decltype` default is an operand-less
+`DependentDecltype`. A client that digests the alias specializations of a
+unit's root reads `AliasConvertedArgs::spelled` for their written form: the
+same positions as `args` (a trailing pack one `Pack`), each as the source
+spelled it. A written position is the template-id's own argument (a value
+argument's expression, never its value; a written pack expansion keeps its
+pattern), a trailing pack is a `Pack` of the written arguments it took, and a
+defaulted position is the conversion's sugared default (a `decltype` keeps its
+operand, an alias keeps its name). Nothing is printed back from `args`: a
+position whose written argument cannot be matched 1:1 (a pack expansion in a
+non-pack position, a pack whose element count differs) keeps its sugared
+converted argument, and so does every later position. An unchanged unit therefore gives an identical `spelled`
+list in any instantiation order, and a spelling that really changed (a value
+written through a moved namespace or another macro) gives a different one
+while `args` stays equal. `spelled` is empty only for a module entry whose
+spelling the importer could not rebuild (or the producer could not encode);
+the map also keeps an entry whose canonical arguments equal the written ones
+when `spelled` differs from them. Carried in PCH snapshots
+(`FORMAT_VERSION = 347`, validated: in range, and empty or as many positions
+as `args`) and module declaration images (`IMAGE_VERSION = 224`, validated:
+empty or the same positions and pack lengths as `args`).
+
 **Checks.** `KILN_VERIFY_WRITTEN_REFS=1` reports a record whose arguments
 are not its key's canonical arguments, with more written positions than
 arguments, with a root type for a key whose root is no single type, or

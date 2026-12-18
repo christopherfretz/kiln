@@ -75,6 +75,19 @@ pub struct AliasConvertedArgs {
     /// default; callers testing whether slot `i` was defaulted should use
     /// [`Self::is_defaulted`].
     pub written: u16,
+    /// The same positions in the form the source spelled them (WP-5440,
+    /// spec/ast.md §18.14.13), aligned with [`args`](Self::args): a
+    /// position converted from a written argument holds the argument as
+    /// the template-id wrote it (a non-type argument its expression, never
+    /// its converted value; a type its written sugar), a trailing pack
+    /// one `Pack` of the written arguments it took; a defaulted position
+    /// holds the default as the conversion substituted it, sugared (a
+    /// `decltype` keeps its operand). Nothing is re-printed from the
+    /// canonical form: a position whose conversion kept only a canonical
+    /// form (a `DependentDecltype`, a bare profile) shows it as such.
+    /// [`ArgListId::EMPTY`] when no spelling is known (a module image
+    /// entry whose spelling the importer could not rebuild).
+    pub spelled: ArgListId,
 }
 
 impl AliasConvertedArgs {
@@ -1657,15 +1670,19 @@ impl TypeContext {
     /// alias template specialization (`TypeView::TemplateSpecialization {
     /// alias: true, underlying: Some(_), .. }`).
     pub fn alias_converted_info(&self, spec: TypeId) -> Option<AliasConvertedArgs> {
-        let TypeView::TemplateSpecialization { args, underlying: Some(_), alias: true, .. } =
-            self.view(spec)
+        let TypeView::TemplateSpecialization {
+            args: spelled,
+            underlying: Some(_),
+            alias: true,
+            ..
+        } = self.view(spec)
         else {
             return None;
         };
         Some(self.alias_converted.get(&spec).copied().unwrap_or_else(|| {
-            let args = self.canonical_args(args);
+            let args = self.canonical_args(spelled);
             let written = u16::try_from(self.args(args).len()).unwrap_or(u16::MAX);
-            AliasConvertedArgs { args, written }
+            AliasConvertedArgs { args, written, spelled }
         }))
     }
 
@@ -1676,25 +1693,33 @@ impl TypeContext {
         self.alias_converted.get(&spec).copied()
     }
 
-    /// Records `converted` (canonical) and `written_count` (leading
-    /// positions converted from written arguments, before the first default
-    /// taken) for alias template specialization type `spec` written with
-    /// arguments `written` ([`TypeContext::alias_converted`],
+    /// Records `converted` (canonical), `written_count` (leading positions
+    /// converted from written arguments, before the first default taken)
+    /// and `spelled` (the same positions as the source spelled them,
+    /// [`AliasConvertedArgs::spelled`]) for alias template specialization
+    /// type `spec` written with arguments `written`
+    /// ([`TypeContext::alias_converted`],
     /// [`TypeContext::alias_converted_info`]); nothing is stored when the
-    /// written list canonicalizes to `converted` already and all positions
-    /// were written.
+    /// written list canonicalizes to `converted` already, all positions
+    /// were written and `spelled` is the written list.
     pub fn note_alias_converted(
         &mut self,
         spec: TypeId,
         written: ArgListId,
         converted: ArgListId,
+        spelled: ArgListId,
         written_count: usize,
     ) {
         let len = self.args(converted).len();
         let written_u16 = u16::try_from(written_count.min(len)).unwrap_or(u16::MAX);
-        if self.canonical_args(written) != converted || usize::from(written_u16) < len {
-            self.alias_converted
-                .insert(spec, AliasConvertedArgs { args: converted, written: written_u16 });
+        if self.canonical_args(written) != converted
+            || usize::from(written_u16) < len
+            || spelled != written
+        {
+            self.alias_converted.insert(
+                spec,
+                AliasConvertedArgs { args: converted, written: written_u16, spelled },
+            );
         }
     }
 

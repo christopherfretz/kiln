@@ -4554,7 +4554,13 @@ and the §6.2 tests.
   (spec/ast.md §18.14.13). Type identity and mangling are unaffected: the alias
   is transparent there (its canonical type is the aliased type). Unsubstitutable
   pack-expansion alias specializations (`underlying: None`) have no converted
-  tuple (`alias_converted_info` returns `None`).
+  tuple (`alias_converted_info` returns `None`). Beside the canonical list the
+  site records its spelled list (WP-5440, `AliasConvertedArgs::spelled`,
+  `Sema::alias_spelled_args`): per converted position, the template-id's
+  written argument (a value argument's expression), a trailing pack's written
+  arguments as one `Pack`, or the conversion's sugared default; a position
+  that does not match its written argument 1:1, and every later one, keeps
+  the sugared converted argument (spec/ast.md §18.14.13).
 - Deduction through an alias sees the aliased type
   ([temp.deduct.type]/8): `template<int N> void f(A<N>&)` with `A<N> =
   int[N]` deduces `N` from `int[3]`; the bound may be `bool` or any

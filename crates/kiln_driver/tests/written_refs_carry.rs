@@ -19100,6 +19100,8 @@ fn late_charges_settle_through_pch_and_bmi() {
 /// argument tuple and leading written count (`TypeContext::alias_converted_info`)
 /// across both PCH snapshots and BMI declaration images, at compat 19 and 22,
 /// matching the exact `DefaultArg` key identities in the restored/imported AST.
+/// WP-5440: the spelled argument list (`AliasConvertedArgs::spelled`) is
+/// carried alongside them.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -19267,6 +19269,26 @@ template<unsigned long M, class V> using w = get_dep_t<M, V>;
                 ),
                 "{label} {site}: slot 0 must be converted 0UL"
             );
+            // WP-5440: the spelled positions survive too: slot 0 is the
+            // written expression `first` (not its value), and a dependent
+            // decltype default keeps its operand.
+            let spelled = ast.types.args(info.spelled);
+            assert_eq!(spelled.len(), 4, "{label} {site}: spelled positions");
+            assert!(
+                matches!(spelled[0].view(), ArgView::Expr { .. }),
+                "{label} {site}: spelled slot 0 must be the written expression"
+            );
+            if let ArgView::Type(c2) = conv[2].view()
+                && matches!(ast.types.view(c2.ty()), TypeView::DependentDecltype(_))
+            {
+                assert!(
+                    matches!(
+                        spelled[2].view(),
+                        ArgView::Type(s2) if matches!(ast.types.view(s2.ty()), TypeView::Decltype { .. })
+                    ),
+                    "{label} {site}: spelled slot 2 must keep its decltype operand"
+                );
+            }
             assert!(!info.is_defaulted(0, conv[0]));
             assert!(!info.is_defaulted(1, conv[1]));
             assert!(info.is_defaulted(2, conv[2]));
