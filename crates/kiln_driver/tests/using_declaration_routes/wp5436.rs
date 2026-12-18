@@ -571,15 +571,28 @@ using namespace mason;
     assert_eq!(answer, "Unknown\n  TokenLess(decl-init @use.cpp:4:22) ImplicitLookup\n");
 }
 
+/// The `decl-init` row at `W`'s defaulted comparison's declarator-id.
+const ROW: &str = "decl-init@use.cpp:4:22";
+
 /// The `decl-init` row's gap.
 const CMP_GAP: &str = "Unknown\n  TokenLess(decl-init @use.cpp:4:22) ImplicitLookup\n";
 
 /// The answer for a moved `mason::operator{moved}`, when `W`'s defaulted
 /// `decl` is deleted: `V` has no comparison, and the template `operator{op}`
-/// fails its substitution, whose attempt goes to the one `decl-init` row
-/// at the declarator-id (§18.15.2). `mason` declares every comparison, so
-/// each moved operator has a declaration the directive brings.
-fn deleted_comparison(tag: &str, op: &str, ret: &str, decl: &str, moved: &str) -> String {
+/// fails its substitution, whose attempt goes to the `decl-init` row at the
+/// declarator-id (§18.15.2). `rows` lists the rows the file records: one
+/// per deleted comparison function, so a deleted `<=>` and the `==` it
+/// implicitly declares ([class.compare.default]/5) each have one there.
+/// `mason` declares every comparison, so each moved operator has a
+/// declaration the directive brings.
+fn deleted_comparison(
+    tag: &str,
+    op: &str,
+    ret: &str,
+    decl: &str,
+    moved: &str,
+    rows: &[&str],
+) -> String {
     let src = format!(
         "namespace mason {{ struct Z {{}}; int operator<=>(Z, Z); bool operator==(Z, Z); \
          bool operator!=(Z, Z); bool operator<(Z, Z); bool operator<=(Z, Z); \
@@ -601,8 +614,8 @@ using namespace mason;
         .collect();
     let name = format!("wp5436-cmp-{tag}-{spelled}");
     let moved = format!("operator{moved}");
-    let (answer, rows) = run(&name, "c++20", &[("use.cpp", &src)], &[(&["mason"], &moved)]);
-    assert_eq!(rows, ["decl-init@use.cpp:4:22"], "{decl}");
+    let (answer, got) = run(&name, "c++20", &[("use.cpp", &src)], &[(&["mason"], &moved)]);
+    assert_eq!(got, rows, "{decl}");
     answer
 }
 
@@ -615,7 +628,7 @@ fn keeps_deleted_defaulted_relational_comparison_anchors_gaps() {
         let decl = format!("bool operator{op}(const W&) const = default;");
         for (moved, expected) in [("<=>", CMP_GAP), (op, CMP_GAP), ("==", "Exact\n")] {
             assert_eq!(
-                deleted_comparison(tag, op, "bool", &decl, moved),
+                deleted_comparison(tag, op, "bool", &decl, moved, &[ROW]),
                 expected,
                 "{decl} moved operator{moved}"
             );
@@ -631,7 +644,7 @@ fn keeps_a_deleted_defaulted_inequality_anchor_a_gap() {
     let decl = "bool operator!=(const W&) const = default;";
     for (moved, expected) in [("==", CMP_GAP), ("!=", CMP_GAP), ("<=>", "Exact\n")] {
         assert_eq!(
-            deleted_comparison("ne", "!=", "bool", decl, moved),
+            deleted_comparison("ne", "!=", "bool", decl, moved, &[ROW]),
             expected,
             "moved operator{moved}"
         );
@@ -639,14 +652,18 @@ fn keeps_a_deleted_defaulted_inequality_anchor_a_gap() {
 }
 
 /// A deleted defaulted `<=>` looks up `<=>`, and `==` and `<` for a
-/// synthesized three-way comparison ([class.spaceship]), but no `!=`.
+/// synthesized three-way comparison ([class.spaceship]), but no `!=`. The
+/// `operator==` it implicitly declares ([class.compare.default]/5) is
+/// deleted too and looks up `==`, so a moved `==` gaps both rows.
 #[test]
 fn keeps_each_operator_of_a_deleted_defaulted_three_way_comparison_anchor() {
     let decl = "auto operator<=>(const W&) const = default;";
-    for (moved, expected) in [("<=>", CMP_GAP), ("==", CMP_GAP), ("<", CMP_GAP), ("!=", "Exact\n")]
+    let both = format!("{CMP_GAP}{}", &CMP_GAP["Unknown\n".len()..]);
+    for (moved, expected) in
+        [("<=>", CMP_GAP), ("==", both.as_str()), ("<", CMP_GAP), ("!=", "Exact\n")]
     {
         assert_eq!(
-            deleted_comparison("ss", "<=>", "int", decl, moved),
+            deleted_comparison("ss", "<=>", "int", decl, moved, &[ROW, ROW]),
             expected,
             "moved operator{moved}"
         );
