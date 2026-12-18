@@ -779,40 +779,7 @@ impl Proofs {
             }
         }
         let bodies = std::mem::take(&mut self.bodies);
-        for body in &bodies {
-            for (i, &atom) in body.tokens.iter().enumerate() {
-                let Atom::Ident(s, _) = atom else { continue };
-                if body.params.contains(&s)
-                    || operand(&body.tokens, i)
-                    || !self.index.closures.contains_key(syms.as_str(s))
-                {
-                    continue;
-                }
-                let after = &body.tokens[i + 1..];
-                let outcome = ctx.site(&self.index.names, s, after, &body.params);
-                match &outcome {
-                    Ok(p) => add_plain(self.products.entry(body.of).or_default(), p),
-                    // Evaluated at each call with its arguments (WP-5434).
-                    Err(PasteUnclosed::ArgumentForwarded) => {
-                        self.forwarding.insert(body.of);
-                    }
-                    Err(_) => {
-                        failed.insert(body.of);
-                    }
-                }
-                self.index.site(
-                    syms.as_str(s),
-                    PasteSite {
-                        file: body.file.clone(),
-                        byte_range: (body.ranges[i].0, body.ranges[i + group_len(after)].1),
-                        kind: PasteSiteKind::Body { of: syms.as_str(body.of).to_owned() },
-                        live: body.live,
-                        outcome,
-                    },
-                    &Names::new(),
-                );
-            }
-        }
+        self.paste_body_sites(&ctx, &bodies, &mut failed);
         // Propagate failures and exact unions over reverse edges. Cycles
         // terminate because only a new name or failure schedules a revisit.
         let mut pending: Vec<_> =
@@ -874,10 +841,60 @@ impl Proofs {
                 user.extend(next);
             }
         }
-        // A forwarder called in a replacement list: its products are known
-        // there only when no argument names an enclosing parameter.
         let ctx = Context { table, inputs, syms, opts };
-        for body in &bodies {
+        self.forwarder_body_sites(&ctx, &bodies);
+    }
+
+    /// Paste sites in replacement lists. A site whose argument forwards an
+    /// enclosing parameter makes that name a forwarder (WP-5434).
+    fn paste_body_sites(
+        &mut self,
+        ctx: &Context<'_>,
+        bodies: &[Body],
+        failed: &mut FxHashSet<Symbol>,
+    ) {
+        let syms = ctx.syms;
+        for body in bodies {
+            for (i, &atom) in body.tokens.iter().enumerate() {
+                let Atom::Ident(s, _) = atom else { continue };
+                if body.params.contains(&s)
+                    || operand(&body.tokens, i)
+                    || !self.index.closures.contains_key(syms.as_str(s))
+                {
+                    continue;
+                }
+                let after = &body.tokens[i + 1..];
+                let outcome = ctx.site(&self.index.names, s, after, &body.params);
+                match &outcome {
+                    Ok(p) => add_plain(self.products.entry(body.of).or_default(), p),
+                    // Evaluated at each call with its arguments (WP-5434).
+                    Err(PasteUnclosed::ArgumentForwarded) => {
+                        self.forwarding.insert(body.of);
+                    }
+                    Err(_) => {
+                        failed.insert(body.of);
+                    }
+                }
+                self.index.site(
+                    syms.as_str(s),
+                    PasteSite {
+                        file: body.file.clone(),
+                        byte_range: (body.ranges[i].0, body.ranges[i + group_len(after)].1),
+                        kind: PasteSiteKind::Body { of: syms.as_str(body.of).to_owned() },
+                        live: body.live,
+                        outcome,
+                    },
+                    &Names::new(),
+                );
+            }
+        }
+    }
+
+    /// A forwarder called in a replacement list: its products are known
+    /// there only when no argument names an enclosing parameter (WP-5434).
+    fn forwarder_body_sites(&mut self, ctx: &Context<'_>, bodies: &[Body]) {
+        let syms = ctx.syms;
+        for body in bodies {
             for (i, &atom) in body.tokens.iter().enumerate() {
                 let Atom::Ident(s, _) = atom else { continue };
                 if body.params.contains(&s)

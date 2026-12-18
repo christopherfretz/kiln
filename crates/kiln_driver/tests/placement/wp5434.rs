@@ -10,6 +10,7 @@
 //! change.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use kiln_driver::{
     AssumedExternalMacros, AssumedPasteProducts, PasteClosure, PasteProduct, PasteProductClass,
@@ -181,8 +182,11 @@ fn plain(spelling: &str) -> PasteProduct {
     PasteProduct { spelling: spelling.to_owned(), class: PasteProductClass::Plain }
 }
 
+/// A site's outcome: its products, or why it does not close.
+type Outcome = Result<Vec<PasteProduct>, PasteUnclosed>;
+
 /// The text sites of a closure: byte range and outcome.
-fn text_sites(c: &PasteClosure) -> Vec<((u32, u32), Result<Vec<PasteProduct>, PasteUnclosed>)> {
+fn text_sites(c: &PasteClosure) -> Vec<((u32, u32), Outcome)> {
     c.sites
         .iter()
         .filter(|s| s.kind == PasteSiteKind::Text)
@@ -191,7 +195,7 @@ fn text_sites(c: &PasteClosure) -> Vec<((u32, u32), Result<Vec<PasteProduct>, Pa
 }
 
 /// The first site's outcome: the explicit A7 reason of a refusing twin.
-fn first_outcome(c: &PasteClosure) -> Result<Vec<PasteProduct>, PasteUnclosed> {
+fn first_outcome(c: &PasteClosure) -> Outcome {
     c.sites.first().expect("a site").outcome.clone()
 }
 
@@ -615,7 +619,7 @@ fn wp5434_forwarding_depth_limit() {
     let chain = |levels: usize| {
         let mut h = "#define NEST_F0(s) s##_Test\n".to_owned();
         for i in 1..=levels {
-            h.push_str(&format!("#define NEST_F{i}(s) NEST_F{}(s)\n", i - 1));
+            writeln!(h, "#define NEST_F{i}(s) NEST_F{}(s)", i - 1).unwrap();
         }
         (guard(&h), edit(&format!("int NEST_F{levels}(Paste);\n")))
     };
