@@ -9349,13 +9349,11 @@ impl Sema<'_, '_> {
         if style.allows_static()
             && self.ast.types.as_record(ty).is_some()
             && let Some(x) = {
-                // A deleted constructor: not recorded (spec/diag.md §10.6).
                 let d = self
                     .diag(DiagId::sema_ovl_deleted_conversion_in_cast, loc)
                     .arg(style.select())
                     .arg(self.ty_arg(self.ety(e)))
-                    .arg(self.ty_arg(ty))
-                    .subject_not_recorded();
+                    .arg(self.ty_arg(ty));
                 self.construct_from_class(
                     e,
                     ty,
@@ -9385,8 +9383,7 @@ impl Sema<'_, '_> {
                 .diag(DiagId::sema_ovl_deleted_conversion_in_cast, loc)
                 .arg(style.select())
                 .arg(self.ty_arg(self.ety(e)))
-                .arg(self.ty_arg(ty))
-                .subject_not_recorded();
+                .arg(self.ty_arg(ty));
             let site = crate::class::ConstructSite {
                 loc,
                 temp_end: None,

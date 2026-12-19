@@ -724,6 +724,29 @@ fn constructor_cast_is_not_recorded_but_conversion_function_cast_has_no_subject(
     let rec = record(&r, DiagId::sema_ovl_ambiguous_conversion);
     assert_eq!(rec.subject, Subject::NotRecorded, "{rec:#?}");
 
+    // A deleted constructor chosen for the cast (both the class-source
+    // path and the constructor path): not recorded either.
+    let src = "struct D { D(int) = delete; };\n\
+               void f() { (void)static_cast<D>(1); (void)D(2); }\n\
+               struct B {}; struct C { C(const B &) = delete; };\n\
+               void g(B b) { (void)static_cast<C>(b); }\n";
+    let (r, _s) = compile("deleted-ctor-cast", src, &[], &[], |_| {});
+    let recs: Vec<_> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.id == Some(DiagId::sema_ovl_deleted_conversion_in_cast))
+        .collect();
+    assert_eq!(recs.len(), 3, "{:#?}", r.diagnostics);
+    for rec in recs {
+        assert_eq!(rec.subject, Subject::NotRecorded, "{rec:#?}");
+    }
+    // A deleted conversion function under the same id: none written.
+    let src = "struct E { operator int() = delete; };\n\
+               void h(E e) { (void)static_cast<int>(e); }\n";
+    let (r, _s) = compile("deleted-conv-cast", src, &[], &[], |_| {});
+    let rec = record(&r, DiagId::sema_ovl_deleted_conversion_in_cast);
+    assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
+
     let src = "struct C { operator int(); operator long(); };\n\
                void f(C c) { static_cast<double>(c); }\n";
     let (r, _s) = compile("conv-cast", src, &[], &[], |_| {});

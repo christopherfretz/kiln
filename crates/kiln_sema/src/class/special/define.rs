@@ -1344,7 +1344,9 @@ impl Sema<'_, '_> {
                 let (deleted_as, param_note, conversion) = match sites.deleted_as {
                     DeletedAs::Call | DeletedAs::Use => (None, None, false),
                     DeletedAs::Param(n) => (None, Some(n), false),
-                    DeletedAs::Cast(d, _) => (Some(d), None, false),
+                    // A deleted constructor: not recorded (spec/diag.md
+                    // §10.6), stated only now that the cast fails.
+                    DeletedAs::Cast(d, _) => (Some(d.subject_not_recorded()), None, false),
                     DeletedAs::Conversion(n) => (None, n, true),
                     DeletedAs::Return => (None, None, true),
                 };
