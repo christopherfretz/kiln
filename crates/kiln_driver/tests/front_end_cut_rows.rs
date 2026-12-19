@@ -424,8 +424,21 @@ fn cut_after_a_header_entered_twice_keeps_both_entries() {
 #[test]
 fn rows_of_tokens_read_ahead_of_the_cut_are_dropped() {
     let s = Scratch::new("cut-rows-lookahead");
-    let text = "struct T { T(int); };\nint x_v = 1;\nvoid f() {\n  T(x_v);\n  T(x_v)\n\
-                #include \"nope.h\"\n  ;\n}\n";
+    // With `T` a class its call is resolved after the `)`; with `T` a
+    // typedef of `int` (`T(x_v)` complete when read) only the mark at the
+    // read ahead drops the second statement's rows.
+    for head in ["struct T { T(int); };\n", "typedef int T;\n"] {
+        read_ahead_of_the_cut(
+            &s,
+            &format!(
+                "{head}int x_v = 1;\nvoid f() {{\n  T(x_v);\n  T(x_v)\n\
+                                           #include \"nope.h\"\n  ;\n}}\n"
+            ),
+        );
+    }
+}
+
+fn read_ahead_of_the_cut(s: &Scratch, text: &str) {
     let main = s.write("main.cpp", text);
     let r = run(&main, None);
     let c = r.unit_end.cut_short().unwrap();
@@ -817,6 +830,7 @@ struct AllRows {
     refs: Vec<String>,
     specs: Vec<(usize, String)>,
     keys: Vec<String>,
+    owners: Vec<(DeclId, DeclId)>,
 }
 
 fn all_rows(fe: &FrontEnd<'_, '_>) -> AllRows {
@@ -847,7 +861,9 @@ fn all_rows(fe: &FrontEnd<'_, '_>) -> AllRows {
         .collect();
     let specs = w.specs().map(|(id, r)| (id.index(), format!("{r:?}"))).collect();
     let keys = w.subst_keys().map(|(id, k)| format!("{id:?} {k:?}")).collect();
-    AllRows { refs, specs, keys }
+    let mut owners = w.prototype_param_owners().to_vec();
+    owners.extend_from_slice(w.member_default_spec_owners());
+    AllRows { refs, specs, keys, owners }
 }
 
 /// The property of the cut (spec/parse.md §2.9): every row a cut unit
@@ -856,8 +872,8 @@ fn all_rows(fe: &FrontEnd<'_, '_>) -> AllRows {
 /// `-Wfatal-errors`, no error limit). `files` are written into a
 /// directory of their own for each unit, the first is the main file;
 /// `cl` holds the flags. Returns the rows the cut unit keeps and the
-/// twin's.
-fn kept_rows_match_twin(files: &[(&str, &str)], cl: &[&str], limit: Option<u32>) -> (usize, usize) {
+/// twin's, of each kind.
+fn kept_rows_match_twin(files: &[(&str, &str)], cl: &[&str], limit: Option<u32>) -> Kept {
     let unit = |twin: bool| {
         let s = Scratch::new(if twin { "cut-rows-twin" } else { "cut-rows-cut" });
         let paths: Vec<String> = files.iter().map(|&(n, t)| s.write(n, t)).collect();
@@ -889,7 +905,24 @@ fn kept_rows_match_twin(files: &[(&str, &str)], cl: &[&str], limit: Option<u32>)
         assert_eq!(kept, theirs, "a kept key differs from its twin's");
     }
     assert!(cut.keys.len() <= twin.keys.len());
-    (cut.refs.len(), twin.refs.len())
+    for link in &cut.owners {
+        assert!(twin.owners.contains(link), "a kept owner link {link:?} is not the twin's");
+    }
+    Kept {
+        rows: (cut.refs.len(), twin.refs.len()),
+        specs: (cut.specs.len(), twin.specs.len()),
+        keys: (cut.keys.len(), twin.keys.len()),
+        owners: (cut.owners.len(), twin.owners.len()),
+    }
+}
+
+/// What [`kept_rows_match_twin`] counted: (the cut unit's, the twin's).
+#[derive(Debug, PartialEq, Eq)]
+struct Kept {
+    rows: (usize, usize),
+    specs: (usize, usize),
+    keys: (usize, usize),
+    owners: (usize, usize),
 }
 
 /// The overloaded `f` of WP-5444's second review, finding 4.
@@ -1027,10 +1060,45 @@ fn rows_of_a_declaration_open_at_the_fatal_error_are_dropped() {
     kept_rows_match_twin(&[("main.cpp", text)], &cl, Some(0));
 }
 
+/// The mem-initializer-id of a constructor defined in its class: its row
+/// is recorded when the replayed ctor-initializer is read, before the
+/// fatal error at `dep`, and gets its member (`set_target`) when the
+/// initializer is done, after it. No declaration claims it later: only
+/// the choke point drops it. The twin names `S::m`.
+#[test]
+fn mem_initializer_completed_after_the_fatal_error_is_dropped() {
+    let s = Scratch::new("cut-rows-inline-mem-init");
+    let text = "[[deprecated]] int dep = 0;\nstruct S { int m; S() : m(dep) {} };\n";
+    let cl = ["-Werror=deprecated-declarations", "-Wfatal-errors"];
+    let main = s.write("main.cpp", text);
+    let r = run_rows(&[cl[0], cl[1], &main], Some(0));
+    let c = r.unit_end.cut_short().unwrap();
+    assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_deprecated));
+    let rows = r.value.unwrap();
+    let at = offset(text, "m(dep)");
+    assert_eq!(row_at(&rows, at, "m"), None, "{rows:#?}");
+    let r = run_rows(&[cl[0], &main], Some(0));
+    let rows = r.value.unwrap();
+    assert_eq!(row_at(&rows, at, "m").unwrap().entity, Some((offset(text, "m; S()"), false)));
+    kept_rows_match_twin(&[("main.cpp", text)], &cl, Some(0));
+}
+
+/// A member function body replayed after the fatal error (its class was
+/// open at it) declares a function pointer: the owner link of its
+/// prototype parameter, recorded after the fatal error, is not kept. The
+/// twin has it.
+#[test]
+fn owner_links_recorded_after_the_fatal_error_are_dropped() {
+    let text =
+        "struct C {\n  void m() { void (*cb)(int p) = nullptr; (void)cb; }\n  int k = gone;\n};\n";
+    let k = kept_rows_match_twin(&[("main.cpp", text)], &["-Wfatal-errors"], Some(0));
+    assert_eq!(k.owners, (0, 1));
+}
+
 /// A function template-id re-pointed at its target after the fatal error
 /// (the constructor's overload resolution converts `f<int>` once the
-/// arguments are done): not complete at the fatal error, not kept. The
-/// twin names `f<int>`.
+/// arguments are done): it awaits that conversion at the fatal error, so
+/// it is not complete then and is not kept. The twin names `f<int>`.
 #[test]
 fn template_id_re_pointed_after_the_fatal_error_is_dropped() {
     let s = Scratch::new("cut-rows-repoint");
@@ -1050,15 +1118,42 @@ fn template_id_re_pointed_after_the_fatal_error_is_dropped() {
     kept_rows_match_twin(&[("main.cpp", text)], &cl, Some(0));
 }
 
-/// A fatal error raised in an instantiation at the end of the unit: the
-/// rows and per-specialization rows recorded before it are kept, equal
-/// to the twin's.
+/// A fatal error raised in an instantiation at the end of the unit (the
+/// instantiation goes on after it): the rows, per-specialization rows and
+/// keys recorded before it are kept, equal to the twin's; those recorded
+/// after it are not. `f<int>`'s first `helper(t)` has its per-specialization
+/// row, the second has none; the partial specialization's keys are
+/// committed when `P<int*>` and `P<long*>` are complete, after the fatal
+/// error; an alias's per-specialization rows likewise.
 #[test]
 fn fatal_error_in_an_instantiation_keeps_the_rows_before_it() {
-    let text = "void helper(int);\ntemplate <class T> void f(T t) { helper(t); t.gone(); helper(t); }\n\
-                int x = (f(1), 0);\n";
-    let (kept, twin) = kept_rows_match_twin(&[("main.cpp", text)], &["-Wfatal-errors"], Some(0));
-    assert!(kept > 0 && kept <= twin, "{kept} {twin}");
+    let cases = [
+        (
+            "void helper(int);\ntemplate <class T> void f(T t) { helper(t); t.gone(); helper(t); }\n\
+             int x = (f(1), 0);\n",
+            (8, 8),
+            (1, 3),
+            (0, 0),
+        ),
+        (
+            "template <class T> struct P {};\ntemplate <class T> struct P<T*> { int v; };\n\
+             template <class T> void f(T t) { P<T*> a; t.gone(); P<long*> b; }\nint x = (f(1), 0);\n",
+            (9, 9),
+            (0, 1),
+            (0, 2),
+        ),
+        (
+            "template <class T> using A = T*;\nvoid helper(int);\ntemplate <class T> void f(T t) \
+             { A<T> p = &t; helper(t); t.gone(); A<long> q = nullptr; helper(t); }\nint x = (f(1), 0);\n",
+            (14, 14),
+            (2, 4),
+            (0, 0),
+        ),
+    ];
+    for (text, rows, specs, keys) in cases {
+        let k = kept_rows_match_twin(&[("main.cpp", text)], &["-Wfatal-errors"], Some(0));
+        assert_eq!((k.rows, k.specs, k.keys), (rows, specs, keys), "{text}");
+    }
 }
 
 /// A namespace open at the fatal error: its header is recorded before its
@@ -1097,7 +1192,7 @@ fn standard_headers_then_a_fatal_include_keep_every_row_before_it() {
     let body = "#include <vector>\n#include <string>\nint main() { std::vector<int> v; \
                 v.push_back(1); std::string s = \"x\"; return v[0] + s.size(); }\n";
     let text = format!("{body}#include \"nope.h\"\n");
-    let (kept, twin) = kept_rows_match_twin(&[("main.cpp", &text)], &[], None);
+    let Kept { rows: (kept, twin), .. } = kept_rows_match_twin(&[("main.cpp", &text)], &[], None);
     // The unit without the directive records the same rows, as many.
     let s = Scratch::new("cut-rows-std-plain");
     let plain = s.write("main.cpp", &format!("{body}                 \n"));

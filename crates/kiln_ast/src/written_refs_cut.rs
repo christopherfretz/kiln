@@ -24,7 +24,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use crate::ids::ExprId;
+use crate::ids::{DeclId, ExprId};
 
 use super::{
     REF_DEPENDENT, RefMark, SelectionPlace, SpecRef, SubstKey, TokenLessSelection, WrittenRef,
@@ -102,6 +102,9 @@ pub struct RefCut {
     token_less: Vec<TokenLessSelection>,
     specs: Vec<SpecRef>,
     keys: Vec<SubstKey>,
+    /// The prototype parameters' owners and the member defaults'
+    /// specialization owners.
+    owners: [Vec<(DeclId, DeclId)>; 2],
 }
 
 impl RefCut {
@@ -155,6 +158,7 @@ impl WrittenRefs {
             token_less: self.token_less.clone(),
             specs: self.specs.clone(),
             keys: self.subst.keys.clone(),
+            owners: [self.proto_param_owners.clone(), self.member_default_spec_owners.clone()],
         }
     }
 
@@ -256,9 +260,11 @@ impl WrittenRefs {
             keys,
         );
         self.drop_specs_since(specs as u32, |_| true);
-        // A prototype parameter's owner claimed after the fatal error.
-        for owners in [&mut self.proto_param_owners, &mut self.member_default_spec_owners] {
-            owners.retain(|&(_, owner)| owner.index() <= c.decls);
+        // An owner link recorded or re-claimed after the fatal error (both
+        // tables are sorted by parameter, one link each).
+        let tables = [&mut self.proto_param_owners, &mut self.member_default_spec_owners];
+        for (owners, then) in tables.into_iter().zip(&c.owners) {
+            owners.retain(|link| then.binary_search(link).is_ok());
         }
     }
 }
