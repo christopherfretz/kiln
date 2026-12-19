@@ -137,6 +137,8 @@ Per command, the longest prefix shared with at least N commands (strict key):
 
 ## M4: per-header contexts
 
+Upper bound: every per-header figure below is an upper bound on sharing, computed from a context key that misses gaps (a)-(d) of `docs/design/prefix-image-entry.md` §5, and Closed uses the header flags (no -D/-U, predefines or warning policy).
+
 - headers read: 775; with one context: 277 (header flags: relaxed flags without -D/-U), 180 (strict: all flags, the search list and the predefines)
 
 Share of the blocks' tokens (and of their time, by that share: an approximation) inside the outermost inclusion of a header that passes:
@@ -227,6 +229,8 @@ Contexts per header (header flags; 21 = more than 20) -> headers: 1 -> 277, 2 ->
 
 ## M5: edits
 
+Upper bound: every per-header figure below is an upper bound on sharing, computed from a context key that misses gaps (a)-(d) of `docs/design/prefix-image-entry.md` §5, and Closed uses the header flags (no -D/-U, predefines or warning policy).
+
 Units: (A) the whole block, strict key; (B) per command the longest prefix shared with >= 2 commands (the whole block when none), strict key; (C) a (header, context) image per inclusion, header flags, a definition read from outside counting as changed when its file is. An image to rebuild is a key of the edited tree that the unedited tree does not have; its cost is its tokens (A, B: the prefix's; C: the header's own).
 
 | edited header | commands reading it | A: commands whose key changes | A: images to rebuild | B: images to rebuild | C: images to rebuild |
@@ -256,6 +260,8 @@ A round that reverts K of the edited files: images neither the edited nor the un
 | 5 | median fan-in (fan-in 5, 5, 5, 5, 5) | 20 (12.7% of the tokens) | 20 (12.7% of the tokens) | 10 (0.0% of the tokens) |
 | 20 | highest fan-in (fan-in 196..118) | 199 (98.6% of the tokens) | 199 (98.6% of the tokens) | 1435 (41.4% of the tokens) |
 | 20 | median fan-in (fan-in 6..4) | 64 (38.1% of the tokens) | 64 (38.1% of the tokens) | 80 (1.7% of the tokens) |
+
+Upper bound: every per-header figure below is an upper bound on sharing, computed from a context key that misses gaps (a)-(d) of `docs/design/prefix-image-entry.md` §5, and Closed uses the header flags (no -D/-U, predefines or warning policy).
 
 Per-header images (C) by key, counted in work: the own tokens of the images a round must build, each distinct image once, over the own tokens of all inclusions of that round (the work without images). Pp: the preprocessor context (a definition read from outside changes with its file). Self-contained: Pp, but an inclusion with a written reference out of its subtree is never shared (an approximation of the semantic context: it misses failed lookups and the like). Closed: Pp plus the contents of every file entered before the inclusion (any edit before it changes the key). Round 0: the unedited tree from an empty store. Round 1: the edited tree, the store holding round 0's images. A revert round: K edited files reverted, the store holding rounds 0 and 1.
 

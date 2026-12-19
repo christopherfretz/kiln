@@ -1602,6 +1602,13 @@ pub(crate) fn tables(
     o
 }
 
+/// The label above every per-header figure (M4, and M5's C columns and
+/// tables): the context key is incomplete, so the counts bound sharing from
+/// above.
+const UPPER_BOUND: &str = "Upper bound: every per-header figure below is an upper bound on sharing, \
+     computed from a context key that misses gaps (a)-(d) of `docs/design/prefix-image-entry.md` \
+     §5, and Closed uses the header flags (no -D/-U, predefines or warning policy).";
+
 /// M4's tables.
 #[allow(clippy::too_many_lines, reason = "one table after the other")]
 fn headers_tables(units: &[(Unit, Rec)], c0: &dyn Fn(&FileRec) -> u64) -> String {
@@ -1615,7 +1622,7 @@ fn headers_tables(units: &[(Unit, Rec)], c0: &dyn Fn(&FileRec) -> u64) -> String
         self_contained: HashSet<u64>,
     }
     let mut o = String::new();
-    let _ = writeln!(o, "## M4: per-header contexts\n");
+    let _ = writeln!(o, "## M4: per-header contexts\n\n{UPPER_BOUND}\n");
     let mut hd: BTreeMap<String, Hd> = BTreeMap::new();
     let mut total_tokens = 0u64;
     let mut subs = Vec::new();
@@ -1806,7 +1813,7 @@ fn edit_tables(units: &[(Unit, Rec)], single: &[String], mass: &[String]) -> Str
             })
             .count()
     };
-    let _ = writeln!(o, "## M5: edits\n");
+    let _ = writeln!(o, "## M5: edits\n\n{UPPER_BOUND}\n");
     let _ = writeln!(
         o,
         "Units: (A) the whole block, strict key; (B) per command the longest prefix shared with >= 2 \
@@ -1997,6 +2004,7 @@ fn c_tables(units: &[(Unit, Rec)], mass: &HashSet<String>, by_fan: &[(usize, &St
     let empty = HashSet::new();
     let c0 = content_in(&empty);
     let ce = content_in(mass);
+    let _ = writeln!(o, "{UPPER_BOUND}\n");
     let _ = writeln!(
         o,
         "Per-header images (C) by key, counted in work: the own tokens of the images a round must \
@@ -2458,5 +2466,8 @@ mod tests {
         // k = 1: a and b share "one.h"'s prefix, c has its own (also
         // without the block's text, the largest group being a and b).
         assert!(t.contains("| 1 | 3 | 2 | 2 | 2 (2) | 2 |"), "{t}");
+        // Every per-header section carries the upper-bound label.
+        assert!(t.contains(&format!("## M4: per-header contexts\n\n{UPPER_BOUND}\n")), "{t}");
+        assert!(t.contains(&format!("## M5: edits\n\n{UPPER_BOUND}\n")), "{t}");
     }
 }

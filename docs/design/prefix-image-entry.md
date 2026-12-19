@@ -41,7 +41,10 @@ shape:
   first include is its own edited header (§8).
   - Only the revert rounds gain: 0.8-18.7% left to parse for median-fan-in reverts, 92-95% for top-fan-in ones. With
     M6's restore at 0.21-0.25 of the block's parse, a median-fan-in revert round would cost about 22-44% of the
-    block's parse, and a top-fan-in one about as much as parsing.
+    block's parse, and a top-fan-in one about 1.13-1.20 times the parse: more than parsing.
+  - Writing the chain in the same pass costs what M6's single-pass builds added to the parse, 7-14% per point, so about
+    31-61% of a parse for a chain of 4.3 block-equivalents, paid by each round whose snapshots a later round resumes
+    from (§8 (3)).
   - It would need a restore under the library entry, a resume point inside the main file, writes in the same pass, and
     the prefix's lookups, token rows and warnings carried.
   - Each command and round would store about 58-83 MB.
@@ -192,7 +195,8 @@ each, in a quiet window), the CLI compared a PCH build of the block with a `-fsy
 and with a restore of that PCH over an empty main file:
 
 - the build costs 1.07-1.14 times the parse, in wall and CPU time alike. The producer's single pass stood in for the
-  header pass every time, and the snapshot's encode took 9-27 ms (3-4% of the parse);
+  header pass every time. The build added 32-100 ms of wall time to the parse (7-14% of it), of which the snapshot's
+  encode took 9-27 ms (2.6-4.3% of the parse);
 - the restore costs 0.21-0.25 times the parse;
 - the PCH is 14.2-40.7 MB plain and 17.8-47.2 MB with written references. Written references add 17-23% to the parse
   and 16-25% to the size.
@@ -645,10 +649,14 @@ the overlay edits still passes.
 - **Restore cost (M6):** 0.21-0.25 of the block's parse, for a whole block over an empty main file.
 - **Write cost (M6):** a PCH build of a prefix costs 1.07-1.14 times its parse. Built as today's producer builds it, a
   separate job per point, each point would cost about one further parse of its prefix: about 4.3 block parses per
-  command and round, more than three revert rounds can save. Written in the same pass, a point costs its encode only:
-  9-27 ms per whole block in M6, 3-4% of the parse, so about 11-18% for a chain of 4.3 block-equivalents.
-- **Net, per revert round:** a restore (at most 0.25 of the block) plus the rest of the parse. That is about 22-44% of the
-  block's parse for median-fan-in reverts, and no gain for top-fan-in ones.
+  command and round, more than three revert rounds can save. Written in the same pass, a point costs what M6's
+  single-pass builds added to the parse: 32-100 ms of wall time per whole block (the snapshot's encode 9-27 ms of it),
+  7-14% of the parse (build minus parse over parse, wall and CPU, plain and with written references). A chain of 4.3
+  block-equivalents then costs about 31-61% of a parse, in each round whose snapshots a later round resumes from
+  (rounds 0 and 1 here).
+- **Net, per revert round:** a restore (at most 0.21-0.25 of the block's parse, M6's whole-block restore) plus the rest
+  of the parse. That is about 22-44% of the block's parse for median-fan-in reverts (0.8-18.7% left), and about
+  1.13-1.20 times the parse for top-fan-in ones (92-95% left): a loss.
 
 **D's silent failures:**
 
@@ -727,7 +735,7 @@ Requirements, whatever the key:
 
 - The build cost of a per-header image (M6 measured whole blocks only: build 1.07-1.14 times the parse, break-even
   from the second use). For D: the size with keys, the Full pp record and decl extents, and the encode time of a
-  snapshot taken mid-parse, which M6 bounds by the whole-block encode (9-27 ms).
+  snapshot taken mid-parse, which M6 bounds by the whole block's in-pass cost (32-100 ms, the encode 9-27 ms of it).
 - The preprocessor's share of a parse, which is C1's whole gain.
 - A key between Self-contained and Closed: the contents of the files that hold the declarations a subtree's written refs
   name. It needs per-reference target files, which the records do not keep, and a re-run. It would still not be sound
@@ -743,9 +751,10 @@ Requirements, whatever the key:
 
 **Recommendation: build none of these now.** For the caller's pattern, no shape has a measured gain that justifies its
 machinery. Whole-block and shorter-prefix images share nothing across commands. Per-header images share across
-commands only under an unsound key: under the sound key even the upper bound is 3-4% of a round's work. The snapshot
-chain (D) pays only in revert rounds, and only when the reverted files are read late, on a modelled edit. Two packages
-would change that answer, and they come first.
+commands only under an unsound key: under the sound key even the upper bound is 3.2-3.5% of a round's work. The
+snapshot chain (D) pays only in revert rounds, and only when the reverted files are read late, on a modelled edit; its
+measured in-pass write cost (31-61% of a parse per chain, §8 (3)), higher than an encode-only estimate, strengthens
+this recommendation. Two packages would change that answer, and they come first.
 
 **Package 1: the caller's exact rounds, with a complete key (bench, report-only).** Feed the caller's per-round
 changed-file lists to `prefix-run` in place of the mass-edit model, and close gaps (a)-(d) of the context key. Then
