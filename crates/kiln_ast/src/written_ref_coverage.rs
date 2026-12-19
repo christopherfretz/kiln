@@ -780,7 +780,10 @@ mod tests {
 
     /// The walk [`TuLocOrder::build`] did before WP-5452: every location
     /// maps through the source manager and walks its whole include chain.
-    #[expect(clippy::disallowed_methods, reason = "test: the reference walk")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "position: test oracle, the include walk TuLocOrder::build did before WP-5452"
+    )]
     fn walk_reference(sm: &SourceManager, locs: &[Loc]) -> String {
         let mut seen: FxHashSet<Loc> = FxHashSet::default();
         let mut files = Vec::new();
