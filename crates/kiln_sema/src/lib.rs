@@ -2211,6 +2211,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// special member definition the `in implicit ... first required
     /// here` note (spec/sema-class.md §4.5) goes first, as the innermost
     /// code-synthesis context.
+    #[allow(clippy::too_many_lines, reason = "every emission step in order, one pass")]
     pub fn emit(&self, mut d: Diag) {
         // Clang classifies substitution failures before diagnostic
         // suppression. Outside that path, __extension__ silences only
