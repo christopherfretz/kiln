@@ -16,6 +16,11 @@ pub struct PendingInst {
     pub decl: DeclId,
     /// Its point of instantiation.
     pub poi: Loc,
+    /// The chain of frames that requested it (an origin link,
+    /// `templ::stack::ORIGIN_UNKNOWN` when not recorded; WP-5447). Not in
+    /// a snapshot: an entry restored from one has none.
+    #[snap(skip)]
+    pub origin: u32,
 }
 
 impl Sema<'_, '_> {
@@ -30,7 +35,8 @@ impl Sema<'_, '_> {
                     }
                 });
             }
-            self.inst.pending.push_back(PendingInst { decl, poi });
+            let origin = self.inst.stack.origin_here();
+            self.inst.pending.push_back(PendingInst { decl, poi, origin });
         }
     }
 
@@ -114,7 +120,8 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        self.inst.pending.push_back(PendingInst { decl, poi });
+        let origin = self.inst.stack.origin_here();
+        self.inst.pending.push_back(PendingInst { decl, poi, origin });
     }
 
     /// Instantiates every queued definition, including the ones queued
@@ -123,6 +130,7 @@ impl Sema<'_, '_> {
     pub fn end_of_tu_instantiations(&mut self) {
         self.with_tu_diagnostic_frame(|s| {
             s.inst.at_end_of_tu = true;
+            s.inst.stack.drain_phase = true;
             if !s.special.pending_tid_uses.is_empty() {
                 #[cfg(debug_assertions)]
                 if std::env::var_os("KILN_TRACE_TID_USES").is_some() {
@@ -229,7 +237,11 @@ impl Sema<'_, '_> {
     fn instantiate_pending(&mut self, p: PendingInst) -> Option<DeclId> {
         let saved_target =
             self.inst.anon_window.pending_drain_target.replace(self.ast.first(p.decl));
+        // Frames it enters at the bottom of the stack carry its requesting
+        // chain (spec/diag.md §10.6).
+        let saved_origin = std::mem::replace(&mut self.inst.stack.drain_origin, p.origin);
         let res = self.instantiate_pending_inner(p);
+        self.inst.stack.drain_origin = saved_origin;
         self.inst.anon_window.pending_drain_target = saved_target;
         res
     }

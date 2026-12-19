@@ -7,6 +7,9 @@ use std::num::NonZeroU32;
 use kiln_snap::Snap;
 use kiln_source::{Loc, SourceManager, Span};
 
+use crate::attribution::{
+    About, EvalFrames, FrameChain, FrameSpec, NoteKind, SubjectRole, SubjectSpan, SubjectSpec,
+};
 use crate::engine::DiagEngine;
 use crate::ids::DiagId;
 use crate::physical::{Physical, physical_loc};
@@ -152,6 +155,10 @@ pub struct Diag {
     /// A note printed (and counted) as an error: clang's evaluation notes
     /// that carry an `err_` id (spec/diag.md §3.3).
     pub(crate) error_note: bool,
+    /// What the diagnostic is about (spec/diag.md §10.6, WP-5447). Not in
+    /// a snapshot: a diagnostic restored from one has none.
+    #[snap(skip)]
+    pub(crate) about: Option<Box<About>>,
 }
 
 impl Diag {
@@ -170,7 +177,81 @@ impl Diag {
             per_instantiation: false,
             context: 0,
             error_note: false,
+            about: None,
         }
+    }
+
+    fn about_mut(&mut self) -> &mut About {
+        self.about.get_or_insert_with(Box::default)
+    }
+
+    /// Adds a written subject of the diagnostic (spec/diag.md §10.6):
+    /// the name `span` (the range its written-reference row has) is what
+    /// the error is about, as `role`; `decl` is the AST index of the
+    /// declaration it denotes or declares.
+    pub fn subject(mut self, role: SubjectRole, span: Span, decl: Option<u32>) -> Diag {
+        let site = SubjectSpan { role, span, decl: decl.and_then(NonZeroU32::new) };
+        let about = self.about_mut();
+        match &mut about.subject {
+            SubjectSpec::Sites(v) => v.push(site),
+            s => *s = SubjectSpec::Sites(vec![site]),
+        }
+        self
+    }
+
+    /// States that the diagnostic, of a family that records subjects,
+    /// concerns no written name; a subject added later replaces this.
+    pub fn no_written_subject(mut self) -> Diag {
+        let about = self.about_mut();
+        if about.subject == SubjectSpec::NotRecorded {
+            about.subject = SubjectSpec::NoWrittenSubject;
+        }
+        self
+    }
+
+    /// Whether a subject (or its absence) was stated.
+    pub fn subject_stated(&self) -> bool {
+        self.about.as_ref().is_some_and(|a| a.subject != SubjectSpec::NotRecorded)
+    }
+
+    /// Sets the kind of this note (when its id does not tell it).
+    pub fn note_kind(mut self, kind: NoteKind) -> Diag {
+        self.about_mut().note_kind = Some(kind);
+        self
+    }
+
+    /// Says what the last note added is (for a text note, whose id says
+    /// nothing; spec/diag.md §10.6).
+    pub fn last_note_kind(mut self, kind: NoteKind) -> Diag {
+        if let Some(n) = self.notes.last_mut() {
+            n.about_mut().note_kind = Some(kind);
+        }
+        self
+    }
+
+    /// Marks the diagnostic as a constant evaluation failure whose call
+    /// frames are text notes (`cut`: some were elided).
+    pub fn eval_frames(mut self, cut: bool) -> Diag {
+        self.about_mut().eval = EvalFrames::TextOnly { cut };
+        self
+    }
+
+    /// Whether the instantiation frames were taken ([`Self::set_frames`]).
+    pub fn has_frames(&self) -> bool {
+        self.about.as_ref().is_some_and(|a| a.frames_set)
+    }
+
+    /// Attaches the instantiation frames the diagnostic is emitted under,
+    /// innermost first, and whether they reach the outermost use; once
+    /// (a diagnostic held and emitted again keeps the first).
+    pub fn set_frames(&mut self, frames: Vec<FrameSpec>, chain: FrameChain) {
+        if self.has_frames() {
+            return;
+        }
+        let about = self.about_mut();
+        about.frames = frames;
+        about.chain = chain;
+        about.frames_set = true;
     }
 
     /// Appends the next template argument.
@@ -405,6 +486,9 @@ pub struct Diagnostic {
     /// AST index of the using-declaration that introduced a candidate's shadow.
     #[snap(skip)]
     pub using_decl_id: Option<NonZeroU32>,
+    /// What the diagnostic is about (spec/diag.md §10.6, WP-5447).
+    #[snap(skip)]
+    pub about: Option<Box<About>>,
 }
 
 impl Diagnostic {
@@ -425,6 +509,7 @@ impl Diagnostic {
             option: None,
             notes: Vec::new(),
             using_decl_id: n.using_decl_id,
+            about: n.about.clone(),
         }
     }
 }

@@ -10854,6 +10854,8 @@ impl Sema<'_, '_> {
                 };
                 let msg = self.diag(id, at).arg(name);
                 let msg = Self::with_failure_notes(msg, f);
+                // The variable's declarator-id (spec/diag.md §10.6).
+                let msg = self.about_decl(msg, v);
                 self.emit(msg);
             }
         }
@@ -11437,6 +11439,7 @@ impl Sema<'_, '_> {
                 return;
             }
             let msg = self.diag(DiagId::sema_constexpr_var_non_constant, loc).arg(name);
+            let msg = self.about_decl(msg, v);
             self.emit(msg);
             return;
         }
@@ -11480,7 +11483,8 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.canonical_view(ty), TypeView::IncompleteArray(_)) {
             let msg = if spec.is_constexpr() {
                 let name = self.name_for_diagnostic(v);
-                self.diag(DiagId::sema_constexpr_var_non_constant, vn.loc()).arg(name)
+                let msg = self.diag(DiagId::sema_constexpr_var_non_constant, vn.loc()).arg(name);
+                self.about_decl(msg, v)
             } else {
                 self.diag(DiagId::sema_typecheck_incomplete_array_needs_initializer, vn.loc())
             };
@@ -19102,6 +19106,8 @@ impl Sema<'_, '_> {
             return;
         }
         let mut msg = self.diag(DiagId::sema_ambiguous_reference, loc).arg(text);
+        // The ambiguous name as written (spec/diag.md §10.6).
+        msg = self.about_name(msg, kiln_diag::SubjectRole::Name, loc, None, name);
         for c in self.ambiguity_order(decls, unqualified) {
             let n = self
                 .diag(DiagId::note_ambiguous_candidate, self.ast.decls.get(c).loc())

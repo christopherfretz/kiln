@@ -554,6 +554,7 @@ impl<'sm> DiagEngine<'sm> {
                     option: Some("-ferror-limit=".to_string()),
                     notes: Vec::new(),
                     using_decl_id: None,
+                    about: None,
                 },
                 Vec::new(),
             )
@@ -572,6 +573,7 @@ impl<'sm> DiagEngine<'sm> {
                     fixits: d.fixits,
                     option: option_suffix(id, level, &self.undef_prefixes),
                     using_decl_id: d.using_decl_id,
+                    about: d.about,
                 },
                 d.args,
             )
@@ -583,7 +585,9 @@ impl<'sm> DiagEngine<'sm> {
         }
     }
 
-    /// Counts emitted record `r` of id `id`.
+    /// Counts emitted record `r` of id `id`: the error count grows by one
+    /// for the record and for each of its notes that is
+    /// [`counted_as_error`].
     fn count_record(&self, id: DiagId, r: &Diagnostic) {
         match r.level {
             Level::Error => {
@@ -606,7 +610,7 @@ impl<'sm> DiagEngine<'sm> {
             }
             Level::Remark | Level::Note => {}
         }
-        let error_notes = r.notes.iter().filter(|n| n.level == Level::Error).count();
+        let error_notes = r.notes.iter().filter(|n| counted_as_error(n.level)).count();
         let error_notes = u32::try_from(error_notes).unwrap_or(u32::MAX);
         if error_notes != 0 {
             self.errors.fetch_add(error_notes, Ordering::AcqRel);
@@ -774,4 +778,14 @@ impl Write for SharedBuffer {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// Whether an emitted record or note of level `level` (after policy: a
+/// warning `-Werror` promotes is an error, an error `-Wno-error` demotes
+/// is not) counts toward the error count `-ferror-limit` compares with
+/// ([`DiagEngine::error_count`]): an error, a fatal error, or an error
+/// note (spec/diag.md §3.3). The one decision both the engine's count
+/// and [`crate::DiagRecord::counts_as_error`] read (WP-5447).
+pub(crate) const fn counted_as_error(level: Level) -> bool {
+    matches!(level, Level::Error | Level::Fatal)
 }

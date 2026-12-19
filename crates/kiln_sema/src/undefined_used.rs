@@ -137,6 +137,10 @@ impl Sema<'_, '_> {
             // Each specialization of one template is diagnosed at the
             // template's location.
             let msg = msg.allow_duplicate().with_note(self.diag(DiagId::note_used_here, use_loc));
+            // The declaration and its first use as written (spec/diag.md
+            // §10.6: the other uses are the rows whose entity is `d`).
+            let msg = self.about(msg, kiln_diag::SubjectRole::Declaration, loc, Some(d));
+            let msg = self.about_name(msg, kiln_diag::SubjectRole::Use, use_loc, Some(d), n.name());
             self.emit(msg);
         }
     }

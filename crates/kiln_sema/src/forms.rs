@@ -100,6 +100,7 @@ impl Sema<'_, '_> {
                 .diag(DiagId::sema_ovl_no_viable_function_in_call, self.begin_loc(callee))
                 .arg(self.decl_name(d))
                 .range(self.expr_range(callee));
+            let msg = self.about_callee(msg, callee, Some(d));
             let ics = self.list_arg_ics(to, l);
             let detail = self.bad_conversion_detail(&ics, Some(i), None);
             let fl = self.ast.decls.get(d).loc();

@@ -282,6 +282,55 @@ pub struct InstFrame {
     /// (`alignas`, `base-specifier`) whose substitution is rejected per
     /// CWG 1558 while clang prematurely folds and accepts them (WP-4191).
     pub(crate) cwg1558_clang_notes: Vec<(&'static str, Loc)>,
+    /// What a diagnostic's record says about the frame (WP-5447).
+    pub(crate) attr: FrameAttr,
+}
+
+/// The value of an origin link ([`InstantiationStack::origins`]): no
+/// requesting chain is known (a queue entry restored from a snapshot, or
+/// one queued without [`InstantiationStack::chains`]).
+pub(crate) const ORIGIN_UNKNOWN: u32 = 0;
+/// The value of an origin link: nothing lies beyond (the outermost use is
+/// in the parse, outside every instantiation).
+pub(crate) const ORIGIN_NONE: u32 = u32::MAX;
+
+/// A frame's attribution data (spec/diag.md §10.6, WP-5447): entered in
+/// the end-of-unit drain, the requesting chain below it, the origin node
+/// made for it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FrameAttr {
+    stamped: bool,
+    drain: bool,
+    /// What lies below this frame when it is the bottom one: an origin
+    /// link ([`ORIGIN_UNKNOWN`], [`ORIGIN_NONE`] or a node index + 1).
+    beyond: u32,
+    /// The origin node made for this frame (index + 1; 0: none yet).
+    node: Cell<u32>,
+}
+
+impl FrameAttr {
+    /// The stamp of a frame that takes the place of this one (same
+    /// position, same phase), with no origin node yet.
+    pub(crate) fn for_replacement(&self) -> FrameAttr {
+        FrameAttr {
+            stamped: self.stamped,
+            drain: self.drain,
+            beyond: self.beyond,
+            node: Cell::new(0),
+        }
+    }
+}
+
+/// A frame that was live when a pending instantiation was queued: the
+/// chain that requested it (spec/diag.md §10.6, WP-5447).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OriginNode {
+    note: DiagId,
+    poi: Loc,
+    entity: DeclId,
+    drain: bool,
+    /// The origin link below it.
+    parent: u32,
 }
 
 impl InstFrame {
@@ -310,6 +359,7 @@ impl InstFrame {
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
+            attr: FrameAttr::default(),
         }
     }
 }
@@ -358,9 +408,105 @@ pub struct InstantiationStack {
     /// `{a[I]...}` share one location, and clang reports each one
     /// ([temp.variadic]/8; spec/sema.md §9).
     pub(crate) element_salt: u64,
+    /// Frames are entered in the end-of-unit drain (WP-5447).
+    #[snap(skip)]
+    pub(crate) drain_phase: bool,
+    /// The origin link of the pending instantiation being drained.
+    #[snap(skip)]
+    pub(crate) drain_origin: u32,
+    /// Record the chain that requests each pending instantiation
+    /// (`ParseOptions::drain_inst_chains`, WP-5447).
+    #[snap(skip)]
+    pub(crate) chains: bool,
+    /// The origin nodes of queued instantiations.
+    #[snap(skip)]
+    pub(crate) origins: Vec<OriginNode>,
 }
 
 impl InstantiationStack {
+    /// Stamps a frame entered now ([`FrameAttr`]); a frame pushed again
+    /// keeps its stamp.
+    pub(crate) fn stamp(&self, f: &mut InstFrame) {
+        if f.attr.stamped {
+            return;
+        }
+        f.attr.stamped = true;
+        f.attr.drain = self.drain_phase;
+        f.attr.beyond = if self.drain_phase { self.drain_origin } else { ORIGIN_NONE };
+    }
+
+    /// The origin link of an instantiation queued now: the live frames,
+    /// as origin nodes, over what lies below them ([`ORIGIN_UNKNOWN`]
+    /// under a frame unless [`Self::chains`]).
+    /// One queued from the parse outside every instantiation needs no
+    /// node, so it is known whatever [`Self::chains`] says.
+    pub(crate) fn origin_here(&mut self) -> u32 {
+        let Some(bottom) = self.frames.first() else {
+            return if self.drain_phase { self.drain_origin } else { ORIGIN_NONE };
+        };
+        if !self.chains {
+            return ORIGIN_UNKNOWN;
+        }
+        let mut link = bottom.attr.beyond;
+        for f in &self.frames {
+            let n = f.attr.node.get();
+            if n != 0 {
+                link = n;
+                continue;
+            }
+            self.origins.push(OriginNode {
+                note: f.kind.note(),
+                poi: f.poi,
+                entity: f.entity,
+                drain: f.attr.drain,
+                parent: link,
+            });
+            link = u32::try_from(self.origins.len()).unwrap_or(ORIGIN_UNKNOWN);
+            f.attr.node.set(link);
+        }
+        link
+    }
+
+    /// The frames a diagnostic emitted now is under, innermost first,
+    /// every one, then the requesting chain of a drained instantiation;
+    /// and whether they reach the outermost use (spec/diag.md §10.6).
+    pub(crate) fn frame_specs(&self) -> (Vec<kiln_diag::FrameSpec>, kiln_diag::FrameChain) {
+        use kiln_diag::{FrameChain, FrameSpec, InstPhase};
+        let phase =
+            |drain: bool| if drain { InstPhase::EndOfUnitDrain } else { InstPhase::MainParse };
+        let entity = |d: DeclId| std::num::NonZeroU32::new(d.index());
+        let mut out: Vec<FrameSpec> = self
+            .frames
+            .iter()
+            .rev()
+            .map(|f| FrameSpec {
+                note: f.kind.note(),
+                poi: f.poi,
+                entity: entity(f.entity),
+                phase: phase(f.attr.drain),
+            })
+            .collect();
+        let mut link = self.frames.first().map_or(ORIGIN_NONE, |f| f.attr.beyond);
+        // A bound on the walk: links only point to earlier nodes.
+        for _ in 0..=self.origins.len() {
+            match link {
+                ORIGIN_NONE => return (out, FrameChain::Complete),
+                ORIGIN_UNKNOWN => return (out, FrameChain::Partial),
+                n => {
+                    let Some(o) = self.origins.get(n as usize - 1) else { break };
+                    out.push(FrameSpec {
+                        note: o.note,
+                        poi: o.poi,
+                        entity: entity(o.entity),
+                        phase: phase(o.drain),
+                    });
+                    link = o.parent;
+                }
+            }
+        }
+        (out, FrameChain::Partial)
+    }
+
     /// Number of frames.
     pub fn len(&self) -> usize {
         self.frames.len()
@@ -459,7 +605,8 @@ impl InstantiationStack {
         h.finish().max(1)
     }
 
-    pub(crate) fn push(&mut self, f: InstFrame) {
+    pub(crate) fn push(&mut self, mut f: InstFrame) {
+        self.stamp(&mut f);
         if !f.kind.is_instantiation() {
             self.non_inst += 1;
         }
@@ -546,6 +693,13 @@ impl InstantiationStack {
 }
 
 impl Sema<'_, '_> {
+    /// Records the requesting chain of each instantiation queued for the
+    /// end of the unit (`ParseOptions::drain_inst_chains`, spec/diag.md
+    /// §10.6, WP-5447).
+    pub fn set_drain_inst_chains(&mut self, on: bool) {
+        self.inst.stack.chains = on;
+    }
+
     /// Whether instantiation has stopped for the rest of the translation
     /// unit: a fatal error was emitted, by the depth limit or by anything
     /// else (the error limit's "too many errors emitted", a missing
@@ -669,6 +823,7 @@ impl Sema<'_, '_> {
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
+            attr: FrameAttr::default(),
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                     kiln_source::trace::begin("InstantiateClass")
@@ -1164,6 +1319,7 @@ mod tests {
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
+            attr: FrameAttr::default(),
         }
     }
 

@@ -63,6 +63,7 @@ pub mod declspec;
 mod deduce;
 mod deprecated;
 pub mod designator;
+mod diag_subject;
 mod diagnose_if;
 mod discard_marks;
 mod empty_body;
@@ -1108,6 +1109,9 @@ pub struct Sema<'a, 'sm> {
     /// operator whose built-in fallback fails, spec/sema-overload.md
     /// §6.2): set and cleared around the fallback.
     pub(crate) trailing_notes: std::cell::RefCell<Vec<Diag>>,
+    /// The operator token of those candidates' operator: the subject of
+    /// the error that takes them (spec/diag.md §10.6).
+    pub(crate) trailing_subject: std::cell::Cell<Option<(Loc, &'static str)>>,
     /// The elements without an initializer whose value-initialization is
     /// being checked, innermost last: each error emitted meanwhile takes
     /// clang's `note_in_omitted_aggregate_initializer` for each, innermost
@@ -1982,6 +1986,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),
             trailing_notes: std::cell::RefCell::new(Vec::new()),
+            trailing_subject: std::cell::Cell::new(None),
             omitted_inits: Vec::new(),
             failures: std::cell::Cell::new(0),
             emitted_failures: std::cell::Cell::new(0),
@@ -2223,6 +2228,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }
             return;
         }
+        d = self.default_subject(d);
         let is_failure = d.id().is_some_and(is_failure_diag);
         if is_failure {
             self.failures.set(self.failures.get() + 1);
@@ -2249,6 +2255,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             for n in self.trailing_notes.take() {
                 d = d.with_note(n);
             }
+            if let Some((at, op)) = self.trailing_subject.take()
+                && !d.subject_stated()
+            {
+                d = self.about_text(d, kiln_diag::SubjectRole::Operator, at, None, op);
+            }
         }
         // The error `incomplete_note` asked to drop is this one, also when
         // a capture would hold it: held, the request would outlive it and
@@ -2259,6 +2270,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if let Some(c) = self.diag_capture.borrow_mut().as_mut()
             && self.capture_holds(c)
         {
+            // The frames it is emitted under now, not those of its
+            // release (spec/diag.md §10.6).
+            self.take_frames(&mut d);
             c.held.push(d);
             return;
         }
@@ -2307,6 +2321,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             // which print once per depth (§10.2).
             if self.diags.would_emit(&d) {
                 inst_notes = self.inst_context_notes();
+                self.take_frames(&mut d);
             }
         }
         // The instantiations begun inside the innermost implicit
@@ -2325,6 +2340,18 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             self.emitted_failures.set(self.emitted_failures.get() + 1);
         }
         d.emit(self.diags);
+    }
+
+    /// Attaches to `d` the instantiation frames it is emitted under, all
+    /// of them, with the requesting chain of a drained instantiation
+    /// (spec/diag.md §10.6, WP-5447); a diagnostic that has them keeps
+    /// them.
+    fn take_frames(&self, d: &mut Diag) {
+        if d.has_frames() || self.inst.stack.is_empty() {
+            return;
+        }
+        let (frames, chain) = self.inst.stack.frame_specs();
+        d.set_frames(frames, chain);
     }
 
     /// Whether a hard error emitted in a SFINAE context reports a

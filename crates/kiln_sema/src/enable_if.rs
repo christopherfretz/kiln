@@ -286,6 +286,7 @@ impl Sema<'_, '_> {
         };
         let why = self.enable_if_note(attr, self.ast.decls.get(f).loc());
         let msg = self.diag(id, at).arg(self.decl_name(f)).range(self.expr_range(callee));
+        let msg = self.about_callee(msg, callee, Some(f));
         self.emit(msg.with_note(why));
         false
     }
@@ -521,6 +522,7 @@ impl Substituter<'_, '_, '_> {
         let swapped = match (tmpl, stack.frames.last()) {
             (Some(t), Some(top)) if stack.is_sfinae() => {
                 let poi = top.poi;
+                let attr = top.attr.for_replacement();
                 let deduction = matches!(
                     top.kind,
                     FrameKind::DeducedArgSubstitution | FrameKind::ExplicitArgSubstitution
@@ -542,6 +544,7 @@ impl Substituter<'_, '_, '_> {
                     subst_locals: Vec::new(),
                     availability_checked: false,
                     cwg1558_clang_notes: Vec::new(),
+                    attr,
                 });
                 Some(saved)
             }

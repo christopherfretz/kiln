@@ -6,9 +6,13 @@ use std::io::Write;
 
 use kiln_source::{Loc, SourceManager};
 
+use crate::attribution::{
+    self, EvalFrames, FrameChain, InstantiationFrame, NoteKind, PrimaryRange, Subject, TokenSite,
+};
 use crate::columns::raw_line_col;
 use crate::diag::{Diagnostic, FixIt};
 use crate::engine::DiagSink;
+use crate::engine::counted_as_error;
 use crate::layout::{self, Entry, EntryKind};
 use crate::options::DiagOptions;
 use crate::physical::{Physical, physical_loc};
@@ -218,11 +222,43 @@ pub struct DiagRecord {
     /// `#line` directives (spec/diag.md §10.5).
     pub physical: Physical,
     /// The notes printed under it, in order (attached notes and the
-    /// macro-expansion notes the layout derives); empty for a note.
+    /// macro-expansion notes the layout derives); empty for a note. As
+    /// printed: cut by `-fmacro-backtrace-limit` and
+    /// `-ftemplate-backtrace-limit`, and a depth's instantiation context
+    /// printed once. [`Self::caret`] and [`Self::instantiation`] are the
+    /// uncut data.
     pub notes: Vec<DiagRecord>,
+    /// The caret token's full provenance (spec/diag.md §10.6): where it
+    /// is spelled and every macro expansion it came through, uncut.
+    pub caret: TokenSite,
+    /// The highlighted primary range: the diagnostic's first label.
+    pub range: PrimaryRange,
+    /// The written names the error is about (the head only; a note's is
+    /// [`Subject::NotRecorded`]). [`Subject::CannotAttribute`] for a
+    /// locationless record.
+    pub subject: Subject,
+    /// The instantiation frames the diagnostic was emitted under,
+    /// innermost first: every frame, never cut by
+    /// `-ftemplate-backtrace-limit` nor printed once per depth (the head
+    /// only).
+    pub instantiation: Vec<InstantiationFrame>,
+    /// Whether [`Self::instantiation`] reaches the outermost use.
+    pub instantiation_chain: FrameChain,
+    /// Whether this reports a failed constant evaluation, whose call
+    /// frames are text notes only.
+    pub eval_frames: EvalFrames,
+    /// What the note is; `None` for the head.
+    pub note_kind: Option<NoteKind>,
+    /// Whether the engine counted this record toward the error count
+    /// `-ferror-limit` compares with: an error or fatal error after
+    /// policy (`-Werror` promotions included, `-Wno-error` demotions
+    /// not), or an error note (a note clang prints and counts as an
+    /// error). The sum of this over a run's records and their notes is
+    /// the engine's error count.
+    pub counts_as_error: bool,
 }
 
-fn record_of(sm: &SourceManager, e: &Entry) -> DiagRecord {
+fn record_of(sm: &SourceManager, e: &Entry, src: Option<&Diagnostic>, head: bool) -> DiagRecord {
     let loc = if e.kind == EntryKind::Located || e.kind == EntryKind::MacroNote {
         e.loc
     } else {
@@ -245,6 +281,19 @@ fn record_of(sm: &SourceManager, e: &Entry) -> DiagRecord {
         None
     };
     let physical = physical_loc(sm, e.raw_loc);
+    let about = src.and_then(|d| d.about.as_deref());
+    let subject = if head {
+        attribution::subject_of(sm, about.map(|a| &a.subject), location.is_some())
+    } else {
+        Subject::NotRecorded
+    };
+    let (instantiation, instantiation_chain, eval_frames) = match about {
+        Some(a) if head => (attribution::frames_of(sm, &a.frames), a.chain, a.eval),
+        _ => (Vec::new(), FrameChain::Complete, EvalFrames::NotEvaluation),
+    };
+    let note_kind = (!head).then(|| {
+        about.and_then(|a| a.note_kind).unwrap_or_else(|| attribution::note_kind_of(e.id))
+    });
     DiagRecord {
         id: e.id,
         level: e.level,
@@ -255,17 +304,38 @@ fn record_of(sm: &SourceManager, e: &Entry) -> DiagRecord {
         location,
         physical,
         notes: Vec::new(),
+        caret: attribution::token_site(sm, e.raw_loc),
+        range: attribution::range_of(sm, src.and_then(|d| d.labels.first()).map(|l| l.span)),
+        subject,
+        instantiation,
+        instantiation_chain,
+        eval_frames,
+        note_kind,
+        counts_as_error: counted_as_error(e.level),
     }
 }
 
 /// Converts a single emitted [`Diagnostic`] into a [`DiagRecord`]
-/// (spec/diag.md §10.4-§10.5).
+/// (spec/diag.md §10.4-§10.6).
 #[must_use]
 pub fn diag_record(sm: &SourceManager, opts: &DiagOptions, d: &Diagnostic) -> Option<DiagRecord> {
     let entries = layout::layout(sm, d, opts.macro_backtrace_limit, opts.clang_compat);
     let (head, notes) = entries.split_first()?;
-    let mut r = record_of(sm, head);
-    r.notes = notes.iter().map(|n| record_of(sm, n)).collect();
+    let mut r = record_of(sm, head, Some(d), true);
+    // The layout lays out each attached note as one located (or
+    // locationless) entry, in order, after the derived macro notes of the
+    // one before it.
+    let mut attached = d.notes.iter();
+    r.notes = notes
+        .iter()
+        .map(|n| {
+            let src = match n.kind {
+                EntryKind::Located | EntryKind::Locationless => attached.next(),
+                EntryKind::MacroNote | EntryKind::BasicNote => None,
+            };
+            record_of(sm, n, src, false)
+        })
+        .collect();
     Some(r)
 }
 

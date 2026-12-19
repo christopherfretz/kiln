@@ -17,7 +17,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_ast::Ast;
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, DiagSink, Diagnostic, Level};
-pub use kiln_diag::{DiagRecord, MacroChain, Physical, PhysicalLoc, RecordLocation};
+pub use kiln_diag::{
+    DiagRecord, EvalFrames, FrameChain, InstPhase, InstantiationFrame, MacroChain, NoteKind,
+    Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject, SubjectRole,
+    SubjectSite, TokenSite,
+};
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
 use kiln_sema::Oven;
@@ -131,6 +135,13 @@ pub struct FrontEndOptions {
     /// spec/ast.md §29.6), as `-fkiln-odr-uses` on the command line does:
     /// the closure asks `fe.ast.odr_use(d)` (WP-5133). Off by default.
     pub odr_uses: bool,
+    /// Record, for each instantiation queued for the end of the unit, the
+    /// chain of frames that requested it (`ParseOptions::drain_inst_chains`),
+    /// so a diagnostic in the end-of-unit drain carries its
+    /// `DiagRecord::instantiation` frames out to the outermost use
+    /// (spec/diag.md §10.6, WP-5447). Off by default: such a record's
+    /// `instantiation_chain` is then `FrameChain::Partial`.
+    pub drain_inst_chains: bool,
     /// Record which builtin macro each literal came from (the
     /// builtin-macro literal table, spec/ast.md §22), as
     /// `-fkiln-builtin-literals` on the command line does: the closure
@@ -192,6 +203,7 @@ impl Default for FrontEndOptions {
             static_init_facts: false,
             fn_names: false,
             odr_uses: false,
+            drain_inst_chains: false,
             builtin_literals: false,
             token_table: false,
             consulted_bytes: false,
@@ -222,6 +234,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("static_init_facts", &self.static_init_facts)
             .field("fn_names", &self.fn_names)
             .field("odr_uses", &self.odr_uses)
+            .field("drain_inst_chains", &self.drain_inst_chains)
             .field("builtin_literals", &self.builtin_literals)
             .field("token_table", &self.token_table)
             .field("consulted_bytes", &self.consulted_bytes)
@@ -1015,6 +1028,7 @@ fn run_here<R>(
     args.static_init_facts |= options.static_init_facts;
     args.fn_names |= options.fn_names;
     args.odr_uses |= options.odr_uses;
+    args.drain_inst_chains |= options.drain_inst_chains;
     args.builtin_literals |= options.builtin_literals;
     if crate::unsupported_clang_command(&args).is_none() {
         structural_checks(&args)?;

@@ -475,6 +475,7 @@ impl CodegenJob<'_> {
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
             odr_uses: a.records_odr_uses(),
+            drain_inst_chains: a.drain_inst_chains,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,

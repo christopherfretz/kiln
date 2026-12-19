@@ -1101,6 +1101,160 @@ computed by `kiln_diag::physical_loc(sm, loc)`:
   `crates/kiln_driver/src/pch_snapshot.rs`
   `pch_restored_decl_note_resolves_physical_location`.
 
+### 10.6 What a record is about (WP-5447)
+
+Each `DiagRecord` also says, as data, which written names the error
+concerns, where its tokens came from, which instantiations it was
+emitted under, and what each note is. A tooling client joins a record
+with the written-reference rows (spec/ast.md §18) by position, never by
+message text. None of these fields changes text or JSON output (§9,
+§10.1): the sinks do not read them, and every diagnostic suite prints
+the same bytes as before.
+
+**Token sites.** `caret: TokenSite` is the caret's full provenance
+(`kiln_diag::token_site(sm, loc)`). It has three parts:
+
+- `loc: SiteLoc` is the `getFileLoc` position (§10.5): `Known`,
+  `Builtin`, `NoLocation`, or `Ambiguous(candidates)`.
+- `spelling: Spelling` is where the characters are:
+  - `File(PhysicalLoc)`: a token written in a file, the `#define`
+    bytes of a macro-body token, or the written argument;
+  - `Builtin`: `<built-in>` or `<command line>`;
+  - `Scratch`: `##`, `#` or `_Pragma`;
+  - `NoLocation`.
+- `expansions` lists every physical expansion site, innermost first.
+
+Unlike `physical`, the token site separates builtin spelling from
+scratch spelling. An `Ambiguous` caret keeps its spelling and its
+chain. The chain is never cut: `-fmacro-backtrace-limit` cuts only the
+rendered expansion notes.
+
+**Primary range.** `range: PrimaryRange` is the diagnostic's first
+highlighted range (clang's first streamed `SourceRange`), or `None`.
+Each end is a token site, and `end` is one past the last byte.
+
+**Subject.** `subject: Subject` is recorded on the head record only:
+
+- `NotRecorded` (the default): the diagnostic's family does not record
+  a subject (the table below lists the families that do), or the record
+  is a note. A diagnostic restored from a PCH snapshot also reads
+  `NotRecorded`, because the snapshot does not carry what it is about.
+- `NoWrittenSubject`: the family records subjects, but this error
+  concerns no written name. Examples are an implicit conversion, a
+  `static_assert`, or a call the source does not write (the `begin` of a
+  range-based `for`). Sema checks that the token at a subject's position
+  spells the name it reports, and states `NoWrittenSubject` when it does
+  not.
+- `CannotAttribute`: the record has no location (`-ferror-limit`'s
+  "too many errors").
+- `Sites(Vec<SubjectSite>)`: the written names, in order. Each site has:
+  - a `role`: `Callee`, `Member`, `Operator`, `Name`, `Declaration` or
+    `Use`;
+  - `begin` and `end` token sites over the name's first token;
+  - `decl`: the AST declaration index (`DeclId::index`) the name denotes
+    or declares, when sema knows it.
+
+**The join.** A site matches the written-reference row whose
+`range.lo` has the same spelling position (file, offset) and the same
+outermost expansion (spec/ast.md §18.2, §18.6). The subject is the
+name, not the caret: for `ns::f(1)` the caret is on `ns` and the
+subject is `f`. A pasted name is spelled in scratch space on both sides
+and joins by its expansion.
+
+A `Declaration` site is a declarator-id. That is a written-reference
+row only when it is written qualified (role `Redecl`, §18.4), so a
+`Declaration` site joins the declaration itself: the one whose index is
+`decl`, or, without `decl`, the declaration whose location has the
+same key.
+
+| family | ids | range | subject source | test |
+|---|---|---|---|---|
+| 1 overload: call | `sema_ovl_no_viable_function_in_call`, `sema_ovl_ambiguous_call`, `sema_call_deleted_function` | the callee | `Callee`: the callee's name (`f` of `ns::f`); `decl` the function when one was chosen | `qualified_call_subject_is_the_function_name`, `ambiguous_and_deleted_calls` |
+| 1 overload: member | `sema_ovl_no_viable_member_function_in_call`, `sema_ovl_ambiguous_member_call`, `sema_ovl_deleted_member_call` | the callee | `Member`: the member name | `member_call_subject_is_the_member_name`, `range_for_implicit_call_has_no_written_subject` |
+| 1 overload: operator | `sema_ovl_no_viable_oper`, `sema_ovl_ambiguous_oper_unary`/`_binary`, `sema_ovl_deleted_oper`, `sema_ovl_deleted_special_oper`, `sema_ovl_deleted_comparison`, `sema_ovl_*_object_call`, `sema_ovl_*_subscript*`; the built-in fallback's error that takes the candidate notes | as emitted | `Operator`: the operator token (`[` or `(` for subscript and call; alternative tokens included) | `operator_subject_is_the_operator_token` |
+| 1 constructors | `sema_ovl_no_viable_ctor`, `sema_ovl_ambiguous_ctor`, other initialization failures | the initializer | `NotRecorded` | none |
+| 1 conversions | `sema_ovl_ambiguous_conversion`, `sema_ovl_ambiguous_conversion_in_cast`, `sema_ovl_deleted_conversion_in_cast`, `sema_ovl_no_conversion_in_cast`, `sema_ref_init_ambiguous` | as emitted | `NoWrittenSubject` (a written conversion-function-id is a member call above) | `static_assert_and_conversion_have_no_written_subject` |
+| 2 ambiguous lookup | `sema_ambiguous_reference` | none | `Name`: the name looked up | `ambiguous_lookup_subject_is_the_name` |
+| 3 redefinition | `sema_redefinition`, `sema_redefinition_different_type`, `_different_typedef`, `_different_namespace_alias`, `_different_concept`, `_extern_inline`, `_of_enumerator` | none | `Declaration`: the declarator-id at the caret | `redefinition_and_kind_conflict_are_about_the_declarator` |
+| 4 kind conflict | `sema_redefinition_different_kind` | none | `Declaration`, as 3 | same |
+| 5 undefined but used | `sema_undefined_internal`, `sema_undefined_internal_type`, `sema_undefined_inline`, `sema_undefined_inline_var` | none | `Declaration` (the entity's declarator, `decl` set), then `Use`: the first use only | `undefined_used_names_the_declaration_and_first_use` |
+| 6 constant evaluation | `sema_constexpr_var_non_constant` | none | `Declaration`: the variable; `eval_frames` | `constexpr_variable_with_cut_call_frames` |
+| 6 `static_assert` | `sema_static_assert_failed`, `_failed_msg`, `_requirement_failed`, `_requirement_failed_msg`, `_not_ice` | the condition | `NoWrittenSubject` | `static_assert_and_conversion_have_no_written_subject` |
+
+Undefined-but-used records only the first use. Every other use is a
+written-reference row whose `entity` is the declaration: read those
+rows to list them.
+
+**Instantiation frames.** `instantiation: Vec<InstantiationFrame>`
+lists every frame the head was emitted under, innermost first. It is
+taken when the diagnostic is first emitted, so a diagnostic that a
+capture or a hold delays keeps the frames of its emission.
+
+Each frame has:
+
+- `note`: the context note's id;
+- `poi`: a token site;
+- `entity`: the declaration index;
+- `phase`: `MainParse`, or `EndOfUnitDrain` for a frame entered while
+  draining instantiations at the end of the unit.
+
+`-ftemplate-backtrace-limit` never cuts this list.
+
+An instantiation drained at the end of the unit starts on an empty
+stack, so its frames alone stop at the definition that queued it.
+`FrontEndOptions::drain_inst_chains` (off by default) records, for each
+instantiation queued under live frames, the chain that requested it.
+The record then continues through that chain, out to the outermost use.
+
+`instantiation_chain: FrameChain` says whether the list reaches that
+use:
+
+- `Complete`;
+- `Partial`: a drained instantiation was queued under frames whose
+  chain was not recorded (the switch was off, or the queue entry came
+  from a PCH snapshot).
+
+A drained chain is never reported `Complete` with a short list. An
+instantiation queued from the parse outside every instantiation needs
+no chain, and is `Complete` either way.
+
+**Evaluation frames.** `eval_frames: EvalFrames` describes the
+evaluator's call frames:
+
+- `NotEvaluation`;
+- `TextOnly { cut }`: the frames are text notes only, and `cut` says
+  whether a "(skipping N calls ...)" note replaced some of them.
+
+**Notes.** Each note record carries a `note_kind`:
+
+- `Candidate`;
+- `PreviousDefinition`;
+- `UsedHere`;
+- `RequestedHere` (instantiation context);
+- `InCallTo` (an evaluator frame);
+- `ExpandedFromMacro`;
+- `Other`.
+
+The kind comes from the note's id, or, for a text note, from what its
+emit site states. `notes` is still cut by `-fmacro-backtrace-limit`,
+`-ftemplate-backtrace-limit` and `-fconstexpr-backtrace-limit`, exactly
+as rendered. A caller must not derive a chain's depth from `notes`:
+read `instantiation` and `caret.expansions`.
+
+**Error count.** `counts_as_error` is what the engine counts toward
+`-ferror-limit` and its error count. Both the engine and the record call
+one function, `counted_as_error(level)`, on the record's final level,
+after `-Werror`, `-Werror=` and `-Wno-error=`.
+
+- An error note (an evaluator note printed at error severity) counts.
+- An ordinary note does not count.
+
+The sum of `counts_as_error` over every record and every note equals
+`FrontEndReport::errors`.
+
+Tests: `crates/kiln_driver/tests/diag_subjects.rs` and
+`crates/kiln_diag/src/attribution.rs` unit tests.
+
 ## 11. Verify mode (`-verify`)
 
 `kiln_diag::verify` is a port of clang 19's `VerifyDiagnosticConsumer`
