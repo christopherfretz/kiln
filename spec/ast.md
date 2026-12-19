@@ -3075,84 +3075,116 @@ segment starts a namespace a directive nominates (split cuts), each
 directive pair's retained directive and each respelled written directive
 (directives), each only when it ends up in a group below (a respelled
 directive whose nominee the split keeps, outside every cut opening, is in
-none and is not observed). It also observes every written reference whose
-meaning relies on a cut (`RequalSession::reference_observed_placements`,
-after the directives, in written-reference order, one entry per written
-position): one that lies inside a cut opening, or that names a declaration
-(its entity, what lookup found, its declared declaration, a recorded route
-or a definition-time candidate, the using-declaration of any of these that
-is a shadow, or any redeclaration of these) with a declaration span inside
-one; and every written reference that a using-directive of the session can
-serve. The session's directives are each added directive, each pair's
-guard, and each pair's retained directive or respelled written directive
-whose nominee the edit changes (a written directive that keeps its nominee,
-as every retained directive does, serves each lookup as it did before the
-edit, in every unit; a declaration the split moves out of that nominee is
-reached through a cut, a guard or an added directive). A directive
-can serve a reference when it comes before it in the unit (an inserted one
-also at the reference's own position; a written one never serves its own
-names) and its nominee, a namespace of the nominee's inline set or a
-namespace these nominate, transitively, declares a name the reference looks
-up (`NamespaceLookupAt::split_directive_supplies`, a qualified lookup of
-any kind over the whole unit). The names a reference looks up are, per
-written component, the names of the declarations that component's row names
-(as above) and its identifier token. A directive in no namespace body (in
-the global scope, or a block or class there) serves only the first lookup
-(the first component, unqualified or after a leading `::`); one inside a
-namespace serves any of them (`[namespace.udir]/2`, `[namespace.qual]/2`).
-Designators, labels and unqualified class member accesses look up through
-no directive. This over-approximates the lookups that go through the
-directive: a reference two such directives can each serve depends on both,
-and a unit that reads only one of them refuses the edit although it would
-compile. The session certifies such a reference's
-respelling, or its spelling as written, only on that opening's cuts and
-those directives,
-whichever query certifies it (`respell_admissible` and its forms, the
-declarator, dependent-site and template-id queries); a token-pasted name is
-observed at its expansion. Every entry carries `ObservedPlacement::pairing`, an
+none and is not observed). These are construction positions, and
+`observed_placements` lists construction positions only. Apart from them,
+`RequalSession::reference_observed_placements` lists every written
+reference whose meaning relies on a cut, in written-reference order, with
+the same group numbering: one that lies inside a cut opening, or that names
+a declaration (its entity, what lookup found, its declared declaration, a
+recorded route or a definition-time candidate, the using-declaration of any
+of these that is a shadow, or any redeclaration of these) with a
+declaration span inside one. It has one entry per position of a row that
+relies on a cut: the first token of that row's own range at its expansion
+location (for a row written in a macro argument or body, the outermost
+invocation's macro-name token). Rows at one position share one entry, and
+one written reference can carry several entries (a qualifier row that
+itself relies on a cut has its own). The caller takes a row's entry from
+`RequalSession::reference_observed_placement(row)` (`Some` exactly when that
+row itself relies on a cut, also inside a macro invocation whose other rows
+do) and never derives it; the entry is where the name is read, and liveness
+of the written site is asked separately (a respelling writes at the
+qualifier before the name, and an edit written by a macro lands in the
+macro body). A position `observed_placements` lists is listed there too
+when a reference relies on a cut there. A token-pasted name is observed at
+its expansion. Every entry carries `ObservedPlacement::pairing`, an
 `ObservedPairing`: `Unpaired`, or `Paired` with every group the position
 belongs to (`ObservedPairMembership { group, kind, role }`, by ascending
-group number; a position listed once carries every group, and the group
-numbers are one numbering over all three lists). A group has any number of
-positions, and a group of one is not recorded. The kinds:
-`ObservedGroupKind::SplitOpening` (members: one cut opening's cuts and body
-start, components of one `namespace a::b {` being one opening; dependents:
-every other observed position inside that opening, and every observed
-reference that relies on it), `DirectivePair`
+group number; the group numbers are one numbering over all the lists). A
+group has any number of positions, and a group of one is not recorded. The
+kinds: `ObservedGroupKind::SplitOpening` (one group per cut opening;
+members: its cuts and body start, components of one `namespace a::b {`
+being one opening; dependents: every other observed position inside that
+opening, and every listed reference that relies on it), `DirectivePair`
 (members: the retained directive, the guard and the pair's stubs) and
 `Nomination` (dependent: an added, retained or respelled directive that
 nominates a namespace the split creates; providers: every observed
 position that starts that namespace before it, a reopening cut, a stub or
 an opening's body start; none when the directive is inside an opening that
-starts it or at a cut that does) and `DirectiveLookup` (provider: one
-directive of the session; dependents: every observed reference it can
-serve, as above). A unit *reads* a position when it is live
-in one of its instances (`position_liveness`; a unit that never entered the
-file reads none of it). The caller's rule, for every group and every unit:
-a unit that reads one `Member` reads every member; a unit that reads a
-`Dependent` reads every member and, when the group has providers, one
-`Provider`; a provider needs nothing. Placements are `Unpaired`, and so is
-every entry of a session without a split. When the session relies on a
+starts it or at a cut that does). Groups are not disjoint: a position is
+listed once and carries every membership. Nested openings share
+positions (two nested openings cut at one position have that cut as a
+member of both groups, and the inner opening's body start is a member of
+its own group and a dependent of the outer one's), and a reference can
+depend on several groups. The record is structural: it does not say which
+declaration, directive, alias or using-declaration serves a lookup. A unit
+*reads* a position when it is live in one of its instances
+(`position_liveness`; a unit that never entered the file reads none of it).
+A unit breaks a group when it reads one `Member` and not every member, or
+reads a `Dependent` and not every member or, when the group has providers,
+no `Provider`; a provider needs nothing. Placements are `Unpaired`, and so
+is every entry of a session without a split. When the session relies on a
 position it cannot observe (one of those above in a group whose A8 check
 refuses or has no file position, such as a respelled directive at block
 scope that nominates a namespace the split creates, or a reference that
-relies on a cut and is live in two instances of its file), or a
-directive's nominee has no observed start before it, the A8 session
-refuses with `RequalReason::ObservedPairing`, naming the position and the
-opening, directive or referenced declaration. A query of an A8 split session
-that certifies a spelling whose lookups a directive of the session can
-serve (by the rule above, over every component of the spelling and its
-name, the kept components of a respelled using-directive included), where
-the record does not link that directive to the reference, refuses with
-`ObservedPairing` (`DependentRespellRefusal::InvalidSpelling(ObservedPairing)`
-for `dependent_site_respell_admissible`): such as respelling `llvm::B`
-unqualified when only an added file-scope directive then finds `B`. The
-spelling as written of a linked reference is never refused this way, so
-neither is an operator or literal-suffix query, which certifies only that
-spelling. A direct placement answer is
-always `Unpaired`. Header renames and openings moved whole without a cut
-are no observed positions, and a directive that nominates a namespace the
-split keeps has no `Nomination` group. Every `*_assumed_*` accessor then returns `None`, and the assumption
+relies on a cut and is live in two instances of its file), when a
+directive's nominee has no observed start before it, or when a cut
+opening's `{` lies in a conditional group (live or skipped) that ends
+before the opening's `}` (a unit that takes another arm of that
+conditional reads text the cuts move under another opening, and none of
+this opening's members), the A8 session refuses with
+`RequalReason::ObservedPairing`, naming the position and the opening,
+directive or referenced declaration. That is a session-construction
+refusal only: no row query of a built session gives it. An opening whose
+`{` and `}` lie in one group, such as an opening wholly inside one `#if`
+arm, is no such opening. A direct placement answer is always `Unpaired`.
+Header renames and openings moved whole without a cut are no observed
+positions, and a directive that nominates a namespace the split keeps has
+no `Nomination` group.
+
+An A8 session certifies its edit for the command it was built in and for
+no other. The caller accepts an edit for its closed command set only if,
+for every command v and every position p that v reads (live in an instance
+of v; a liveness answer that is not a proof counts as a refusal), where p
+is a position the edit writes or one any command's session lists:
+(1) if the edit writes at a position v reads, v built its own session of
+the edit restricted to what v reads, on fleet scope with every receipt it
+carries discharged by the caller, or on A8, and the build returned `Ok`;
+(2) if p is in `observed_placements()` of any command, unpaired or with a
+role other than `Provider` alone, v's answer for p (its session's entry, or
+`FrontEnd::placement_admissible_with_options` with
+`ScopeClaim::ObservedUnit` at p) has an equal witness; (3) if p is a
+written reference (listed by `reference_observed_placements()` of any
+command, or a position where the edit writes a spelling), the spelling
+queries the edit rests on at p, asked of v's own session of the edit
+restricted to what v reads (on fleet scope with every receipt it carries
+discharged by the caller, or on A8) in the same form for the text the edit
+leaves there (the as-written form where it leaves the text unchanged),
+returned `Ok`, or v's compilation of the edited text resolves the
+reference at p to the same entity as before the edit; (4) v breaks no
+group of any command's record; (5) every cut, added using-directive and
+directive-pair guard of the edit is listed in `observed_placements()` of at
+least one command that reads it. Under (2), the per-position call may
+refuse a split cut the session observed; that refusal is a veto (the
+caller fails closed). Under (3), v owes the queries for every row of its
+own written-reference table at p (the row whose first token has, at its
+expansion location, the file (path and content) and offset of the entry;
+inside a macro invocation several rows share it). Kiln does not check the
+second form of (3): it is the caller's evidence, and it says nothing for a
+dependent name the command does not instantiate. Gates (2), (4) and (5)
+have no such alternative: a per-command compile cannot see that two
+commands split one opening differently. A refusal or a missing answer
+under (1) to (5) vetoes the edit at p and every group p belongs to in any
+command's record. A session certifies its whole edit: what remains after a
+veto is another edit and is accepted only once (1) to (5) hold for it. A
+reference entry is an obligation under (3), never an admission. The record
+does not say which declaration, directive, alias or using-declaration
+serves a lookup: each reading command proves that with its own query.
+Groups and reference entries come from A8 sessions only: a caller that
+holds only fleet sessions for such a position builds one A8 session in a
+command that reads it. A position of these kinds that no A8 record lists
+is vetoed.
+
+Every `*_assumed_*` accessor of an A8 session returns `None`, and the assumption
 sets are `A8-observed-unit` wherever a position was certified.
 `RequalSession::placement_hazards` on such a session reports the A8 verdict
 and observation the session certified with at each of its positions. Every

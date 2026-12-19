@@ -254,7 +254,7 @@ pub struct ObservedPlacement {
 /// alias or using-declaration serves a lookup: a session certifies its edit
 /// for the command it was built in and for no other, and every command that
 /// reads a written reference proves that reference's lookup with its own
-/// row query. Reading a group whole is one of the four conditions of the
+/// row query. Reading a group whole is one of the five conditions of the
 /// caller's contract (spec/ast.md §4.3.1).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ObservedPairing {
@@ -302,7 +302,9 @@ pub enum ObservedGroupKind {
     /// wherever the opening is. Dependents: every other observed position
     /// inside the opening, whose side of the split its cuts decide, and
     /// every observed written reference that names a declaration inside the
-    /// opening, whose spelling its cuts decide.
+    /// opening, whose spelling its cuts decide. Groups of nested openings
+    /// share positions: a cut of both is a member of both, and the inner
+    /// opening's body start is a dependent of the outer one's group.
     SplitOpening,
     /// One split directive pair. Members: its retained directive (the
     /// respelled written directive), its guarded import, when it has one,
