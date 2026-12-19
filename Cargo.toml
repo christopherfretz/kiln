@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "xtask", "bench/entry-cost"]
 # A separate workspace with its own lock (hod by git revision): spec/driver.md
 # "In-process back end".
 exclude = ["kiln_hod"]
