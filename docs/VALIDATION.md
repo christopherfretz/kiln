@@ -1075,6 +1075,17 @@ path kiln's consumer took and judges kiln on memory only against
 `docs/status/pch.md`. It runs by hand after a PCH change and before a
 release, not in CI. The contract is `spec/bench.md`.
 
+`bench/entry-cost` (WP-5446) is a harness, not an entry group: it measures
+one parse through the library entry per recording option (written
+references, alone and with substitution keys, the preprocessing record in
+either scope, header lookups, those three together, and a judging parse
+that adds keys and declaration extents, with an eager or lazy overlay and
+in the two-parse pattern),
+with the CLI's PCH and `import std` cache paths as the reference, over a
+local command list that is never committed. It runs by hand from a
+release build; the contract is spec/bench.md "Entry cost" and the last
+table is `bench/entry-cost/results.md`.
+
 `-fmason-metadata`'s kind 2 (the definition hash) has a cost limit the
 harness does not record: at most 3% of the front end's callgrind
 instructions with the flag off, measured on `bench/frontend` and small
