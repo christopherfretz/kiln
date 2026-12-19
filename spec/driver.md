@@ -2378,19 +2378,38 @@ says how far the run processed its unit, so that a caller never reads
 - `Complete`: the parser read the whole input, the end-of-unit
   instantiations ran to completion, no fatal error was emitted and no
   overlay loader failed.
-- `NotParsed`: no unit was parsed (the driver refused the command line,
-  or the job stopped before parsing: an input that cannot be read, an
-  unsupported target); `value` is `None`. `std_config`'s report says
-  `NotParsed` too, and is the one exception to A1 below: it parses no
-  unit, and its value is the configuration.
+- `NotParsed`: no parse started, whatever the reason (the driver refused
+  the command line, or the job stopped before parsing: an input that
+  cannot be read, an unsupported target); `value` is `None`. Such a
+  report may carry a fatal record of the job's engine, from the job's
+  routes that stop before the parse (`front_end_withheld.rs`
+  `not_parsed_*`, each through the withhold rule):
+
+  | Route | Fatal record | `overlay_failures` |
+  |---|---|---|
+  | source text given as a module file (`m.pcm` holding `int a;`) | `pp_not_module_file` | empty |
+  | the main file is a directory | `drv_cannot_read_input` | empty |
+  | a header unit not found (`-fmodule-header=user -xc++-header nope.h`) | `drv_module_header_not_found` | empty |
+  | the main file's overlay loader fails | `drv_cannot_read_input` | 1 entry |
+
+  and a main file that does not exist is reported by the driver's engine,
+  with no fatal record (`value_exactly_when_complete`). A main file whose
+  overlay loader fails stays `NotParsed`: the parse never started, so
+  `OverlayLoad` (a cause of a parsed unit cut short) does not apply.
+  `std_config`'s report says `NotParsed` too, and is the one exception to
+  A1 below: it parses no unit, and its value is the configuration
+  (`Some(config)`); `into_value` on it returns `Err(Withheld::NotParsed)`,
+  so a caller reads `value` there.
 - `CutShort(CutShort { cause, at, instantiation_cut })`
   (`#[non_exhaustive]`): the unit was not processed to its end.
   - `cause` (`CutCause`): `ErrorLimit { error }` (the limit was reached:
     `error` is the id of the error that `diag_too_many_errors` replaced);
     `Fatal(id)` (any other fatal diagnostic, by id); `OverlayLoad` (an
     overlay entry's loader failed, `overlay_failures` non-empty: the run
-    did not read the caller's tree, so it is void whatever else happened,
-    and this cause wins over the others).
+    did not read the caller's tree, so it is void whatever else happened;
+    among the causes of a unit cut short this one wins over the others.
+    It is a rule among `CutShort` causes only: a main file whose loader
+    failed leaves the unit `NotParsed`).
   - `at` (`CutPoint`): `At(PhysicalLoc)`, the physical file and byte
     offset (unaffected by `#line`) at which the unit stopped: where the
     fatal diagnostic was reported, or, for the error limit, where the
@@ -2433,8 +2452,15 @@ the caller none.
   construct); diagnostics held at that moment (speculative typo
   correction, spec/diag.md "Held diagnostics") are not reported; and the
   records of the driver's own engine come before the job's.
-- **A5**: `CutShort` if and only if a fatal record of the job's engine is
-  in `report.diagnostics`, or `overlay_failures` is non-empty.
+- **A5**: (i) `Complete` implies that no fatal record of the job's engine
+  is in `report.diagnostics` and that `overlay_failures` is empty: no unit
+  stops early and reads `Complete`. (ii) For a unit that was parsed
+  (`unit_end` is not `NotParsed`), `CutShort` if and only if a fatal
+  record of the job's engine is in `report.diagnostics` or
+  `overlay_failures` is non-empty. `NotParsed` if and only if no parse
+  started; a `NotParsed` report may carry a job fatal (the four routes
+  listed under `NotParsed` above), so "a fatal record, hence cut short"
+  holds only once the unit was parsed.
 
 `FrontEndReport::into_value(self) -> Result<R, Withheld>` gives the value
 of a `Complete` unit, else `Withheld::CutShort(CutShort)` or
@@ -2460,12 +2486,15 @@ a unit cut short as before (`front_end_cut_rows.rs`
 `command_line_dumps_of_a_cut_unit_are_unchanged`).
 
 Tests: `front_end_withheld.rs` (A1 for every cause and `NotParsed`,
-`into_value`, a loader failing under `__has_include` only, units stopped
-inside an open declaration, the option, `run_exact_path`'s second run, A4
-on each route, and the cut-everywhere property: a missing `#include` at
-the insertion points of small units against the twin with the header
-present and empty, the error limit at every count, the template depth
-from 1 to 8); `front_end_cut_short.rs` (the cause and the point of each
+`into_value`, `std_config`'s exception, the four job routes that stop
+before the parse, a loader failing under `__has_include` only, units
+stopped inside an open declaration, the round-3 repro sources of a fatal
+error inside an open declaration on the default-limit, `-Wfatal-errors`
+and preprocessor routes, the option, `run_exact_path`'s second run, A4 on
+each route, and the cut-everywhere property: a missing `#include` at the
+insertion points of small units, a unit's header included, against the
+twin with the header present and empty, the error limit at every count,
+the template depth from 1 to 8); `front_end_cut_short.rs` (the cause and the point of each
 path, each withheld with its fatal record last).
 
 Every path that stops a unit early goes through the job engine's first

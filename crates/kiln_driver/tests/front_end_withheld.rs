@@ -8,8 +8,10 @@
 //! - A4: the records before the fatal record are those the same unit
 //!   without the fatal reports before that moment, in sink order, and the
 //!   fatal record is the job's last.
-//! - A5: cut short exactly when a fatal record of the job is reported or an
-//!   overlay loader failed.
+//! - A5: (i) a complete unit has no fatal record of the job and no overlay
+//!   loader failure; (ii) a parsed unit is cut short exactly when it has
+//!   either. A unit not parsed (no parse started) may carry a job fatal:
+//!   the four job routes that stop before the parse.
 //!
 //! `FrontEndOptions::call_on_cut_short` opts back in to the closure.
 #![forbid(unsafe_code)]
@@ -27,6 +29,7 @@ use kiln_driver::exact_path::{
 };
 use kiln_driver::front_end::{
     CutCause, CutPoint, FrontEndOptions, FrontEndReport, UnitEnd, Withheld, run_front_end,
+    std_config,
 };
 use kiln_source::Overlay;
 
@@ -40,15 +43,21 @@ struct Ran {
 /// `extra`), with `set` adjusting the options; the value is the number of
 /// declarations.
 fn run_in(dir: &Path, extra: &[&str], set: impl FnOnce(&mut FrontEndOptions)) -> Ran {
-    let mut words = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
-    words.extend(extra.iter().map(|&w| w.to_owned()));
-    words.push("main.cpp".to_owned());
+    let mut words = extra.to_vec();
+    words.push("main.cpp");
+    run_words(dir, &words, set)
+}
+
+/// Runs `-std=c++26 -fsyntax-only` and `words` in `dir`, as [`run_in`].
+fn run_words(dir: &Path, words: &[&str], set: impl FnOnce(&mut FrontEndOptions)) -> Ran {
+    let mut cl = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
+    cl.extend(words.iter().map(|&w| w.to_owned()));
     let mut o = FrontEndOptions::default();
     o.working_directory = Some(dir.to_path_buf());
     o.written_refs = true;
     set(&mut o);
     let calls = AtomicUsize::new(0);
-    let r = run_front_end("kiln++", &words, o, |fe| {
+    let r = run_front_end("kiln++", &cl, o, |fe| {
         calls.fetch_add(1, Ordering::Relaxed);
         fe.ast.decls.len()
     })
@@ -72,7 +81,8 @@ fn run(
     run_in(&dir, extra, set)
 }
 
-/// A1, A2, A3 on any report of the default options.
+/// A1, A2, A5 and the fatal record last, on any report of the default
+/// options.
 #[track_caller]
 fn withheld_rule(ran: &Ran, ctx: &str) {
     let r = &ran.r;
@@ -80,7 +90,15 @@ fn withheld_rule(ran: &Ran, ctx: &str) {
     assert_eq!(ran.calls, usize::from(r.unit_end.is_complete()), "{ctx}: A2");
     let fatal = r.diagnostics.iter().any(|d| d.level == Level::Fatal);
     let cut = fatal || !r.overlay_failures.is_empty();
-    assert_eq!(r.unit_end.cut_short().is_some(), cut, "{ctx}: A5 {:?}", r.unit_end);
+    match &r.unit_end {
+        // (i) No unit stops early and reads complete.
+        UnitEnd::Complete => assert!(!cut, "{ctx}: A5 (i), complete with a fatal or a failure"),
+        // (ii) A parsed unit is cut short exactly when it has either.
+        UnitEnd::CutShort(_) => assert!(cut, "{ctx}: A5 (ii), cut short with neither"),
+        // No parse started: a job fatal may come before it.
+        UnitEnd::NotParsed => {}
+        other => panic!("{ctx}: an unknown unit end {other:?}"),
+    }
     if fatal {
         let last = r.diagnostics.last().unwrap();
         assert_eq!(last.level, Level::Fatal, "{ctx}: the fatal record is the last");
@@ -138,6 +156,80 @@ fn value_exactly_when_complete() {
     assert_eq!(none.r.unit_end, UnitEnd::NotParsed);
     assert!(none.r.errors > 0);
     assert_eq!(none.r.into_value(), Err(Withheld::NotParsed));
+}
+
+/// A job that stops before the parse ([`not_parsed_routes`]): not parsed,
+/// no value, no call, its one fatal record `id`, `overlay` overlay
+/// failures; the withhold rule holds (A5 says nothing about a job fatal
+/// of a unit not parsed).
+#[track_caller]
+fn not_parsed(ran: &Ran, id: DiagId, overlay: usize, ctx: &str) {
+    withheld_rule(ran, ctx);
+    assert_eq!(ran.r.unit_end, UnitEnd::NotParsed, "{ctx}");
+    assert_eq!((ran.r.value, ran.calls), (None, 0), "{ctx}");
+    let fatal: Vec<_> =
+        ran.r.diagnostics.iter().filter(|d| d.level == Level::Fatal).map(|d| d.id).collect();
+    assert_eq!(fatal, [Some(id)], "{ctx}: {:#?}", ran.r.diagnostics);
+    assert!(ran.r.fatal, "{ctx}");
+    assert_eq!(ran.r.overlay_failures.len(), overlay, "{ctx}: {:?}", ran.r.overlay_failures);
+    assert_eq!(ran.r.clone().into_value(), Err(Withheld::NotParsed), "{ctx}");
+}
+
+/// The job's routes that stop before the parse with a fatal record on the
+/// job's engine: the unit is not parsed (spec/driver.md "Front-end
+/// library entry", A5).
+#[test]
+fn not_parsed_source_text_given_as_a_module_file() {
+    let dir = scratch::scratch("wh-np-pcm");
+    std::fs::write(dir.join("m.pcm"), "int a;\n").unwrap();
+    let ran = run_words(&dir, &["m.pcm"], |_| {});
+    not_parsed(&ran, DiagId::pp_not_module_file, 0, "source text as a .pcm");
+}
+
+/// The main file is a directory.
+#[test]
+fn not_parsed_main_file_is_a_directory() {
+    let dir = scratch::scratch("wh-np-dir");
+    std::fs::create_dir(dir.join("main.cpp")).unwrap();
+    let ran = run_in(&dir, &[], |_| {});
+    not_parsed(&ran, DiagId::drv_cannot_read_input, 0, "main file is a directory");
+}
+
+/// A header unit that is not found.
+#[test]
+fn not_parsed_header_unit_not_found() {
+    let dir = scratch::scratch("wh-np-header-unit");
+    let ran = run_words(&dir, &["-fmodule-header=user", "-xc++-header", "nope.h"], |_| {});
+    not_parsed(&ran, DiagId::drv_module_header_not_found, 0, "header unit not found");
+}
+
+/// The main file's overlay loader fails: its failure is listed, and the
+/// unit stays not parsed (`OverlayLoad` is a cause of a parsed unit cut
+/// short only).
+#[test]
+fn not_parsed_main_file_overlay_loader_fails() {
+    let dir = scratch::scratch("wh-np-overlay");
+    std::fs::write(dir.join("main.cpp"), "int a = 0;\n").unwrap();
+    let mut ov = Overlay::new();
+    let fail: kiln_source::Loader = Box::new(|| Err(std::io::Error::other("no bytes")));
+    ov.replace_with(&dir.join("main.cpp"), fail).unwrap();
+    let ran = run_in(&dir, &[], |o| o.overlay = Some(Arc::new(ov)));
+    not_parsed(&ran, DiagId::drv_cannot_read_input, 1, "main file's loader fails");
+    // The same main file without the overlay is complete.
+    let ok = run_in(&dir, &[], |_| {});
+    withheld_rule(&ok, "no overlay");
+    assert!(ok.r.unit_end.is_complete());
+}
+
+/// `std_config`'s report is the one exception to A1: no unit is parsed,
+/// and its value is the configuration; `into_value` says not parsed, so
+/// a caller reads `value`.
+#[test]
+fn std_config_is_the_one_exception() {
+    let r = std_config("c++26", &FrontEndOptions::default()).unwrap();
+    assert_eq!(r.unit_end, UnitEnd::NotParsed);
+    assert!(r.value.is_some());
+    assert!(matches!(r.into_value(), Err(Withheld::NotParsed)));
 }
 
 /// A loader that fails where only `__has_include` reads it: no diagnostic,
@@ -207,6 +299,123 @@ fn fatal_inside_an_open_declaration_gives_no_value() {
         let ran = run(&format!("wh-open-{i}"), src, &[], &[], |_| {});
         assert_eq!(cause(&ran, src), CutCause::Fatal(DiagId::pp_file_not_found), "{src}");
         assert_eq!((ran.r.value, ran.calls), (None, 0), "{src}");
+    }
+}
+
+/// The round-3 repro shapes of a fatal error inside an open declaration
+/// (a parameter list, an initializer, a template head), on the
+/// default-limit route: each follows 19 errors, so its own first error is
+/// the 20th, which the default limit (19) replaces by its fatal record.
+const R3_LIMIT_SHAPES: &[&str] = &[
+    "struct C { int m(int, int); };\nint C::m(int a, gone_t b) { return a; }\nint z;\n",
+    "struct S {};\nS make(int a, gone_t b) { return S{}; }\n",
+    "template <class T> T twice(T t, gone_t k) { return t; }\nint z;\n",
+    "template <class T> struct V {};\nV<int> make(int, gone_t);\n",
+    "namespace N { struct R {}; }\nN::R make(int, gone_t);\n",
+    "namespace A { namespace B { int f(int a, gone_t b); } }\nint z;\n",
+    "struct S { int v; } s{gone};\nint z;\n",
+    "enum E { a, b } e = E(gone);\nint z;\n",
+    "namespace N { struct V { int t; } v{gone}; }\nint z;\n",
+];
+
+/// A unit cut short, withheld: no value, no call.
+#[track_caller]
+fn withheld_cut(ran: &Ran, ctx: &str) -> CutCause {
+    let c = cause(ran, ctx);
+    assert_eq!((ran.r.value, ran.calls), (None, 0), "{ctx}");
+    assert!(matches!(ran.r.clone().into_value(), Err(Withheld::CutShort(_))), "{ctx}");
+    c
+}
+
+/// Round-3 findings F5 and F6 on the default-limit route (no
+/// `error_limit`, the driver's 19): the cut is inside the open
+/// declaration, the unit is withheld, and the records before the fatal
+/// are the unlimited twin's before its 20th error, whose id the cause
+/// carries.
+#[test]
+fn r3_open_declaration_default_limit_route_is_withheld() {
+    let prefix: String = (1..=19).map(|i| format!("int e{i} = gone{i};\n")).collect();
+    for (i, shape) in R3_LIMIT_SHAPES.iter().enumerate() {
+        let text = format!("{prefix}{shape}");
+        let cut = run(&format!("wh-r3-limit-{i}"), &text, &[], &[], |_| {});
+        let c = withheld_cut(&cut, shape);
+        let twin = run(&format!("wh-r3-limit-twin-{i}"), &text, &[], &[], |o| {
+            o.error_limit = Some(0);
+        });
+        withheld_rule(&twin, shape);
+        assert!(twin.r.unit_end.is_complete(), "{shape}");
+        let twentieth = twin
+            .r
+            .diagnostics
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.level == Level::Error)
+            .nth(19)
+            .map(|(k, _)| k)
+            .unwrap_or_else(|| panic!("{shape}: no 20th error"));
+        let reached = twin.r.diagnostics[twentieth].id.unwrap();
+        assert_eq!(c, CutCause::ErrorLimit { error: reached }, "{shape}");
+        assert!(
+            twin.r.diagnostics[twentieth].location.as_ref().is_some_and(|l| l.line > 19),
+            "{shape}: the 20th error is the shape's"
+        );
+        assert_eq!(before_fatal(&cut.r), &twin.r.diagnostics[..twentieth], "{shape}: A4");
+    }
+}
+
+/// Round-3 findings F5 and F6 on the `-Wfatal-errors` route (error limit
+/// off): the first error of the open declaration is the fatal record.
+#[test]
+fn r3_open_declaration_fatal_errors_route_is_withheld() {
+    let dep = &["-Werror=deprecated-declarations"][..];
+    let cases: [(&str, &[&str]); 4] = [
+        ("struct S {};\nS make(int a, gone_t b) { return S{}; }\n", &[]),
+        ("struct C { int m(int, int); };\nint C::m(int a, gone_t b) { return a; }\nint z;\n", &[]),
+        ("[[deprecated]] int dep = 0;\nstruct S { int v; } s{dep};\nint z;\n", dep),
+        ("[[deprecated]] int dep = 0;\nenum E { a, b } e = E(dep);\nint z;\n", dep),
+    ];
+    for (i, (text, flags)) in cases.into_iter().enumerate() {
+        let mut fatal_flags = flags.to_vec();
+        fatal_flags.push("-Wfatal-errors");
+        let unlimited = |o: &mut FrontEndOptions| o.error_limit = Some(0);
+        let cut = run(&format!("wh-r3-wfe-{i}"), text, &[], &fatal_flags, unlimited);
+        let c = withheld_cut(&cut, text);
+        let twin = run(&format!("wh-r3-wfe-twin-{i}"), text, &[], flags, unlimited);
+        withheld_rule(&twin, text);
+        let k = twin.r.diagnostics.iter().position(|d| d.level == Level::Error).unwrap();
+        assert_eq!(c, CutCause::Fatal(twin.r.diagnostics[k].id.unwrap()), "{text}");
+        assert_eq!(before_fatal(&cut.r), &twin.r.diagnostics[..k], "{text}: A4");
+    }
+}
+
+/// Round-3 findings F5 and F6 on the preprocessor route: a missing
+/// `#include` inside the open declaration (a parameter list, a template's
+/// parameter list under a concept and a macro, a declarator before its
+/// initializer, a class template head in a namespace). The twin has the
+/// header, empty.
+#[test]
+fn r3_open_declaration_pp_route_is_withheld() {
+    let srcs = [
+        "template <class T> T twice(T\n#include \"nope.h\"\n t) { return t; }\nint z;\n",
+        "#define M(a) a\ntemplate <class T> concept C = true;\n\
+         template <C T> T twice(T t, M(int)\n#include \"nope.h\"\n k) { return t; }\nint z;\n",
+        "template <class T> struct V {};\nV<int> make(int a,\n#include \"nope.h\"\n int b);\n",
+        "namespace N { struct R {}; }\nN::R make(int a,\n#include \"nope.h\"\n int b);\n",
+        "namespace A { namespace B { int f(int a,\n#include \"nope.h\"\n int b); } }\nint z;\n",
+        "struct C { int m(int, int); };\nint C::m(int a,\n#include \"nope.h\"\n int b) { return a; }\n\
+         int z;\n",
+        "struct S { int v; } s\n#include \"nope.h\"\n;\nint z;\n",
+        "struct S { int v; } s{\n#include \"nope.h\"\n1};\nint z;\n",
+        "namespace N { template <class T> struct V { T t; }\n#include \"nope.h\"\n; }\nint z;\n",
+    ];
+    for (i, src) in srcs.iter().enumerate() {
+        let cut = run(&format!("wh-r3-pp-{i}"), src, &[], &[], |_| {});
+        assert_eq!(withheld_cut(&cut, src), CutCause::Fatal(DiagId::pp_file_not_found), "{src}");
+        let twin = run(&format!("wh-r3-pp-twin-{i}"), src, &[("nope.h", "")], &[], |_| {});
+        withheld_rule(&twin, src);
+        assert!(twin.r.unit_end.is_complete(), "{src}");
+        let pre = before_fatal(&cut.r);
+        assert_eq!(pre, &twin.r.diagnostics[..pre.len()], "{src}: A4");
     }
 }
 
@@ -472,6 +681,150 @@ const UNITS: &[&str] = &[
      W<void> w2;\nint c3 = q3;\n",
 ];
 
+/// A unit of the property with headers or flags: `main.cpp`, the headers
+/// it includes (written beside it) and the flags added to every run.
+struct Unit {
+    main: &'static str,
+    files: &'static [(&'static str, &'static str)],
+    args: &'static [&'static str],
+}
+
+/// `-Werror=deprecated-declarations`: a use of `dep` is an error, so the
+/// error limit cuts there.
+const DEP: &[&str] = &["-Werror=deprecated-declarations"];
+
+/// The sources of the round-3 row tests (the open class with late-parsed
+/// members, a construct open at the cut, the cut inside a header, a header
+/// entered twice, the two read-ahead statements, a preprocessor item,
+/// callee resolution, mem-initializers) and of the round-3 findings F5
+/// (a parameter list), F5 in templates, and F6 (an initializer), each
+/// with what stopped it removed.
+const R3_UNITS: &[Unit] = &[
+    // The open class: its member function bodies, default arguments,
+    // noexcept specifiers, default member initializers and
+    // ctor-initializer are parsed once the class is complete.
+    Unit {
+        main: "int g_v = 1;\nint odr_body_v = 2;\ntemplate <class T> struct A { T t; };\n\
+               struct Other { int a, b; };\n#pragma weak g_v\nstruct Late : Other {\n  \
+               int nsdmi_m = sizeof(Other) + g_v;\n  void body_fn() {\n    if (g_v) {}\n    \
+               A<A<int>> split_x;\n    int local_in_body = odr_body_v + __LINE__;\n    \
+               const char *fn = __func__;\n    static_assert(__builtin_LINE() > 0);\n    \
+               static_assert(sizeof(Other) == 8);\n  }\n  void defarg_fn(int p = g_v);\n  \
+               void noexcept_fn() noexcept(noexcept(g_v));\n  Late() : Other{}, nsdmi_m(g_v) {}\n  \
+               int after_m = g_v;\n};\n",
+        files: &[],
+        args: &[],
+    },
+    // The same with two errors inside the class, after its late parts.
+    Unit {
+        main: "int g_v = 1;\nstruct Other { int a, b; };\nstruct Late : Other {\n  \
+               int nsdmi_m = sizeof(Other) + g_v;\n  void body_fn() { if (g_v) {} }\n  \
+               void defarg_fn(int p = g_v);\n  Late() : Other{}, nsdmi_m(g_v) {}\n  \
+               gone_t1 bad1;\n  gone_t2 bad2;\n  int after_m = g_v;\n};\n",
+        files: &[],
+        args: &[],
+    },
+    // A function open at the cut.
+    Unit {
+        main: "int g_v = 1;\nint f() {\n  int kept_l = g_v;\n  gone_1;\n  gone_2;\n  return g_v;\n}\n",
+        files: &[],
+        args: &[],
+    },
+    // The cut inside an included header (its errors, and the loop's
+    // `#include` at the header's own insertion points).
+    Unit {
+        main: "int g_v = 1;\nint before_v = g_v;\n#include \"h.h\"\nint after_v = g_v;\n",
+        files: &[("h.h", "int h_v = g_v;\ngone_1 h_e1;\ngone_2 h_e2;\nint h_after = g_v;\n")],
+        args: &[],
+    },
+    // A header entered twice, inside a function body.
+    Unit {
+        main: "int g_v = 1;\nvoid f() {\n#include \"h.h\"\n  int mid_l = g_v;\n#include \"h.h\"\n  \
+               int late_l = g_v;\n  gone_1;\n  gone_2;\n  int after_l = g_v;\n}\n",
+        files: &[("h.h", "  g_v++;\n")],
+        args: &[],
+    },
+    // Statements read ahead of the cut: a function-style cast or a
+    // declaration (a class), an expression (a typedef).
+    Unit {
+        main: "struct T { T(int); };\nint x_v = 1;\nvoid f() {\n  T(x_v);\n  T(x_v)\n  ;\n}\n",
+        files: &[],
+        args: &[],
+    },
+    Unit {
+        main: "typedef int T;\nint x_v = 1;\nvoid f() {\n  T(x_v) + 1;\n  T(x_v)\n  + 1;\n}\n",
+        files: &[],
+        args: &[],
+    },
+    // Preprocessor items around the cut.
+    Unit {
+        main: "int w_a = 1;\nint w_b = 2;\n#pragma weak w_a\nint keep_v = w_a;\n\
+               #pragma weak w_b\nint after_v = w_b;\n",
+        files: &[],
+        args: &[],
+    },
+    // Callee resolution: a callee awaiting overload resolution at `dep`.
+    Unit {
+        main: "template <class T> void f(T) {}\nvoid f(long) {}\n[[deprecated]] int dep = 0;\n\
+               void g() { f(dep); }\n",
+        files: &[],
+        args: DEP,
+    },
+    // A callee never resolved (the error in its argument).
+    Unit {
+        main: "int e1 = gone1;\ntemplate <class T> void f(T) {}\nvoid f(long) {}\n\
+               void g() { f(gone20); }\n",
+        files: &[],
+        args: &[],
+    },
+    // A dependent callee, and one of a call open at the error.
+    Unit {
+        main: "template <class T> void f(T) {}\nvoid f(long) {}\n[[deprecated]] int dep = 0;\n\
+               template <class T> void h(T t) { f(t); }\ntemplate <class T> void g(T) { f(dep); }\n\
+               int z;\n",
+        files: &[],
+        args: DEP,
+    },
+    // Mem-initializers: out of the class, and in it (replayed).
+    Unit {
+        main: "struct S { int m; S(); };\n[[deprecated]] int dep = 0;\nS::S() : m(dep) {}\n",
+        files: &[],
+        args: DEP,
+    },
+    Unit {
+        main: "[[deprecated]] int dep = 0;\nstruct S { int m; S() : m(dep) {} };\n",
+        files: &[],
+        args: DEP,
+    },
+    // F5: an unknown type in a parameter list.
+    Unit {
+        main: "struct C { int m(int, int); };\nint C::m(int a, gone_t b) { return a; }\nint z;\n\
+               struct S {};\nS make(int a, gone_t b) { return S{}; }\n",
+        files: &[],
+        args: &[],
+    },
+    // F5 in templates, a template-id return type, a qualified one, nested
+    // namespaces.
+    Unit {
+        main: "#define M(a) a\ntemplate <class T> concept C = true;\n\
+               template <C T> T twice(T t, M(int) k) { return t; }\nint tw = twice(1, 2);\n\
+               template <class T> struct V {};\nV<int> make(int, gone_t);\n\
+               namespace N { struct R {}; }\nN::R make2(int, gone_t);\n\
+               namespace A { namespace B { int f(int a, gone_t b); } }\n",
+        files: &[],
+        args: &[],
+    },
+    // F6: an error in an initializer of a declarator after a class or
+    // enumeration definition; a class template head in a namespace.
+    Unit {
+        main: "struct S { int v; } s{gone};\nint z;\n[[deprecated]] int dep = 0;\n\
+               struct S2 { int v; } s2{dep};\nenum E { a, b } e = E(dep);\n\
+               namespace N { template <class T> struct V { T t; }; }\nN::V<int> nv{dep};\n",
+        files: &[],
+        args: DEP,
+    },
+];
+
 /// The insertion points of `text`: each whitespace byte not on a directive
 /// line.
 fn positions(text: &str) -> Vec<usize> {
@@ -494,49 +847,65 @@ fn positions(text: &str) -> Vec<usize> {
 struct Counts {
     runs: usize,
     include_cuts: usize,
+    header_cuts: usize,
     limit_cuts: usize,
     depth_cuts: usize,
 }
 
-/// One unit of the property: a missing `#include` at every insertion point
-/// (against the twin with the header present and empty), the error limit
-/// at every count below and at the unit's, and the template depth from 1
-/// to 8.
-fn cut_everywhere_unit(u: usize, text: &str, n: &mut Counts) {
+/// One unit of the property: a missing `#include` at every `stride`-th
+/// insertion point of `main.cpp` and of each header (against the twin with
+/// the header present and empty), the error limit at every count below
+/// and at the unit's, and the template depth from 1 to 8.
+fn cut_everywhere_unit(u: usize, unit: &Unit, stride: usize, n: &mut Counts) {
     const DIRECTIVE: &str = "\n#include \"gone.h\"\n";
     let dir = scratch::scratch(&format!("wh-prop-{u}"));
-    let main = dir.join("main.cpp");
     let gone = dir.join("gone.h");
     let unlimited = |o: &mut FrontEndOptions| o.error_limit = Some(0);
-    std::fs::write(&main, text).unwrap();
-    let base = run_in(&dir, &[], unlimited);
+    let files: Vec<(&str, &str)> =
+        std::iter::once(("main.cpp", unit.main)).chain(unit.files.iter().copied()).collect();
+    for (name, text) in &files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let args = unit.args;
+    let base = run_in(&dir, args, unlimited);
     n.runs += 1;
     let ctx = format!("unit {u}");
     withheld_rule(&base, &ctx);
     assert!(base.r.unit_end.is_complete(), "{ctx}: the unit itself is complete");
 
-    // Loop 1: the missing `#include` everywhere.
-    for i in positions(text) {
-        let ctx = format!("unit {u} include at {i}");
-        let edited = format!("{}{DIRECTIVE}{}", &text[..i], &text[i..]);
-        std::fs::write(&main, &edited).unwrap();
-        let _ = std::fs::remove_file(&gone);
-        let cut = run_in(&dir, &[], unlimited);
-        std::fs::write(&gone, "").unwrap();
-        let twin = run_in(&dir, &[], unlimited);
-        std::fs::remove_file(&gone).unwrap();
-        n.runs += 2;
-        n.include_cuts += 1;
-        withheld_rule(&twin, &ctx);
-        assert!(twin.r.unit_end.is_complete(), "{ctx}: twin");
-        assert_eq!(cause(&cut, &ctx), CutCause::Fatal(DiagId::pp_file_not_found), "{ctx}");
-        let c = cut.r.unit_end.cut_short().unwrap();
-        let quote = u32::try_from(i + DIRECTIVE.find('"').unwrap()).unwrap();
-        assert!(matches!(&c.at, CutPoint::At(p) if p.offset == quote), "{ctx}: {:?}", c.at);
-        let pre = before_fatal(&cut.r);
-        assert_eq!(pre, &twin.r.diagnostics[..pre.len()], "{ctx}: A4");
+    // Loop 1: the missing `#include` everywhere, in every file.
+    for (name, text) in &files {
+        let path = dir.join(name);
+        for i in positions(text).into_iter().step_by(stride) {
+            let ctx = format!("unit {u} include in {name} at {i}");
+            let edited = format!("{}{DIRECTIVE}{}", &text[..i], &text[i..]);
+            std::fs::write(&path, &edited).unwrap();
+            let _ = std::fs::remove_file(&gone);
+            let cut = run_in(&dir, args, unlimited);
+            std::fs::write(&gone, "").unwrap();
+            let twin = run_in(&dir, args, unlimited);
+            std::fs::remove_file(&gone).unwrap();
+            n.runs += 2;
+            n.include_cuts += 1;
+            if *name != "main.cpp" {
+                n.header_cuts += 1;
+            }
+            withheld_rule(&twin, &ctx);
+            assert!(twin.r.unit_end.is_complete(), "{ctx}: twin");
+            assert_eq!(cause(&cut, &ctx), CutCause::Fatal(DiagId::pp_file_not_found), "{ctx}");
+            assert_eq!((cut.r.value, cut.calls), (None, 0), "{ctx}");
+            let c = cut.r.unit_end.cut_short().unwrap();
+            let quote = u32::try_from(i + DIRECTIVE.find('"').unwrap()).unwrap();
+            assert!(
+                matches!(&c.at, CutPoint::At(p) if p.offset == quote && p.path.ends_with(name)),
+                "{ctx}: {:?}",
+                c.at
+            );
+            let pre = before_fatal(&cut.r);
+            assert_eq!(pre, &twin.r.diagnostics[..pre.len()], "{ctx}: A4");
+        }
+        std::fs::write(&path, text).unwrap();
     }
-    std::fs::write(&main, text).unwrap();
 
     // Loop 2: the error limit at every count up to the unit's errors.
     let errors: Vec<usize> = base
@@ -550,7 +919,7 @@ fn cut_everywhere_unit(u: usize, text: &str, n: &mut Counts) {
     assert_eq!(errors.len(), base.r.errors as usize, "{ctx}");
     for limit in 1..=errors.len() {
         let ctx = format!("unit {u} limit {limit}");
-        let ran = run_in(&dir, &[], |o| o.error_limit = Some(u32::try_from(limit).unwrap()));
+        let ran = run_in(&dir, args, |o| o.error_limit = Some(u32::try_from(limit).unwrap()));
         n.runs += 1;
         withheld_rule(&ran, &ctx);
         if limit == errors.len() {
@@ -568,7 +937,9 @@ fn cut_everywhere_unit(u: usize, text: &str, n: &mut Counts) {
     for k in 1..=8 {
         let ctx = format!("unit {u} depth {k}");
         let depth = format!("-ftemplate-depth={k}");
-        let ran = run_in(&dir, &[&depth], unlimited);
+        let mut flags = args.to_vec();
+        flags.push(&depth);
+        let ran = run_in(&dir, &flags, unlimited);
         n.runs += 1;
         withheld_rule(&ran, &ctx);
         if ran.r.unit_end.is_complete() {
@@ -586,29 +957,43 @@ fn cut_everywhere_unit(u: usize, text: &str, n: &mut Counts) {
     }
 }
 
-/// CUT-EVERYWHERE: the withhold rule (A1, A2, A5) and A4 on every cause, at
-/// every place, over small units. Every insertion point is tested: the
-/// whole property takes seconds (a run of a small unit is a few
-/// milliseconds in a debug build).
-#[test]
-fn cut_everywhere() {
+/// The property over every unit, loop 1 at every `stride`-th insertion
+/// point.
+fn cut_everywhere_at(stride: usize) {
     let start = Instant::now();
     let mut n = Counts::default();
-    for (u, text) in UNITS.iter().enumerate() {
-        cut_everywhere_unit(u, text, &mut n);
+    let small = UNITS.iter().map(|&main| Unit { main, files: &[], args: &[] });
+    let units: Vec<Unit> = small.collect();
+    for (u, unit) in units.iter().chain(R3_UNITS).enumerate() {
+        cut_everywhere_unit(u, unit, stride, &mut n);
     }
     eprintln!(
-        "cut everywhere: {} runs in {:?}; cuts: {} missing #include, {} error limit, {} depth",
+        "cut everywhere (stride {stride}): {} units, {} runs in {:?}; cuts: {} missing #include \
+         ({} in a header), {} error limit, {} depth",
+        units.len() + R3_UNITS.len(),
         n.runs,
         start.elapsed(),
         n.include_cuts,
+        n.header_cuts,
         n.limit_cuts,
         n.depth_cuts
     );
     assert!(
-        n.limit_cuts >= 10 && n.depth_cuts >= 10,
-        "the loops cut: {} {}",
+        n.limit_cuts >= 10 && n.depth_cuts >= 10 && n.header_cuts >= 5,
+        "the loops cut: {} {} {}",
         n.limit_cuts,
-        n.depth_cuts
+        n.depth_cuts,
+        n.header_cuts
     );
+}
+
+/// CUT-EVERYWHERE: the withhold rule (A1, A2, A5) and A4 on every cause, at
+/// every place, over small units and the round-3 sources (one with a
+/// header, one with a header entered twice: the missing `#include` goes in
+/// the headers too). Every insertion point is tested: the whole property
+/// takes seconds (a run of a small unit is a few milliseconds in a debug
+/// build).
+#[test]
+fn cut_everywhere() {
+    cut_everywhere_at(1);
 }

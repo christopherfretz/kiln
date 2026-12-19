@@ -429,6 +429,12 @@ pub struct FrontEndReport<R> {
     /// short, when the closure is not called (unless
     /// [`FrontEndOptions::call_on_cut_short`] is set). [`Self::into_value`]
     /// says which.
+    ///
+    /// The one exception is [`std_config`]'s report: it parses no unit,
+    /// so its `unit_end` is [`UnitEnd::NotParsed`], and its value is the
+    /// configuration (`Some` unless the driver refused the standard or
+    /// the toolchain). [`Self::into_value`] on it returns
+    /// `Err(Withheld::NotParsed)`: read `value` there.
     pub value: Option<R>,
     /// Errors of the driver and of the job together (fatal errors
     /// included).
@@ -449,7 +455,9 @@ pub struct FrontEndReport<R> {
     /// ([`Overlay::replace_with`], [`Overlay::create_with`]) failed when
     /// this run read them, each with the loader's error text, in the
     /// order read. A file whose loader failed is not found in the run, so
-    /// a run with any is void: its diagnostics are not the tree's.
+    /// a run with any is void: its diagnostics are not the tree's. A
+    /// parsed unit with any is [`CutCause::OverlayLoad`]; a main file
+    /// whose loader failed leaves the unit [`UnitEnd::NotParsed`].
     pub overlay_failures: Vec<(PathBuf, String)>,
     /// Whether the unit was processed to its end, and if not, where and
     /// why it was cut short (spec/driver.md "Front-end library entry",
@@ -483,6 +491,12 @@ impl<R> FrontEndReport<R> {
     /// is none (spec/driver.md "Front-end library entry", WP-5444). With
     /// [`FrontEndOptions::call_on_cut_short`] set, a unit cut short gives
     /// [`Withheld::CutShort`] even though the closure was called.
+    ///
+    /// Not for [`std_config`]'s report, the one exception to "a value
+    /// exactly on a complete unit": its `unit_end` is
+    /// [`UnitEnd::NotParsed`], so this returns `Err(Withheld::NotParsed)`
+    /// even when it holds the configuration; read
+    /// [`FrontEndReport::value`] there.
     pub fn into_value(self) -> Result<R, Withheld> {
         match self.unit_end {
             UnitEnd::Complete => self.value.ok_or(Withheld::NotParsed),
@@ -546,9 +560,21 @@ pub enum UnitEnd {
     /// Not processed to its end ([`CutShort`]): the closure was not
     /// called, unless [`FrontEndOptions::call_on_cut_short`] is set.
     CutShort(CutShort),
-    /// No unit was parsed: the driver refused the command line, or the job
-    /// stopped before parsing (an unreadable input, an unsupported
-    /// target); the closure was not called. No site has a verdict.
+    /// No unit was parsed, whatever the reason: the driver refused the
+    /// command line, or the job stopped before parsing (an unreadable
+    /// input, an unsupported target); the closure was not called. No site
+    /// has a verdict. The report may carry a fatal record of the job's
+    /// engine (spec/driver.md "Front-end library entry", WP-5444): source
+    /// text given as a module file (`pp_not_module_file`), a main file
+    /// that is a directory (`drv_cannot_read_input`), a header unit not
+    /// found (`drv_module_header_not_found`), and a main file whose
+    /// overlay loader failed (`drv_cannot_read_input`, with its entry in
+    /// [`FrontEndReport::overlay_failures`]: the unit stays `NotParsed`).
+    /// A missing main file is reported by the driver with no fatal record.
+    ///
+    /// So a fatal record or an overlay failure means "cut short" only for
+    /// a unit that was parsed: [`UnitEnd::Complete`] has neither, and a
+    /// parsed unit is [`UnitEnd::CutShort`] exactly when it has either.
     NotParsed,
 }
 
@@ -606,7 +632,9 @@ pub enum CutCause {
     Fatal(DiagId),
     /// An overlay entry's loader failed ([`FrontEndReport::overlay_failures`]):
     /// the run did not read the tree the caller described
-    /// ([`CutPoint::Unlocated`]), whatever else happened.
+    /// ([`CutPoint::Unlocated`]). Among the causes of a parsed unit cut
+    /// short it wins over the others; a unit not parsed (the main file's
+    /// loader failed) stays [`UnitEnd::NotParsed`].
     OverlayLoad,
 }
 
@@ -1487,6 +1515,12 @@ pub struct JobConfig {
 /// report's value is `None` when the driver rejected `<std>` or the
 /// toolchain (the report says why); `options.own_thread` and
 /// `options.record_lookups` do not apply.
+///
+/// The report is the one exception to "a value exactly on a complete
+/// unit" ([`FrontEndReport::value`]): no unit is parsed, so its
+/// `unit_end` is [`UnitEnd::NotParsed`] while its value is
+/// `Some(config)`. [`FrontEndReport::into_value`] on it returns
+/// `Err(Withheld::NotParsed)`; read `.value` instead.
 pub fn std_config(
     std: &str,
     options: &FrontEndOptions,
