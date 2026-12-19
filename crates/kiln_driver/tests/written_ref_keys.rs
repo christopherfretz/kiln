@@ -921,102 +921,102 @@ type Variant = (&'static [(&'static str, &'static str)], bool);
 /// }`; `[]{ return 2; }` has its signature, `[](int){ return 2; }` another
 /// (spec/ast.md §18.12.10).
 static CLOSURE_CONTEXTS: &[(&str, &str, &[Variant])] = &[
-        (
-            "inline function body",
-            "inline auto get() { A auto t = []{ return 1; }; return t; }
+    (
+        "inline function body",
+        "inline auto get() { A auto t = []{ return 1; }; return t; }
 inline auto other() { B return 0; }
 auto use = get();",
-            &[
-                (&[("A", SAME)], true),
-                (&[("A", "{ { auto z = []{ return 2; }; (void)z; } }")], true),
-                (&[("A", "auto z = [](int){ return 2; }; (void)z;")], false),
-                (&[("B", SAME)], false),
-                (&[("A", "auto w = [](int){ auto in = []{ return 2; }; return in(); }; (void)w;")], false),
-                (&[("A", "auto w = [](int i = []{ return 2; }()) { return i; }; (void)w;")], true),
-                (&[("A", "(void)requires { []{ return 2; }(); };")], false),
-            ],
-        ),
-        (
-            "a lambda's body and its noexcept-specifier",
-            "inline auto get() { B auto w = [](int) A1 { A2 auto t = []{ return 1; }; return t; }; return w(0); }
+        &[
+            (&[("A", SAME)], true),
+            (&[("A", "{ { auto z = []{ return 2; }; (void)z; } }")], true),
+            (&[("A", "auto z = [](int){ return 2; }; (void)z;")], false),
+            (&[("B", SAME)], false),
+            (&[("A", "auto w = [](int){ auto in = []{ return 2; }; return in(); }; (void)w;")], false),
+            (&[("A", "auto w = [](int i = []{ return 2; }()) { return i; }; (void)w;")], true),
+            (&[("A", "(void)requires { []{ return 2; }(); };")], false),
+        ],
+    ),
+    (
+        "a lambda's body and its noexcept-specifier",
+        "inline auto get() { B auto w = [](int) A1 { A2 auto t = []{ return 1; }; return t; }; return w(0); }
 auto use = get();",
-            &[
-                (&[("A2", SAME)], true),
-                (&[("A1", "noexcept(noexcept([]{ return 2; }()))")], true),
-                (&[("B", SAME)], false),
-            ],
-        ),
-        (
-            "function template body, instantiated",
-            "template <class T> auto get() { A auto t = []{ return 1; }; return t; }
+        &[
+            (&[("A2", SAME)], true),
+            (&[("A1", "noexcept(noexcept([]{ return 2; }()))")], true),
+            (&[("B", SAME)], false),
+        ],
+    ),
+    (
+        "function template body, instantiated",
+        "template <class T> auto get() { A auto t = []{ return 1; }; return t; }
 template <class T> auto other() { B return 0; }
 auto use = get<int>();",
-            &[
-                (&[("A", SAME)], true),
-                (&[("B", SAME)], false),
-                (&[("A", "(void)requires { []{ return 2; }(); };")], true),
-            ],
-        ),
-        (
-            "inline variable initializer",
-            "inline int y = B 0;
+        &[
+            (&[("A", SAME)], true),
+            (&[("B", SAME)], false),
+            (&[("A", "(void)requires { []{ return 2; }(); };")], true),
+        ],
+    ),
+    (
+        "inline variable initializer",
+        "inline int y = B 0;
 inline auto v = (A []{ return 1; });",
-            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
-        ),
-        (
-            "variable template initializer, instantiated",
-            "template <class T> inline int y = B 0;
+        &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+    ),
+    (
+        "variable template initializer, instantiated",
+        "template <class T> inline int y = B 0;
 template <class T> inline auto v = (A []{ return 1; });
 auto use = v<int>;",
-            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
-        ),
-        (
-            "static data member initializer",
-            "struct M { static inline int y = B 0; static inline auto v = (A []{ return 1; }); };",
-            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
-        ),
-        (
-            "default member initializer",
-            "struct S { int y = B 0; int x = (A []{ return 1; }()); };",
-            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
-        ),
-        (
-            "default member initializer of a class template, instantiated",
-            "template <class T> struct S { int y = B 0; int x = (A []{ return 1; }()); };
+        &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+    ),
+    (
+        "static data member initializer",
+        "struct M { static inline int y = B 0; static inline auto v = (A []{ return 1; }); };",
+        &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+    ),
+    (
+        "default member initializer",
+        "struct S { int y = B 0; int x = (A []{ return 1; }()); };",
+        &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+    ),
+    (
+        "default member initializer of a class template, instantiated",
+        "template <class T> struct S { int y = B 0; int x = (A []{ return 1; }()); };
 S<int> s;",
-            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], true)],
-        ),
-        (
-            "default argument of a member function",
-            "struct S { int use(int y = B 0, int x = (A []{ return 1; }())) { C return x + y; } };",
-            &[
-                (&[("A", "[]{ return 2; }(),")], true),
-                (&[("B", "([]{ return 2; }(), 0) +")], false),
-                (&[("C", SAME)], false),
-            ],
-        ),
-        (
-            "enumerator initializers of an enumeration in a class template",
-            "template <class T> struct S { int y = C 0; enum P { a = B 0, b = (A []{ return 1; }()) }; enum Q { c = E 0 }; };
+        &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], true)],
+    ),
+    (
+        "default argument of a member function",
+        "struct S { int use(int y = B 0, int x = (A []{ return 1; }())) { C return x + y; } };",
+        &[
+            (&[("A", "[]{ return 2; }(),")], true),
+            (&[("B", "([]{ return 2; }(), 0) +")], false),
+            (&[("C", SAME)], false),
+        ],
+    ),
+    (
+        "enumerator initializers of an enumeration in a class template",
+        "template <class T> struct S { int y = C 0; enum P { a = B 0, b = (A []{ return 1; }()) }; enum Q { c = E 0 }; };
 int x = S<int>::b;",
-            &[
-                (&[("A", "[]{ return 2; }(),")], true),
-                (&[("B", "([]{ return 2; }(), 0) +")], true),
-                (&[("C", "([]{ return 2; }(), 0) +")], false),
-                (&[("E", "([]{ return 2; }(), 0) +")], false),
-            ],
-        ),
-        (
-            "class template member declaration (static_assert)",
-            "template <class T> struct K { B static_assert((A []{ return 1; }())); };
+        &[
+            (&[("A", "[]{ return 2; }(),")], true),
+            (&[("B", "([]{ return 2; }(), 0) +")], true),
+            (&[("C", "([]{ return 2; }(), 0) +")], false),
+            (&[("E", "([]{ return 2; }(), 0) +")], false),
+        ],
+    ),
+    (
+        "class template member declaration (static_assert)",
+        "template <class T> struct K { B static_assert((A []{ return 1; }())); };
 template <class T> struct D { E };
 K<int> k;",
-            &[
-                (&[("A", "[]{ return 2; }(),")], true),
-                (&[("B", "static_assert([]{ return 2; }());")], true),
-                (&[("E", "static_assert([]{ return 2; }());")], false),
-            ],
-        ),
+        &[
+            (&[("A", "[]{ return 2; }(),")], true),
+            (&[("B", "static_assert([]{ return 2; }());")], true),
+            (&[("E", "static_assert([]{ return 2; }());")], false),
+        ],
+    ),
 ];
 
 /// An earlier lambda with the target's signature, as a statement.
