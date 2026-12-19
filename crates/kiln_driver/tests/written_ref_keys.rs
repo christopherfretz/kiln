@@ -787,6 +787,153 @@ void probe() { A a; }
     assert_ne!(projected.1, unmoved.1, "the class behind it does");
 }
 
+/// The entity key of the first `role` row at `name` in `marker` of a parse
+/// of `source`.
+fn entity_key_in(tag: &str, source: &str, marker: &str, name: &str, role: RefRole) -> Answer {
+    let dir = scratch(tag);
+    let src = dir.join("ordinal.cpp");
+    std::fs::write(&src, source).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        k.bytes(key_at(fe, &k, source, marker, name, role).entity).map(Box::from)
+    })
+}
+
+/// Sibling ordinal (1): a closure is keyed by its number among the
+/// lambdas with its signature in its context (Itanium §5.1.8), so an
+/// earlier lambda with the same signature anywhere in the same context
+/// changes its key and every key through it; a lambda with another
+/// signature or in another context does not (spec/ast.md §18.12.10).
+#[test]
+fn closure_keys_count_earlier_same_signature_lambdas_in_their_context() {
+    let base = "template <class T> int g(T) { return 0; }
+inline auto get() { EARLIER auto a = []{ return 1; }; return a; }
+inline auto other() { OTHER return 0; }
+void probe() { g(get()); }
+";
+    let key = |earlier: &str, other: &str| {
+        let source = base.replace("EARLIER", earlier).replace("OTHER", other);
+        let key = entity_key_in("wrk-closure", &source, "g(get())", "g", RefRole::Expr);
+        assert!(key.is_ok(), "{source}: {key:?}");
+        key
+    };
+    let plain = key("", "");
+    let same = "{ auto z = []{ return 2; }; (void)z; }";
+    assert_ne!(key(same, ""), plain, "an earlier same-signature lambda renumbers");
+    assert_ne!(key("auto z = []{ return 2; }; (void)z;", ""), plain);
+    let other_sig = "{ auto z = [](int i){ return i; }; (void)z; }";
+    assert_eq!(key(other_sig, ""), plain, "another signature has its own numbering");
+    let other_context = "auto z = []{ return 2; }; (void)z;";
+    assert_eq!(key("", other_context), plain, "another inline function numbers apart");
+    for context in [
+        "inline auto var = []{ return 2; };",
+        "struct M { static inline auto member = []{ return 2; }; };",
+    ] {
+        let source = format!("{context}\n{}", base.replace("EARLIER ", "").replace("OTHER", ""));
+        let key = entity_key_in("wrk-closure", &source, "g(get())", "g", RefRole::Expr);
+        assert_eq!(key, plain, "{context}: another context numbers apart");
+    }
+    let later = base
+        .replace("EARLIER ", "")
+        .replace("return a; }", "auto y = []{ return 3; }; (void)y; return a; }");
+    let later = later.replace("OTHER", "");
+    assert_eq!(
+        entity_key_in("wrk-closure", &later, "g(get())", "g", RefRole::Expr),
+        plain,
+        "a later one does not"
+    );
+    // In a default argument the numbering restarts per argument; the
+    // parameter's position is part of the key.
+    let arg = "template <class T> int g(T) { return 0; }
+struct S { int use(int x = (EARLIER g([]{ return 1; })), int y = OTHER0) { return x + y; } };
+void probe() { S().use(); }
+";
+    let key = |earlier: &str, other: &str| {
+        let source = arg.replace("EARLIER", earlier).replace("OTHER", other);
+        let key = entity_key_in("wrk-closure-arg", &source, " g([", "g", RefRole::Expr);
+        assert!(key.is_ok(), "{source}: {key:?}");
+        key
+    };
+    let plain = key("", "");
+    assert_ne!(key("[]{ return 2; }(),", ""), plain, "same argument, earlier lambda");
+    assert_eq!(key("", "g([]{ return 1; }) + "), plain, "another argument numbers apart");
+}
+
+/// Sibling ordinal (2): an unnamed unscoped enumeration without a typedef
+/// name for linkage is named by its first enumerator ([dcl.enum]), so an
+/// enumerator inserted before the first changes the keys of the enum and
+/// all its enumerators; one inserted after does not (spec/ast.md
+/// §18.12.10).
+#[test]
+fn unnamed_enum_keys_follow_the_first_enumerator() {
+    let base = "namespace e { enum { ENUMERATORS }; }
+void probe() { int x = e::B; (void)x; }
+";
+    let key = |enumerators: &str| {
+        let source = base.replace("ENUMERATORS", enumerators);
+        let key = entity_key_in("wrk-enum", &source, "e::B", "B", RefRole::Expr);
+        assert!(key.is_ok(), "{source}: {key:?}");
+        key
+    };
+    let plain = key("A, B");
+    assert_ne!(key("Z, A, B"), plain, "a new first enumerator renames the enum");
+    assert_eq!(key("A, B, C"), plain, "a later enumerator does not");
+    // With a typedef name for linkage the enumerators do not matter.
+    let named = "namespace e { typedef enum { ENUMERATORS } E; }
+void probe() { int x = e::B; (void)x; }
+";
+    let key = |enumerators: &str| {
+        let source = named.replace("ENUMERATORS", enumerators);
+        entity_key_in("wrk-enum-typedef", &source, "e::B", "B", RefRole::Expr)
+    };
+    assert!(key("A, B").is_ok());
+    assert_eq!(key("Z, A, B"), key("A, B"));
+}
+
+/// Sibling ordinal (3): an unnamed class is named by the first typedef
+/// name its declaration declares for it ([dcl.typedef]/9); a declarator
+/// before it changes the key, a later alias does not (spec/ast.md
+/// §18.12.10).
+#[test]
+fn unnamed_class_keys_follow_the_first_typedef_name() {
+    let base = "namespace e { typedef struct { int m; } DECLARATORS; }
+void probe() { e::B b; b.m = 1; }
+";
+    let key = |declarators: &str| {
+        let source = base.replace("DECLARATORS", declarators);
+        let key = entity_key_in("wrk-typedef", &source, "b.m", "m", RefRole::Member);
+        assert!(key.is_ok(), "{source}: {key:?}");
+        key
+    };
+    let plain = key("B");
+    assert_ne!(key("A, B"), plain, "a new first typedef name renames the class");
+    assert_eq!(key("B, C"), plain, "a later one does not");
+}
+
+/// No other ordinal: a member of an anonymous union or of an unnamed
+/// class without a typedef name has no key (`UnnamedClass`), rather than
+/// one numbered among its siblings, so inserting another such class before
+/// it cannot change a key (spec/ast.md §18.12.10).
+#[test]
+fn anonymous_classes_have_no_key_rather_than_an_ordinal() {
+    let union = "struct S { EARLIER union { int u; float f; }; };
+void probe() { S s; s.u = 1; }
+";
+    let unnamed = "EARLIER struct { int m; } obj;
+void probe() { obj.m = 1; }
+";
+    for (source, earlier, marker, name) in [
+        (union, "union { int v; };", "s.u", "u"),
+        (unnamed, "struct { int n; } other;", "obj.m", "m"),
+    ] {
+        for earlier in ["", earlier] {
+            let source = source.replace("EARLIER", earlier);
+            let key = entity_key_in("wrk-anon", &source, marker, name, RefRole::Member);
+            assert_eq!(key, Err(NoKeyReason::UnnamedClass), "{source}");
+        }
+    }
+}
+
 /// The cost on a large unit (spec/ast.md §18.12.10). Run in a release
 /// build: `cargo test --release -p kiln_driver --test written_ref_keys --
 /// --ignored --nocapture`.

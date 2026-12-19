@@ -17004,21 +17004,42 @@ names including inline namespaces, enclosing classes and specializations);
 for a function its parameter types, variadic and object-parameter form,
 trailing requires-clause and, for a template, its head and declared return
 type; for a specialization its primary template and canonical arguments
-(§18.12.9). Keys are equal in two parses of the same command where only
-text unrelated to that declaration changed: edits before or after the
-reference or the declaration in the same file or in other files, inserted
-or removed declarations, comments and macros, and reordered includes. They
-are equal across two commands that see the same declaration. The bytes
-depend on the compiler version and on the language and target
+(§18.12.9); and, where C++ gives an entity no name of its own, the
+sibling ordinals the ABI names it by (below). Keys are equal in two
+parses of the same command where only text unrelated to that declaration
+changed: edits before or after the reference or the declaration in the
+same file or in other files, inserted or removed declarations, comments
+and macros, and reordered includes, except the sibling insertions below.
+They are equal across two commands that see the same declaration. The
+bytes depend on the compiler version and on the language and target
 configuration (standard, language, target triple and options that change
 types, such as the type behind `size_t`); compare keys only from one
 compiler with one configuration. A key never holds a declaration id, a
 source location, an offset or a file name. By design a key changes when
 the declaration moves to another namespace or class, when it or an owner
-is renamed, and when its signature, constraints, template head, kind,
-linkage or module attachment change. `rename` projects a namespace move:
-the pre-edit parse under the rule gives the keys of the post-edit parse
-without it.
+is renamed, when its signature, constraints, template head, kind,
+linkage or module attachment change, and when one of its sibling
+ordinals changes. `rename` projects a namespace move: the pre-edit parse
+under the rule gives the keys of the post-edit parse without it.
+
+**Sibling ordinals.** The encoder uses an ordinal only where the entity
+has no name and the Itanium ABI names it by one (§18.12.9). Each fails
+closed: an insertion gives a spurious mismatch, never a false match.
+
+| ordinal | changes the key | keeps the key |
+|---|---|---|
+| a closure type's number among the lambdas with its signature (`<lambda-sig>`) in its context: one inline function body (nested blocks included), one variable or static member initializer, or one default argument (then also the parameter's position, part of the function's signature) (Itanium §5.1.8) | inserting an earlier lambda with the same signature in the same context; and so every key that goes through the closure (`g<get()::lambda>`) | a lambda with another signature, a lambda in another context (another inline function, variable, static member or default argument), a later lambda |
+| an unnamed unscoped enumeration without a typedef name for linkage is named by its first enumerator ([dcl.enum]) | inserting an enumerator before the first: the enumeration and all its enumerators get new keys | a later enumerator; with a typedef name for linkage, any enumerator |
+| an unnamed class or enumeration is named by the first typedef name its declaration declares for it ([dcl.typedef]/9) | inserting a declarator before that typedef name | a later typedef name or alias |
+| a temporary whose lifetime a declaration extends is keyed by that declaration and its number among the temporaries the same declaration extends | an earlier extended temporary in the same initializer | another declaration's temporaries |
+
+The last row is reached only through a constant value; C++ excludes a
+temporary from template arguments ([temp.arg.nontype]), so no row of a
+valid unit was found that reaches it. No other ordinal enters a key: a
+member of an anonymous union, or of an unnamed class without a typedef
+name, has no key (`UnnamedClass`) rather than a numbered one; a template
+parameter's depth and index are part of the template head; local
+entities have no key (`Local`).
 
 **Rows that look equal.** What a row's keys give where two C++ meanings
 are close:
@@ -17117,7 +17138,11 @@ Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 `template_ids_key_the_template_and_specializations_their_arguments`,
 `using_declaration_rows_key_the_first_overload`,
 `overloaded_calls_key_the_selected_function`,
-`rename_gives_the_post_key_from_the_pre_parse`; the measurement is the
+`rename_gives_the_post_key_from_the_pre_parse`,
+`closure_keys_count_earlier_same_signature_lambdas_in_their_context`,
+`unnamed_enum_keys_follow_the_first_enumerator`,
+`unnamed_class_keys_follow_the_first_typedef_name`,
+`anonymous_classes_have_no_key_rather_than_an_ordinal`; the measurement is the
 ignored `measure_a_large_unit`), the budget and cycle reasons in
 `crates/kiln_sema/src/bmi_ast/inst/identity/cycle_tests.rs`, and the row
 reasons in the driver's `written_ref_keys` unit tests.
