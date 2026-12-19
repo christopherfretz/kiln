@@ -46,7 +46,7 @@ pub(crate) struct FatalCut {
     answers: AnswerLog,
 }
 
-impl<'a, 'sm> Sema<'a, 'sm> {
+impl Sema<'_, '_> {
     /// Whether the tables are cut at the first fatal diagnostic
     /// ([`FatalCut`]); off by default (the command line never cuts).
     pub fn set_cut_at_fatal(&mut self, on: bool) {

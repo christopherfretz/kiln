@@ -147,16 +147,16 @@ impl Sema<'_, '_> {
                             "substitution of a paired selection part differs from its written twin",
                         )
                         .emit(self.diags);
-                    self.note_fatal();
                 }
             }
             Err(why) => {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID)
                     .arg(format!("cannot prepare selection verification: {why}"))
                     .emit(self.diags);
-                self.note_fatal();
             }
         }
+        // Nothing is recorded between these emissions.
+        self.note_fatal();
     }
 
     fn selection_replay(&self, run: Run, part: PatternPart) -> Option<Replay> {
