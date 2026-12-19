@@ -24,6 +24,7 @@ crates/kiln_ast/src/ns_rename.rs	position: check synthetic virtual buffer name f
 crates/kiln_ast/src/odr_uses.rs	position: odr-use dump output
 crates/kiln_ast/src/written_ref_coverage.rs	position: TU include chain for expansion-mapped written-ref coverage
 crates/kiln_ast/src/written_ref_coverage.rs	position: TU order root rank
+crates/kiln_ast/src/written_ref_coverage.rs	position: test oracle, the include walk TuLocOrder::build did before WP-5452
 crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
 crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
 crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
