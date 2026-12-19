@@ -1312,3 +1312,198 @@ void b() { v::f(); v::C c; }
         assert_eq!(k.pool.len(), 6);
     });
 }
+
+/// The ABI numbering identity of one closure type: the entity it is
+/// numbered in (its mangling context, else its semantic context past
+/// linkage specifications and export declarations), that stream's
+/// module attachment when it is a namespace or the translation unit, its
+/// `<lambda-sig>` and its number (spec/sema-lambda.md §3.5).
+#[derive(Debug, PartialEq, Eq)]
+struct AbiClosure {
+    stream: DeclId,
+    module: Option<String>,
+    sig: String,
+    number: u32,
+}
+
+/// One closure type of a parse: where its lambda starts, its key, its ABI
+/// identity and, outside a template pattern, its call operator's
+/// mangled name.
+#[derive(Debug)]
+struct ClosureProbe {
+    text: String,
+    key: Answer,
+    abi: AbiClosure,
+    mangled: Option<String>,
+}
+
+fn closure_probes(fe: &FrontEnd<'_, '_>, source: &str) -> Vec<ClosureProbe> {
+    use kiln_abi::mangle::{AnonIds, lambda_sig, mangle_decl};
+    use kiln_ast::decl::{DeclFlags, DeclKind};
+    let ast = fe.ast;
+    let main = fe.main_file.unwrap();
+    let mut out = Vec::new();
+    for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
+        let Some(l) = ast.closure_lambda(d) else { continue };
+        let data = ast.exprs.lambdas.get(l);
+        let Some(call) = data.call_op else { continue };
+        let mut stream =
+            data.mangling.context.unwrap_or_else(|| ast.decls.get(d).ctx().unwrap_or(ast.tu));
+        while matches!(ast.decls.get(stream).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+            stream = ast.decls.get(stream).ctx().unwrap_or(ast.tu);
+        }
+        let module =
+            matches!(ast.decls.get(stream).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+                .then(|| ast.module_attachment(d).map(str::to_owned))
+                .flatten();
+        let abi = AbiClosure {
+            stream: ast.entity_key(stream),
+            module,
+            sig: lambda_sig(ast, call),
+            number: data.mangling.number,
+        };
+        // Outside a template pattern the call operator has a symbol.
+        let templated = [d, call].iter().any(|&x| ast.decls.get(x).has(DeclFlags::DEPENDENT_CTX))
+            || ast.described_template(call).is_some();
+        let mangled = (!templated && abi.number != 0)
+            .then(|| mangle_decl(ast, &mut AnonIds::new().with_clang_compat(22), call));
+        let text = match fe.sm.offset_of(ast.decls.get(d).loc()) {
+            Some((file, at)) if file == main => {
+                let at = at as usize;
+                format!("@{at} {}", &source[at..source.len().min(at + 16)])
+            }
+            _ => "(elsewhere)".to_owned(),
+        };
+        let key = decl_identity_key_or_reason(ast, fe.sm, d, None).map_err(NoKeyReason::from);
+        out.push(ClosureProbe { text, key, abi, mangled });
+    }
+    out
+}
+
+/// The K1 and K2 violations among `probes` (spec/ast.md §18.12.10): a
+/// closure whose number and `UnnumberedLambda` disagree, and two closures
+/// with equal keys but another numbering stream, attachment, signature or
+/// number, or (outside templates) another call operator symbol.
+fn closure_key_violations(probes: &[ClosureProbe]) -> Vec<String> {
+    let mut bad = Vec::new();
+    for p in probes {
+        let unnumbered = matches!(p.key, Err(NoKeyReason::UnnumberedLambda));
+        if (p.abi.number == 0) != unnumbered {
+            bad.push(format!(
+                "K2: {} number {} key {:?}",
+                p.text,
+                p.abi.number,
+                p.key.as_ref().map(|k| hash(k))
+            ));
+        }
+    }
+    for (i, a) in probes.iter().enumerate() {
+        for b in &probes[i + 1..] {
+            let (Ok(ka), Ok(kb)) = (&a.key, &b.key) else { continue };
+            if ka != kb {
+                continue;
+            }
+            if a.abi != b.abi {
+                bad.push(format!(
+                    "K1: {} and {} share key {}: {:?} vs {:?}",
+                    a.text,
+                    b.text,
+                    hash(ka),
+                    a.abi,
+                    b.abi
+                ));
+            } else if let (Some(ma), Some(mb)) = (&a.mangled, &b.mangled)
+                && ma != mb
+            {
+                bad.push(format!(
+                    "K1: {} and {} share key {}: {ma} vs {mb}",
+                    a.text,
+                    b.text,
+                    hash(ka)
+                ));
+            }
+        }
+    }
+    bad
+}
+
+fn hash(bytes: &[u8]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    format!("{:016x}/{}B", h.finish(), bytes.len())
+}
+
+/// Probes C1-C6 of the WP-5445 design review: each holds two closures with
+/// one owner and two numbering streams, so different ABI names. Equal keys
+/// for them break K1 (spec/ast.md §18.12.10).
+const CLOSURE_PROBES: &[(&str, &str)] = &[
+    (
+        "C1",
+        "template <class T> int g(T) { return 0; }
+template <class T> struct S { auto f() -> decltype([]{ return 1; }) { auto b = []{ return 2; }; g(b); return {}; } };
+int use() { S<int> s; return g(s.f()); }",
+    ),
+    (
+        "C2",
+        "template <class T> int g(T) { return 0; }
+namespace n { template <class T> inline int v = g(decltype([]{ return 2; }){}) + g([]{ return 1; }); }
+int use() { return n::v<int>; }",
+    ),
+    (
+        "C3",
+        "template <class T> int g(T) { return 0; }
+template <class T> struct S { int x = g(decltype([]{ return 2; }){}) + g([]{ return 1; }); };
+S<int> s;",
+    ),
+    (
+        "C5",
+        "template <class T> int g(T) { return 0; }
+namespace n { template <class T> using A = decltype([]{ return 1; }); }
+inline int f1() { return g(n::A<int>{}); }
+inline int f2() { return g(n::A<int>{}); }
+int use() { return f1() + f2(); }",
+    ),
+    (
+        "C6",
+        "inline int get() { auto z = []{ return 2; }; auto w = [](int) noexcept(noexcept([]{ return 2; }())) { return 0; }; return z() + w(0); }
+int use() { return get(); }",
+    ),
+];
+
+/// K1: equal closure keys mean one numbering stream, attachment,
+/// `<lambda-sig>` and number, so one ABI closure name; K2: a closure has
+/// no number exactly when its answer is `UnnumberedLambda`
+/// (spec/ast.md §18.12.10).
+#[test]
+fn closure_keys_determine_the_abi_name() {
+    let mut bad = Vec::new();
+    for &(name, source) in CLOSURE_PROBES {
+        let dir = scratch("wrk-closure-abi");
+        let src = dir.join("probe.cpp");
+        std::fs::write(&src, source).unwrap();
+        let (probes, violations) = parse(&src, |fe| {
+            let probes = closure_probes(fe, source);
+            let violations = closure_key_violations(&probes);
+            let lines: Vec<String> = probes
+                .iter()
+                .map(|p| {
+                    format!(
+                        "  {} key {} stream {:?} {:?} sig {} #{} {}",
+                        p.text,
+                        p.key.as_ref().map_or_else(|e| format!("{e:?}"), |k| hash(k)),
+                        p.abi.stream,
+                        fe.ast.decls.get(p.abi.stream).kind(),
+                        p.abi.sig,
+                        p.abi.number,
+                        p.mangled.as_deref().unwrap_or("-"),
+                    )
+                })
+                .collect();
+            (lines, violations)
+        });
+        eprintln!("{name}:\n{}", probes.join("\n"));
+        bad.extend(violations.into_iter().map(|v| format!("{name}: {v}")));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
