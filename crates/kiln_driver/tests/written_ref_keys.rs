@@ -2737,6 +2737,9 @@ n::P<int> hp;
 struct HB : n::V<short> {};
 ";
 
+/// Per row: file name, offset, role and formed answer.
+type Formed = Vec<(String, u32, RefRole, Answer)>;
+
 /// The record is carried with the table: the snapshot's written-reference
 /// section, restored, gives the formed answers of the parse it was written
 /// from, and a PCH made with the table restores (spec/ast.md §18.10.1).
@@ -2754,8 +2757,6 @@ fn formed_records_survive_a_pch() {
         .output()
         .unwrap();
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    // Per row: file name, offset, role and formed answer.
-    type Formed = Vec<(String, u32, RefRole, Answer)>;
     let formed_of = |fe: &FrontEnd<'_, '_>, ast: &Ast| -> Formed {
         let k = written_ref_keys(ast, fe.sm, None);
         k.formed

@@ -4091,15 +4091,15 @@ mod tests {
 
         // Rollback: rows after the mark, and classes declared after it.
         let mark = refs.mark(decls);
-        let e = refs.push(tmpl).unwrap();
-        refs.note_formed(e, F::Class(tu));
+        let late = refs.push(tmpl).unwrap();
+        refs.note_formed(late, F::Class(tu));
         refs.note_formed(a, F::Class(later));
         refs.truncate(mark);
         assert_eq!(refs.formed(a), Some(F::Dependent), "a class declared after the mark");
         assert_eq!(refs.formed(d), Some(F::NoClass));
-        let e2 = refs.push(entry(RefQualifier::NONE)).unwrap();
-        assert_eq!(e2, e);
-        assert_eq!(refs.formed(e2), None, "a stale record after rollback");
+        let reused = refs.push(entry(RefQualifier::NONE)).unwrap();
+        assert_eq!(reused, late);
+        assert_eq!(refs.formed(reused), None, "a stale record after rollback");
         assert!(WrittenRefs::from_section(refs.section(), true).is_ok());
     }
 

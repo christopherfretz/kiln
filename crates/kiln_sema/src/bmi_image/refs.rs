@@ -1091,6 +1091,20 @@ impl Writer<'_, '_, '_> {
         if l.is_valid() { self.loc(l) } else { Ok(NONE) }
     }
 
+    /// The `formed` row of `entry`: a class the image does not carry as a
+    /// record is written dependent (fail closed).
+    fn formed_rec(&self, entry: u32, f: FormedType) -> (u32, u8, u32) {
+        match f {
+            FormedType::Class(d) => match self.recs.get(&d) {
+                Some(&decl) => (entry, FORMED_CLASS, decl),
+                None => (entry, FORMED_DEPENDENT, NONE),
+            },
+            FormedType::Dependent => (entry, FORMED_DEPENDENT, NONE),
+            FormedType::NoClass => (entry, FORMED_NO_CLASS, NONE),
+            FormedType::Failed => (entry, FORMED_FAILED, NONE),
+        }
+    }
+
     /// The section (after every other: its declarations are records
     /// already written, its expressions those of bodies already walked).
     pub(super) fn refs_section(&mut self) -> W<()> {
@@ -1147,17 +1161,7 @@ impl Writer<'_, '_, '_> {
                 let decl = self.recs.get(&d).copied().ok_or(UNCARRIED)?;
                 out.declared.push([entry, decl]);
             }
-            if let Some(f) = t.formed(id) {
-                out.formed.push(match f {
-                    FormedType::Class(d) => match self.recs.get(&d) {
-                        Some(&decl) => (entry, FORMED_CLASS, decl),
-                        None => (entry, FORMED_DEPENDENT, NONE),
-                    },
-                    FormedType::Dependent => (entry, FORMED_DEPENDENT, NONE),
-                    FormedType::NoClass => (entry, FORMED_NO_CLASS, NONE),
-                    FormedType::Failed => (entry, FORMED_FAILED, NONE),
-                });
-            }
+            out.formed.extend(t.formed(id).map(|f| self.formed_rec(entry, f)));
             out.entries.push(EntryRec {
                 words,
                 role: r.role as u8,

@@ -211,7 +211,7 @@ impl WrittenRefs {
         if t.rows.len() > words {
             t.rows.truncate(words);
         }
-        if n % 64 != 0
+        if !n.is_multiple_of(64)
             && let Some(w) = t.rows.get_mut(n / 64)
         {
             *w &= (1u64 << (n % 64)) - 1;
@@ -266,7 +266,10 @@ impl FormedTable {
         if t.rows.len() > n.div_ceil(64) || t.rows.last() == Some(&0) {
             return Err(BAD);
         }
-        if n % 64 != 0 && t.rows.len() == n.div_ceil(64) && t.rows[n / 64] >> (n % 64) != 0 {
+        if !n.is_multiple_of(64)
+            && t.rows.len() == n.div_ceil(64)
+            && t.rows[n / 64] >> (n % 64) != 0
+        {
             return Err(BAD);
         }
         let marked_ok = t.rows.iter().enumerate().all(|(w, &bits)| {
