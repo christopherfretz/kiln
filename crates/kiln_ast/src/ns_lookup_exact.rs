@@ -34,10 +34,10 @@ mod synthetic;
 pub use split::{
     BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitDirectivePairConflict,
     SplitDirectiveRespelling, SplitDirectiveRespellingConflict, SplitGuardedImport,
-    SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration,
-    SplitRedeclarations, SplitRetainedStub, SplitRetainedStubRefusal, SplitSegment, SplitSide,
-    SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing,
-    split_decl_file_spans, split_directive_inputs_in_tu_order,
+    SplitNamespaceStart, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
+    SplitRedeclaration, SplitRedeclarations, SplitRetainedStub, SplitRetainedStubRefusal,
+    SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
+    is_split_instantiation_backing, split_decl_file_spans, split_directive_inputs_in_tu_order,
 };
 use synthetic::{Installed, SyntheticOverlay, inserted_before_site};
 

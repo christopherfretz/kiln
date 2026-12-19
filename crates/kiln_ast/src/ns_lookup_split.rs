@@ -398,6 +398,29 @@ impl OpeningPlan {
     }
 }
 
+/// Where a split projection starts one of its namespaces (WP-5439): text
+/// before it does not see that start's declaration of the namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SplitNamespaceStart {
+    /// An opening whose first segment lies on the namespace's side: the
+    /// namespace starts at the opening's own head.
+    Opening(DeclId),
+    /// A cut boundary at `at`, of `opening` or of an opening nested in it,
+    /// reopens the namespace.
+    Reopen {
+        /// The opening whose brace chain the cut closes and reopens.
+        opening: DeclId,
+        /// The cut boundary.
+        at: Loc,
+    },
+    /// A stub inserted at `at` declares the namespace: a guarded import's
+    /// destination stub or a retained-nominee stub (WP-5433).
+    Stub {
+        /// The stub's insertion point.
+        at: Loc,
+    },
+}
+
 #[derive(Clone, Copy)]
 enum NsStart {
     /// Original lexical opening whose initial segment is on this side.
@@ -3747,6 +3770,28 @@ impl NamespaceLookupAt<'_, '_> {
         }
         sort_and_dedup_redeclarations(exact.sm, &mut entries);
         Ok(SplitRedeclarations::Opposite(entries))
+    }
+
+    /// Every position at which this split projection starts namespace `ns`
+    /// (WP-5439): an opening of the split's affected namespace tree whose
+    /// first segment lies on `ns`'s side, a cut boundary that reopens `ns`,
+    /// or an inserted stub that declares it, without duplicates, in the
+    /// order the projection recorded them. Openings outside the affected
+    /// tree are not listed. Empty for a namespace the split does not start
+    /// and on a view that is no split projection.
+    #[must_use]
+    pub fn split_namespace_starts(&self, ns: NsRef) -> Vec<SplitNamespaceStart> {
+        let Some(split) = self.split.as_ref() else { return Vec::new() };
+        split.ns_starts.get(&ns).map_or_else(Vec::new, |starts| {
+            starts
+                .iter()
+                .map(|&start| match start {
+                    NsStart::Opening(opening) => SplitNamespaceStart::Opening(opening),
+                    NsStart::Reopen { opening, at } => SplitNamespaceStart::Reopen { opening, at },
+                    NsStart::Stub { at, .. } => SplitNamespaceStart::Stub { at },
+                })
+                .collect()
+        })
     }
 
     /// Returns the moved destination [`NsRef::New`] assigned to original

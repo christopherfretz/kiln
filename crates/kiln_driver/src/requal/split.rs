@@ -768,10 +768,11 @@ fn validate_cut_boundaries(
     order: &[DeclId],
     by_opening: &OpeningMap,
     roots: (DeclId, Symbol, Symbol),
-) -> Result<(Vec<SplitReopenChain>, SiteEvidence), SplitSegmentRefusal> {
+) -> Result<CertifiedCuts, SplitSegmentRefusal> {
     let mut reopen_chains = Vec::new();
     let mut seen_boundaries = HashSet::new();
     let mut evidence = SiteEvidence::default();
+    let mut cuts = Vec::new();
     for &op in order {
         let segs = &by_opening[&op];
         for pair in segs.windows(2) {
@@ -780,13 +781,18 @@ fn validate_cut_boundaries(
             let (chain, cut) =
                 validate_cut_boundary(session, opts, op, (b, pair[1].side), roots, offending)?;
             evidence.merge(cut);
+            cuts.push((op, b));
             if seen_boundaries.insert(b) {
                 reopen_chains.push(chain);
             }
         }
     }
-    Ok((reopen_chains, evidence))
+    Ok((reopen_chains, evidence, cuts))
 }
+
+/// The certified cuts of a split: one close/reopen plan per distinct
+/// boundary, their evidence, and every boundary with the opening it cuts.
+type CertifiedCuts = (Vec<SplitReopenChain>, SiteEvidence, Vec<(DeclId, Loc)>);
 
 /// The directive input of a split session: either no directive pair, with
 /// the client's respellings of written directives (WP-5432, possibly none),
@@ -894,7 +900,7 @@ pub(super) fn build_split_session<'a, 'c>(
     )?;
     session.header_plan = Some(Box::new(headers));
 
-    let (mut reopen_chains, split_cut) = validate_cut_boundaries(
+    let (mut reopen_chains, split_cut, cuts) = validate_cut_boundaries(
         &session,
         opts,
         &order,
@@ -989,8 +995,18 @@ pub(super) fn build_split_session<'a, 'c>(
     };
     session.edited.set(Ok(Box::new(lookup))).expect("new requalification session");
     let map_err = |err| map_view_error(ast, sm, err, &effective, &directive_meta);
-    let session = resolve_dangling_directives(session, build_lookup, map_err)?;
+    let mut session = resolve_dangling_directives(session, build_lookup, map_err)?;
     certify_respellings(&session, respellings, map_err)?;
+    super::observed_pairing::pair_observations(
+        &mut session,
+        &super::observed_pairing::PairingInput {
+            cuts: &cuts,
+            directives: &directives,
+            pairs: directive_pairs.map_or(&[], |input| input.pairs),
+            stubs,
+            respellings,
+        },
+    )?;
     Ok(session)
 }
 

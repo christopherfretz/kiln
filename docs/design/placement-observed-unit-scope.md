@@ -89,14 +89,31 @@ hazard list and no assumption about unread text takes part in it.
   from kiln's answer for that unit. The caller never derives it.
 - **C4, agreement.** Every unit in which the position is live admits the cut, and all witnesses are
   equal, including the file's content identity.
-- **C5, whole edits.** For an edit with several positions (a wrap has two), every unit in which
-  *any* position is live admits *all* of them. A unit that reads the opening half and skips the
-  closing half refuses the edit.
+- **C5, whole edits.** Every unit that reads a position of the edit admits it with its own session:
+  a construction position by building the session with an equal witness, a written reference by an
+  Ok spelling query for the text the edit leaves there. A unit that reads one member of a group
+  reads its partners. Otherwise the edit is refused. The groups are kiln's, never the caller's: each
+  observed position of an A8 session carries its pairing record (WP-5439,
+  `ObservedPlacement::pairing`), and the record is structural. It links what a reading unit's own
+  session cannot notice: all cuts of an opening and its body start are read together or not at all
+  (a unit that reads the body start but not a cut in an arm it skips would move the tail in one
+  unit and not in another), text two units both read lands on one side of the split in both, and
+  a reference whose text the edit leaves unchanged but which was certified against a cut has that
+  cut. It does not record which declaration, directive, alias or using-declaration serves a
+  lookup: an A8 session certifies its edit for the unit it was built in and for no other, and
+  every unit that reads a written reference proves that reference's lookup with its own row query.
+  A cut, added directive or guard that no unit's A8 record lists is refused (spec/ast.md §4.3.1,
+  gate (5)). Before WP-5439, C5 read "every unit in which *any* position is live admits *all* of
+  them", which refuses a unit that reads none of a header's cuts and misses the dead-arm cut.
 
 **Who discharges what.** Kiln keeps everything that needs a reader of the source: liveness, instance
 identity, steps 1 to 6, the witness, the list of findings. The caller keeps what only it can know:
 which commands exist (C1, C2) and the aggregation (C3 to C5), which is equality and "for all" over
-kiln answers. The caller never interprets source text.
+kiln answers. The caller never interprets source text. Per reading unit it collects four answers
+from kiln: the liveness of every position the edit writes or any unit's record lists, the build
+result of that unit's own session of the edit, `observed_placements()` with its groups (and
+`reference_observed_placements()`), and the row queries the edit rests on at each written reference
+the unit reads.
 
 **What is given up.** Any statement about a configuration outside `U`: another platform's arms, an
 external definition no command passes. Under fleet scope kiln refuses or issues a receipt for these.
@@ -329,6 +346,19 @@ whose only sites are `After` the cut gets no narrower obligation.
   `split_cut_observed_placements()` and `directive_observed_placements()`, beside the
   `directive_assumed_*` accessors, which then return `None`. Move-invariance checks (`exact_path`,
   `macro_state_stable`) are per-command checks and stay in force.
+- **Pairing (WP-5439).** A split session also observes the positions it relies on besides its
+  insertions (each cut opening's body start, each pair's retained directive and each respelled
+  written directive when it is in a group, the body start of an opening that starts a namespace a
+  directive nominates); `observed_placements()` lists these construction positions only. Every
+  written reference that relies on a cut is listed apart, `reference_observed_placements()`, one
+  entry per position of a relying row, and `reference_observed_placement(row)` gives a row's entry.
+  Every entry carries `pairing: ObservedPairing`: `Unpaired`, or the groups it belongs to, each
+  with its kind (`SplitOpening`, `DirectivePair`, `Nomination`) and role (`Member`, `Dependent`,
+  `Provider`); groups are not disjoint (nested openings share positions). C5 is checked over
+  these groups and each reading unit's own row queries. A dependency the session relies on but
+  cannot observe, or a cut opening whose `{` lies in a conditional group that ends before its `}`,
+  refuses the session with `RequalReason::ObservedPairing` instead of reading as unpaired; no row
+  query gives that reason.
 
 ### 2.5 Fail-closed rules
 
