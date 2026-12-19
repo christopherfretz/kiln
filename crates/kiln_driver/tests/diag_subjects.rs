@@ -918,10 +918,19 @@ fn implicit_consteval_conversion_has_no_written_subject() {
     let src = "struct C { consteval operator int() const { return 10 / v; } int v; };\n\
                constexpr C c{0};\nint take(int);\n\
                int a1 = c;\nint a2 = c.operator int();\nint a3 = C{0};\nint a4 = take(c);\n\
-               int ret() { return c; }\n";
+               int ret() { return c; }\n\
+               consteval C operator\"\"_c(unsigned long long n) { return C{int(n)}; }\n\
+               int a5 = operator\"\"_c(0);\n\
+               struct C2 { constexpr operator C() const { return C{0}; } };\n\
+               constexpr C2 c2{};\nint a6 = c2.operator C();\n";
     let (r, _s) = compile("imm-conv", src, &[], &["-std=c++2c"], |_| {});
     let recs = records(&r, DiagId::sema_immediate_call_non_constant);
-    assert_eq!(recs.len(), 5, "{:#?}", r.diagnostics);
+    assert_eq!(recs.len(), 7, "{:#?}", r.diagnostics);
+    // `a5`'s and `a6`'s conversions are at a token `operator` (of the
+    // literal operator's name, of the written conversion to `C`): the
+    // guard alone would pass there, so how the call was built decides.
+    let at = |rec: &DiagRecord| rec.caret.spelled_at().map(|p| p.offset);
+    assert_eq!(at(recs[5]), Some(offset(src, "operator\"\"_c(0)")), "{:#?}", recs[5]);
     for (i, rec) in recs.iter().enumerate() {
         if i == 1 {
             joins_entity_at(&r, rec, SubjectRole::Member, offset(src, "operator int();\nint a3"));
@@ -929,6 +938,46 @@ fn implicit_consteval_conversion_has_no_written_subject() {
         } else {
             assert_eq!(rec.subject, Subject::NoWrittenSubject, "{i}: {rec:#?}");
         }
+    }
+}
+
+/// A structured binding named `get`: the `get` calls sema builds for the
+/// bindings (deleted, with no viable candidate, a `consteval` one that
+/// fails) write no name.
+#[test]
+fn structured_binding_get_is_not_written() {
+    let decls = |t: &str| {
+        format!(
+            "template <> struct std::tuple_size<{t}> {{ static constexpr decltype(sizeof 0) value = 2; }};\n\
+             template <decltype(sizeof 0) I> struct std::tuple_element<I, {t}> {{ using type = int; }};\n"
+        )
+    };
+    let src = format!(
+        "namespace std {{ template <class> struct tuple_size;\n\
+         template <decltype(sizeof 0), class> struct tuple_element; }}\n\
+         struct T {{ template <int I> int get() const = delete; }};\n{}\
+         struct U {{ template <int I> int get(int) const; }};\n{}\
+         struct W {{ template <int I> consteval int get() const {{ if (I) throw 0; return 0; }} }};\n{}\
+         void f(T t, U u, W w) {{ auto [get, y] = t; auto [get2, y2] = u; auto [x, get3] = w; }}\n",
+        decls("T"),
+        decls("U"),
+        decls("W")
+    );
+    let (r, _s) = compile("bind-get", &src, &[], &["-std=c++2c"], |_| {});
+    let ids: Vec<_> =
+        r.diagnostics.iter().filter(|d| d.level == Level::Error).map(|d| d.id).collect();
+    assert_eq!(
+        ids,
+        [
+            Some(DiagId::sema_ovl_deleted_member_call),
+            Some(DiagId::sema_ovl_no_viable_member_function_in_call),
+            Some(DiagId::sema_immediate_call_non_constant)
+        ],
+        "{:#?}",
+        r.diagnostics
+    );
+    for rec in r.diagnostics.iter().filter(|d| d.level == Level::Error) {
+        assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
     }
 }
 
@@ -980,6 +1029,20 @@ fn deleted_destructor_in_macro_names_the_type_name() {
     for rec in recs {
         ends_after(&sites(rec)[0], 1);
     }
+
+    // Qualified (`p->S::~S()`), through an alias (`p->~A()`): the
+    // type-name after `~`. Substituted in an instantiation (`p->~T()`
+    // with `T = S`): the `T` written there is the template parameter's
+    // row, not the destructor's, so no written subject.
+    let src = "struct S { ~S() = delete; };\nusing A = S;\n\
+               template <class T> void k(T *p) { p->~T(); }\ntemplate void k<S>(S *);\n\
+               void g(S *p, S *q) { p->S::~S(); q->~A(); }\n";
+    let (r, _s) = compile("dtor-qual", src, &[], &[], |_| {});
+    let recs = records(&r, DiagId::sema_use_deleted_function);
+    assert_eq!(recs.len(), 3, "{:#?}", r.diagnostics);
+    assert_eq!(recs[0].subject, Subject::NoWrittenSubject, "{:#?}", recs[0]);
+    joins_entity_at(&r, recs[1], SubjectRole::Member, offset(src, "S(); q"));
+    joins_entity_at(&r, recs[2], SubjectRole::Member, offset(src, "A(); }"));
 }
 
 /// A destructor call the source writes no type-name for (a temporary's,
