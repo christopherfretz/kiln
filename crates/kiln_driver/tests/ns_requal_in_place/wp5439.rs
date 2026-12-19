@@ -1747,6 +1747,7 @@ fn contract(
 /// evidence: `compiled[v]` lists the written references at which command
 /// `v`'s compilation of the edited text resolves the reference to the same
 /// entity as before the edit (no entry: none).
+#[allow(clippy::too_many_lines)]
 fn contract_with(
     tree: &Tree,
     compat: &str,
@@ -2106,7 +2107,7 @@ fn resolves_to_moved_b(
     commands: &[Command<'_>],
     (name, text): (&str, &str),
     marker: &str,
-    at: (String, u32),
+    at: &(String, u32),
 ) -> Vec<Vec<(String, u32)>> {
     let b = off(NEST_EDITED_H, "B;\n}\n}");
     commands
@@ -2177,7 +2178,7 @@ fn wp5439_own_query_vetoes_a_reference_served_by_an_unread_using_declaration() {
             let use_at = s("main.cpp", off(main, "B* use"));
             let edited_file = ("main.cpp", respelled.as_str());
             let compiled =
-                resolves_to_moved_b(&edited, compat, &commands, edited_file, "B* use", use_at);
+                resolves_to_moved_b(&edited, compat, &commands, edited_file, "B* use", &use_at);
             let queries_only = contract(&tree, compat, &commands, writes, |fe| {
                 own(fe, Some(nested_session(fe, &a8())), &rests)
             });
@@ -2499,8 +2500,9 @@ fn wp5439_reference_entry_positions() {
         out
     };
     let line = off(main, "int u()");
-    let (call, t) = (off(main, "CALL(root"), line + past(&main[line as usize..], "+ ") + 19);
-    assert_eq!(&main[t as usize..t as usize + 2], "T;");
+    let call = off(main, "CALL(root");
+    let macro_t = line + past(&main[line as usize..], "+ ") + 19;
+    assert_eq!(&main[macro_t as usize..macro_t as usize + 2], "T;");
     for compat in COMPATS {
         tree.run("main.cpp", compat, |fe| {
             let root = opening(fe, "q.h", "root");
@@ -2519,7 +2521,7 @@ fn wp5439_reference_entry_positions() {
             let a2 = first + 6;
             assert_eq!(
                 sites(session.reference_observed_placements()),
-                [s("main.cpp", a2), s("main.cpp", call), s("main.cpp", t)],
+                [s("main.cpp", a2), s("main.cpp", call), s("main.cpp", macro_t)],
                 "{compat}"
             );
             assert_eq!(
@@ -2529,35 +2531,36 @@ fn wp5439_reference_entry_positions() {
                     (a2, false, Some(a2)),
                     (call, true, None),
                     (call, false, Some(call)),
-                    (t, true, None),
-                    (t, false, Some(t)),
+                    (macro_t, true, None),
+                    (macro_t, false, Some(macro_t)),
                 ],
                 "{compat}"
             );
         });
         tree.run("nest.cpp", compat, |fe| {
-            let a = opening(fe, "nest.cpp", "a");
+            let outer = opening(fe, "nest.cpp", "a");
             let session = RequalSession::with_split_segments_options(
                 fe.ast,
                 fe.sm,
                 fe.pp.record().unwrap(),
-                &[a],
-                &split_at(a, at(fe, ("nest.cpp", nest), "namespace b")),
+                &[outer],
+                &split_at(outer, at(fe, ("nest.cpp", nest), "namespace b")),
                 sym(fe, "moved"),
                 &[],
                 &a8(),
             )
             .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
-            let v = off(nest, "a::b::y");
-            let (b, y, a2, z) = (v + 3, v + 6, off(nest, "a::z"), off(nest, "a::z") + 3);
+            let call_y = off(nest, "a::b::y");
+            let (at_b, at_y) = (call_y + 3, call_y + 6);
+            let (call_z, at_z) = (off(nest, "a::z"), off(nest, "a::z") + 3);
             assert_eq!(
                 rows(fe, &session),
                 [
-                    (v, true, None),
-                    (b, true, Some(b)),
-                    (y, false, Some(y)),
-                    (a2, true, None),
-                    (z, false, Some(z)),
+                    (call_y, true, None),
+                    (at_b, true, Some(at_b)),
+                    (at_y, false, Some(at_y)),
+                    (call_z, true, None),
+                    (at_z, false, Some(at_z)),
                 ],
                 "{compat}"
             );
@@ -2565,18 +2568,18 @@ fn wp5439_reference_entry_positions() {
     }
 }
 
-/// SplitOpening groups are not disjoint: one group per cut opening, and a
+/// `SplitOpening` groups are not disjoint: one group per cut opening, and a
 /// position is listed once with every membership. Nested openings `a` and
 /// `b` both cut at `int y();`: the cut is a member of both groups, `b`'s
 /// body start is a member of `b`'s group and a dependent of `a`'s (it lies
 /// inside `a`), and `y()` depends on both.
 #[test]
 fn wp5439_nested_openings_share_a_member() {
+    use ObservedGroupKind::SplitOpening as Split;
+    use ObservedPairRole::{Dependent, Member};
     let nest = "namespace a {\nint keep();\nnamespace b {\nint x();\nint y();\n}\nint z();\n}\n\
                 int v() { return a::b::y() + a::z(); }\n";
     let tree = Tree::new(&[("nest.cpp", nest)]);
-    use ObservedGroupKind::SplitOpening as Split;
-    use ObservedPairRole::{Dependent, Member};
     for compat in COMPATS {
         tree.run("nest.cpp", compat, |fe| {
             let a = opening(fe, "nest.cpp", "a");
@@ -2657,12 +2660,12 @@ fn split_root<'a, 'c>(
     let mut segs = Vec::new();
     let mut start = None;
     for (i, cut) in cuts.iter().enumerate() {
-        let side = if i % 2 == 0 { SplitSide::Retained } else { SplitSide::Moved };
+        let side = if i.is_multiple_of(2) { SplitSide::Retained } else { SplitSide::Moved };
         let end = Some(at(fe, file, cut));
         segs.push(OpeningWrapSegment { opening: root, start, end, side });
         start = end;
     }
-    let side = if cuts.len() % 2 == 0 { SplitSide::Retained } else { SplitSide::Moved };
+    let side = if cuts.len().is_multiple_of(2) { SplitSide::Retained } else { SplitSide::Moved };
     segs.push(OpeningWrapSegment { opening: root, start, end: None, side });
     RequalSession::with_split_segments_options(
         fe.ast,
