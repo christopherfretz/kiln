@@ -25,6 +25,8 @@ use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_formed.rs"]
+mod formed;
 #[path = "written_refs_made_by.rs"]
 mod made_by;
 #[path = "written_refs_marks.rs"]
@@ -47,6 +49,7 @@ mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use formed::FormedType;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
@@ -1886,6 +1889,9 @@ pub struct WrittenRefs {
     /// Per-written template-id recognition records (§18.18): empty, and never
     /// allocated, unless `-fkiln-written-ref-keys` is on.
     template_ids: template_id::TemplateIdTable,
+    /// What each class or alias template-id row formed (§18.12.10 (b),
+    /// WP-5450): empty, and never allocated, when off.
+    formed: formed::FormedTable,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -4975,6 +4981,9 @@ impl WrittenRefs {
             self.declared.remove(&id);
         }
         entry.role = role;
+        if !role.supports_formed() {
+            self.forget_formed(id);
+        }
     }
 
     /// Sets what entry `id` names (a name recorded before it was
@@ -4986,6 +4995,7 @@ impl WrittenRefs {
         found: Option<DeclId>,
         flags: u8,
     ) {
+        self.drop_formed(id);
         let r = &mut self.entries[id.index()];
         r.entity = entity;
         r.found = found;
@@ -5012,6 +5022,7 @@ impl WrittenRefs {
         found: Option<DeclId>,
     ) -> Option<WrittenRefId> {
         let id = self.pending.remove(&e)?;
+        self.drop_formed(id);
         let r = &mut self.entries[id.index()];
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
@@ -5044,6 +5055,7 @@ impl WrittenRefs {
         let i = (from..self.entries.len())
             .rev()
             .find(|&i| self.entries[i].range.lo == lo && self.entries[i].entity == Some(old))?;
+        self.drop_formed(WrittenRefId::from_index(i));
         let r = &mut self.entries[i];
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
@@ -5058,10 +5070,11 @@ impl WrittenRefs {
         entity: DeclId,
         found: Option<DeclId>,
     ) -> Option<WrittenRefId> {
-        let r = self.entries.get_mut(id.index())?;
-        if r.entity != Some(old) {
+        if self.entries.get(id.index())?.entity != Some(old) {
             return None;
         }
+        self.drop_formed(id);
+        let r = &mut self.entries[id.index()];
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         Some(id)
@@ -7219,6 +7232,7 @@ impl WrittenRefs {
         let n = m.entries as usize;
         self.truncate_subst(m, tl_truncated);
         self.truncate_template_ids(m, self.entries.len());
+        self.truncate_formed(m);
         if self.declared_max_owner > m.decls {
             let mut max_owner = 0;
             self.declared.retain(|id, d| {

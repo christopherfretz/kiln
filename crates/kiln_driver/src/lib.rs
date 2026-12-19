@@ -155,7 +155,7 @@ pub use using_directive_witnesses::{
 pub mod version;
 mod written_ref_keys;
 pub use written_ref_keys::{
-    AliasTarget, NoKeyReason, RefKey, RowKeys, WrittenRefKeys, written_ref_keys,
+    AliasTarget, FormedKey, NoKeyReason, RefKey, RowKeys, WrittenRefKeys, written_ref_keys,
 };
 pub mod x86_features;
 pub mod x86_targets;

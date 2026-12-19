@@ -15,8 +15,8 @@ use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AdlReach, AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl,
-    PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
+    AdlReach, AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FormedType,
+    FoundDecl, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
     REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault,
     RefLookup, RefMark, RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId,
     WrittenRef, WrittenRefId,
@@ -298,6 +298,15 @@ impl Sema<'_, '_> {
             flags
         };
         let id = self.push_written_ref_row(at, entity, found, role, q, flags)?;
+        // `p->~V<T>()` in a template, or a pseudo-destructor `x->~I<int>()`:
+        // a destructor name written as a template-id is keyed by the
+        // destroyed type (spec/ast.md §18.12.10 (b)), as in
+        // [`Self::note_written_dtor_type`].
+        if let Target::Type(t) = target
+            && self.written_as_template_id(t)
+        {
+            self.note_written_formed(id, Some(t));
+        }
         self.finish_written_name_row(id, e, peeled_expr, entity, pending, q, flags);
         self.note_written_name_pattern_node(
             id,
@@ -548,6 +557,24 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_tilde(type_id, tilde);
         self.ast.written_refs.set_dtor_companion(type_id, member_id);
         self.ast.written_refs.copy_mark(member_id, type_id);
+        // `~V<int>`: a destructor name written as a template-id is keyed
+        // by the destroyed type (spec/ast.md §18.12.10 (b)).
+        if self.written_as_template_id(destroyed) {
+            self.note_written_formed(type_id, Some(destroyed));
+        }
+    }
+
+    /// Whether type `t`, as written, is a simple-template-id (through
+    /// elaboration).
+    fn written_as_template_id(&self, mut t: QualType) -> bool {
+        loop {
+            match self.ast.types.view(t.ty()) {
+                TypeView::Elaborated { named, .. } => t = named,
+                TypeView::TemplateSpecialization { .. }
+                | TypeView::DependentTemplateSpecialization { .. } => return true,
+                _ => return false,
+            }
+        }
     }
 
     /// The qualifier immediately before the last component `q` (`N` for
@@ -1280,6 +1307,59 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_dependent_type_qualifier(link);
         }
         link
+    }
+
+    /// Records what the template-id of row `id` formed: `ty`, the type the
+    /// recording site holds (`None` when forming it failed), classified
+    /// without forming, completing or instantiating anything (spec/ast.md
+    /// §18.12.10 (b), WP-5450). The caller knows the row's name was
+    /// written as a simple-template-id; only a row naming a class template,
+    /// an alias template, a builtin type template or a template template
+    /// parameter (or naming nothing, dependent or unresolved) is recorded.
+    pub fn note_written_formed(&mut self, id: WrittenRefId, ty: Option<QualType>) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let r = *self.ast.written_refs.get(id);
+        let in_scope = match r.entity {
+            Some(d) => matches!(
+                self.kind_of(d),
+                DeclKind::ClassTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::BuiltinTemplate
+                    | DeclKind::TemplateTemplateParm
+            ),
+            None => r.flags & (REF_DEPENDENT | REF_UNRESOLVED) != 0,
+        };
+        if !in_scope {
+            return;
+        }
+        let types = &self.ast.types;
+        let formed = match ty {
+            Some(t) if types.is_error(t) => FormedType::Failed,
+            Some(t) if types.is_dependent(t) => FormedType::Dependent,
+            Some(t) => match types.as_record(t).or_else(|| types.as_enum(t)) {
+                Some(d) => FormedType::Class(d),
+                None => FormedType::NoClass,
+            },
+            None if r.flags & REF_DEPENDENT != 0 => FormedType::Dependent,
+            None => FormedType::Failed,
+        };
+        self.ast.written_refs.note_formed(id, formed);
+    }
+
+    /// [`Self::note_written_formed`] for the template-id component `n` of
+    /// a nested-name-specifier recorded as `link`.
+    pub fn note_written_formed_nns(&mut self, link: RefQualifier, n: Option<NnsId>) {
+        if !self.records_written_refs() {
+            return;
+        }
+        let QualLink::Entry(id) = link.link() else { return };
+        let ty = n.and_then(|n| match self.ast.types.nns_view(n) {
+            Nns::Type { ty, .. } => Some(ty),
+            _ => None,
+        });
+        self.note_written_formed(id, ty);
     }
 
     /// Records type evidence for a qualifier whose specifier has no name

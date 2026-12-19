@@ -3985,6 +3985,7 @@ impl Parser<'_, '_> {
             let range = self.token_span_at(name_loc);
             let id = self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
             if let Some(id) = id {
+                self.s.note_written_formed(id, r.as_ref().ok().map(|&(_, t)| t));
                 self.s.link_template_id_entry(tid, id);
                 ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, range.lo));
                 if !tag_attempts.is_empty() {
