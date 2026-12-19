@@ -1,6 +1,6 @@
 //! Transient source evidence for namespace views (spec/ast.md §4.3.1).
 
-use super::{RefUdirPath, WrittenRefs};
+use super::{NsLayoutChoice, RefUdirPath, WrittenRefs};
 use crate::decl::{ConstexprKind, DeclKind, VarStorage};
 use crate::expr_extent::WrittenExtents;
 use crate::ids::DeclId;
@@ -252,9 +252,38 @@ fn merge_spans(mut spans: Vec<Span>) -> Vec<Span> {
 impl crate::Ast {
     /// Macro state at a live file-instance position in the original
     /// translation (spec/ast.md §4.3.1). A defined state's identity can
-    /// compare equal across repeated equivalent definitions. `None`
-    /// means the position or its history is unavailable.
+    /// compare equal across repeated equivalent definitions.
+    ///
+    /// `Ok(None)` means the position or its history is unavailable on a
+    /// unit that did not decline its layout: it is not evidence about the
+    /// source.
+    ///
+    /// # Errors
+    /// [`NsViewError::LayoutNotRecorded`](crate::ns_lookup::NsViewError::LayoutNotRecorded),
+    /// and only that, before anything is read, when the unit was parsed
+    /// with its namespace layout declined
+    /// ([`crate::written_refs::WrittenRefs::ns_layout_declined`], WP-5457).
+    pub fn macro_state_at_checked(
+        &self,
+        name: Symbol,
+        at: Loc,
+    ) -> Result<Option<MacroState>, crate::ns_lookup::NsViewError> {
+        crate::ns_lookup::require_layout(self)?;
+        Ok(self.macro_state_unchecked(name, at))
+    }
+
+    /// Macro state at a live file-instance position, without the
+    /// declined-layout refusal (spec/ast.md §4.3.1). `None` means the
+    /// position or its history is unavailable, or that the unit was parsed
+    /// with its namespace layout declined: it is not evidence about the
+    /// source.
+    #[deprecated(note = "use `Ast::macro_state_at_checked`, which refuses a unit parsed with its \
+                namespace layout declined with `NsViewError::LayoutNotRecorded` (WP-5457)")]
     pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState> {
+        self.macro_state_unchecked(name, at)
+    }
+
+    fn macro_state_unchecked(&self, name: Symbol, at: Loc) -> Option<MacroState> {
         let history = self.written_refs.ns_layout.as_deref()?.macros.as_ref()?;
         Some(history.state_at(name, history.epoch_at(at)?))
     }
@@ -513,10 +542,29 @@ impl WrittenRefs {
     #[doc(hidden)]
     pub fn begin_ns_layout(&mut self) {
         self.ns_layout = Some(Box::default());
+        self.ns_layout_choice = NsLayoutChoice::Asked;
+    }
+
+    /// Marks the unit's namespace layout declined (WP-5457): no layout is
+    /// kept, and every namespace view refuses with
+    /// [`crate::ns_lookup::NsViewError::LayoutNotRecorded`].
+    #[doc(hidden)]
+    pub fn decline_ns_layout(&mut self) {
+        self.ns_layout = None;
+        self.ns_layout_choice = NsLayoutChoice::Declined;
+    }
+
+    /// Whether the unit was parsed with its namespace layout declined
+    /// (`ParseOptions::ns_layout` off, spec/ast.md §4.3.1 "Declined
+    /// layout", WP-5457). The namespace views then answer nothing: each
+    /// returns [`crate::ns_lookup::NsViewError::LayoutNotRecorded`].
+    #[must_use]
+    pub fn ns_layout_declined(&self) -> bool {
+        self.ns_layout_choice == NsLayoutChoice::Declined
     }
 
     /// Discards source evidence when part of the unit came from an
-    /// image that did not carry it.
+    /// image that did not carry it. A declined unit stays declined.
     #[doc(hidden)]
     pub fn abandon_ns_layout(&mut self) {
         self.ns_layout = None;

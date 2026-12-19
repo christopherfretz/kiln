@@ -96,6 +96,11 @@ pub enum ForwarderReason {
     RenameForwarder,
     /// The observer or counterfactual could not prove an admission property.
     Unproved(ForwarderUnproved),
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 /// Which admission property could not be established.
@@ -183,6 +188,9 @@ pub fn forwarder_admissible(
     session: &RequalSession<'_, '_>,
     spec: &SyntheticUsing<'_>,
 ) -> Result<ForwarderPreview, ForwarderReason> {
+    if session.ast.written_refs.ns_layout_declined() {
+        return Err(ForwarderReason::LayoutNotRecorded);
+    }
     check_observer(session)?;
     let lookup = session.edited_lookup().map_err(|_| session.forwarder_error())?;
     admit(session, lookup, session.forwarders(), spec)
@@ -206,6 +214,9 @@ impl RequalSession<'_, '_> {
         mut self,
         specs: &[SyntheticUsing<'_>],
     ) -> Result<Self, ForwarderRefusal> {
+        if self.ast.written_refs.ns_layout_declined() {
+            return Err(ForwarderRefusal { index: 0, reason: ForwarderReason::LayoutNotRecorded });
+        }
         if specs.is_empty() {
             return Ok(self);
         }

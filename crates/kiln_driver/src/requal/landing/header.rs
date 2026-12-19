@@ -212,7 +212,7 @@ impl HeaderPlan {
     }
 
     fn check_rescan(&self, session: &RequalSession<'_, '_>, span: Span) -> Result<(), R> {
-        match session.ast.macro_state_at(self.new_root, span.lo) {
+        match crate::requal::macro_state(session.ast, self.new_root, span.lo)? {
             Some(MacroState::Undefined) => {}
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(self.new_root)),
             None => return Err(R::NoEvidence),

@@ -137,6 +137,11 @@ pub enum TemplateIdParseRefusal {
     /// reflection template-ids as well as variable/concept template template
     /// parameters require C++26+).
     UnsupportedLanguageMode,
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 /// Checks whether the written template-id at `site` still parses with the same
@@ -165,6 +170,9 @@ pub fn template_id_parse_admissible(
     observer: impl Into<TemplateIdObserver>,
 ) -> Result<(), TemplateIdParseRefusal> {
     use TemplateIdParseRefusal as R;
+    if session.ast.written_refs.ns_layout_declined() {
+        return Err(TemplateIdParseRefusal::LayoutNotRecorded);
+    }
     session.require_forwarder_admission().map_err(map_requal_error)?;
     let site = site.into();
     let observer = observer.into();

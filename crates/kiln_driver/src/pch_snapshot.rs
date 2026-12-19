@@ -612,6 +612,9 @@ fn excluded(args: &Args) -> Args {
         // A library entry's (which refuses `-include-pch`).
         env: d.env,
         no_side_outputs: d.no_side_outputs,
+        // The namespace layout is never carried (WP-5457): the consumer
+        // records or declines its own.
+        no_ns_layout: d.no_ns_layout,
         // Dependency output, the PCH options themselves, and the
         // `-include`s (the PCH's own are matched by the record; the
         // consumer's later ones are entered after the restore).
@@ -3427,6 +3430,106 @@ int g = a + b;
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Produces `pch` from `header` with the producer's namespace layout
+    /// recorded or declined (`Args::no_ns_layout`, which has no command
+    /// line spelling), and returns the snapshot's bytes.
+    fn produce_pch_layout(header: &str, pch: &str, flags: &[&str], ns_layout: bool) -> Vec<u8> {
+        use super::Capture;
+        use crate::SharedWriter;
+
+        let words = [
+            &["-std=c++20", "-fkiln-pp-record"][..],
+            flags,
+            &["-x", "c++-header", header, "-o", pch],
+        ]
+        .concat()
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+        let mut args = crate::args::Args::parse_as("kiln++", &words);
+        args.no_ns_layout = !ns_layout;
+        let drv_sm = SourceManager::new();
+        let diag_opts = crate::diag_options(&args);
+        let err = Capture::default();
+        let drv = crate::make_engine(&drv_sm, &diag_opts, SharedWriter::new(err.clone()), None);
+        let tc = crate::toolchain_of(&args, &drv);
+        let inputs: Vec<&crate::args::Input> = args.inputs.iter().collect();
+        let mut io = crate::Io {
+            stdout: Box::new(Capture::default()),
+            stderr: SharedWriter::new(err.clone()),
+            stdin: Box::new(std::io::empty()),
+        };
+        let errors = crate::pch::produce(&args, &tc, &inputs, inputs.len(), &diag_opts, &mut io);
+        assert_eq!(errors, 0, "{}", err.text());
+        std::fs::read(pch).unwrap()
+    }
+
+    /// WP-5457: the layout is never carried by a snapshot and the decline
+    /// is the consumer's own. A snapshot is the same bytes whether its
+    /// producer recorded the layout or declined it; a consumer that
+    /// declines refuses every view with `LayoutNotRecorded` whatever the
+    /// producer did; a consumer that keeps the option answers as it did
+    /// before the option existed (a consumer never begins a layout, so its
+    /// views have no layout evidence) whatever the producer did.
+    #[test]
+    fn the_layout_option_is_the_consumers_own_across_a_pch() {
+        use kiln_ast::ns_lookup::{
+            NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, resolve_ns_path,
+        };
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5457-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (header, pch, source) = (d.join("prefix.h"), d.join("prefix.pch"), d.join("use.cpp"));
+        std::fs::write(
+            &header,
+            "#define LIB_NS lib\nnamespace LIB_NS { inline namespace v1 { int f(); } }\n",
+        )
+        .unwrap();
+        std::fs::write(&source, "namespace app { using namespace lib; int g() { return f(); } }\n")
+            .unwrap();
+        let (header, pch, source) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let flags =
+                [compat, "-fkiln-decl-extents", "-fkiln-written-refs", "-fkiln-pch-snapshot"];
+            let declined_bytes = produce_pch_layout(header, pch, &flags, false);
+            let recorded_bytes = produce_pch_layout(header, pch, &flags, true);
+            assert!(declined_bytes == recorded_bytes, "the producer's layout reached the snapshot");
+            // Each consumer, over the same snapshot (the bytes are equal, so
+            // the producer's choice cannot reach it).
+            let answers = |ns_layout| {
+                with_restored_pch_layout(pch, source, &flags, ns_layout, |sm, _, ast, _| {
+                    let cf = NsCounterfactual::NONE;
+                    let lib = ast.symbols().get("lib").unwrap();
+                    let mac = ast.symbols().intern("LIB_NS");
+                    let app = ast
+                        .namespace_defs()
+                        .find(|n| !sm.is_snapshot_prefix_loc(n.namespace_kw))
+                        .unwrap()
+                        .namespace_kw;
+                    (
+                        ast.written_refs.ns_layout_declined(),
+                        ast.macro_state_at_checked(mac, app),
+                        NamespaceLookupAt::new(ast, sm, &cf).err(),
+                        resolve_ns_path(ast, &cf, NsRef::Real(ast.tu), &[lib]).map(|r| r.is_some()),
+                    )
+                })
+            };
+            let (declined, state, view, path) = answers(false);
+            assert!(declined);
+            assert_eq!(state, Err(NsViewError::LayoutNotRecorded));
+            assert_eq!(view, Some(NsViewError::LayoutNotRecorded));
+            assert_eq!(path, Err(NsViewError::LayoutNotRecorded));
+            // Pinned (WP-5457): the default consumer has no layout today.
+            let (declined, state, view, path) = answers(true);
+            assert!(!declined);
+            assert_eq!(state, Ok(None));
+            assert_eq!(view, None);
+            assert_eq!(path, Ok(true));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn instantiation_verdict_observes_only_suffix_owners_after_native_pch_restore() {
         use kiln_ast::written_refs::{InstantiationStatus, InstantiationUnknown, RefRole};
@@ -3517,10 +3620,145 @@ int g = a + b;
             &kiln_pp::PpRecord,
         ) -> R,
     ) -> R {
+        with_restored_pch_layout(pch_s, use_s, flags, true, inspect)
+    }
+
+    /// Produces the declaration image `pcm` of the module interface
+    /// `interface` (`--precompile -fkiln-bmi-image`, with written references
+    /// and declaration extents, so a producer that keeps the option begins
+    /// its namespace layout) with the producer's layout recorded or declined
+    /// (`Args::no_ns_layout`, which has no command line spelling), and
+    /// returns the image's bytes.
+    fn produce_image_layout(interface: &str, pcm: &str, ns_layout: bool) -> Vec<u8> {
+        use super::Capture;
+        use crate::SharedWriter;
+
+        let words = [
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-decl-extents",
+            "-fkiln-bmi-image",
+            "--precompile",
+            interface,
+            "-o",
+            pcm,
+        ]
+        .map(String::from);
+        let mut args = crate::args::Args::parse_as("kiln++", &words);
+        args.no_ns_layout = !ns_layout;
+        let drv_sm = SourceManager::new();
+        let diag_opts = crate::diag_options(&args);
+        let err = Capture::default();
+        let drv = crate::make_engine(&drv_sm, &diag_opts, SharedWriter::new(err.clone()), None);
+        let tc = crate::toolchain_of(&args, &drv);
+        let inputs: Vec<&crate::args::Input> = args.inputs.iter().collect();
+        drop(drv);
+        let mut io = crate::Io {
+            stdout: Box::new(Capture::default()),
+            stderr: SharedWriter::new(err.clone()),
+            stdin: Box::new(std::io::empty()),
+        };
+        let rc = crate::run_jobs(&args, &tc, inputs, &diag_opts, &mut io);
+        assert_eq!(rc, 0, "{}", err.text());
+        std::fs::read(pcm).unwrap()
+    }
+
+    /// WP-5457: a declaration image never carries the layout and the
+    /// decline is the importer's own. The image is the same bytes whether
+    /// its producer recorded the layout or declined it. An importer that
+    /// declines refuses every view with `LayoutNotRecorded`, whatever the
+    /// producer did; one that keeps the option answers as an importer did
+    /// before the option existed (the import abandons its layout, so its
+    /// views have no layout evidence), whatever the producer did.
+    #[test]
+    fn the_layout_option_is_the_importers_own_across_an_image() {
+        use kiln_ast::ns_lookup::{
+            NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, resolve_ns_path,
+        };
+
+        use crate::front_end::{FrontEndOptions, run_front_end};
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5457-image-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (interface, pcm, source) = (d.join("m.cppm"), d.join("m.pcm"), d.join("u.cpp"));
+        std::fs::write(
+            &interface,
+            "export module m;\n#define M_NS m\nexport namespace M_NS { int h(); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &source,
+            "import m;\n#define A_NS a\nnamespace A_NS { int g(); }\nint u = a::g() + m::h();\n",
+        )
+        .unwrap();
+        let (interface, pcm, source) =
+            (interface.to_str().unwrap(), pcm.to_str().unwrap(), source.to_str().unwrap());
+        let module = format!("-fmodule-file=m={pcm}");
+        // Each importer, over the image on disk.
+        let answers = |ns_layout| {
+            let opts = FrontEndOptions {
+                written_refs: true,
+                decl_extents: true,
+                ns_layout,
+                ..FrontEndOptions::default()
+            };
+            let words = ["-std=c++20", "-fsyntax-only", "-fkiln-bmi-image", &module, source]
+                .map(String::from);
+            let report = run_front_end("kiln++", &words, opts, |fe| {
+                let ast = fe.ast;
+                let cf = NsCounterfactual::NONE;
+                let a = ast.symbols().get("a").unwrap();
+                let mac = ast.symbols().intern("A_NS");
+                let at = fe.sm.loc(fe.main_file.unwrap(), 0);
+                (
+                    ast.written_refs.ns_layout_declined(),
+                    ast.macro_state_at_checked(mac, at),
+                    NamespaceLookupAt::new(ast, fe.sm, &cf).err(),
+                    resolve_ns_path(ast, &cf, NsRef::Real(ast.tu), &[a]).map(|r| r.is_some()),
+                )
+            })
+            .unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.first_error);
+            report.value.expect("no translation unit")
+        };
+        let mut images = Vec::new();
+        for producer_layout in [true, false] {
+            images.push(produce_image_layout(interface, pcm, producer_layout));
+            let (declined, state, view, path) = answers(false);
+            assert!(declined, "producer layout {producer_layout}");
+            assert_eq!(state, Err(NsViewError::LayoutNotRecorded));
+            assert_eq!(view, Some(NsViewError::LayoutNotRecorded));
+            assert_eq!(path, Err(NsViewError::LayoutNotRecorded));
+            // Pinned (WP-5457): the default importer abandons its layout
+            // today; its views build and answer without layout evidence.
+            let (declined, state, view, path) = answers(true);
+            assert!(!declined, "producer layout {producer_layout}");
+            assert_eq!(state, Ok(None));
+            assert_eq!(view, None);
+            assert_eq!(path, Ok(true));
+        }
+        assert!(images[0] == images[1], "the producer's layout reached the image");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// [`with_restored_pch`] with the consumer's namespace layout recorded
+    /// or declined (`Args::no_ns_layout`, WP-5457).
+    fn with_restored_pch_layout<R>(
+        pch_s: &str,
+        use_s: &str,
+        flags: &[&str],
+        ns_layout: bool,
+        inspect: impl FnOnce(
+            &SourceManager,
+            &kiln_lex::Interner,
+            &kiln_ast::Ast,
+            &kiln_pp::PpRecord,
+        ) -> R,
+    ) -> R {
         use super::{Capture, open};
         use crate::SharedWriter;
 
-        let args = crate::args::Args::parse_as(
+        let mut args = crate::args::Args::parse_as(
             "kiln++",
             &[
                 &["-std=c++20", "-fkiln-pp-record"][..],
@@ -3532,6 +3770,7 @@ int g = a + b;
             .map(String::from)
             .collect::<Vec<_>>(),
         );
+        args.no_ns_layout = !ns_layout;
         let drv_sm = SourceManager::new();
         let diag_opts = crate::diag_options(&args);
         let err_cap = Capture::default();

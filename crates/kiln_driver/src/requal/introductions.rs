@@ -99,6 +99,11 @@ pub enum NamespaceIntroductionsError {
     MissingSource(DeclId),
     /// The positional lookup view could not be initialized.
     Lookup(NsViewError),
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 /// Enumerates written function, function-template and using-declaration rows
@@ -116,6 +121,9 @@ pub fn namespace_introductions(
 ) -> Result<Vec<NamespaceIntroduction>, NamespaceIntroductionsError> {
     use NamespaceIntroductionVisibility as Visibility;
 
+    if ast.written_refs.ns_layout_declined() {
+        return Err(NamespaceIntroductionsError::LayoutNotRecorded);
+    }
     if !ast.decl_extents.is_on() {
         return Err(NamespaceIntroductionsError::MissingExtents);
     }
