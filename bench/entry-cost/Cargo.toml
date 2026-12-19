@@ -1,0 +1,21 @@
+[package]
+name = "kiln_entry_cost"
+description = "Bench harness: what a library-entry parse costs per recording option (spec/bench.md \"Entry cost\")."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "kiln-entry-cost"
+path = "src/main.rs"
+
+[dependencies]
+kiln_ast.workspace = true
+kiln_driver.workspace = true
+kiln_source.workspace = true
+kiln_pp.workspace = true
+
+[lints]
+workspace = true

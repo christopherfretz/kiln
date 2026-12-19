@@ -871,6 +871,115 @@ never-crash verdicts, the same count line, then
 `external: compile time S.SSs in total, largest peak RSS M.M MiB`.
 Nothing from `<dir>` is written; `-v` adds the failing cases' paths.
 
+## Entry cost
+
+`bench/entry-cost` (the `kiln_entry_cost` package, binary
+`kiln-entry-cost`; WP-5446) measures what one parse through the library
+entry (spec/driver.md "Front-end library entry") costs per recording
+option, with the CLI driver's precompiled-header and `import std` paths
+beside it as the reference for what the entry does without. It is not an
+entry group: `cargo xtask bench` finds no `.cpp` there, and the harness is
+run by hand, from a release build, on a quiet host:
+
+```
+cargo build --release -p kiln_driver -p kiln_entry_cost --bin kiln --bin kiln-entry-cost
+target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <dir>
+```
+
+Both `--bin`s are needed: cargo applies `--bin` to every selected package,
+so `-p kiln_driver --bin kiln -p kiln_entry_cost` builds no harness and
+leaves a stale one in place.
+
+- **Inputs.** `<list>` is a local command list, never committed (it holds
+  the paths of a corpus outside the repository). One block per unit:
+  `unit <name>`, `dir <working directory>`, `argv0 <program name>`
+  (`clang++-19` infers `-fclang-compat=19`, as the executable's name does),
+  `edit <header>` (the header the overlay rows edit), `prefix` (measure a
+  PCH of the unit's leading `#include` block), `std` (the unit imports
+  `std`), and `cmd <words>` (the `-fsyntax-only` command line after the
+  program name, its last word the input). Relative paths are relative to
+  the list.
+- **Entry rows.** Each differs from `plain` (no option) only in what its
+  name says: `refs` (`written_refs`), `map-pass` (`written_refs` +
+  `written_ref_keys`: a refactoring client's pre-image map pass),
+  `refs+extents` (`written_refs` + `decl_extents`),
+  `pp-structure` / `pp-full` (`pp_record` with that scope), `lookups`
+  (`record_lookups`, which also records directives), `refs+pp+lookups`
+  (`written_refs`, the record `Full`, `record_lookups`),
+  `refs+pp+lookups+keys` and `refs+pp+lookups+extents` (`refs+pp+lookups`
+  plus one of the two options `all` adds: the split of the judging
+  parse's extra into keys and declaration extents, WP-5452), `all` (a
+  refactoring client's judging parse: `refs+pp+lookups` plus
+  `written_ref_keys` and `decl_extents`; `odr_uses` and
+  `pp_record_resolve_skipped` off);
+  `all+overlay` (`all` with an overlay replacing the edited header, eagerly:
+  the header's bytes with a comment line appended, so the parse is the
+  same); `all+lazy` (`all` with a lazy loader, `Overlay::replace_with`,
+  for every file the unit reads except its input, the edited header's
+  yielding the edit; the row reports how many loaders fired of how many
+  were registered); `all+2parse` (`all+overlay`, then every file that parse
+  read from disk is read into a second overlay with the edit and `all` is
+  parsed again over it: what a caller does today when the unit read files
+  it had not loaded; one process, both parses). `std` units add
+  `std-seeded` and `std-seeded+refs` (below).
+- **CLI rows.** `cli` (the unit's command), `cli+refs`
+  (`-fkiln-written-refs`); `prefix` units add `cli-include` (`-include` of
+  the prefix header), `cli-pch` (`-include-pch` of a PCH built from it
+  with the unit's flags, unmeasured), and both with `-fkiln-written-refs`
+  (the PCH built with it). A pair differs only in the PCH.
+- **`import std`.** A `std` unit's rows get `-fmodules-cache-path=` of a
+  cache of the harness's own. The CLI fills one cache with refs off and
+  one with refs on, unmeasured, and its rows hit them. The entry's cache
+  is read-only and its key names the executable (spec/driver.md "Module
+  cache"), so the program that links the entry never hits the CLI's
+  entries: the entry rows miss and build `std` in process. The two
+  `std-seeded` rows copy the CLI's module file into the key the harness's
+  own entry asks for (from `-v`'s remark), as a caller sharing the cache
+  would, and are what cache reuse would give the entry at most.
+- **Measurement.** Before measuring, each unit is prepared (the files it
+  reads, by an unmeasured `all` parse; its PCHs; its caches). Then every
+  row of every unit runs once per round (`--runs`, default 3), each run
+  one process under GNU `time`: wall clock measured by the harness around
+  the process, CPU as `%U + %S`, peak RSS as `%M`. An entry row's process
+  is the harness itself (`one`), which also reports the time inside the
+  process (`parse ms`: building the overlay and the parse, both parses
+  for `all+2parse`) and the counts: written-reference entries and live
+  per-specialization rows, declaration-extent rows, expansions and
+  inclusions of the record, header lookups, files read (disk or overlay) and their bytes, files overlaid.
+  The table holds the median of the rounds per figure and the first
+  round's counts, with a note when a run failed or any count (every
+  field a run prints but `parse ms`) differs between rounds. Before each unit of each round the harness waits until no
+  `rustc` runs and logs the load average.
+- **Detail.** The preparing parse also attributes the `all` row's
+  written-reference entries and expansions (by the file their spelling is
+  in) and the files' bytes to three groups: the input, the edited header,
+  and the rest: what a filter to the edited files could drop at most.
+- **Output.** `<dir>/samples.tsv` (every run) and `<dir>/table.md` (the
+  medians, the detail lines, the load log). A recorded table, with its
+  date, commit and host load, is `bench/entry-cost/results.md`.
+- **Table digests (WP-5452).** `kiln-entry-cost digest <list> --scratch
+  <dir>` parses every unit once with the `all` row's options and prints a
+  64-bit FNV-1a digest of the written-reference key table and one of the
+  declaration-extent table, in a canonical text (`--text <dir>` writes
+  it): every key in commit order with its rows in their order, its root,
+  its account, attempt and discarded-only fields, and its rows' sets and
+  routes, then the per-specialization rows in their order and the
+  written-reference dump (spec/ast.md §18.6, with its `keys` blocks); the
+  extent table as stored (rows, index and side vectors in their order),
+  then its dump (spec/ast.md §19.7). `digest-file <file> [-- <words>]`
+  does the same for one file. Two builds whose digests are equal on a
+  unit recorded the same tables for it, byte for byte. The harness's
+  test `the_tables_of_the_digest_inputs_are_unchanged` checks the digests
+  of the tracked inputs `bench/entry-cost/Inputs/` (dependent
+  names and every key kind they reach, lambdas and an unnamed namespace,
+  macro-spelled templates, a unit with errors, a module interface unit, a
+  unit after an `-include` prefix) against `digests.txt`, parsing them in
+  one process and the first one again last, all with
+  `--target=x86_64-unknown-linux-gnu` on any host; a change meant to alter
+  the tables rewrites the file with `KILN_ENTRY_COST_BLESS=1`. The
+  canonical text holds raw ids, so a change that adds a builtin or an
+  implicit declaration rewrites it too.
+
 ## Tests backing this spec
 
 - `xtask/src/util/{json,header,process}.rs`: JSON round-trip, foreign and
@@ -925,6 +1034,15 @@ Nothing from `<dir>` is written; `-v` adds the failing cases' paths.
   compile flags are the runner's (base flags, the test's own flags, then
   `-fsyntax-only` or the verify flags), and a `.sh.cpp`, UNSUPPORTED or
   XFAIL test is refused.
+- `bench/entry-cost/src/main.rs` (WP-5446):
+  `rows_differ_from_plain_only_in_their_option` (each entry row's
+  recording options against `plain`, and every option no row names off),
+  `cli_rows_differ_only_in_their_words` (each CLI row's extra words: the
+  modules cache, `-fkiln-written-refs`, `-include` or `-include-pch`),
+  `the_prefix_is_the_leading_include_block_at_depth_zero`,
+  `the_list_parses` (the command-list format and its defaults), and
+  `every_count_but_the_parse_time_must_agree_between_runs` (the
+  "counts differ" note over every count field, never `parse ms`).
 - `xtask/src/bench/pch.rs`: the command lines of every case and variant
   (never `/dev/null`, every output a placeholder), the case files present,
   the `-v` notes and the path they give, wall time not judged unless asked

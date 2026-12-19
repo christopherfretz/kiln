@@ -12336,7 +12336,9 @@ field `Ast::written_refs`. Built in stages:
 - **Read access**: `iter()` (all entries, with their `WrittenRefId`),
   `get(id)`, `len()`, `enclosed_by(d)` (the entries whose `enclosing` is
   `d`), `dump(ast, sm, main)` (§18.6). Entries are never removed after
-  the parse except by `truncate` (§18.5).
+  the parse except by `truncate` (§18.5). The cross-parse identity keys
+  of every row's `entity` and `found` are a driver query over the
+  finished table (§18.12.10).
 - **Consumer contract.** For what a fail-closed tooling client can rely
   on over an error-free translation unit — and the explicitly enumerated
   current gaps where recording or the `spec_misses()` backstop is not
@@ -16721,16 +16723,18 @@ identity and canonical arguments. Type aliases transparently name the
 same type. Each named entity in an argument uses its own semantic
 identity, recursively. A partial specialization retains its template
 head and canonical argument pattern. An instantiated member also identifies
-the owning specialization and the member pattern. Externally numbered
-closures use their semantic owner, call-operator template head and
-signature without a deduced result, and the discriminator among equal
-signatures. The template head records whether each parameter was
-written or invented for an `auto` parameter, distinguishing `[](auto) {}`
-from `[]<class T>(T) {}`. A numbered closure in a function's default
-argument uses the function's identity and the zero-based parameter slot
-as its owner (WP-5353). Equal signatures can restart numbering in each
-parameter. Renaming that parameter leaves the key unchanged. An
-unnumbered closure has no such identity.
+the owning specialization and the member pattern. A numbered closure's key
+holds its owner (`Ast::closure_owner`, §5.9), its number (the
+discriminator among equal signatures), its numbering-context entity when
+that is not the owner, its call-operator template head and its signature
+without a deduced result (§18.12.10, closure keys). The template head
+records whether each parameter was written or invented for an `auto`
+parameter, distinguishing `[](auto) {}` from `[]<class T>(T) {}`. A
+numbered closure in a default argument of a member function defined in
+its class uses the function's identity and the zero-based parameter slot
+as its owner (WP-5353), which is also its numbering context. Equal
+signatures can restart numbering in each parameter. Renaming that
+parameter leaves the key unchanged. An unnumbered closure has no such identity.
 
 Expression-dependent signatures (WP-5357, [temp.over.link]) retain the
 structure of the return type and associated constraints. A new-expression
@@ -16897,7 +16901,8 @@ when encoding an entity or when preparation needs its placement.
 and namespace aliases to their targets. A typedef or type alias denoting
 a named class or enumeration also keys that target. An alias template
 must denote one such declaration independently of its template parameters
-to have a target key. `declaration_key(d)` preserves a recorded
+to have a target key. The rule is `kiln_sema::decl_identity_target`
+(§18.12.10), which the written-reference keys query shares. `declaration_key(d)` preserves a recorded
 introducer as a separate declaration identity. The introducer's
 own placement and the entities encoded within its route each follow
 their selection. `definition_candidates_after_move(plan, id)` uses
@@ -16927,6 +16932,325 @@ identity or ambiguous destination returns a typed error. Missing
 identity evidence is `Unkeyable`. This correspondence compares recorded
 identities across parses. The client still checks the edited program's
 lookup and its other edit obligations.
+
+#### 18.12.10 Identity keys of rows (WP-5445)
+
+`kiln_driver::written_ref_keys(ast, sm, rename) -> WrittenRefKeys` gives,
+for every row of a parse made with written references on, the
+cross-parse identity key of its `entity` and of its `found` (§18.2), each
+separately: an index into a pool of distinct keys, or the reason there is
+none. It reads the finished table and AST only: no lookup, no
+instantiation, nothing recorded at parse time, no AST or image format
+change. A tooling client uses it as the "expected key" of a reference:
+what the name resolved to before an edit, compared with what the
+reference at the same site resolves to after it, under the client's own
+mapping of entities.
+
+| item | meaning |
+|---|---|
+| `WrittenRefKeys::pool` | `Vec<Box<[u8]>>`: the distinct keys, each once, in the order rows first need them. The indices mean nothing outside the value |
+| `WrittenRefKeys::rows` | `Vec<RowKeys>`, one per row at its `WrittenRefId::index()`; `row(id)` reads one, `bytes(key)` the bytes an answer names |
+| `RowKeys::entity`, `RowKeys::found` | `RefKey = Result<u32, NoKeyReason>` |
+| `WrittenRefKeys::targets` | `Vec<AliasTarget>`, sorted by row: one entry for every row whose `entity` is alias-like (below), none for any other row; `target(id)` reads one |
+| `AliasTarget::row`, `::key`, `::template_only` | the row; the key of what the alias denotes, or why there is none (`RefKey`, same pool); the target is a class template named through a dependent specialization |
+| `WrittenRefKeys::encoder_runs` | the encoder runs the query made |
+
+A key is exactly the bytes of `decl_identity_key(ast, sm, d, rename)`
+(§18.12.9) for the row's declaration `d`, and an answer is `Err` exactly
+when that returns `None`. `kiln_sema::decl_identity_key_or_reason` (also
+exported by the driver) is that function with the reason,
+`Result<Box<[u8]>, UnkeyableReason>`. The `rename` rule is passed through
+unchanged, and an invalid rule answers `InvalidRename` for every row with
+a declaration.
+
+The encoder anchors a key at a using-shadow itself and at any other
+declaration through `Ast::entity_key` (§4.4), so all redeclarations of an
+entity have one key. The query runs the encoder once per distinct anchor
+among the rows' `entity`, `found` and alias targets, and stores the answer
+for the anchor. The pool then holds each distinct key once, by its bytes:
+two anchors can encode alike (each redeclaration of a using-declaration
+has a shadow of its own with the same key), and their rows share one pool
+index. Each run starts with an empty sub-encoding cache, as
+`decl_identity_key` does. The cache is not kept across entities: a
+replayed span counts as its recorded steps but skips the work-queue cap
+and the cycle check that a fresh encoding of the same declaration meets,
+so a shared cache could give a key to an entity that `decl_identity_key`
+fails on, depending on which rows were encoded before. Sharing would make a
+key depend on the order of the rows, which the stability contract below
+excludes.
+
+**No-key reasons.** `NoKeyReason` has one variant per class. The first
+five describe the row, the three `Target*` ones an alias without a target
+(below); the others are `UnkeyableReason`, the first reason
+the encoder met, which can concern a declaration the key needs rather than
+the row's own (a member of a local class is `Local`, a function taking a
+class of an unnamed namespace is `UnnamedNamespace`):
+
+| variant | when |
+|---|---|
+| `Unresolved` | the row is `REF_UNRESOLVED`: lookup or overload resolution failed |
+| `Dependent` | the row is `REF_DEPENDENT`: its per-specialization rows (§18.9) and found set (§18.12) say what it names |
+| `Builtin` | the row is `REF_BUILTIN`: overload resolution selected a built-in operator |
+| `NoEntity` | the row has no declaration and none of these flags (no such row is known; it keeps the answer from being a bare `None`) |
+| `NoFound` | `found` only: the row records no `found` because lookup found `entity` itself, whose key is then the key of what lookup found |
+| `TargetNoClass` | target only: the alias denotes no class, enumeration or namespace (a builtin, pointer, reference, array or function type) |
+| `TargetDependent` | target only: the alias denotes a dependent type that is no specialization of a class template (`typename T::type`, `T`) |
+| `TargetNotOne` | target only: a using-declaration with no target or several entities; no row has one as `entity` (rows of a using-declaration record the declarations it introduces, (c) below), so only `decl_identity_target` gives it |
+| `Local` | a block-scope entity, a function parameter, a member of a local class ([basic.scope.block]) |
+| `InternalLinkage` | an internal-linkage declaration outside an unnamed namespace (a `static` function, a non-`const` `static` variable) |
+| `UnnamedNamespace` | a declaration in an unnamed namespace ([namespace.unnamed]) |
+| `UnnumberedLambda` | a closure type without an ABI lambda number, such as a lambda in a non-inline function body |
+| `UnnamedClass` | an unnamed class or enumeration with no name for linkage ([dcl.typedef]/9, [dcl.enum]) |
+| `TemplateParameter` | a template parameter (kiln has no rows for macros, so this is the only row naming a declaration that is not an entity of its own) |
+| `Splice` | a splice specifier in a qualifier the key needs ([basic.splice]) |
+| `OverBudget` | the encoding passed the encoder's step, byte or work-queue budget |
+| `RenameCollision` | under `rename`, the declaration's namespace is under the destination prefix in this parse |
+| `InvalidRename` | the rule has an empty path or component, or a component holding `::` |
+| `Unsupported` | another declaration kind, type, template argument, value or expression form §18.12.9 lists as unkeyable, or a cyclic reference |
+
+A `REF_INEXACT` row keeps its key: only its range is inexact (§18.2.1). A
+`REF_WOULD_BE_DEPENDENT` row has the key of the definition-time binding; a
+specialization can bind otherwise.
+
+**Stability contract.** A key depends only on the entity: its kind, name,
+language linkage and module attachment; its semantic owners (namespace
+names including inline namespaces, enclosing classes and specializations);
+for a function its parameter types, variadic and object-parameter form,
+trailing requires-clause and, for a template, its head and declared return
+type; for a specialization its primary template and canonical arguments
+(§18.12.9); and, where C++ gives an entity no name of its own, the
+sibling ordinals the ABI names it by (below; for a closure, the
+components under **Closure keys**). Keys are equal in two
+parses of the same command where only text unrelated to that declaration
+changed: edits before or after the reference or the declaration in the
+same file or in other files, inserted or removed declarations, comments
+and macros, and reordered includes, except the sibling insertions below.
+They are equal across two commands that see the same declaration. The
+bytes depend on the compiler version and on the language and target
+configuration (standard, language, target triple and options that change
+types, such as the type behind `size_t`); compare keys only from one
+compiler with one configuration. A key never holds a declaration id, a
+source location, an offset or a file name. By design a key changes when
+the declaration moves to another namespace or class, when it or an owner
+is renamed, when its signature, constraints, template head, kind,
+linkage or module attachment change, and when one of its sibling
+ordinals changes. `rename` projects a namespace move: the pre-edit parse
+under the rule gives the keys of the post-edit parse without it.
+
+**Sibling ordinals.** The encoder uses an ordinal only where the entity
+has no name and the Itanium ABI names it by one (§18.12.9). Each fails
+closed: an insertion gives a spurious mismatch, never a false match.
+
+| ordinal | changes the key | keeps the key |
+|---|---|---|
+| a closure type's number among the lambdas with its signature (`<lambda-sig>`) in its numbering context (**Closure keys**, below) | inserting an earlier lambda with the same signature in the same numbering context; and so every key that goes through the closure (`g<get()::lambda>`) | a lambda with another signature, a lambda in another numbering context, a later lambda |
+| an unnamed unscoped enumeration without a typedef name for linkage is named by its first enumerator ([dcl.enum]) | inserting an enumerator before the first: the enumeration and all its enumerators get new keys | a later enumerator; with a typedef name for linkage, any enumerator |
+| an unnamed class or enumeration is named by the first typedef name its declaration declares for it ([dcl.typedef]/9) | inserting a declarator before that typedef name | a later typedef name or alias |
+| a temporary whose lifetime a declaration extends is keyed by that declaration and its number among the temporaries the same declaration extends | an earlier extended temporary in the same initializer | another declaration's temporaries |
+
+**Closure keys.** A numbered closure's key holds four components: its
+owner (`Ast::closure_owner`, §5.9; in a default argument of a member
+function defined in its class, the function and the parameter slot); its
+numbering-context entity when that is not the owner (the context
+declaration recorded for its number, else its semantic context past
+linkage specifications and export declarations, followed for a
+namespace or the translation unit by the closure's module attachment);
+its call-operator signature (`<lambda-sig>`: the template head, with
+written and invented parameters told apart, and the parameter types,
+without a deduced result); and its number. The number is the one
+spec/sema-lambda.md §3.5 assigns at the selected compat level (the name
+form is spec/abi.md §8.9); this section does not restate it.
+
+- K1. Two closure types with equal keys have the same numbering-context
+  entity and attachment, the same `<lambda-sig>` and the same number:
+  the same ABI closure name. The converse is not promised.
+- K2. A closure with number 0 answers `UnnumberedLambda`. A numbered
+  closure answers it only when its owner, its numbering-context entity
+  or its call-operator signature reaches an unnumbered closure (the
+  first reason met, K3). Examples: the inner closure of
+  `int nest(int a) { return [&] { return [=] { return a; }(); }(); }`
+  is numbered in the call operator of an unnumbered closure
+  (tests/codegen/lambda_captures.cpp); `f2` in
+  `inline auto f2 = [](decltype([] { return 2; }) p = {}) { return p(); };`
+  has an unnumbered closure type in its signature
+  (tests/mangle/lambda_in_lambda_default_argument.cpp); both are in the
+  corpus of `closure_keys_determine_the_abi_name`.
+- K3. A numbered closure has a key exactly when its owner, its
+  numbering-context entity and its call-operator signature have keys;
+  otherwise the answer is the first reason met, in that order. A closure
+  numbered in a function template specialization's signature (its
+  context declaration is the pattern function, numbered in substitution
+  order) answers its owner's reason when the owner has no key, else
+  `Unsupported` (`closure_reasons_take_the_owner_first`).
+
+Closures without a key take numbers too, and so do substitutions
+anywhere in the unit (uses of a default template argument, deduction
+against a signature that holds a lambda, the instantiation order of
+default member initializers). After an edit a closure key can therefore
+mismatch spuriously; it cannot match falsely. A name for linkage is used
+by reference to the rows above: an unnamed unscoped enumeration without a
+typedef name for linkage by its first enumerator, an unnamed class or
+enumeration by its typedef name for linkage, an extended temporary by its
+extending declaration and the mangler's index.
+`closure_keys_determine_the_abi_name` checks K1 and K2 on every closure
+of its corpus: the sources below, closure shapes at C++17 and at the
+default level, the design review's probes and sites, and the in-tree
+lambda mangling and codegen tests.
+
+Examples (not exhaustive, not normative), pinned by
+`closure_numbering_contexts` (which also checks that each edit changes the
+keys exactly when it changes the stream, signature or number) and, on
+rows of `g<closure>`,
+`closure_keys_count_earlier_same_signature_lambdas_in_their_context`. An
+earlier lambda with the target's signature:
+
+- in the body of an inline function, in a nested block of it, in the
+  parameter clause of a lambda in it, or in a requires-expression in a
+  function template's body changes the key; one in another function, in
+  the body of a lambda in it, or in a requires-expression in a
+  non-templated function's body keeps it;
+- in the body of a lambda or in its noexcept-specifier changes the key of
+  a lambda in that body; one in the enclosing function keeps it;
+- in the same inline variable, variable template or static data member
+  initializer changes the key; one in another variable's keeps it;
+- in the same default member initializer changes the key; one in another
+  member's keeps it, except in an instantiated class template, where any
+  member's changes it;
+- in the same default argument of a member function defined in its class
+  changes the key; one in another parameter's, or in the function body,
+  keeps it;
+- in the same enumeration of a class template changes the key; one in
+  another enumeration, or in a default member initializer, keeps it;
+- in another `static_assert` of the same class template changes the key;
+  one in another class keeps it.
+
+No key. By K2 a closure left unnumbered answers `UnnumberedLambda`; by K3
+a numbered closure whose owner has no key answers the owner's reason.
+Examples, pinned by `closures_without_a_number_have_no_key` unless named:
+a closure in a non-inline, non-templated function body, in a default
+argument of a namespace-scope function, in a non-inline variable's
+initializer or declared type outside a named module unit, in an enumerator of a non-templated
+enumeration, or in a concept's requires-expression is unnumbered; one in
+a default template argument is owned by the template parameter
+(`TemplateParameter`); one in a local enumeration is `Local`; one in a
+function template's return type is `Unsupported`
+(`closure_reasons_take_the_owner_first`).
+
+The extended-temporary row is reached only through a constant value; C++ excludes a
+temporary from template arguments ([temp.arg.nontype]), so no row of a
+valid unit was found that reaches it. No other ordinal enters a key: a
+member of an anonymous union, or of an unnamed class without a typedef
+name, has no key (`UnnamedClass`) rather than a numbered one; a template
+parameter's depth and index are part of the template head; local
+entities have no key (`Local`).
+
+**Rows that look equal.** What a row's keys give where two C++ meanings
+are close:
+
+- (a) A type name written through a typedef or alias-declaration
+  (`A a;` with `using A = S;`): `entity` is the alias and the key is the
+  alias's (owner, name, kind), not the class's. The class and each alias
+  of it have different keys, and an alias that is made to denote another
+  class keeps its key. The second record that tells the class is the
+  row's alias target (below): it is the class's key, so an alias row and
+  a direct spelling of the class share it.
+- (b) A class template-id (`V<int> v;`, role `template`; a qualifier
+  `V<int>::k`, role `nns`): `entity` is the class template, so `V<int>`
+  and `V<long>` have one key. The row cannot tell the specializations
+  apart, and kiln records nothing that links a non-dependent template-id's
+  row to the specialization it formed: only the type of the declaration
+  or expression the type-specifier is in holds it. Rows of members reached
+  through it do key the specialization (`v.h()`, `V<int>::k`: below), and
+  a dependent template-id has per-specialization rows (§18.9).
+- (c) A using-declaration (`using n::o;`, role `using-decl`): `entity` is
+  the first declaration lookup found, so with overloads the key is one
+  overload's. The row's routes (`WrittenRefs::routes`, §18.16) and
+  `Ast::using_shadows` of the using-declaration (the row's `enclosing`)
+  hold every declaration it introduces; key each with
+  `decl_identity_key`.
+- (d) A function template specialization (`f(1)`, `f<int>(2)`): `entity`
+  is the specialization, whose key is the primary template's identity and
+  the canonical arguments; `found` is the template. `f(1)` and `f<int>(2)`
+  have one key, and `f(1L)` another. A member of a class template
+  specialization (`v.h()`, `V<int>::k`) keys the owning specialization and
+  the member pattern, so `V<int>::h` and `V<long>::h` differ.
+- (e) An overloaded call: `entity` is the function overload resolution
+  selected, keyed with its parameter types, so `o(1)` and `o(1L)` differ.
+  The candidates are in the routes of a qualified name (§18.16) and the
+  found set of a dependent call (§18.12).
+
+**Alias targets.** `kiln_sema::decl_identity_target(ast, d) ->
+Result<IdentityTarget, NoIdentityTarget>` is the rule
+`DeclIdentityMove::entity_key` keys with (§18.12.9), and the query calls
+the same function. After a using-shadow, it follows a using-declaration
+with one target to that declaration, a namespace alias to its namespace
+(through a chain of namespace aliases), an alias template to its pattern,
+and a typedef or alias-declaration to the class or enumeration of its
+canonical type: `Aliased(target)`. A typedef or alias-declaration whose
+type is a dependent specialization of a class template gives
+`Template(template)` instead. Any other declaration is `Direct(d)` (after
+a shadow, the declaration it names) and has no entry in `targets`. For a
+row whose `entity` gives `Aliased` or `Template`, the entry's key is
+`decl_identity_key` of the target, under the same `rename`: the class
+behind an alias that stays put may be the one that moves. For `Err(why)`
+the entry holds the matching `Target*` reason; a target that has no key
+passes its own reason through (`Local` for a local class, `UnnamedNamespace`
+for a class of an unnamed namespace). Only `entity` gets a target, never
+`found`: `found` is set only when lookup found something other than the
+entity, such as a using-shadow or a function template, and is keyed as
+itself.
+
+- A chain of aliases gives the final class: `using A1 = X; typedef A1
+  A2;` gives `X` for both, as the canonical type is the class.
+- cv-qualifiers do not count: `typedef const X CX;` gives `X`.
+- An enumeration alias gives the enumeration; an alias template whose
+  pattern denotes a class gives the class
+  (`template <class T> using I = X;`).
+- An alias template whose pattern is a dependent specialization
+  (`template <class T> using V = vec<T>;`) gives the class template `vec`,
+  with `template_only` set. The target says which template, NOT the
+  arguments: `= vec<T>` and `= vec<T*>` have the same target key, and the
+  row of `V<int>` cannot tell `V<int>` from `V<long>` either (b).
+- A non-dependent specialization (`using VI = vec<int>;`) gives the
+  class `vec<int>`, keyed with its arguments (§18.12.9): `= vec<int>` and
+  `= vec<long>` differ, and neither is the template's key.
+- A using-declaration row gets no entry: its `entity` is already the
+  declaration introduced (c). A using-shadow of an alias is followed like
+  the alias.
+
+**Cost.** One answer per row and field is 8 bytes (`RowKeys` 16 bytes per
+row), plus the pool; an `AliasTarget` entry is 16 bytes. Measured in a
+release build on a unit including `<bits/stdc++.h>` (`-std=c++20`,
+libstdc++): 207,466 rows; 47,480 encoder runs; a pool of 10,444 keys,
+1,215,240 bytes, the longest 1,738; 21,840 alias-target entries (349,440
+bytes), 408 distinct targets of which 123 needed a run of their own; the
+query takes about 15 ms, of which about 4 ms is the target pass, against
+about 34 ms for `decl_identity_key` called per row and field. The
+measurement is `measure_a_large_unit`.
+
+Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
+(`each_no_key_reason_names_its_class`,
+`rows_of_one_entity_share_one_pooled_key`,
+`distinct_anchors_with_one_key_share_one_pool_entry`,
+`keys_survive_unrelated_edits_and_a_second_command`,
+`alias_rows_key_the_alias`,
+`alias_targets_tell_a_retargeted_alias_apart`,
+`alias_targets_follow_chains_to_the_final_entity`,
+`alias_targets_say_why_there_is_none`,
+`alias_targets_follow_a_moved_class_under_rename`,
+`template_ids_key_the_template_and_specializations_their_arguments`,
+`using_declaration_rows_key_the_first_overload`,
+`overloaded_calls_key_the_selected_function`,
+`rename_gives_the_post_key_from_the_pre_parse`,
+`closure_keys_count_earlier_same_signature_lambdas_in_their_context`,
+`closure_numbering_contexts`, `closures_without_a_number_have_no_key`,
+`closure_keys_determine_the_abi_name`, `closure_reasons_take_the_owner_first`,
+`unnamed_enum_keys_follow_the_first_enumerator`,
+`unnamed_class_keys_follow_the_first_typedef_name`,
+`anonymous_classes_have_no_key_rather_than_an_ordinal`; the measurement is the
+ignored `measure_a_large_unit`), the budget and cycle reasons in
+`crates/kiln_sema/src/bmi_ast/inst/identity/cycle_tests.rs`, and the row
+reasons in the driver's `written_ref_keys` unit tests.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
@@ -18696,6 +19020,21 @@ and the image's key record by nothing (no key is carried).
 
 Versions: PCH `FORMAT_VERSION` 184, `IMAGE_VERSION` 98 (stage 0); 276
 and 200 (stage 1: the roots).
+
+*Cost of a judging parse (WP-5452).* Measured with the entry-cost harness
+(spec/bench.md "Entry cost"), release with line tables: adding keys to
+written references, the full preprocessing record and header lookups
+costs 12-26% over the parse without keys on seven LLVM `lib/Support`
+units and 17% on an `import std` unit, about 19 us per committed key. As
+a share of the full judging parse (with keys and declaration extents)
+that is 8.9-19.4% on the LLVM units and 11.7% on `std`. Profiled, the
+cost is spread: the key code's own time and its callees are ~60% of it,
+no single function takes more than 5 ms of a parse, and the rest is
+hooks inlined into the semantic passes, allocation and cache effects.
+Keys do not make substitution or instantiation do more work. The local
+candidates (FxHash maps for the identity index and the per-key maps, a
+memo for delegation targets in a scope's closure walk) are worth at most
+~2% of a parse, and none was taken.
 
 #### 18.14.8 Changes to `specs()`
 
@@ -25553,6 +25892,26 @@ use and "reserved" the bytes held, peak RSS from the OS):
 So the table stays opt-in: a tenth of the AST on a header-heavy TU and
 more than half on one made only of written declarations is too much to
 charge every compilation.
+
+*With written references (WP-5452).* When written references are on as
+well, turning the table on also starts the namespace layout (the source
+evidence of the namespace views, §4.3.1): the preprocessor records directive
+sites and macro history, and the end of the unit builds the layout and
+its TU-order snapshot. Recording the rows themselves costs about 0.1 us
+per row. The rest is that layout, chiefly the snapshot, which maps every
+recorded location (nine per row) to its file and the files including it.
+It is built in one pass over the expansion entries, each entry's
+outermost location taken from the entry holding its invocation, and an
+include-chain walk that stops at a file range already walked with at
+least as many steps left. Measured with the entry-cost harness (release,
+line tables, `-fsyntax-only`), turning extents on in a judging parse
+(written references with keys, the full preprocessing record, header
+lookups) costs +14..+30 ms on seven LLVM `lib/Support` units of
+410-870 ms and +110 ms on an `import std` unit of 1,480 ms; before that
+build it cost +59..+101 ms and +277 ms.
+The layout as a whole (its recording, directive sites, macro history and
+the end of unit) is 2.4-5.6% of that parse on those units and 9.7% on
+the `import std` unit; only the namespace views read it.
 
 ### 19.9 Module and import declarations (WP-2091)
 

@@ -18,6 +18,9 @@ use crate::written_refs::WrittenRefId;
 
 const CHAIN_BOUND: usize = 64;
 
+/// The most include-chain steps [`TuLocOrder::build`] walks from one location.
+const WALK_STEPS: u32 = 128;
+
 /// A single file entry recorded in [`TuLocOrder`].
 #[derive(Clone, Copy, Debug)]
 struct FileEntry {
@@ -42,45 +45,17 @@ pub struct TuLocOrder {
 impl TuLocOrder {
     /// Builds a TU-order snapshot covering all locations reachable from `ast`
     /// and all macro expansions recorded in `sm`.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "position: TU include chain for expansion-mapped written-ref coverage"
-    )]
+    ///
+    /// Cost (WP-5452): one pass over the expansion entries, then for each
+    /// recorded location one lookup in the snapshot's own expansion vector
+    /// and an include-chain walk that stops at a file range already walked
+    /// with at least as many steps left (see [`FileWalk`]).
     pub fn build(ast: &Ast, sm: &SourceManager) -> Self {
-        let mut expansions: Vec<(Loc, Loc, Loc)> = sm
-            .expansion_entries(0)
-            .map(|entry| {
-                let base = entry.info.base;
-                let end = base.with_offset(entry.info.len);
-                let exp = sm.expansion_loc(base);
-                (base, end, exp)
-            })
-            .collect();
-        expansions.sort_unstable_by_key(|&(base, _, _)| base);
-
-        let mut seen_bases: FxHashSet<Loc> = FxHashSet::default();
-        let mut files: Vec<FileEntry> = Vec::new();
+        let expansions = expansion_snapshot(sm);
+        let mut walk = FileWalk::new(sm);
         let mut record_file_loc = |raw: Loc| {
-            if !raw.is_valid() {
-                return;
-            }
-            let mut cur = sm.expansion_loc(raw);
-            for _ in 0..128 {
-                if !cur.is_file() {
-                    break;
-                }
-                let Some((base, end)) = sm.entry_bounds(cur) else {
-                    break;
-                };
-                let inc = sm.include_loc(cur);
-                if seen_bases.insert(base) {
-                    let root_rank = file_root_rank(sm, cur);
-                    files.push(FileEntry { base, end, include_loc: inc, root_rank });
-                }
-                if !inc.is_file() || inc == cur {
-                    break;
-                }
-                cur = inc;
+            if raw.is_valid() {
+                walk.record(outermost_in(&expansions, raw));
             }
         };
 
@@ -120,6 +95,7 @@ impl TuLocOrder {
             record_file_loc(f.name_loc);
         }
 
+        let mut files = walk.files;
         files.sort_unstable_by_key(|e| e.base);
         Self { files, expansions }
     }
@@ -135,15 +111,7 @@ impl TuLocOrder {
 
     /// Maps `loc` to its outermost expansion file location.
     pub fn expansion_loc(&self, loc: Loc) -> Loc {
-        if !loc.is_macro() {
-            return loc;
-        }
-        let Some(i) = self.expansions.partition_point(|&(base, _, _)| base <= loc).checked_sub(1)
-        else {
-            return Loc::INVALID;
-        };
-        let (_, end, exp) = self.expansions[i];
-        if loc <= end { exp } else { Loc::INVALID }
+        outermost_in(&self.expansions, loc)
     }
 
     /// True if `loc` is a file location in a known file entry.
@@ -190,6 +158,123 @@ impl TuLocOrder {
             }
         }
         ca.len().cmp(&cb.len())
+    }
+}
+
+/// Every expansion entry of `sm` as `(base, end, outermost)`, sorted by
+/// `base`. `outermost` is `sm.expansion_loc(base)`, computed once per entry:
+/// the location the entry's invocation was written at when that is not a
+/// macro location, else the outermost location of the entry holding it
+/// ([`kiln_source::ExpansionEntry::parent`], always an earlier entry).
+/// Entries are disjoint, so the entry holding a location is unique.
+fn expansion_snapshot(sm: &SourceManager) -> Vec<(Loc, Loc, Loc)> {
+    let mut outer: Vec<Loc> = Vec::new();
+    let mut expansions: Vec<(Loc, Loc, Loc)> = Vec::new();
+    for entry in sm.expansion_entries(0) {
+        let base = entry.info.base;
+        let end = base.with_offset(entry.info.len);
+        let at = entry.info.expansion.lo;
+        let exp = match entry.parent {
+            None if at.is_macro() => Loc::INVALID,
+            None => at,
+            Some(p) => match outer.get(p as usize) {
+                Some(&l) => l,
+                None => sm.expansion_loc(base),
+            },
+        };
+        debug_assert_eq!(outer.len(), entry.index as usize);
+        outer.push(exp);
+        expansions.push((base, end, exp));
+    }
+    expansions.sort_unstable_by_key(|&(base, _, _)| base);
+    expansions
+}
+
+/// `loc` mapped to its outermost expansion location through `expansions`
+/// (as [`expansion_snapshot`] builds it): `loc` itself when it is not a
+/// macro location, [`Loc::INVALID`] for a macro location no entry holds.
+fn outermost_in(expansions: &[(Loc, Loc, Loc)], loc: Loc) -> Loc {
+    if !loc.is_macro() {
+        return loc;
+    }
+    let Some(i) = expansions.partition_point(|&(base, _, _)| base <= loc).checked_sub(1) else {
+        return Loc::INVALID;
+    };
+    let (_, end, exp) = expansions[i];
+    if loc <= end { exp } else { Loc::INVALID }
+}
+
+/// The include-chain walks of [`TuLocOrder::build`]: from a file location,
+/// up to [`WALK_STEPS`] steps through the ranges that include it, recording
+/// each range once.
+///
+/// What a walk records from a range depends only on the range and on the
+/// steps left: the bounds, include location and root rank are properties
+/// of the range, and the only step that looks at the location itself (the
+/// stop when the include location is the location) can differ only when
+/// the include location lies in the same range, where no other range is
+/// reached either way. More steps only extend the walk. So a walk entering
+/// a range that an earlier walk entered with at least as many steps left
+/// records nothing new and stops there.
+struct FileWalk<'a> {
+    sm: &'a SourceManager,
+    /// The most steps left with which a walk has entered each range (by base).
+    walked: FxHashMap<Loc, u32>,
+    /// The range the last walk started in (entered with every step left).
+    last_start: Option<(Loc, Loc)>,
+    files: Vec<FileEntry>,
+}
+
+impl<'a> FileWalk<'a> {
+    fn new(sm: &'a SourceManager) -> Self {
+        Self { sm, walked: FxHashMap::default(), last_start: None, files: Vec::new() }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "position: TU include chain for expansion-mapped written-ref coverage"
+    )]
+    fn record(&mut self, mut cur: Loc) {
+        if let Some((base, end)) = self.last_start
+            && cur.is_file()
+            && base <= cur
+            && cur <= end
+        {
+            return;
+        }
+        let sm = self.sm;
+        for step in 0..WALK_STEPS {
+            if !cur.is_file() {
+                break;
+            }
+            let Some((base, end)) = sm.entry_bounds(cur) else {
+                break;
+            };
+            let left = WALK_STEPS - step;
+            if step == 0 {
+                self.last_start = Some((base, end));
+            }
+            let first = match self.walked.get_mut(&base) {
+                Some(best) if *best >= left => break,
+                Some(best) => {
+                    *best = left;
+                    false
+                }
+                None => {
+                    self.walked.insert(base, left);
+                    true
+                }
+            };
+            let inc = sm.include_loc(cur);
+            if first {
+                let root_rank = file_root_rank(sm, cur);
+                self.files.push(FileEntry { base, end, include_loc: inc, root_rank });
+            }
+            if !inc.is_file() || inc == cur {
+                break;
+            }
+            cur = inc;
+        }
     }
 }
 
@@ -684,5 +769,120 @@ pub fn tripwire_canon(ast: &Ast, d: DeclId) -> DeclId {
         ast.primary_context(ast.redecl_context(d))
     } else {
         ast.first(d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_source::ExpansionKind;
+
+    use super::*;
+
+    /// The walk [`TuLocOrder::build`] did before WP-5452: every location
+    /// maps through the source manager and walks its whole include chain.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "position: test oracle, the include walk TuLocOrder::build did before WP-5452"
+    )]
+    fn walk_reference(sm: &SourceManager, locs: &[Loc]) -> String {
+        let mut seen: FxHashSet<Loc> = FxHashSet::default();
+        let mut files = Vec::new();
+        for &raw in locs {
+            if !raw.is_valid() {
+                continue;
+            }
+            let mut cur = sm.expansion_loc(raw);
+            for _ in 0..128 {
+                if !cur.is_file() {
+                    break;
+                }
+                let Some((base, end)) = sm.entry_bounds(cur) else { break };
+                let inc = sm.include_loc(cur);
+                if seen.insert(base) {
+                    let root_rank = file_root_rank(sm, cur);
+                    files.push(FileEntry { base, end, include_loc: inc, root_rank });
+                }
+                if !inc.is_file() || inc == cur {
+                    break;
+                }
+                cur = inc;
+            }
+        }
+        files.sort_unstable_by_key(|e| e.base);
+        format!("{files:?}")
+    }
+
+    fn walk(sm: &SourceManager, locs: &[Loc]) -> String {
+        let expansions = expansion_snapshot(sm);
+        let mut w = FileWalk::new(sm);
+        for &raw in locs {
+            if raw.is_valid() {
+                w.record(outermost_in(&expansions, raw));
+            }
+        }
+        let mut files = w.files;
+        files.sort_unstable_by_key(|e| e.base);
+        format!("{files:?}")
+    }
+
+    /// WP-5452: the snapshot's expansion vector and file walk record
+    /// exactly what the per-location walk did, across a 140-deep include
+    /// chain (past the 128-step cap, entered first deep, then shallower),
+    /// a second header, and nested macro and argument expansions.
+    #[test]
+    fn the_snapshot_walk_records_what_the_per_location_walk_did() {
+        let sm = SourceManager::new();
+        let main =
+            sm.add_virtual("m.cpp", "#include \"h\"\n#include \"g\"\nint x;\n".into()).unwrap();
+        let h = sm.add_virtual("h", "#include \"h\"\nint y;\n".into()).unwrap();
+        let g = sm.add_virtual("g", "int z;\n".into()).unwrap();
+        let mut chain = vec![sm.add_inclusion(h, sm.loc(main, 9)).unwrap()];
+        for _ in 1..140 {
+            let prev = *chain.last().unwrap();
+            chain.push(sm.add_inclusion(h, prev.with_offset(9)).unwrap());
+        }
+        let g_main = sm.add_inclusion(g, sm.loc(main, 22)).unwrap();
+        let g_deep = sm.add_inclusion(g, chain[2].with_offset(14)).unwrap();
+        let tok = Span::new(chain[50].with_offset(13), chain[50].with_offset(16));
+        let m1 = sm
+            .add_expansion(chain[50].with_offset(13), 3, tok, ExpansionKind::Macro { name: tok })
+            .unwrap();
+        let arg = Span::new(m1.with_offset(1), m1.with_offset(2));
+        let m2 = sm.add_expansion(g_main.with_offset(4), 1, arg, ExpansionKind::MacroArg).unwrap();
+        let tok3 = Span::new(chain[130].with_offset(14), chain[130].with_offset(15));
+        let m3 = sm.add_expansion(m2, 1, tok3, ExpansionKind::Macro { name: tok3 }).unwrap();
+
+        let expansions = expansion_snapshot(&sm);
+        assert_eq!(expansions.len(), 3);
+        for &(base, end, exp) in &expansions {
+            assert_eq!(exp, sm.expansion_loc(base));
+            for l in [base, base.with_offset(1), end] {
+                assert_eq!(outermost_in(&expansions, l), sm.expansion_loc(l));
+            }
+        }
+        assert_eq!(outermost_in(&expansions, m3.with_offset(2)), Loc::INVALID);
+
+        let locs = [
+            chain[139].with_offset(14),
+            chain[139].with_offset(15),
+            chain[20].with_offset(14),
+            m2,
+            chain[134].with_offset(14),
+            m3.with_offset(1),
+            g_deep.with_offset(2),
+            Loc::INVALID,
+            m1.with_offset(2),
+            sm.loc(main, 30),
+            g_main.with_offset(1),
+            chain[0].with_offset(14),
+        ];
+        assert_eq!(walk(&sm, &locs), walk_reference(&sm, &locs));
+        for i in 0..locs.len() {
+            let mut rotated = locs.to_vec();
+            rotated.rotate_left(i);
+            assert_eq!(walk(&sm, &rotated), walk_reference(&sm, &rotated), "rotation {i}");
+            rotated.reverse();
+            assert_eq!(walk(&sm, &rotated), walk_reference(&sm, &rotated), "reversed {i}");
+        }
     }
 }
