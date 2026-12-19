@@ -18685,6 +18685,19 @@ and the image's key record by nothing (no key is carried).
 Versions: PCH `FORMAT_VERSION` 184, `IMAGE_VERSION` 98 (stage 0); 276
 and 200 (stage 1: the roots).
 
+*Cost of a judging parse (WP-5452).* Measured with the entry-cost harness
+(spec/bench.md "Entry cost"), release with line tables: adding keys to
+written references, the full preprocessing record and header lookups
+costs 12-26% of the parse on seven LLVM `lib/Support` units and 17% on an
+`import std` unit, about 19 us per committed key. Profiled, the cost is
+spread: the key code's own time and its callees are ~60% of it, no single
+function takes more than 5 ms of a parse, and the rest is hooks inlined
+into the semantic passes, allocation and cache effects. Keys do not make
+substitution or instantiation do more work. The local candidates (FxHash
+maps for the identity index and the per-key maps, a memo for delegation
+targets in a scope's closure walk) are worth at most ~2% of a parse, and
+none was taken.
+
 #### 18.14.8 Changes to `specs()`
 
 A change that adds, removes or re-keys rows of `specs()` lists, with the
@@ -25541,6 +25554,26 @@ use and "reserved" the bytes held, peak RSS from the OS):
 So the table stays opt-in: a tenth of the AST on a header-heavy TU and
 more than half on one made only of written declarations is too much to
 charge every compilation.
+
+*With written references (WP-5452).* When written references are on as
+well, turning the table on also starts the namespace layout (the source
+evidence of the namespace views, §4.3.1): the preprocessor records directive
+sites and macro history, and the end of the unit builds the layout and
+its TU-order snapshot. Recording the rows themselves costs about 0.1 us
+per row. The rest is that layout, chiefly the snapshot, which maps every
+recorded location (nine per row) to its file and the files including it.
+It is built in one pass over the expansion entries, each entry's
+outermost location taken from the entry holding its invocation, and an
+include-chain walk that stops at a file range already walked with at
+least as many steps left. Measured with the entry-cost harness (release,
+line tables, `-fsyntax-only`), turning extents on in a judging parse
+(written references with keys, the full preprocessing record, header
+lookups) costs +14..+30 ms on seven LLVM `lib/Support` units of
+410-870 ms and +110 ms on an `import std` unit of 1,480 ms; before that
+build it cost +59..+101 ms and +277 ms.
+The layout as a whole (its recording, directive sites, macro history and
+the end of unit) is 2.4-5.6% of that parse on those units and 9.7% on
+the `import std` unit; only the namespace views read it.
 
 ### 19.9 Module and import declarations (WP-2091)
 

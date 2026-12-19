@@ -236,3 +236,139 @@ would keep the "edited" share.
    `std-seeded+refs`) is within 5% of that miss and the CLI's own hit
    (`cli`, `cli+refs`) within 4% of the entry's miss; the seeded hit reads
    the same 1,331 files (8.3 MiB) as the miss.
+
+## Keys against extents, and the TU-order snapshot (WP-5452)
+
+The judging parse (`all`) costs 1.33-1.43x the same parse without keys and
+extents (`refs+pp+lookups`). The rows `refs+pp+lookups+keys` and
+`refs+pp+lookups+extents` split that extra cost, and a profile shows where
+it goes.
+
+- **Build:** release, `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` (the
+  workspace's `release` profile plus line tables, so `perf` can attribute
+  samples; the table above was measured without them). Base: `cc4ffe470`
+  (the WP-5446 harness plus the split rows and the table digests). Head:
+  `953a0686c` (the snapshot build below). One build of each, used for
+  the split, the profile and the before/after.
+- **Method:** as above (3 rounds, one process per run, medians). The split
+  ran at 04:57-04:59Z, the before/after at 05:40-05:47Z, base then head,
+  both binaries in the same window, load average 1.0-1.1 during it, no
+  `rustc` in this container. A second pass of `CommandLine` and `std` in
+  the same window moved the base by +2% and +4% and the head by -2% and
+  +2%.
+
+### Split (base)
+
+| unit | without keys and extents | `all` | keys (`+keys` - without) | extents (`+extents` - without) |
+|---|---|---|---|---|
+| CommandLine | 597 | 806 | +144 | +85 |
+| raw_ostream | 368 | 497 | +71 | +80 |
+| APInt | 351 | 470 | +42 | +83 |
+| StringRef | 329 | 451 | +62 | +73 |
+| JSON | 484 | 691 | +103 | +108 |
+| YAMLParser | 404 | 539 | +69 | +64 |
+| VirtualFileSystem | 659 | 897 | +174 | +68 |
+| std | 1173 | 1679 | +196 | +239 |
+
+(wall ms, medians of 3.) Keys add 6-30 MiB of peak RSS, extents 6-20 MiB.
+
+### Profile
+
+`perf record` (task-clock, 10 kHz, DWARF call graphs) of `CommandLine` and
+`std` in each row, compared by self time and by the frames on the stack:
+
+- **Keys** (`refs` -> `map-pass`: +165 ms on `CommandLine`, +176 ms on
+  `std` in the profile): the key code's own time is +57 / +77 ms and its
+  callees +38 / +61 ms (hashing +14 / +24 of that). The rest is spread
+  over hooks inlined into the semantic passes, allocation and cache
+  effects. No function takes more than 5 ms, and keys do not make
+  substitution or instantiation do more work. That is about 19 us per
+  committed key on both units. Local candidates, none taken (together at
+  most ~2% of a parse): FxHash in place of SipHash for the substitution
+  table's identity index and per-key maps (3-6 ms on `std`); a memo for
+  delegation targets in a key scope's closure walk and the certified walk
+  (2-4 ms on `std`).
+- **Extents** (`refs+pp+lookups` -> `+extents`: +66 ms on `CommandLine`,
+  +268 ms on `std` in the profile): recording the rows costs +4 / +10 ms
+  (about 0.1 us per row) and the answer and position records +1 / +2 ms.
+  The rest is work that extents switch on when written references are on:
+  the namespace layout (spec/ast.md §19.8). Its TU-order snapshot
+  (`TuLocOrder::build`) was +51 / +180 ms, the rest of the layout's end of
+  unit +4 / +29 ms, and the preprocessor's directive sites and macro
+  history +2 / +21 ms. The snapshot walked the whole include chain from
+  every location it recorded, with a chain of expansion lookups first.
+
+### Before and after the snapshot build
+
+`TuLocOrder::build` now makes one pass over the expansion entries (each
+entry's outermost location from the entry holding its invocation), maps
+macro locations through its own sorted vector, and stops an include-chain
+walk at a file range already walked with at least as many steps left. The
+snapshot is identical: a scratch build compared both builds in place on
+675 conformance files, the harness inputs and the 8 units (snapshots of
+1.3-27.7 MB as text). Base -> head (wall ms, medians of 3):
+
+| unit | plain | refs | map-pass | refs+extents | refs+pp+lookups | refs+pp+lookups+keys | refs+pp+lookups+extents | all |
+|---|---|---|---|---|---|---|---|---|
+| CommandLine | 489 -> 488 (-1) | 566 -> 568 (+3) | 704 -> 701 (-3) | 641 -> 587 (-55) | 589 -> 594 (+4) | 729 -> 732 (+3) | 658 -> 615 (-43) | 803 -> 774 (-30) |
+| raw_ostream | 310 -> 300 (-10) | 381 -> 353 (-28) | 452 -> 422 (-29) | 419 -> 376 (-43) | 376 -> 376 (+0) | 460 -> 445 (-15) | 435 -> 392 (-43) | 510 -> 471 (-40) |
+| APInt | 268 -> 270 (+2) | 321 -> 322 (+1) | 365 -> 368 (+4) | 404 -> 352 (-52) | 351 -> 348 (-4) | 394 -> 395 (+1) | 425 -> 378 (-47) | 474 -> 424 (-51) |
+| StringRef | 266 -> 266 (+0) | 314 -> 318 (+4) | 374 -> 370 (-4) | 381 -> 333 (-48) | 338 -> 336 (-2) | 393 -> 398 (+5) | 414 -> 353 (-61) | 460 -> 410 (-50) |
+| JSON | 391 -> 393 (+2) | 478 -> 467 (-11) | 569 -> 568 (-1) | 561 -> 511 (-50) | 500 -> 507 (+7) | 604 -> 602 (-2) | 601 -> 533 (-68) | 697 -> 638 (-59) |
+| YAMLParser | 322 -> 320 (-2) | 378 -> 379 (+1) | 457 -> 454 (-3) | 455 -> 402 (-53) | 405 -> 406 (+1) | 481 -> 484 (+3) | 474 -> 420 (-54) | 566 -> 493 (-72) |
+| VirtualFileSystem | 548 -> 546 (-2) | 647 -> 642 (-6) | 817 -> 814 (-3) | 719 -> 660 (-59) | 668 -> 668 (+0) | 841 -> 855 (+13) | 736 -> 691 (-45) | 915 -> 868 (-47) |
+| std | 879 -> 882 (+4) | 1070 -> 1062 (-8) | 1299 -> 1316 (+18) | 1334 -> 1190 (-144) | 1113 -> 1126 (+13) | 1361 -> 1353 (-8) | 1390 -> 1235 (-155) | 1651 -> 1483 (-168) |
+
+| unit | extents cost before (+ext - refs+pp+lookups) | after | all before | all after | all change | RSS all before -> after MiB |
+|---|---|---|---|---|---|---|
+| CommandLine | +69 | +21 | 803 | 774 | -30 (-3.7%) | 112 -> 113 |
+| raw_ostream | +59 | +16 | 510 | 471 | -40 (-7.7%) | 87 -> 87 |
+| APInt | +74 | +30 | 474 | 424 | -51 (-10.7%) | 86 -> 86 |
+| StringRef | +77 | +17 | 460 | 410 | -50 (-10.9%) | 80 -> 80 |
+| JSON | +101 | +26 | 697 | 638 | -59 (-8.5%) | 107 -> 108 |
+| YAMLParser | +70 | +14 | 566 | 493 | -72 (-12.8%) | 88 -> 88 |
+| VirtualFileSystem | +69 | +23 | 915 | 868 | -47 (-5.1%) | 122 -> 123 |
+| std | +277 | +110 | 1651 | 1483 | -168 (-10.2%) | 219 -> 219 |
+
+Rows without extents move by -29..+18 ms, which is noise (`raw_ostream` ran faster on
+head in every row, -10 ms without any recording). The digests of the key
+and extent tables under the `all` row's options (`kiln-entry-cost digest`)
+are the same for base and head:
+
+| unit | keys | extents | keys | substitution rows | extent rows |
+|---|---|---|---|---|---|
+| CommandLine | `684163ec06999f71` | `ffe3751fd2e3c4ee` | 7618 | 4701 | 45202 |
+| raw_ostream | `0736d6303dd58b5f` | `8658d4edadcec1fb` | 3603 | 2115 | 39743 |
+| APInt | `eaa42785f7ec3a00` | `e4cde2e6bdd11486` | 1868 | 1118 | 42553 |
+| StringRef | `4b641dde3d710611` | `9e421acbc9cad121` | 2810 | 1568 | 37804 |
+| JSON | `a6d3294907487b5d` | `5ab265f87d7e04c1` | 5109 | 3059 | 46057 |
+| YAMLParser | `9c6c1c8c9199a91b` | `81fe9a0d9f0f7264` | 3703 | 2323 | 40226 |
+| VirtualFileSystem | `3b48c084c5bfe8c3` | `9fd16394cefacde4` | 10028 | 6064 | 44059 |
+| std | `793e1afe048f4ad3` | `7a26ed2852e2a12c` | 10368 | 5660 | 86443 |
+
+### What the namespace layout still costs
+
+Measured against a scratch build of the head in which the parse never
+starts the namespace layout (not in the repository), `all` row only, the
+two builds alternating in one window (05:57-06:00Z), wall ms, medians of
+3:
+
+| unit | head | no layout | layout cost | % of `all` |
+|---|---|---|---|---|
+| CommandLine | 766 | 737 | +28 | 3.7% |
+| raw_ostream | 461 | 450 | +11 | 2.4% |
+| APInt | 423 | 400 | +24 | 5.6% |
+| StringRef | 408 | 395 | +13 | 3.2% |
+| JSON | 632 | 600 | +32 | 5.0% |
+| YAMLParser | 492 | 478 | +14 | 2.8% |
+| VirtualFileSystem | 869 | 842 | +27 | 3.1% |
+| std | 1514 | 1367 | +147 | 9.7% |
+
+That covers everything the layout does: its recording hooks, directive
+sites and macro history, and the end of unit with the snapshot. A second
+pass of both builds in the same window gave 7.9-12.9%, with the head
+5-8% slower than in the first pass and the scratch build 0-3%, so the
+first pass is the one reported. Without the layout peak RSS is 3-4 MiB
+lower on the LLVM units and 12 MiB on `std`, and the key and extent
+table digests are unchanged. Only the namespace views read the layout
+(spec/ast.md §4.3.1).
