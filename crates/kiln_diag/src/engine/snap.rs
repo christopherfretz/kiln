@@ -21,6 +21,7 @@
 //! | `errors`, `uncompilable`, `unrecoverable`, `warnings` | transient | per-compilation output counts: not written; the consumer counts its own diagnostics (spec/diag.md "Snapshots") |
 //! | `prefix_reported` | state | written as the producer's `warnings + errors` (its own value is 0 there): what the prefix reported, which a `-verify` consumer needs (it replays when not 0) |
 //! | `fatal` | transient, at rest | must be false: a snapshot after a fatal error is refused |
+//! | `state.stop` | transient, at rest | `None` with `fatal` false (the first fatal error, [`DiagEngine::fatal_stop`]) |
 //! | `holding`, `held`, `held_counts` | transient, at rest | must be 0, empty, 0: a snapshot inside a [`DiagEngine::hold`] is refused |
 
 use kiln_source::fx::FxHashSet;
@@ -136,7 +137,7 @@ impl DiagEngine<'_> {
             prefix_reported,
         } = self;
         let st = state.lock().unwrap_or_else(PoisonError::into_inner);
-        let State { sink: _, seen, capture: _ } = &*st;
+        let State { sink: _, seen, capture: _, stop: _ } = &*st;
         seen.put(w);
         drop(st);
         pragmas.read().unwrap_or_else(PoisonError::into_inner).put(w);

@@ -2333,6 +2333,9 @@ impl Parser<'_, '_> {
             let role = if template_id || ctad { RefRole::Template } else { RefRole::Type };
             let lookup = Some((name, Some(q.ctx)));
             if let Some(id) = self.s.note_written_type_found(span, ty, None, role, link, lookup) {
+                if template_id && !ctad {
+                    self.s.note_written_formed(id, ty);
+                }
                 self.s.link_template_id_entry(tid, id);
                 self.last_tname = Some(id);
                 head = Some(kiln_sema::performer::TypeHead::written(id, span.lo));
@@ -2839,6 +2842,9 @@ impl Parser<'_, '_> {
                         RefQualifier::NONE,
                         Some((name, None)),
                     ) {
+                        if angles.is_some() {
+                            self.s.note_written_formed(id, ty);
+                        }
                         self.s.link_template_id_entry(tid, id);
                         self.last_tname = Some(id);
                         head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));

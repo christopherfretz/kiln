@@ -2220,8 +2220,24 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// special member definition the `in implicit ... first required
     /// here` note (spec/sema-class.md §4.5) goes first, as the innermost
     /// code-synthesis context.
+    pub fn emit(&self, d: Diag) {
+        self.emit_held_or_not(d, false);
+    }
+
+    /// Emits the fatal error `d` that stops instantiation (the depth
+    /// limit) as [`Sema::emit`] does, notes and all, except that nothing
+    /// holds it back: not the request to drop the next error
+    /// (`suppress_next_error`, which it spends) nor a capture, several of
+    /// which are never emitted. Instantiation stops after it
+    /// unconditionally, so the engine must have it (spec/driver.md
+    /// "Front-end library entry", WP-5444).
+    pub(crate) fn emit_stopping_fatal(&self, d: Diag) {
+        self.emit_held_or_not(d, true);
+    }
+
+    /// [`Sema::emit`]; `unheld`: [`Sema::emit_stopping_fatal`].
     #[allow(clippy::too_many_lines, reason = "every emission step in order, one pass")]
-    pub fn emit(&self, mut d: Diag) {
+    fn emit_held_or_not(&self, mut d: Diag, unheld: bool) {
         // Clang classifies substitution failures before diagnostic
         // suppression. Outside that path, __extension__ silences only
         // extensions disabled by default, even if flags enable them.
@@ -2274,10 +2290,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // The error `incomplete_note` asked to drop is this one, also when
         // a capture would hold it: held, the request would outlive it and
         // drop the next error printed, perhaps the only one (WP-3283).
-        if self.inst.suppress_next_error.replace(false) {
+        if self.inst.suppress_next_error.replace(false) && !unheld {
             return;
         }
-        if let Some(c) = self.diag_capture.borrow_mut().as_mut()
+        if !unheld
+            && let Some(c) = self.diag_capture.borrow_mut().as_mut()
             && self.capture_holds(c)
         {
             // The frames it is emitted under now, not those of its

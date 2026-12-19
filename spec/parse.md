@@ -1045,6 +1045,69 @@ the first lex in a skipped group and at a split `>>`).
   opening and reference forms including C++26 `^^` reflections/splices,
   and all §4.3 refusal rules).
 
+### 2.8 What a fatal error stopped (`ParsedTu::stop`, WP-5444)
+- After a fatal error the token source returns `Eof` (§2.1), the parser's
+  stack guard returns `Eof` from its halt, and instantiation stops
+  (`Sema::instantiation_stopped`). `ParsedTu::stop: Option<UnitStop>` says
+  what that stopped: `None` when no fatal error was emitted; otherwise
+  `UnitStop { in_parse, instantiation_cut }`.
+- `in_parse`: the fatal error came before the end of the unit's parse
+  (read at the start of `end_translation_unit`): the rest of the input was
+  never preprocessed or parsed. `false`: the whole input was parsed and
+  the fatal error came in the end-of-unit work (or a self-check after it).
+- `instantiation_cut`: the fatal error came before the end-of-unit
+  instantiations (`end_of_tu_instantiations`, [temp.point]/7) finished:
+  in the parse or during them. Every cut in the parse sets it, also with
+  nothing queued for the end of the unit then: instantiation stops at the
+  fatal error, so an instantiation in progress is cut, and a
+  specialization that the text after the fatal error, or the drain, would
+  have instantiated is missing; what instantiation records is incomplete
+  for every site of the unit, before the fatal error too. `false` only for
+  a fatal error after the drain (a self-check), when nothing
+  instantiation-derived can be missing.
+- Where the fatal error was reported is the engine's
+  (`DiagEngine::fatal_stop`, spec/diag.md §7.2). The library entry joins
+  the two into `FrontEndReport::unit_end` (spec/driver.md "Front-end
+  library entry").
+- `instantiation_cut` is read right after the end-of-unit instantiations,
+  before `act_on_end_of_translation_unit` (whose self-checks can emit a
+  fatal error that cuts no instantiation).
+- Every instantiation stop is a fatal error on the engine: the depth
+  limit's diagnostic is emitted on the engine directly, past every hold
+  of `Sema::emit` (`Sema::emit_stopping_fatal`), and at the end of the
+  unit `Sema::report_unreported_instantiation_stop` checks that a stop
+  has its fatal error (a debug assertion; a release build emits the fatal
+  diagnostic then, without a location). So `stop` is `Some` whenever
+  instantiation stopped.
+- The halt of the stack guard also marks the preprocessing record stopped
+  early (`Preprocessor::note_stopped_early`, spec/pp.md "Preprocessing
+  record"), as the token source does at a fatal error.
+- Tests: `kiln_driver/tests/front_end_cut_short.rs`.
+
+### 2.9 The tables at a fatal error (WP-5444)
+- The parser cuts nothing. A fatal error drops every later diagnostic,
+  but the parse does not end at it: the constructs open at it still
+  finish (their end actions record rows: a declaration's extent row is
+  completed, a function's body ends), the outermost class open at it is
+  completed and its late-parsed parts are replayed from their saved
+  tokens (member function bodies, default arguments, default member
+  initializers, noexcept-specifications, ctor-initializers), and the
+  tokens already in the lookahead window are parsed. Each of these
+  records rows, and builds declarations, with its diagnostics dropped.
+- So when `ParsedTu::stop` is `Some` (§2.8), the per-site tables (the
+  written-reference table and its keys, the declaration and clause
+  extents, the odr-use records, the exact-path logs, and the AST they
+  index) mix what was recorded before the fatal error with what was
+  recorded after it, and are not the unit's. A consumer must not read
+  them as verdicts then. The library entry withholds such a unit
+  (spec/driver.md "Front-end library entry": the closure is not called
+  unless the caller opts in with `call_on_cut_short`). The preprocessor's
+  tables (the preprocessing record, the lookup log, the consulted files)
+  stop where the preprocessor stopped (§2.1), and the record says it
+  stopped early.
+- The command-line dumps print the tables as they are (they are not
+  gated): `kiln_driver/tests/front_end_cut_rows.rs`.
+
 ## 3. Parser core (`parser.rs`)
 - **Token access:**
   - `tok`, `peek`, `bump`, `at(p)`, `at_kw(k)`, `eat`, `eat_kw`

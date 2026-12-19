@@ -24,6 +24,8 @@
 //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
+//! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
+//! | `formed.max_decl` | rebuilt from `formed.classes` |
 //! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
@@ -49,6 +51,7 @@ use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::formed::FormedTable;
 use super::made_by::MadeBy;
 use super::search::SearchTable;
 use super::template_id::TemplateIdTable;
@@ -106,6 +109,14 @@ pub struct WrittenRefsSection {
     /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
     /// `primary < companion` (§18.4, WP-4721).
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The class or alias template-id rows, one bit per row (bit `i` of
+    /// word `i / 64`, no trailing zero word; §18.12.10 (b), WP-5450).
+    formed_rows: Vec<u64>,
+    /// The class or enumeration each formed, strictly sorted by row.
+    formed_classes: Vec<(WrittenRefId, DeclId)>,
+    /// The rows that formed no class (0) or failed (1), strictly sorted
+    /// by row. A marked row in neither list formed a dependent type.
+    formed_reasons: Vec<(WrittenRefId, u8)>,
     found_rows: Vec<(WrittenRefId, FoundSetId)>,
     found_sets: Vec<FoundSetRec>,
     found_decls: Vec<FoundDecl>,
@@ -386,6 +397,9 @@ impl WrittenRefs {
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
+            formed_rows: self.formed.rows.clone(),
+            formed_classes: self.formed.classes.clone(),
+            formed_reasons: self.formed.reasons.clone(),
             found_rows: self.found_rows.clone(),
             found_sets: self.found_sets.clone(),
             found_decls: self.found_decls.clone(),
@@ -1160,7 +1174,7 @@ impl WrittenRefs {
         clippy::too_many_lines,
         reason = "validates and constructs every main WrittenRefs field"
     )]
-    fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
+    fn from_section_main(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let n = s.entries.len();
         let entry_ok = |id: WrittenRefId| id.index() < n;
         let set_ok =
@@ -1171,6 +1185,12 @@ impl WrittenRefs {
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
+        let formed = FormedTable::from_section(
+            std::mem::take(&mut s.formed_rows),
+            std::mem::take(&mut s.formed_classes),
+            std::mem::take(&mut s.formed_reasons),
+            &s.entries,
+        )?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
@@ -1266,6 +1286,7 @@ impl WrittenRefs {
             unrecorded: s.unrecorded,
             leads: s.leads,
             dtor_companions: s.dtor_companions,
+            formed,
             groups: s.groups,
             group_decls: s.group_decls,
             token_less: s.token_less,
@@ -4011,6 +4032,75 @@ mod tests {
             let (mut back, _) = ast_with_reference_directives();
             assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
         }
+    }
+
+    /// spec/ast.md §18.12.10 (b) (WP-5450): the formed-type record is
+    /// written only for rows of a role that carries a template-id, a second
+    /// write replaces the first, an in-place write to the row answers
+    /// `Dependent` (never a key, never "no template-id"), a rollback drops
+    /// the rows after the mark and the classes declared after it, and a
+    /// snapshot round trips and is validated.
+    #[test]
+    fn formed_records_follow_rollback_drop_and_validate() {
+        use crate::written_refs::FormedType as F;
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let later = DeclId::new(tu.index() + 1);
+        let decls = ast.decls.len();
+        let refs = &mut ast.written_refs;
+        let tmpl = WrittenRef { role: RefRole::Template, ..entry(RefQualifier::NONE) };
+        refs.note_formed(WrittenRefId::from_index(0), F::Class(tu));
+        assert!(refs.formed_mem_row().is_none());
+        refs.set_on(true);
+        let expr = refs.push(entry(RefQualifier::NONE)).unwrap();
+        let [a, b, c, d] = [(); 4].map(|()| refs.push(tmpl).unwrap());
+        refs.note_formed(expr, F::Class(tu));
+        assert_eq!(refs.formed(expr), None, "an expression row carries no template-id");
+        refs.note_formed(a, F::Class(tu));
+        refs.note_formed(b, F::Dependent);
+        refs.note_formed(c, F::Failed);
+        refs.note_formed(d, F::Failed);
+        refs.note_formed(d, F::NoClass);
+        let all = |r: &WrittenRefs| r.formed_rows().collect::<Vec<_>>();
+        let want = [(a, F::Class(tu)), (b, F::Dependent), (c, F::Failed), (d, F::NoClass)];
+        assert_eq!(all(refs), want);
+        assert_eq!(refs.formed_mem_row().unwrap().count, 4);
+
+        let section = refs.section();
+        let restored = WrittenRefs::from_section(section.clone(), true).unwrap();
+        assert_eq!(all(&restored), want);
+        let check_bad = |why: &str, corrupt: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = section.clone();
+            corrupt(&mut bad);
+            assert!(WrittenRefs::from_section(bad, true).is_err(), "accepted: {why}");
+        };
+        check_bad("a bit past the rows", &|s| s.formed_rows[0] |= 1 << 40);
+        check_bad("a trailing zero word", &|s| s.formed_rows.push(0));
+        check_bad("a bit on a row of another role", &|s| s.formed_rows[0] |= 1);
+        check_bad("a class on an unmarked row", &|s| s.formed_classes.insert(0, (expr, tu)));
+        check_bad("a reason on a class row", &|s| s.formed_reasons.insert(0, (a, 0)));
+        check_bad("an unknown reason", &|s| s.formed_reasons[0].1 = 7);
+        check_bad("reasons out of order", &|s| s.formed_reasons.swap(0, 1));
+
+        // The drop path: an in-place write to the row.
+        refs.set_target(a, Some(tu), None, 0);
+        assert_eq!(refs.formed(a), Some(F::Dependent));
+        refs.note_formed(a, F::Class(tu));
+        refs.set_role(a, RefRole::Base);
+        assert_eq!(refs.formed(a), Some(F::Class(tu)), "a base keeps the record");
+
+        // Rollback: rows after the mark, and classes declared after it.
+        let mark = refs.mark(decls);
+        let late = refs.push(tmpl).unwrap();
+        refs.note_formed(late, F::Class(tu));
+        refs.note_formed(a, F::Class(later));
+        refs.truncate(mark);
+        assert_eq!(refs.formed(a), Some(F::Dependent), "a class declared after the mark");
+        assert_eq!(refs.formed(d), Some(F::NoClass));
+        let reused = refs.push(entry(RefQualifier::NONE)).unwrap();
+        assert_eq!(reused, late);
+        assert_eq!(refs.formed(reused), None, "a stale record after rollback");
+        assert!(WrittenRefs::from_section(refs.section(), true).is_ok());
     }
 
     #[test]

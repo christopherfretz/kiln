@@ -2359,6 +2359,189 @@ entries whose lazy loader failed when the run read them (with the error
 text, in the order read): such a file is not found in the run, so a run
 with any is void. There is no command-line flag for an overlay.
 
+`error_limit` (WP-5444, an `Option<u32>`, default `None`) is the
+unit's error limit (spec/diag.md §7.3): `None` keeps the command line's
+`-ferror-limit=` (the driver's default 19 without one), `Some(0)` is no
+limit, `Some(n)` is `-ferror-limit=n`. When set it wins over a
+`-ferror-limit=` of the command line: the entry appends
+`-ferror-limit=<n>` after the command line's diagnostic options, and the
+last one wins, for the driver's engine and the job's alike. A caller
+that sets nothing, and the `kiln` executable, are unchanged. Tests:
+`front_end_cut_short.rs` `default_limit_cuts_at_the_twentieth_error`,
+`unlimited_is_complete_with_every_row`,
+`option_wins_over_the_command_line_limit`.
+
+`FrontEndReport::unit_end` (WP-5444, a `UnitEnd`, `#[non_exhaustive]`)
+says how far the run processed its unit, so that a caller never reads
+"no row and no error" at a site the unit never reached as a verdict:
+
+- `Complete`: the parser read the whole input, the end-of-unit
+  instantiations ran to completion, no fatal error was emitted and no
+  overlay loader failed.
+- `NotParsed`: no parse started, whatever the reason (the driver refused
+  the command line, or the job stopped before parsing: an input that
+  cannot be read, an unsupported target); `value` is `None`. Such a
+  report may carry a fatal record of the job's engine, from the job's
+  routes that stop before the parse (`front_end_withheld.rs`
+  `not_parsed_*`, each through the withhold rule):
+
+  | Route | Fatal record | `overlay_failures` |
+  |---|---|---|
+  | source text given as a module file (`m.pcm` holding `int a;`) | `pp_not_module_file` | empty |
+  | the main file is a directory | `drv_cannot_read_input` | empty |
+  | a header unit not found (`-fmodule-header=user -xc++-header nope.h`) | `drv_module_header_not_found` | empty |
+  | the main file's overlay loader fails | `drv_cannot_read_input` | 1 entry |
+
+  and a main file that does not exist is reported by the driver's engine,
+  with no fatal record (`value_exactly_when_complete`). A main file whose
+  overlay loader fails stays `NotParsed`: the parse never started, so
+  `OverlayLoad` (a cause of a parsed unit cut short) does not apply.
+  `std_config`'s report says `NotParsed` too, and is the one exception to
+  A1 below: it parses no unit, and its value is the configuration
+  (`Some(config)`); `into_value` on it returns `Err(Withheld::NotParsed)`,
+  so a caller reads `value` there.
+- `CutShort(CutShort { cause, at, instantiation_cut })`
+  (`#[non_exhaustive]`): the unit was not processed to its end.
+  - `cause` (`CutCause`): `ErrorLimit { error }` (the limit was reached:
+    `error` is the id of the error that `diag_too_many_errors` replaced);
+    `Fatal(id)` (any other fatal diagnostic, by id); `OverlayLoad` (an
+    overlay entry's loader failed, `overlay_failures` non-empty: the run
+    did not read the caller's tree, so it is void whatever else happened;
+    among the causes of a unit cut short this one wins over the others.
+    It is a rule among `CutShort` causes only: a main file whose loader
+    failed leaves the unit `NotParsed`).
+  - `at` (`CutPoint`): `At(PhysicalLoc)`, the physical file and byte
+    offset (unaffected by `#line`) at which the unit stopped: where the
+    fatal diagnostic was reported, or, for the error limit, where the
+    error that reached it was (the fatal itself has no location); inside
+    a macro expansion, the outermost expansion's site. The parser reads
+    nothing after it. It is informational: no site is ordered against
+    it (no order relates positions in different files). `EndOfUnit`: the whole input was parsed and the fatal error
+    came in the end-of-unit work (the pending instantiations, their
+    checks). `Unlocated`: no position can be given (the fatal diagnostic
+    has no physical location, such as a `-include` that is not found,
+    which stops the unit before its first token; a buffer the compiler
+    built; ambiguous candidates), and always with `OverlayLoad`.
+  - `instantiation_cut`: the fatal error came before the end-of-unit
+    instantiations ([temp.point]/7) finished: on every cut in the parse
+    (`At` and `Unlocated`) and on a cut in the drain. Only a fatal error
+    after the drain (a self-check) leaves it `false` (`kiln_parse::UnitStop`,
+    spec/parse.md §2.8).
+
+The withhold rule (WP-5444). A unit that was not processed to its end is
+not handed out: nothing per site of it is a verdict, so the entry gives
+the caller none.
+
+- **A1**: `report.value` is `Some` if and only if `unit_end` is
+  `Complete` (a `debug_assert` checks it once `unit_end` is final).
+- **A2**: on a unit that is not `Complete` the closure is not called; no
+  `FrontEnd` exists for it. `unit_end` is computed before the closure
+  would run, overlay loader failures included, and is final after it: a
+  loader that fails while the closure reads a file (after the parse)
+  turns the unit into `CutShort(OverlayLoad)` and its value is dropped.
+- **A3**: such a report carries only `unit_end`, `diagnostics`,
+  `first_error`, the counts (`errors`, `warnings`, `fatal`,
+  `driver_errors`) and `overlay_failures`.
+- **A4**: the records before the fatal record are exactly those the same
+  unit without the fatal reports before that moment, in sink order, and
+  the fatal record is the job engine's last record (a fatal diagnostic is
+  never held, and everything after it is dropped: spec/diag.md §7.2). Its
+  limits: nothing is said about source positions (a record before the
+  fatal may be located after it, a header read twice, and a site before
+  it may have its diagnostic only later, from the end of its enclosing
+  construct); diagnostics held at that moment (speculative typo
+  correction, spec/diag.md "Held diagnostics") are not reported; and the
+  records of the driver's own engine come before the job's.
+- **A5**: (i) `Complete` implies that no fatal record of the job's engine
+  is in `report.diagnostics` and that `overlay_failures` is empty: no unit
+  stops early and reads `Complete`. (ii) For a unit that was parsed
+  (`unit_end` is not `NotParsed`), `CutShort` if and only if a fatal
+  record of the job's engine is in `report.diagnostics` or
+  `overlay_failures` is non-empty. `NotParsed` if and only if no parse
+  started; a `NotParsed` report may carry a job fatal (the four routes
+  listed under `NotParsed` above), so "a fatal record, hence cut short"
+  holds only once the unit was parsed.
+
+`FrontEndReport::into_value(self) -> Result<R, Withheld>` gives the value
+of a `Complete` unit, else `Withheld::CutShort(CutShort)` or
+`Withheld::NotParsed` (`#[non_exhaustive]`).
+
+`FrontEndOptions::call_on_cut_short` (default `false`) calls the closure
+on a unit cut short too; `FrontEnd::unit_end` then says so, and the value
+is kept (`into_value` still gives `Withheld::CutShort`). Nothing is
+promised about such a unit's tables beyond the preprocessing record's
+stopped-early answers (WP-5422) and the queries that refuse a unit cut
+short by their own rule (`first_stay_declaration` answers `Unknown`): the
+parse goes on after a fatal error with every diagnostic dropped (the
+constructs open at it finish, a class open at it is completed and its
+late-parsed parts replayed, the tokens read ahead are parsed), so its
+tables, its AST and every query over them mix rows recorded before the
+fatal error with rows recorded after it. `run_exact_path` forces the
+option off for its second run, whatever the caller set: that run is
+judged only when complete. A `Complete` unit is unchanged by the option,
+every table byte for byte.
+
+The `kiln` executable's dumps (`-fkiln-dump-*`) are not gated: they print
+a unit cut short as before (`front_end_cut_rows.rs`
+`command_line_dumps_of_a_cut_unit_are_unchanged`).
+
+Tests: `front_end_withheld.rs` (A1 for every cause and `NotParsed`,
+`into_value`, `std_config`'s exception, the four job routes that stop
+before the parse, a loader failing under `__has_include` only, units
+stopped inside an open declaration, the round-3 repro sources of a fatal
+error inside an open declaration on the default-limit, `-Wfatal-errors`
+and preprocessor routes, the option, `run_exact_path`'s second run, A4 on
+each route, and the cut-everywhere property: a missing `#include` at the
+insertion points of small units, a unit's header included, against the
+twin with the header present and empty, the error limit at every count,
+the template depth from 1 to 8); `front_end_cut_short.rs` (the cause and the point of each
+path, each withheld with its fatal record last).
+
+Every path that stops a unit early goes through the job engine's first
+fatal diagnostic (spec/diag.md §7.2), which `DiagEngine::fatal_stop`
+records with its location (`kiln_diag::FatalStop`), or through the
+overlay:
+
+| path | cause | `at` | test (`front_end_cut_short.rs`; `front_end_withheld.rs`) |
+|---|---|---|---|
+| the error limit (spec/diag.md §7.3) | `ErrorLimit` | the error that reached it | `default_limit_cuts_at_the_twentieth_error`, `option_wins_over_the_command_line_limit`, `cut_inside_a_macro_is_at_the_expansion`; `a4_error_limit` |
+| a fatal preprocessor error mid-file: a missing `#include` (`pp_file_not_found`), a module file that cannot be used (`pp_module_*`), `pp_include_unsupported`, `pp_header_unit_conflicting_inputs` | `Fatal` | the directive, in the file that holds it | `missing_include_mid_file_is_a_fatal_at_the_directive`, `fatal_inside_a_header_is_located_in_the_header`; `a4_missing_include` |
+| a fatal before the first token (a `-include` not found) | `Fatal` | `Unlocated` | `locationless_fatal_is_unlocated` |
+| the parser's stack guard (`sema_stack_exhausted`; the parser reads only `Eof` from then on) | `Fatal` | the construct that exhausted it | `parser_stack_guard_is_a_fatal_there` |
+| instantiation during the parse: the depth limit (`sema_template_recursion_depth`), the instantiation stack guard (`sema_stack_exhausted`), `sema_too_many_reflections` outside a SFINAE context | `Fatal` | the point of instantiation | `depth_limit_in_the_parse_is_a_fatal_there`; `a4_depth_in_the_parse` |
+| the same in the end-of-unit instantiations | `Fatal` | `EndOfUnit` | `depth_limit_in_the_drain_is_end_of_unit`; `a4_depth_in_the_drain` |
+| an error made fatal (`-Wfatal-errors`, `#pragma clang diagnostic fatal`), also one after the drain (`instantiation_cut` false) | `Fatal(<the error's id>)` | the error | `fatal_errors_flag_is_a_fatal_of_the_error`, `fatal_after_the_drain_does_not_cut_instantiation`; `a4_fatal_errors` |
+| an overlay loader failure (a fatal `pp_file_not_found` through `#include`, no diagnostic through `__has_include` / `__has_embed`), during the parse or while the closure reads | `OverlayLoad` | `Unlocated` | `overlay_loader_failure_voids_the_unit`; `loader_failing_under_has_include_calls_nothing` |
+
+The depth limit stops instantiation whatever becomes of its diagnostic,
+so its fatal error is emitted on the engine directly, past every hold of
+sema (a capture whose diagnostics are never emitted, a suppressed next
+error); the instantiation stack guard emits on the engine too. At the end
+of the unit, an instantiation stop with no fatal error on the engine is a
+bug: a `debug_assert` fires, and a release build emits the fatal
+diagnostic then, without a location, so the unit is still cut short.
+`sema_too_many_reflections` inside a SFINAE context is a substitution
+failure, not a stop: it sets no stop flag and cuts nothing.
+
+With the limit unlimited nothing else stops a unit early: error recovery
+skips tokens within a construct and goes on parsing (the unit has errors,
+which the written-reference table's own rule covers), an inclusion nested
+too deeply (`pp_include_nested_too_deeply`) and `#error` are errors that
+stop nothing, a constant evaluation over its limits fails that evaluation
+only, and a panic is `FrontEndError::Panicked` (no report). Every fatal
+diagnostic stops the unit (diagnostics are dropped from then on, the
+parser stops reading tokens, instantiation stops), so every fatal one is
+in the table above.
+
+The preprocessing record's `PpRecord::stopped_early()` (WP-5422,
+spec/pp.md "Preprocessing record") is the record's view of the same stop:
+it is set when the parser stops reading tokens at a fatal error, the
+parser's stack guard included (WP-5444), so the record does not show the
+rest of the input. A unit whose record stopped early is always cut short
+(`At` or `Unlocated`); the converse does not hold: `EndOfUnit` (the
+parser had read every token), a fatal error after the last token was
+read, and `OverlayLoad` leave the record whole.
+
 `front_end::std_config(std, options)` returns
 `Result<FrontEndReport<JobConfig>, FrontEndError>`: the configuration the
 driver builds for `kiln++ -fsyntax-only -std=<std>` with no other flag

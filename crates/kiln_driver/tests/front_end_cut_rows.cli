@@ -1,0 +1,99 @@
+=== limit.cpp rc=1
+--- stdout
+3:31-3:32  type  'T' -> T@3:17 in=A::t@3:33
+6:15-6:20  base  'Other' -> Other@4:8 in=Late@6:8
+19:3-19:10  type  'gone_t1' -> (unresolved) in=Late::bad1@19:11
+20:3-20:10  type  'gone_t2' -> (unresolved) in=Late::bad2@20:11
+16:26-16:29  expr  'g_v' -> g_v@1:5 in=p@16:22
+17:40-17:43  expr  'g_v' -> g_v@1:5 in=Late::noexcept_fn@17:8
+7:24-7:29  type  'Other' -> Other@4:8 found=Other@4:8 in=Late::nsdmi_m@7:7 how=injected
+7:33-7:36  expr  'g_v' -> g_v@1:5 in=Late::nsdmi_m@7:7
+9:9-9:12  expr  'g_v' -> g_v@1:5 in=Late::body_fn@8:8
+10:7-10:8  template  'A' -> A@3:27 in=Late::split_x@10:15
+10:5-10:6  template  'A' -> A@3:27 in=Late::split_x@10:15
+11:25-11:35  expr  'odr_body_v' -> odr_body_v@2:5 in=Late::local_in_body@11:9
+14:26-14:31  type  'Other' -> Other@4:8 found=Other@4:8 in=static_assert@14:5 how=injected
+18:12-18:17  mem-init  'Other' -> Other@4:8 found=Other@4:8 in=Late::Late@18:3 how=injected
+18:21-18:28  mem-init  'nsdmi_m' -> Late::nsdmi_m@7:7 in=Late::Late@18:3
+18:29-18:32  expr  'g_v' -> g_v@1:5 in=Late::Late@18:3
+token-less  7:31  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
+token-less  7:33  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
+token-less  9:9  builtin-conversion -> (builtin) in=Late::body_fn@8:8 how=builtin
+token-less  13:38  builtin-conversion -> (builtin) in=static_assert@13:5 how=builtin
+token-less  14:36  builtin-conversion -> (builtin) in=static_assert@14:5 how=builtin
+Var 'g_v'  full=1:1-1:13 ; own=1:5-1:12 name=1:5-1:8 'g_v' specs-end=1:4
+Var 'odr_body_v'  full=2:1-2:20 ; own=2:5-2:19 name=2:5-2:15 'odr_body_v' specs-end=2:4
+TemplateTypeParm 'T'  full=3:11-3:18 - name=3:17-3:18 'T'
+CXXRecord 'A'  full=3:1-3:38 ; own=3:20-3:37 name=3:27-3:28 'A' body=3:29-3:37
+ClassTemplate 'A'  full=3:1-3:38 ; own=3:20-3:37 name=3:27-3:28 'A' body=3:29-3:37
+Field 'A::t'  full=3:31-3:35 ; own=3:33-3:34 name=3:33-3:34 't' specs-end=3:32
+CXXRecord 'Other'  full=4:1-4:28 ; own=4:1-4:27 name=4:8-4:13 'Other' body=4:14-4:27
+Field 'Other::a'  full=4:16-4:25 ; own=4:20-4:21 name=4:20-4:21 'a' specs-end=4:19
+Field 'Other::b'  full=4:16-4:25 ; own=4:23-4:24 name=4:23-4:24 'b' specs-end=4:19
+CXXRecord 'Late'  full=6:1-20:15 - name=6:8-6:12 'Late' body=6:21-20:15
+Field 'Late::nsdmi_m'  full=7:3-7:37 ; own=7:7-7:36 name=7:7-7:14 'nsdmi_m' specs-end=7:6
+CXXMethod 'Late::body_fn'  full=8:3-15:4 } own=8:8-15:4 name=8:8-8:15 'body_fn' body=8:18-15:4 specs-end=8:7
+ParmVar 'p'  full=16:18-16:29 - own=16:22-16:29 name=16:22-16:23 'p' specs-end=16:21
+CXXMethod 'Late::defarg_fn'  full=16:3-16:31 ; own=16:8-16:30 name=16:8-16:17 'defarg_fn' specs-end=16:7
+CXXMethod 'Late::noexcept_fn'  full=17:3-17:46 ; own=17:8-17:45 name=17:8-17:19 'noexcept_fn' specs-end=17:7
+CXXConstructor 'Late::Late'  full=18:3-18:36 } name=18:3-18:7 'Late' body=18:10-18:36
+Field 'Late::bad1'  full=19:3-19:16 ; own=19:11-19:15 name=19:11-19:15 'bad1' specs-end=19:10
+Field 'Late::bad2'  full=20:3-20:15 - own=20:11-20:15 name=20:11-20:15 'bad2' specs-end=20:10
+Var 'Late::split_x'  full=10:5-10:23 ; own=10:15-10:22 name=10:15-10:22 'split_x' specs-end=10:14
+Var 'Late::local_in_body'  full=11:5-11:47 ; own=11:9-<scratch space>:1:3 name=11:9-11:22 'local_in_body' specs-end=11:8
+Var 'Late::fn'  full=12:5-12:31 ; own=12:16-12:30 name=12:17-12:19 'fn' specs-end=12:15
+StaticAssert 'Late::(anonymous)'  full=13:5-13:41 ;
+StaticAssert 'Late::(anonymous)'  full=14:5-14:39 ;
+--- stderr
+DIR/limit.cpp:19:3: error: unknown type name 'gone_t1'
+   19 |   gone_t1 bad1;
+      |   ^
+fatal error: too many errors emitted, stopping now [-ferror-limit=]
+2 errors generated.
+=== fatal.cpp rc=1
+--- stdout
+3:31-3:32  type  'T' -> T@3:17 in=A::t@3:33
+6:15-6:20  base  'Other' -> Other@4:8 in=Late@6:8
+16:26-16:29  expr  'g_v' -> g_v@1:5 in=p@16:22
+17:40-17:43  expr  'g_v' -> g_v@1:5 in=Late::noexcept_fn@17:8
+7:24-7:29  type  'Other' -> Other@4:8 found=Other@4:8 in=Late::nsdmi_m@7:7 how=injected
+7:33-7:36  expr  'g_v' -> g_v@1:5 in=Late::nsdmi_m@7:7
+9:9-9:12  expr  'g_v' -> g_v@1:5 in=Late::body_fn@8:8
+10:7-10:8  template  'A' -> A@3:27 in=Late::split_x@10:15
+10:5-10:6  template  'A' -> A@3:27 in=Late::split_x@10:15
+11:25-11:35  expr  'odr_body_v' -> odr_body_v@2:5 in=Late::local_in_body@11:9
+14:26-14:31  type  'Other' -> Other@4:8 found=Other@4:8 in=static_assert@14:5 how=injected
+18:12-18:17  mem-init  'Other' -> Other@4:8 found=Other@4:8 in=Late::Late@18:3 how=injected
+18:21-18:28  mem-init  'nsdmi_m' -> Late::nsdmi_m@7:7 in=Late::Late@18:3
+18:29-18:32  expr  'g_v' -> g_v@1:5 in=Late::Late@18:3
+token-less  7:31  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
+token-less  7:33  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
+token-less  9:9  builtin-conversion -> (builtin) in=Late::body_fn@8:8 how=builtin
+token-less  13:38  builtin-conversion -> (builtin) in=static_assert@13:5 how=builtin
+token-less  14:36  builtin-conversion -> (builtin) in=static_assert@14:5 how=builtin
+Var 'g_v'  full=1:1-1:13 ; own=1:5-1:12 name=1:5-1:8 'g_v' specs-end=1:4
+Var 'odr_body_v'  full=2:1-2:20 ; own=2:5-2:19 name=2:5-2:15 'odr_body_v' specs-end=2:4
+TemplateTypeParm 'T'  full=3:11-3:18 - name=3:17-3:18 'T'
+CXXRecord 'A'  full=3:1-3:38 ; own=3:20-3:37 name=3:27-3:28 'A' body=3:29-3:37
+ClassTemplate 'A'  full=3:1-3:38 ; own=3:20-3:37 name=3:27-3:28 'A' body=3:29-3:37
+Field 'A::t'  full=3:31-3:35 ; own=3:33-3:34 name=3:33-3:34 't' specs-end=3:32
+CXXRecord 'Other'  full=4:1-4:28 ; own=4:1-4:27 name=4:8-4:13 'Other' body=4:14-4:27
+Field 'Other::a'  full=4:16-4:25 ; own=4:20-4:21 name=4:20-4:21 'a' specs-end=4:19
+Field 'Other::b'  full=4:16-4:25 ; own=4:23-4:24 name=4:23-4:24 'b' specs-end=4:19
+CXXRecord 'Late'  full=6:1-20:6 - name=6:8-6:12 'Late' body=6:21-20:6
+Field 'Late::nsdmi_m'  full=7:3-7:37 ; own=7:7-7:36 name=7:7-7:14 'nsdmi_m' specs-end=7:6
+CXXMethod 'Late::body_fn'  full=8:3-15:4 } own=8:8-15:4 name=8:8-8:15 'body_fn' body=8:18-15:4 specs-end=8:7
+ParmVar 'p'  full=16:18-16:29 - own=16:22-16:29 name=16:22-16:23 'p' specs-end=16:21
+CXXMethod 'Late::defarg_fn'  full=16:3-16:31 ; own=16:8-16:30 name=16:8-16:17 'defarg_fn' specs-end=16:7
+CXXMethod 'Late::noexcept_fn'  full=17:3-17:46 ; own=17:8-17:45 name=17:8-17:19 'noexcept_fn' specs-end=17:7
+CXXConstructor 'Late::Late'  full=18:3-18:36 } name=18:3-18:7 'Late' body=18:10-18:36
+Var 'Late::split_x'  full=10:5-10:23 ; own=10:15-10:22 name=10:15-10:22 'split_x' specs-end=10:14
+Var 'Late::local_in_body'  full=11:5-11:47 ; own=11:9-<scratch space>:1:3 name=11:9-11:22 'local_in_body' specs-end=11:8
+Var 'Late::fn'  full=12:5-12:31 ; own=12:16-12:30 name=12:17-12:19 'fn' specs-end=12:15
+StaticAssert 'Late::(anonymous)'  full=13:5-13:41 ;
+StaticAssert 'Late::(anonymous)'  full=14:5-14:39 ;
+--- stderr
+DIR/fatal.cpp:19:10: fatal error: 'nope.h' file not found
+   19 | #include "nope.h"
+      |          ^
+1 error generated.

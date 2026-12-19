@@ -596,6 +596,21 @@ fatal error never shows `-Werror` (clang prints
 Once any diagnostic is emitted at level Fatal, every later diagnostic is
 dropped, and `has_fatal()` is true. Components SHOULD poll `has_fatal()`
 to stop early.
+`fatal_stop()` (WP-5444) returns the first fatal diagnostic as a
+`FatalStop { id, limited, span }`: its id, and its span; for the error
+limit (§7.3) `id` is `diag_too_many_errors`, `limited` the id of the
+error it replaced and `span` that error's span (the fatal itself is
+printed without a location, unchanged). `None` while `has_fatal()` is
+false; a capture (spec/eval-session.md §7) restores it with the fatal
+flag. The front-end library entry reads it for its cut-short record
+(spec/driver.md "Front-end library entry").
+A fatal diagnostic is never held (§7.6): it reaches the
+sink at once, and the diagnostics held at that moment are dropped when
+their hold is released, as everything after a fatal one is. So the
+records before the fatal one are exactly those the same unit without it
+reports before that moment, in sink order, and the fatal record is the
+engine's last (the library entry's A4, spec/driver.md "Front-end library
+entry"; test: `engine.rs` `fatal_during_a_hold_drops_the_held_and_is_last`).
 
 ### 7.3 Error limit
 
@@ -723,6 +738,9 @@ see it); `drop_held(i)` discards held diagnostic `i` and un-counts it.
 ids. The user is Sema's clang 19 speculative typo correction
 (spec/sema.md "Clang 19 correction to the qualified function"), which
 drops the errors a failed speculation caused.
+A fatal diagnostic emitted during a hold is not held: it reaches the sink
+at once, and the diagnostics held then are dropped (released after it,
+they meet the fatal flag, §7.2, and are neither emitted nor counted).
 
 ### 7.7 Thread safety
 

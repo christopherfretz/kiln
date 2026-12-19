@@ -290,7 +290,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 223 (WP-5379) preserves attribute syntax on function declarations
 /// even when semantic analysis discarded the attribute. Older images cannot
 /// establish the absence of attributes on redeclarations.
-pub const IMAGE_VERSION: u32 = 223;
+/// Version 224 (WP-5450) carries the formed-type record of class and alias
+/// template-id rows (`formed`, after `declared`) in `refs`.
+pub const IMAGE_VERSION: u32 = 224;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

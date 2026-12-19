@@ -42,7 +42,8 @@ use crate::{Engines, EntryRules, SharedWriter};
 /// no preprocessing record, no written-reference table, no declaration-extent
 /// table (the namespace layout recorded when both are on), no static-initialization facts, no builtin-macro
 /// literal table, no token table, the process's working directory (read
-/// once), no overlay.
+/// once), no overlay, the command line's error limit, the closure not
+/// called on a unit cut short.
 #[non_exhaustive]
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools, reason = "independent switches")]
@@ -189,6 +190,21 @@ pub struct FrontEndOptions {
     /// refused (`drv_front_end_overlay_input`). `None` (or an empty
     /// overlay): the disk.
     pub overlay: Option<Arc<Overlay>>,
+    /// The unit's error limit (spec/driver.md "Front-end library entry",
+    /// WP-5444): `None` keeps the command line's `-ferror-limit=` (else
+    /// the driver's default, 19); `Some(0)` is no limit; `Some(n)` stops
+    /// the unit at its `n + 1`th error, as `-ferror-limit=n`. When set it
+    /// wins over a `-ferror-limit=` of the command line. Whether the unit
+    /// was cut short is [`FrontEndReport::unit_end`].
+    pub error_limit: Option<u32>,
+    /// Call the closure on a unit that was cut short too (spec/driver.md
+    /// "Front-end library entry", WP-5444). Off (the default): the closure
+    /// is called only on a [`UnitEnd::Complete`] unit, and the report's
+    /// `value` is `Some` exactly then. On: it is also called on a unit cut
+    /// short, with [`FrontEnd::unit_end`] saying so, and its value is kept;
+    /// nothing is promised about the tables it shows beyond the
+    /// preprocessing record's stopped-early answers (WP-5422).
+    pub call_on_cut_short: bool,
 }
 
 impl Default for FrontEndOptions {
@@ -219,6 +235,8 @@ impl Default for FrontEndOptions {
             consulted_bytes: false,
             working_directory: None,
             overlay: None,
+            error_limit: None,
+            call_on_cut_short: false,
         }
     }
 }
@@ -251,6 +269,8 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("consulted_bytes", &self.consulted_bytes)
             .field("working_directory", &self.working_directory)
             .field("overlay", &self.overlay)
+            .field("error_limit", &self.error_limit)
+            .field("call_on_cut_short", &self.call_on_cut_short)
             .finish()
     }
 }
@@ -324,6 +344,9 @@ pub struct FrontEnd<'r, 'sm> {
     pub(crate) args: &'r Args,
     /// Realized header search list identity ([`kiln_pp::SearchList::identity_text`]).
     pub(crate) search_identity: &'r str,
+    /// How far the unit got: [`UnitEnd::Complete`], unless
+    /// [`FrontEndOptions::call_on_cut_short`] is set (WP-5444).
+    pub unit_end: &'r UnitEnd,
 }
 
 impl std::fmt::Debug for FrontEnd<'_, '_> {
@@ -335,6 +358,7 @@ impl std::fmt::Debug for FrontEnd<'_, '_> {
             .field("token_table", &self.token_table.map(TokenTable::len))
             .field("consulted", &self.consulted)
             .field("lookups", &self.lookups.is_some())
+            .field("unit_end", &self.unit_end)
             .finish_non_exhaustive()
     }
 }
@@ -398,8 +422,19 @@ pub enum ConsultedKind {
 /// and excludes the worker CPU measurement.
 #[derive(Clone, Debug)]
 pub struct FrontEndReport<R> {
-    /// The closure's result. `None`: no parse happened (the driver
-    /// refused the command line, or the job stopped before parsing).
+    /// The closure's result: `Some` exactly when `unit_end` is
+    /// [`UnitEnd::Complete`] (spec/driver.md "Front-end library entry",
+    /// WP-5444). `None`: no parse happened (the driver refused the command
+    /// line, or the job stopped before parsing), or the unit was cut
+    /// short, when the closure is not called (unless
+    /// [`FrontEndOptions::call_on_cut_short`] is set). [`Self::into_value`]
+    /// says which.
+    ///
+    /// The one exception is [`std_config`]'s report: it parses no unit,
+    /// so its `unit_end` is [`UnitEnd::NotParsed`], and its value is the
+    /// configuration (`Some` unless the driver refused the standard or
+    /// the toolchain). [`Self::into_value`] on it returns
+    /// `Err(Withheld::NotParsed)`: read `value` there.
     pub value: Option<R>,
     /// Errors of the driver and of the job together (fatal errors
     /// included).
@@ -420,8 +455,15 @@ pub struct FrontEndReport<R> {
     /// ([`Overlay::replace_with`], [`Overlay::create_with`]) failed when
     /// this run read them, each with the loader's error text, in the
     /// order read. A file whose loader failed is not found in the run, so
-    /// a run with any is void: its diagnostics are not the tree's.
+    /// a run with any is void: its diagnostics are not the tree's. A
+    /// parsed unit with any is [`CutCause::OverlayLoad`]; a main file
+    /// whose loader failed leaves the unit [`UnitEnd::NotParsed`].
     pub overlay_failures: Vec<(PathBuf, String)>,
+    /// Whether the unit was processed to its end, and if not, where and
+    /// why it was cut short (spec/driver.md "Front-end library entry",
+    /// WP-5444). Only a [`UnitEnd::Complete`] unit has a value: nothing
+    /// per site of a unit cut short is handed out.
+    pub unit_end: UnitEnd,
     /// CPU nanoseconds charged to the Linux `kiln-front-end` worker since
     /// creation, sampled after compiler teardown and before thread exit.
     /// Zero when this call did not start a worker or its clock is unavailable.
@@ -438,10 +480,42 @@ impl<R: PartialEq> PartialEq for FrontEndReport<R> {
             && self.first_error == other.first_error
             && self.diagnostics == other.diagnostics
             && self.overlay_failures == other.overlay_failures
+            && self.unit_end == other.unit_end
     }
 }
 
 impl<R: Eq> Eq for FrontEndReport<R> {}
+
+impl<R> FrontEndReport<R> {
+    /// The closure's value of a [`UnitEnd::Complete`] unit, else why there
+    /// is none (spec/driver.md "Front-end library entry", WP-5444). With
+    /// [`FrontEndOptions::call_on_cut_short`] set, a unit cut short gives
+    /// [`Withheld::CutShort`] even though the closure was called.
+    ///
+    /// Not for [`std_config`]'s report, the one exception to "a value
+    /// exactly on a complete unit": its `unit_end` is
+    /// [`UnitEnd::NotParsed`], so this returns `Err(Withheld::NotParsed)`
+    /// even when it holds the configuration; read
+    /// [`FrontEndReport::value`] there.
+    pub fn into_value(self) -> Result<R, Withheld> {
+        match self.unit_end {
+            UnitEnd::Complete => self.value.ok_or(Withheld::NotParsed),
+            UnitEnd::CutShort(c) => Err(Withheld::CutShort(c)),
+            UnitEnd::NotParsed => Err(Withheld::NotParsed),
+        }
+    }
+}
+
+/// Why a report has no value ([`FrontEndReport::into_value`], WP-5444).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Withheld {
+    /// The unit was cut short ([`UnitEnd::CutShort`]): the closure was not
+    /// called.
+    CutShort(CutShort),
+    /// No unit was parsed ([`UnitEnd::NotParsed`]).
+    NotParsed,
+}
 
 /// The first error of a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -470,6 +544,119 @@ pub struct Position {
     pub line: u32,
     /// The column, from 1, in bytes.
     pub column: u32,
+}
+
+/// How far a run processed its unit ([`FrontEndReport::unit_end`],
+/// spec/driver.md "Front-end library entry", WP-5444).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnitEnd {
+    /// Processed to its end: the parser read the whole input, the
+    /// end-of-unit instantiations ran to completion, no fatal error was
+    /// emitted and no overlay loader failed. The only unit the closure
+    /// sees by default; every site has its verdict (errors and the
+    /// written-reference table's own gaps aside).
+    Complete,
+    /// Not processed to its end ([`CutShort`]): the closure was not
+    /// called, unless [`FrontEndOptions::call_on_cut_short`] is set.
+    CutShort(CutShort),
+    /// No unit was parsed, whatever the reason: the driver refused the
+    /// command line, or the job stopped before parsing (an unreadable
+    /// input, an unsupported target); the closure was not called. No site
+    /// has a verdict. The report may carry a fatal record of the job's
+    /// engine (spec/driver.md "Front-end library entry", WP-5444): source
+    /// text given as a module file (`pp_not_module_file`), a main file
+    /// that is a directory (`drv_cannot_read_input`), a header unit not
+    /// found (`drv_module_header_not_found`), and a main file whose
+    /// overlay loader failed (`drv_cannot_read_input`, with its entry in
+    /// [`FrontEndReport::overlay_failures`]: the unit stays `NotParsed`).
+    /// A missing main file is reported by the driver with no fatal record.
+    ///
+    /// So a fatal record or an overlay failure means "cut short" only for
+    /// a unit that was parsed: [`UnitEnd::Complete`] has neither, and a
+    /// parsed unit is [`UnitEnd::CutShort`] exactly when it has either.
+    NotParsed,
+}
+
+impl UnitEnd {
+    /// Whether the unit was processed to its end.
+    pub fn is_complete(&self) -> bool {
+        matches!(self, UnitEnd::Complete)
+    }
+
+    /// The cut-short record, when the unit was cut short.
+    pub fn cut_short(&self) -> Option<&CutShort> {
+        match self {
+            UnitEnd::CutShort(c) => Some(c),
+            UnitEnd::Complete | UnitEnd::NotParsed => None,
+        }
+    }
+}
+
+/// A unit that was not processed to its end ([`UnitEnd::CutShort`]).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutShort {
+    /// Why.
+    pub cause: CutCause,
+    /// Where the fatal error was reported, for the record: no rule orders
+    /// a site against it (positions in different files have no order),
+    /// and nothing per site of the unit is handed out
+    /// (spec/driver.md "Front-end library entry").
+    pub at: CutPoint,
+    /// The fatal error came before the end-of-unit instantiations
+    /// finished: on every cut in the parse and on a cut in the drain
+    /// ([`kiln_parse::UnitStop::instantiation_cut`]). With
+    /// [`FrontEndOptions::call_on_cut_short`], the rows and verdicts that
+    /// come from instantiation (per-specialization and substitution-key
+    /// rows, instantiation verdicts) are incomplete for every site.
+    pub instantiation_cut: bool,
+}
+
+/// Why a unit was cut short ([`CutShort::cause`]).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutCause {
+    /// The error limit ([`FrontEndOptions::error_limit`], `-ferror-limit=`)
+    /// was reached: the error that reached it (`error`, its id) was
+    /// replaced by the fatal `diag_too_many_errors`.
+    ErrorLimit {
+        /// The id of the error that reached the limit.
+        error: DiagId,
+    },
+    /// A fatal diagnostic, by id: a missing `#include` (`pp_file_not_found`),
+    /// a module file that cannot be used, the template instantiation depth
+    /// (`sema_template_recursion_depth`), the stack guard
+    /// (`sema_stack_exhausted`), an error made fatal by `-Wfatal-errors` or
+    /// `#pragma clang diagnostic fatal`.
+    Fatal(DiagId),
+    /// An overlay entry's loader failed ([`FrontEndReport::overlay_failures`]):
+    /// the run did not read the tree the caller described
+    /// ([`CutPoint::Unlocated`]). Among the causes of a parsed unit cut
+    /// short it wins over the others; a unit not parsed (the main file's
+    /// loader failed) stays [`UnitEnd::NotParsed`].
+    OverlayLoad,
+}
+
+/// Where parsing stopped ([`CutShort::at`]).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CutPoint {
+    /// The physical position (file and byte offset, unaffected by `#line`)
+    /// at which the unit stopped: where the fatal diagnostic was reported
+    /// or, for the error limit, the error that reached it; inside a macro
+    /// expansion, the outermost expansion's site. Informational: no site
+    /// is ordered against it.
+    At(PhysicalLoc),
+    /// The whole input was parsed; the fatal error came in the
+    /// end-of-unit work (instantiation, its checks), or after it.
+    /// [`CutShort::instantiation_cut`] says whether instantiation finished.
+    EndOfUnit,
+    /// No position can be given: the fatal diagnostic (or the error that
+    /// reached the limit) has no physical source location (a buffer the
+    /// compiler built, no location, ambiguous candidates), or the cause
+    /// voids the whole run ([`CutCause::OverlayLoad`]).
+    Unlocated,
 }
 
 /// Why [`run_front_end`] returned no report.
@@ -714,13 +901,25 @@ pub(crate) struct Hooks<'h> {
     /// `FrontEndOptions::token_table`.
     pub(crate) token_table: bool,
     error_diags: ErrorDiagLog,
+    /// `FrontEndOptions::call_on_cut_short`.
+    call_on_cut_short: bool,
+    /// Set when the unit is parsed: how far it got, with the overlay
+    /// loaders that failed by then (`FrontEndReport::unit_end`, WP-5444).
+    unit_end: Option<UnitEnd>,
     see: &'h mut dyn FnMut(&FrontEnd<'_, '_>),
 }
 
 impl Hooks<'_> {
     /// Calls the closure on `unit` and `pp`, the lookup log taken from
-    /// `pp` when one was asked for.
+    /// `pp` when one was asked for; on a unit that is not
+    /// [`UnitEnd::Complete`], only with `call_on_cut_short` (WP-5444).
     pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
+        let parsed = parsed_unit_end(unit.sm, unit.engine, unit.tu.stop);
+        let end = self.unit_end.insert(unit_end(Some(parsed), &unit.sm.overlay_failures().list()));
+        if !end.is_complete() && !self.call_on_cut_short {
+            return;
+        }
+        let end = end.clone();
         if pp.record().is_some()
             && unit.engine.error_count() == 0
             && unit.lang.cplusplus
@@ -757,8 +956,56 @@ impl Hooks<'_> {
             error_diags: &error_diags,
             args: unit.args,
             search_identity: unit.search_identity,
+            unit_end: &end,
         };
         (self.see)(&fe);
+    }
+}
+
+/// How far a parsed unit got (WP-5444), the overlay aside: the job
+/// engine's first fatal error ([`DiagEngine::fatal_stop`]) and what the
+/// parser says it stopped ([`kiln_parse::ParsedTu::stop`]).
+fn parsed_unit_end(
+    sm: &SourceManager,
+    engine: &DiagEngine<'_>,
+    stop: Option<kiln_parse::UnitStop>,
+) -> UnitEnd {
+    let Some(fatal) = engine.fatal_stop() else { return UnitEnd::Complete };
+    let cause = match fatal.limited {
+        Some(error) => CutCause::ErrorLimit { error },
+        None => CutCause::Fatal(fatal.id),
+    };
+    // A parse that says nothing about a fatal error is taken as stopped
+    // there, with everything after it missing.
+    let stop = stop.unwrap_or(kiln_parse::UnitStop { in_parse: true, instantiation_cut: true });
+    let at = if stop.in_parse { cut_point(sm, fatal.span) } else { CutPoint::EndOfUnit };
+    UnitEnd::CutShort(CutShort { cause, at, instantiation_cut: stop.instantiation_cut })
+}
+
+/// The [`CutPoint`] of a fatal error reported at `span`: its physical
+/// position, the outermost expansion's site inside a macro expansion.
+fn cut_point(sm: &SourceManager, span: Span) -> CutPoint {
+    match kiln_diag::physical_loc(sm, span.lo) {
+        Physical::Known { loc, macro_chain } => {
+            CutPoint::At(macro_chain.and_then(|c| c.expansions.last().cloned()).unwrap_or(loc))
+        }
+        Physical::Builtin | Physical::NoLocation | Physical::Ambiguous { .. } => {
+            CutPoint::Unlocated
+        }
+    }
+}
+
+/// The report's [`UnitEnd`]: `parsed` as the parse left it (`None`: no
+/// parse), unless an overlay loader failed in a parsed unit.
+fn unit_end(parsed: Option<UnitEnd>, overlay_failures: &[(PathBuf, String)]) -> UnitEnd {
+    match parsed {
+        None => UnitEnd::NotParsed,
+        Some(end) if overlay_failures.is_empty() => end,
+        Some(end) => UnitEnd::CutShort(CutShort {
+            cause: CutCause::OverlayLoad,
+            at: CutPoint::Unlocated,
+            instantiation_cut: end.cut_short().is_some_and(|c| c.instantiation_cut),
+        }),
     }
 }
 
@@ -1056,8 +1303,13 @@ fn run_here<R>(
     };
     let stderr = options.stderr.clone().unwrap_or_else(|| SharedWriter::new(std::io::sink()));
     let rules = EntryRules { pch_probe: options.pch_probe };
+    if let Some(n) = options.error_limit {
+        // After the command line's: the last `-ferror-limit=` wins.
+        args.diag_args.push(format!("-ferror-limit={n}"));
+    }
     let mut driver_errors = None;
     let mut overlay_failures = Vec::new();
+    let mut parsed = None;
     let overlay = options.overlay.as_ref().filter(|o| !o.is_empty());
     prepare(&args, rules, overlay.map(|o| &**o), &host, &stderr, |job| {
         driver_errors = Some(host.errors.get());
@@ -1078,11 +1330,24 @@ fn run_here<R>(
             pp,
             token_table: options.token_table,
             error_diags: Arc::clone(&host.error_diags),
+            call_on_cut_short: options.call_on_cut_short,
+            unit_end: None,
             see: &mut see,
         };
         SyntaxJob(job).run_hooked(&host, &mut hooks);
         overlay_failures = std::mem::take(&mut hooks.pp.overlay_failures);
+        parsed = hooks.unit_end.take();
     });
+    // Final now: a loader that failed while the closure read a file
+    // voids the value it returned (WP-5444).
+    let unit_end = unit_end(parsed, &overlay_failures);
+    if !unit_end.is_complete() && !options.call_on_cut_short {
+        value = None;
+    }
+    debug_assert!(
+        options.call_on_cut_short || value.is_some() == unit_end.is_complete(),
+        "a report's value is Some exactly on a complete unit (WP-5444): {unit_end:?}"
+    );
     Ok(FrontEndReport {
         value,
         errors: host.errors.get(),
@@ -1092,6 +1357,7 @@ fn run_here<R>(
         first_error: host.first_error(),
         diagnostics: host.diagnostics(),
         overlay_failures,
+        unit_end,
         thread_cpu: 0,
     })
 }
@@ -1249,6 +1515,12 @@ pub struct JobConfig {
 /// report's value is `None` when the driver rejected `<std>` or the
 /// toolchain (the report says why); `options.own_thread` and
 /// `options.record_lookups` do not apply.
+///
+/// The report is the one exception to "a value exactly on a complete
+/// unit" ([`FrontEndReport::value`]): no unit is parsed, so its
+/// `unit_end` is [`UnitEnd::NotParsed`] while its value is
+/// `Some(config)`. [`FrontEndReport::into_value`] on it returns
+/// `Err(Withheld::NotParsed)`; read `.value` instead.
 pub fn std_config(
     std: &str,
     options: &FrontEndOptions,
@@ -1296,6 +1568,7 @@ pub fn std_config(
         first_error: host.first_error(),
         diagnostics: host.diagnostics(),
         overlay_failures: Vec::new(),
+        unit_end: UnitEnd::NotParsed,
         thread_cpu: 0,
     })
 }

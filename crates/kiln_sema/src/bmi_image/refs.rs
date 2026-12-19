@@ -50,7 +50,7 @@ use kiln_ast::written_refs::{
     TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
     UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED};
+use kiln_ast::written_refs::{CallerEvent, FormedType, InstReach, LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -108,6 +108,12 @@ const SPEC_MISS_BYTES: usize = 2 * 4 + 1;
 const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
+const FORMED_BYTES: usize = 2 * 4 + 1;
+/// `formed` kinds (spec/ast.md §18.12.10 (b), WP-5450).
+const FORMED_CLASS: u8 = 0;
+const FORMED_DEPENDENT: u8 = 1;
+const FORMED_NO_CLASS: u8 = 2;
+const FORMED_FAILED: u8 = 3;
 const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
 const DTOR_COMPANION_BYTES: usize = 2 * 4;
 const STMT_ORD_ROUTE_BYTES: usize = 3 * 4;
@@ -387,6 +393,12 @@ pub(super) struct RefsRec {
     pattern_paths: Vec<(u32, u32, UdirPathRec)>,
     /// A written declaration's entry and exact declaration record (WP-4215), by entry.
     declared: Vec<[u32; 2]>,
+    /// What each class or alias template-id entry formed (`(entry, kind,
+    /// decl)`: a `FORMED_*` kind and, for `FORMED_CLASS`, the class's
+    /// declaration record, else `NONE`), strictly sorted by entry
+    /// (spec/ast.md §18.12.10 (b), WP-5450). A class the image does not
+    /// carry is written `FORMED_DEPENDENT` (fail closed).
+    formed: Vec<(u32, u8, u32)>,
     /// Carried function-prototype `ParmVar`s and their canonical text-owning
     /// declarations (spec/ast.md §18.3.2, WP-4702).
     proto_params: Vec<ProtoParamRec>,
@@ -1079,6 +1091,20 @@ impl Writer<'_, '_, '_> {
         if l.is_valid() { self.loc(l) } else { Ok(NONE) }
     }
 
+    /// The `formed` row of `entry`: a class the image does not carry as a
+    /// record is written dependent (fail closed).
+    fn formed_rec(&self, entry: u32, f: FormedType) -> (u32, u8, u32) {
+        match f {
+            FormedType::Class(d) => match self.recs.get(&d) {
+                Some(&decl) => (entry, FORMED_CLASS, decl),
+                None => (entry, FORMED_DEPENDENT, NONE),
+            },
+            FormedType::Dependent => (entry, FORMED_DEPENDENT, NONE),
+            FormedType::NoClass => (entry, FORMED_NO_CLASS, NONE),
+            FormedType::Failed => (entry, FORMED_FAILED, NONE),
+        }
+    }
+
     /// The section (after every other: its declarations are records
     /// already written, its expressions those of bodies already walked).
     pub(super) fn refs_section(&mut self) -> W<()> {
@@ -1135,6 +1161,7 @@ impl Writer<'_, '_, '_> {
                 let decl = self.recs.get(&d).copied().ok_or(UNCARRIED)?;
                 out.declared.push([entry, decl]);
             }
+            out.formed.extend(t.formed(id).map(|f| self.formed_rec(entry, f)));
             out.entries.push(EntryRec {
                 words,
                 role: r.role as u8,
@@ -2771,6 +2798,12 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u32(entry);
         b.u32(decl);
     }
+    b.len(t.formed.len());
+    for &(entry, kind, decl) in &t.formed {
+        b.u32(entry);
+        b.u8(kind);
+        b.u32(decl);
+    }
     encode_proto_params(b, &t.proto_params);
     b.len(t.dtor_companions.len());
     for &[companion, primary] in &t.dtor_companions {
@@ -3402,6 +3435,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(DECLARED_BYTES)? {
         t.declared.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(FORMED_BYTES)? {
+        t.formed.push((r.u32()?, r.u8()?, r.u32()?));
     }
     for _ in 0..r.count(PROTO_PARAM_BYTES)? {
         t.proto_params.push(ProtoParamRec {
@@ -4058,6 +4094,19 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     .and_then(|e| RefRole::from_u8(e.role))
                     .is_some_and(RefRole::supports_declared)
         });
+    let ok_formed = t.formed.windows(2).all(|w| w[0].0 < w[1].0)
+        && t.formed.iter().all(|&(entry, kind, decl)| {
+            let decl_ok = match kind {
+                FORMED_CLASS => (decl as usize) < img.decls.len(),
+                FORMED_DEPENDENT | FORMED_NO_CLASS | FORMED_FAILED => decl == NONE,
+                _ => false,
+            };
+            decl_ok
+                && t.entries
+                    .get(entry as usize)
+                    .and_then(|e| RefRole::from_u8(e.role))
+                    .is_some_and(RefRole::supports_formed)
+        });
     let has_tilde = |entry: u32| {
         t.leads.binary_search_by_key(&entry, |l| l[0]).ok().is_some_and(|i| t.leads[i][2] != NONE)
     };
@@ -4220,6 +4269,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         })
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
+        && ok_formed
         && ok_dtor_companions
         && ok_place_attempts
         && ok_deduction_inputs
@@ -4843,6 +4893,15 @@ impl Sema<'_, '_> {
         }
         for &[entry, decl] in &t.declared {
             self.ast.written_refs.set_declared(pushed[entry as usize], cx.ids[decl as usize]);
+        }
+        for &(entry, kind, decl) in &t.formed {
+            let f = match kind {
+                FORMED_CLASS => FormedType::Class(cx.ids[decl as usize]),
+                FORMED_NO_CLASS => FormedType::NoClass,
+                FORMED_FAILED => FormedType::Failed,
+                _ => FormedType::Dependent,
+            };
+            self.ast.written_refs.note_formed(pushed[entry as usize], f);
         }
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set, &route_ids));
         self.image_spec_misses(t, &dec, &loc);
@@ -7075,6 +7134,29 @@ mod tests {
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
         for rows in [vec![[3, 1], [3, 1]], vec![[4, 1]], vec![[3, LEX_TU]], vec![[0, 1]]] {
             table(&mut img).declared = rows;
+            let bytes = encode(&img);
+            assert!(decode(&bytes).is_err());
+            assert!(decode_with(&bytes, false).is_ok());
+        }
+    }
+
+    #[test]
+    fn formed_records_round_trip_and_validate() {
+        let mut img = with_table();
+        // Entry 0 is an `Nns` row, entry 3 a `Type` row, entry 1 an `Expr` row.
+        table(&mut img).formed = vec![(0, FORMED_CLASS, 1), (3, FORMED_FAILED, NONE)];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let bad: [Vec<(u32, u8, u32)>; 7] = [
+            vec![(3, FORMED_DEPENDENT, NONE), (0, FORMED_CLASS, 1)],
+            vec![(0, FORMED_CLASS, 1), (0, FORMED_CLASS, 1)],
+            vec![(0, FORMED_CLASS, LEX_TU)],
+            vec![(0, FORMED_NO_CLASS, 1)],
+            vec![(0, 9, NONE)],
+            vec![(1, FORMED_DEPENDENT, NONE)],
+            vec![(4, FORMED_DEPENDENT, NONE)],
+        ];
+        for rows in bad {
+            table(&mut img).formed = rows;
             let bytes = encode(&img);
             assert!(decode(&bytes).is_err());
             assert!(decode_with(&bytes, false).is_ok());
