@@ -610,33 +610,29 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
     /// token kept; then `s`'s [`Sema::note_fatal`].
     #[inline(never)]
     fn get_slow(&mut self, i: usize, s: Option<&Sema<'_, '_>>) -> Token {
-        let t = self.read_to(i);
+        let t = 'read: {
+            if let Some(e) = self.eof
+                && i >= e
+            {
+                break 'read self.toks[self.toks.len() - 1];
+            }
+            while i >= self.base + self.toks.len() {
+                self.read();
+                if let Some(e) = self.eof
+                    && i >= e
+                {
+                    break 'read self.toks[self.toks.len() - 1];
+                }
+            }
+            // `i < base` only if the parser looks further back than
+            // [`KEEP_BEHIND`], which it never does.
+            debug_assert!(i >= self.base, "token {i} was released");
+            self.toks[i.saturating_sub(self.base)]
+        };
         if let Some(s) = s {
             s.note_fatal();
         }
         t
-    }
-
-    /// Reads on to token `i`, or the oldest token kept.
-    #[inline(always)]
-    fn read_to(&mut self, i: usize) -> Token {
-        if let Some(e) = self.eof
-            && i >= e
-        {
-            return self.toks[self.toks.len() - 1];
-        }
-        while i >= self.base + self.toks.len() {
-            self.read();
-            if let Some(e) = self.eof
-                && i >= e
-            {
-                return self.toks[self.toks.len() - 1];
-            }
-        }
-        // `i < base` only if the parser looks further back than
-        // [`KEEP_BEHIND`], which it never does.
-        debug_assert!(i >= self.base, "token {i} was released");
-        self.toks[i.saturating_sub(self.base)]
     }
 
     /// Drops the tokens before `pos - KEEP_BEHIND` (the parser is at
