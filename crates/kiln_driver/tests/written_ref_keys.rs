@@ -282,9 +282,12 @@ fn rows_of_one_entity_share_one_pooled_key() {
 void n::f(int) {}
 namespace n { void f(int); }
 namespace v { using n::f; }
+void g();
+void block() { extern void g(); g(); }
 void probe() {
   n::f(1); n::f(2); v::f(3);
   n::S::m = 1; n::S::m = 2;
+  g();
 }
 ";
     std::fs::write(&src, s).unwrap();
@@ -294,6 +297,12 @@ void probe() {
         let first = at("n::f(1)", "f", RefRole::Expr);
         assert!(first.entity.is_ok());
         assert_eq!(at("n::f(2)", "f", RefRole::Expr), first);
+        // A block-scope extern declaration and the namespace function are
+        // one entity: one anchor, one run, one pool entry.
+        let (inner, outer) =
+            (at("g(); }\nvoid", "g", RefRole::Expr), at("g();\n}", "g", RefRole::Expr));
+        assert!(outer.entity.is_ok());
+        assert_eq!(inner.entity, outer.entity);
         let via = at("v::f(3)", "f", RefRole::Expr);
         assert_eq!(via.entity, first.entity);
         assert!(via.found.is_ok() && via.found != via.entity);
@@ -308,9 +317,10 @@ void probe() {
         for d in f {
             assert_eq!(decl_identity_key(fe.ast, fe.sm, d, None).as_deref(), Some(fk));
         }
-        // n, f, the shadow, S and m: five keys; the namespace `v` is a sixth.
-        assert_eq!(k.pool.len(), 6, "{:?}", k.pool.len());
-        assert_eq!(k.encoder_runs, 6);
+        // n, f, the shadow, S, m and g: six keys; the namespace `v` is a
+        // seventh.
+        assert_eq!(k.pool.len(), 7, "{:?}", k.pool.len());
+        assert_eq!(k.encoder_runs, 7);
     });
 }
 
@@ -851,6 +861,14 @@ fn measure_a_large_unit() {
             *target_rows.entry(name).or_default() += 1;
         }
         let target_pass = start.elapsed();
+        // The pool also deduplicates by bytes; count the keyed anchors to
+        // see whether two anchors ever shared a key.
+        let keyed_anchors = anchors
+            .iter()
+            .chain(distinct.iter().filter(|a| !anchors.contains(a)))
+            .filter(|&&a| decl_identity_key(ast, fe.sm, a, None).is_some())
+            .count();
+        eprintln!("keyed anchors {keyed_anchors} pool {}", k.pool.len());
         let mut target_keys = std::collections::BTreeMap::<String, usize>::new();
         for t in &k.targets {
             let name = match t.key {

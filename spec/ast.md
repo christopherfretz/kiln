@@ -12336,7 +12336,9 @@ field `Ast::written_refs`. Built in stages:
 - **Read access**: `iter()` (all entries, with their `WrittenRefId`),
   `get(id)`, `len()`, `enclosed_by(d)` (the entries whose `enclosing` is
   `d`), `dump(ast, sm, main)` (§18.6). Entries are never removed after
-  the parse except by `truncate` (§18.5).
+  the parse except by `truncate` (§18.5). The cross-parse identity keys
+  of every row's `entity` and `found` are a driver query over the
+  finished table (§18.12.10).
 - **Consumer contract.** For what a fail-closed tooling client can rely
   on over an error-free translation unit — and the explicitly enumerated
   current gaps where recording or the `spec_misses()` backstop is not
@@ -16885,7 +16887,8 @@ when encoding an entity or when preparation needs its placement.
 and namespace aliases to their targets. A typedef or type alias denoting
 a named class or enumeration also keys that target. An alias template
 must denote one such declaration independently of its template parameters
-to have a target key. `declaration_key(d)` preserves a recorded
+to have a target key. The rule is `kiln_sema::decl_identity_target`
+(§18.12.10), which the written-reference keys query shares. `declaration_key(d)` preserves a recorded
 introducer as a separate declaration identity. The introducer's
 own placement and the entities encoded within its route each follow
 their selection. `definition_candidates_after_move(plan, id)` uses
@@ -16915,6 +16918,198 @@ identity or ambiguous destination returns a typed error. Missing
 identity evidence is `Unkeyable`. This correspondence compares recorded
 identities across parses. The client still checks the edited program's
 lookup and its other edit obligations.
+
+#### 18.12.10 Identity keys of rows (WP-5445)
+
+`kiln_driver::written_ref_keys(ast, sm, rename) -> WrittenRefKeys` gives,
+for every row of a parse made with written references on, the
+cross-parse identity key of its `entity` and of its `found` (§18.2), each
+separately: an index into a pool of distinct keys, or the reason there is
+none. It reads the finished table and AST only: no lookup, no
+instantiation, nothing recorded at parse time, no AST or image format
+change. A tooling client uses it as the "expected key" of a reference:
+what the name resolved to before an edit, compared with what the
+reference at the same site resolves to after it, under the client's own
+mapping of entities.
+
+| item | meaning |
+|---|---|
+| `WrittenRefKeys::pool` | `Vec<Box<[u8]>>`: the distinct keys, each once, in the order rows first need them. The indices mean nothing outside the value |
+| `WrittenRefKeys::rows` | `Vec<RowKeys>`, one per row at its `WrittenRefId::index()`; `row(id)` reads one, `bytes(key)` the bytes an answer names |
+| `RowKeys::entity`, `RowKeys::found` | `RefKey = Result<u32, NoKeyReason>` |
+| `WrittenRefKeys::targets` | `Vec<AliasTarget>`, sorted by row: one entry for every row whose `entity` is alias-like (below), none for any other row; `target(id)` reads one |
+| `AliasTarget::row`, `::key`, `::template_only` | the row; the key of what the alias denotes, or why there is none (`RefKey`, same pool); the target is a class template named through a dependent specialization |
+| `WrittenRefKeys::encoder_runs` | the encoder runs the query made |
+
+A key is exactly the bytes of `decl_identity_key(ast, sm, d, rename)`
+(§18.12.9) for the row's declaration `d`, and an answer is `Err` exactly
+when that returns `None`. `kiln_sema::decl_identity_key_or_reason` (also
+exported by the driver) is that function with the reason,
+`Result<Box<[u8]>, UnkeyableReason>`. The `rename` rule is passed through
+unchanged, and an invalid rule answers `InvalidRename` for every row with
+a declaration.
+
+The encoder anchors a key at a using-shadow itself and at any other
+declaration through `Ast::entity_key` (§4.4), so all redeclarations of an
+entity have one key. The query runs the encoder once per distinct anchor
+among the rows' `entity`, `found` and alias targets, and stores the answer for the
+anchor. Each run starts with an empty sub-encoding cache, as
+`decl_identity_key` does. The cache is not kept across entities: a
+replayed span counts as its recorded steps but skips the work-queue cap
+and the cycle check that a fresh encoding of the same declaration meets,
+so a shared cache could give a key to an entity that `decl_identity_key`
+fails on, depending on which rows were encoded before. Sharing would make a
+key depend on the order of the rows, which the stability contract below
+excludes.
+
+**No-key reasons.** `NoKeyReason` has one variant per class. The first
+five describe the row, the three `Target*` ones an alias without a target
+(below); the others are `UnkeyableReason`, the first reason
+the encoder met, which can concern a declaration the key needs rather than
+the row's own (a member of a local class is `Local`, a function taking a
+class of an unnamed namespace is `UnnamedNamespace`):
+
+| variant | when |
+|---|---|
+| `Unresolved` | the row is `REF_UNRESOLVED`: lookup or overload resolution failed |
+| `Dependent` | the row is `REF_DEPENDENT`: its per-specialization rows (§18.9) and found set (§18.12) say what it names |
+| `Builtin` | the row is `REF_BUILTIN`: overload resolution selected a built-in operator |
+| `NoEntity` | the row has no declaration and none of these flags (no such row is known; it keeps the answer from being a bare `None`) |
+| `NoFound` | `found` only: the row records no `found` because lookup found `entity` itself, whose key is then the key of what lookup found |
+| `TargetNoClass` | target only: the alias denotes no class, enumeration or namespace (a builtin, pointer, reference, array or function type) |
+| `TargetDependent` | target only: the alias denotes a dependent type that is no specialization of a class template (`typename T::type`, `T`) |
+| `TargetNotOne` | target only: a using-declaration with no target or several entities; no row has one as `entity` (rows of a using-declaration record the declarations it introduces, (c) below), so only `decl_identity_target` gives it |
+| `Local` | a block-scope entity, a function parameter, a member of a local class ([basic.scope.block]) |
+| `InternalLinkage` | an internal-linkage declaration outside an unnamed namespace (a `static` function, a non-`const` `static` variable) |
+| `UnnamedNamespace` | a declaration in an unnamed namespace ([namespace.unnamed]) |
+| `UnnumberedLambda` | a closure type without an ABI lambda number, such as a lambda in a non-inline function body |
+| `UnnamedClass` | an unnamed class or enumeration with no name for linkage ([dcl.typedef]/9, [dcl.enum]) |
+| `TemplateParameter` | a template parameter (kiln has no rows for macros, so this is the only row naming a declaration that is not an entity of its own) |
+| `Splice` | a splice specifier in a qualifier the key needs ([basic.splice]) |
+| `OverBudget` | the encoding passed the encoder's step, byte or work-queue budget |
+| `RenameCollision` | under `rename`, the declaration's namespace is under the destination prefix in this parse |
+| `InvalidRename` | the rule has an empty path or component, or a component holding `::` |
+| `Unsupported` | another declaration kind, type, template argument, value or expression form §18.12.9 lists as unkeyable, or a cyclic reference |
+
+A `REF_INEXACT` row keeps its key: only its range is inexact (§18.2.1). A
+`REF_WOULD_BE_DEPENDENT` row has the key of the definition-time binding; a
+specialization can bind otherwise.
+
+**Stability contract.** A key depends only on the entity: its kind, name,
+language linkage and module attachment; its semantic owners (namespace
+names including inline namespaces, enclosing classes and specializations);
+for a function its parameter types, variadic and object-parameter form,
+trailing requires-clause and, for a template, its head and declared return
+type; for a specialization its primary template and canonical arguments
+(§18.12.9). Keys are equal in two parses of the same command where only
+text unrelated to that declaration changed: edits before or after the
+reference or the declaration in the same file or in other files, inserted
+or removed declarations, comments and macros, and reordered includes. They
+are equal across two commands that see the same declaration. The bytes
+depend on the compiler version and on the language and target
+configuration (standard, language, target triple and options that change
+types, such as the type behind `size_t`); compare keys only from one
+compiler with one configuration. A key never holds a declaration id, a
+source location, an offset or a file name. By design a key changes when
+the declaration moves to another namespace or class, when it or an owner
+is renamed, and when its signature, constraints, template head, kind,
+linkage or module attachment change. `rename` projects a namespace move:
+the pre-edit parse under the rule gives the keys of the post-edit parse
+without it.
+
+**Rows that look equal.** What a row's keys give where two C++ meanings
+are close:
+
+- (a) A type name written through a typedef or alias-declaration
+  (`A a;` with `using A = S;`): `entity` is the alias and the key is the
+  alias's (owner, name, kind), not the class's. The class and each alias
+  of it have different keys, and an alias that is made to denote another
+  class keeps its key. The second record that tells the class is the
+  row's alias target (below): it is the class's key, so an alias row and
+  a direct spelling of the class share it.
+- (b) A class template-id (`V<int> v;`, role `template`; a qualifier
+  `V<int>::k`, role `nns`): `entity` is the class template, so `V<int>`
+  and `V<long>` have one key. The row cannot tell the specializations
+  apart, and kiln records nothing that links a non-dependent template-id's
+  row to the specialization it formed: only the type of the declaration
+  or expression the type-specifier is in holds it. Rows of members reached
+  through it do key the specialization (`v.h()`, `V<int>::k`: below), and
+  a dependent template-id has per-specialization rows (§18.9).
+- (c) A using-declaration (`using n::o;`, role `using-decl`): `entity` is
+  the first declaration lookup found, so with overloads the key is one
+  overload's. The row's routes (`WrittenRefs::routes`, §18.16) and
+  `Ast::using_shadows` of the using-declaration (the row's `enclosing`)
+  hold every declaration it introduces; key each with
+  `decl_identity_key`.
+- (d) A function template specialization (`f(1)`, `f<int>(2)`): `entity`
+  is the specialization, whose key is the primary template's identity and
+  the canonical arguments; `found` is the template. `f(1)` and `f<int>(2)`
+  have one key, and `f(1L)` another. A member of a class template
+  specialization (`v.h()`, `V<int>::k`) keys the owning specialization and
+  the member pattern, so `V<int>::h` and `V<long>::h` differ.
+- (e) An overloaded call: `entity` is the function overload resolution
+  selected, keyed with its parameter types, so `o(1)` and `o(1L)` differ.
+  The candidates are in the routes of a qualified name (§18.16) and the
+  found set of a dependent call (§18.12).
+
+**Alias targets.** `kiln_sema::decl_identity_target(ast, d) ->
+Result<IdentityTarget, NoIdentityTarget>` is the rule
+`DeclIdentityMove::entity_key` keys with (§18.12.9), and the query calls
+the same function. After a using-shadow, it follows a using-declaration
+with one target to that declaration, a namespace alias to its namespace
+(through a chain of namespace aliases), an alias template to its pattern,
+and a typedef or alias-declaration to the class or enumeration of its
+canonical type: `Aliased(target)`. A typedef or alias-declaration whose
+type is a dependent specialization of a class template gives
+`Template(template)` instead. Any other declaration is `Direct(d)` (after
+a shadow, the declaration it names) and has no entry in `targets`. For a
+row whose `entity` gives `Aliased` or `Template`, the entry's key is
+`decl_identity_key` of the target, under the same `rename`: the class
+behind an alias that stays put may be the one that moves. For `Err(why)`
+the entry holds the matching `Target*` reason; a target that has no key
+passes its own reason through (`Local` for a local class, `UnnamedNamespace`
+for a class of an unnamed namespace). Only `entity` gets a target, never
+`found`: `found` is set only when lookup found something other than the
+entity, such as a using-shadow or a function template, and is keyed as
+itself.
+
+- A chain of aliases gives the final class: `using A1 = X; typedef A1
+  A2;` gives `X` for both, as the canonical type is the class.
+- cv-qualifiers do not count: `typedef const X CX;` gives `X`.
+- An enumeration alias gives the enumeration; an alias template whose
+  pattern denotes a class gives the class
+  (`template <class T> using I = X;`).
+- An alias template whose pattern is a dependent specialization
+  (`template <class T> using V = vec<T>;`) gives the class template `vec`,
+  with `template_only` set. The target says which template, NOT the
+  arguments: `= vec<T>` and `= vec<T*>` have the same target key, and the
+  row of `V<int>` cannot tell `V<int>` from `V<long>` either (b).
+- A non-dependent specialization (`using VI = vec<int>;`) gives the
+  class `vec<int>`, keyed with its arguments (§18.12.9): `= vec<int>` and
+  `= vec<long>` differ, and neither is the template's key.
+- A using-declaration row gets no entry: its `entity` is already the
+  declaration introduced (c). A using-shadow of an alias is followed like
+  the alias.
+
+**Cost.** One answer per row and field is 8 bytes (`RowKeys` 16 bytes per
+row), plus the pool. COST_NUMBERS
+
+Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
+(`each_no_key_reason_names_its_class`,
+`rows_of_one_entity_share_one_pooled_key`,
+`keys_survive_unrelated_edits_and_a_second_command`,
+`alias_rows_key_the_alias`,
+`alias_targets_tell_a_retargeted_alias_apart`,
+`alias_targets_follow_chains_to_the_final_entity`,
+`alias_targets_say_why_there_is_none`,
+`alias_targets_follow_a_moved_class_under_rename`,
+`template_ids_key_the_template_and_specializations_their_arguments`,
+`using_declaration_rows_key_the_first_overload`,
+`overloaded_calls_key_the_selected_function`,
+`rename_gives_the_post_key_from_the_pre_parse`; the measurement is the
+ignored `measure_a_large_unit`), the budget and cycle reasons in
+`crates/kiln_sema/src/bmi_ast/inst/identity/cycle_tests.rs`, and the row
+reasons in the driver's `written_ref_keys` unit tests.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
