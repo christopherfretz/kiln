@@ -832,11 +832,55 @@ impl<'a> IdentityCx<'a> {
             self.out.push(b'A');
             self.work.push(Work::Ent { d: owner, moved: None });
             self.work.push(Work::U32(u32::try_from(slot).ok()?));
+            self.work.push(Work::U32(data.mangling.number));
         } else {
+            let owner = ast.closure_owner(d)?;
+            // The numbering stream: the context declaration sema recorded,
+            // else the closure's semantic context (spec/sema-lambda.md
+            // §3.5). One owner can hold closures of several streams (a
+            // return type and a body, an alias template's uses).
+            let context = data.mangling.context;
+            let stream = match context {
+                // A function template specialization's signature is
+                // numbered in its pattern, in substitution order. The owner's
+                // own reason comes first (spec/ast.md §18.12.10, K3).
+                Some(c)
+                    if ast.decls.get(c).kind().is_function()
+                        && ast.decls.get(c).ctx().and_then(|r| ast.closure_lambda(r)).is_none() =>
+                {
+                    let why = self.owner_reason(owner).unwrap_or(UnkeyableReason::Unsupported);
+                    return self.fail(why);
+                }
+                Some(c) => c,
+                None => {
+                    let mut c = ast.decls.get(d).ctx()?;
+                    while matches!(
+                        ast.decls.get(c).kind(),
+                        DeclKind::LinkageSpec | DeclKind::Export
+                    ) {
+                        c = ast.decls.get(c).ctx()?;
+                    }
+                    c
+                }
+            };
+            let differs = ast.entity_key(stream) != ast.entity_key(owner);
             self.out.push(b'L');
-            self.work.push(Work::Ent { d: ast.closure_owner(d)?, moved: None });
+            self.work.push(Work::Ent { d: owner, moved: None });
+            self.work.push(Work::U32(data.mangling.number));
+            self.work.push(Work::Byte(u8::from(context.is_some()) | (u8::from(differs) << 1)));
+            if differs {
+                self.work.push(Work::Ent { d: stream, moved: None });
+                // Sema splits a namespace's stream by module attachment.
+                if matches!(
+                    ast.decls.get(stream).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                    let module = ast.module_attachment(d).unwrap_or("").as_bytes();
+                    self.work.push(Work::U32(u32::try_from(module.len()).ok()?));
+                    self.work.extend(module.iter().map(|&b| Work::Byte(b)));
+                }
+            }
         }
-        self.work.push(Work::U32(data.mangling.number));
         self.work.push(Work::Byte(u8::from(template.is_some())));
         if let Some(t) = template {
             self.work.push(Work::Head(t.params));
@@ -852,6 +896,22 @@ impl<'a> IdentityCx<'a> {
         // A lambda's ABI signature omits the result type deduced from the body.
         self.work.push(Work::FnSig { pattern: call, templated: false, overload_only: false });
         Some(())
+    }
+
+    /// The reason `owner` has no key when encoded from here (with the
+    /// declarations being encoded still active, so a cycle back to them
+    /// fails as it would in place), or `None` when it has a key.
+    fn owner_reason(&self, owner: DeclId) -> Option<UnkeyableReason> {
+        let mut probe = IdentityCx::new(self.ast, self.rename, self.movement);
+        probe.active.clone_from(&self.active);
+        probe.requirements.clone_from(&self.requirements);
+        probe.inst_ancestors.clone_from(&self.inst_ancestors);
+        probe.allow_inst_builtin = self.allow_inst_builtin;
+        probe.work.push(Work::Ent { d: owner, moved: None });
+        match probe.run() {
+            Some(()) => None,
+            None => Some(probe.why.unwrap_or(UnkeyableReason::Unsupported)),
+        }
     }
 
     fn push_identity_inst_decl(

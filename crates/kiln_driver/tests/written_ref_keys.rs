@@ -887,6 +887,40 @@ void probe() { g(get()); }
     assert_eq!(key(inner), key(""), "a lambda in another lambda's body does not count");
 }
 
+/// A closure's numbering identity for the K1 oracle: its stream's key, the
+/// stream's module attachment, its `<lambda-sig>` and its number.
+type StreamAbi = (Answer, Option<String>, String, u32);
+
+/// The keys and numbering identities of every closure type whose
+/// lambda-expression starts at the first `[]{ return 1; }` of `source`,
+/// sorted by key.
+fn target_closures(source: &str) -> (Vec<Answer>, Vec<StreamAbi>) {
+    let dir = scratch("wrk-closures");
+    let src = dir.join("closures.cpp");
+    std::fs::write(&src, source).unwrap();
+    parse(&src, |fe| {
+        let ast = fe.ast;
+        let at = source.find("[]{ return 1; }").expect("a target lambda") as u32;
+        let main = fe.main_file.unwrap();
+        let mut pairs: Vec<(Answer, StreamAbi)> = ast
+            .decls
+            .ids()
+            .filter(|&d| ast.first(d) == d && ast.closure_lambda(d).is_some())
+            .filter(|&d| fe.sm.offset_of(ast.decls.get(d).loc()) == Some((main, at)))
+            .map(|d| {
+                let key =
+                    decl_identity_key_or_reason(ast, fe.sm, d, None).map_err(NoKeyReason::from);
+                let abi = closure_abi(ast, d).expect("a closure with a call operator");
+                let stream = decl_identity_key_or_reason(ast, fe.sm, abi.stream, None)
+                    .map_err(NoKeyReason::from);
+                (key, (stream, abi.module, abi.sig, abi.number))
+            })
+            .collect();
+        pairs.sort_unstable_by_key(|p| format!("{p:?}"));
+        pairs.into_iter().unzip()
+    })
+}
+
 /// The keys of every closure type whose lambda-expression starts at the
 /// first `[]{ return 1; }` of `source`: the pattern's and each
 /// instantiation's, sorted.
@@ -1022,28 +1056,35 @@ K<int> k;",
 /// An earlier lambda with the target's signature, as a statement.
 const SAME: &str = "auto z = []{ return 2; }; (void)z;";
 
+/// `template` of [`CLOSURE_CONTEXTS`] with `subs` substituted and the other
+/// placeholders removed.
+fn fill_context(template: &str, subs: &[(&str, &str)]) -> String {
+    let mut source = template.to_owned();
+    for &(k, v) in subs {
+        source = source.replacen(&format!("{k} "), &format!("{v} "), 1);
+    }
+    for k in ["A1 ", "A2 ", "A ", "B ", "C ", "E "] {
+        // Placeholders are whole words followed by a space; no other word
+        // in a template is a placeholder's name.
+        source = source.replacen(k, "", 1);
+    }
+    source
+}
+
+/// Each edit changes the target closures' keys as written, and exactly when
+/// it changes their numbering stream's key, attachment, `<lambda-sig>` or
+/// number (the K1 oracle, spec/ast.md §18.12.10).
 #[test]
 fn closure_numbering_contexts() {
     for &(name, template, variants) in CLOSURE_CONTEXTS {
-        let fill = |subs: &[(&str, &str)]| {
-            let mut source = template.to_owned();
-            for &(k, v) in subs {
-                source = source.replacen(&format!("{k} "), &format!("{v} "), 1);
-            }
-            for k in ["A1 ", "A2 ", "A ", "B ", "C ", "E "] {
-                // Placeholders are whole words followed by a space; no
-                // other word in a template is a placeholder's name.
-                source = source.replacen(k, "", 1);
-            }
-            source
-        };
-        let plain = target_closure_keys(&fill(&[]));
+        let (plain, plain_abi) = target_closures(&fill_context(template, &[]));
         assert!(!plain.is_empty() && plain.iter().any(Result::is_ok), "{name}: {plain:?}");
         for &(subs, changes) in variants {
-            let source = fill(subs);
-            let keys = target_closure_keys(&source);
+            let source = fill_context(template, subs);
+            let (keys, abi) = target_closures(&source);
             assert_eq!(keys.len(), plain.len(), "{name}: {source}");
             assert_eq!(keys != plain, changes, "{name}: {source}\n{keys:?}\n{plain:?}");
+            assert_eq!(abi != plain_abi, changes, "{name}: {source}\n{abi:?}\n{plain_abi:?}");
         }
     }
 }
@@ -1053,31 +1094,74 @@ fn closure_numbering_contexts() {
 /// §18.12.10).
 #[test]
 fn closures_without_a_number_have_no_key() {
-    const UNNUMBERED: Answer = Err(NoKeyReason::UnnumberedLambda);
-    for (source, why) in [
-        ("inline int use(int x = []{ return 1; }()) { return x; }", &[UNNUMBERED][..]),
-        ("int f() { auto t = []{ return 1; }; return t(); }", &[UNNUMBERED]),
-        ("int v = []{ return 1; }();", &[UNNUMBERED]),
-        ("decltype([]{ return 1; }) v;", &[UNNUMBERED]),
-        ("enum E { a = 0, b = []{ return 1; }() };", &[UNNUMBERED]),
-        ("struct S { enum class E { a = 0, b = []{ return 1; }() }; };", &[UNNUMBERED]),
-        (
-            "template <class T> concept K = requires { []{ return 1; }(); }; bool c = K<int>;",
-            &[UNNUMBERED, UNNUMBERED],
-        ),
-        (
-            "namespace n { template <class T = decltype([]{ return 1; })> int t() { return 0; } }
-int use = n::t();",
-            &[Err(NoKeyReason::TemplateParameter), UNNUMBERED],
-        ),
-        (
-            "inline int f() { enum E { a = 0, b = []{ return 1; }() }; return b; }",
-            &[Err(NoKeyReason::Local)],
-        ),
-    ] {
+    for &(source, why) in NO_KEY_CLOSURES {
         assert_eq!(target_closure_keys(source), why, "{source}");
     }
 }
+
+/// K3: a closure numbered in a function template specialization's
+/// signature answers its owner's reason when the owner has no key (a
+/// template parameter, a function parameter, for a closure in its type),
+/// and `Unsupported` otherwise, also when its owner's encoding comes back
+/// to the closure (a return type)
+/// (spec/ast.md §18.12.10).
+#[test]
+fn closure_reasons_take_the_owner_first() {
+    const UNSUPPORTED: Answer = Err(NoKeyReason::Unsupported);
+    // Each target closure answers `why` or one of `also`.
+    for (source, why, also) in [
+        (
+            "template <class T, decltype([]{ return 1; }) V = {}> int nttp(T) { return V(); }
+int use() { return nttp(1); }",
+            Err(NoKeyReason::TemplateParameter),
+            &[UNNUMBERED][..],
+        ),
+        // The closure numbered as the explicit argument is substituted is
+        // owned by the parameter (`Local`); the one numbered when the call
+        // deduces reaches itself through its owner (a cycle).
+        (
+            "template <class T> int par(T, decltype([]{ return 1; }) c = {}) { return c(); }
+int use() { return par<int>(1); }",
+            Err(NoKeyReason::Local),
+            &[UNNUMBERED, UNSUPPORTED],
+        ),
+        (
+            "template <class T> auto ret(T) -> decltype([]{ return 1; }) { return {}; }
+int use() { ret(1); return 0; }",
+            UNSUPPORTED,
+            &[UNNUMBERED],
+        ),
+    ] {
+        let keys = target_closure_keys(source);
+        assert!(keys.contains(&why), "{source}\n{keys:?}");
+        assert!(keys.iter().all(|k| *k == why || also.contains(k)), "{source}\n{keys:?}");
+    }
+}
+
+const UNNUMBERED: Answer = Err(NoKeyReason::UnnumberedLambda);
+
+/// Closures with no key, and the answers of the target closures.
+const NO_KEY_CLOSURES: &[(&str, &[Answer])] = &[
+    ("inline int use(int x = []{ return 1; }()) { return x; }", &[UNNUMBERED]),
+    ("int f() { auto t = []{ return 1; }; return t(); }", &[UNNUMBERED]),
+    ("int v = []{ return 1; }();", &[UNNUMBERED]),
+    ("decltype([]{ return 1; }) v;", &[UNNUMBERED]),
+    ("enum E { a = 0, b = []{ return 1; }() };", &[UNNUMBERED]),
+    ("struct S { enum class E { a = 0, b = []{ return 1; }() }; };", &[UNNUMBERED]),
+    (
+        "template <class T> concept K = requires { []{ return 1; }(); }; bool c = K<int>;",
+        &[UNNUMBERED, UNNUMBERED],
+    ),
+    (
+        "namespace n { template <class T = decltype([]{ return 1; })> int t() { return 0; } }
+int use = n::t();",
+        &[Err(NoKeyReason::TemplateParameter), UNNUMBERED],
+    ),
+    (
+        "inline int f() { enum E { a = 0, b = []{ return 1; }() }; return b; }",
+        &[Err(NoKeyReason::Local)],
+    ),
+];
 
 /// Sibling ordinal (2): an unnamed unscoped enumeration without a typedef
 /// name for linkage is named by its first enumerator ([dcl.enum]), so an
@@ -1335,33 +1419,44 @@ struct ClosureProbe {
     key: Answer,
     abi: AbiClosure,
     mangled: Option<String>,
+    /// The closure's owner or numbering-context entity answers
+    /// `UnnumberedLambda`, or a call-operator parameter has the type of an
+    /// unnumbered closure.
+    reaches_unnumbered: bool,
+}
+
+/// The numbering identity of closure type `d` (`None` when `d` is not a
+/// closure type or has no call operator).
+fn closure_abi(ast: &Ast, d: DeclId) -> Option<AbiClosure> {
+    use kiln_ast::decl::DeclKind;
+    let data = ast.exprs.lambdas.get(ast.closure_lambda(d)?);
+    let call = data.call_op?;
+    let mut stream =
+        data.mangling.context.unwrap_or_else(|| ast.decls.get(d).ctx().unwrap_or(ast.tu));
+    while matches!(ast.decls.get(stream).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+        stream = ast.decls.get(stream).ctx().unwrap_or(ast.tu);
+    }
+    let module =
+        matches!(ast.decls.get(stream).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+            .then(|| ast.module_attachment(d).map(str::to_owned))
+            .flatten();
+    Some(AbiClosure {
+        stream: ast.entity_key(stream),
+        module,
+        sig: kiln_abi::mangle::lambda_sig(ast, call),
+        number: data.mangling.number,
+    })
 }
 
 fn closure_probes(fe: &FrontEnd<'_, '_>, source: &str) -> Vec<ClosureProbe> {
-    use kiln_abi::mangle::{AnonIds, lambda_sig, mangle_decl};
-    use kiln_ast::decl::{DeclFlags, DeclKind};
+    use kiln_abi::mangle::{AnonIds, mangle_decl};
+    use kiln_ast::decl::DeclFlags;
     let ast = fe.ast;
     let main = fe.main_file.unwrap();
     let mut out = Vec::new();
     for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
-        let Some(l) = ast.closure_lambda(d) else { continue };
-        let data = ast.exprs.lambdas.get(l);
-        let Some(call) = data.call_op else { continue };
-        let mut stream =
-            data.mangling.context.unwrap_or_else(|| ast.decls.get(d).ctx().unwrap_or(ast.tu));
-        while matches!(ast.decls.get(stream).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
-            stream = ast.decls.get(stream).ctx().unwrap_or(ast.tu);
-        }
-        let module =
-            matches!(ast.decls.get(stream).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
-                .then(|| ast.module_attachment(d).map(str::to_owned))
-                .flatten();
-        let abi = AbiClosure {
-            stream: ast.entity_key(stream),
-            module,
-            sig: lambda_sig(ast, call),
-            number: data.mangling.number,
-        };
+        let Some(abi) = closure_abi(ast, d) else { continue };
+        let call = ast.closure_lambda(d).and_then(|l| ast.exprs.lambdas.get(l).call_op).unwrap();
         // Outside a template pattern the call operator has a symbol.
         let templated = [d, call].iter().any(|&x| ast.decls.get(x).has(DeclFlags::DEPENDENT_CTX))
             || ast.described_template(call).is_some();
@@ -1375,7 +1470,24 @@ fn closure_probes(fe: &FrontEnd<'_, '_>, source: &str) -> Vec<ClosureProbe> {
             _ => "(elsewhere)".to_owned(),
         };
         let key = decl_identity_key_or_reason(ast, fe.sm, d, None).map_err(NoKeyReason::from);
-        out.push(ClosureProbe { text, key, abi, mangled });
+        let unnumbered = |x: DeclId| {
+            matches!(
+                decl_identity_key_or_reason(ast, fe.sm, x, None).map_err(NoKeyReason::from),
+                Err(NoKeyReason::UnnumberedLambda)
+            )
+        };
+        let params = ast.decls.function(call).map(|f| f.params);
+        let reaches_unnumbered = ast.closure_owner(d).is_some_and(unnumbered)
+            || unnumbered(abi.stream)
+            || params.is_some_and(|ps| {
+                ast.lists.iter::<DeclId>(ps).any(|p| {
+                    ast.decls.get(p).ty().and_then(|t| ast.types.as_record(t)).is_some_and(|c| {
+                        ast.closure_lambda(c)
+                            .is_some_and(|l| ast.exprs.lambdas.get(l).mangling.number == 0)
+                    })
+                })
+            });
+        out.push(ClosureProbe { text, key, abi, mangled, reaches_unnumbered });
     }
     out
 }
@@ -1387,8 +1499,12 @@ fn closure_probes(fe: &FrontEnd<'_, '_>, source: &str) -> Vec<ClosureProbe> {
 fn closure_key_violations(probes: &[ClosureProbe]) -> Vec<String> {
     let mut bad = Vec::new();
     for p in probes {
+        // K2: number 0 answers `UnnumberedLambda`; a numbered closure
+        // answers it only through an unnumbered closure its key reaches.
         let unnumbered = matches!(p.key, Err(NoKeyReason::UnnumberedLambda));
-        if (p.abi.number == 0) != unnumbered {
+        if (p.abi.number == 0 && !unnumbered)
+            || (p.abi.number != 0 && unnumbered && !p.reaches_unnumbered)
+        {
             bad.push(format!(
                 "K2: {} number {} key {:?}",
                 p.text,
@@ -1471,44 +1587,154 @@ int use() { return get(); }",
     ),
 ];
 
+/// The review's sites of closures numbered outside their owner's stream or
+/// with no key: a default template argument (owned by the template
+/// parameter) next to a later class-stream closure; a function template's
+/// signature (numbered in the pattern, in substitution order: Unsupported);
+/// a lambda's parameter clause in a non-inline function; a requirement in a
+/// deferred noexcept-specifier.
+const CLOSURE_SITES: &[(&str, &str)] = &[
+    (
+        "member template default argument",
+        "template <class T> struct S {
+  template <class U = decltype([]{ return 1; })> static int m() { return 0; }
+  using L = decltype([]{ return 2; });
+};
+template struct S<int>;
+int use() { return S<int>::m(); }",
+    ),
+    (
+        "function template signature",
+        "template <class T> auto f(T) -> decltype([]{ return 1; }) { return {}; }
+int use() { f(1); f(2.0); return 0; }",
+    ),
+    (
+        "lambda parameter clause",
+        "int f() { auto w = [](int x = []{ return 1; }()) { return x; }; return w(); }",
+    ),
+    (
+        "requirement in a deferred noexcept-specifier",
+        "template <class T> struct S { void f() noexcept(requires { []{ return 1; }(); }) {} };
+void use() { S<int>().f(); }",
+    ),
+];
+
+/// The in-tree mangling and codegen tests of closures (`tests/mangle/*lambda*`,
+/// `tests/codegen/lambda*`) with their `//@ args:`; a test needing a PCH is
+/// left out.
+fn lambda_test_files() -> Vec<(String, Vec<String>, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let mut out = Vec::new();
+    for (dir, wanted) in [("mangle", "lambda"), ("codegen", "lambda")] {
+        let mut files: Vec<_> = std::fs::read_dir(root.join(dir))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                let name = p.file_name().unwrap().to_str().unwrap();
+                p.extension().is_some_and(|x| x == "cpp")
+                    && if dir == "mangle" {
+                        name.contains(wanted)
+                    } else {
+                        name.starts_with(wanted)
+                    }
+            })
+            .collect();
+        files.sort();
+        for path in files {
+            let source = std::fs::read_to_string(&path).unwrap();
+            if source.contains("//@ pch:") {
+                continue;
+            }
+            let args = source
+                .lines()
+                .filter_map(|l| l.strip_prefix("//@ args:"))
+                .flat_map(|a| a.split_whitespace().map(str::to_owned))
+                .collect();
+            out.push((path.to_str().unwrap().to_owned(), args, source));
+        }
+    }
+    out
+}
+
 /// K1: equal closure keys mean one numbering stream, attachment,
-/// `<lambda-sig>` and number, so one ABI closure name; K2: a closure has
-/// no number exactly when its answer is `UnnumberedLambda`
-/// (spec/ast.md §18.12.10).
+/// `<lambda-sig>` and number, so one ABI closure name (outside templates,
+/// one call-operator symbol); K2: a closure has no number exactly when its
+/// answer is `UnnumberedLambda` (spec/ast.md §18.12.10). The corpus: every
+/// source and variant of [`CLOSURE_CONTEXTS`], [`NO_KEY_CLOSURES`],
+/// [`CLOSURE_PROBES`], [`CLOSURE_SITES`], [`CLOSURE_SHAPES`] at C++17 and
+/// at the default level, and the in-tree lambda mangling and codegen tests
+/// that parse without errors.
 #[test]
 fn closure_keys_determine_the_abi_name() {
+    let mut corpus: Vec<(String, Vec<String>, String)> = Vec::new();
+    let inline = |name: &str, args: &[&str], source: String| {
+        (name.to_owned(), args.iter().map(|&a| a.to_owned()).collect::<Vec<_>>(), source)
+    };
+    for &(name, template, variants) in CLOSURE_CONTEXTS {
+        corpus.push(inline(name, &[], fill_context(template, &[])));
+        for &(subs, _) in variants {
+            corpus.push(inline(name, &[], fill_context(template, subs)));
+        }
+    }
+    for &(source, _) in NO_KEY_CLOSURES {
+        corpus.push(inline("no key", &[], source.to_owned()));
+    }
+    for &(name, source) in CLOSURE_PROBES.iter().chain(CLOSURE_SITES) {
+        corpus.push(inline(name, &[], source.to_owned()));
+    }
+    for &(name, source) in CLOSURE_SHAPES {
+        corpus.push(inline(name, &["-std=c++17"], source.to_owned()));
+        corpus.push(inline(name, &[], source.to_owned()));
+    }
+    let in_tree = corpus.len();
+    corpus.extend(lambda_test_files());
+    let (mut files, mut numbered, mut unsupported) = (0usize, 0usize, 0usize);
     let mut bad = Vec::new();
-    for &(name, source) in CLOSURE_PROBES {
+    for (i, (name, extra, source)) in corpus.iter().enumerate() {
         let dir = scratch("wrk-closure-abi");
         let src = dir.join("probe.cpp");
         std::fs::write(&src, source).unwrap();
-        let (probes, violations) = parse(&src, |fe| {
-            let probes = closure_probes(fe, source);
-            let violations = closure_key_violations(&probes);
-            let lines: Vec<String> = probes
-                .iter()
-                .map(|p| {
-                    format!(
-                        "  {} key {} stream {:?} {:?} sig {} #{} {}",
-                        p.text,
-                        p.key.as_ref().map_or_else(|e| format!("{e:?}"), |k| hash(k)),
-                        p.abi.stream,
-                        fe.ast.decls.get(p.abi.stream).kind(),
-                        p.abi.sig,
-                        p.abi.number,
-                        p.mangled.as_deref().unwrap_or("-"),
-                    )
-                })
-                .collect();
-            (lines, violations)
-        });
-        eprintln!("{name}:\n{}", probes.join("\n"));
-        bad.extend(violations.into_iter().map(|v| format!("{name}: {v}")));
+        let mut args = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
+        args.extend(extra.iter().cloned());
+        args.push(src.to_str().unwrap().to_owned());
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        let report = run_front_end("kiln++", &args, opts, |fe| closure_probes(fe, source)).unwrap();
+        // Every in-tree source parses; a test file with errors here (it
+        // needs other flags or inputs) is left out.
+        assert!(i >= in_tree || report.errors == 0, "{name}: {:?}", report.first_error);
+        let Some(probes) = report.value.filter(|_| report.errors == 0) else { continue };
+        files += 1;
+        numbered += probes.iter().filter(|p| p.abi.number != 0).count();
+        let site_unsupported =
+            probes.iter().filter(|p| matches!(p.key, Err(NoKeyReason::Unsupported))).count();
+        unsupported += site_unsupported;
+        if name == "function template signature" {
+            assert!(site_unsupported > 0, "{name}: {probes:?}");
+        }
+        if CLOSURE_PROBES.iter().any(|&(n, _)| n == name) {
+            for p in &probes {
+                let key = p.key.as_ref().map_or_else(|e| format!("{e:?}"), |k| hash(k));
+                eprintln!(
+                    "{name} {} key {key} #{} {}",
+                    p.text,
+                    p.abi.number,
+                    p.mangled.as_deref().unwrap_or("-")
+                );
+            }
+        }
+        bad.extend(closure_key_violations(&probes).into_iter().map(|v| format!("{name}: {v}")));
     }
+    eprintln!(
+        "K1 corpus: {files} sources, {numbered} numbered closures, {unsupported} Unsupported"
+    );
+    // The floor keeps the loop from passing on an empty corpus.
+    assert!(files >= in_tree + 40, "{files} sources parsed");
+    assert!(numbered >= 600, "{numbered} numbered closures");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Shapes (a)-(g) of the WP-5445 client question: closures of one function
+/// Shapes (a)-(g) a tooling client asked about: closures of one function
 /// or class in several numbering contexts (default arguments, the body,
 /// default member initializers, constructor initializers, a
 /// noexcept-specifier, `static_assert`). Each runs at C++17 and at the
@@ -1587,6 +1813,8 @@ void use() { S<int>().f(); }",
         "g-class",
         "struct S { static_assert([]{ return true; }()); static constexpr bool v = []{ return true; }(); static_assert([]{ return true; }()); };",
     ),
+    // Sema numbers `v`'s closure #2 in `S<int>`, where the ABI gives #1
+    // (WP-5459); its key still differs from every other closure's.
     (
         "g-class-template",
         "template <class T> struct S { static_assert([]{ return true; }()); static constexpr bool v = []{ return true; }(); static_assert([]{ return true; }()); };
@@ -1598,51 +1826,82 @@ template struct S<int>;",
     ),
 ];
 
-/// Runs the K1/K2 check over [`CLOSURE_SHAPES`] at C++17 and the default
-/// level and prints each closure (a probe for the WP-5445 client question;
-/// run with `--ignored --nocapture`).
+/// Writes one line per declaration of every file in `KEY_DIGEST_FILES`
+/// (newline-separated paths; a parse with errors is skipped) and of the
+/// large unit to `KEY_DIGEST_OUT`: file, declaration index, kind, whether
+/// it is a closure type, and its key's hash or no-key reason. Two runs
+/// around an encoder change show which keys moved.
 #[test]
 #[ignore = "probe"]
-fn closure_shapes_probe() {
-    for &(name, source) in CLOSURE_SHAPES {
-        for std in ["-std=c++17", "-std=c++26"] {
-            let dir = scratch("wrk-closure-shape");
-            let src = dir.join("shape.cpp");
-            std::fs::write(&src, source).unwrap();
-            let args =
-                vec![std.to_owned(), "-fsyntax-only".to_owned(), src.to_str().unwrap().to_owned()];
-            let mut opts = FrontEndOptions::default();
-            opts.written_refs = true;
-            let report = run_front_end("kiln++", &args, opts, |fe| {
-                let probes = closure_probes(fe, source);
-                let violations = closure_key_violations(&probes);
-                let lines: Vec<String> = probes
-                    .iter()
-                    .map(|p| {
-                        format!(
-                            "    {} key {} stream {:?} #{} {}",
-                            p.text,
-                            p.key.as_ref().map_or_else(|e| format!("{e:?}"), |k| hash(k)),
-                            fe.ast.decls.get(p.abi.stream).kind(),
-                            p.abi.number,
-                            p.mangled.as_deref().unwrap_or("-"),
-                        )
-                    })
-                    .collect();
-                (lines, violations)
-            })
-            .unwrap();
-            let accepted = report.errors == 0;
-            let first = report.first_error.as_ref().map(|e| e.message.clone()).unwrap_or_default();
-            eprintln!("SHAPE {name} {std} accepted={accepted} {first}");
-            if let Some((lines, violations)) = report.value {
-                for l in lines {
-                    eprintln!("{l}");
+fn key_digest_dump() {
+    use std::fmt::Write as _;
+    let (Ok(files), Ok(out)) = (std::env::var("KEY_DIGEST_FILES"), std::env::var("KEY_DIGEST_OUT"))
+    else {
+        return;
+    };
+    let dir = scratch("wrk-digest");
+    let large = dir.join("large.cpp");
+    std::fs::write(&large, "#include <bits/stdc++.h>\nint main() { std::vector<int> v; std::sort(v.begin(), v.end()); }\n")
+        .unwrap();
+    let mut jobs: Vec<(String, Vec<String>)> = vec![(
+        large.to_str().unwrap().to_owned(),
+        vec!["-std=c++20".to_owned(), "-stdlib=libstdc++".to_owned()],
+    )];
+    jobs.extend(
+        std::fs::read_to_string(files).unwrap().lines().map(|f| (f.to_owned(), Vec::new())),
+    );
+    let mut text = String::new();
+    let (mut parsed, mut skipped) = (0usize, 0usize);
+    for (file, flags) in jobs {
+        let mut args = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
+        args.extend(flags);
+        args.push(file.clone());
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        let Ok(report) = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let mut lines = String::new();
+            for d in ast.decls.ids() {
+                let key =
+                    decl_identity_key_or_reason(ast, fe.sm, d, None).map_err(NoKeyReason::from);
+                let closure = ast.closure_lambda(d).is_some();
+                let key = key.as_ref().map_or_else(|e| format!("{e:?}"), |k| hash(k));
+                // Whether `d` is declared inside a closure type, and where.
+                let mut inside = false;
+                let mut c = ast.decls.get(d).ctx();
+                while let Some(x) = c {
+                    inside |= ast.closure_lambda(x).is_some();
+                    c = ast.decls.get(x).ctx();
                 }
-                for v in violations {
-                    eprintln!("  VIOLATION {v}");
-                }
+                let at =
+                    fe.sm.offset_of(ast.decls.get(d).loc()).map_or_else(String::new, |(f, o)| {
+                        let text = fe.sm.text(f);
+                        let o = o as usize;
+                        text.get(o..text.len().min(o + 40))
+                            .unwrap_or_default()
+                            .replace(['\n', '\t'], " ")
+                    });
+                let _ = writeln!(
+                    lines,
+                    "{}\t{}\t{:?}\t{closure}\t{key}\t{inside}\t{at}",
+                    file.rsplit('/').next().unwrap_or_default(),
+                    d.index(),
+                    ast.decls.get(d).kind()
+                );
             }
+            lines
+        }) else {
+            skipped += 1;
+            continue;
+        };
+        match report.value {
+            Some(lines) if report.errors == 0 => {
+                parsed += 1;
+                text.push_str(&lines);
+            }
+            _ => skipped += 1,
         }
     }
+    std::fs::write(out, text).unwrap();
+    eprintln!("digest: {parsed} parsed, {skipped} skipped");
 }
