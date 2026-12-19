@@ -590,28 +590,36 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         if let Some(&t) = self.toks.get(i.wrapping_sub(self.base)) {
             return t;
         }
-        self.get_slow(i)
+        self.get_slow(i, None)
     }
 
-    /// [`TokenSource::get`] for the parser: a read past the window is
-    /// followed by [`Sema::note_fatal`], so that a fatal error the
-    /// preprocessor raised in the pull cuts the tables before the parser
-    /// sees the token (spec/parse.md §2.9, WP-5444). The window's tokens
-    /// cost nothing more.
+    /// [`TokenSource::get`] for the parser: a read past the window ends
+    /// with [`Sema::note_fatal`], so that a fatal error the preprocessor
+    /// raised in the pull cuts the tables before the parser sees the token
+    /// (spec/parse.md §2.9, WP-5444). The window's tokens cost nothing
+    /// more.
     #[inline]
     pub(crate) fn get_noting(&mut self, i: usize, s: &Sema<'_, '_>) -> Token {
         if let Some(&t) = self.toks.get(i.wrapping_sub(self.base)) {
             return t;
         }
-        let t = self.get_slow(i);
-        s.note_fatal();
-        t
+        self.get_slow(i, Some(s))
     }
 
     /// [`TokenSource::get`] past the window: reads on, or the oldest
-    /// token kept.
+    /// token kept; then `s`'s [`Sema::note_fatal`].
     #[inline(never)]
-    fn get_slow(&mut self, i: usize) -> Token {
+    fn get_slow(&mut self, i: usize, s: Option<&Sema<'_, '_>>) -> Token {
+        let t = self.read_to(i);
+        if let Some(s) = s {
+            s.note_fatal();
+        }
+        t
+    }
+
+    /// Reads on to token `i`, or the oldest token kept.
+    #[inline(always)]
+    fn read_to(&mut self, i: usize) -> Token {
         if let Some(e) = self.eof
             && i >= e
         {

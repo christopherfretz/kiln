@@ -1092,9 +1092,9 @@ the first lex in a skipped group and at a split `>>`).
     held warnings, the stack guard, the constant evaluator's, the release
     of held diagnostics);
   - in the parser's token reader past its window
-    (`TokenSource::get_noting`, after a read past the window only, for
-    both the current token of `bump` and the lookahead of `tok_in`),
-    right after the preprocessor pulls: a fatal error of the preprocessor
+    (`TokenSource::get_noting`, out of line on the read past the window
+    only, for both the current token of `bump` and the lookahead of
+    `tok_in`), right after the preprocessor pulls: a fatal error of the preprocessor
     (a missing `#include`, a pragma made fatal) is raised inside a pull,
     and the preprocessor records nothing in Sema's tables, so no row is
     recorded between the raise and the mark.
