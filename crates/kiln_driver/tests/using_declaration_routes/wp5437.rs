@@ -63,6 +63,7 @@ pub(super) fn run_compat(
             rows = token_less_rows(fe);
         })
         .unwrap();
+        super::assert_witnesses_ignore_the_layout(&args);
         assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, Path::new(&path).display());
         match &first {
             None => first = Some((answer, rows)),

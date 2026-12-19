@@ -40,6 +40,10 @@ pub enum SplitOpeningIndependence {
     /// Missing, macro-written, module, snapshot, or otherwise uncertifiable
     /// evidence prevented proving independence (fail closed).
     Unknown,
+    /// The unit was parsed with its namespace layout declined
+    /// ([`super::NsViewError::LayoutNotRecorded`], WP-5457): the question
+    /// is not answered. It says nothing about the source.
+    LayoutNotRecorded,
 }
 
 /// One watched retained written-head lookup passed to

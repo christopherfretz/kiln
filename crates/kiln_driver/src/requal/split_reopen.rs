@@ -1150,8 +1150,8 @@ struct ExpandedMacro {
 }
 
 fn macro_state_stable(ast: &Ast, name: Symbol, at_inv: Loc, at_cut: Loc) -> bool {
-    let Some(inv_state) = ast.macro_state_at(name, at_inv) else { return false };
-    let Some(cut_state) = ast.macro_state_at(name, at_cut) else { return false };
+    let Ok(Some(inv_state)) = ast.macro_state_at_checked(name, at_inv) else { return false };
+    let Ok(Some(cut_state)) = ast.macro_state_at_checked(name, at_cut) else { return false };
     matches!(inv_state, MacroState::Defined(_)) && inv_state == cut_state
 }
 

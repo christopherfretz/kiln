@@ -1055,9 +1055,15 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
                        NotPlainText(DeclId), MacroStateDiffers(Symbol),
                        PositionBuiltin, MacroStateUnknown, Unanswerable(DeclId),
-                       UsingNamesNothing(DeclId) }
+                       UsingNamesNothing(DeclId), /* ... */ LayoutNotRecorded }
 impl Ast {
+    pub fn macro_state_at_checked(&self, name: Symbol, at: Loc)
+        -> Result<Option<MacroState>, NsViewError>;          // WP-5457
+    #[deprecated] // use macro_state_at_checked
     pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState>;
+}
+impl WrittenRefs {
+    pub fn ns_layout_declined(&self) -> bool;   // WP-5457
 }
 pub enum MacroState { Undefined, Defined(u32) }
 ```
@@ -1343,8 +1349,19 @@ pub enum MacroState { Undefined, Defined(u32) }
     intervals. It caches relevant names by extent and eligible epoch
     intervals by destination. The evidence is live-only and changes
     neither snapshot nor module-image formats.
-    `Ast::macro_state_at` reads the original state of a name at a file
-    position, returning `None` for unavailable positions or history.
+    `Ast::macro_state_at_checked` reads the original state of a name at
+    a file position. On a unit that declined its layout it returns
+    `Err(NsViewError::LayoutNotRecorded)` first, before it reads
+    anything, and that is its only error. Otherwise `Ok(None)` means the
+    position or its history is unavailable, which is never evidence
+    about the source: the unit has no layout (never begun: a PCH
+    consumer, written references without extents, an imported
+    declaration image); the layout holds no macro history; or `at` lies
+    outside the recorded runs (a macro location, an invalid location,
+    PCH-prefix or imported-module text, the predefines and builtin
+    buffers). Every in-tree caller uses it. `Ast::macro_state_at`, its
+    unchecked form, is deprecated (WP-5457): it returns `None` for all of
+    these causes and for a declined layout alike.
     Definition identities can be compared within the AST.
   - Tag-set invariant (L-tag and L-kept). For every name a query reads,
     the namespaces and declarations of its tags must agree with the
@@ -2407,6 +2424,42 @@ next query pays the full cost of restoring this translation unit's finished
 state, including when the previous query diagnosed a miss. A fatal diagnostic
 requires an independent restore for each remaining query. Other lookups reuse their
 scratch state, and allocations can accumulate until the session ends.
+
+**Declined layout (WP-5457).** `ParseOptions::ns_layout` (and
+`FrontEndOptions::ns_layout`), on by default, asks for the namespace
+layout. Off, the parse never begins it: no directive sites, no macro
+history, no elaborated-tag or position-builtin rows, no end-of-unit
+layout or TU-order snapshot. Every other table (written references and
+their keys, declaration extents, the preprocessing record, the lookup
+log) is recorded exactly as with it. The unit remembers the decline
+(`WrittenRefs::ns_layout_declined()`, never carried by a PCH snapshot or
+a module image, outside the PCH identity and the module cache key; an
+imported image's abandon keeps it). On such a unit every entry that
+reads the layout refuses up front with its type's `LayoutNotRecorded`
+before reading any evidence, so no answer, `MacroStateUnknown` or other
+refusal is read as a statement about the source: the free views and
+every `NamespaceLookupAt` and `FriendView` constructor, and
+`Ast::macro_state_at_checked` (`NsViewError::LayoutNotRecorded`; the
+deprecated `Ast::macro_state_at` answers `None`), and in the driver every
+`RequalSession` constructor and query and every requalification entry
+(`RequalReason`, `SplitSegmentRefusal` with only its reason,
+`SplitOpeningIndependence`, `ForwarderReason`, `DependentSiteRefusal`,
+`DependentRespellRefusal`, `TemplateIdParseRefusal`, `UsingDeclReason`,
+`NamespaceIntroductionsError`, each `::LayoutNotRecorded`).
+`RequalSession::new` still builds a session; its queries refuse. The
+using-directive witness index reads none of the layout and answers a
+declined unit as it answers the same unit with it. The units without a
+layout on the default option keep their answers: written references
+without extents, a unit that imports a declaration image (the layout is
+abandoned), a PCH consumer (it never begins one). A PCH's snapshot and a
+declaration image are each the same bytes whatever their producer chose;
+the choice is the consumer's (the importer's). Pinned by `crates/kiln_driver/tests/ns_layout_declined.rs` (every
+entry on a declined unit, by name; the same entries on a unit with its
+layout; the table twin; the no-layout cases),
+`pch_snapshot::changed_file_tests::the_layout_option_is_the_consumers_own_across_a_pch`,
+`pch_snapshot::changed_file_tests::the_layout_option_is_the_importers_own_across_an_image`
+and `crates/kiln_driver/tests/using_declaration_routes.rs` (the witness
+index with the layout declined, on every unit those tests parse).
 
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of
@@ -26023,6 +26076,9 @@ build it cost +59..+101 ms and +277 ms.
 The layout as a whole (its recording, directive sites, macro history and
 the end of unit) is 2.4-5.6% of that parse on those units and 9.7% on
 the `import std` unit; only the namespace views read it.
+A client that calls no namespace view declines it
+(`ParseOptions::ns_layout` off, §4.3.1 "Declined layout", WP-5457); the
+bench's `all-no-layout` row measures that parse.
 
 ### 19.9 Module and import declarations (WP-2091)
 
@@ -26679,11 +26735,12 @@ This section is the promise kiln makes, and where it makes none.
     lifetime-extended temporary copied by `unshare_temporaries` together
     with its `end_loc` and `templates.expr_begin`), the specialization
     holds the pattern's own `ExprId`, so its extent is the pattern's.
-  - *Rebuilt nodes*: a node rebuilt from a pattern expression takes the
-    pattern node's `loc` and `end_loc` and inherits its recorded
-    side-table `end_loc` (a template-id's `>`, an operator- or
-    conversion-function-id's last token, a pseudo-destructor's destroyed
-    type, a concept-id's `>`) and `templates.expr_begin` (a qualifier's
+  - *Rebuilt nodes*: a node rebuilt from a pattern expression keeps the
+    pattern node's written extent: it takes the pattern node's `end_loc`
+    and inherits its recorded side-table `end_loc` (a template-id's `>`,
+    an operator- or conversion-function-id's last token, a
+    pseudo-destructor's destroyed type, a concept-id's `>`) and
+    `templates.expr_begin` (a qualifier's
     begin, or a parenthesized aggregate initialization's begin), so its
     written extent equals the pattern node's written extent whatever its
     instantiated kind (a dependent call or operator becoming
@@ -26700,6 +26757,12 @@ This section is the promise kiln makes, and where it makes none.
     the delimiter. An explicit-object member call (`t.template f<int>()`)
     keeps the full call extent on the `CallExpr` (`ExprFlags::MEMBER_SYNTAX`),
     while its callee `DeclRefExpr` spans the member name (`f`, as clang).
+    Its `loc()` need not be the pattern node's: a call rebuilt from a
+    pattern `CallExpr` has its callee's first token as `loc()` (clang
+    `TransformCallExpr`'s "fake" `(`), while the parsed call's `loc()` is
+    the `(`; in `template <class T> int f(T a, T b) { return g(a, b); }`
+    the rebuilt `g(a, b)` of `f<int>` has `loc()` at `g` and the pattern's
+    at `(`, and both have the written extent `g(a, b)` (WP-5461).
     Statements keep the pattern statement's location.
   - *Pack expansions*: expanding a `PackExpansionExpr` in a list
     (`h(xs...)`, `h(int(xs)...)`) substitutes the expansion's pattern
@@ -26721,6 +26784,48 @@ This section is the promise kiln makes, and where it makes none.
     lambda capture initializers, compiler-synthesized operator and
     conversion callees, rewritten comparison internals, and
     `SubstNonTypeTemplateParmExpr` follow the bullets above.
+  - *Lambdas* (WP-5461): a lambda-expression in an instantiated body is
+    rebuilt with a closure type of its own ([expr.prim.lambda.closure]/1,
+    spec/sema-lambda.md §9) whose call operator declares its parameters
+    anew, and its body is substituted. So every node of the body that
+    names a parameter, a by-copy capture or an init-capture is rebuilt
+    (in `[](int a, int b) { return g(a, b); }` written as a call argument
+    of a function template, `a`, `b` and `g(a, b)` with its implicit
+    conversions; `a` and `b` name the new call operator's parameters), as
+    is every statement, each with its pattern node's written extent; a
+    name that substitution does not rebuild (the `g` of `g(a, b)`) is the
+    pattern's own `ExprId`. The rebuilt `LambdaExpr` has the pattern's
+    written extent and `LambdaData::lbracket`. A generic lambda's call
+    operator template is rebuilt the same way (a still-dependent node in
+    it is a further pattern node of its written-reference entry,
+    §18.12.4.1), and each of its specializations is rebuilt from that
+    template, with the written extents of the original pattern's nodes.
+    The same holds for a nested lambda (both closures are rebuilt, the
+    inner one once per rebuild of the enclosing body), a
+    lambda in a member function of a class template and one in a default
+    member initializer of a class template. A lambda in a discarded
+    `if constexpr` branch is not instantiated: the specialization has no
+    closure for it. `Ast::instantiated_from` links neither the rebuilt
+    closure, its call operator nor its parameters to the pattern's. With
+    `ParseOptions::odr_uses` (`-fkiln-odr-uses`),
+    `kiln_ast::odr_uses::pattern_step(ast, ast.first(op))` of a rebuilt
+    call operator `op` goes back one rebuild level, to the call operator
+    of the closure that `op`'s closure was rebuilt from
+    (`OdrUses::note_closure_pattern`, §29.6.5), and `pattern_end` (the
+    last entry of `pattern_chain`) is the written closure's call
+    operator, however many rebuilds lie between. A lambda in a generic
+    lambda in a function template is rebuilt twice: in the rebuilt call
+    operator template, then in each of its specializations; that second
+    closure's call operator has a `pattern_chain` of two (the first
+    rebuild's call operator, then the written one), a specialization of
+    its call operator template (when it is generic too) three, and each
+    further enclosing generic lambda adds a level. Without odr-use
+    recording (`pattern_chain` then gives a specialization's call
+    operator template only), a client joins by `LambdaData::lbracket`:
+    every rebuild keeps the written `[`, so several `LambdaData`s can
+    share it, and the written one is the first of them (the smallest
+    `LambdaId` in `exprs.lambdas`), since the parser records it before
+    any instantiation can rebuild it.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written
