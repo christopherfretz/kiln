@@ -16952,8 +16952,11 @@ a declaration.
 The encoder anchors a key at a using-shadow itself and at any other
 declaration through `Ast::entity_key` (§4.4), so all redeclarations of an
 entity have one key. The query runs the encoder once per distinct anchor
-among the rows' `entity`, `found` and alias targets, and stores the answer for the
-anchor. Each run starts with an empty sub-encoding cache, as
+among the rows' `entity`, `found` and alias targets, and stores the answer
+for the anchor. The pool then holds each distinct key once, by its bytes:
+two anchors can encode alike (each redeclaration of a using-declaration
+has a shadow of its own with the same key), and their rows share one pool
+index. Each run starts with an empty sub-encoding cache, as
 `decl_identity_key` does. The cache is not kept across entities: a
 replayed span counts as its recorded steps but skips the work-queue cap
 and the cycle check that a fresh encoding of the same declaration meets,
@@ -17097,6 +17100,7 @@ row), plus the pool. COST_NUMBERS
 Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 (`each_no_key_reason_names_its_class`,
 `rows_of_one_entity_share_one_pooled_key`,
+`distinct_anchors_with_one_key_share_one_pool_entry`,
 `keys_survive_unrelated_edits_and_a_second_command`,
 `alias_rows_key_the_alias`,
 `alias_targets_tell_a_retargeted_alias_apart`,

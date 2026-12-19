@@ -171,7 +171,7 @@ fn lookup(ast: &Ast, scope: DeclId, name: &str) -> Vec<DeclId> {
     (0..found.len()).map(|i| found.get(i).unwrap().0).collect()
 }
 
-const REASONS: &str = r#"
+const REASONS: &str = r"
 using info = decltype(^^int);
 struct W { struct X {}; };
 template <info R> void sp(typename [: R :]::X) {}
@@ -217,7 +217,7 @@ void use() {
   auto lambda = [] { return 1; }; lambda();
   fresh::taken = 1; legacy::moved = 2;
 }
-"#;
+";
 
 /// Each class of answer without a key has its own reason (spec/ast.md
 /// §18.12.10); collapsing two classes fails here.
@@ -420,9 +420,11 @@ void probe() { n::S s; n::A a; n::B b; n::C c; }
     parse(&src, |fe| {
         let k = keys(fe, None);
         let at = |marker, name| k.bytes(key_at(fe, &k, s, marker, name, RefRole::Type).entity);
-        let [class, a, b, c] =
+        let [class, via_a, via_b, via_c] =
             ["n::S s", "n::A a", "n::B b", "n::C c"].map(|m| at(m, &m[3..4]).unwrap().to_owned());
-        assert!(class != a && class != b && class != c && a != b && a != c && b != c);
+        let aliases = [&via_a, &via_b, &via_c];
+        assert!(aliases.iter().all(|&via| *via != class));
+        assert!(via_a != via_b && via_a != via_c && via_b != via_c);
         // The class behind each alias is in the AST, linked to no row.
         let n = lookup(fe.ast, fe.ast.tu, "n")[0];
         let alias = lookup(fe.ast, n, "C")[0];
@@ -830,6 +832,13 @@ fn measure_a_large_unit() {
             size_of::<RowKeys>(),
         );
         eprintln!("{reasons:#?}");
+        measure_targets(fe, &k, elapsed);
+    });
+}
+
+/// The alias-target part of [`measure_a_large_unit`].
+fn measure_targets(fe: &FrontEnd<'_, '_>, k: &WrittenRefKeys, elapsed: std::time::Duration) {
+    {
         // The alias-target pass on its own: the rule over every entity row,
         // plus the encoder runs for targets whose anchor no entity or found
         // has. The query without it is the difference.
@@ -898,5 +907,41 @@ fn measure_a_large_unit() {
             elapsed.saturating_sub(target_pass),
         );
         eprintln!("{target_rows:#?}\n{target_keys:#?}");
+    }
+}
+
+/// Two declarations the encoder anchors apart can have one key: each
+/// redeclaration of a using-declaration has its own shadow, keyed as itself
+/// with the same bytes. The pool holds those bytes once, and both rows get
+/// its index (spec/ast.md §18.12.10).
+#[test]
+fn distinct_anchors_with_one_key_share_one_pool_entry() {
+    let dir = scratch("wrk-bytes");
+    let src = dir.join("bytes.cpp");
+    let s = "namespace n { void f(); struct C {}; }
+namespace v { using n::f; using n::C; }
+void a() { v::f(); v::C c; }
+namespace v { using n::f; using n::C; }
+void b() { v::f(); v::C c; }
+";
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let ast = fe.ast;
+        for (marker, name, role) in
+            [("() { v::f", "f", RefRole::Expr), ("() { v::f(); v::C", "C", RefRole::Type)]
+        {
+            let [first, second] = ["a", "b"].map(|function| {
+                let id = row_at(fe, s, &format!("{function}{marker}"), name, role);
+                (ast.written_refs.get(id).found.unwrap(), k.row(id).found)
+            });
+            assert_ne!(first.0, second.0, "{name}: two shadows, two anchors");
+            assert!(ast.shadow_using(first.0).is_some() && ast.shadow_using(second.0).is_some());
+            assert!(first.1.is_ok());
+            assert_eq!(first.1, second.1, "{name}: one pool entry");
+        }
+        // n, v, f, C, the two shadow keys: six entries for eight runs.
+        assert_eq!(k.encoder_runs, 8);
+        assert_eq!(k.pool.len(), 6);
     });
 }
