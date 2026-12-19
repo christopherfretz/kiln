@@ -11,10 +11,11 @@
 //! `file_entry_liveness`, the queries a caller has.
 
 use kiln_driver::{
-    AddedUsingDirective, BoundarySide, FileEntryLiveness, ObservedGroupKind, ObservedPairRole,
-    ObservedPlacement, OpeningWrapSegment, PlacementOptions, SplitDirectivePair,
-    SplitDirectiveRespelling, SplitGuardedImport, SplitRetainedStub, SplitSegmentRefusal,
-    SplitSide, file_entry_liveness, position_liveness,
+    AddedUsingDirective, BoundarySide, DependentRespellRefusal, DependentRespellSpelling,
+    FileEntryLiveness, ObservedGroupKind, ObservedPairRole, ObservedPlacement, OpeningWrapSegment,
+    PlacementOptions, SplitDirectivePair, SplitDirectiveRespelling, SplitGuardedImport,
+    SplitRetainedStub, SplitSegmentRefusal, SplitSide, TemplateIdObserver,
+    dependent_site_respell_admissible, file_entry_liveness, position_liveness,
 };
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
@@ -54,6 +55,23 @@ impl Tree {
         compat: &str,
         check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
     ) {
+        self.run_with(main, defines, compat, false, check);
+    }
+
+    /// Runs the command whose main file is `main`, with the written
+    /// references' lookup keys recorded.
+    fn run_keyed(&self, main: &str, compat: &str, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+        self.run_with(main, &[], compat, true, check);
+    }
+
+    fn run_with(
+        &self,
+        main: &str,
+        defines: &[&str],
+        compat: &str,
+        keys: bool,
+        check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    ) {
         let path = self.0.0.join(main);
         let mut args = vec![
             "-std=c++17".to_owned(),
@@ -68,6 +86,7 @@ impl Tree {
         opts.pp_record = true;
         opts.token_table = true;
         opts.record_lookups = true;
+        opts.written_ref_keys = keys;
         let report = run_front_end("kiln++", &args, opts, |fe| check(fe)).unwrap();
         assert_eq!(report.errors, 0, "{main}: {:?}", report.first_error);
         assert!(report.value.is_some());
@@ -1720,6 +1739,142 @@ fn wp5439_respelled_directive_in_a_namespace_serves_qualified_lookups() {
                 group(&references[0]),
                 (lookup.0, ObservedGroupKind::DirectiveLookup, ObservedPairRole::Dependent)
             );
+        });
+    }
+}
+
+/// A written directive the split renames (`legacy::top` moves whole to
+/// `acme::top`) respelled `using namespace top;`: after the edit `top` is
+/// found only through the added `using namespace ::acme;` of `dir.h`, which
+/// the record does not link to the directive (as written its first lookup
+/// is `legacy`). Under A8 the query refuses `ObservedPairing` where fleet
+/// scope certifies it. The spelling `acme::top`, whose first lookup the
+/// added directive cannot serve, stays certified.
+#[test]
+fn wp5439_renamed_directive_respelling_through_unlinked_directive_refuses() {
+    let kbt = "namespace legacy { namespace top { struct S { int v; }; } }\n";
+    let main = "#include \"kbt.h\"\n#include \"dir.h\"\nusing namespace legacy::top;\n\
+                int f() { return S{1}.v; }\n";
+    let tree = Tree::new(&[("kbt.h", kbt), ("dir.h", DMARK_H), ("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let legacy = [opening(fe, "kbt.h", "legacy")];
+            let acme = [sym(fe, "acme")];
+            let segs = legacy.map(|opening| OpeningWrapSegment {
+                opening,
+                start: None,
+                end: None,
+                side: SplitSide::Moved,
+            });
+            let added = [AddedUsingDirective {
+                at: at(fe, ("dir.h", DMARK_H), "int dmark();"),
+                written: &acme,
+                rooted: true,
+                target: &acme,
+                at_boundary: None,
+            }];
+            let session = |opt: &PlacementOptions| {
+                RequalSession::with_split_segments_options(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &legacy,
+                    &segs,
+                    acme[0],
+                    &added,
+                    opt,
+                )
+                .unwrap_or_else(|e| panic!("{compat}: {e:?}"))
+            };
+            let row = reference_at(fe, ("main.cpp", main), "top;");
+            let tu = NsRef::Real(fe.ast.tu);
+            let fleet = session(&PlacementOptions::off());
+            assert_eq!(
+                kiln_driver::respell_admissible(&fleet, row, 1, tu, false),
+                Ok(Vec::new()),
+                "{compat}"
+            );
+            let observed = session(&a8());
+            assert_eq!(
+                kiln_driver::respell_admissible(&observed, row, 1, tu, false),
+                Err(RequalReason::ObservedPairing),
+                "{compat}"
+            );
+            assert_eq!(
+                kiln_driver::respell_admissible_projected(&observed, row, 1, false),
+                Ok(acme.to_vec()),
+                "{compat}"
+            );
+        });
+    }
+}
+
+/// A dependent call `g(t)` found by ADL in `legacy::top`, which moves whole
+/// to `acme::top`, planned as `top::g(t)` or `::top::g(t)`: after the edit
+/// `top` is found only through the added `using namespace ::acme;` of
+/// `dir.h`, which the record does not link to the call (it looks up only
+/// `g`). Under A8 the dependent-site query refuses
+/// `InvalidSpelling(ObservedPairing)` where fleet scope certifies it;
+/// `::acme::top::g(t)` stays certified.
+#[test]
+fn wp5439_dependent_respell_through_unlinked_directive_refuses() {
+    let kbt = "namespace legacy { namespace top { struct P {}; \
+               template <class T> int g(T) { return 0; } } }\n";
+    let main = "#include \"kbt.h\"\n#include \"dir.h\"\n\
+                template <class T> int call(T t) { return g(t); }\n\
+                int u = call(legacy::top::P{});\n";
+    let tree = Tree::new(&[("kbt.h", kbt), ("dir.h", DMARK_H), ("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run_keyed("main.cpp", compat, |fe| {
+            let legacy = [opening(fe, "kbt.h", "legacy")];
+            let acme = [sym(fe, "acme")];
+            let segs = legacy.map(|opening| OpeningWrapSegment {
+                opening,
+                start: None,
+                end: None,
+                side: SplitSide::Moved,
+            });
+            let added = [AddedUsingDirective {
+                at: at(fe, ("dir.h", DMARK_H), "int dmark();"),
+                written: &acme,
+                rooted: true,
+                target: &acme,
+                at_boundary: None,
+            }];
+            let site = reference_at(fe, ("main.cpp", main), "g(t)");
+            let top = [sym(fe, "top")];
+            let acme_top = [sym(fe, "acme"), sym(fe, "top")];
+            let spellings = [
+                DependentRespellSpelling::unrooted(&top),
+                DependentRespellSpelling::rooted(&top),
+                DependentRespellSpelling::rooted(&acme_top),
+            ];
+            let check = |opt: &PlacementOptions| {
+                let session = RequalSession::with_split_segments_options(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &legacy,
+                    &segs,
+                    acme[0],
+                    &added,
+                    opt,
+                )
+                .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+                spellings.map(|spelling| {
+                    dependent_site_respell_admissible(
+                        &session,
+                        site,
+                        spelling,
+                        TemplateIdObserver::CXX17,
+                    )
+                    .map(|cert| cert.verified_rows.len())
+                })
+            };
+            assert_eq!(check(&PlacementOptions::off()), [Ok(1), Ok(1), Ok(1)], "{compat}");
+            let refused =
+                Err(DependentRespellRefusal::InvalidSpelling(RequalReason::ObservedPairing));
+            assert_eq!(check(&a8()), [refused.clone(), refused, Ok(1)], "{compat}");
         });
     }
 }

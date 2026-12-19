@@ -2557,6 +2557,8 @@ fn check_spelling(
             .get(id)
             .entity
             .map_or(DeclName::EMPTY, |e| session.ast.decls.get(session.ast.strip_shadow(e)).name());
+        // The certified spelling is the written one, so every directive that
+        // serves it was linked at construction (WP-5439).
         observed_pairing::check_spelling_links(session, id, &path, terminal)?;
         return Ok(path);
     }
@@ -2573,9 +2575,6 @@ fn check_spelling(
         && let Some(path) =
             split::renamed_directive_spelling(session, id, replaced, target, rooted, proposed)?
     {
-        if let Some((&last, prefix)) = path.split_last() {
-            observed_pairing::check_spelling_links(session, id, prefix, DeclName::ident(last))?;
-        }
         return Ok(path);
     }
     let path = check_row_spelling(session, id, replaced, target, rooted, declarative, proposed)?;

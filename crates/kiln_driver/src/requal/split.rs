@@ -1462,6 +1462,11 @@ pub(super) fn renamed_directive_spelling(
     if nominated != Some(nominee) {
         return Err(R::QualifierUnstable);
     }
+    // The whole respelled nomination, not only the replaced prefix, is
+    // checked against the directives of an A8 session (WP-5439).
+    if let Some((&last, prefix)) = spelling.split_last() {
+        super::observed_pairing::check_spelling_links(session, id, prefix, DeclName::ident(last))?;
+    }
     Ok(Some(path))
 }
 

@@ -3141,12 +3141,15 @@ directive's nominee has no observed start before it, the A8 session
 refuses with `RequalReason::ObservedPairing`, naming the position and the
 opening, directive or referenced declaration. A query of an A8 split session
 that certifies a spelling whose lookups a directive of the session can
-serve (by the rule above, over the spelling's components and name), where
+serve (by the rule above, over every component of the spelling and its
+name, the kept components of a respelled using-directive included), where
 the record does not link that directive to the reference, refuses with
 `ObservedPairing` (`DependentRespellRefusal::InvalidSpelling(ObservedPairing)`
 for `dependent_site_respell_admissible`): such as respelling `llvm::B`
 unqualified when only an added file-scope directive then finds `B`. The
-spelling as written of a linked reference is never refused this way. A direct placement answer is
+spelling as written of a linked reference is never refused this way, so
+neither is an operator or literal-suffix query, which certifies only that
+spelling. A direct placement answer is
 always `Unpaired`. Header renames and openings moved whole without a cut
 are no observed positions, and a directive that nominates a namespace the
 split keeps has no `Nomination` group. Every `*_assumed_*` accessor then returns `None`, and the assumption
