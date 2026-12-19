@@ -18688,15 +18688,17 @@ and 200 (stage 1: the roots).
 *Cost of a judging parse (WP-5452).* Measured with the entry-cost harness
 (spec/bench.md "Entry cost"), release with line tables: adding keys to
 written references, the full preprocessing record and header lookups
-costs 12-26% of the parse on seven LLVM `lib/Support` units and 17% on an
-`import std` unit, about 19 us per committed key. Profiled, the cost is
-spread: the key code's own time and its callees are ~60% of it, no single
-function takes more than 5 ms of a parse, and the rest is hooks inlined
-into the semantic passes, allocation and cache effects. Keys do not make
-substitution or instantiation do more work. The local candidates (FxHash
-maps for the identity index and the per-key maps, a memo for delegation
-targets in a scope's closure walk) are worth at most ~2% of a parse, and
-none was taken.
+costs 12-26% over the parse without keys on seven LLVM `lib/Support`
+units and 17% on an `import std` unit, about 19 us per committed key. As
+a share of the full judging parse (with keys and declaration extents)
+that is 8.9-19.4% on the LLVM units and 11.7% on `std`. Profiled, the
+cost is spread: the key code's own time and its callees are ~60% of it,
+no single function takes more than 5 ms of a parse, and the rest is
+hooks inlined into the semantic passes, allocation and cache effects.
+Keys do not make substitution or instantiation do more work. The local
+candidates (FxHash maps for the identity index and the per-key maps, a
+memo for delegation targets in a scope's closure walk) are worth at most
+~2% of a parse, and none was taken.
 
 #### 18.14.8 Changes to `specs()`
 
