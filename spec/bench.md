@@ -974,8 +974,11 @@ leaves a stale one in place.
   names and every key kind they reach, lambdas and an unnamed namespace,
   macro-spelled templates, a unit with errors, a module interface unit, a
   unit after an `-include` prefix) against `digests.txt`, parsing them in
-  one process and the first one again last; a change meant to alter the
-  tables rewrites the file with `KILN_ENTRY_COST_BLESS=1`.
+  one process and the first one again last, all with
+  `--target=x86_64-unknown-linux-gnu` on any host; a change meant to alter
+  the tables rewrites the file with `KILN_ENTRY_COST_BLESS=1`. The
+  canonical text holds raw ids, so a change that adds a builtin or an
+  implicit declaration rewrites it too.
 
 ## Tests backing this spec
 

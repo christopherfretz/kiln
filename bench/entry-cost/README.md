@@ -24,5 +24,5 @@ run in rounds (`--runs`, default 3) and the table holds the medians.
 of the written-reference key table and the declaration-extent table of
 the `all` row's parse (WP-5452): equal digests from two builds mean the
 same tables. `Inputs/` holds tracked inputs whose digests the
-harness's tests check (`KILN_ENTRY_COST_BLESS=1` rewrites
-`Inputs/digests.txt`).
+harness's tests check, parsed with `--target=x86_64-unknown-linux-gnu`
+on any host (`KILN_ENTRY_COST_BLESS=1` rewrites `Inputs/digests.txt`).

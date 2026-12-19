@@ -1379,12 +1379,24 @@ mod tests {
     }
 
     /// The digest lines of the tracked inputs (`Inputs/`, each
-    /// parsed with `-std=c++26 -fsyntax-only` or its `// words:` line),
-    /// all in one process, the first parsed again last: the key and extent
-    /// tables of every kind of unit WP-5452's caches must leave unchanged.
-    /// `KILN_ENTRY_COST_BLESS=1` rewrites `Inputs/digests.txt`.
+    /// parsed with `-std=c++26 -fsyntax-only` or its `// words:` line,
+    /// then `DIGEST_TARGET`), all in one process, the first parsed again
+    /// last: the key and extent tables of every kind of unit WP-5452's
+    /// caches must leave unchanged. `KILN_ENTRY_COST_BLESS=1` rewrites
+    /// `Inputs/digests.txt`.
+    ///
+    /// Known limit: the canonical text holds raw ids (`DeclId`,
+    /// `ArgListId`, type slots), which count the target's builtin and
+    /// implicit declarations. A change that adds a builtin or an implicit
+    /// declaration shifts them, and must regenerate the file.
     #[test]
     fn the_tables_of_the_digest_inputs_are_unchanged() {
+        // The inputs are target-free C++, but the raw ids differ per target
+        // (each target has its own builtins), so every input is parsed for
+        // one pinned target, x86_64 Linux, whatever the host is.
+        const DIGEST_TARGET: &str = "--target=x86_64-unknown-linux-gnu";
+        const REGENERATE: &str = "KILN_ENTRY_COST_BLESS=1 cargo test -p kiln_entry_cost \
+                                  the_tables_of_the_digest_inputs_are_unchanged";
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("Inputs");
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
             .unwrap()
@@ -1400,6 +1412,7 @@ mod tests {
                     Some(w) => w.split_whitespace().map(str::to_owned).collect(),
                     None => vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()],
                 };
+            words.push(DIGEST_TARGET.to_owned());
             words.push(f.file_name().unwrap().to_string_lossy().into_owned());
             let name = f.file_name().unwrap().to_string_lossy().into_owned();
             format!("{name} {}\n", digest_one("kiln++", &words, Some(&dir), None).unwrap())
@@ -1414,7 +1427,12 @@ mod tests {
         if std::env::var_os("KILN_ENTRY_COST_BLESS").is_some() {
             std::fs::write(&expected, &got).unwrap();
         }
-        assert_eq!(std::fs::read_to_string(&expected).unwrap_or_default(), got);
+        assert_eq!(
+            std::fs::read_to_string(&expected).unwrap_or_default(),
+            got,
+            "Inputs/digests.txt is stale; a change meant to alter the tables \
+             regenerates it with `{REGENERATE}`"
+        );
         // Every kind the inputs stand for recorded keys and extents.
         for l in got.lines() {
             assert!(!l.contains(" keys_n=0 "), "{l}");
