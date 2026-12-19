@@ -156,7 +156,9 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 
 /// A unit processed to its end has every table byte for byte as before
 /// WP-5444: the digests of `front_end_cut_rows.digests` were taken with
-/// the build of its first round, before any table was cut, and match it. `KILN_CUT_ROWS_BLESS=1`
+/// the build of its first round, before any table was cut, and match it.
+/// Re-taken once since, for WP-5457's new written-reference field (its
+/// `ns_layout_choice` line in `refs.lines` only). `KILN_CUT_ROWS_BLESS=1`
 /// rewrites the file.
 #[test]
 fn complete_units_keep_every_table_byte_for_byte() {
