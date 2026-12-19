@@ -10,7 +10,7 @@ reference for what the entry does without (WP-5446). The contract is
 [results.md](results.md).
 
 ```
-cargo build --release -p kiln_driver --bin kiln -p kiln_entry_cost
+cargo build --release -p kiln_driver -p kiln_entry_cost --bin kiln --bin kiln-entry-cost
 target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <dir>
 ```
 

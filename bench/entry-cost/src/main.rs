@@ -11,6 +11,8 @@
 //! `%M`), and a row's figure is the median of its rounds. An entry row's
 //! process is this program again (`one`), which parses once (twice for the
 //! two-parse row) and prints what the options recorded.
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -620,6 +622,15 @@ struct Sample {
     fields: BTreeMap<String, String>,
 }
 
+/// Whether a row's runs recorded different counts: every field a run
+/// printed except `parse_ns`, the one timing among them.
+fn counts_differ(runs: &[Sample]) -> bool {
+    fn counts(s: &Sample) -> Vec<(&String, &String)> {
+        s.fields.iter().filter(|(k, _)| k.as_str() != "parse_ns").collect()
+    }
+    runs.iter().skip(1).any(|s| counts(s) != counts(&runs[0]))
+}
+
 /// Runs `program args` in `dir` under GNU `time`, one process.
 fn measure(program: &Path, args: &[String], dir: &Path, time_file: &Path) -> Sample {
     let start = Instant::now();
@@ -1011,9 +1022,7 @@ fn run(args: &[String]) -> Result<(), String> {
             if v.iter().any(|s| !s.ok) {
                 notes.push("a run failed".to_owned());
             }
-            if v.iter().any(|s| {
-                ["rows", "exps", "files", "lookups"].iter().any(|k| s.fields.get(*k) != f.get(*k))
-            }) {
+            if counts_differ(v) {
                 notes.push("counts differ between runs".to_owned());
             }
             if f.get("errors").is_some_and(|e| e != "0") {
@@ -1175,6 +1184,34 @@ mod tests {
                     #include <windows.h>\n#endif\n#include <vector>\n\nusing namespace x;\n\
                     #include \"late.h\"\n";
         assert_eq!(leading_includes(text), ["#include \"a.h\"", "#include <vector>"]);
+    }
+
+    #[test]
+    fn every_count_but_the_parse_time_must_agree_between_runs() {
+        let run = |fields: &str| Sample {
+            wall_ms: 1.0,
+            cpu_ms: 1.0,
+            rss_kib: 1.0,
+            ok: true,
+            fields: fields
+                .split_whitespace()
+                .filter_map(|w| w.split_once('='))
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+        };
+        let base = "rows=4 spec_rows=2 extents=3 exps=5 incs=6 lookups=7 files=8 bytes=9 \
+                    overlaid=1 fired=8 loaders=8 reloaded=7 errors=0 parse_ns=100";
+        assert!(!counts_differ(&[run(base), run(&base.replace("parse_ns=100", "parse_ns=200"))]));
+        assert!(!counts_differ(&[run(base)]));
+        for (k, v) in run(base).fields {
+            if k == "parse_ns" {
+                continue;
+            }
+            let changed = base.replace(&format!("{k}={v}"), &format!("{k}={v}0"));
+            assert!(counts_differ(&[run(base), run(base), run(&changed)]), "{k}");
+            let dropped = base.replace(&format!("{k}={v}"), "");
+            assert!(counts_differ(&[run(base), run(&dropped)]), "{k} missing");
+        }
     }
 
     #[test]

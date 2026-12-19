@@ -6,8 +6,10 @@ the CLI driver's PCH and `import std` paths as the reference
 
 - **Date:** 2026-12-19. **Commit:** `4b1053ef5` (main) plus this
   harness; no library change.
-- **Build:** `cargo build --release -p kiln_driver --bin kiln -p kiln_entry_cost`
-  (thin LTO, the workspace's `release` profile).
+- **Build:** both measured binaries came from one command,
+  `cargo build --release -p kiln_driver --bin kiln --bin kiln-entry-cost -p kiln_entry_cost`
+  (the workspace's `release` profile), which wrote `kiln` and
+  `kiln-entry-cost` at the same time, before the run.
 - **Host:** shared aarch64 Linux machine, 15 CPUs visible, other agents'
   containers running; no `rustc` in this container at any point of the run
   (checked every 2 s; the harness also waits for none before each unit of
@@ -235,4 +237,7 @@ would keep the "edited" share.
    entries and builds `std` in process, yet a seeded hit (`std-seeded`,
    `std-seeded+refs`) is within 5% of that miss and the CLI's own hit
    (`cli`, `cli+refs`) within 4% of the entry's miss; the seeded hit reads
-   the same 1,331 files (8.3 MiB) as the miss.
+   the same 1,331 files (8.3 MiB) as the miss. The cause: the cached `std`
+   module file is a source capsule that the importer replays (spec/modules.md
+   §11.2, §11.11), so a hit costs about a build from source, and the
+   declaration image (`-fkiln-bmi-image`) does not reach the cache.
