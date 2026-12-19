@@ -456,7 +456,16 @@ fn wp5415_directive_pair_guard_behind_the_table() {
             for observed in directives {
                 assert!(observed.witness.openings.is_empty(), "{observed:?}");
             }
-            assert_eq!(session.observed_placements()[1..], *directives);
+            assert_eq!(session.observed_placements()[1..3], *directives);
+            // The added directive provides the lookups of `cl` after it
+            // (WP-5439): `mason` declares the guard's `cl`.
+            let references = session.reference_observed_placements();
+            assert_eq!(
+                references.iter().map(|o| o.witness.offset).collect::<Vec<_>>(),
+                ["cl;", "cl::keep()", "keep()"].map(|marker| off(source, marker)),
+                "{compat}"
+            );
+            assert_eq!(session.observed_placements()[3..], *references);
             let all = build("void cl::keep()", &a8_all()).unwrap_or_else(|e| panic!("{e:?}"));
             assert_eq!(all.observed_placements(), session.observed_placements());
         });

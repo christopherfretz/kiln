@@ -8,16 +8,17 @@
 //! ([`ObservedPairing`]) and refuses the session when one cannot be named.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kiln_ast::DeclId;
 use kiln_ast::decl_order::tu_cmp;
+use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    BoundarySide, NamespaceLookupAt, NsRef, NsViewError, SplitDirectivePair,
+    BoundarySide, NamespaceLookupAt, NsRef, NsViewError, SplitDirectiveId, SplitDirectivePair,
     SplitDirectiveRespelling, SplitNamespaceStart, SplitRetainedStub, SplitUsingDirective,
     split_decl_file_spans,
 };
-use kiln_ast::written_refs::{WrittenRef, WrittenRefId};
+use kiln_ast::written_refs::{QualLink, RefRole, WrittenRef, WrittenRefId};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
 
@@ -111,13 +112,23 @@ pub(super) fn pair_observations(
     if session.placement_options().scope != ScopeClaim::ObservedUnit {
         return Ok(());
     }
-    let (mut groups, needed) = plan_groups(session, input)?;
+    let (mut groups, mut needed, mut links) = plan_groups(session, input)?;
+    let references = observe_references(session, &mut groups, &mut links)?;
+    // A written directive that serves a reference's lookup is observed too.
+    for plan in &links {
+        if let Some(what) = plan.need
+            && groups[plan.group].pairs_anything()
+            && !needed.iter().any(|&(site, _)| site == what.0)
+        {
+            needed.push(what);
+        }
+    }
     let observed = observe_needed(session, &needed)?;
-    let references = observe_references(session, &mut groups)?;
     let state = session.placement_state.as_deref_mut().ok_or_else(|| {
         SplitSegmentRefusal::new(None, None, None, None, RequalReason::ObservedPairing)
     })?;
     record(state, observed, references);
+    state.directive_links = links.into_iter().map(|plan| plan.link).collect();
     let sm = session.sm;
     let site_of = |o: &ObservedPlacement| (o.witness.file.clone(), o.witness.offset);
     let name_of = |(file, offset): Site| (sm.file_name(file).to_owned(), offset);
@@ -229,9 +240,55 @@ fn record(
     }
 }
 
-/// The groups of a session and the positions without an observation yet
-/// that they name.
-type Plan = (Vec<Group>, Vec<(Site, Needed)>);
+/// The groups of a session, the positions without an observation yet that
+/// they name, and the session's directives with their `DirectiveLookup`
+/// groups.
+type Plan = (Vec<Group>, Vec<(Site, Needed)>, Vec<LinkPlan>);
+
+/// A using-directive of a split session (one it adds, a pair's guard, a
+/// pair's retained directive or a respelled written directive) and the
+/// written references whose lookups it can serve (WP-5439).
+#[derive(Clone, Debug)]
+pub(super) struct DirectiveLink {
+    id: SplitDirectiveId,
+    /// The directive's position, as an expansion location.
+    at: Loc,
+    /// For a written directive, its own extent: its own rows are not served
+    /// by it.
+    own: Option<(Loc, Loc)>,
+    /// The directive is not inside a namespace: only the first lookup of a
+    /// name (unqualified, or qualified by `::` alone) reads it.
+    file_scope: bool,
+    /// The sites of the references linked to it.
+    linked: HashSet<Site>,
+}
+
+impl DirectiveLink {
+    /// Whether the directive is in effect at a reference at `at`: it comes
+    /// before it in the unit (an inserted one also at `at` itself) and `at`
+    /// is not inside the directive.
+    fn precedes(&self, sm: &kiln_source::SourceManager, at: Loc) -> bool {
+        if let Some((lo, hi)) = self.own {
+            let inside =
+                tu_cmp(sm, lo, at) != Ordering::Greater && tu_cmp(sm, at, hi) != Ordering::Greater;
+            return !inside && tu_cmp(sm, lo, at) == Ordering::Less;
+        }
+        tu_cmp(sm, self.at, at) != Ordering::Greater
+    }
+
+    /// The names of `names` whose lookups can read the directive.
+    fn read_by<'n>(&self, names: &'n LookupNames) -> &'n [DeclName] {
+        if self.file_scope { &names.names[..names.first] } else { &names.names }
+    }
+}
+
+/// A [`DirectiveLink`] being planned: its group and, for a written
+/// directive, the observation it needs when the group pairs anything.
+struct LinkPlan {
+    link: DirectiveLink,
+    group: usize,
+    need: Option<(Site, Needed)>,
+}
 
 /// A directive that may depend on a start of its nominee.
 struct Dependent {
@@ -462,6 +519,101 @@ impl Planner<'_, '_, '_> {
         }
         Ok(Some(group))
     }
+
+    /// Every using-directive whose lookups the session changes, with its
+    /// site and, for a written one, the observation it needs: each added
+    /// directive, each pair's guard, and each pair's retained directive and
+    /// respelled directive whose nominee the edit changes. A written
+    /// directive that nominates the namespace it nominated before the edit
+    /// (every retained directive does) serves each lookup as it did before
+    /// it, in every unit: a declaration the split moves out of that
+    /// namespace is reached through a cut, a guard or an added directive,
+    /// each linked in its own right.
+    fn directive_links(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        input: &PairingInput<'_, '_>,
+    ) -> Result<Vec<(DirectiveLink, Site, Option<(Site, Needed)>)>, SplitSegmentRefusal> {
+        let (ast, sm) = (self.session.ast, self.session.sm);
+        let link = |id, at: Loc, own, file_scope| DirectiveLink {
+            id,
+            at: sm.expansion_loc(at),
+            own,
+            file_scope,
+            linked: HashSet::new(),
+        };
+        let mut out: Vec<(DirectiveLink, Site, Option<(Site, Needed)>)> = Vec::new();
+        for (index, directive) in input.directives.iter().enumerate() {
+            let site = self.site_or(directive.at, None, None)?;
+            let file_scope = directive.opening == ast.tu;
+            out.push((
+                link(SplitDirectiveId::Inserted(index), directive.at, None, file_scope),
+                site,
+                None,
+            ));
+        }
+        for guard in input.pairs.iter().filter_map(|pair| pair.guard) {
+            let site = self.site_or(guard.at, None, None)?;
+            let file_scope = at_file_scope(self.session, guard.at);
+            out.push((
+                link(SplitDirectiveId::Guarded(guard.id), guard.at, None, file_scope),
+                site,
+                None,
+            ));
+        }
+        let written = input
+            .pairs
+            .iter()
+            .map(|pair| pair.retained_directive)
+            .chain(input.respellings.iter().map(|r| r.directive));
+        for directive in written {
+            let id = SplitDirectiveId::Written(directive);
+            if out.iter().any(|(l, _, _)| l.id == id) || !nominee_changes(ast, lookup, directive) {
+                continue;
+            }
+            let (site, at) = self.directive_site(directive)?;
+            let own = ast
+                .decl_extent(directive)
+                .map(|ext| (sm.expansion_loc(ext.full.lo), sm.expansion_loc(ext.full.hi)));
+            let file_scope = at_file_scope(self.session, at);
+            out.push((
+                link(id, at, own, file_scope),
+                site,
+                Some((site, Needed::Directive(directive, at))),
+            ));
+        }
+        Ok(out)
+    }
+}
+
+/// Whether the edit changes the namespace written directive `directive`
+/// nominates; an unanswerable nominee counts as changed.
+fn nominee_changes(
+    ast: &kiln_ast::Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    directive: DeclId,
+) -> bool {
+    let original = ast
+        .using_target(directive)
+        .map(|target| ast.primary_context(ast.redecl_context(ast.resolve_alias(target))));
+    match lookup.split_directive_nominee(directive) {
+        Ok(NsRef::Real(ns)) => original.is_none_or(|original| original != ns),
+        _ => true,
+    }
+}
+
+/// Whether `at` is in no namespace body: in the unit's global scope or in a
+/// block or class there. Unknown positions count as inside a namespace.
+fn at_file_scope(session: &RequalSession<'_, '_>, at: Loc) -> bool {
+    let ast = session.ast;
+    let Ok(mut opening) = super::lexical_opening(session, at) else { return false };
+    while opening != ast.tu && ast.namespace_def(opening).is_none() {
+        match ast.decls.lexical_ctx(opening).filter(|&up| up != opening) {
+            Some(up) => opening = up,
+            None => return false,
+        }
+    }
+    opening == ast.tu
 }
 
 /// The groups of the session, and the positions without an observation yet
@@ -496,9 +648,18 @@ fn plan_groups(
     // Only a position that ends up in a group is observed, and refused when
     // it cannot be: one in no group is a link the session does not rely on.
     groups.retain(Group::pairs_anything);
-    let mut needed = planner.needed;
+    let mut needed = std::mem::take(&mut planner.needed);
     needed.retain(|&(site, _)| groups.iter().any(|group| group.has(site)));
-    Ok((groups, needed))
+    // One group per directive of the session: the directive, and the
+    // references that [`observe_references`] finds it can serve.
+    let mut links = Vec::new();
+    for (link, site, need) in planner.directive_links(lookup, input)? {
+        let mut group = Group::new(ObservedGroupKind::DirectiveLookup);
+        group.add(site, ObservedPairRole::Provider, Some(link.at));
+        links.push(LinkPlan { link, group: groups.len(), need });
+        groups.push(group);
+    }
+    Ok((groups, needed, links))
 }
 
 /// Whether `at` lies inside the body of `opening`, in the same entered
@@ -582,17 +743,21 @@ fn observe_needed(
     Ok(out)
 }
 
-/// Observes every written reference whose meaning relies on a cut, and adds
-/// it as a dependent to the group of each cut opening it relies on: one
-/// that lies inside a cut opening (the opening's cuts decide the side its
-/// lookup starts from) or that names a declaration with a declaration inside
-/// one (the cuts decide the namespace that declaration lands in, and so the
-/// spelling that names it). The session certifies the respelling of such a
-/// reference, or its spelling as written, only on that cut. A reference
-/// that relies on a cut and cannot be observed refuses the session.
+/// Observes every written reference whose meaning relies on a cut or on a
+/// directive of the session, and adds it as a dependent to the group of
+/// each cut opening and each directive it relies on. It relies on a cut
+/// opening when it lies inside it (the opening's cuts decide the side its
+/// lookup starts from) or names a declaration with a declaration inside it
+/// (the cuts decide the namespace that declaration lands in, and so the
+/// spelling that names it). It relies on a directive when the directive
+/// comes before it and can serve one of its lookups ([`serves`]). The
+/// session certifies the respelling of such a reference, or its spelling as
+/// written, only on those cuts and directives. A reference that relies on
+/// one and cannot be observed refuses the session.
 fn observe_references(
     session: &RequalSession<'_, '_>,
     groups: &mut [Group],
+    links: &mut [LinkPlan],
 ) -> Result<Vec<ObservedPlacement>, SplitSegmentRefusal> {
     let (ast, sm) = (session.ast, session.sm);
     let cut_openings: Vec<(usize, DeclId)> = groups
@@ -600,9 +765,13 @@ fn observe_references(
         .enumerate()
         .flat_map(|(index, group)| group.openings.iter().map(move |&opening| (index, opening)))
         .collect();
-    if cut_openings.is_empty() {
+    if cut_openings.is_empty() && links.is_empty() {
         return Ok(Vec::new());
     }
+    let lookup = session
+        .edited_lookup()
+        .map_err(|reason| SplitSegmentRefusal::new(None, None, None, None, reason))?;
+    let mut supplies: HashMap<(SplitDirectiveId, DeclName), bool> = HashMap::new();
     let inside = |at: Loc, into: &mut Vec<usize>| {
         for &(index, opening) in &cut_openings {
             if !into.contains(&index) && encloses(ast, sm, opening, at) {
@@ -632,7 +801,24 @@ fn observe_references(
                 }
             }
         }
-        if relies.is_empty() {
+        let mut served: Vec<usize> = Vec::new();
+        if links.iter().any(|plan| plan.link.precedes(sm, at))
+            && let Some(names) = lookup_names(ast, sm, row, entry)
+        {
+            for (index, plan) in links.iter().enumerate() {
+                let link = &plan.link;
+                let serves = link.precedes(sm, at)
+                    && link.read_by(&names).iter().any(|&name| {
+                        *supplies.entry((link.id, name)).or_insert_with(|| {
+                            lookup.split_directive_supplies(link.id, name).unwrap_or(true)
+                        })
+                    });
+                if serves {
+                    served.push(index);
+                }
+            }
+        }
+        if relies.is_empty() && served.is_empty() {
             continue;
         }
         let refuse = || refuse_at(Some(at), None, entry.entity);
@@ -641,11 +827,101 @@ fn observe_references(
         for index in relies {
             groups[index].add(site, ObservedPairRole::Dependent, Some(at));
         }
+        for index in served {
+            let plan = &mut links[index];
+            groups[plan.group].add(site, ObservedPairRole::Dependent, Some(at));
+            plan.link.linked.insert(site);
+        }
         if !out.contains(&observed) {
             out.push(observed);
         }
     }
     Ok(out)
+}
+
+/// The names a written reference looks up, the first lookup first: the
+/// names of its first written component (unqualified, or after a leading
+/// `::`), then of each later one up to the reference itself. A component's
+/// names are those of the declarations its row names ([`named_decls`]) and
+/// its own identifier token. `None` for a reference no using-directive can
+/// serve: a designator, a label, or an unqualified class member access.
+/// A component after a computed one (`decltype(x)::`) adds its names but
+/// is no first lookup.
+fn lookup_names(
+    ast: &kiln_ast::Ast,
+    sm: &kiln_source::SourceManager,
+    row: WrittenRefId,
+    entry: &WrittenRef,
+) -> Option<LookupNames> {
+    match entry.role {
+        RefRole::Designator | RefRole::Label => return None,
+        RefRole::Member if entry.qualifier.link() == QualLink::None => return None,
+        _ => {}
+    }
+    let refs = &ast.written_refs;
+    let mut chain = vec![row];
+    let mut current = row;
+    let mut computed = false;
+    loop {
+        match refs.get(current).qualifier.link() {
+            QualLink::Entry(up) if up.index() < current.index() => {
+                chain.push(up);
+                current = up;
+            }
+            QualLink::Specifier => {
+                computed = true;
+                break;
+            }
+            QualLink::None | QualLink::Global | QualLink::Entry(_) => break,
+        }
+    }
+    let mut names = LookupNames { first: 0, names: Vec::new() };
+    for (index, &component) in chain.iter().rev().enumerate() {
+        for name in component_names(ast, sm, component) {
+            if !names.names.contains(&name) {
+                names.names.push(name);
+            }
+        }
+        if index == 0 && !computed {
+            names.first = names.names.len();
+        }
+    }
+    Some(names)
+}
+
+/// The names a reference looks up: `names[..first]` are those of its first
+/// lookup, the only one a directive outside every namespace can serve.
+pub(super) struct LookupNames {
+    first: usize,
+    names: Vec<DeclName>,
+}
+
+/// The names of one written component: of the declarations its row names
+/// and of its identifier token.
+fn component_names(
+    ast: &kiln_ast::Ast,
+    sm: &kiln_source::SourceManager,
+    row: WrittenRefId,
+) -> Vec<DeclName> {
+    let entry = ast.written_refs.get(row);
+    let mut out: Vec<DeclName> = Vec::new();
+    for decl in named_decls(ast, row, entry) {
+        let name = ast.decls.get(ast.strip_shadow(decl)).name();
+        if name != DeclName::EMPTY && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    let token = sm.span_text(entry.range).filter(|text| {
+        text.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    if let Some(symbol) = token.and_then(|text| ast.symbols().get(text)) {
+        let name = DeclName::ident(symbol);
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
 }
 
 /// The declarations a written reference names: what it denotes, what
@@ -693,4 +969,46 @@ fn observe_position(
         return None;
     }
     observe_lexical_cut(ast, sm, session.pp, file, offset, base, opening).ok()
+}
+
+/// Refuses a spelling of `row` certified by an A8 split session when a
+/// directive of the session that the pairing record does not link to the
+/// row can serve one of its lookups (WP-5439): the spelling looks up
+/// `qualifier`'s components, the first one first, then `terminal`. The
+/// record links each reference by the names it looks up as written; a
+/// respelling that looks up other names could rely on a directive the
+/// record does not pair it with.
+///
+/// # Errors
+/// [`RequalReason::ObservedPairing`] for such a directive, or the edited
+/// lookup's refusal.
+pub(super) fn check_spelling_links(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    qualifier: &[Symbol],
+    terminal: DeclName,
+) -> Result<(), RequalReason> {
+    let Some(state) = session.placement_state.as_deref() else { return Ok(()) };
+    if state.directive_links.is_empty() {
+        return Ok(());
+    }
+    let (ast, sm) = (session.ast, session.sm);
+    let at = sm.expansion_loc(ast.written_refs.get(row).range.lo);
+    let site = sm.offset_of(at);
+    let names = LookupNames {
+        first: 1,
+        names: qualifier.iter().map(|&s| DeclName::ident(s)).chain([terminal]).collect(),
+    };
+    let lookup = session.edited_lookup()?;
+    for link in &state.directive_links {
+        if !link.precedes(sm, at) || site.is_some_and(|site| link.linked.contains(&site)) {
+            continue;
+        }
+        for &name in link.read_by(&names) {
+            if lookup.split_directive_supplies(link.id, name).unwrap_or(true) {
+                return Err(RequalReason::ObservedPairing);
+            }
+        }
+    }
+    Ok(())
 }

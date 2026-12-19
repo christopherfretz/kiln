@@ -514,7 +514,7 @@ fn wp5439_directive_pair_guard_in_another_header() {
                 "{compat}"
             );
             let retained = groups(&directives[0]);
-            assert_eq!(retained.len(), 2, "{compat}: {retained:?}");
+            assert_eq!(retained.len(), 3, "{compat}: {retained:?}");
             let (pair, kind, role) = retained[0];
             assert_eq!((kind, role), (ObservedGroupKind::DirectivePair, ObservedPairRole::Member));
             assert_eq!(group(&directives[1]), (pair, kind, role), "{compat}: guard and directive");
@@ -524,6 +524,27 @@ fn wp5439_directive_pair_guard_in_another_header() {
                 group(&starts[0]),
                 (nomination, ObservedGroupKind::Nomination, ObservedPairRole::Provider)
             );
+            // The added `using namespace ::mason;` there provides the lookups
+            // of `cl` after it (`mason` declares the guard's `cl`): the
+            // retained directive's nominee and `cl::keep` of the guard.
+            let (lookup, kind, role) = retained[2];
+            assert_eq!(
+                (kind, role),
+                (ObservedGroupKind::DirectiveLookup, ObservedPairRole::Provider)
+            );
+            let references = session.reference_observed_placements();
+            assert_eq!(
+                sites(references),
+                [
+                    s("dir.h", off(DIR_H, "cl;")),
+                    s("guard.h", off(GUARD_H, "cl::keep")),
+                    s("guard.h", off(GUARD_H, "keep()")),
+                ],
+                "{compat}"
+            );
+            for reference in references {
+                assert_eq!(group(reference), (lookup, kind, ObservedPairRole::Dependent));
+            }
             observed.lock().unwrap().extend(session.observed_placements());
         });
         let observed = observed.into_inner().unwrap();
@@ -532,7 +553,7 @@ fn wp5439_directive_pair_guard_in_another_header() {
         let (_, groups) = replay(&tree, compat, "main.cpp", &observed);
         assert!(groups.is_empty(), "{compat}: {groups:?}");
         let (read, groups) = replay(&tree, compat, "use.cpp", &observed);
-        assert_eq!(read, [false, true, false], "{compat}");
+        assert_eq!(read, [false, true, false, true, false, false], "{compat}");
         assert_eq!(groups, [pair.min(nomination), pair.max(nomination)], "{compat}");
     }
 }
@@ -748,9 +769,22 @@ fn wp5439_respelled_directive_pairs_or_refuses() {
             assert_eq!(sites(starts), [s("kb.h", past(KB_H, "legacy {"))], "{compat}");
             let directives = session.directive_observed_placements();
             assert_eq!(sites(directives), [s("main.cpp", off(tu, "using namespace legacy;"))]);
-            let (g, kind, role) = group(&directives[0]);
+            let directive = groups(&directives[0]);
+            assert_eq!(directive.len(), 2, "{compat}: {directive:?}");
+            let (g, kind, role) = directive[0];
             assert_eq!((kind, role), (ObservedGroupKind::Nomination, ObservedPairRole::Dependent));
             assert_eq!(group(&starts[0]), (g, kind, ObservedPairRole::Provider));
+            // The respelled directive now nominates `acme`, which declares
+            // `S`: the reference `S` after it is in its `DirectiveLookup`
+            // group.
+            let (lookup, kind, role) = directive[1];
+            assert_eq!(
+                (kind, role),
+                (ObservedGroupKind::DirectiveLookup, ObservedPairRole::Provider)
+            );
+            let references = session.reference_observed_placements();
+            assert_eq!(sites(references), [s("main.cpp", off(tu, "S{1}"))], "{compat}");
+            assert_eq!(group(&references[0]), (lookup, kind, ObservedPairRole::Dependent));
             let fleet = respelled(fe, ("main.cpp", tu), "legacy;", &PlacementOptions::off())
                 .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
             assert!(fleet.observed_placements().is_empty());
@@ -1281,6 +1315,310 @@ fn wp5439_reference_through_what_it_names() {
                     .unwrap_or_else(|| panic!("{compat}: {marker} {:?}", sites(references)));
                 assert_eq!(group(reference), (g, kind, ObservedPairRole::Dependent), "{compat}");
             }
+        });
+    }
+}
+
+/// The written reference (no qualifier component) whose name starts at
+/// `marker` in file `name`.
+fn reference_at(fe: &FrontEnd<'_, '_>, (name, text): (&str, &str), marker: &str) -> WrittenRefId {
+    let want = (file(fe, name), off(text, marker));
+    fe.ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| {
+            r.role != RefRole::Nns && fe.sm.offset_of(fe.sm.expansion_loc(r.range.lo)) == Some(want)
+        })
+        .unwrap_or_else(|| panic!("no reference at {marker:?}"))
+        .0
+}
+
+const DMARK_H: &str = "int dmark();\n";
+const DMARK2_H: &str = "int dmark2();\n";
+
+/// The session of `main`: the `llvm` of `split.h` cut at `struct B;` (`B`
+/// moves to `moved`), with `using namespace ::moved;` added at each of
+/// `directives`.
+fn directive_session<'a, 'c>(
+    fe: &'a FrontEnd<'a, 'c>,
+    directives: &[((&str, &str), &str)],
+    opt: &PlacementOptions,
+) -> RequalSession<'a, 'c> {
+    let llvm = opening(fe, "split.h", "llvm");
+    let moved = fe.ast.symbols().intern("moved");
+    let segs = split_at(llvm, at(fe, ("split.h", SPLIT_H), "struct B;"));
+    let target: &'a [Symbol] = Box::leak(Box::new([moved]));
+    let added: Vec<AddedUsingDirective<'a>> = directives
+        .iter()
+        .map(|&(file, marker)| AddedUsingDirective {
+            at: at(fe, file, marker),
+            written: target,
+            rooted: true,
+            target,
+            at_boundary: None,
+        })
+        .collect();
+    RequalSession::with_split_segments_options(
+        fe.ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &[llvm],
+        &segs,
+        moved,
+        &added,
+        opt,
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// A reference certified only because a directive the session adds makes
+/// the moved declaration visible: after the edit, `B` of `B* use();` is
+/// found only through the added `using namespace ::moved;` of `dir.h`
+/// (`using namespace llvm;` no longer reaches it). The reference is a
+/// dependent of the directive's `DirectiveLookup` group, so a command that
+/// reads the reference but not `dir.h` breaks that group: the edited tree
+/// fails there with "unknown type name 'B'".
+#[test]
+fn wp5439_reference_through_added_directive() {
+    let main = "#include \"split.h\"\nusing namespace llvm;\n#ifndef NO_D\n#include \"dir.h\"\n\
+                #endif\nB* use();\n";
+    let tree = Tree::new(&[("split.h", SPLIT_H), ("dir.h", DMARK_H), ("main.cpp", main)]);
+    for compat in COMPATS {
+        let observed = std::sync::Mutex::new(Vec::new());
+        tree.run("main.cpp", compat, |fe| {
+            let dir = [(("dir.h", DMARK_H), "int dmark();")];
+            let row = reference_at(fe, ("main.cpp", main), "B* use");
+            let tu = NsRef::Real(fe.ast.tu);
+            // Without the directive, `B` is not certified as written.
+            let bare = directive_session(fe, &[], &a8());
+            assert_eq!(
+                kiln_driver::respell_admissible(&bare, row, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "{compat}"
+            );
+            let session = directive_session(fe, &dir, &a8());
+            assert_eq!(
+                kiln_driver::respell_admissible(&session, row, 0, tu, false),
+                Ok(Vec::new()),
+                "{compat}"
+            );
+            let all = session.observed_placements();
+            assert_eq!(
+                sites(&all),
+                [
+                    s("split.h", off(SPLIT_H, "struct B;")),
+                    s("split.h", past(SPLIT_H, "llvm {")),
+                    s("dir.h", 0),
+                    s("main.cpp", off(main, "B* use")),
+                ],
+                "{compat}"
+            );
+            let directive = groups(&all[2]);
+            assert_eq!(directive.len(), 2, "{compat}: {directive:?}");
+            assert_eq!(directive[0].1, ObservedGroupKind::Nomination);
+            let (lookup, kind, role) = directive[1];
+            assert_eq!(
+                (kind, role),
+                (ObservedGroupKind::DirectiveLookup, ObservedPairRole::Provider)
+            );
+            let reference = groups(&all[3]);
+            assert_eq!(reference.len(), 2, "{compat}: {reference:?}");
+            assert_eq!(
+                (reference[0].1, reference[0].2),
+                (ObservedGroupKind::SplitOpening, ObservedPairRole::Dependent)
+            );
+            assert_eq!(
+                reference[1],
+                (lookup, ObservedGroupKind::DirectiveLookup, ObservedPairRole::Dependent),
+                "{compat}: the reference is in the directive's group"
+            );
+            observed.lock().unwrap().extend(all);
+        });
+        let observed = observed.into_inner().unwrap();
+        let lookup = groups(&observed[2])[1].0;
+        let (read, groups) = replay(&tree, compat, "main.cpp", &observed);
+        assert_eq!(read, [true; 4], "{compat}");
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+        let (read, groups) = replay_defining(&tree, compat, "main.cpp", &["NO_D"], &observed);
+        assert_eq!(read, [true, true, false, true], "{compat}");
+        assert_eq!(groups, [lookup], "{compat}: reads the reference, not its directive");
+    }
+}
+
+/// The unconditional twin: every command that reads the reference reads
+/// the directive, and nothing breaks. A command of the header alone reads
+/// only the cut's group.
+#[test]
+fn wp5439_reference_through_added_directive_unconditional() {
+    let main = "#include \"split.h\"\nusing namespace llvm;\n#include \"dir.h\"\nB* use();\n";
+    let other = "#include \"split.h\"\nint other();\n";
+    let tree = Tree::new(&[
+        ("split.h", SPLIT_H),
+        ("dir.h", DMARK_H),
+        ("main.cpp", main),
+        ("other.cpp", other),
+    ]);
+    for compat in COMPATS {
+        let observed = std::sync::Mutex::new(Vec::new());
+        tree.run("main.cpp", compat, |fe| {
+            let session = directive_session(fe, &[(("dir.h", DMARK_H), "int dmark();")], &a8());
+            let all = session.observed_placements();
+            assert_eq!(sites(&all)[3], s("main.cpp", off(main, "B* use")), "{compat}");
+            assert_eq!(groups(&all[3])[1].1, ObservedGroupKind::DirectiveLookup, "{compat}");
+            observed.lock().unwrap().extend(all);
+        });
+        let observed = observed.into_inner().unwrap();
+        let (read, groups) = replay(&tree, compat, "main.cpp", &observed);
+        assert_eq!(read, [true; 4], "{compat}");
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+        let (read, groups) = replay(&tree, compat, "other.cpp", &observed);
+        assert_eq!(read, [true, true, false, false], "{compat}");
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+    }
+}
+
+/// Two added directives that can each serve the reference: it depends on
+/// both. A command that reads only one of them breaks the other's group
+/// although one would do. This is the documented over-refusal of linking
+/// by the names a directive's nominee declares rather than by the lookup
+/// that found them.
+#[test]
+fn wp5439_two_candidate_directives_over_refuse() {
+    let main = "#include \"split.h\"\nusing namespace llvm;\n#include \"dir.h\"\n#ifndef NO_D2\n\
+                #include \"dir2.h\"\n#endif\nB* use();\n";
+    let tree = Tree::new(&[
+        ("split.h", SPLIT_H),
+        ("dir.h", DMARK_H),
+        ("dir2.h", DMARK2_H),
+        ("main.cpp", main),
+    ]);
+    for compat in COMPATS {
+        let observed = std::sync::Mutex::new(Vec::new());
+        tree.run("main.cpp", compat, |fe| {
+            let dirs =
+                [(("dir.h", DMARK_H), "int dmark();"), (("dir2.h", DMARK2_H), "int dmark2();")];
+            let session = directive_session(fe, &dirs, &a8());
+            let all = session.observed_placements();
+            assert_eq!(
+                sites(&all),
+                [
+                    s("split.h", off(SPLIT_H, "struct B;")),
+                    s("split.h", past(SPLIT_H, "llvm {")),
+                    s("dir.h", 0),
+                    s("dir2.h", 0),
+                    s("main.cpp", off(main, "B* use")),
+                ],
+                "{compat}"
+            );
+            let lookups: Vec<u32> = all[4]
+                .pairing
+                .groups()
+                .iter()
+                .filter(|m| m.kind == ObservedGroupKind::DirectiveLookup)
+                .map(|m| m.group)
+                .collect();
+            assert_eq!(lookups.len(), 2, "{compat}: {:?}", groups(&all[4]));
+            observed.lock().unwrap().extend(all);
+        });
+        let observed = observed.into_inner().unwrap();
+        let (_, groups) = replay(&tree, compat, "main.cpp", &observed);
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+        let second = self::groups(&observed[3])
+            .into_iter()
+            .find(|g| g.1 == ObservedGroupKind::DirectiveLookup)
+            .unwrap()
+            .0;
+        let (read, groups) = replay_defining(&tree, compat, "main.cpp", &["NO_D2"], &observed);
+        assert_eq!(read, [true, true, true, false, true], "{compat}");
+        assert_eq!(groups, [second], "{compat}: refused although `dir.h` alone serves `B`");
+    }
+}
+
+/// A directive inside a namespace serves qualified lookups into that
+/// namespace too: `app::B` finds the moved `B` through the added directive
+/// in `app` of `dir.h`, and is in its group although `B` is not its first
+/// name.
+#[test]
+fn wp5439_reference_through_namespace_scope_directive() {
+    let dir = "namespace app {\nint dmark();\n}\n";
+    let main = "#include \"split.h\"\nnamespace app { using namespace ::llvm; }\n#ifndef NO_D\n\
+                #include \"dir.h\"\n#endif\napp::B* use();\n";
+    let tree = Tree::new(&[("split.h", SPLIT_H), ("dir.h", dir), ("main.cpp", main)]);
+    for compat in COMPATS {
+        let observed = std::sync::Mutex::new(Vec::new());
+        tree.run("main.cpp", compat, |fe| {
+            let session = directive_session(fe, &[(("dir.h", dir), "int dmark();")], &a8());
+            let all = session.observed_placements();
+            let reference = all
+                .iter()
+                .find(|o| site(o) == s("main.cpp", off(main, "B* use")))
+                .unwrap_or_else(|| panic!("{compat}: {:?}", sites(&all)));
+            let directive = all.iter().find(|o| site(o) == s("dir.h", off(dir, "int dmark();")));
+            let lookup = groups(directive.unwrap())
+                .into_iter()
+                .find(|g| g.1 == ObservedGroupKind::DirectiveLookup)
+                .unwrap_or_else(|| panic!("{compat}: {all:#?}"));
+            assert!(
+                groups(reference).contains(&(
+                    lookup.0,
+                    ObservedGroupKind::DirectiveLookup,
+                    ObservedPairRole::Dependent
+                )),
+                "{compat}: {:?}",
+                groups(reference)
+            );
+            observed.lock().unwrap().extend(all);
+        });
+        let observed = observed.into_inner().unwrap();
+        let (_, groups) = replay(&tree, compat, "main.cpp", &observed);
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+        let (_, groups) = replay_defining(&tree, compat, "main.cpp", &["NO_D"], &observed);
+        assert!(!groups.is_empty(), "{compat}: reads `app::B` but not its directive");
+    }
+}
+
+/// A respelling looks up other names than the reference as written: `B` of
+/// `llvm::B` looks up `llvm` first, which the added file-scope directive
+/// cannot serve, so the record does not link it. Respelled `moved::B` it
+/// still does not read the directive and is certified; respelled `B` its
+/// lookup goes through the directive the record does not pair it with, and
+/// A8 refuses that respelling with `ObservedPairing` where fleet scope
+/// certifies it.
+#[test]
+fn wp5439_respelling_through_unlinked_directive_refuses() {
+    let main = "#include \"split.h\"\n#include \"dir.h\"\nllvm::B* use();\n";
+    let tree = Tree::new(&[("split.h", SPLIT_H), ("dir.h", DMARK_H), ("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let dir = [(("dir.h", DMARK_H), "int dmark();")];
+            let row = reference_at(fe, ("main.cpp", main), "B* use");
+            let tu = NsRef::Real(fe.ast.tu);
+            let fleet = directive_session(fe, &dir, &PlacementOptions::off());
+            assert_eq!(
+                kiln_driver::respell_admissible(&fleet, row, 1, tu, false),
+                Ok(Vec::new()),
+                "{compat}"
+            );
+            let session = directive_session(fe, &dir, &a8());
+            let references = session.reference_observed_placements();
+            assert!(
+                references.iter().all(|o| o
+                    .pairing
+                    .groups()
+                    .iter()
+                    .all(|m| m.kind != ObservedGroupKind::DirectiveLookup)),
+                "{compat}: {references:#?}"
+            );
+            assert_eq!(
+                kiln_driver::respell_admissible_projected(&session, row, 1, false),
+                Ok(vec![sym(fe, "moved")]),
+                "{compat}"
+            );
+            assert_eq!(
+                kiln_driver::respell_admissible(&session, row, 1, tu, false),
+                Err(RequalReason::ObservedPairing),
+                "{compat}"
+            );
         });
     }
 }

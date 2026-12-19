@@ -3082,8 +3082,31 @@ position): one that lies inside a cut opening, or that names a declaration
 (its entity, what lookup found, its declared declaration, a recorded route
 or a definition-time candidate, the using-declaration of any of these that
 is a shadow, or any redeclaration of these) with a declaration span inside
-one. The session certifies such a reference's
-respelling, or its spelling as written, only on that opening's cuts,
+one; and every written reference that a using-directive of the session can
+serve. The session's directives are each added directive, each pair's
+guard, and each pair's retained directive or respelled written directive
+whose nominee the edit changes (a written directive that keeps its nominee,
+as every retained directive does, serves each lookup as it did before the
+edit, in every unit; a declaration the split moves out of that nominee is
+reached through a cut, a guard or an added directive). A directive
+can serve a reference when it comes before it in the unit (an inserted one
+also at the reference's own position; a written one never serves its own
+names) and its nominee, a namespace of the nominee's inline set or a
+namespace these nominate, transitively, declares a name the reference looks
+up (`NamespaceLookupAt::split_directive_supplies`, a qualified lookup of
+any kind over the whole unit). The names a reference looks up are, per
+written component, the names of the declarations that component's row names
+(as above) and its identifier token. A directive in no namespace body (in
+the global scope, or a block or class there) serves only the first lookup
+(the first component, unqualified or after a leading `::`); one inside a
+namespace serves any of them (`[namespace.udir]/2`, `[namespace.qual]/2`).
+Designators, labels and unqualified class member accesses look up through
+no directive. This over-approximates the lookups that go through the
+directive: a reference two such directives can each serve depends on both,
+and a unit that reads only one of them refuses the edit although it would
+compile. The session certifies such a reference's
+respelling, or its spelling as written, only on that opening's cuts and
+those directives,
 whichever query certifies it (`respell_admissible` and its forms, the
 declarator, dependent-site and template-id queries); a token-pasted name is
 observed at its expansion. Every entry carries `ObservedPlacement::pairing`, an
@@ -3101,7 +3124,9 @@ reference that relies on it), `DirectivePair`
 nominates a namespace the split creates; providers: every observed
 position that starts that namespace before it, a reopening cut, a stub or
 an opening's body start; none when the directive is inside an opening that
-starts it or at a cut that does). A unit *reads* a position when it is live
+starts it or at a cut that does) and `DirectiveLookup` (provider: one
+directive of the session; dependents: every observed reference it can
+serve, as above). A unit *reads* a position when it is live
 in one of its instances (`position_liveness`; a unit that never entered the
 file reads none of it). The caller's rule, for every group and every unit:
 a unit that reads one `Member` reads every member; a unit that reads a
@@ -3114,7 +3139,14 @@ scope that nominates a namespace the split creates, or a reference that
 relies on a cut and is live in two instances of its file), or a
 directive's nominee has no observed start before it, the A8 session
 refuses with `RequalReason::ObservedPairing`, naming the position and the
-opening, directive or referenced declaration. A direct placement answer is
+opening, directive or referenced declaration. A query of an A8 split session
+that certifies a spelling whose lookups a directive of the session can
+serve (by the rule above, over the spelling's components and name), where
+the record does not link that directive to the reference, refuses with
+`ObservedPairing` (`DependentRespellRefusal::InvalidSpelling(ObservedPairing)`
+for `dependent_site_respell_admissible`): such as respelling `llvm::B`
+unqualified when only an added file-scope directive then finds `B`. The
+spelling as written of a linked reference is never refused this way. A direct placement answer is
 always `Unpaired`. Header renames and openings moved whole without a cut
 are no observed positions, and a directive that nominates a namespace the
 split keeps has no `Nomination` group. Every `*_assumed_*` accessor then returns `None`, and the assumption

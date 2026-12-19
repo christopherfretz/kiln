@@ -102,6 +102,16 @@ hazard list and no assumption about unread text takes part in it.
   qualifier in a .cpp respelled because a header's cut moves its target) is a dependent of that
   opening's group, so a unit that reads the reference but not the cut (it skips the header, or the
   cut's arm) refuses the edit, while a unit that reads only the header needs nothing from the .cpp.
+  A reference that a directive of the session (added, a guard, or a written one whose nominee the
+  edit changes) can serve is
+  a dependent of that directive's group, so a unit that reads the reference but skips the header
+  that holds an added `using namespace ::moved;` refuses the edit. The link is by name, not by the
+  lookup that found the declaration: a directive serves a reference when its nominee's closure
+  declares a name the reference looks up (only its first name for a directive outside every
+  namespace). This over-approximates: a reference that either of two such directives serves
+  depends on both, and a unit that reads only one refuses the edit although it would compile. A
+  query that certifies a respelling whose lookups a directive could serve that the record does
+  not link to the reference refuses with `ObservedPairing`.
   Before WP-5439,
   C5 read "every unit in which *any* position is live admits *all* of them", which refuses that
   command and misses the dead-arm cut.
@@ -348,8 +358,10 @@ whose only sites are `After` the cut gets no narrower obligation.
   directive nominates, and every written reference that relies on a cut,
   `reference_observed_placements()`), and every
   entry carries `pairing: ObservedPairing`: `Unpaired`, or the groups it belongs to, each with its
-  kind (`SplitOpening`, `DirectivePair`, `Nomination`) and role (`Member`, `Dependent`,
-  `Provider`). C5 is checked over these groups. A dependency the session relies on but cannot
+  kind (`SplitOpening`, `DirectivePair`, `Nomination`, `DirectiveLookup`) and role (`Member`,
+  `Dependent`, `Provider`). A `DirectiveLookup` group has one directive of the session as provider
+  and every observed reference it can serve as dependents (C5); `reference_observed_placements()`
+  also lists those references. C5 is checked over these groups. A dependency the session relies on but cannot
   observe refuses the session with `RequalReason::ObservedPairing` instead of reading as unpaired.
 
 ### 2.5 Fail-closed rules

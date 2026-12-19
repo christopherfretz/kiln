@@ -693,6 +693,13 @@ pub fn dependent_site_respell_admissible(
     let qualified: Vec<QualifiedCandidate> =
         first_qual_keys.iter().map(|&(decl, found)| QualifiedCandidate { decl, found }).collect();
 
+    // Under A8, a directive the pairing record does not link to a member
+    // must serve none of the planned spelling's lookups (WP-5439).
+    for &m in &members {
+        super::observed_pairing::check_spelling_links(session, m, spelling.qualifier, name)
+            .map_err(R::InvalidSpelling)?;
+    }
+
     Ok(DependentRespellCert {
         qualified,
         lost_definition,

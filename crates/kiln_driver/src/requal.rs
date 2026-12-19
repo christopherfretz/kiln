@@ -143,8 +143,11 @@ struct RequalPlacementState {
     /// One A8 observation per distinct certified added directive or guard.
     directive_observed: Vec<ObservedPlacement>,
     /// One A8 observation per distinct written reference that relies on a
-    /// cut of a split session (WP-5439).
+    /// cut or a directive of a split session (WP-5439).
     reference_observed: Vec<ObservedPlacement>,
+    /// Under A8, each directive of a split session with the references the
+    /// pairing record links to it (WP-5439).
+    directive_links: Vec<observed_pairing::DirectiveLink>,
 }
 
 /// Placement evidence accumulated over a set of certified positions (split
@@ -177,6 +180,7 @@ impl RequalPlacementState {
             split_cut_or_paste_observed: cuts.observed,
             directive_observed: directives.observed,
             reference_observed: Vec::new(),
+            directive_links: Vec::new(),
         }
     }
 }
@@ -526,8 +530,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// namespace a directive nominates (with the split cuts), each
     /// directive pair's retained directive and each respelled written
     /// directive that is in a group (with the directives), and then every
-    /// written reference that relies on a cut
-    /// ([`Self::reference_observed_placements`]). Every entry carries its
+    /// written reference that relies on a cut or that a directive of the
+    /// session can serve ([`Self::reference_observed_placements`]). Every entry carries its
     /// [`ObservedPlacement::pairing`]: the groups of positions a unit must
     /// read together, over this whole list (a position listed once carries
     /// every group it belongs to). Placements are unpaired.
@@ -581,7 +585,15 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`crate::ObservedPairRole::Dependent`] of the
     /// [`crate::ObservedGroupKind::SplitOpening`] group of every cut opening it
     /// relies on: the session certifies its respelling, or its spelling as
-    /// written, from that opening's cuts. Positions only, one per written
+    /// written, from that opening's cuts. Also every written reference that
+    /// a using-directive of the session (added, a pair's guard, or a written
+    /// one whose nominee the edit changes) can serve: the directive comes before
+    /// it and its nominee's closure declares a name the reference looks up
+    /// (the first one only for a directive outside every namespace). Each
+    /// is a dependent of that directive's
+    /// [`crate::ObservedGroupKind::DirectiveLookup`] group, which
+    /// over-approximates: a reference two directives can serve depends on
+    /// both. Positions only, one per written
     /// position (several references at one position are one entry). Empty
     /// for a session that is not a split and under fleet scope.
     #[must_use]
@@ -2210,7 +2222,11 @@ pub enum RequalReason {
     /// for example a reference live in two instances of its file, or no
     /// observed position starts the namespace before the directive). The
     /// refusal's boundary and declaration name the position (for a
-    /// reference, its position and the declaration it denotes).
+    /// reference, its position and the declaration it denotes). From a
+    /// query: the certified spelling looks up a name that a directive of the
+    /// session can supply, where the pairing record does not link that
+    /// directive to the reference
+    /// ([`crate::ObservedGroupKind::DirectiveLookup`]).
     ObservedPairing,
     /// Not a refusal: keep the declaration exactly as written. No respelling
     /// is certified because none is needed. Given for an unqualified
@@ -2535,9 +2551,14 @@ fn check_spelling(
         return Err(RequalReason::NoNameToken);
     }
     if matches!(refs.get(id).role, RefRole::Operator | RefRole::UdSuffix) {
-        return operator::check_operator_or_ud_suffix(
-            session, id, replaced, target, rooted, proposed,
-        );
+        let path =
+            operator::check_operator_or_ud_suffix(session, id, replaced, target, rooted, proposed)?;
+        let terminal = refs
+            .get(id)
+            .entity
+            .map_or(DeclName::EMPTY, |e| session.ast.decls.get(session.ast.strip_shadow(e)).name());
+        observed_pairing::check_spelling_links(session, id, &path, terminal)?;
+        return Ok(path);
     }
     if let Some(member_step) = session.delegated_nns_row(id, declarative) {
         if !declarative {
@@ -2552,6 +2573,9 @@ fn check_spelling(
         && let Some(path) =
             split::renamed_directive_spelling(session, id, replaced, target, rooted, proposed)?
     {
+        if let Some((&last, prefix)) = path.split_last() {
+            observed_pairing::check_spelling_links(session, id, prefix, DeclName::ident(last))?;
+        }
         return Ok(path);
     }
     let path = check_row_spelling(session, id, replaced, target, rooted, declarative, proposed)?;
@@ -3130,6 +3154,7 @@ fn check_namespace_spelling_impl(
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     check_split_moving_ool_body(session, id, row)?;
+    observed_pairing::check_spelling_links(session, id, &qualifier, name)?;
     Ok(path)
 }
 
