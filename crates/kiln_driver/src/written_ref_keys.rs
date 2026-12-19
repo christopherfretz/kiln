@@ -1,18 +1,23 @@
 //! Cross-parse identity keys for the rows of the written-reference table
 //! (spec/ast.md §18.12.10, WP-5445): per row, the key of the declaration
-//! `entity` denotes and of what lookup `found`, or why there is none.
+//! `entity` denotes and of what lookup `found`, or why there is none, and
+//! for an alias-like `entity` the key of what it denotes.
 
 use kiln_ast::written_refs::{
     REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_sema::{NamespaceRename, UnkeyableReason, decl_identity_key_or_reason};
+use kiln_sema::{
+    IdentityTarget, NamespaceRename, NoIdentityTarget, UnkeyableReason,
+    decl_identity_key_or_reason, decl_identity_target,
+};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashMap;
 
-/// Why a row's `entity` or `found` has no key in [`WrittenRefKeys`]. The
-/// first five describe the row; the others, the declaration it records
-/// ([`UnkeyableReason`]).
+/// Why a row's `entity`, `found` or alias target has no key in
+/// [`WrittenRefKeys`]. The first five describe the row, the next three an
+/// alias without a target ([`NoIdentityTarget`]); the others, the
+/// declaration whose key is asked for ([`UnkeyableReason`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoKeyReason {
     /// The row is [`REF_UNRESOLVED`]: lookup or overload resolution failed,
@@ -32,6 +37,12 @@ pub enum NoKeyReason {
     /// the declaration `entity` denotes itself (§18.2); `entity`'s key is
     /// the key of what lookup found.
     NoFound,
+    /// For a target only: [`NoIdentityTarget::NoClass`].
+    TargetNoClass,
+    /// For a target only: [`NoIdentityTarget::Dependent`].
+    TargetDependent,
+    /// For a target only: [`NoIdentityTarget::NotOne`].
+    TargetNotOne,
     /// [`UnkeyableReason::Local`].
     Local,
     /// [`UnkeyableReason::InternalLinkage`].
@@ -74,6 +85,16 @@ impl From<UnkeyableReason> for NoKeyReason {
     }
 }
 
+impl From<NoIdentityTarget> for NoKeyReason {
+    fn from(why: NoIdentityTarget) -> Self {
+        match why {
+            NoIdentityTarget::NoClass => NoKeyReason::TargetNoClass,
+            NoIdentityTarget::Dependent => NoKeyReason::TargetDependent,
+            NoIdentityTarget::NotOne => NoKeyReason::TargetNotOne,
+        }
+    }
+}
+
 /// One field's answer: an index into [`WrittenRefKeys::pool`], or why
 /// there is no key.
 pub type RefKey = Result<u32, NoKeyReason>;
@@ -87,6 +108,22 @@ pub struct RowKeys {
     pub found: RefKey,
 }
 
+/// The target of a row whose `entity` is alias-like
+/// ([`kiln_sema::decl_identity_target`]): a typedef, alias-declaration,
+/// alias template or namespace alias.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AliasTarget {
+    /// The row.
+    pub row: WrittenRefId,
+    /// The key of the class, enumeration, class template or namespace the
+    /// entity denotes, or why there is none.
+    pub key: RefKey,
+    /// The target is the class template of a dependent specialization
+    /// ([`IdentityTarget::Template`]): the key names the template, not its
+    /// arguments.
+    pub template_only: bool,
+}
+
 /// The identity keys of every row of a parse's written-reference table
 /// ([`written_ref_keys`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -97,8 +134,11 @@ pub struct WrittenRefKeys {
     pub pool: Vec<Box<[u8]>>,
     /// One per row, at the row's [`WrittenRefId::index`].
     pub rows: Vec<RowKeys>,
+    /// One entry per row whose `entity` is alias-like, sorted by row. A row
+    /// without an entry has an `entity` that is no alias, or none.
+    pub targets: Vec<AliasTarget>,
     /// The encoder runs the query made: one per distinct declaration
-    /// identity among the rows' `entity` and `found`.
+    /// identity among the rows' `entity`, `found` and alias targets.
     pub encoder_runs: u32,
 }
 
@@ -111,6 +151,12 @@ impl WrittenRefKeys {
         self.rows[id.index()]
     }
 
+    /// The target of row `id`, when its `entity` is alias-like.
+    pub fn target(&self, id: WrittenRefId) -> Option<AliasTarget> {
+        let at = self.targets.binary_search_by_key(&id, |t| t.row).ok()?;
+        Some(self.targets[at])
+    }
+
     /// The bytes an answer names.
     pub fn bytes(&self, key: RefKey) -> Result<&[u8], NoKeyReason> {
         key.map(|i| &*self.pool[i as usize])
@@ -120,9 +166,10 @@ impl WrittenRefKeys {
 /// The identity key of each row's `entity` and `found` in a parse with
 /// written references enabled (spec/ast.md §18.12.10): for each, the key
 /// [`kiln_sema::decl_identity_key`] gives the declaration under `rename`,
-/// as an index into a pool of distinct keys, or the reason it has none.
-/// One encoder run per distinct declaration identity; no lookup, no
-/// instantiation, nothing recorded at parse time.
+/// as an index into a pool of distinct keys, or the reason it has none;
+/// and for each row whose `entity` is alias-like, the key of what it
+/// denotes. One encoder run per distinct declaration identity; no lookup,
+/// no instantiation, nothing recorded at parse time.
 pub fn written_ref_keys(
     ast: &Ast,
     sm: &SourceManager,
@@ -138,7 +185,8 @@ pub fn written_ref_keys(
     };
     let refs = &ast.written_refs;
     let mut rows = Vec::with_capacity(refs.len());
-    for (_, row) in refs.iter() {
+    let mut targets = Vec::new();
+    for (id, row) in refs.iter() {
         let entity = match row.entity {
             Some(d) => keys.key(d),
             None => Err(no_entity(row)),
@@ -149,12 +197,21 @@ pub fn written_ref_keys(
             (None, None) => Err(no_entity(row)),
         };
         rows.push(RowKeys { entity, found });
+        let Some(d) = row.entity else { continue };
+        let (key, template_only) = match decl_identity_target(ast, d) {
+            Ok(IdentityTarget::Direct(_)) => continue,
+            Ok(IdentityTarget::Aliased(t)) => (keys.key(t), false),
+            Ok(IdentityTarget::Template(t)) => (keys.key(t), true),
+            Err(why) => (Err(why.into()), false),
+        };
+        targets.push(AliasTarget { row: id, key, template_only });
     }
     let mut pool: Vec<(u32, Box<[u8]>)> = keys.by_bytes.into_iter().map(|(k, i)| (i, k)).collect();
     pool.sort_unstable_by_key(|&(i, _)| i);
     WrittenRefKeys {
         pool: pool.into_iter().map(|(_, k)| k).collect(),
         rows,
+        targets,
         encoder_runs: keys.runs,
     }
 }
@@ -202,5 +259,42 @@ impl Keys<'_, '_> {
         };
         self.by_anchor.insert(anchor, answer);
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_ast::written_refs::{
+        REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, RefLookup,
+        RefQualifier, RefRole, WrittenRef,
+    };
+    use kiln_source::{Loc, Span};
+
+    use super::{NoKeyReason, no_entity};
+
+    fn row(flags: u8) -> WrittenRef {
+        WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            role: RefRole::Expr,
+            flags,
+            extra_flags: 0,
+            how: RefLookup::None,
+        }
+    }
+
+    /// Each flag of a row without a declaration has its own reason, and a
+    /// row with none of them is `NoEntity`, never one of the others.
+    #[test]
+    fn rows_without_a_declaration_say_why() {
+        assert_eq!(no_entity(&row(REF_UNRESOLVED)), NoKeyReason::Unresolved);
+        assert_eq!(no_entity(&row(REF_DEPENDENT)), NoKeyReason::Dependent);
+        assert_eq!(no_entity(&row(REF_DEPENDENT | REF_MEMBER)), NoKeyReason::Dependent);
+        assert_eq!(no_entity(&row(REF_BUILTIN)), NoKeyReason::Builtin);
+        assert_eq!(no_entity(&row(0)), NoKeyReason::NoEntity);
+        assert_eq!(no_entity(&row(REF_INEXACT | REF_MEMBER)), NoKeyReason::NoEntity);
     }
 }

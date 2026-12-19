@@ -52,8 +52,8 @@
 
 mod inst;
 pub use inst::{
-    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, UnkeyableReason, decl_identity_key,
-    decl_identity_key_or_reason,
+    DeclIdentityMove, DeclIdentityMoveError, IdentityTarget, NamespaceRename, NoIdentityTarget,
+    UnkeyableReason, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
 };
 mod value;
 

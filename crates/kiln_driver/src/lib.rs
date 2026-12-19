@@ -30,8 +30,8 @@ pub use definition_candidates::{
     definition_candidate_row, definition_candidates, definition_candidates_after_move,
 };
 pub use kiln_sema::{
-    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, UnkeyableReason, decl_identity_key,
-    decl_identity_key_or_reason,
+    DeclIdentityMove, DeclIdentityMoveError, IdentityTarget, NamespaceRename, NoIdentityTarget,
+    UnkeyableReason, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
 };
 pub mod entry;
 pub mod env;
@@ -154,7 +154,9 @@ pub use using_directive_witnesses::{
 };
 pub mod version;
 mod written_ref_keys;
-pub use written_ref_keys::{NoKeyReason, RefKey, RowKeys, WrittenRefKeys, written_ref_keys};
+pub use written_ref_keys::{
+    AliasTarget, NoKeyReason, RefKey, RowKeys, WrittenRefKeys, written_ref_keys,
+};
 pub mod x86_features;
 pub mod x86_targets;
 

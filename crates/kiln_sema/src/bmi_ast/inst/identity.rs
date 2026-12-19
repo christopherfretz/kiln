@@ -31,8 +31,10 @@ use super::{
 mod cycle_tests;
 mod expressions;
 mod movement;
+mod target;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
+pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
 
 const ENT_IDENTITY: u8 = b'I';
 const ENT_NAMESPACE: u8 = b'N';

@@ -11,8 +11,9 @@ use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    NamespaceRename, NoKeyReason, RowKeys, WrittenRefKeys, decl_identity_key,
-    decl_identity_key_or_reason, written_ref_keys,
+    AliasTarget, IdentityTarget, NamespaceRename, NoIdentityTarget, NoKeyReason, RowKeys,
+    WrittenRefKeys, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
+    written_ref_keys,
 };
 use kiln_source::fx::FxHashSet;
 use scratch::scratch;
@@ -38,8 +39,8 @@ fn parse<T: Send>(path: &Path, check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send
 }
 
 /// Checks that every answer is `decl_identity_key` of the row's
-/// declaration, the pool holds each key once, and one encoder run was made
-/// per distinct anchor.
+/// declaration or of its alias target, the pool holds each key once, and
+/// one encoder run was made per distinct anchor.
 fn keys(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> WrittenRefKeys {
     let ast = fe.ast;
     let keys = written_ref_keys(ast, fe.sm, rename);
@@ -48,6 +49,7 @@ fn keys(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> WrittenRe
     assert_eq!(distinct.len(), keys.pool.len(), "a key is pooled twice");
     let mut anchors = FxHashSet::default();
     let mut used = FxHashSet::default();
+    let mut targets = 0;
     for (id, row) in ast.written_refs.iter() {
         let answer = keys.row(id);
         for (d, key) in [(row.entity, answer.entity), (row.found, answer.found)] {
@@ -63,7 +65,36 @@ fn keys(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> WrittenRe
                 used.insert(i);
             }
         }
+        let target = row.entity.map(|d| decl_identity_target(ast, d));
+        let t = match target {
+            None | Some(Ok(IdentityTarget::Direct(_))) => {
+                assert_eq!(keys.target(id), None, "{target:?}");
+                continue;
+            }
+            Some(Ok(IdentityTarget::Aliased(t) | IdentityTarget::Template(t))) => Ok(t),
+            Some(Err(why)) => Err(why),
+        };
+        let entry = keys.target(id).unwrap();
+        targets += 1;
+        assert_eq!(entry.row, id);
+        let t = match t {
+            Ok(t) => t,
+            Err(why) => {
+                assert_eq!(entry.key, Err(NoKeyReason::from(why)));
+                assert!(!entry.template_only);
+                continue;
+            }
+        };
+        assert_eq!(entry.template_only, matches!(target, Some(Ok(IdentityTarget::Template(_)))));
+        anchors.insert(if ast.shadow_using(t).is_some() { t } else { ast.entity_key(t) });
+        let expected = decl_identity_key_or_reason(ast, fe.sm, t, rename);
+        assert_eq!(keys.bytes(entry.key), expected.as_deref().map_err(|&e| NoKeyReason::from(e)));
+        if let Ok(i) = entry.key {
+            used.insert(i);
+        }
     }
+    assert_eq!(keys.targets.len(), targets);
+    assert!(keys.targets.windows(2).all(|w| w[0].row < w[1].row));
     assert_eq!(keys.encoder_runs as usize, anchors.len());
     assert_eq!(used.len(), keys.pool.len(), "an unused key is pooled");
     keys
@@ -99,15 +130,16 @@ fn key_at(
 }
 
 type Answer = Result<Box<[u8]>, NoKeyReason>;
+type Probed = (RefRole, String, Answer, Answer, Option<Answer>);
 
 /// The rows of the main file after `marker`, in source order: role,
-/// spelling and both keys' bytes.
+/// spelling, both keys' bytes and an alias target's.
 fn probe(
     fe: &FrontEnd<'_, '_>,
     source: &str,
     marker: &str,
     rename: Option<NamespaceRename<'_>>,
-) -> Vec<(RefRole, String, Answer, Answer)> {
+) -> Vec<Probed> {
     let keys = keys(fe, rename);
     let main = fe.main_file.unwrap();
     let start = source.find(marker).unwrap() as u32;
@@ -126,7 +158,9 @@ fn probe(
     rows.into_iter()
         .map(|(at, end, id, role)| {
             let k = keys.row(id);
-            (role, source[at as usize..end as usize].to_owned(), owned(k.entity), owned(k.found))
+            let text = source[at as usize..end as usize].to_owned();
+            let target = keys.target(id).map(|t| owned(t.key));
+            (role, text, owned(k.entity), owned(k.found), target)
         })
         .collect()
 }
@@ -328,8 +362,11 @@ fn keys_survive_unrelated_edits_and_a_second_command() {
     let base = read(MAIN);
     assert_eq!(base.len(), 29, "{base:#?}");
     let keyed = |e: &Answer| e.is_ok() || *e == Err(NoKeyReason::Local);
-    assert!(base.iter().all(|(_, _, entity, _)| keyed(entity)), "{base:#?}");
-    assert!(base.iter().any(|(_, _, _, found)| found.is_ok()));
+    assert!(base.iter().all(|(_, _, entity, _, _)| keyed(entity)), "{base:#?}");
+    assert!(base.iter().any(|(_, _, _, found, _)| found.is_ok()));
+    let targets: Vec<_> = base.iter().filter_map(|row| row.4.clone()).collect();
+    assert_eq!(targets.len(), 1, "lib::Alias");
+    assert!(targets[0].is_ok());
 
     let before = MAIN.replace(
         "void probe()",
@@ -518,12 +555,14 @@ fn rename_gives_the_post_key_from_the_pre_parse() {
     let read = |source: &str, rename| {
         std::fs::write(&src, source).unwrap();
         let rows = parse(&src, |fe| probe(fe, source, "void probe()", rename));
-        rows.into_iter().map(|(role, _, entity, found)| (role, entity, found)).collect::<Vec<_>>()
+        rows.into_iter()
+            .map(|(role, _, entity, found, target)| (role, entity, found, target))
+            .collect::<Vec<_>>()
     };
     let rename = NamespaceRename { from: &["legacy"], to: &["fresh"] };
     let projected = read(PRE, Some(rename));
     let keyed = |e: &Answer| e.is_ok() || *e == Err(NoKeyReason::Local);
-    assert!(projected.iter().all(|(_, entity, _)| keyed(entity)), "{projected:#?}");
+    assert!(projected.iter().all(|(_, entity, _, _)| keyed(entity)), "{projected:#?}");
     let post = PRE.replace("legacy", "fresh");
     assert_eq!(read(&post, None), projected);
     let pre = read(PRE, None);
@@ -534,6 +573,206 @@ fn rename_gives_the_post_key_from_the_pre_parse() {
         assert_eq!(other[0], pre[0]);
         assert_ne!(other[3], pre[3], "the call's key follows the declaration");
     }
+}
+
+/// The target of the row of `role` at `name` in `marker`.
+fn target_at(
+    fe: &FrontEnd<'_, '_>,
+    keys: &WrittenRefKeys,
+    source: &str,
+    marker: &str,
+    name: &str,
+    role: RefRole,
+) -> AliasTarget {
+    keys.target(row_at(fe, source, marker, name, role)).expect("an alias row")
+}
+
+const RETARGET: &str = "namespace n { struct X {}; struct Y {}; using A = X; }
+void probe() { n::A a; n::X x; n::Y y; }
+";
+
+/// The reason alias targets exist: the same alias in two parses, the class
+/// behind it changed. The rows' entity keys are equal, the targets differ,
+/// and each target is the key of the class spelled directly, in the same
+/// pool entry (spec/ast.md §18.12.10).
+#[test]
+fn alias_targets_tell_a_retargeted_alias_apart() {
+    let dir = scratch("wrk-retarget");
+    let src = dir.join("retarget.cpp");
+    let read = |source: &str| {
+        std::fs::write(&src, source).unwrap();
+        parse(&src, |fe| {
+            let k = keys(fe, None);
+            let alias = key_at(fe, &k, source, "n::A a", "A", RefRole::Type).entity;
+            let target = target_at(fe, &k, source, "n::A a", "A", RefRole::Type);
+            assert!(!target.template_only);
+            let x = key_at(fe, &k, source, "n::X x", "X", RefRole::Type).entity;
+            let y = key_at(fe, &k, source, "n::Y y", "Y", RefRole::Type).entity;
+            assert_eq!(k.targets.len(), 1, "only the alias row has a target");
+            let owned = |key| k.bytes(key).map(Box::<[u8]>::from).unwrap();
+            (target.key, x, y, owned(alias), owned(target.key), owned(x), owned(y))
+        })
+    };
+    let (target, x, y, alias, behind, x_key, y_key) = read(RETARGET);
+    assert_eq!(target, x, "the direct spelling shares the pool entry");
+    assert_ne!(target, y);
+    assert_eq!(behind, x_key);
+    let retargeted = RETARGET.replace("using A = X", "using A = Y");
+    let (target2, _, y2, alias2, behind2, _, y_key2) = read(&retargeted);
+    assert_eq!(target2, y2);
+    assert_eq!(alias2, alias, "the alias keeps its key");
+    assert_ne!(behind2, behind, "the target follows the class behind it");
+    assert_eq!(behind2, y_key);
+    assert_eq!(y_key2, y_key);
+}
+
+/// A chain of aliases, cv-qualifiers on the way, an alias template and a
+/// namespace alias chain all give the final class, enumeration, class
+/// template or namespace (spec/ast.md §18.12.10).
+#[test]
+fn alias_targets_follow_chains_to_the_final_entity() {
+    let dir = scratch("wrk-chain");
+    let src = dir.join("chain.cpp");
+    let s = "namespace n {
+struct X {}; enum E { e };
+template <class T> struct vec {};
+using A1 = X; typedef A1 A2; using A3 = const A2; typedef volatile A3 A4;
+using EA = E;
+template <class T> using I = A2;
+template <class T> using V = vec<T>;
+template <class T> using W = vec<T*>;
+using VI = vec<int>; using VL = vec<long>;
+namespace inner { struct X {}; }
+}
+namespace m1 = n::inner; namespace m2 = m1;
+void probe() {
+  n::X x; n::A1 a1; n::A2 a2; n::A3 a3; n::A4 a4;
+  n::E en; n::EA ea;
+  n::I<int> i; n::V<int> v; n::W<int> w; n::vec<int> d; n::VI vi; n::VL vl;
+  m2::X *p; n::inner::X *q;
+}
+";
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let entity = |marker, name, role| key_at(fe, &k, s, marker, name, role).entity;
+        let target = |marker, name, role| target_at(fe, &k, s, marker, name, role);
+        let x = entity("n::X x", "X", RefRole::Type);
+        let links = ["n::A1 a1", "n::A2 a2", "n::A3 a3", "n::A4 a4"];
+        for marker in links {
+            let t = target(marker, &marker[3..5], RefRole::Type);
+            assert_eq!(t.key, x, "{marker}: the final class, without cv");
+            assert!(!t.template_only);
+            assert_ne!(entity(marker, &marker[3..5], RefRole::Type), x);
+        }
+        assert_eq!(target("n::I<int> i", "I", RefRole::Template).key, x);
+        let en = entity("n::E en", "E", RefRole::Type);
+        assert_eq!(target("n::EA ea", "EA", RefRole::Type).key, en);
+        let template = entity("n::vec<int> d", "vec", RefRole::Template);
+        for marker in ["n::V<int> v", "n::W<int> w"] {
+            let t = target(marker, &marker[3..4], RefRole::Template);
+            assert_eq!(t.key, template, "{marker}: the template, not its arguments");
+            assert!(t.template_only);
+        }
+        // A non-dependent specialization names its class: the
+        // specialization, keyed with its arguments.
+        let vi = target("n::VI vi", "VI", RefRole::Type);
+        let vl = target("n::VL vl", "VL", RefRole::Type);
+        assert!(!vi.template_only && !vl.template_only);
+        assert!(vi.key.is_ok() && vl.key.is_ok());
+        assert!(vi.key != template && vl.key != template && vi.key != vl.key);
+        let inner = entity("n::inner::X", "inner", RefRole::Nns);
+        assert_eq!(target("m2::X", "m2", RefRole::Nns).key, inner);
+        assert!(k.target(row_at(fe, s, "n::vec<int> d", "vec", RefRole::Template)).is_none());
+        assert!(k.target(row_at(fe, s, "n::X x", "X", RefRole::Type)).is_none());
+    });
+}
+
+/// Each reason an alias has no target, and a target's own reason passed
+/// through rather than collapsed (spec/ast.md §18.12.10).
+#[test]
+fn alias_targets_say_why_there_is_none() {
+    let dir = scratch("wrk-notarget");
+    let src = dir.join("notarget.cpp");
+    let s = "struct Box { using type = int; };
+namespace { struct Hidden {}; }
+namespace n {
+using P = int *; typedef int I; using F = void(int);
+template <class T> using D = typename T::type;
+template <class T> using Same = T;
+using H = Hidden;
+void f(); void f(int);
+struct C {};
+}
+namespace m { using n::f; using n::C; }
+void probe() {
+  n::P p; n::I i; n::F *f; n::D<Box> d; n::Same<int> s; n::H h;
+  struct L {}; using LA = L; LA l;
+}
+";
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let why = |marker, name, role| target_at(fe, &k, s, marker, name, role).key;
+        let no_class = Err(NoKeyReason::TargetNoClass);
+        assert_eq!(why("n::P p", "P", RefRole::Type), no_class);
+        assert_eq!(why("n::I i", "I", RefRole::Type), no_class);
+        assert_eq!(why("n::F *f", "F", RefRole::Type), no_class);
+        assert_eq!(
+            why("n::Same<int>", "Same", RefRole::Template),
+            Err(NoKeyReason::TargetDependent)
+        );
+        assert_eq!(why("n::D<Box>", "D", RefRole::Template), Err(NoKeyReason::TargetDependent));
+        assert_eq!(why("n::H h", "H", RefRole::Type), Err(NoKeyReason::UnnamedNamespace));
+        assert!(key_at(fe, &k, s, "n::H h", "H", RefRole::Type).entity.is_ok());
+        assert_eq!(why("LA l", "LA", RefRole::Type), Err(NoKeyReason::Local));
+        // A using-declaration is never a row's entity: its rows record the
+        // declarations it introduces. Through the function, one that names
+        // two entities has no target, one that names a class has it.
+        let ast = fe.ast;
+        let m = lookup(ast, ast.tu, "m")[0];
+        let using = |name| ast.strip_shadow(lookup(ast, m, name)[0]);
+        let using_of = |name| {
+            let shadow = lookup(ast, m, name)[0];
+            ast.shadow_using(shadow).unwrap()
+        };
+        assert_eq!(decl_identity_target(ast, using_of("f")), Err(NoIdentityTarget::NotOne));
+        assert_eq!(
+            decl_identity_target(ast, using_of("C")),
+            Ok(IdentityTarget::Aliased(using("C")))
+        );
+        assert!(ast.written_refs.iter().all(|(_, r)| {
+            r.entity.is_none_or(|d| ast.decls.get(d).kind() != kiln_ast::decl::DeclKind::Using)
+        }));
+    });
+}
+
+/// Under `rename`, the target of an alias that stays put is the post-edit
+/// key of the moved class behind it (spec/ast.md §18.12.10).
+#[test]
+fn alias_targets_follow_a_moved_class_under_rename() {
+    let dir = scratch("wrk-move-target");
+    let src = dir.join("move.cpp");
+    let pre = "namespace legacy { struct S {}; }
+using A = legacy::S;
+void probe() { A a; }
+";
+    let read = |source: &str, rename| {
+        std::fs::write(&src, source).unwrap();
+        parse(&src, |fe| {
+            let k = keys(fe, rename);
+            let entity = k.bytes(key_at(fe, &k, source, "A a", "A", RefRole::Type).entity);
+            let target = k.bytes(target_at(fe, &k, source, "A a", "A", RefRole::Type).key);
+            (entity.map(Box::<[u8]>::from), target.map(Box::<[u8]>::from))
+        })
+    };
+    let rename = NamespaceRename { from: &["legacy"], to: &["fresh"] };
+    let projected = read(pre, Some(rename));
+    let post = read(&pre.replace("legacy", "fresh"), None);
+    let unmoved = read(pre, None);
+    assert_eq!(projected, post);
+    assert_eq!(projected.0, unmoved.0, "the alias does not move");
+    assert_ne!(projected.1, unmoved.1, "the class behind it does");
 }
 
 /// The cost on a large unit (spec/ast.md §18.12.10). Run in a release
@@ -581,37 +820,65 @@ fn measure_a_large_unit() {
             size_of::<RowKeys>(),
         );
         eprintln!("{reasons:#?}");
-        // What a second key for alias and class template-id rows would add
-        // (spec/ast.md §18.12.10, the look-equal cases).
+        // The alias-target pass on its own: the rule over every entity row,
+        // plus the encoder runs for targets whose anchor no entity or found
+        // has. The query without it is the difference.
         let ast = fe.ast;
-        let pooled: std::collections::HashSet<&[u8]> = k.pool.iter().map(|b| &**b).collect();
-        let (mut alias_rows, mut template_rows) = (0usize, 0usize);
-        let mut targets = std::collections::HashSet::new();
+        let start = std::time::Instant::now();
+        let mut anchors = FxHashSet::default();
         for (_, r) in ast.written_refs.iter() {
-            let Some(d) = r.entity else { continue };
-            let node = ast.decls.get(d);
-            match node.kind() {
-                kiln_ast::decl::DeclKind::Typedef | kiln_ast::decl::DeclKind::TypeAlias => {
-                    let Some(ty) = node.ty() else { continue };
-                    let behind = ast.types.as_record(ty).or_else(|| ast.types.as_enum(ty));
-                    if let Some(t) = behind {
-                        alias_rows += 1;
-                        targets.insert(ast.entity_key(t));
-                    }
-                }
-                kiln_ast::decl::DeclKind::ClassTemplate => template_rows += 1,
-                _ => {}
+            for d in [r.entity, r.found].into_iter().flatten() {
+                anchors.insert(if ast.shadow_using(d).is_some() { d } else { ast.entity_key(d) });
             }
         }
-        let new_keys = targets
+        let mut target_rows = std::collections::BTreeMap::<String, usize>::new();
+        let mut distinct = FxHashSet::default();
+        let mut added_runs = 0usize;
+        for (_, r) in ast.written_refs.iter() {
+            let Some(d) = r.entity else { continue };
+            let name = match decl_identity_target(ast, d) {
+                Ok(IdentityTarget::Direct(_)) => continue,
+                Ok(IdentityTarget::Aliased(t) | IdentityTarget::Template(t)) => {
+                    let anchor = if ast.shadow_using(t).is_some() { t } else { ast.entity_key(t) };
+                    if distinct.insert(anchor) && !anchors.contains(&anchor) {
+                        added_runs += 1;
+                        std::hint::black_box(decl_identity_key_or_reason(ast, fe.sm, t, None).ok());
+                    }
+                    "target".to_owned()
+                }
+                Err(why) => format!("{why:?}"),
+            };
+            *target_rows.entry(name).or_default() += 1;
+        }
+        let target_pass = start.elapsed();
+        let mut target_keys = std::collections::BTreeMap::<String, usize>::new();
+        for t in &k.targets {
+            let name = match t.key {
+                Ok(_) if t.template_only => "key (template only)".to_owned(),
+                Ok(_) => "key".to_owned(),
+                Err(e) => format!("{e:?}"),
+            };
+            *target_keys.entry(name).or_default() += 1;
+        }
+        let entity_found: FxHashSet<u32> =
+            k.rows.iter().flat_map(|r| [r.entity, r.found]).filter_map(Result::ok).collect();
+        let target_only: FxHashSet<u32> = k
+            .targets
             .iter()
-            .filter_map(|&t| decl_identity_key(ast, fe.sm, t, None))
-            .filter(|key| !pooled.contains(&**key))
-            .count();
+            .filter_map(|t| t.key.ok())
+            .filter(|i| !entity_found.contains(i))
+            .collect();
         eprintln!(
-            "alias rows with a class or enum behind {alias_rows}, distinct targets {}, \
-             keys not already pooled {new_keys}; class template rows {template_rows}",
-            targets.len()
+            "alias rows {} distinct target anchors {} added encoder runs {added_runs} \
+             added pool keys {} side vector bytes {} ({} per entry) target pass {target_pass:?} \
+             query without the target pass ~{:?}",
+            k.targets.len(),
+            distinct.len(),
+            target_only.len(),
+            k.targets.len() * size_of::<AliasTarget>(),
+            size_of::<AliasTarget>(),
+            elapsed.saturating_sub(target_pass),
         );
+        eprintln!("{target_rows:#?}\n{target_keys:#?}");
     });
 }
