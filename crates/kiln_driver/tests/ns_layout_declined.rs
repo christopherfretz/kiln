@@ -21,21 +21,22 @@ use kiln_ast::ns_lookup::{
     SplitOpeningIndependence, SplitSegment, SplitSide, SyntheticUsing, lookup_in_namespace,
     ns_closure, ns_rename_merges, resolve_ns_path,
 };
-use kiln_ast::written_refs::WrittenRefId;
+use kiln_ast::written_refs::{FormedType, WrittenRefId};
 use kiln_ast::{Ast, DeclId, FriendView};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
     DependentRespellRefusal, DependentRespellSpelling, DependentSiteRefusal, ForwarderReason,
     ForwarderRefusal, MemberDeclaratorForm, MovedDeclarations, NamespaceIntroductionsError,
-    OpeningWrapSegment, PlacementOptions, RequalReason, RequalSession, SplitSegmentRefusal,
-    TemplateIdObserver, TemplateIdParseRefusal, UsingDeclReason, UsingDirectiveWitnessIndex,
-    dependent_site_admissible, dependent_site_respell_admissible, forwarder_admissible,
-    namespace_introductions, placement_certificate, projected_respell_target, requal_admissible,
-    respell_admissible, respell_admissible_projected, respell_admissible_written,
-    respell_member_declarator_admissible, respell_member_declarator_in_place,
-    respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
-    respell_out_of_line_in_place, respell_stringized_argument_admissible,
-    stringized_argument_certificate, template_id_parse_admissible, using_decl_admissible,
+    NoKeyReason, OpeningWrapSegment, PlacementOptions, RequalReason, RequalSession,
+    SplitSegmentRefusal, TemplateIdObserver, TemplateIdParseRefusal, UsingDeclReason,
+    UsingDirectiveWitnessIndex, dependent_site_admissible, dependent_site_respell_admissible,
+    forwarder_admissible, namespace_introductions, placement_certificate, projected_respell_target,
+    requal_admissible, respell_admissible, respell_admissible_projected,
+    respell_admissible_written, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
+    respell_stringized_argument_admissible, stringized_argument_certificate,
+    template_id_parse_admissible, using_decl_admissible, written_ref_keys,
 };
 use kiln_pp::PpRecordScope;
 use scratch::scratch;
@@ -827,6 +828,16 @@ fn tables(fe: &FrontEnd<'_, '_>) -> Vec<(&'static str, String)> {
     for (id, r) in w.specs() {
         let _ = writeln!(keys, "spec {id:?} {r:?}");
     }
+    // The formed-type record (spec/ast.md §18.12.10 (b), WP-5450) and the
+    // formed keys the query answers from it, bytes per row.
+    let k = written_ref_keys(ast, fe.sm, None);
+    let mut formed = String::new();
+    for (id, f) in w.formed_rows() {
+        let _ = writeln!(formed, "{id:?} {f:?} {}", key_text(k.bytes(k.formed(id))));
+    }
+    for f in &k.formed {
+        let _ = writeln!(formed, "key {:?} {}", f.row, key_text(k.bytes(f.key)));
+    }
     let mut extents = format!("{:#?}\n", ast.decl_extents);
     extents.push_str(&ast.decl_extents.dump(ast, fe.sm, fe.main_file));
     let is_ns = |d: DeclId| ast.decls.get(d).kind() == DeclKind::Namespace;
@@ -846,12 +857,24 @@ fn tables(fe: &FrontEnd<'_, '_>) -> Vec<(&'static str, String)> {
         ("rows", rows),
         ("dump", w.dump(ast, fe.sm, fe.main_file)),
         ("keys", keys),
+        ("formed", formed),
         ("extents", extents),
         ("pp", pp_text(fe.pp.record())),
         ("lookups", format!("{:#?}", fe.lookups)),
         ("decls", ast.decls.len().to_string()),
         ("witness", witness),
     ]
+}
+
+/// A key's bytes in hex, or the reason it has none.
+fn key_text<E: std::fmt::Debug>(key: Result<&[u8], E>) -> String {
+    match key {
+        Ok(bytes) => bytes.iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        }),
+        Err(reason) => format!("{reason:?}"),
+    }
 }
 
 /// The preprocessing record's text for a comparison: its `Debug` text with
@@ -904,11 +927,51 @@ int line() { return __LINE__; }
 }
 ";
 
+/// Class template-ids of every kind the formed-type record keeps
+/// (spec/ast.md §18.12.10 (b)): a default argument, an alias template, a
+/// qualifier, a base-specifier, and a dependent one in a template body.
+const FORMED: &str = "\
+namespace n { template <class T, class D = int> struct V { static int k; }; template <class T> using W = V<T>; }
+n::V<int> a;
+n::W<long> b;
+int c = n::V<char>::k;
+struct B : n::V<short> {};
+template <class T> struct G { n::V<T> d; };
+";
+
+/// The formed record of [`FORMED`] is not empty, so the twin compares
+/// something: rows were recorded, keys answer, and the dependent row in
+/// `G` answers a reason, not a key.
+fn formed_is_recorded(fe: &FrontEnd<'_, '_>) {
+    let w = &fe.ast.written_refs;
+    let k = written_ref_keys(fe.ast, fe.sm, None);
+    let rows: Vec<(WrittenRefId, FormedType)> = w.formed_rows().collect();
+    assert!(rows.len() >= 5, "{rows:?}");
+    for (phrase, name) in [
+        ("n::V<int> a", "V"),
+        ("n::W<long> b", "W"),
+        ("n::V<char>::k", "V"),
+        ("n::V<short> {}", "V"),
+    ] {
+        let id = row(fe, FORMED, phrase, name);
+        assert!(matches!(w.formed(id), Some(FormedType::Class(_))), "{phrase}: {:?}", w.formed(id));
+        assert!(k.bytes(k.formed(id)).is_ok(), "{phrase}: {:?}", k.formed(id));
+    }
+    let dependent = row(fe, FORMED, "n::V<T> d", "V");
+    assert_eq!(w.formed(dependent), Some(FormedType::Dependent));
+    assert_eq!(k.formed(dependent), Err(NoKeyReason::FormedDependent));
+}
+
 #[test]
 fn every_table_is_the_same_with_the_layout_declined() {
     let mut seen: Vec<&'static str> = Vec::new();
-    for (name, src) in [("twin-first", SRC), ("twin-second", SECOND)] {
-        let with = parse(name, src, true, tables);
+    for (name, src) in [("twin-first", SRC), ("twin-second", SECOND), ("twin-formed", FORMED)] {
+        let with = parse(name, src, true, |fe| {
+            if src == FORMED {
+                formed_is_recorded(fe);
+            }
+            tables(fe)
+        });
         let without = parse(name, src, false, tables);
         assert_eq!(with.len(), without.len());
         for ((table, on), (_, off)) in with.iter().zip(&without) {
@@ -919,7 +982,7 @@ fn every_table_is_the_same_with_the_layout_declined() {
         }
     }
     // Every table had something to compare in one of the units.
-    assert_eq!(seen.len(), 8, "{seen:?}");
+    assert_eq!(seen.len(), 9, "{seen:?}");
 }
 
 // ---- The units without a layout today, with the option left on --------
