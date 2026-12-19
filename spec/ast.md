@@ -26598,6 +26598,35 @@ This section is the promise kiln makes, and where it makes none.
     lambda capture initializers, compiler-synthesized operator and
     conversion callees, rewritten comparison internals, and
     `SubstNonTypeTemplateParmExpr` follow the bullets above.
+  - *Lambdas* (WP-5461): a lambda-expression in an instantiated body is
+    rebuilt with a closure type of its own ([expr.prim.lambda.closure]/1,
+    spec/sema-lambda.md §9) whose call operator declares its parameters
+    anew, and its body is substituted. So every node of the body that
+    names a parameter, a by-copy capture or an init-capture is rebuilt
+    (in `[](int a, int b) { return g(a, b); }` written as a call argument
+    of a function template, `a`, `b` and `g(a, b)` with its implicit
+    conversions; `a` and `b` name the new call operator's parameters), as
+    is every statement, each with its pattern node's written extent; a
+    name substitution does not rebuild (the `g` of `g(a, b)`) is the
+    pattern's own `ExprId`. The rebuilt `LambdaExpr` has the pattern's
+    written extent and `LambdaData::lbracket`. A generic lambda's call
+    operator template is rebuilt the same way (a still-dependent node in
+    it is a further pattern node of its written-reference entry,
+    §18.12.4.1), and each of its specializations is rebuilt from that
+    template, with the written extents of the original pattern's nodes.
+    The same holds for a nested lambda (both closures are rebuilt), a
+    lambda in a member function of a class template and one in a default
+    member initializer of a class template. A lambda in a discarded
+    `if constexpr` branch is not instantiated: the specialization has no
+    closure for it. `Ast::instantiated_from` links neither the rebuilt
+    closure, its call operator nor its parameters to the pattern's. With
+    `ParseOptions::odr_uses` (`-fkiln-odr-uses`),
+    `kiln_ast::odr_uses::pattern_step(ast, ast.first(op))` of the
+    rebuilt call operator `op` is the pattern closure's call operator
+    (`OdrUses::note_closure_pattern`, §29.6.5), and `pattern_chain` of a
+    generic lambda's specialization is the rebuilt closure's call
+    operator, then the pattern closure's; without it a client joins the
+    two `LambdaData`s by `lbracket`.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written

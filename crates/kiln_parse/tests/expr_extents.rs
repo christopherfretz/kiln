@@ -2816,6 +2816,7 @@ fn check_lambda_bodies(
         let pat_nodes = body_exprs(ast, pat_body);
         let pat_ids: FxHashSet<_> = pat_nodes.iter().copied().collect();
         let pat_extents: FxHashSet<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        let pat_stmt_ids: FxHashSet<_> = body_stmts(ast, pat_body).into_iter().collect();
         let pat_stmts: Vec<_> = body_stmts(ast, pat_body)
             .into_iter()
             .map(|s| (ast.stmts.get(s).kind(), stmt_client.written_extent(s)))
@@ -2845,9 +2846,10 @@ fn check_lambda_bodies(
                     let chain = kiln_ast::odr_uses::pattern_chain(ast, ast.first(f));
                     assert_eq!(chain, vec![ast.first(op), ast.first(pat_op)], "{at}: chain");
                 }
-                assert_ne!(body, pat_body, "{at}: the body is rebuilt");
                 // Statements: rebuilt, each with its pattern statement's extent.
-                let stmts: Vec<_> = body_stmts(ast, body)
+                let stmt_ids = body_stmts(ast, body);
+                assert!(stmt_ids.iter().all(|s| !pat_stmt_ids.contains(s)), "{at}: rebuilt");
+                let stmts: Vec<_> = stmt_ids
                     .into_iter()
                     .map(|s| (ast.stmts.get(s).kind(), stmt_client.written_extent(s)))
                     .collect();
@@ -2992,14 +2994,32 @@ fn instantiated_lambda_bodies_keep_pattern_written_extents() {
 
         // The rebuilt `a` and `b` of the repro name the parameters of the
         // instantiated closure's call operator.
-        let (pat, inst) = {
-            let mut ls = (1..=ast.exprs.lambdas.len())
+        let lambdas_on = |line: u32| -> Vec<kiln_ast::ids::LambdaId> {
+            (1..=ast.exprs.lambdas.len())
                 .map(|i| kiln_ast::ids::LambdaId::new(u32::try_from(i).unwrap()))
                 .filter(|&l| {
-                    p.sm.line_col(ast.exprs.lambdas.get(l).lbracket).map(|lc| lc.line) == Some(5)
-                });
-            (ls.next().unwrap(), ls.next().unwrap())
+                    p.sm.line_col(ast.exprs.lambdas.get(l).lbracket).map(|lc| lc.line) == Some(line)
+                })
+                .collect()
         };
+        // The generic lambda's rebuilt template keeps `g` unresolved: a
+        // further pattern node of the pattern's written-reference entry.
+        if opts.written_refs {
+            use kiln_ast::written_refs::PatternNode;
+            let ule = |l: kiln_ast::ids::LambdaId| -> kiln_ast::ExprId {
+                let body = ast.exprs.lambdas.get(l).body.unwrap();
+                body_exprs(ast, body)
+                    .into_iter()
+                    .find(|&e| ast.exprs.get(e).kind() == UnresolvedLookupExpr)
+                    .expect("unresolved `g`")
+            };
+            let [gp, gi] = lambdas_on(7)[..] else { panic!("{name}: two generic lambdas") };
+            let refs = &ast.written_refs;
+            let entry = refs.pattern_entry(PatternNode::Expr(ule(gp)));
+            assert!(entry.is_some(), "{name}: the pattern `g` has an entry");
+            assert_eq!(refs.pattern_entry(PatternNode::Expr(ule(gi))), entry, "{name}: join");
+        }
+        let [pat, inst] = lambdas_on(5)[..] else { panic!("{name}: two lambdas of `f`") };
         for (l, other) in [(pat, inst), (inst, pat)] {
             let data = ast.exprs.lambdas.get(l);
             let op = data.call_op.unwrap();
@@ -3014,6 +3034,7 @@ fn instantiated_lambda_bodies_keep_pattern_written_extents() {
                 .collect();
             assert_eq!(params.len(), 2);
             assert!(params.iter().all(|x| !other_params.contains(x)), "{name}: own parameters");
+            assert!(params.iter().all(|&x| ast.instantiated_from(x).is_none()), "{name}: link");
             let refs: Vec<_> = body_exprs(ast, data.body.unwrap())
                 .into_iter()
                 .filter(|&e| ast.exprs.get(e).kind() == DeclRefExpr)
