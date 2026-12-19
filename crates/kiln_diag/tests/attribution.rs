@@ -49,7 +49,7 @@ fn subject_sites_carry_their_token_sites_and_decl() {
     assert_eq!(s[0].decl.map(|d| d.get()), Some(7));
     assert_eq!(s[0].begin.spelled_at().unwrap().offset, common::offset(&sm, f, 2, 12));
     assert_eq!(s[0].end.spelled_at().unwrap().offset, common::offset(&sm, f, 2, 13));
-    assert!(matches!(r.range, PrimaryRange::Range { .. }));
+    assert!(matches!(*r.range, PrimaryRange::Range { .. }));
     // Notes record no subject, and say what they are.
     assert_eq!(r.notes[0].subject, Subject::NotRecorded);
     assert_eq!(r.notes[0].note_kind, Some(NoteKind::Candidate));

@@ -296,9 +296,12 @@ pub(crate) const ORIGIN_NONE: u32 = u32::MAX;
 
 /// A frame's attribution data (spec/diag.md §10.6, WP-5447): entered in
 /// the end-of-unit drain, the requesting chain below it, the origin node
-/// made for it.
-#[derive(Clone, Debug, Default)]
+/// made for it. The default is a frame entered in the main parse, with
+/// nothing below it, so only a frame entered in the drain is stamped
+/// ([`InstantiationStack::stamp`]).
+#[derive(Clone, Debug)]
 pub(crate) struct FrameAttr {
+    /// Stamped in the drain: a frame pushed again keeps its stamp.
     stamped: bool,
     drain: bool,
     /// What lies below this frame when it is the bottom one: an origin
@@ -306,6 +309,12 @@ pub(crate) struct FrameAttr {
     beyond: u32,
     /// The origin node made for this frame (index + 1; 0: none yet).
     node: Cell<u32>,
+}
+
+impl Default for FrameAttr {
+    fn default() -> FrameAttr {
+        FrameAttr { stamped: false, drain: false, beyond: ORIGIN_NONE, node: Cell::new(0) }
+    }
 }
 
 impl FrameAttr {
@@ -424,15 +433,18 @@ pub struct InstantiationStack {
 }
 
 impl InstantiationStack {
-    /// Stamps a frame entered now ([`FrameAttr`]); a frame pushed again
-    /// keeps its stamp.
+    /// Stamps a frame entered now in the end-of-unit drain
+    /// ([`FrameAttr`]); a frame pushed again keeps its stamp. A frame
+    /// entered in the main parse keeps the default.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn stamp(&self, f: &mut InstFrame) {
         if f.attr.stamped {
             return;
         }
         f.attr.stamped = true;
-        f.attr.drain = self.drain_phase;
-        f.attr.beyond = if self.drain_phase { self.drain_origin } else { ORIGIN_NONE };
+        f.attr.drain = true;
+        f.attr.beyond = self.drain_origin;
     }
 
     /// The origin link of an instantiation queued now: the live frames,
@@ -447,7 +459,16 @@ impl InstantiationStack {
         if !self.chains {
             return ORIGIN_UNKNOWN;
         }
-        let mut link = bottom.attr.beyond;
+        let beyond = bottom.attr.beyond;
+        self.origin_nodes(beyond)
+    }
+
+    /// The live frames as origin nodes over `beyond`, made once per frame
+    /// ([`Self::origin_here`] under [`Self::chains`]).
+    #[cold]
+    #[inline(never)]
+    fn origin_nodes(&mut self, beyond: u32) -> u32 {
+        let mut link = beyond;
         for f in &self.frames {
             let n = f.attr.node.get();
             if n != 0 {
@@ -606,7 +627,9 @@ impl InstantiationStack {
     }
 
     pub(crate) fn push(&mut self, mut f: InstFrame) {
-        self.stamp(&mut f);
+        if self.drain_phase {
+            self.stamp(&mut f);
+        }
         if !f.kind.is_instantiation() {
             self.non_inst += 1;
         }

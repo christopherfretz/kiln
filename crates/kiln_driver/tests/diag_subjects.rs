@@ -196,7 +196,7 @@ fn qualified_call_subject_is_the_function_name() {
     assert_ne!(key(&rec.caret), key(&site.begin));
     assert!(joined(unit, rec)[0].entity.is_none() || site.decl.is_none());
     // The primary range is the callee, `ns::f`.
-    match &rec.range {
+    match &*rec.range {
         PrimaryRange::Range { begin, end } => {
             assert_eq!(begin.spelled_at().unwrap().offset, offset(src, "ns::f(1)"));
             assert_eq!(end.spelled_at().unwrap().offset, offset(src, "(1)"));
@@ -345,7 +345,7 @@ fn static_assert_and_conversion_have_no_written_subject() {
     let (r, _s) = compile("sa", src, &[], &[], |_| {});
     let rec = r.diagnostics.iter().find(|d| d.level == Level::Error).expect("an error");
     assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
-    assert!(matches!(rec.range, PrimaryRange::Range { .. }), "{rec:#?}");
+    assert!(matches!(*rec.range, PrimaryRange::Range { .. }), "{rec:#?}");
     assert_eq!(rec.eval_frames, EvalFrames::NotEvaluation);
 
     let src =

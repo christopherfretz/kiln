@@ -1111,8 +1111,9 @@ message text. None of these fields changes text or JSON output (§9,
 §10.1): the sinks do not read them, and every diagnostic suite prints
 the same bytes as before.
 
-**Token sites.** `caret: TokenSite` is the caret's full provenance
-(`kiln_diag::token_site(sm, loc)`). It has three parts:
+**Token sites.** `caret: Box<TokenSite>` is the caret's full provenance
+(`kiln_diag::token_site(sm, loc)`). It is boxed, as `range` is, so the
+record stays small. It has three parts:
 
 - `loc: SiteLoc` is the `getFileLoc` position (§10.5): `Known`,
   `Builtin`, `NoLocation`, or `Ambiguous(candidates)`.
@@ -1129,7 +1130,7 @@ scratch spelling. An `Ambiguous` caret keeps its spelling and its
 chain. The chain is never cut: `-fmacro-backtrace-limit` cuts only the
 rendered expansion notes.
 
-**Primary range.** `range: PrimaryRange` is the diagnostic's first
+**Primary range.** `range: Box<PrimaryRange>` is the diagnostic's first
 highlighted range (clang's first streamed `SourceRange`), or `None`.
 Each end is a token site, and `end` is one past the last byte.
 

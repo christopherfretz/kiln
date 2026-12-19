@@ -2228,7 +2228,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }
             return;
         }
-        d = self.default_subject(d);
+        if let Some(family) = d.id().and_then(diag_subject::subject_family) {
+            d = self.default_subject(d, family);
+        }
         let is_failure = d.id().is_some_and(is_failure_diag);
         if is_failure {
             self.failures.set(self.failures.get() + 1);
@@ -2255,10 +2257,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             for n in self.trailing_notes.take() {
                 d = d.with_note(n);
             }
-            if let Some((at, op)) = self.trailing_subject.take()
-                && !d.subject_stated()
-            {
-                d = self.about_text(d, kiln_diag::SubjectRole::Operator, at, None, op);
+            if let Some((at, op)) = self.trailing_subject.take() {
+                d = self.trailing_operator_subject(d, at, op);
             }
         }
         // The error `incomplete_note` asked to drop is this one, also when
@@ -2346,6 +2346,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// of them, with the requesting chain of a drained instantiation
     /// (spec/diag.md §10.6, WP-5447); a diagnostic that has them keeps
     /// them.
+    #[cold]
+    #[inline(never)]
     fn take_frames(&self, d: &mut Diag) {
         if d.has_frames() || self.inst.stack.is_empty() {
             return;

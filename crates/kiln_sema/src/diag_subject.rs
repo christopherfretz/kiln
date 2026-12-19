@@ -23,6 +23,8 @@ impl Sema<'_, '_> {
     /// `d` with the written name at `loc` as its subject, as `role`
     /// (`decl`: the declaration it names or declares); a diagnostic with
     /// no valid name says it has no written subject.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn about(&self, d: Diag, role: SubjectRole, loc: Loc, decl: Option<DeclId>) -> Diag {
         if !loc.is_valid() {
             return d.no_written_subject();
@@ -54,6 +56,8 @@ impl Sema<'_, '_> {
 
     /// `d` about the written name `name` at `loc`, as `role`: no written
     /// subject when the token there is not that name (an implicit call).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn about_name(
         &self,
         d: Diag,
@@ -74,6 +78,8 @@ impl Sema<'_, '_> {
     }
 
     /// `d` about the token `text` at `loc` ([`Self::about_name`]).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn about_text(
         &self,
         d: Diag,
@@ -89,6 +95,8 @@ impl Sema<'_, '_> {
     }
 
     /// `d` about the declarator-id of declaration `decl`.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn about_decl(&self, d: Diag, decl: DeclId) -> Diag {
         let loc = self.ast.decls.get(decl).loc();
         self.about(d, SubjectRole::Declaration, loc, Some(decl))
@@ -117,23 +125,37 @@ impl Sema<'_, '_> {
     /// the declarator-id at its caret; a failed `static_assert` and an
     /// ambiguous, deleted or missing conversion have no written subject.
     /// Any other diagnostic stays not recorded.
-    pub(crate) fn default_subject(&self, d: Diag) -> Diag {
-        let Some(id) = d.id() else { return d };
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn default_subject(&self, d: Diag, family: Family) -> Diag {
         if d.subject_stated() {
             return d;
         }
-        match subject_family(id) {
-            Some(Family::Declarator) => {
+        match family {
+            Family::Declarator => {
                 let at = d.loc();
                 self.about(d, SubjectRole::Declaration, at, None)
             }
-            Some(Family::Unwritten) => d.no_written_subject(),
-            None => d,
+            Family::Unwritten => d.no_written_subject(),
         }
+    }
+
+    /// `d`, the error that takes a failed operator's candidate notes,
+    /// about the operator token `op` at `at` unless its site stated a
+    /// subject.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn trailing_operator_subject(&self, d: Diag, at: Loc, op: &'static str) -> Diag {
+        if d.subject_stated() {
+            return d;
+        }
+        self.about_text(d, SubjectRole::Operator, at, None, op)
     }
 
     /// `d` about the name of callee expression `callee` (no written
     /// subject when it names nothing).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn about_callee(&self, d: Diag, callee: ExprId, decl: Option<DeclId>) -> Diag {
         match self.callee_name(callee) {
             Some((role, loc)) => match decl {

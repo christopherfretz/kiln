@@ -229,10 +229,11 @@ pub struct DiagRecord {
     /// uncut data.
     pub notes: Vec<DiagRecord>,
     /// The caret token's full provenance (spec/diag.md §10.6): where it
-    /// is spelled and every macro expansion it came through, uncut.
-    pub caret: TokenSite,
+    /// is spelled and every macro expansion it came through, uncut. Boxed,
+    /// as [`Self::range`] is, to keep the record small.
+    pub caret: Box<TokenSite>,
     /// The highlighted primary range: the diagnostic's first label.
-    pub range: PrimaryRange,
+    pub range: Box<PrimaryRange>,
     /// The written names the error is about (the head only; a note's is
     /// [`Subject::NotRecorded`]). [`Subject::CannotAttribute`] for a
     /// locationless record.
@@ -304,8 +305,11 @@ fn record_of(sm: &SourceManager, e: &Entry, src: Option<&Diagnostic>, head: bool
         location,
         physical,
         notes: Vec::new(),
-        caret: attribution::token_site(sm, e.raw_loc),
-        range: attribution::range_of(sm, src.and_then(|d| d.labels.first()).map(|l| l.span)),
+        caret: Box::new(attribution::token_site(sm, e.raw_loc)),
+        range: Box::new(attribution::range_of(
+            sm,
+            src.and_then(|d| d.labels.first()).map(|l| l.span),
+        )),
         subject,
         instantiation,
         instantiation_chain,
