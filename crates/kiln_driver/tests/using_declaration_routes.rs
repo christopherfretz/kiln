@@ -105,10 +105,11 @@ fn witness_answers(args: &[String], ns_layout: bool) -> String {
             .collect();
         let mut index =
             UsingDirectiveWitnessIndex::new(ast, fe.sm, MovedDeclarations::Decls(&moved));
+        use std::fmt::Write as _;
         let mut out = format!("moved {}\n", moved.len());
         for d in ast.decls.ids() {
             if ast.decls.get(d).kind() == DeclKind::UsingDirective {
-                out.push_str(&format!("{d:?} {:?}\n", index.query(d)));
+                let _ = writeln!(out, "{d:?} {:?}", index.query(d));
             }
         }
         out
