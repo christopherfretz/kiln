@@ -31,8 +31,10 @@ use super::{
 mod cycle_tests;
 mod expressions;
 mod movement;
+mod target;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
+pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
 
 const ENT_IDENTITY: u8 = b'I';
 const ENT_NAMESPACE: u8 = b'N';
@@ -77,6 +79,49 @@ pub struct NamespaceRename<'a> {
     pub from: &'a [&'a str],
     /// Replacement namespace components.
     pub to: &'a [&'a str],
+}
+
+/// Why [`decl_identity_key`] has no key for a declaration
+/// ([`decl_identity_key_or_reason`], spec/ast.md §18.12.10, WP-5445). The
+/// reason is the first one the encoder met. It can concern a declaration
+/// the key needs rather than the declaration asked about: a member of a
+/// local class is `Local`, a function taking a class of an unnamed
+/// namespace by value is `UnnamedNamespace`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnkeyableReason {
+    /// A block-scope entity or a function parameter, or a member of a
+    /// local class ([basic.scope.block]).
+    Local,
+    /// An internal-linkage declaration outside an unnamed namespace
+    /// ([basic.link]/3): a `static` function, a non-`const` `static`
+    /// variable, a variable template with internal linkage.
+    InternalLinkage,
+    /// A declaration of an unnamed namespace, or of a class or function
+    /// declared in one ([namespace.unnamed]).
+    UnnamedNamespace,
+    /// A closure type without an ABI lambda number (Itanium §5.1.8): a
+    /// lambda in a non-inline function body.
+    UnnumberedLambda,
+    /// An unnamed class or enumeration with no name for linkage
+    /// ([dcl.typedef]/9, [dcl.enum]).
+    UnnamedClass,
+    /// A template parameter: a name of its template's scope, with no
+    /// identity apart from its position.
+    TemplateParameter,
+    /// A splice specifier in a qualifier ([basic.splice]).
+    Splice,
+    /// The encoding passed the encoder's step, byte or work-queue budget.
+    OverBudget,
+    /// The declaration's namespace is under the rename's destination
+    /// prefix in the parse the rule is applied to (spec/ast.md §18.12.9).
+    RenameCollision,
+    /// The rename has an empty path or component, or a component that
+    /// contains `::`.
+    InvalidRename,
+    /// Another declaration kind, type, template argument, value or
+    /// expression form the encoder does not key (spec/ast.md §18.12.9
+    /// lists them), or a cyclic reference.
+    Unsupported,
 }
 
 /// Active recursion node on the explicit work stack, guarding against cyclic
@@ -182,6 +227,8 @@ pub(super) struct IdentityCx<'a> {
     /// Disabled during substituted-signature verification probes so
     /// `DeclKind::BuiltinTemplate` is rejected unconditionally there.
     allow_inst_builtin: bool,
+    /// The first reason a step failed for, when it has one.
+    why: Option<UnkeyableReason>,
     pub(super) steps: usize,
     #[cfg(test)]
     pub(super) peak_work: usize,
@@ -202,13 +249,25 @@ pub(super) struct IdentityCx<'a> {
 /// unchanged namespace under the replacement prefix.
 pub fn decl_identity_key(
     ast: &Ast,
-    _sm: &SourceManager,
+    sm: &SourceManager,
     d: DeclId,
     rename: Option<NamespaceRename<'_>>,
 ) -> Option<Box<[u8]>> {
+    decl_identity_key_or_reason(ast, sm, d, rename).ok()
+}
+
+/// [`decl_identity_key`], with the reason when there is no key: the same
+/// bytes whenever that returns `Some`, and `Err` exactly when it returns
+/// `None` (spec/ast.md §18.12.10, WP-5445).
+pub fn decl_identity_key_or_reason(
+    ast: &Ast,
+    _sm: &SourceManager,
+    d: DeclId,
+    rename: Option<NamespaceRename<'_>>,
+) -> Result<Box<[u8]>, UnkeyableReason> {
     let rename = rename.filter(|r| r.from != r.to);
     if rename.is_some_and(|r| !valid_rename(r)) {
-        return None;
+        return Err(UnkeyableReason::InvalidRename);
     }
     encode(ast, d, rename, None)
 }
@@ -224,14 +283,16 @@ fn encode<'a>(
     d: DeclId,
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
-) -> Option<Box<[u8]>> {
+) -> Result<Box<[u8]>, UnkeyableReason> {
     if d.index() as usize > ast.decls.len() {
-        return None;
+        return Err(UnkeyableReason::Unsupported);
     }
     let mut cx = IdentityCx::new(ast, rename, movement);
     cx.work.push(Work::Ent { d, moved: None });
-    cx.run()?;
-    Some(cx.out.into_boxed_slice())
+    if cx.run().is_none() {
+        return Err(cx.why.unwrap_or(UnkeyableReason::Unsupported));
+    }
+    Ok(cx.out.into_boxed_slice())
 }
 
 fn encode_overload_signature<'a>(
@@ -285,12 +346,20 @@ impl<'a> IdentityCx<'a> {
             inst_ancestors: Vec::new(),
             verified_inst_decls: FxHashSet::default(),
             allow_inst_builtin: true,
+            why: None,
             steps: 0,
             #[cfg(test)]
             peak_work: 0,
             #[cfg(test)]
             loop_iters: 0,
         }
+    }
+
+    /// Fail with `why` unless an earlier step already gave a reason.
+    #[cold]
+    pub(super) fn fail<T>(&mut self, why: UnkeyableReason) -> Option<T> {
+        self.why.get_or_insert(why);
+        None
     }
 
     #[inline]
@@ -325,7 +394,7 @@ impl<'a> IdentityCx<'a> {
                 other => {
                     self.steps = self.steps.saturating_add(1);
                     if self.steps > MAX_CLIENT_WORK_STEPS || self.out.len() > MAX_CLIENT_KEY_BYTES {
-                        return None;
+                        return self.fail(UnkeyableReason::OverBudget);
                     }
                     match other {
                         Work::Byte(b) => self.out.push(b),
@@ -385,12 +454,15 @@ impl<'a> IdentityCx<'a> {
                     if self.out.len() > MAX_CLIENT_KEY_BYTES
                         || self.work.len() > MAX_CLIENT_WORK_QUEUE
                     {
-                        return None;
+                        return self.fail(UnkeyableReason::OverBudget);
                     }
                 }
             }
         }
-        (self.out.len() <= MAX_CLIENT_KEY_BYTES).then_some(())
+        if self.out.len() > MAX_CLIENT_KEY_BYTES {
+            return self.fail(UnkeyableReason::OverBudget);
+        }
+        Some(())
     }
 
     /// Keep inherited placement, or resolve a new entity's placement when
@@ -414,7 +486,7 @@ impl<'a> IdentityCx<'a> {
         if self.steps > MAX_CLIENT_WORK_STEPS
             || self.out.len().saturating_add(span.len) > MAX_CLIENT_KEY_BYTES
         {
-            return None;
+            return self.fail(UnkeyableReason::OverBudget);
         }
         self.out.extend_from_within(span.start..span.start + span.len);
         Some(())
@@ -479,6 +551,14 @@ impl<'a> IdentityCx<'a> {
         if kind == DeclKind::Namespace {
             return self.write_identity_namespace(d, moved);
         }
+        if matches!(
+            kind,
+            DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+        ) {
+            return self.fail(UnkeyableReason::TemplateParameter);
+        }
         // A pattern friend can anchor a later namespace declaration.
         // Use the ordinary declaration's signature, parameter depths
         // and linkage when that chain exists.
@@ -486,7 +566,13 @@ impl<'a> IdentityCx<'a> {
         let template = ast.template_info(signature_decl);
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let function = ast.decls.get(pattern).kind().is_function();
-        let (linkage, linkage_tag) = identity_decl_linkage(ast, kind, d, pattern)?;
+        let Some((linkage, linkage_tag)) = identity_decl_linkage(ast, kind, d, pattern) else {
+            return self.fail(if ast.in_anonymous_namespace(ast.first(d)) {
+                UnkeyableReason::UnnamedNamespace
+            } else {
+                UnkeyableReason::InternalLinkage
+            });
+        };
         let parent = identity_parent(ast, d)?;
         let parent_kind = ast.decls.get(parent).kind();
         if !(matches!(
@@ -494,7 +580,7 @@ impl<'a> IdentityCx<'a> {
             DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::Enum
         ) || parent_kind.payload() == PayloadClass::Record)
         {
-            return None;
+            return self.fail(UnkeyableReason::Local);
         }
 
         if kind == DeclKind::BuiltinTemplate {
@@ -715,7 +801,7 @@ impl<'a> IdentityCx<'a> {
             }
             Nns::Splice(_) => {
                 self.active.remove(&active_node);
-                return None;
+                return self.fail(UnkeyableReason::Splice);
             }
         }
         self.work.push(Work::PopActive(active_node));
@@ -731,7 +817,7 @@ impl<'a> IdentityCx<'a> {
         let ast = self.ast;
         let data = ast.exprs.lambdas.get(lambda);
         if data.mangling.number == 0 {
-            return None;
+            return self.fail(UnkeyableReason::UnnumberedLambda);
         }
         let call = data.call_op?;
         let template = ast.described_template(call).and_then(|t| ast.template_info(t));
@@ -746,11 +832,55 @@ impl<'a> IdentityCx<'a> {
             self.out.push(b'A');
             self.work.push(Work::Ent { d: owner, moved: None });
             self.work.push(Work::U32(u32::try_from(slot).ok()?));
+            self.work.push(Work::U32(data.mangling.number));
         } else {
+            let owner = ast.closure_owner(d)?;
+            // The numbering stream: the context declaration sema recorded,
+            // else the closure's semantic context (spec/sema-lambda.md
+            // §3.5). One owner can hold closures of several streams (a
+            // return type and a body, an alias template's uses).
+            let context = data.mangling.context;
+            let stream = match context {
+                // A function template specialization's signature is
+                // numbered in its pattern, in substitution order. The owner's
+                // own reason comes first (spec/ast.md §18.12.10, K3).
+                Some(c)
+                    if ast.decls.get(c).kind().is_function()
+                        && ast.decls.get(c).ctx().and_then(|r| ast.closure_lambda(r)).is_none() =>
+                {
+                    let why = self.owner_reason(owner).unwrap_or(UnkeyableReason::Unsupported);
+                    return self.fail(why);
+                }
+                Some(c) => c,
+                None => {
+                    let mut c = ast.decls.get(d).ctx()?;
+                    while matches!(
+                        ast.decls.get(c).kind(),
+                        DeclKind::LinkageSpec | DeclKind::Export
+                    ) {
+                        c = ast.decls.get(c).ctx()?;
+                    }
+                    c
+                }
+            };
+            let differs = ast.entity_key(stream) != ast.entity_key(owner);
             self.out.push(b'L');
-            self.work.push(Work::Ent { d: ast.closure_owner(d)?, moved: None });
+            self.work.push(Work::Ent { d: owner, moved: None });
+            self.work.push(Work::U32(data.mangling.number));
+            self.work.push(Work::Byte(u8::from(context.is_some()) | (u8::from(differs) << 1)));
+            if differs {
+                self.work.push(Work::Ent { d: stream, moved: None });
+                // Sema splits a namespace's stream by module attachment.
+                if matches!(
+                    ast.decls.get(stream).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                    let module = ast.module_attachment(d).unwrap_or("").as_bytes();
+                    self.work.push(Work::U32(u32::try_from(module.len()).ok()?));
+                    self.work.extend(module.iter().map(|&b| Work::Byte(b)));
+                }
+            }
         }
-        self.work.push(Work::U32(data.mangling.number));
         self.work.push(Work::Byte(u8::from(template.is_some())));
         if let Some(t) = template {
             self.work.push(Work::Head(t.params));
@@ -766,6 +896,22 @@ impl<'a> IdentityCx<'a> {
         // A lambda's ABI signature omits the result type deduced from the body.
         self.work.push(Work::FnSig { pattern: call, templated: false, overload_only: false });
         Some(())
+    }
+
+    /// The reason `owner` has no key when encoded from here (with the
+    /// declarations being encoded still active, so a cycle back to them
+    /// fails as it would in place), or `None` when it has a key.
+    fn owner_reason(&self, owner: DeclId) -> Option<UnkeyableReason> {
+        let mut probe = IdentityCx::new(self.ast, self.rename, self.movement);
+        probe.active.clone_from(&self.active);
+        probe.requirements.clone_from(&self.requirements);
+        probe.inst_ancestors.clone_from(&self.inst_ancestors);
+        probe.allow_inst_builtin = self.allow_inst_builtin;
+        probe.work.push(Work::Ent { d: owner, moved: None });
+        match probe.run() {
+            Some(()) => None,
+            None => Some(probe.why.unwrap_or(UnkeyableReason::Unsupported)),
+        }
     }
 
     fn push_identity_inst_decl(
@@ -890,14 +1036,25 @@ impl<'a> IdentityCx<'a> {
     }
 
     fn write_identity_namespace(&mut self, ns: DeclId, moved: Option<bool>) -> Option<()> {
-        let path = namespace_path(self.ast, ns)?;
+        let ast = self.ast;
+        let Some(path) = namespace_path(ast, ns) else {
+            return self.fail(
+                if ast.is_anonymous_namespace(ns) || ast.in_anonymous_namespace(ns) {
+                    UnkeyableReason::UnnamedNamespace
+                } else {
+                    UnkeyableReason::Unsupported
+                },
+            );
+        };
         let (prefix, suffix) = match (self.rename, self.movement, moved) {
             (_, Some(movement), Some(true)) => {
                 let rename = movement.rename;
                 (rename.to, path.strip_prefix(rename.from)?)
             }
             (Some(r), _, _) if path.starts_with(r.from) => (r.to, &path[r.from.len()..]),
-            (Some(r), _, _) if path.starts_with(r.to) => return None,
+            (Some(r), _, _) if path.starts_with(r.to) => {
+                return self.fail(UnkeyableReason::RenameCollision);
+            }
             _ => (&[][..], path.as_slice()),
         };
         self.out.push(ENT_NAMESPACE);
