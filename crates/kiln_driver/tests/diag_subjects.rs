@@ -134,26 +134,28 @@ fn compile(
 /// failed call's) is a join by position only.
 fn assert_join_contract(report: &FrontEndReport<Unit>) {
     let Some(unit) = report.value.as_ref() else { return };
-    fn walk(unit: &Unit, rec: &DiagRecord) {
-        if let Subject::Sites(v) = &rec.subject {
-            for s in v {
-                let Some(decl) = s.decl else { continue };
-                let k = key(&s.begin);
-                let entities: Vec<u32> =
-                    unit.rows.iter().filter(|r| r.key == k).filter_map(|r| r.entity).collect();
-                assert!(
-                    entities.is_empty() || entities.contains(&decl.get()),
-                    "{:?}: {s:#?} names {decl} but joins rows naming {entities:?}",
-                    rec.id
-                );
-            }
-        }
-        for n in &rec.notes {
-            walk(unit, n);
+    for rec in &report.diagnostics {
+        assert_record_joins(unit, rec);
+    }
+}
+
+/// [`assert_join_contract`] for `rec` and its notes.
+fn assert_record_joins(unit: &Unit, rec: &DiagRecord) {
+    if let Subject::Sites(v) = &rec.subject {
+        for s in v {
+            let Some(decl) = s.decl else { continue };
+            let k = key(&s.begin);
+            let entities: Vec<u32> =
+                unit.rows.iter().filter(|r| r.key == k).filter_map(|r| r.entity).collect();
+            assert!(
+                entities.is_empty() || entities.contains(&decl.get()),
+                "{:?}: {s:#?} names {decl} but joins rows naming {entities:?}",
+                rec.id
+            );
         }
     }
-    for rec in &report.diagnostics {
-        walk(unit, rec);
+    for n in &rec.notes {
+        assert_record_joins(unit, n);
     }
 }
 
