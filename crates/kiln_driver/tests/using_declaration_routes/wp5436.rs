@@ -27,6 +27,7 @@ fn parse(path: &Path, std: &str, compat: u8, check: impl FnOnce(&FrontEnd<'_, '_
     opts.written_ref_keys = true;
     let report = run_front_end("kiln++", &args, opts, check).unwrap();
     assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
+    super::assert_witnesses_ignore_the_layout(&args);
 }
 
 /// Every declaration named `name` in the namespace at `path`.

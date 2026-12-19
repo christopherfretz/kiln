@@ -1699,6 +1699,16 @@ struct SelectionCoverageState {
 }
 
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
+/// Whether a unit's parse asked for its namespace layout (WP-5457).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NsLayoutChoice {
+    /// Asked for, or never decided (the default).
+    #[default]
+    Asked,
+    /// Declined: `ParseOptions::ns_layout` off.
+    Declined,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
     on: bool,
@@ -1958,6 +1968,11 @@ pub struct WrittenRefs {
     ns_alias_rows: std::sync::OnceLock<(usize, Vec<WrittenRefId>)>,
     /// Source evidence for namespace views. Never carried.
     pub(crate) ns_layout: Option<Box<NsLayout>>,
+    /// The unit's parse declined the namespace layout
+    /// (`ParseOptions::ns_layout` off, WP-5457): every namespace view
+    /// refuses with `NsViewError::LayoutNotRecorded`. Never carried: a
+    /// consumer of a snapshot or an image sets it from its own options.
+    ns_layout_choice: NsLayoutChoice,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,

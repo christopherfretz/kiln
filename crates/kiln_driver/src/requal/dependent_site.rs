@@ -226,6 +226,11 @@ pub enum DependentSiteRefusal {
     TemplateIdBasis(TemplateIdParseRefusal),
     /// Complete evidence is unavailable.
     NoEvidence(NoEvidenceReason),
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 type ProjectedAdlCache = HashMap<AdlSetId, Result<Vec<NsRef>, NoEvidenceReason>>;
@@ -445,6 +450,9 @@ pub fn dependent_site_admissible(
     site: WrittenRefId,
     observer: TemplateIdObserver,
 ) -> Result<DependentLost, DependentSiteRefusal> {
+    if session.ast.written_refs.ns_layout_declined() {
+        return Err(DependentSiteRefusal::LayoutNotRecorded);
+    }
     dependent_site_admissible_with_reach_override(session, site, observer, None)
 }
 

@@ -122,6 +122,7 @@ pub fn respell_member_declarator_admissible(
     target: NsRef,
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
+    super::require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
     let _certified = if form == MemberDeclaratorForm::Unrooted {
@@ -635,7 +636,7 @@ pub(super) fn check_macro(
     name: Symbol,
     at: Loc,
 ) -> Result<(), RequalReason> {
-    match session.ast.macro_state_at(name, at) {
+    match super::macro_state(session.ast, name, at)? {
         Some(MacroState::Undefined) => Ok(()),
         Some(MacroState::Defined(_)) => Err(RequalReason::QualifierIsMacro(name)),
         None => Err(RequalReason::NoEvidence),

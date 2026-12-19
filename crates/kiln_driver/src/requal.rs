@@ -221,6 +221,14 @@ impl SiteEvidence {
 
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
+///
+/// On a unit parsed with its namespace layout declined
+/// (`FrontEndOptions::ns_layout` off; check
+/// `ast.written_refs.ns_layout_declined()`, spec/ast.md §4.3.1, WP-5457),
+/// [`Self::new`] still builds a session, but every fallible constructor and
+/// every query refuses up front with its type's `LayoutNotRecorded`
+/// ([`RequalReason::LayoutNotRecorded`] and its siblings), before any
+/// evidence is read. No query answers about the source on such a unit.
 pub struct RequalSession<'a, 'c> {
     ast: &'a Ast,
     sm: &'a SourceManager,
@@ -581,6 +589,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
         use RequalReason as R;
+        require_layout(ast)?;
         let probe = Self::new(ast, sm, pp, cf).with_placement_options(options.clone());
         let mut canonical = Vec::with_capacity(placements.len());
         let mut actuals = Vec::with_capacity(placements.len());
@@ -684,6 +693,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
+        require_layout(ast)?;
         let mut seen = HashSet::new();
         let mut edited = Vec::with_capacity(openings.len());
         let mut segments = Vec::with_capacity(openings.len());
@@ -759,6 +769,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -827,6 +838,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         let invalid_root = || SplitSegmentRefusal {
             segment: None,
             opening: Some(root),
@@ -876,6 +888,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// replacement-list token, or the site and all of its copies cannot
     /// be certified.
     pub fn header_site(&self, site: Loc) -> Result<usize, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         self.header_plan.as_ref().ok_or(RequalReason::UnsupportedForm)?.query(self, site)
     }
@@ -932,6 +945,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pair: SplitDirectivePair<'_>,
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         let pairs = [pair];
         split::build_split_session(
             ast,
@@ -1000,6 +1014,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pairs: &[SplitDirectivePair<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1073,6 +1088,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         (pairs, stubs): (&[SplitDirectivePair<'_>], &[SplitRetainedStub<'_>]),
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1128,6 +1144,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         respellings: &[SplitDirectiveRespelling<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1162,6 +1179,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         respellings: &[SplitDirectiveRespelling<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1244,6 +1262,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         respellings: &[SplitDirectiveRespelling<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1273,6 +1292,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         retained: DeclId,
     ) -> Result<SplitNomineeEmptiness, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?.split_nominee_emptiness(retained).map_err(lookup_refusal)
     }
 
@@ -1294,6 +1314,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         nominee: DeclId,
     ) -> Result<SplitNomineeEmptiness, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?.split_retained_emptiness(nominee).map_err(lookup_refusal)
     }
 
@@ -1305,6 +1326,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Refuses when the edited lookup cannot be built.
     #[doc(hidden)]
     pub fn split_retained_proof_walks(&self) -> Result<(u32, usize), RequalReason> {
+        require_layout(self.ast)?;
         Ok(self.edited_lookup()?.split_retained_proof_walks())
     }
 
@@ -1319,6 +1341,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         id: WrittenRefId,
     ) -> Result<RetainedNamespaceLookup, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         split::retained_namespace_lookup(self, id)
     }
@@ -1342,6 +1365,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         unresolved_openings: &[DeclId],
         watched_heads: &[WrittenRefId],
     ) -> SplitOpeningIndependence {
+        if self.ast.written_refs.ns_layout_declined() {
+            return SplitOpeningIndependence::LayoutNotRecorded;
+        }
         split::split_directive_pair_independence(self, unresolved_openings, watched_heads)
     }
 
@@ -1357,7 +1383,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`respell_admissible`]`(self, row, 0, NsRef::Real(ast.tu), false)`
     /// certifies the spelling as written, and otherwise returns a closed
     /// [`KeptQualifiedRefRefusal`] with the exact [`RequalReason`] and an
-    /// optional post-edit lookup witness.
+    /// optional post-edit lookup witness. On a unit whose namespace layout
+    /// was declined (WP-5457) every verdict is refused with
+    /// [`RequalReason::LayoutNotRecorded`] by [`respell_admissible`]'s own
+    /// check.
     #[must_use]
     pub fn check_kept_qualified_refs_in_file(&self, file: FileId) -> Vec<KeptQualifiedRefCheck> {
         kept_qualified::check_kept_qualified_refs_in_file(self, file)
@@ -1388,6 +1417,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// # Errors
     /// The original location or the namespace view lacks usable evidence.
     pub fn tag_refusal_at(&self, at: Loc) -> Result<Option<RequalReason>, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         let (base, _) = self.sm.entry_bounds(at).ok_or(RequalReason::NoEvidence)?;
         check_source_site(self, Span::new(at, at), base)?;
@@ -1410,6 +1440,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`RequalReason::NoEvidence`] when the declaration or projection lacks
     /// usable evidence.
     pub fn projected_owner(&self, decl: DeclId) -> Result<NsRef, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?
             .projected_owner(decl)
             .map_err(lookup_refusal)?
@@ -1449,6 +1480,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// # Errors
     /// The target is invalid or its binding or ancestry lacks usable evidence.
     pub fn projected_namespace(&self, target: NsRef) -> Result<ProjectedNamespace, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?.projected_namespace(target).map_err(lookup_refusal)
     }
 
@@ -1473,6 +1505,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
         use RequalReason as R;
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         let refs = &self.ast.written_refs;
         if row.index() >= refs.len() {
@@ -1683,6 +1716,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Returns [`RequalReason::NoEvidence`] when `decl` is invalid or required
     /// source-span evidence is unavailable in a split session.
     pub fn split_redeclarations(&self, decl: DeclId) -> Result<SplitRedeclarations, RequalReason> {
+        require_layout(self.ast)?;
         if !self.opening_split {
             return Ok(SplitRedeclarations::NotApplicable);
         }
@@ -1719,6 +1753,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         row: WrittenRefId,
     ) -> Result<SplitRedeclarations, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         if !self.opening_split {
             return Ok(SplitRedeclarations::NotApplicable);
@@ -2164,6 +2199,11 @@ pub enum RequalReason {
     /// namespace encloses its other declarations (`[dcl.link]/6-7`), and a
     /// qualified declarator-id would remove its own binding (WP-5408).
     Unchanged(UnchangedDeclarator),
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 fn lookup_refusal(error: NsViewError) -> RequalReason {
@@ -2181,6 +2221,30 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
     }
 }
 
+/// Refuses every query of a unit whose namespace layout was declined
+/// (spec/ast.md §4.3.1 "Declined layout", WP-5457): the one up-front check
+/// of each entry, before any evidence is read.
+pub(crate) fn require_layout(ast: &Ast) -> Result<(), RequalReason> {
+    if ast.written_refs.ns_layout_declined() {
+        return Err(RequalReason::LayoutNotRecorded);
+    }
+    Ok(())
+}
+
+/// [`Ast::macro_state_at_checked`] for the requalification entries: a
+/// declined layout is [`RequalReason::LayoutNotRecorded`] (WP-5457).
+/// `Ok(None)` means the history is unavailable at `at`; it is not evidence.
+pub(crate) fn macro_state(
+    ast: &Ast,
+    name: Symbol,
+    at: Loc,
+) -> Result<Option<MacroState>, RequalReason> {
+    ast.macro_state_at_checked(name, at).map_err(|error| match error {
+        NsViewError::LayoutNotRecorded => RequalReason::LayoutNotRecorded,
+        other => lookup_refusal(other),
+    })
+}
+
 /// Checks insertion of a namespace qualifier before an unqualified written
 /// name and returns the components to insert. The caller writes a leading
 /// `::` when `rooted` is true, then each component followed by `::`.
@@ -2195,6 +2259,7 @@ pub fn requal_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    require_layout(session.ast)?;
     check_spelling(session, row, 0, target, rooted, false, None)
 }
 
@@ -2219,6 +2284,7 @@ pub fn respell_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    require_layout(session.ast)?;
     check_spelling(session, row, replaced, target, rooted, true, None).map_err(|reason| {
         if rooted
             && let Some(unchanged) =
@@ -2257,6 +2323,7 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
@@ -2294,6 +2361,7 @@ pub fn respell_admissible_written(
     written: &[Symbol],
     rooted: bool,
 ) -> Result<(), RequalReason> {
+    require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     check_written_components(session, written)?;
     check_spelling(session, row, replaced, target, rooted, true, Some(written)).map(|_| ())
@@ -2310,6 +2378,7 @@ pub fn projected_respell_target(
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
+    require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
@@ -3551,7 +3620,7 @@ fn check_namespace_token(
     written: &WrittenName,
     declarative: bool,
 ) -> Result<(), RequalReason> {
-    if ast.macro_state_at(written.terminal, written.start).is_none() {
+    if macro_state(ast, written.terminal, written.start)?.is_none() {
         return Err(RequalReason::NoEvidence);
     }
     if !declarative && (written.rooted || !written.qualifier.is_empty()) {
@@ -3951,7 +4020,7 @@ fn check_edit_site_with_boundary(
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
     for &component in path {
-        match session.ast.macro_state_at(component, edit_at) {
+        match macro_state(session.ast, component, edit_at)? {
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(component)),
             Some(MacroState::Undefined) => {}
             None => return Err(R::NoEvidence),
@@ -4011,7 +4080,8 @@ fn written_builtin_conversion_type(
         && tokens[1..].iter().all(|t| match t.kind {
             TokKind::Identifier(word) => {
                 builtin_type_word(word.as_str(ast.symbols()))
-                    && ast.macro_state_at(word, t.span.lo) == Some(MacroState::Undefined)
+                    && ast.macro_state_at_checked(word, t.span.lo)
+                        == Ok(Some(MacroState::Undefined))
             }
             TokKind::Punct(Punct::Star | Punct::Amp | Punct::AmpAmp) => true,
             _ => false,
@@ -4394,7 +4464,7 @@ fn is_elaborated_tag_use(
     let Some(kw) = session.keywords().and_then(|kws| kws.get(word)) else { return false };
     let Ok(source) = session.source_index() else { return false };
     source.macro_position(prev.span.lo) == source.macro_position(original.start)
-        && session.ast.macro_state_at(word, prev.span.lo) == Some(MacroState::Undefined)
+        && session.ast.macro_state_at_checked(word, prev.span.lo) == Ok(Some(MacroState::Undefined))
         && matches!(kw, Kw::Struct | Kw::Class | Kw::Union | Kw::Enum)
 }
 
@@ -5257,7 +5327,7 @@ fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
     let token =
         Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts).next();
     let TokKind::Identifier(name) = token.kind else { return None };
-    matches!(session.ast.macro_state_at(name, spelling), Some(MacroState::Defined(_)))
+    matches!(session.ast.macro_state_at_checked(name, spelling), Ok(Some(MacroState::Defined(_))))
         .then_some(name)
 }
 
@@ -5307,9 +5377,10 @@ fn can_activate_adl(session: &RequalSession<'_, '_>, end: Loc) -> bool {
         TokKind::Punct(Punct::LParen) => lexer.next().kind != TokKind::Punct(Punct::RParen),
         TokKind::Punct(Punct::Less | Punct::Hash) => true,
         TokKind::Eof => session.sm.include_loc(end).is_valid(),
-        TokKind::Identifier(name) => {
-            !matches!(session.ast.macro_state_at(name, next.span.lo), Some(MacroState::Undefined))
-        }
+        TokKind::Identifier(name) => !matches!(
+            session.ast.macro_state_at_checked(name, next.span.lo),
+            Ok(Some(MacroState::Undefined))
+        ),
         _ => false,
     }
 }
@@ -5443,7 +5514,7 @@ fn rsquare_boundary_admissible(
         && source.macro_position(del.span.lo) == start_macro
     {
         for at in [del.span.lo, edit_at] {
-            match session.ast.macro_state_at(word, at) {
+            match macro_state(session.ast, word, at)? {
                 Some(MacroState::Undefined) => {}
                 Some(MacroState::Defined(_)) => return Ok(false),
                 None => return Err(R::NoEvidence),
@@ -5693,7 +5764,7 @@ fn check_root_identifier(
     // expand to a namespace/class name or empty, changing the boundary.
     if !landing && let Some(edit_at) = edit_at {
         for at in [prev.span.lo, edit_at] {
-            match session.ast.macro_state_at(word, at) {
+            match macro_state(session.ast, word, at)? {
                 Some(MacroState::Undefined) => {}
                 Some(MacroState::Defined(_)) => return Err(R::QualifierGlues),
                 None => return Err(R::NoEvidence),

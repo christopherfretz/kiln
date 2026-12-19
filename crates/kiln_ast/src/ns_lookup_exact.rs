@@ -552,6 +552,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         cf: &'c NsCounterfactual<'c>,
         placements: &[(DeclId, Loc)],
     ) -> Result<Self, NsViewError> {
+        super::require_layout(ast)?;
         let mut added = HashMap::new();
         for &(_, d) in cf.add {
             *added.entry(d).or_insert(0) += 1;
@@ -1028,6 +1029,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         ),
         allow_root_and_empty_dest: bool,
     ) -> Result<Self, NsViewError> {
+        super::require_layout(ast)?;
         if pairs.is_empty() {
             return Err(NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty));
         }

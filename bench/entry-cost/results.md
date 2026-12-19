@@ -377,3 +377,65 @@ first pass is the one reported. Without the layout peak RSS is 3-4 MiB
 lower on the LLVM units and 12 MiB on `std`, and the key and extent
 table digests are unchanged. Only the namespace views read the layout
 (spec/ast.md §4.3.1).
+
+## Declining the layout (WP-5457)
+
+The `all-no-layout` row is the judging parse (`all`) with `ns_layout`
+off, so the parse never begins the namespace layout (spec/ast.md §4.3.1
+"Declined layout"). It measures, from the repository, what the scratch
+build in the previous section measured.
+
+- **Build:** release, `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
+  Base: `960d4c767` (main, with the WP-5452 snapshot build). Head: the
+  WP-5457 branch. Each binary built once, before the run.
+- **Method:** 11 passes, 09:41-09:52Z. Each pass ran the base's `all` row
+  and the head's `all` and `all-no-layout` rows over the 8 units, one
+  round each, one process per run. Base and head alternated which went
+  first. Every figure is a median of 11. The 1-minute load average fell
+  from 2.3 to 1.0 during the run (other agents' containers), and no
+  `rustc` ran in this container. Each count column was the same in every
+  pass, for both builds and both rows. The wall-time interquartile range
+  of a cell is 1-9% of its median.
+
+### Default path, base -> head (`all`)
+
+| unit | wall ms | CPU ms | peak RSS MiB |
+|---|---|---|---|
+| CommandLine | 769 -> 767 (-0.3%) | 760 -> 750 | 112.8 -> 113.2 |
+| raw_ostream | 476 -> 471 (-0.9%) | 470 -> 460 | 86.8 -> 86.9 |
+| APInt | 431 -> 431 (+0.0%) | 420 -> 420 | 85.7 -> 85.9 |
+| StringRef | 415 -> 416 (+0.1%) | 410 -> 400 | 80.1 -> 80.2 |
+| JSON | 641 -> 636 (-0.7%) | 630 -> 620 | 107.5 -> 107.6 |
+| YAMLParser | 503 -> 493 (-1.9%) | 490 -> 490 | 87.9 -> 88.1 |
+| VirtualFileSystem | 919 -> 870 (-5.3%) | 910 -> 860 | 122.6 -> 122.7 |
+| std | 1504 -> 1497 (-0.5%) | 1490 -> 1480 | 219.3 -> 219.6 |
+
+The head is never slower than the base by more than 1 ms (+0.1%) of wall
+time, and its CPU time is never higher. GNU `time` reports CPU in 10 ms
+steps. Peak RSS is 0.1-0.4 MiB higher (+0.1-0.3%). The faster medians are
+noise, since the default path runs the same code. The digests of every
+table are the same for base and head, and so are the dumps (the
+`written_refs` goldens).
+
+### The layout declined, `all` -> `all-no-layout` (head)
+
+| unit | wall ms | saving | CPU ms | peak RSS MiB | saving |
+|---|---|---|---|---|---|
+| CommandLine | 767 -> 754 | 13 (1.7%) | 750 -> 750 | 113.2 -> 109.4 | 3.7 (3.3%) |
+| raw_ostream | 471 -> 462 | 9 (1.9%) | 460 -> 450 | 86.9 -> 83.4 | 3.5 (4.0%) |
+| APInt | 431 -> 408 | 23 (5.4%) | 420 -> 400 | 85.9 -> 81.9 | 3.9 (4.6%) |
+| StringRef | 416 -> 404 | 12 (2.8%) | 400 -> 390 | 80.2 -> 77.1 | 3.1 (3.9%) |
+| JSON | 636 -> 610 | 26 (4.0%) | 620 -> 600 | 107.6 -> 103.4 | 4.2 (3.9%) |
+| YAMLParser | 493 -> 494 | -1 (-0.2%) | 490 -> 480 | 88.1 -> 84.8 | 3.3 (3.7%) |
+| VirtualFileSystem | 870 -> 860 | 9 (1.1%) | 860 -> 850 | 122.7 -> 119.6 | 3.2 (2.6%) |
+| std | 1497 -> 1391 | 106 (7.1%) | 1480 -> 1380 | 219.6 -> 206.8 | 12.8 (5.8%) |
+
+Declining the layout saves 0-5% of the judging parse's wall time on the
+LLVM units, which is within the noise on `YAMLParser`, and 7% on `std`.
+It saves 3-4 MiB of peak RSS on the LLVM units and 13 MiB on `std`. That
+is somewhat less than the scratch build's 2.4-9.7%, which had 3 runs in a
+different window. With the layout declined, the `--more` digests (the
+key, extent and written-reference row tables, the preprocessing record,
+the lookup log and the using-directive witness answers) are the same as
+with it on all 8 units, the 675 conformance `written_refs` files and the
+harness inputs.
