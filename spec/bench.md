@@ -882,9 +882,13 @@ entry group: `cargo xtask bench` finds no `.cpp` there, and the harness is
 run by hand, from a release build, on a quiet host:
 
 ```
-cargo build --release -p kiln_driver --bin kiln -p kiln_entry_cost
+cargo build --release -p kiln_driver -p kiln_entry_cost --bin kiln --bin kiln-entry-cost
 target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <dir>
 ```
+
+Both `--bin`s are needed: cargo applies `--bin` to every selected package,
+so `-p kiln_driver --bin kiln -p kiln_entry_cost` builds no harness and
+leaves a stale one in place.
 
 - **Inputs.** `<list>` is a local command list, never committed (it holds
   the paths of a corpus outside the repository). One block per unit:
@@ -896,9 +900,14 @@ target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <
   program name, its last word the input). Relative paths are relative to
   the list.
 - **Entry rows.** Each differs from `plain` (no option) only in what its
-  name says: `refs` (`written_refs`), `pp-structure` / `pp-full`
-  (`pp_record` with that scope), `lookups` (`record_lookups`, which also
-  records directives), `all` (the three, the record `Full`);
+  name says: `refs` (`written_refs`), `map-pass` (`written_refs` +
+  `written_ref_keys`: a refactoring client's pre-image map pass),
+  `pp-structure` / `pp-full` (`pp_record` with that scope), `lookups`
+  (`record_lookups`, which also records directives), `refs+pp+lookups`
+  (`written_refs`, the record `Full`, `record_lookups`), `all` (a
+  refactoring client's judging parse: `refs+pp+lookups` plus
+  `written_ref_keys` and `decl_extents`; `odr_uses` and
+  `pp_record_resolve_skipped` off);
   `all+overlay` (`all` with an overlay replacing the edited header, eagerly:
   the header's bytes with a comment line appended, so the parse is the
   same); `all+lazy` (`all` with a lazy loader, `Overlay::replace_with`,
@@ -931,11 +940,11 @@ target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <
   is the harness itself (`one`), which also reports the time inside the
   process (`parse ms`: building the overlay and the parse, both parses
   for `all+2parse`) and the counts: written-reference entries and live
-  per-specialization rows, expansions and inclusions of the record, header
-  lookups, files read (disk or overlay) and their bytes, files overlaid.
+  per-specialization rows, declaration-extent rows, expansions and
+  inclusions of the record, header lookups, files read (disk or overlay) and their bytes, files overlaid.
   The table holds the median of the rounds per figure and the first
-  round's counts, with a note when counts differ between rounds or a run
-  failed. Before each unit of each round the harness waits until no
+  round's counts, with a note when a run failed or any count (every
+  field a run prints but `parse ms`) differs between rounds. Before each unit of each round the harness waits until no
   `rustc` runs and logs the load average.
 - **Detail.** The preparing parse also attributes the `all` row's
   written-reference entries and expansions (by the file their spelling is
@@ -999,6 +1008,15 @@ target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <
   compile flags are the runner's (base flags, the test's own flags, then
   `-fsyntax-only` or the verify flags), and a `.sh.cpp`, UNSUPPORTED or
   XFAIL test is refused.
+- `bench/entry-cost/src/main.rs` (WP-5446):
+  `rows_differ_from_plain_only_in_their_option` (each entry row's
+  recording options against `plain`, and every option no row names off),
+  `cli_rows_differ_only_in_their_words` (each CLI row's extra words: the
+  modules cache, `-fkiln-written-refs`, `-include` or `-include-pch`),
+  `the_prefix_is_the_leading_include_block_at_depth_zero`,
+  `the_list_parses` (the command-list format and its defaults), and
+  `every_count_but_the_parse_time_must_agree_between_runs` (the
+  "counts differ" note over every count field, never `parse ms`).
 - `xtask/src/bench/pch.rs`: the command lines of every case and variant
   (never `/dev/null`, every output a placeholder), the case files present,
   the `-v` notes and the path they give, wall time not judged unless asked
