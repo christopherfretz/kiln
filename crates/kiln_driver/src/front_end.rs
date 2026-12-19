@@ -38,7 +38,7 @@ use crate::{Engines, EntryRules, SharedWriter};
 /// no preprocessing record, no written-reference table, no declaration-extent
 /// table, no static-initialization facts, no builtin-macro
 /// literal table, no token table, the process's working directory (read
-/// once), no overlay.
+/// once), no overlay, the command line's error limit.
 #[non_exhaustive]
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools, reason = "independent switches")]
@@ -169,6 +169,13 @@ pub struct FrontEndOptions {
     /// refused (`drv_front_end_overlay_input`). `None` (or an empty
     /// overlay): the disk.
     pub overlay: Option<Arc<Overlay>>,
+    /// The unit's error limit (spec/driver.md "Front-end library entry",
+    /// WP-5444): `None` keeps the command line's `-ferror-limit=` (else
+    /// the driver's default, 19); `Some(0)` is no limit; `Some(n)` stops
+    /// the unit at its `n + 1`th error, as `-ferror-limit=n`. When set it
+    /// wins over a `-ferror-limit=` of the command line. Whether the unit
+    /// was cut short is [`FrontEndReport::unit_end`].
+    pub error_limit: Option<u32>,
 }
 
 impl Default for FrontEndOptions {
@@ -197,6 +204,7 @@ impl Default for FrontEndOptions {
             consulted_bytes: false,
             working_directory: None,
             overlay: None,
+            error_limit: None,
         }
     }
 }
@@ -227,6 +235,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("consulted_bytes", &self.consulted_bytes)
             .field("working_directory", &self.working_directory)
             .field("overlay", &self.overlay)
+            .field("error_limit", &self.error_limit)
             .finish()
     }
 }
@@ -398,6 +407,10 @@ pub struct FrontEndReport<R> {
     /// order read. A file whose loader failed is not found in the run, so
     /// a run with any is void: its diagnostics are not the tree's.
     pub overlay_failures: Vec<(PathBuf, String)>,
+    /// Whether the unit was processed to its end, and if not, where and
+    /// why it was cut short (spec/driver.md "Front-end library entry",
+    /// WP-5444). A site at or after the cut has no verdict.
+    pub unit_end: UnitEnd,
     /// CPU nanoseconds charged to the Linux `kiln-front-end` worker since
     /// creation, sampled after compiler teardown and before thread exit.
     /// Zero when this call did not start a worker or its clock is unavailable.
@@ -414,6 +427,7 @@ impl<R: PartialEq> PartialEq for FrontEndReport<R> {
             && self.first_error == other.first_error
             && self.diagnostics == other.diagnostics
             && self.overlay_failures == other.overlay_failures
+            && self.unit_end == other.unit_end
     }
 }
 
@@ -446,6 +460,100 @@ pub struct Position {
     pub line: u32,
     /// The column, from 1, in bytes.
     pub column: u32,
+}
+
+/// How far a run processed its unit ([`FrontEndReport::unit_end`],
+/// spec/driver.md "Front-end library entry", WP-5444).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnitEnd {
+    /// Processed to its end: the parser read the whole input, the
+    /// end-of-unit instantiations ran to completion, no fatal error was
+    /// emitted and no overlay loader failed. Every site has its verdict
+    /// (errors and the written-reference table's own gaps aside).
+    Complete,
+    /// Not processed to its end ([`CutShort`]).
+    CutShort(CutShort),
+    /// No unit was parsed: the driver refused the command line, or the job
+    /// stopped before parsing (an unreadable input, an unsupported
+    /// target); the closure was not called. No site has a verdict.
+    NotParsed,
+}
+
+impl UnitEnd {
+    /// Whether the unit was processed to its end.
+    pub fn is_complete(&self) -> bool {
+        matches!(self, UnitEnd::Complete)
+    }
+
+    /// The cut-short record, when the unit was cut short.
+    pub fn cut_short(&self) -> Option<&CutShort> {
+        match self {
+            UnitEnd::CutShort(c) => Some(c),
+            UnitEnd::Complete | UnitEnd::NotParsed => None,
+        }
+    }
+}
+
+/// A unit that was not processed to its end ([`UnitEnd::CutShort`]).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutShort {
+    /// Why.
+    pub cause: CutCause,
+    /// Where parsing stopped: a site at or after it has no verdict.
+    pub at: CutPoint,
+    /// End-of-unit instantiation work was skipped or cut
+    /// ([`kiln_parse::UnitStop::instantiation_cut`]): the rows and
+    /// verdicts that come from instantiation (per-specialization and
+    /// substitution-key rows, instantiation verdicts) are incomplete for
+    /// every site, before the cut too.
+    pub instantiation_cut: bool,
+}
+
+/// Why a unit was cut short ([`CutShort::cause`]).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutCause {
+    /// The error limit ([`FrontEndOptions::error_limit`], `-ferror-limit=`)
+    /// was reached: the error that reached it (`error`, its id) was
+    /// replaced by the fatal `diag_too_many_errors`.
+    ErrorLimit {
+        /// The id of the error that reached the limit.
+        error: DiagId,
+    },
+    /// A fatal diagnostic, by id: a missing `#include` (`pp_file_not_found`),
+    /// a module file that cannot be used, the template instantiation depth
+    /// (`sema_template_recursion_depth`), the stack guard
+    /// (`sema_stack_exhausted`), an error made fatal by `-Wfatal-errors` or
+    /// `#pragma clang diagnostic fatal`.
+    Fatal(DiagId),
+    /// An overlay entry's loader failed ([`FrontEndReport::overlay_failures`]):
+    /// the run did not read the tree the caller described, so no site has
+    /// a verdict ([`CutPoint::Unlocated`]), whatever else happened.
+    OverlayLoad,
+}
+
+/// Where parsing stopped ([`CutShort::at`]).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CutPoint {
+    /// The physical position (file and byte offset, unaffected by `#line`)
+    /// at which the unit stopped: where the fatal diagnostic was reported
+    /// or, for the error limit, the error that reached it; inside a macro
+    /// expansion, the outermost expansion's site. The parser read nothing
+    /// after it; it may hold partial rows at or after it (tokens it had
+    /// already read), which have no verdict either.
+    At(PhysicalLoc),
+    /// The whole input was parsed; the fatal error came in the
+    /// end-of-unit work (instantiation, its checks). Every site was
+    /// parsed; [`CutShort::instantiation_cut`] says what is missing.
+    EndOfUnit,
+    /// No position can be given: the fatal diagnostic (or the error that
+    /// reached the limit) has no physical source location (a buffer the
+    /// compiler built, no location, ambiguous candidates), or the cause
+    /// voids the whole run. No site of the unit has a verdict.
+    Unlocated,
 }
 
 /// Why [`run_front_end`] returned no report.
@@ -690,6 +798,9 @@ pub(crate) struct Hooks<'h> {
     /// `FrontEndOptions::token_table`.
     pub(crate) token_table: bool,
     error_diags: ErrorDiagLog,
+    /// Set when the closure is called: how far the unit got, the overlay
+    /// aside (`FrontEndReport::unit_end`, WP-5444).
+    unit_end: Option<UnitEnd>,
     see: &'h mut dyn FnMut(&FrontEnd<'_, '_>),
 }
 
@@ -697,6 +808,7 @@ impl Hooks<'_> {
     /// Calls the closure on `unit` and `pp`, the lookup log taken from
     /// `pp` when one was asked for.
     pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
+        self.unit_end = Some(parsed_unit_end(unit.sm, unit.engine, unit.tu.stop));
         if pp.record().is_some()
             && unit.engine.error_count() == 0
             && unit.lang.cplusplus
@@ -735,6 +847,53 @@ impl Hooks<'_> {
             search_identity: unit.search_identity,
         };
         (self.see)(&fe);
+    }
+}
+
+/// How far a parsed unit got (WP-5444), the overlay aside: the job
+/// engine's first fatal error ([`DiagEngine::fatal_stop`]) and what the
+/// parser says it stopped ([`kiln_parse::ParsedTu::stop`]).
+fn parsed_unit_end(
+    sm: &SourceManager,
+    engine: &DiagEngine<'_>,
+    stop: Option<kiln_parse::UnitStop>,
+) -> UnitEnd {
+    let Some(fatal) = engine.fatal_stop() else { return UnitEnd::Complete };
+    let cause = match fatal.limited {
+        Some(error) => CutCause::ErrorLimit { error },
+        None => CutCause::Fatal(fatal.id),
+    };
+    // A parse that says nothing about a fatal error is taken as stopped
+    // there, with everything after it missing.
+    let stop = stop.unwrap_or(kiln_parse::UnitStop { in_parse: true, instantiation_cut: true });
+    let at = if stop.in_parse { cut_point(sm, fatal.span) } else { CutPoint::EndOfUnit };
+    UnitEnd::CutShort(CutShort { cause, at, instantiation_cut: stop.instantiation_cut })
+}
+
+/// The [`CutPoint`] of a fatal error reported at `span`: its physical
+/// position, the outermost expansion's site inside a macro expansion.
+fn cut_point(sm: &SourceManager, span: Span) -> CutPoint {
+    match kiln_diag::physical_loc(sm, span.lo) {
+        Physical::Known { loc, macro_chain } => {
+            CutPoint::At(macro_chain.and_then(|c| c.expansions.last().cloned()).unwrap_or(loc))
+        }
+        Physical::Builtin | Physical::NoLocation | Physical::Ambiguous { .. } => {
+            CutPoint::Unlocated
+        }
+    }
+}
+
+/// The report's [`UnitEnd`]: `parsed` as the closure's call set it
+/// (`None`: no parse), unless an overlay loader failed in a parsed unit.
+fn unit_end(parsed: Option<UnitEnd>, overlay_failures: &[(PathBuf, String)]) -> UnitEnd {
+    match parsed {
+        None => UnitEnd::NotParsed,
+        Some(end) if overlay_failures.is_empty() => end,
+        Some(end) => UnitEnd::CutShort(CutShort {
+            cause: CutCause::OverlayLoad,
+            at: CutPoint::Unlocated,
+            instantiation_cut: end.cut_short().is_some_and(|c| c.instantiation_cut),
+        }),
     }
 }
 
@@ -1030,8 +1189,13 @@ fn run_here<R>(
     };
     let stderr = options.stderr.clone().unwrap_or_else(|| SharedWriter::new(std::io::sink()));
     let rules = EntryRules { pch_probe: options.pch_probe };
+    if let Some(n) = options.error_limit {
+        // After the command line's: the last `-ferror-limit=` wins.
+        args.diag_args.push(format!("-ferror-limit={n}"));
+    }
     let mut driver_errors = None;
     let mut overlay_failures = Vec::new();
+    let mut parsed = None;
     let overlay = options.overlay.as_ref().filter(|o| !o.is_empty());
     prepare(&args, rules, overlay.map(|o| &**o), &host, &stderr, |job| {
         driver_errors = Some(host.errors.get());
@@ -1052,11 +1216,14 @@ fn run_here<R>(
             pp,
             token_table: options.token_table,
             error_diags: Arc::clone(&host.error_diags),
+            unit_end: None,
             see: &mut see,
         };
         SyntaxJob(job).run_hooked(&host, &mut hooks);
         overlay_failures = std::mem::take(&mut hooks.pp.overlay_failures);
+        parsed = hooks.unit_end.take();
     });
+    let unit_end = unit_end(parsed, &overlay_failures);
     Ok(FrontEndReport {
         value,
         errors: host.errors.get(),
@@ -1066,6 +1233,7 @@ fn run_here<R>(
         first_error: host.first_error(),
         diagnostics: host.diagnostics(),
         overlay_failures,
+        unit_end,
         thread_cpu: 0,
     })
 }
@@ -1270,6 +1438,7 @@ pub fn std_config(
         first_error: host.first_error(),
         diagnostics: host.diagnostics(),
         overlay_failures: Vec::new(),
+        unit_end: UnitEnd::NotParsed,
         thread_cpu: 0,
     })
 }

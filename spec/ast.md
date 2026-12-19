@@ -13976,6 +13976,16 @@ Nothing is silently omitted, **except**:
    `spec_misses()`, or keyed `unaccounted() != Some(0)` — as well as any
    construct listed in item 3 (absent its documented position mapping)
    or below — as incomplete.
+5. **Text a unit never reached.** A fatal error (the error limit, a
+   missing `#include`, the depth limit, `-Wfatal-errors`, ...) stops the
+   parser and instantiation and drops every later diagnostic, so the text
+   after it has neither rows nor errors; an overlay loader failure voids
+   the run. The library entry reports it as `FrontEndReport::unit_end`
+   (`UnitEnd::CutShort`, with the cause, the position from which the unit
+   holds nothing and whether end-of-unit instantiation was cut;
+   spec/driver.md "Front-end library entry", WP-5444): a site at or after
+   the cut has no verdict, and with `instantiation_cut` no site has an
+   instantiation-derived one.
 
 **Current gaps and documented no-row/no-miss sites (status and scope):**
 

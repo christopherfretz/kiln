@@ -56,6 +56,26 @@ struct State<'sm> {
     /// The records of a capture ([`DiagEngine::capture_begin`]), in place
     /// of the sink while one is open.
     capture: Option<Vec<Diagnostic>>,
+    /// The first fatal error ([`DiagEngine::fatal_stop`]); `None` while
+    /// [`DiagEngine::has_fatal`] is false.
+    stop: Option<FatalStop>,
+}
+
+/// The fatal error that stopped a unit ([`DiagEngine::fatal_stop`],
+/// spec/diag.md §7.3, WP-5444): once it is emitted every later diagnostic
+/// is dropped, the parser stops reading tokens and instantiation stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FatalStop {
+    /// The fatal diagnostic's id: `diag_too_many_errors` when the error
+    /// limit was reached.
+    pub id: DiagId,
+    /// For the error limit, the id of the error that reached it (the one
+    /// `diag_too_many_errors` replaced); `None` for any other fatal error.
+    pub limited: Option<DiagId>,
+    /// Where it was reported: the fatal diagnostic's span, or, for the
+    /// error limit (whose diagnostic has no location), the span of the
+    /// error that reached it. `Span::INVALID` when that has none.
+    pub span: Span,
 }
 
 /// What [`DiagEngine::capture_begin`] saved and [`DiagEngine::capture_end`]
@@ -65,6 +85,7 @@ struct State<'sm> {
 pub struct CaptureMark {
     counts: [u32; 4],
     fatal: bool,
+    stop: Option<FatalStop>,
     seen: FxHashSet<(DiagId, Span, u64)>,
 }
 
@@ -142,6 +163,7 @@ impl<'sm> DiagEngine<'sm> {
                 sink: Box::new(sink),
                 seen: FxHashSet::default(),
                 capture: None,
+                stop: None,
             }),
             pragmas: RwLock::new(Pragmas::new()),
             has_pragmas: AtomicBool::new(false),
@@ -436,6 +458,12 @@ impl<'sm> DiagEngine<'sm> {
         self.fatal.load(Ordering::Acquire)
     }
 
+    /// The first fatal error emitted, with the location of what stopped
+    /// the unit ([`FatalStop`]); `None` when [`Self::has_fatal`] is false.
+    pub fn fatal_stop(&self) -> Option<FatalStop> {
+        self.lock().stop
+    }
+
     /// clang's closing line (`2 warnings and 1 error generated.`), or `None`
     /// when nothing was counted.
     pub fn summary(&self) -> Option<String> {
@@ -538,10 +566,11 @@ impl<'sm> DiagEngine<'sm> {
         if !d.allow_duplicate && d.span.is_valid() {
             st.seen.insert((id, d.span, d.context));
         }
-        let (record, args) = if level == Level::Error
+        let span = d.span;
+        let limited = level == Level::Error
             && self.error_limit != 0
-            && self.errors.load(Ordering::Acquire) >= self.error_limit
-        {
+            && self.errors.load(Ordering::Acquire) >= self.error_limit;
+        let (record, args) = if limited {
             (
                 Diagnostic {
                     id: Some(DiagId::diag_too_many_errors),
@@ -577,6 +606,13 @@ impl<'sm> DiagEngine<'sm> {
             )
         };
         self.count_record(id, &record);
+        if record.level == Level::Fatal && st.stop.is_none() {
+            st.stop = Some(FatalStop {
+                id: record.id.unwrap_or(id),
+                limited: limited.then_some(id),
+                span,
+            });
+        }
         match &mut st.capture {
             Some(c) => c.push(record),
             None => st.sink.emit_with_args(self.sm, &record, &args),
@@ -635,6 +671,7 @@ impl<'sm> DiagEngine<'sm> {
                 load(&self.warnings),
             ],
             fatal: self.fatal.load(Ordering::Acquire),
+            stop: st.stop,
             seen,
         }
     }
@@ -690,6 +727,7 @@ impl<'sm> DiagEngine<'sm> {
         self.unrecoverable.store(r, Ordering::Release);
         self.warnings.store(w, Ordering::Release);
         self.fatal.store(mark.fatal, Ordering::Release);
+        st.stop = mark.stop;
         out
     }
 }

@@ -335,6 +335,9 @@ pub struct Parser<'a, 'sm> {
     /// every token read from then on is this `Eof`, so every rule
     /// unwinds.
     halt: Cell<Option<Token>>,
+    /// What a fatal error stopped, decided at the end of the unit
+    /// ([`crate::ParsedTu::stop`], WP-5444).
+    pub(crate) unit_stop: Option<crate::UnitStop>,
     /// The parsed `decltype ( expression )` whose `::` is the current
     /// token: the first component of a nested-name-specifier (WP-119,
     /// clang's `annot_decltype`). Cleared by every [`Parser::bump`].
@@ -647,6 +650,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             targs_memo: RefCell::new(TemplateArgsMemo::default()),
             classified: RefCell::new(Vec::new()),
             halt: Cell::new(None),
+            unit_stop: None,
             decltype_scope: None,
             annotated_scopes: Vec::new(),
             promoted_wrefs: Vec::new(),
@@ -980,7 +984,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `kw` | configuration | from the options and the interner ([`Parser::new`]), less the trait keywords reverted so far, whose written copy is [`Sema::reverted_traits`] |
     /// | `lex_opts`, `lit_opts`, `std` | configuration | from the options and the interner ([`Parser::new`]) |
     /// | `targs_memo` | rebuilt | a memo valid for one lookup stamp |
-    /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `decl_order_exempt_depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, exempt-region nesting, pragmas and attributes waiting for their construct |
+    /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `decl_order_exempt_depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `unit_stop`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, exempt-region nesting, pragmas and attributes waiting for their construct |
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
     /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
     /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
@@ -1073,6 +1077,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             targs_memo: _,
             classified: _,
             halt,
+            unit_stop,
             decltype_scope,
             annotated_scopes,
             promoted_wrefs,
@@ -1112,6 +1117,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ("template_delay_level", template_delay_level.is_some()),
             ("template_decl_kind", template_decl_kind.is_some()),
             ("halt", halt.get().is_some()),
+            ("unit_stop", unit_stop.is_some()),
             ("in_stmt_expr", *in_stmt_expr),
             ("attr_ends", !attr_ends.is_empty()),
         ];
@@ -1259,6 +1265,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     fn halt_on_stack(&self) -> bool {
         let loc = self.loc();
         let _ = self.s.stack_ok(kiln_sema::stack_guard::StackPhase::Parsing, loc);
+        // The parser reads no more tokens: the preprocessing record does
+        // not show the rest of the input, as after any fatal error
+        // (`PpRecord::stopped_early`, WP-5422; WP-5444).
+        self.src.borrow_mut().preprocessor().note_stopped_early();
         let eof = Token { kind: TokKind::Eof, span: Span::new(loc, loc), flags: TokFlags::empty() };
         self.halt.set(Some(eof));
         false

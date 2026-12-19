@@ -194,6 +194,10 @@ impl Parser<'_, '_> {
     /// module events, the pending instantiations ([temp.point]/7) and
     /// clang's `ActOnEndOfTranslationUnit` checks.
     pub(crate) fn end_translation_unit(&mut self) {
+        // A fatal error before this point stopped the parse; whether it
+        // skipped end-of-unit work is known only before the drain
+        // (WP-5444).
+        let stopped_in_parse = self.s.diags.has_fatal();
         self.take_fp_pragmas(FpAt::File);
         self.flush_fp_pragmas();
         self.take_unused_pragmas();
@@ -203,7 +207,10 @@ impl Parser<'_, '_> {
         // instantiation of every pending definition.
         let phase = activity::enter(activity::Phase::Sema, Loc::INVALID);
         let pending = kiln_source::trace::Scope::new("PerformPendingInstantiations");
+        let work = self.s.end_of_tu_work_pending();
+        let fatal_before_drain = self.s.diags.has_fatal();
         self.s.end_of_tu_instantiations();
+        let fatal_in_drain = !fatal_before_drain && self.s.diags.has_fatal();
         debug_assert!(
             self.s.nttp_resolve_at_rest(),
             "Sema.nttp_resolve leaked after end-of-TU instantiations"
@@ -223,6 +230,12 @@ impl Parser<'_, '_> {
         // No row comes after the parse: the declaration-extent table
         // gives back its spare capacity (spec/ast.md §19.8, WP-2092).
         self.s.ast.decl_extents.shrink_to_fit();
+        if self.s.diags.has_fatal() {
+            self.unit_stop = Some(crate::UnitStop {
+                in_parse: stopped_in_parse,
+                instantiation_cut: (fatal_before_drain && work) || fatal_in_drain,
+            });
+        }
     }
 
     /// C17 6.9p1: a C translation unit holds at least one external

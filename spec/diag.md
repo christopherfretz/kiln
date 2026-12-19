@@ -596,6 +596,14 @@ fatal error never shows `-Werror` (clang prints
 Once any diagnostic is emitted at level Fatal, every later diagnostic is
 dropped, and `has_fatal()` is true. Components SHOULD poll `has_fatal()`
 to stop early.
+`fatal_stop()` (WP-5444) returns the first fatal diagnostic as a
+`FatalStop { id, limited, span }`: its id, and its span; for the error
+limit (§7.3) `id` is `diag_too_many_errors`, `limited` the id of the
+error it replaced and `span` that error's span (the fatal itself is
+printed without a location, unchanged). `None` while `has_fatal()` is
+false; a capture (spec/eval-session.md §7) restores it with the fatal
+flag. The front-end library entry reads it for its cut-short record
+(spec/driver.md "Front-end library entry").
 
 ### 7.3 Error limit
 

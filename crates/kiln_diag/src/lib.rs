@@ -34,7 +34,7 @@ pub mod verify;
 
 pub use columns::escape_diag_text;
 pub use diag::{Diag, Diagnostic, FixIt, Label, Level, NoteMsg};
-pub use engine::{CaptureMark, DiagEngine, DiagSink, MemorySink, SharedBuffer};
+pub use engine::{CaptureMark, DiagEngine, DiagSink, FatalStop, MemorySink, SharedBuffer};
 pub use groups::Group;
 pub use ids::{DiagClass, DiagId, DiagKind};
 pub use json::{DiagRecord, JsonSink, RecordLocation, diag_record, diag_records, escape_json};

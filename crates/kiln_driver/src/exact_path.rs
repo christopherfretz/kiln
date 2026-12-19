@@ -1545,6 +1545,7 @@ pub fn run_exact_path<R: Send>(
         first_error: raw.first_error,
         diagnostics: raw.diagnostics,
         overlay_failures: raw.overlay_failures,
+        unit_end: raw.unit_end,
         thread_cpu: raw.thread_cpu,
     };
     let unattributed_referent_count =

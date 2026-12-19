@@ -470,6 +470,27 @@ pub struct ParsedTu {
     /// committed failed identities (empty unless `verify_written_refs` and
     /// `written_ref_keys` are both on; WP-4670 PR 5).
     pub shadow_failed_repeat_mismatches: Vec<kiln_sema::ShadowFailedRepeat>,
+    /// What a fatal error stopped (spec/parse.md §2.8, WP-5444): `None`
+    /// when no fatal error was emitted, so the parser read the input to
+    /// its end and the end-of-unit instantiations ran to completion.
+    pub stop: Option<UnitStop>,
+}
+
+/// What a fatal error stopped in a parsed unit ([`ParsedTu::stop`],
+/// spec/parse.md §2.8, WP-5444). The fatal error itself, and where it
+/// was reported, is the engine's [`kiln_diag::DiagEngine::fatal_stop`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitStop {
+    /// The fatal error came before the end of the parse: the parser
+    /// stopped reading tokens there (the rest of the input was never
+    /// preprocessed or parsed). `false`: the whole input was parsed and
+    /// the fatal error came in the end-of-unit work.
+    pub in_parse: bool,
+    /// End-of-unit instantiation work was skipped or cut: the pending
+    /// definitions or used vtables queued when the drain began were not
+    /// all instantiated ([temp.point]/7), because the fatal error came
+    /// before the drain (with work queued) or during it.
+    pub instantiation_cut: bool,
 }
 
 impl ParsedTu {
@@ -803,6 +824,7 @@ fn finish_tu<'a, 'sm>(
     opts: &ParseOptions,
     keep_state: Option<&mut Option<kiln_sema::FinishedSema<'a, 'sm>>>,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
+    let unit_stop = p.unit_stop;
     let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
     let ambient_in_inst_reads = s.ambient_in_inst_reads();
     let pos_reads = s.take_pos_reads();
@@ -832,6 +854,11 @@ fn finish_tu<'a, 'sm>(
     if opts.verify_odr_uses {
         s.report_odr_use_faults();
     }
+    // A fatal error after the end-of-unit work (a self-check above)
+    // stopped nothing that was left (WP-5444).
+    let stop = unit_stop.or_else(|| {
+        s.diags.has_fatal().then_some(UnitStop { in_parse: false, instantiation_cut: false })
+    });
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
     let cfg_dump = std::mem::take(&mut s.cfg_out);
@@ -900,6 +927,7 @@ fn finish_tu<'a, 'sm>(
         answers,
         ordered_pragmas,
         shadow_failed_repeat_mismatches,
+        stop,
     };
     (tu, src.into_preprocessor())
 }

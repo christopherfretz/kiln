@@ -1036,6 +1036,30 @@ the first lex in a skipped group and at a split `>>`).
   opening and reference forms including C++26 `^^` reflections/splices,
   and all §4.3 refusal rules).
 
+### 2.8 What a fatal error stopped (`ParsedTu::stop`, WP-5444)
+- After a fatal error the token source returns `Eof` (§2.1), the parser's
+  stack guard returns `Eof` from its halt, and instantiation stops
+  (`Sema::instantiation_stopped`). `ParsedTu::stop: Option<UnitStop>` says
+  what that stopped: `None` when no fatal error was emitted; otherwise
+  `UnitStop { in_parse, instantiation_cut }`.
+- `in_parse`: the fatal error came before the end of the unit's parse
+  (read at the start of `end_translation_unit`): the rest of the input was
+  never preprocessed or parsed. `false`: the whole input was parsed and
+  the fatal error came in the end-of-unit work (or a self-check after it).
+- `instantiation_cut`: the end-of-unit instantiations
+  (`end_of_tu_instantiations`, [temp.point]/7) did not run to completion:
+  the fatal error came before them with work queued
+  (`Sema::end_of_tu_work_pending`: a pending definition or a used vtable)
+  or came during them.
+- Where the fatal error was reported is the engine's
+  (`DiagEngine::fatal_stop`, spec/diag.md §7.2). The library entry joins
+  the two into `FrontEndReport::unit_end` (spec/driver.md "Front-end
+  library entry").
+- The halt of the stack guard also marks the preprocessing record stopped
+  early (`Preprocessor::note_stopped_early`, spec/pp.md "Preprocessing
+  record"), as the token source does at a fatal error.
+- Tests: `kiln_driver/tests/front_end_cut_short.rs`.
+
 ## 3. Parser core (`parser.rs`)
 - **Token access:**
   - `tok`, `peek`, `bump`, `at(p)`, `at_kw(k)`, `eat`, `eat_kw`
