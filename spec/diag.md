@@ -1177,9 +1177,12 @@ Each end is a token site, and `end` is one past the last byte.
   offset. A name's location comes from the AST: the destructor name of
   `p->~T()` is the type-name the parser read after the `~`, which is
   the expansion-space token with its own spelling and expansion (the
-  argument `S` of `DT(p, S)` for `#define DT(p, T) p->~T()`). Where the
-  AST holds no name location (an implicit destructor call, a
-  temporary's destructor), the subject is `NoWrittenSubject`. The only
+  argument `S` of `DT(p, S)` for `#define DT(p, T) p->~T()`; the `S` of
+  `p->S::~S()`; the alias `A` of `p->~A()`). Where the AST holds no
+  name location (an implicit destructor call, a temporary's or a
+  variable's destructor), and where the name is a template parameter
+  substituted in an instantiation (`p->~T()` with `T = S`, whose `T` is
+  the parameter's row), the subject is `NoWrittenSubject`. The only
   re-lexing left is the guard's read of one token, and `name_span`'s
   measure of the same token's end.
 - `CannotAttribute`: the record has no location (`-ferror-limit`'s
@@ -1212,7 +1215,7 @@ same key.
 | family | ids | range | subject source | test |
 |---|---|---|---|---|
 | 1 overload: call | `sema_ovl_no_viable_function_in_call`, `sema_ovl_ambiguous_call`, `sema_call_deleted_function` | the callee | `Callee`: the callee's name (`f` of `ns::f`); `decl` the function when one was chosen | `qualified_call_subject_is_the_function_name`, `ambiguous_and_deleted_calls` |
-| 1 overload: member | `sema_ovl_no_viable_member_function_in_call`, `sema_ovl_ambiguous_member_call`, `sema_ovl_deleted_member_call` | the callee | `Member`: the member name | `member_call_subject_is_the_member_name`, `range_for_implicit_call_has_no_written_subject` |
+| 1 overload: member | `sema_ovl_no_viable_member_function_in_call`, `sema_ovl_ambiguous_member_call`, `sema_ovl_deleted_member_call` | the callee | `Member`: the member name | `member_call_subject_is_the_member_name`, `range_for_implicit_call_has_no_written_subject`, `structured_binding_get_is_not_written` |
 | 1 overload: operator | `sema_ovl_no_viable_oper`, `sema_ovl_ambiguous_oper_unary`/`_binary`, `sema_ovl_deleted_oper`, `sema_ovl_deleted_special_oper`, `sema_ovl_deleted_comparison`, `sema_ovl_*_object_call`, `sema_ovl_*_subscript*`; the built-in fallback's error that takes the candidate notes | as emitted | `Operator`: the operator token (`[` or `(` for subscript and call; alternative tokens included) | `operator_subject_is_the_operator_token` |
 | 1 deleted uses | `sema_use_deleted_function`; `sema_call_deleted_function` of a new-expression's allocation function | none | the name written at the use, `decl` the deleted function: `Callee` (`d` of `ns::d`), `Member` (`dm` of `p->dm`; `operator` of `s.operator+` and `s.operator int`; `S` of `p->~S`, the type-name the parser read after `~`, also from a macro argument or body), `Operator` (the `(` of a call of a deleted `operator()`); `NoWrittenSubject` for an implicit use (a temporary's or a variable's destructor, any destructor use with no written type-name, the functions a new- or delete-expression calls, a range-based `for`'s `begin`); `NotRecorded` for a constructor | `deleted_function_uses_name_the_written_name`, `deleted_destructor_in_macro_names_the_type_name`, `implicit_deleted_destructor_has_no_written_subject`, `range_for_begin_named_variable_is_not_written` |
 | 1 constructors | `sema_ovl_no_viable_ctor`, `sema_ovl_ambiguous_ctor`, other initialization failures; the conversion ids below when the failed candidates are constructors (`S(3)`, `static_cast<S>(3)`, `(S)4`, `E e = 1`) | the initializer | `NotRecorded`, stated by the emit site | `uncovered_family_is_not_recorded`, `constructor_cast_is_not_recorded_but_conversion_function_cast_has_no_subject` |
