@@ -5,6 +5,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use kiln_ast::DeclId;
@@ -105,7 +106,6 @@ fn witness_answers(args: &[String], ns_layout: bool) -> String {
             .collect();
         let mut index =
             UsingDirectiveWitnessIndex::new(ast, fe.sm, MovedDeclarations::Decls(&moved));
-        use std::fmt::Write as _;
         let mut out = format!("moved {}\n", moved.len());
         for d in ast.decls.ids() {
             if ast.decls.get(d).kind() == DeclKind::UsingDirective {

@@ -171,7 +171,7 @@ macro_rules! val {
 
 /// Every pub entry that reads the namespace layout, each with arguments
 /// that would refuse for another reason, or answer, if the entry did not
-/// check for a declined layout first: the kiln_ast views (free functions
+/// check for a declined layout first: the `kiln_ast` views (free functions
 /// and the `NamespaceLookupAt` and `FriendView` constructors; their
 /// methods need a view, which a declined unit never builds) and the
 /// driver's queries.
@@ -370,7 +370,7 @@ fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
         RequalSession::with_retained_openings_options(ast, sm, pp, &[a], fresh, &[], &opts),
         Err(RR)
     );
-    let splits: [(&'static str, Result<RequalSession<'_, '_>, SplitSegmentRefusal>); 15] = [
+    let splits: Vec<(&'static str, Result<RequalSession<'_, '_>, SplitSegmentRefusal>)> = vec![
         (
             "RequalSession::with_split_segments",
             RequalSession::with_split_segments(ast, sm, pp, &[a], &[wrap], fresh, &[]),
@@ -742,8 +742,7 @@ fn every_view_entry_refuses_a_declined_unit() {
     let n = verdicts.iter().filter(|v| !v.1).count();
     assert!(
         bad.is_empty(),
-        "{n} of {} entries do not refuse with LayoutNotRecorded:\n{bad}",
-        ENTRIES
+        "{n} of {ENTRIES} entries do not refuse with LayoutNotRecorded:\n{bad}"
     );
 }
 

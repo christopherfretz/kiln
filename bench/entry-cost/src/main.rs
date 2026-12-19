@@ -607,6 +607,7 @@ struct DigestMode {
 /// One parse with the judging parse's options ([`Row::All`]): the digest
 /// line of its two tables and, when `text` is set, the tables' text
 /// written beside it (`<text>.keys`, `<text>.extents`).
+#[cfg(test)]
 fn digest_one(
     argv0: &str,
     words: &[String],
@@ -616,7 +617,7 @@ fn digest_one(
     digest_with(argv0, words, dir, text, DigestMode::default())
 }
 
-/// [`digest_one`] under `mode`; with `more` and `text`, the further
+/// The digest line of one parse under `mode`; with `more` and `text`, the further
 /// tables go beside the others (`<text>.rows`, `.pp`, `.lookups`,
 /// `.witness`).
 fn digest_with(
@@ -630,7 +631,7 @@ fn digest_with(
     opts.working_directory = dir.map(Path::to_path_buf);
     let report = run_front_end(argv0, words, opts, |fe| {
         let (k, e) = tables_text(fe);
-        let more = mode.more.then(|| more_text(fe));
+        let extra = mode.more.then(|| more_text(fe));
         let counts = format!(
             "keys_n={} subst_rows_n={} extents_n={}",
             fe.ast.written_refs.subst_key_len(),
@@ -641,11 +642,11 @@ fn digest_with(
                 .sum::<usize>(),
             fe.ast.decl_extents.len()
         );
-        (k, e, counts, more)
+        (k, e, counts, extra)
     })
     .map_err(|e| e.to_string())?;
     let errors = report.errors;
-    let (k, e, counts, more) = report
+    let (k, e, counts, extra) = report
         .value
         .ok_or_else(|| format!("no parse: {:?}", report.first_error.map(|e| e.message)))?;
     let with = |t: &Path, ext: &str| PathBuf::from(format!("{}.{ext}", t.display()));
@@ -658,8 +659,8 @@ fn digest_with(
         fnv64(k.as_bytes()),
         fnv64(e.as_bytes())
     );
-    if let Some(more) = more {
-        for (name, t) in ["rows", "pp", "lookups", "witness"].into_iter().zip(&more) {
+    if let Some(extra) = extra {
+        for (name, t) in ["rows", "pp", "lookups", "witness"].into_iter().zip(&extra) {
             let _ = write!(line, " {name}={:016x}", fnv64(t.as_bytes()));
             if let Some(p) = text {
                 std::fs::write(with(p, name), t).map_err(|e| e.to_string())?;
