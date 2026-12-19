@@ -1147,7 +1147,9 @@ the first lex in a skipped group and at a split `>>`).
     build checks, at the cut, that no row below a floor changed since the
     fatal error (a writer past the choke point);
   - per-specialization rows and keys recorded or committed after the
-    fatal error (their floors are their lengths then).
+    fatal error (their floors are their lengths then), and the owner
+    links of prototype parameters and member defaults recorded or
+    changed after it (each link is kept only as it stood then).
   Row ids are positions, so each sequence (rows, token-less rows,
   per-specialization rows, keys) keeps the prefix of its rows before the
   first one not complete at the fatal error: a complete row recorded
