@@ -194,9 +194,7 @@ impl Parser<'_, '_> {
     /// module events, the pending instantiations ([temp.point]/7) and
     /// clang's `ActOnEndOfTranslationUnit` checks.
     pub(crate) fn end_translation_unit(&mut self) {
-        // A fatal error before this point stopped the parse; whether it
-        // skipped end-of-unit work is known only before the drain
-        // (WP-5444).
+        // A fatal error before this point stopped the parse (WP-5444).
         let stopped_in_parse = self.s.diags.has_fatal();
         self.take_fp_pragmas(FpAt::File);
         self.flush_fp_pragmas();
@@ -208,12 +206,10 @@ impl Parser<'_, '_> {
         let phase = activity::enter(activity::Phase::Sema, Loc::INVALID);
         let pending = kiln_source::trace::Scope::new("PerformPendingInstantiations");
         self.s.end_of_tu_instantiations();
-        // A fatal error before the drain or in it: instantiation stopped
-        // there, so what it records may miss rows anywhere in the unit,
-        // also for the sites before the fatal error (a specialization
-        // the text after it would have needed, one the drain would have
-        // completed).
-        let instantiation_cut = self.s.diags.has_fatal();
+        // Instantiation stopped before the drain or in it: what it records
+        // may miss rows anywhere in the unit (WP-5444). Read before the
+        // checks below, whose own fatal error stops nothing left.
+        let instantiation_cut = self.s.instantiation_has_stopped();
         debug_assert!(
             self.s.nttp_resolve_at_rest(),
             "Sema.nttp_resolve leaked after end-of-TU instantiations"
@@ -233,6 +229,9 @@ impl Parser<'_, '_> {
         // No row comes after the parse: the declaration-extent table
         // gives back its spare capacity (spec/ast.md §19.8, WP-2092).
         self.s.ast.decl_extents.shrink_to_fit();
+        // Instantiation never stops without a fatal error on the engine
+        // (spec/driver.md "Front-end library entry", WP-5444).
+        self.s.report_unreported_instantiation_stop();
         if self.s.diags.has_fatal() {
             self.unit_stop =
                 Some(crate::UnitStop { in_parse: stopped_in_parse, instantiation_cut });

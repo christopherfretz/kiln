@@ -7002,7 +7002,6 @@ impl Sema<'_, '_> {
                 .arg(path)
                 .arg(why)
                 .emit(self.diags);
-                self.note_fatal();
             }
         }
     }

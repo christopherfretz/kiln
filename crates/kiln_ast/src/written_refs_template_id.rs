@@ -390,16 +390,9 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(rec) = self.template_ids.recs.get(id.index()) else {
+        let Some(rec) = self.template_ids.recs.get_mut(id.index()) else {
             return;
         };
-        if let Some(prev) = rec.entry
-            && prev != entry
-        {
-            self.wrote(prev);
-        }
-        self.wrote(entry);
-        let rec = &mut self.template_ids.recs[id.index()];
         if let Some(prev) = rec.entry {
             if prev == entry {
                 return;
@@ -469,9 +462,6 @@ impl WrittenRefs {
         id: TemplateIdRecognitionId,
         class_template: DeclId,
     ) {
-        if let Some(entry) = self.template_ids.recs.get(id.index()).and_then(|r| r.entry) {
-            self.wrote(entry);
-        }
         let Some(rec) = self.template_ids.recs.get_mut(id.index()) else {
             return;
         };
@@ -514,10 +504,6 @@ impl WrittenRefs {
         }
         if to_add.is_empty() {
             return;
-        }
-        if let Some(entry) = rec.entry {
-            // `self.wrote(entry)`, with `existing` still borrowed.
-            self.cut.lower_rows(entry.index());
         }
         let new_start;
         let new_len;

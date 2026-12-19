@@ -142,10 +142,6 @@ pub struct Parser<'a, 'sm> {
     /// in TU order when §19 declaration extents are enabled (WP-3994; transient,
     /// never snapshotted).
     pub(crate) ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
-    /// The two logs above as they stood at the first fatal error, taken
-    /// before the first write after it when the tables are cut there
-    /// ([`Self::note_log_write`], spec/parse.md §2.9; WP-5444).
-    log_cut: Option<Box<(kiln_sema::AmbientLog, usize)>>,
     /// Macro-expanded token digest per `#pragma clang attribute` entry keyed by
     /// `entry.name_loc` (WP-3994; transient, never snapshotted).
     pub(crate) attr_pragma_entry_digests: HashMap<Loc, u128>,
@@ -585,10 +581,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         s.set_std(std);
         let sm = src.source_manager();
         let cur = src.get(0);
-        // The first pull may raise a fatal error (a `-include` not found):
-        // the tables are cut there, before anything is recorded
-        // (spec/parse.md §2.9).
-        s.note_fatal();
         let mut p = Parser {
             s,
             sm,
@@ -685,7 +677,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ambient_last_snap: 0,
             ambient_lead_stack: Vec::new(),
             ordered_pragmas: Vec::new(),
-            log_cut: None,
             attr_pragma_entry_digests: HashMap::new(),
         };
         if p.src.get_mut().module_lines() {
@@ -702,7 +693,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     pub(crate) fn sample_ambient(&mut self) -> (u64, u32) {
         let ep = self.s.ambient_epoch();
         if ep != self.ambient_last_epoch {
-            self.note_log_write();
             let snap = self.s.ambient_snapshot(&self.attr_pragma_entry_digests);
             let idx = if let Some(pos) = self.ambient_log.snapshots.iter().position(|s| s == &snap)
             {
@@ -760,7 +750,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             self.s.finish_decl_read_scope(decls, begin);
             return;
         }
-        self.note_log_write();
         let (end_ep, end_snap) = self.sample_ambient();
         let (entry_ep, entry_snap) =
             if let Some(pos) = self.ambient_lead_stack.iter().rposition(|e| e.0 == begin) {
@@ -811,7 +800,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             f(self);
             return;
         }
-        self.note_log_write();
         let (start_ep, start_snap) = self.sample_ambient();
         let primary_snap = self.ambient_log.primary_snap_idx(decl);
         if start_snap != primary_snap {
@@ -826,7 +814,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.s.push_explicit_reader(decl);
         f(self);
         self.s.pop_explicit_reader();
-        self.note_log_write();
         let (end_ep, end_snap) = self.sample_ambient();
         if end_ep != start_ep && end_snap != start_snap {
             self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
@@ -853,7 +840,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         let exp = self.sm.expansion_loc(loc);
         let at = if exp.is_file() { exp } else { loc };
         if at.is_file() {
-            self.note_log_write();
             self.ambient_log.decl_mutations.push((at, field));
         }
     }
@@ -876,18 +862,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             return;
         }
         let names = targets.iter().map(|&s| self.s.ast.symbols().as_str(s).to_owned()).collect();
-        self.note_log_write();
         self.ordered_pragmas.push(kiln_sema::OrderedPragmaEvent { loc: at, kind, targets: names });
-    }
-
-    /// Before a write to the exact-path logs ([`Self::ambient_log`],
-    /// [`Self::ordered_pragmas`]): the first one after a fatal error keeps
-    /// them as they stood then, when the tables are cut at it (WP-5444).
-    #[inline]
-    fn note_log_write(&mut self) {
-        if self.log_cut.is_none() && self.s.cuts_at_fatal() && self.s.diags.has_fatal() {
-            self.log_cut = Some(Box::new((self.ambient_log.clone(), self.ordered_pragmas.len())));
-        }
     }
 
     /// Computes a location-independent 128-bit digest of macro-expanded tokens
@@ -977,11 +952,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     ) {
         self.handle_events(usize::MAX);
         self.take_fp_pragmas(crate::fp_pragma::FpAt::File);
-        if let Some(cut) = self.log_cut.take() {
-            let (log, pragmas) = *cut;
-            self.ambient_log = log;
-            self.ordered_pragmas.truncate(pragmas);
-        }
         (self.s, self.src.into_inner(), self.ambient_log, self.ordered_pragmas)
     }
 
@@ -1058,7 +1028,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ambient_last_snap: _,
             ambient_lead_stack: _,
             ordered_pragmas: _,
-            log_cut: _,
             attr_pragma_entry_digests: _,
             #[cfg(test)]
                 trace: _,
@@ -1309,7 +1278,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// token source).
     fn tok_in(&self, level: usize, i: usize) -> Token {
         let Some(r) = level.checked_sub(1).and_then(|l| self.replay.get(l)) else {
-            return self.src.borrow_mut().get_noting(i, &self.s);
+            return self.src.borrow_mut().get(i);
         };
         match r.toks.get(i) {
             Some(t) => *t,
@@ -1444,7 +1413,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let src = self.src.get_mut();
         src.release(self.pos);
-        self.cur = src.get_noting(self.pos, &self.s);
+        self.cur = src.get(self.pos);
         if src.has_event(self.pos) {
             if fire_deferred {
                 self.handle_pending_events();

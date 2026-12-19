@@ -1399,6 +1399,10 @@ pub fn run_exact_path<R: Send>(
     let mut p_prime_options = options;
     p_prime_options.decl_extents = true;
     p_prime_options.record_lookups = true;
+    // P' is judged only when complete: its checks never read a unit cut
+    // short, whatever the caller set (spec/driver.md "Front-end library
+    // entry", WP-5444).
+    p_prime_options.call_on_cut_short = false;
     p_prime_options.overlay = if overlay.is_empty() { None } else { Some(Arc::new(overlay)) };
 
     let raw = run_front_end_with_fixed_clock(

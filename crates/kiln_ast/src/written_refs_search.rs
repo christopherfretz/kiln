@@ -278,7 +278,6 @@ impl WrittenRefs {
         if !self.on {
             return;
         }
-        self.wrote(id);
         let v = self.search.intern(s);
         insert_sorted(&mut self.search.rows, id, v, true);
     }
@@ -290,7 +289,6 @@ impl WrittenRefs {
         if !self.on {
             return;
         }
-        self.wrote_spec(id.index());
         let v = self.search.intern(s);
         insert_sorted(&mut self.search.spec_rows, id, v, false);
     }

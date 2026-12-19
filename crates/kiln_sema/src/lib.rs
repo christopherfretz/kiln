@@ -34,7 +34,6 @@ mod availability;
 mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
-mod fatal_cut;
 pub use bmi_ast::{
     DeclIdentityMove, DeclIdentityMoveError, IdentityTarget, NamespaceRename, NoIdentityTarget,
     UnkeyableReason, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
@@ -1234,12 +1233,6 @@ pub struct Sema<'a, 'sm> {
     /// `delayed_deprecations` so interleaved delayed diagnostics flush in
     /// recording order (clang's single `ParsingDeclRAIIObject` pool).
     pub(crate) delayed_diag_seq: u64,
-    /// Whether the tables are cut at the first fatal diagnostic
-    /// ([`Sema::set_cut_at_fatal`], WP-5444).
-    pub(crate) cut_at_fatal: bool,
-    /// The tables at the first fatal diagnostic, once taken
-    /// ([`Sema::note_fatal`], WP-5444).
-    pub(crate) fatal_cut: std::cell::RefCell<Option<Box<fatal_cut::FatalCut>>>,
     /// The open deprecation delay points: the context each was opened in.
     pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
@@ -2020,8 +2013,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_access_depth: Vec::new(),
             delayed_deprecations: Vec::new(),
             delayed_diag_seq: 0,
-            cut_at_fatal: false,
-            fatal_cut: std::cell::RefCell::new(None),
             depr_points: Vec::new(),
             depr_init: None,
             member_depr_init: None,
@@ -2218,7 +2209,23 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// special member definition the `in implicit ... first required
     /// here` note (spec/sema-class.md §4.5) goes first, as the innermost
     /// code-synthesis context.
-    pub fn emit(&self, mut d: Diag) {
+    pub fn emit(&self, d: Diag) {
+        self.emit_held_or_not(d, false);
+    }
+
+    /// Emits the fatal error `d` that stops instantiation (the depth
+    /// limit) as [`Sema::emit`] does, notes and all, except that nothing
+    /// holds it back: not the request to drop the next error
+    /// (`suppress_next_error`, which it spends) nor a capture, several of
+    /// which are never emitted. Instantiation stops after it
+    /// unconditionally, so the engine must have it (spec/driver.md
+    /// "Front-end library entry", WP-5444).
+    pub(crate) fn emit_stopping_fatal(&self, d: Diag) {
+        self.emit_held_or_not(d, true);
+    }
+
+    /// [`Sema::emit`]; `unheld`: [`Sema::emit_stopping_fatal`].
+    fn emit_held_or_not(&self, mut d: Diag, unheld: bool) {
         // Clang classifies substitution failures before diagnostic
         // suppression. Outside that path, __extension__ silences only
         // extensions disabled by default, even if flags enable them.
@@ -2265,10 +2272,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // The error `incomplete_note` asked to drop is this one, also when
         // a capture would hold it: held, the request would outlive it and
         // drop the next error printed, perhaps the only one (WP-3283).
-        if self.inst.suppress_next_error.replace(false) {
+        if self.inst.suppress_next_error.replace(false) && !unheld {
             return;
         }
-        if let Some(c) = self.diag_capture.borrow_mut().as_mut()
+        if !unheld
+            && let Some(c) = self.diag_capture.borrow_mut().as_mut()
             && self.capture_holds(c)
         {
             c.held.push(d);
@@ -2337,7 +2345,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             self.emitted_failures.set(self.emitted_failures.get() + 1);
         }
         d.emit(self.diags);
-        self.note_fatal();
     }
 
     /// Whether a hard error emitted in a SFINAE context reports a
@@ -2513,7 +2520,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         for _ in 0..specs {
             self.open_specs = self.open_specs.saturating_sub(1);
             self.diags.release();
-            self.note_fatal();
         }
         if self.open_specs == 0 {
             self.spec_failures.clear();
@@ -2774,7 +2780,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         while self.open_specs > 0 {
             self.open_specs -= 1;
             self.diags.release();
-            self.note_fatal();
         }
         for d in std::mem::take(&mut self.dropped_typos) {
             self.emit(d);

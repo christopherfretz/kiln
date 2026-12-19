@@ -562,6 +562,33 @@ impl Sema<'_, '_> {
         self.inst.fatal
     }
 
+    /// Whether instantiation has stopped for the rest of the unit
+    /// ([`Sema::instantiation_stopped`]), without marking it.
+    pub fn instantiation_has_stopped(&self) -> bool {
+        self.inst.fatal || self.diags.has_fatal()
+    }
+
+    /// The end of the unit's check (spec/driver.md "Front-end library
+    /// entry", WP-5444): instantiation never stops without a fatal error
+    /// on the engine. The depth limit and the stack guard emit theirs
+    /// past every hold, so this is a bug; in a release build the stop is
+    /// reported here, without a location, so that the unit does not read
+    /// as complete.
+    pub fn report_unreported_instantiation_stop(&self) {
+        if !self.inst.fatal || self.diags.has_fatal() {
+            return;
+        }
+        debug_assert!(false, "instantiation stopped with no fatal error on the engine");
+        let d = if self.stack_exhausted() {
+            Diag::new(DiagId::sema_stack_exhausted, kiln_source::Span::INVALID)
+                .arg(crate::stack_guard::StackPhase::Instantiation as u32)
+        } else {
+            Diag::new(DiagId::sema_template_recursion_depth, kiln_source::Span::INVALID)
+                .arg(self.inst.limits.depth)
+        };
+        d.emit(self.diags);
+    }
+
     /// Pushes an instantiation frame ([temp.inst]/16): false, after the
     /// fatal depth diagnostic (once per translation unit), when the
     /// depth limit is reached or a fatal error already stopped
@@ -640,7 +667,9 @@ impl Sema<'_, '_> {
                 .diag(DiagId::sema_template_recursion_depth, poi)
                 .arg(self.inst.limits.depth)
                 .with_note(note);
-            self.emit(d);
+            // Instantiation stops here whatever happens to the error, so
+            // nothing may hold it back (WP-5444).
+            self.emit_stopping_fatal(d);
             let _ = self.inst.stack.pop();
             self.inst.fatal = true;
             self.ast.written_refs.note_instantiation_gap();
@@ -1061,7 +1090,6 @@ impl Sema<'_, '_> {
             // take none of the use's.
             if self.clang_compat >= 22 && !self.inst.stack.is_sfinae() {
                 x.emit(self.diags);
-                self.note_fatal();
             } else {
                 self.emit(x);
             }

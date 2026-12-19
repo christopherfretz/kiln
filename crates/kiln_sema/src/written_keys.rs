@@ -9472,7 +9472,6 @@ impl Sema<'_, '_> {
             self.diag(kiln_diag::DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg(msg)
                 .emit(self.diags);
-            self.note_fatal();
         }
     }
 
@@ -9718,7 +9717,6 @@ impl Sema<'_, '_> {
             self.diag(kiln_diag::DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg(msg)
                 .emit(self.diags);
-            self.note_fatal();
         }
     }
 
@@ -22281,7 +22279,6 @@ impl Sema<'_, '_> {
             self.diag(kiln_diag::DiagId::drv_verify_written_refs, self.ast.decls.get(d).loc())
                 .arg(msg)
                 .emit(self.diags);
-            self.note_fatal();
         }
     }
 

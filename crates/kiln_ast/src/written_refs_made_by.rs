@@ -111,7 +111,6 @@ impl WrittenRefs {
     /// `kind` (§18.9.2): it is a made-by row. No-op with keys off.
     pub fn note_template_keyed_spec(&mut self, row: SpecRefId, kind: SpecUnkeyedKind) {
         if self.subst_keys_on() {
-            self.wrote_spec(row.index());
             self.subst.spec_made_by.entry(row).or_default().kind |= kind.bit();
         }
     }
@@ -119,10 +118,6 @@ impl WrittenRefs {
     /// The run of committed or repeated key `key` recorded template-keyed
     /// row `row` (a no-op for a row not noted as template-keyed).
     pub fn link_spec_made_by(&mut self, row: SpecRefId, key: SubstKeyId) {
-        if self.subst.spec_made_by.contains_key(&row) {
-            self.wrote_spec(row.index());
-            self.wrote_key(key.index());
-        }
         if let Some(m) = self.subst.spec_made_by.get_mut(&row) {
             m.add(key);
         }
@@ -145,17 +140,12 @@ impl WrittenRefs {
     /// template-keyed substitution of `kind` (§18.15). No-op with keys off.
     pub fn note_template_keyed_token_less(&mut self, id: TokenLessId, kind: SpecUnkeyedKind) {
         if self.subst_keys_on() {
-            self.wrote_token_less(id.index());
             self.subst.token_less_made_by.entry(id).or_default().kind |= kind.bit();
         }
     }
 
     /// The run of key `key` recorded template-held token-less row `id`.
     pub fn link_token_less_made_by(&mut self, id: TokenLessId, key: SubstKeyId) {
-        if self.subst.token_less_made_by.contains_key(&id) {
-            self.wrote_token_less(id.index());
-            self.wrote_key(key.index());
-        }
         if let Some(m) = self.subst.token_less_made_by.get_mut(&id) {
             m.add(key);
         }
@@ -164,9 +154,6 @@ impl WrittenRefs {
     /// A template-keyed substitution of `kind` recorded token-less row `id`
     /// without a key (fails closed, as [`super::SpecRef::unkeyed`]).
     pub fn mark_token_less_unkeyed(&mut self, id: TokenLessId, kind: SpecUnkeyedKind) {
-        if self.subst.token_less_made_by.contains_key(&id) {
-            self.wrote_token_less(id.index());
-        }
         if let Some(m) = self.subst.token_less_made_by.get_mut(&id) {
             m.unkeyed |= kind.bit();
         }

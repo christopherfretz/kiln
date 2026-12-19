@@ -215,9 +215,8 @@ impl WrittenRefs {
     /// Sets the stored mark of entry `id` (sema's explicit sites; nothing
     /// when marks are off).
     pub fn set_mark(&mut self, id: WrittenRefId, w: u32) {
-        if id.index() < self.marks.rows.len() {
-            self.wrote(id);
-            self.marks.rows[id.index()] = w;
+        if let Some(m) = self.marks.rows.get_mut(id.index()) {
+            *m = w;
         }
     }
 
@@ -226,10 +225,9 @@ impl WrittenRefs {
     /// row and its written destructor `Type` row, WP-4668).
     pub fn copy_mark(&mut self, from: WrittenRefId, to: WrittenRefId) {
         if let Some(&w) = self.marks.rows.get(from.index())
-            && to.index() < self.marks.rows.len()
+            && let Some(m) = self.marks.rows.get_mut(to.index())
         {
-            self.wrote(to);
-            self.marks.rows[to.index()] = w;
+            *m = w;
         }
     }
 
@@ -246,9 +244,8 @@ impl WrittenRefs {
     /// Sets the argument-dependent lookup mark of per-specialization row
     /// `id` (nothing when marks are off).
     pub fn set_spec_mark(&mut self, id: SpecRefId, w: u32) {
-        if id.index() < self.marks.spec_rows.len() {
-            self.wrote_spec(id.index());
-            self.marks.spec_rows[id.index()] = w & MARK_VALUE;
+        if let Some(m) = self.marks.spec_rows.get_mut(id.index()) {
+            *m = w & MARK_VALUE;
         }
     }
 

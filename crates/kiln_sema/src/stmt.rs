@@ -1040,7 +1040,6 @@ impl Sema<'_, '_> {
                 .with_note(self.diag(DiagId::note_conflicting_attribute, e.loc))
                 .allow_duplicate()
                 .emit(self.diags);
-            self.note_fatal();
         }
         let data = IfData { init, cond_var, cond, then: Some(then), els };
         self.builder().if_stmt(kind, data, loc)

@@ -1004,32 +1004,6 @@ impl DeclExtents {
         self.first_row(alias).is_some_and(|a| Some(a) == self.first_row(d))
     }
 
-    /// Drops the rows not completed yet (no [`DeclExtent::full`]): the
-    /// declarations a fatal error left open (spec/parse.md §2.9, WP-5444).
-    pub fn drop_unfinished(&mut self) {
-        let open = |e: &DeclExtent| !e.full.lo.is_valid();
-        let rows = &self.rows;
-        self.more.retain(|&(_, r)| !open(&rows[r as usize]));
-        for x in &mut self.index {
-            if *x != 0 && open(&rows[*x as usize - 1]) {
-                *x = 0;
-            }
-        }
-        while self.index.last() == Some(&0) {
-            self.index.pop();
-        }
-        // A namespace's header is recorded before its body and its row at
-        // its close: the header of one still open has no row.
-        let mut heads = std::mem::take(&mut self.ns_heads);
-        heads.retain(|&(d, _)| self.first_row(d).is_some());
-        self.ns_heads = heads;
-    }
-
-    /// Drops every row, the table staying on as it is (WP-5444).
-    pub fn drop_rows(&mut self) {
-        *self = Self { on: self.on, ..Self::default() };
-    }
-
     /// Drops `d`'s row, for a declaration the parse made and then
     /// discarded (the `void` of `(void)`): the row itself when it is the
     /// last one, else only `d`'s entry.

@@ -23,7 +23,6 @@ use kiln_ast::ns_lookup::{NsTokenAction, NsTokenRewrites};
 use kiln_diag::DiagEngine;
 use kiln_lex::{LexOptions, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{Marker, PpItem, Preprocessor};
-use kiln_sema::Sema;
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
@@ -590,49 +589,30 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         if let Some(&t) = self.toks.get(i.wrapping_sub(self.base)) {
             return t;
         }
-        self.get_slow(i, None)
-    }
-
-    /// [`TokenSource::get`] for the parser: a read past the window ends
-    /// with [`Sema::note_fatal`], so that a fatal error the preprocessor
-    /// raised in the pull cuts the tables before the parser sees the token
-    /// (spec/parse.md §2.9, WP-5444). The window's tokens cost nothing
-    /// more.
-    #[inline]
-    pub(crate) fn get_noting(&mut self, i: usize, s: &Sema<'_, '_>) -> Token {
-        if let Some(&t) = self.toks.get(i.wrapping_sub(self.base)) {
-            return t;
-        }
-        self.get_slow(i, Some(s))
+        self.get_slow(i)
     }
 
     /// [`TokenSource::get`] past the window: reads on, or the oldest
-    /// token kept; then `s`'s [`Sema::note_fatal`].
+    /// token kept.
     #[inline(never)]
-    fn get_slow(&mut self, i: usize, s: Option<&Sema<'_, '_>>) -> Token {
-        let t = 'read: {
+    fn get_slow(&mut self, i: usize) -> Token {
+        if let Some(e) = self.eof
+            && i >= e
+        {
+            return self.toks[self.toks.len() - 1];
+        }
+        while i >= self.base + self.toks.len() {
+            self.read();
             if let Some(e) = self.eof
                 && i >= e
             {
-                break 'read self.toks[self.toks.len() - 1];
+                return self.toks[self.toks.len() - 1];
             }
-            while i >= self.base + self.toks.len() {
-                self.read();
-                if let Some(e) = self.eof
-                    && i >= e
-                {
-                    break 'read self.toks[self.toks.len() - 1];
-                }
-            }
-            // `i < base` only if the parser looks further back than
-            // [`KEEP_BEHIND`], which it never does.
-            debug_assert!(i >= self.base, "token {i} was released");
-            self.toks[i.saturating_sub(self.base)]
-        };
-        if let Some(s) = s {
-            s.note_fatal();
         }
-        t
+        // `i < base` only if the parser looks further back than
+        // [`KEEP_BEHIND`], which it never does.
+        debug_assert!(i >= self.base, "token {i} was released");
+        self.toks[i.saturating_sub(self.base)]
     }
 
     /// Drops the tokens before `pos - KEEP_BEHIND` (the parser is at

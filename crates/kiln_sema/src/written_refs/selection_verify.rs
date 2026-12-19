@@ -155,8 +155,6 @@ impl Sema<'_, '_> {
                     .emit(self.diags);
             }
         }
-        // Nothing is recorded between these emissions.
-        self.note_fatal();
     }
 
     fn selection_replay(&self, run: Run, part: PatternPart) -> Option<Replay> {

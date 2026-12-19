@@ -459,7 +459,6 @@ impl SemaBridge for Bridge<'_, '_, '_> {
 
     fn diag(&mut self, d: Diag) {
         d.emit(self.sema.diags);
-        self.sema.note_fatal();
     }
 
     // Reflection: sema's halves are in `meta/` (spec/reflection.md §3).

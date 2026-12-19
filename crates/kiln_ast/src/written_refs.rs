@@ -25,8 +25,6 @@ use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
-#[path = "written_refs_cut.rs"]
-mod cut;
 #[path = "written_refs_made_by.rs"]
 mod made_by;
 #[path = "written_refs_marks.rs"]
@@ -49,7 +47,6 @@ mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
-pub use cut::RefCut;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
@@ -1969,9 +1966,6 @@ pub struct WrittenRefs {
     /// WP-4730). Parse-time / verify-only; never carried in snapshots or
     /// module images.
     failed_unqual_member_calls: FxHashSet<WrittenRefId>,
-    /// The floors of the cut at the first fatal error ([`Self::arm_cut`],
-    /// WP-5444): 0 unless a library entry's unit raised one. Never carried.
-    cut: cut::CutFloors,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -4402,7 +4396,6 @@ impl WrittenRefs {
     /// Associates a declarative entry with its written declaration.
     pub fn set_declared(&mut self, id: WrittenRefId, declared: DeclId) {
         if self.on && self.entries.get(id.index()).is_some_and(|r| r.role.supports_declared()) {
-            self.wrote(id);
             self.declared.insert(id, declared);
             self.declared_max_owner = self.declared_max_owner.max(declared.index());
         }
@@ -4452,8 +4445,6 @@ impl WrittenRefs {
         if !valid {
             return;
         }
-        self.wrote(primary);
-        self.wrote(companion);
         if self.dtor_companions.last().is_none_or(|&(c, p)| c < companion && p < primary) {
             self.dtor_companions.push((companion, primary));
         } else if let Err(at) = self.dtor_companions.binary_search_by_key(&companion, |&(c, _)| c) {
@@ -4731,9 +4722,6 @@ impl WrittenRefs {
     /// Records that a parse-time qualifier link denotes a dependent type.
     pub fn note_dependent_type_qualifier(&mut self, link: RefQualifier) {
         if self.on && (matches!(link.link(), QualLink::Entry(_)) || link.colon().is_some()) {
-            if let QualLink::Entry(id) = link.link() {
-                self.wrote(id);
-            }
             self.dependent_type_qualifiers.insert(link);
         }
     }
@@ -4807,7 +4795,6 @@ impl WrittenRefs {
     /// (spec/ast.md §18.16.1, WP-4730).
     #[inline]
     pub fn note_failed_unqual_member_call(&mut self, id: WrittenRefId) {
-        self.wrote(id);
         self.failed_unqual_member_calls.insert(id);
     }
 
@@ -4827,7 +4814,6 @@ impl WrittenRefs {
 
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
-        self.wrote(id);
         let at = match self.leads.last() {
             Some(l) if l.entry < id => self.leads.len(),
             _ => self.leads.partition_point(|l| l.entry < id),
@@ -4969,12 +4955,11 @@ impl WrittenRefs {
     /// Changes the role of entry `id` once its enclosing syntax gives
     /// the type name a more specific role (§18.4).
     pub fn set_role(&mut self, id: WrittenRefId, role: RefRole) {
-        let entry = self.row_mut(id);
-        let undeclared = entry.role.supports_declared() && !role.supports_declared();
-        entry.role = role;
-        if undeclared {
+        let entry = &mut self.entries[id.index()];
+        if entry.role.supports_declared() && !role.supports_declared() {
             self.declared.remove(&id);
         }
+        entry.role = role;
     }
 
     /// Sets what entry `id` names (a name recorded before it was
@@ -4986,7 +4971,7 @@ impl WrittenRefs {
         found: Option<DeclId>,
         flags: u8,
     ) {
-        let r = self.row_mut(id);
+        let r = &mut self.entries[id.index()];
         r.entity = entity;
         r.found = found;
         r.flags = flags;
@@ -5012,7 +4997,7 @@ impl WrittenRefs {
         found: Option<DeclId>,
     ) -> Option<WrittenRefId> {
         let id = self.pending.remove(&e)?;
-        let r = self.row_mut(id);
+        let r = &mut self.entries[id.index()];
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
@@ -5044,7 +5029,7 @@ impl WrittenRefs {
         let i = (from..self.entries.len())
             .rev()
             .find(|&i| self.entries[i].range.lo == lo && self.entries[i].entity == Some(old))?;
-        let r = self.row_mut(WrittenRefId::from_index(i));
+        let r = &mut self.entries[i];
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         Some(WrittenRefId::from_index(i))
@@ -5058,10 +5043,10 @@ impl WrittenRefs {
         entity: DeclId,
         found: Option<DeclId>,
     ) -> Option<WrittenRefId> {
-        if self.entries.get(id.index())?.entity != Some(old) {
+        let r = self.entries.get_mut(id.index())?;
+        if r.entity != Some(old) {
             return None;
         }
-        let r = self.row_mut(id);
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         Some(id)
@@ -5073,14 +5058,13 @@ impl WrittenRefs {
     /// WP-5114). The first record stands: a node rebuilt later is the same
     /// call.
     pub fn note_dependent_call(&mut self, id: WrittenRefId, held: bool, reach: Option<AdlReach>) {
-        let Some(r) = self.entries.get(id.index()) else { return };
+        let Some(r) = self.entries.get_mut(id.index()) else { return };
         if r.flags & REF_DEPENDENT == 0
             || r.entity.is_some()
             || r.extra_flags & REF_DEPENDENT_CALL != 0
         {
             return;
         }
-        let r = self.row_mut(id);
         r.extra_flags |= REF_DEPENDENT_CALL;
         if held {
             r.extra_flags |= REF_CALL_HELD;
@@ -5094,10 +5078,10 @@ impl WrittenRefs {
     /// substitution keys are enabled.
     pub fn note_adl_reach(&mut self, id: WrittenRefId, reach: AdlReach) {
         if self.subst_keys_on() {
-            let r = &self.entries[id.index()];
+            let r = &mut self.entries[id.index()];
             let flags = (r.extra_flags & !REF_ADL_REACH_MASK) | ((reach as u8) << ADL_REACH_SHIFT);
             if AdlReach::valid_entry(r.role, r.flags, flags, r.entity.is_some()) {
-                self.row_mut(id).extra_flags = flags;
+                r.extra_flags = flags;
             }
         }
     }
@@ -5107,8 +5091,7 @@ impl WrittenRefs {
     /// dependent-typed non-type template parameter and may retarget per instantiation
     /// (WP-5027).
     pub fn mark_entry_dependent(&mut self, id: WrittenRefId) {
-        if id.index() < self.entries.len() {
-            let r = self.row_mut(id);
+        if let Some(r) = self.entries.get_mut(id.index()) {
             r.flags |= REF_DEPENDENT;
             r.extra_flags &= !REF_WOULD_BE_DEPENDENT;
         }
@@ -5177,7 +5160,7 @@ impl WrittenRefs {
 
     /// Sets how entry `id` was found (§18.7.2).
     pub fn set_how(&mut self, id: WrittenRefId, how: RefLookup) {
-        self.row_mut(id).how = how;
+        self.entries[id.index()].how = how;
     }
 
     /// Records that lookup found entry `id`'s name as the injected-class-name
@@ -5185,13 +5168,12 @@ impl WrittenRefs {
     /// declaration for an injected-class-name apart from its class, so
     /// `found` is the class, also when it is the entity.
     pub fn set_injected_found(&mut self, id: WrittenRefId, base: DeclId) {
-        self.row_mut(id).found = Some(base);
+        self.entries[id.index()].found = Some(base);
     }
 
     /// Sets (or clears) the using-directive entry `id` was found through
     /// (§18.7.3).
     pub fn set_using_directive(&mut self, id: WrittenRefId, udir: Option<DeclId>) {
-        self.wrote(id);
         match udir {
             Some(d) => self.extra.entry(id).or_default().udir = Some(d),
             None => {
@@ -5209,7 +5191,6 @@ impl WrittenRefs {
     /// Sets the argument-dependent set of entry `id` (§18.7.4), interned.
     pub fn set_adl(&mut self, id: WrittenRefId, set: AdlSet) {
         let sid = self.intern_adl(set);
-        self.wrote(id);
         self.extra.entry(id).or_default().adl = Some(sid);
     }
 
@@ -5335,7 +5316,6 @@ impl WrittenRefs {
 
     /// Records the path status for an entry with a selected declaration.
     pub fn set_ref_udir_path(&mut self, id: WrittenRefId, path: RefUdirPath) {
-        self.wrote(id);
         if path != RefUdirPath::Absent {
             self.extra.entry(id).or_default().path = path;
         } else if let Some(extra) = self.extra.get_mut(&id) {
@@ -5369,14 +5349,12 @@ impl WrittenRefs {
 
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
-        self.wrote(id);
         self.extra.entry(id).or_default().routes = Some(set);
     }
 
     /// Removes the lookup-route record attached to entry `id`, if any (used by
     /// verifier sabotage tests).
     pub fn clear_routes(&mut self, id: WrittenRefId) {
-        self.wrote(id);
         if let Some(x) = self.extra.get_mut(&id) {
             x.routes = None;
         }
@@ -5485,7 +5463,6 @@ impl WrittenRefs {
     /// pattern entry `id` for candidate `decl` (first declaration; §18.16).
     pub fn note_pattern_ord_routes(&mut self, id: WrittenRefId, decl: DeclId, set: RouteSetId) {
         if self.on && !self.no_nodes {
-            self.wrote(id);
             self.spec_ord_routes.insert((id, decl), set);
         }
     }
@@ -5523,7 +5500,6 @@ impl WrittenRefs {
     /// route. Nothing when off.
     pub fn set_udir_candidates(&mut self, id: WrittenRefId, set: RouteSetId) {
         if self.on {
-            self.wrote(id);
             self.udir_candidates.insert(id, set);
         }
     }
@@ -5542,7 +5518,6 @@ impl WrittenRefs {
     /// operator selection `id` ([`Self::set_udir_candidates`]).
     pub fn set_token_less_udir_candidates(&mut self, id: TokenLessId, set: RouteSetId) {
         if self.on {
-            self.wrote_token_less(id.index());
             self.token_less_udir_candidates.insert(id, set);
         }
     }
@@ -5611,7 +5586,7 @@ impl WrittenRefs {
     /// Sets [`REF_WOULD_BE_DEPENDENT`] on entry `id` (spec/ast.md §18.9.1,
     /// WP-3933).
     pub fn set_would_be_dependent(&mut self, id: WrittenRefId) {
-        let e = self.row_mut(id);
+        let e = &mut self.entries[id.index()];
         debug_assert!(
             e.flags & REF_DEPENDENT == 0 && e.entity.is_some(),
             "REF_WOULD_BE_DEPENDENT requires a resolved non-dependent entry",
@@ -5621,7 +5596,7 @@ impl WrittenRefs {
 
     /// Marks the pack component of a pack-index qualifier.
     pub fn mark_pack_index_qualifier(&mut self, id: WrittenRefId) {
-        let row = self.row_mut(id);
+        let row = &mut self.entries[id.index()];
         debug_assert_eq!(row.role, RefRole::Nns);
         debug_assert!(row.entity.is_some());
         row.extra_flags |= REF_PACK_INDEX_QUALIFIER;
@@ -5759,12 +5734,11 @@ impl WrittenRefs {
     /// resolving its template-id takes the operands out of substitution.
     pub fn note_folded_template_args(&mut self, head: Loc) {
         if let Some(&(_, lo, hi)) = self.selection.arg_lists.iter().rfind(|&&(h, _, _)| h == head) {
-            self.rows_mut(lo as usize..hi as usize, |entry| {
-                let write =
-                    entry.flags & REF_DEPENDENT != 0 && entry.extra_flags & REF_FOLDED_OPERAND == 0;
-                entry.extra_flags |= if write { REF_FOLDED_OPERAND } else { 0 };
-                write
-            });
+            for entry in &mut self.entries[lo as usize..hi as usize] {
+                if entry.flags & REF_DEPENDENT != 0 {
+                    entry.extra_flags |= REF_FOLDED_OPERAND;
+                }
+            }
         }
     }
 
@@ -5809,7 +5783,6 @@ impl WrittenRefs {
     /// using-directive `udir` (§18.9.1); nothing when off.
     pub fn note_pattern_udir(&mut self, id: WrittenRefId, decl: DeclId, udir: DeclId) {
         if self.on && !self.no_nodes {
-            self.wrote(id);
             self.spec_udirs.insert((id, decl), udir);
         }
     }
@@ -5831,7 +5804,6 @@ impl WrittenRefs {
     /// definition-time lookup. `decl` is its canonical first declaration.
     pub fn note_pattern_udir_path(&mut self, id: WrittenRefId, decl: DeclId, path: RefUdirPath) {
         if self.on && !self.no_nodes && path != RefUdirPath::Absent {
-            self.wrote(id);
             self.pattern_udir_paths.insert((id, decl), path);
         }
     }
@@ -5951,7 +5923,6 @@ impl WrittenRefs {
         if !self.on {
             return;
         }
-        self.wrote(id);
         let set = self.found_sets[s.index()];
         if set.len != 0 && set.flags & (FOUND_DEPENDENT_BASE | FOUND_UNRESOLVED_USING) == 0 {
             // The template arguments or overload resolution can be
@@ -5981,10 +5952,8 @@ impl WrittenRefs {
             return;
         }
         if self.found_rows.last().is_some_and(|&(e, _)| e == id) {
-            self.wrote(id);
             self.found_rows.pop();
         } else if let Ok(i) = self.found_rows.binary_search_by_key(&id, |&(e, _)| e) {
-            self.wrote(id);
             self.found_rows.remove(i);
         }
     }
@@ -6087,10 +6056,7 @@ impl WrittenRefs {
         let r = SpecRef { flags: r.flags & !SPEC_DEAD, ..r };
         let identity = r.identity();
         if let Some(&i) = self.spec_seen.get(&identity) {
-            if self.specs[i as usize].unkeyed | r.unkeyed != self.specs[i as usize].unkeyed {
-                self.wrote_spec(i as usize);
-                self.specs[i as usize].unkeyed |= r.unkeyed;
-            }
+            self.specs[i as usize].unkeyed |= r.unkeyed;
             return SpecRefId::from_index(i as usize);
         }
         let i = self.specs.len();
@@ -6124,7 +6090,6 @@ impl WrittenRefs {
         if new == old {
             return id;
         }
-        self.wrote_spec(i);
         let old_identity = old.identity();
         let new_identity = new.identity();
         if old_identity == new_identity {
@@ -6135,7 +6100,6 @@ impl WrittenRefs {
             self.spec_seen.remove(&old_identity);
         }
         if let Some(&j) = self.spec_seen.get(&new_identity) {
-            self.wrote_spec(j as usize);
             self.specs[j as usize].unkeyed |= new.unkeyed;
             self.specs[i].flags |= SPEC_DEAD;
             let merged = SpecRefId::from_index(j as usize);
@@ -6448,7 +6412,6 @@ impl WrittenRefs {
         for i in mark as usize..self.specs.len() {
             let r = self.specs[i];
             if r.flags & SPEC_DEAD == 0 && drop(r.spec) {
-                self.wrote_spec(i);
                 let identity = r.identity();
                 if self.spec_seen.get(&identity) == Some(&(i as u32)) {
                     self.spec_seen.remove(&identity);
@@ -6646,7 +6609,6 @@ impl WrittenRefs {
             if r.holder == Some(holder) {
                 continue;
             }
-            self.wrote_token_less(i);
             if self.token_less_seen.get(&r) == Some(&idx) {
                 self.token_less_seen.remove(&r);
             }
@@ -6805,7 +6767,6 @@ impl WrittenRefs {
             return;
         }
         let i = idx as usize;
-        self.wrote_token_less(i);
         let r = self.token_less[i];
         debug_assert!(r.flags & TOKEN_LESS_DEAD == 0 && r.cause == old);
         if self.token_less_seen.get(&r) == Some(&idx) {
@@ -6844,7 +6805,6 @@ impl WrittenRefs {
         if r.flags & TOKEN_LESS_DEAD != 0 || r.cause == new {
             return id;
         }
-        self.wrote_token_less(i);
         let idx = i as u32;
         if self.token_less_seen.get(&r) == Some(&idx) {
             self.token_less_seen.remove(&r);
@@ -6937,7 +6897,6 @@ impl WrittenRefs {
         if r.flags & TOKEN_LESS_DEAD != 0 {
             return;
         }
-        self.wrote_token_less(i);
         if self.token_less_seen.get(&r) == Some(&(i as u32)) {
             self.token_less_seen.remove(&r);
         }
@@ -6960,7 +6919,6 @@ impl WrittenRefs {
             crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && r.spec == Some(from) {
-                self.wrote_token_less(i);
                 self.forget_token_less_made_by(TokenLessId::from_index(i));
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
@@ -7222,15 +7180,8 @@ impl WrittenRefs {
     }
 
     /// Drops the entries recorded after `m` (and their pending patches).
-    pub fn truncate(&mut self, m: RefMark) {
-        self.cut_rollback(m);
-        self.truncate_to(m, usize::MAX);
-    }
-
-    /// [`Self::truncate`], dropping the keys from index `keys` on too (the
-    /// cut at the first fatal error, [`Self::apply_cut`]).
     #[allow(clippy::too_many_lines, reason = "rolls back every subtable to the saved mark")]
-    fn truncate_to(&mut self, m: RefMark, keys: usize) {
+    pub fn truncate(&mut self, m: RefMark) {
         let tl = m.token_less as usize;
         let tl_truncated = tl < self.token_less.len();
         if tl_truncated {
@@ -7251,7 +7202,7 @@ impl WrittenRefs {
             self.token_less_pinned.truncate(k);
         }
         let n = m.entries as usize;
-        self.truncate_subst(m, tl_truncated, keys);
+        self.truncate_subst(m, tl_truncated);
         self.truncate_template_ids(m, self.entries.len());
         if self.declared_max_owner > m.decls {
             let mut max_owner = 0;
@@ -7387,14 +7338,11 @@ impl WrittenRefs {
     ) {
         let entry_end = entries.end.min(self.entries.len());
         if entries.start < entry_end {
-            self.rows_mut(entries.start..entry_end, |r| {
-                let claim =
-                    r.enclosing.is_none_or(|e| e.index() <= decls) && r.enclosing != Some(d);
-                if claim {
+            for r in &mut self.entries[entries.start..entry_end] {
+                if r.enclosing.is_none_or(|e| e.index() <= decls) {
                     r.enclosing = Some(d);
                 }
-                claim
-            });
+            }
         }
         self.claim_template_ids(entries.start..entry_end, decls, d);
         let tl_end = token_less.end.min(self.token_less.len());
@@ -7408,7 +7356,6 @@ impl WrittenRefs {
             {
                 continue;
             }
-            self.wrote_token_less(i);
             let idx = i as u32;
             if self.token_less_seen.get(&r) == Some(&idx) {
                 self.token_less_seen.remove(&r);
@@ -7482,13 +7429,12 @@ impl WrittenRefs {
         let hi = (specs.1 as usize).min(self.entries.len());
         let lo = (specs.0 as usize).min(hi);
         let mut any = false;
-        self.rows_mut(lo..hi, |r| {
-            let group = r.enclosing == Some(first);
-            any |= group;
-            let write = group && r.flags & REF_GROUP == 0;
-            r.flags |= if group { REF_GROUP } else { 0 };
-            write
-        });
+        for r in &mut self.entries[lo..hi] {
+            if r.enclosing == Some(first) {
+                r.flags |= REF_GROUP;
+                any = true;
+            }
+        }
         if !any {
             return;
         }

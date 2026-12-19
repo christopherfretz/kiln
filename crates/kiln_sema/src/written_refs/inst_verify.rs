@@ -578,7 +578,6 @@ impl Sema<'_, '_> {
             r.role.spelling()
         );
         self.diag(DiagId::drv_verify_written_refs, spell).arg(msg).emit(self.diags);
-        self.note_fatal();
     }
 
     /// Walks `verified_inst_patterns`, `instantiated_from`, and
