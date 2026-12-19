@@ -713,9 +713,10 @@ fn command_line_dumps_of_a_cut_unit_are_unchanged() {
         );
         got.push_str(&text.replace(&dir, "DIR"));
     }
-    // The late rows are in the dumps: the body's local and its read of
-    // `odr_body_v`.
-    assert!(got.contains("local_in_body"), "{got}");
+    // The late rows are in the dumps: the read of `odr_body_v` in the
+    // replayed member body, in both units.
+    let late = "'odr_body_v' -> odr_body_v@2:5 in=Late::local_in_body";
+    assert_eq!(got.matches(late).count(), 2, "{got}");
     let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/front_end_cut_rows.cli");
     if std::env::var_os("KILN_CUT_ROWS_BLESS").is_some() {
         std::fs::write(&expected, &got).unwrap();
