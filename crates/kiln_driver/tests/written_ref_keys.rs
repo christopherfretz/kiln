@@ -1507,3 +1507,142 @@ fn closure_keys_determine_the_abi_name() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// Shapes (a)-(g) of the WP-5445 client question: closures of one function
+/// or class in several numbering contexts (default arguments, the body,
+/// default member initializers, constructor initializers, a
+/// noexcept-specifier, `static_assert`). Each runs at C++17 and at the
+/// default level.
+const CLOSURE_SHAPES: &[(&str, &str)] = &[
+    (
+        "a-member",
+        "struct S { void f(int a = []{ return 1; }(), int b = []{ return 2; }()) {} };
+void use() { S().f(); }",
+    ),
+    (
+        "a-inline",
+        "inline void f(int a = []{ return 1; }(), int b = []{ return 2; }()) {}
+void use() { f(); }",
+    ),
+    ("a-plain", "void f(int a = []{ return 1; }(), int b = []{ return 2; }()) {}\nvoid use() { f(); }"),
+    (
+        "b-member",
+        "struct S { int f(int a = []{ return 1; }()) { auto b = []{ return 2; }; return a + b(); } };
+int use() { return S().f(); }",
+    ),
+    (
+        "b-inline",
+        "inline int f(int a = []{ return 1; }()) { auto b = []{ return 2; }; return a + b(); }
+int use() { return f(); }",
+    ),
+    (
+        "b-plain",
+        "int f(int a = []{ return 1; }()) { auto b = []{ return 2; }; return a + b(); }
+int use() { return f(); }",
+    ),
+    (
+        "c-a",
+        "template <class T> struct S { void f(int a = []{ return 1; }(), int b = []{ return 2; }()) {} };
+void use() { S<int>().f(); }",
+    ),
+    (
+        "c-b",
+        "template <class T> struct S { int f(int a = []{ return 1; }()) { auto b = []{ return 2; }; return a + b(); } };
+int use() { return S<int>().f(); }",
+    ),
+    ("d-plain", "struct S { int x = []{ return 1; }(); int y = []{ return 2; }(); };\nS s;"),
+    (
+        "d-template",
+        "template <class T> struct S { int x = []{ return 1; }(); int y = []{ return 2; }(); };
+S<int> s;",
+    ),
+    (
+        "e-plain",
+        "struct B { B(int) {} };
+struct S : B { int m; S() : B([]{ return 1; }()), m([]{ return 2; }()) { auto b = []{ return 3; }; (void)b; } };
+S s;",
+    ),
+    (
+        "e-template",
+        "struct B { B(int) {} };
+template <class T> struct S : B { int m; S() : B([]{ return 1; }()), m([]{ return 2; }()) { auto b = []{ return 3; }; (void)b; } };
+S<int> s;",
+    ),
+    (
+        "f-inline",
+        "inline void f() noexcept([]{ return true; }()) { auto b = []{ return true; }; (void)b; }
+void use() { f(); }",
+    ),
+    (
+        "f-member",
+        "struct S { void f() noexcept([]{ return true; }()) { auto b = []{ return true; }; (void)b; } };
+void use() { S().f(); }",
+    ),
+    (
+        "f-template-member",
+        "template <class T> struct S { void f() noexcept([]{ return true; }()) { auto b = []{ return true; }; (void)b; } };
+void use() { S<int>().f(); }",
+    ),
+    (
+        "g-class",
+        "struct S { static_assert([]{ return true; }()); static constexpr bool v = []{ return true; }(); static_assert([]{ return true; }()); };",
+    ),
+    (
+        "g-class-template",
+        "template <class T> struct S { static_assert([]{ return true; }()); static constexpr bool v = []{ return true; }(); static_assert([]{ return true; }()); };
+template struct S<int>;",
+    ),
+    (
+        "g-namespace",
+        "namespace n { static_assert([]{ return true; }()); inline bool v = []{ return true; }(); static_assert([]{ return true; }()); }",
+    ),
+];
+
+/// Runs the K1/K2 check over [`CLOSURE_SHAPES`] at C++17 and the default
+/// level and prints each closure (a probe for the WP-5445 client question;
+/// run with `--ignored --nocapture`).
+#[test]
+#[ignore = "probe"]
+fn closure_shapes_probe() {
+    for &(name, source) in CLOSURE_SHAPES {
+        for std in ["-std=c++17", "-std=c++26"] {
+            let dir = scratch("wrk-closure-shape");
+            let src = dir.join("shape.cpp");
+            std::fs::write(&src, source).unwrap();
+            let args =
+                vec![std.to_owned(), "-fsyntax-only".to_owned(), src.to_str().unwrap().to_owned()];
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            let report = run_front_end("kiln++", &args, opts, |fe| {
+                let probes = closure_probes(fe, source);
+                let violations = closure_key_violations(&probes);
+                let lines: Vec<String> = probes
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "    {} key {} stream {:?} #{} {}",
+                            p.text,
+                            p.key.as_ref().map_or_else(|e| format!("{e:?}"), |k| hash(k)),
+                            fe.ast.decls.get(p.abi.stream).kind(),
+                            p.abi.number,
+                            p.mangled.as_deref().unwrap_or("-"),
+                        )
+                    })
+                    .collect();
+                (lines, violations)
+            })
+            .unwrap();
+            let accepted = report.errors == 0;
+            let first = report.first_error.as_ref().map(|e| e.message.clone()).unwrap_or_default();
+            eprintln!("SHAPE {name} {std} accepted={accepted} {first}");
+            if let Some((lines, violations)) = report.value {
+                for l in lines {
+                    eprintln!("{l}");
+                }
+                for v in violations {
+                    eprintln!("  VIOLATION {v}");
+                }
+            }
+        }
+    }
+}
