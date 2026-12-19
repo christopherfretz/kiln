@@ -24,6 +24,8 @@
 //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
+//! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
+//! | `formed.max_decl` | rebuilt from `formed.classes` |
 //! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
@@ -49,6 +51,7 @@ use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::formed::FormedTable;
 use super::made_by::MadeBy;
 use super::search::SearchTable;
 use super::template_id::TemplateIdTable;
@@ -106,6 +109,14 @@ pub struct WrittenRefsSection {
     /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
     /// `primary < companion` (§18.4, WP-4721).
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The class or alias template-id rows, one bit per row (bit `i` of
+    /// word `i / 64`, no trailing zero word; §18.12.10 (b), WP-5450).
+    formed_rows: Vec<u64>,
+    /// The class or enumeration each formed, strictly sorted by row.
+    formed_classes: Vec<(WrittenRefId, DeclId)>,
+    /// The rows that formed no class (0) or failed (1), strictly sorted
+    /// by row. A marked row in neither list formed a dependent type.
+    formed_reasons: Vec<(WrittenRefId, u8)>,
     found_rows: Vec<(WrittenRefId, FoundSetId)>,
     found_sets: Vec<FoundSetRec>,
     found_decls: Vec<FoundDecl>,
@@ -386,6 +397,9 @@ impl WrittenRefs {
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
+            formed_rows: self.formed.rows.clone(),
+            formed_classes: self.formed.classes.clone(),
+            formed_reasons: self.formed.reasons.clone(),
             found_rows: self.found_rows.clone(),
             found_sets: self.found_sets.clone(),
             found_decls: self.found_decls.clone(),
@@ -1160,7 +1174,7 @@ impl WrittenRefs {
         clippy::too_many_lines,
         reason = "validates and constructs every main WrittenRefs field"
     )]
-    fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
+    fn from_section_main(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let n = s.entries.len();
         let entry_ok = |id: WrittenRefId| id.index() < n;
         let set_ok =
@@ -1171,6 +1185,12 @@ impl WrittenRefs {
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
+        let formed = FormedTable::from_section(
+            std::mem::take(&mut s.formed_rows),
+            std::mem::take(&mut s.formed_classes),
+            std::mem::take(&mut s.formed_reasons),
+            &s.entries,
+        )?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
@@ -1266,6 +1286,7 @@ impl WrittenRefs {
             unrecorded: s.unrecorded,
             leads: s.leads,
             dtor_companions: s.dtor_companions,
+            formed,
             groups: s.groups,
             group_decls: s.group_decls,
             token_less: s.token_less,

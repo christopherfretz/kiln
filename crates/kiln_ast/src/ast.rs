@@ -3149,6 +3149,9 @@ impl Ast {
         if let Some(row) = self.written_refs.subst_mem_row() {
             r.push(row);
         }
+        if let Some(row) = self.written_refs.formed_mem_row() {
+            r.push(row);
+        }
         if let Some(row) = self.written_refs.template_ids_mem_row() {
             r.push(row);
         }

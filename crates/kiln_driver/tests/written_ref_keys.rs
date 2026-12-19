@@ -7,7 +7,7 @@ mod scratch;
 
 use std::path::Path;
 
-use kiln_ast::written_refs::{RefRole, WrittenRefId};
+use kiln_ast::written_refs::{FormedType, RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
@@ -95,6 +95,32 @@ fn keys(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> WrittenRe
     }
     assert_eq!(keys.targets.len(), targets);
     assert!(keys.targets.windows(2).all(|w| w[0].row < w[1].row));
+    // The formed classes (WP-5450): one entry per recorded row, in row
+    // order, each the class's own key or the record's reason.
+    assert!(keys.formed.windows(2).all(|w| w[0].row < w[1].row));
+    let mut formed = 0;
+    for (id, _) in ast.written_refs.iter() {
+        let key = keys.formed(id);
+        let Some(f) = ast.written_refs.formed(id) else {
+            assert_eq!(key, Err(NoKeyReason::NotTemplateId));
+            continue;
+        };
+        formed += 1;
+        match f {
+            FormedType::Class(d) => {
+                anchors.insert(if ast.shadow_using(d).is_some() { d } else { ast.entity_key(d) });
+                let expected = decl_identity_key_or_reason(ast, fe.sm, d, rename);
+                assert_eq!(keys.bytes(key), expected.as_deref().map_err(|&e| NoKeyReason::from(e)));
+                if let Ok(i) = key {
+                    used.insert(i);
+                }
+            }
+            FormedType::Dependent => assert_eq!(key, Err(NoKeyReason::FormedDependent)),
+            FormedType::NoClass => assert_eq!(key, Err(NoKeyReason::FormedNoClass)),
+            FormedType::Failed => assert_eq!(key, Err(NoKeyReason::FormedFailed)),
+        }
+    }
+    assert_eq!(keys.formed.len(), formed);
     assert_eq!(keys.encoder_runs as usize, anchors.len());
     assert_eq!(used.len(), keys.pool.len(), "an unused key is pooled");
     keys

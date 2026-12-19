@@ -3728,7 +3728,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     let err_link = if self.s.records_written_refs()
                         && let NameClass::TypeTemplate(d) = class
                     {
-                        self.s.note_written_nns_decl(name_span, Some(d), link)
+                        let l = self.s.note_written_nns_decl(name_span, Some(d), link);
+                        if l != prev_link {
+                            self.s.note_written_formed_nns(l, None);
+                        }
+                        l
                     } else {
                         link
                     };
@@ -3760,6 +3764,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     _ => None,
                 };
                 link = self.s.note_written_nns(name_span, q.1, tmpl, link);
+                if link != prev_link {
+                    self.s.note_written_formed_nns(link, Some(q.1));
+                }
                 if link != prev_link
                     && let kiln_ast::written_refs::QualLink::Entry(id) = link.link()
                 {
