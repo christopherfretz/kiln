@@ -2140,6 +2140,30 @@ sequence; the evaluation session (spec/eval-session.md §2) uses it too.
   `Physical::Builtin`, `Physical::NoLocation`, `Physical::Ambiguous`;
   re-exported from `kiln_driver::front_end`, spec/diag.md §10.5,
   WP-5218). Tests: `crates/kiln_driver/tests/physical_diag_locs.rs`.
+- Each `DiagRecord` also says what it is about (spec/diag.md §10.6,
+  WP-5447):
+  - `caret`: the full token site;
+  - `range`: the primary range;
+  - `subject`: the written subject, which joins the written-reference
+    rows;
+  - `instantiation` and `instantiation_chain`: every instantiation
+    frame;
+  - `eval_frames`;
+  - `note_kind`, on each note;
+  - `counts_as_error`.
+
+  The types are re-exported from `kiln_driver::front_end`: `TokenSite`,
+  `SiteLoc`, `Spelling`, `PrimaryRange`, `Subject`, `SubjectSite`,
+  `SubjectRole`, `InstantiationFrame`, `InstPhase`, `FrameChain`,
+  `EvalFrames` and `NoteKind`.
+
+  `options.drain_inst_chains` is `false` by default. It records the
+  chain that requested each instantiation queued for the end of the
+  unit, so an error in the end-of-unit drain carries its frames out to
+  the outermost use. Without it, such a record reads
+  `instantiation_chain: Partial`. It changes no output.
+
+  Tests: `crates/kiln_driver/tests/diag_subjects.rs`.
 - `consulted`: every `#embed` read (even when the preprocessor also
   entered the file, WP-3692) and every `__has_include` / `__has_embed`
   hit of a file the preprocessor did not enter (header search's events),

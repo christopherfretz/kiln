@@ -562,11 +562,10 @@ misses from required evaluations inside constexpr bodies
 (spec/ast.md §18.14.11). A reader replays provisional versions 341 and 342
 because their snapshots can lack the latter evidence.
 
-WP-5450 adds the formed-type record of class and alias template-id rows
-(`formed_rows`, `formed_classes`, `formed_reasons`) to
+Version 351 (WP-5450) adds the formed-type record of class and alias
+template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
-§18.12.10); the schema hash changes and the version is bumped for it at
-landing.
+§18.12.10).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

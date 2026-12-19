@@ -286,6 +286,7 @@ impl Sema<'_, '_> {
         };
         let why = self.enable_if_note(attr, self.ast.decls.get(f).loc());
         let msg = self.diag(id, at).arg(self.decl_name(f)).range(self.expr_range(callee));
+        let msg = self.about_callee(msg, callee, Some(f));
         self.emit(msg.with_note(why));
         false
     }
@@ -542,6 +543,7 @@ impl Substituter<'_, '_, '_> {
                     subst_locals: Vec::new(),
                     availability_checked: false,
                     cwg1558_clang_notes: Vec::new(),
+                    attr: crate::templ::stack::FrameAttr::default(),
                 });
                 Some(saved)
             }

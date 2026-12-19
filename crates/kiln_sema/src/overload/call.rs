@@ -9,7 +9,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::names::DeclName;
 use kiln_ast::{DeclId, ExprId, QualType};
-use kiln_diag::{Diag, DiagId};
+use kiln_diag::{Diag, DiagId, SubjectRole};
 use kiln_source::Loc;
 
 use super::{
@@ -1028,12 +1028,15 @@ impl Sema<'_, '_> {
                 }
                 // clang names the lookup name (`ULE->getName()`), not the
                 // selected specialization: 'show', not 'show<int>'.
-                let (id, name) = if member {
+                let (id, shown) = if member {
                     (DiagId::sema_ovl_deleted_member_call, text)
                 } else {
                     (DiagId::sema_call_deleted_function, format!("'{text}'"))
                 };
-                let msg = self.diag(id, at).arg(name).arg(self.delete_message_suffix(d));
+                let msg = self.diag(id, at).arg(shown).arg(self.delete_message_suffix(d));
+                // The written name of the callee (spec/diag.md §10.6).
+                let role = if member { SubjectRole::Member } else { SubjectRole::Callee };
+                let msg = self.about_name(msg, role, loc, Some(d), name);
                 let msg = self.with_ovl_notes(msg, set, false);
                 self.emit(msg);
                 return None;
@@ -1048,6 +1051,8 @@ impl Sema<'_, '_> {
         // clang `<< Fn->getSourceRange()`: the callee's name.
         let range = kiln_source::Span::new(at, self.token_end(loc).unwrap_or(loc));
         let msg = self.diag(id, at).arg(text).range(range);
+        let role = if member { SubjectRole::Member } else { SubjectRole::Callee };
+        let msg = self.about_name(msg, role, loc, None, name);
         let msg = self.with_ovl_notes(msg, set, ambiguous);
         self.emit(msg);
         None

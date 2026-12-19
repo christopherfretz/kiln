@@ -1663,14 +1663,22 @@ impl<'a, 'sm> Sema<'a, 'sm> {
 
     /// `d` with the notes explaining the failed evaluation `f` (the
     /// reason, the call stack and supporting notes, in clang's order).
+    /// The call frames are text notes: each says it is one
+    /// ([`kiln_diag::NoteKind::InCallTo`]) and the diagnostic says whether
+    /// the backtrace limit cut them (spec/diag.md §10.6).
     pub(crate) fn with_failure_notes(d: Diag, f: EvalFailure) -> Diag {
-        f.notes.into_iter().fold(d, |d, n| {
-            if n.is_error() {
+        let mut cut = false;
+        let d = f.notes.into_iter().fold(d, |d, n| {
+            let call = n.msg.starts_with("in call to '");
+            cut |= n.msg.starts_with("(skipping ") && n.msg.ends_with(" to see all)");
+            let d = if n.is_error() {
                 d.error_note(n.msg, Span::empty(n.loc))
             } else {
                 d.note(n.msg, Span::empty(n.loc))
-            }
-        })
+            };
+            if call { d.last_note_kind(kiln_diag::NoteKind::InCallTo) } else { d }
+        });
+        d.eval_frames(cut)
     }
 
     /// The constant evaluator of this translation unit.
@@ -1733,6 +1741,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.end_top_level_closures();
         // Queries run as ordinary lookups after the end-of-unit drain.
         self.inst.at_end_of_tu = false;
+        self.inst.stack.drain_phase = false;
         let ready = self.snapshot_ready().is_ok();
         let oven = self.finalize_parts();
         if !ready {

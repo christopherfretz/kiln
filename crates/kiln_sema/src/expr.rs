@@ -4754,9 +4754,11 @@ impl Sema<'_, '_> {
                 .with_selection_place(unswept_builtin, |s| s.builtin_binary(op, v[0], v[1], loc)),
             OperResult::BuiltinNotes(notes) => {
                 *self.trailing_notes.borrow_mut() = notes;
+                self.trailing_subject.set(Some((loc, op.spelling())));
                 let e =
                     self.with_selection_place(unswept_builtin, |s| s.builtin_binary(op, l, r, loc));
                 self.trailing_notes.borrow_mut().clear();
+                self.trailing_subject.set(None);
                 e
             }
         };
@@ -6968,6 +6970,7 @@ impl Sema<'_, '_> {
             .diag(DiagId::sema_ovl_no_viable_function_in_call, self.begin_loc(callee))
             .arg(self.decl_name(d))
             .range(self.expr_range(callee));
+        let msg = self.about_callee(msg, callee, Some(d));
         let info = self.arg_info(a);
         let ics =
             self.try_implicit_conversion(&info, pt, crate::overload::IcsOptions::CANDIDATE_ARG);
@@ -7557,6 +7560,7 @@ impl Sema<'_, '_> {
                         .diag(DiagId::sema_ovl_no_viable_function_in_call, self.begin_loc(callee))
                         .arg(self.decl_name(d))
                         .range(self.expr_range(callee));
+                    let msg = self.about_callee(msg, callee, Some(d));
                     let detail = self.arity_detail(d, n, min, have, variadic);
                     let fl = self.ast.decls.get(d).loc();
                     let note = self.diag(DiagId::note_ovl_candidate_not_viable, fl).arg(detail);

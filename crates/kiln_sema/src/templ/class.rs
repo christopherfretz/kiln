@@ -2785,7 +2785,12 @@ impl Sema<'_, '_> {
                     && self.is_implicit_var_spec(v)
                     && (!self.might_be_constant_var(v) || self.inst.quiet_pending.insert(v))
                 {
-                    self.inst.pending.push_back(super::pending::PendingInst { decl: v, poi });
+                    let origin = self.inst.stack.origin_here();
+                    self.inst.pending.push_back(super::pending::PendingInst {
+                        decl: v,
+                        poi,
+                        origin,
+                    });
                 }
             } else if self.is_implicit_var_spec(v)
                 && self.might_be_constant_var(v)

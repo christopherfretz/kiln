@@ -955,6 +955,10 @@ pub struct Args {
     /// image carry no records, so a consumer that records answers
     /// `Unknown(not-recorded)` for what it cannot see.
     pub odr_uses: bool,
+    /// Record the requesting chain of each end-of-unit instantiation
+    /// (`FrontEndOptions::drain_inst_chains`, spec/diag.md §10.6). Not a
+    /// command-line option.
+    pub drain_inst_chains: bool,
     /// `-fkiln-dump-odr-uses` (`-fsyntax-only` and codegen): record the
     /// odr-use records and print the answer for every function and
     /// variable of the main file (spec/ast.md §29.6.8).

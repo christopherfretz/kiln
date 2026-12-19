@@ -511,8 +511,15 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `Sema::trait_oper_lookups`. Version 348 (WP-5437) adds the skipped
 /// scratch fields `Sema::trait_oper_sites` and `Sema::trait_oper_watch`.
 /// Version 349 (WP-5437) adds the skipped scratch field
-/// `Sema::trait_oper_places`.
-pub(crate) const FORMAT_VERSION: u32 = 349;
+/// `Sema::trait_oper_places`. Version 350 (WP-5447) adds the skipped
+/// fields `Diag::about`, `PendingInst::origin`, the instantiation
+/// stack's drain-origin fields, `Sema::trailing_subject`,
+/// `Sema::written_dtor_name` and the immediate invocations' unwritten
+/// callee set (what a diagnostic is about; a restored one has none).
+/// Version 351 (WP-5450) carries the formed-type record of class and
+/// alias template-id rows (`WrittenRefsSection::formed_rows`,
+/// `formed_classes`, `formed_reasons`).
+pub(crate) const FORMAT_VERSION: u32 = 351;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
