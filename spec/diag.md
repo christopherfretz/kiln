@@ -1142,9 +1142,13 @@ Each end is a token site, and `end` is one past the last byte.
 - `NoWrittenSubject`: the family records subjects, but this error
   concerns no written name. Examples are an implicit conversion, a
   `static_assert`, or a call the source does not write (the `begin` of a
-  range-based `for`). Sema checks that the token at a subject's position
-  spells the name it reports, and states `NoWrittenSubject` when it does
-  not.
+  range-based `for`). The *written-name guard* (`Sema::written_at`)
+  enforces this: a subject is kept only when the token spelled at its
+  position is the name it reports. That name is the identifier, the
+  operator token (or its alternative spelling, `and`, `<:` and so on),
+  or `operator` for an operator-function-id. When the token is anything
+  else (the `:` of a range-based `for`, for example), the family states
+  `NoWrittenSubject`.
 - `CannotAttribute`: the record has no location (`-ferror-limit`'s
   "too many errors").
 - `Sites(Vec<SubjectSite>)`: the written names, in order. Each site has:
