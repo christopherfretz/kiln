@@ -525,7 +525,7 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
     part("pos_reads", format!("{:?}", fe.pos_reads));
     part("answers", format!("{:?}", fe.answers));
     part("ordered", format!("{:?}", fe.ordered_pragmas));
-    part("tokens", format!("{:?}", fe.token_table.map(|t| t.len())));
+    part("tokens", format!("{:?}", fe.token_table.map(kiln_parse::token_table::TokenTable::len)));
     out
 }
 
@@ -641,10 +641,10 @@ fn rows_are_kept_by_recording_time_not_by_position() {
     let text = "int a = 0;\nint b = a;\n#include \"h.h\"\nint c = a;\n";
     let main = s.write("main.cpp", text);
     let r = run(&main, None);
-    let c = r.unit_end.cut_short().unwrap();
-    assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
-    let CutPoint::At(p) = &c.at else { panic!("{c:?}") };
-    assert_eq!(p.path, h);
+    let cut = r.unit_end.cut_short().unwrap();
+    assert_eq!(cut.cause, CutCause::Fatal(DiagId::pp_file_not_found));
+    let CutPoint::At(at) = &cut.at else { panic!("{cut:?}") };
+    assert_eq!(at.path, h);
     let t = r.value.as_ref().unwrap();
     assert!(t.has("refs", &main, 19..20), "{t:#?}");
     assert!(t.has_ref(&main, "a"));
