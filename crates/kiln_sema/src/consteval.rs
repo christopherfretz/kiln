@@ -114,6 +114,16 @@ pub(crate) struct ImmState {
     /// Not in a snapshot: transient, empty at a snapshot point (`Sema::snapshot_ready`).
     #[snap(skip)]
     pending: ImmPending,
+    /// The immediate invocations (their `ConstantExpr`s) of calls sema
+    /// built for a use the source does not write ([`Sema::odr_implicit`]:
+    /// a conversion function, `begin`/`end` of a range-based `for`, a
+    /// structured binding's `get`, a coroutine's promise calls, a
+    /// user-defined literal): no written name is their subject
+    /// (spec/diag.md §10.6). Transient, as `pending`: kept for the
+    /// unit's own reports (a shared wrapper rechecked in an
+    /// instantiation included).
+    #[snap(skip)]
+    unwritten_callee: FxHashSet<ExprId>,
     /// The escalated functions and why.
     reasons: FxHashMap<DeclId, Escalation>,
     /// The failed immediate invocations of a `constexpr` or `constinit`
@@ -1395,6 +1405,9 @@ impl Sema<'_, '_> {
         }
         let w = self.builder().constant_expr(call, None);
         self.imm.pending.candidates.push((w, f));
+        if self.in_unwritten_use() {
+            self.imm.unwritten_callee.insert(w);
+        }
         w
     }
 
@@ -2294,6 +2307,12 @@ impl Sema<'_, '_> {
     #[cold]
     #[inline(never)]
     fn about_immediate_call(&self, d: Diag, c: ExprId, f: DeclId) -> Diag {
+        // A call the source does not write (an implicit conversion's,
+        // the `begin` of a range-based `for`): decided from how sema
+        // built it, not from the token at its location.
+        if self.imm.unwritten_callee.contains(&c) {
+            return d.no_written_subject();
+        }
         let inner = match self.ast.exprs.get(c).kind() {
             ExprKind::ConstantExpr => self.ast.exprs.operand(c),
             _ => c,

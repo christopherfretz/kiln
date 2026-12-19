@@ -404,6 +404,13 @@ pub struct InstantiationStack {
     /// one ([`Self::enter_drained`]).
     #[snap(skip)]
     pub(crate) drain_origin: u32,
+    /// In the drain, the height of the frames kept below the item being
+    /// drained (the definitions whose scopes enclose it): the item's own
+    /// frames are the ones above it, and what lies below them is
+    /// [`Self::drain_origin`], the chain recorded for the item, which
+    /// holds the kept frames when it is known ([`Self::enter_drained`]).
+    #[snap(skip)]
+    pub(crate) drain_base: u32,
     /// Record the chain that requests each pending instantiation
     /// (`ParseOptions::drain_inst_chains`, WP-5447).
     #[snap(skip)]
@@ -418,16 +425,40 @@ impl InstantiationStack {
     /// `origin` is processed now in the drain: on an empty stack its
     /// frames start a new chain, which continues through `origin`
     /// (spec/diag.md §10.6). Once per drained item, never per frame.
-    pub(crate) fn enter_drained(&mut self, origin: u32) {
-        if self.frames.is_empty() {
+    ///
+    /// Under the frames kept for the definitions that required it (a
+    /// nested scope of the drain), its frames continue through `origin`
+    /// too, not through the kept frames: the chain recorded for it holds
+    /// what was live between them and it (an `auto` function instantiated
+    /// in the kept definition's body, which queued it), and an unknown
+    /// one reads [`FrameChain::Partial`](kiln_diag::FrameChain). Returns
+    /// the state to restore once the item is done.
+    pub(crate) fn enter_drained(&mut self, origin: u32) -> (u32, u32) {
+        let prev = (self.drain_origin, self.drain_base);
+        if self.drain_phase {
             self.drain_origin = origin;
+            self.drain_base = u32::try_from(self.frames.len()).unwrap_or(u32::MAX);
         }
+        prev
     }
 
-    /// The origin link below the bottom frame: in the drain, the chain
-    /// that requested it; in the main parse, nothing.
+    /// Restores the drain state [`Self::enter_drained`] returned.
+    pub(crate) fn leave_drained(&mut self, (origin, base): (u32, u32)) {
+        self.drain_origin = origin;
+        self.drain_base = base;
+    }
+
+    /// The origin link below the frames of the item being processed: in
+    /// the drain, the chain that requested it; in the main parse, nothing.
     fn beyond_bottom(&self) -> u32 {
         if self.drain_phase { self.drain_origin } else { ORIGIN_NONE }
+    }
+
+    /// The frames of the item being processed, outermost first: in the
+    /// drain, the ones above the kept frames ([`Self::drain_base`]).
+    fn own_frames(&self) -> &[InstFrame] {
+        let base = if self.drain_phase { self.drain_base as usize } else { 0 };
+        self.frames.get(base..).unwrap_or(&[])
     }
 
     /// The origin link of an instantiation queued now: the live frames,
@@ -435,11 +466,17 @@ impl InstantiationStack {
     /// under a frame unless [`Self::chains`]).
     /// One queued from the parse outside every instantiation needs no
     /// node, so it is known whatever [`Self::chains`] says.
+    ///
+    /// Without [`Self::chains`], one queued in the drain directly by the
+    /// definition or vtable member being drained (its only frame) still
+    /// gets that frame's node: once per such frame, never per frame
+    /// entered, and the chain below it is the item's own.
     pub(crate) fn origin_here(&mut self) -> u32 {
-        if self.frames.is_empty() {
+        let own = self.own_frames().len();
+        if own == 0 {
             return self.beyond_bottom();
         }
-        if !self.chains {
+        if !self.chains && !(self.drain_phase && own == 1) {
             return ORIGIN_UNKNOWN;
         }
         self.origin_nodes(self.beyond_bottom())
@@ -451,7 +488,8 @@ impl InstantiationStack {
     #[inline(never)]
     fn origin_nodes(&mut self, beyond: u32) -> u32 {
         let mut link = beyond;
-        for f in &self.frames {
+        let base = if self.drain_phase { self.drain_base as usize } else { 0 };
+        for f in self.frames.get(base..).unwrap_or(&[]) {
             let n = f.attr.node.get();
             if n != 0 {
                 link = n;
@@ -479,7 +517,7 @@ impl InstantiationStack {
             |drain: bool| if drain { InstPhase::EndOfUnitDrain } else { InstPhase::MainParse };
         let entity = |d: DeclId| std::num::NonZeroU32::new(d.index());
         let mut out: Vec<FrameSpec> = self
-            .frames
+            .own_frames()
             .iter()
             .rev()
             .map(|f| FrameSpec {

@@ -719,6 +719,11 @@ pub struct Sema<'a, 'sm> {
     /// name resolved at that depth is recorded `Implicit`, not `Named`
     /// (spec/ast.md §29.6.4).
     pub(crate) odr_implicit_at: Option<usize>,
+    /// While a member access names a destructor (`p->~T()`): its `~` and
+    /// the type-name after it, as the parser read them (expansion-space
+    /// tokens), for the subject of a deleted destructor's use
+    /// (spec/diag.md §10.6; [`Sema::about_deleted_use`]).
+    pub(crate) written_dtor_name: Option<(Loc, Loc)>,
     /// The function whose definition holds the marks made after its body
     /// was finished (the subobject destructors of a destructor
     /// definition, `act_on_finish_function_body`): the holder of those
@@ -1900,6 +1905,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std: kiln_lex::Std::Cxx26,
             pending_odr: Vec::new(),
             odr_implicit_at: None,
+            written_dtor_name: None,
             odr_holder_fn: None,
             odr_implicit_refs: kiln_source::fx::FxHashSet::default(),
             ref_odr_at_build: kiln_source::fx::FxHashSet::default(),

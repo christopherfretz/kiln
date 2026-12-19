@@ -2700,7 +2700,11 @@ impl Sema<'_, '_> {
                 self.ensure_implicit(c, crate::class::special::SpecialKind::Dtor);
             }
             let dn = self.ast.names.destructor(canon);
+            // The type-name as written names the destructor a deleted
+            // use is about (spec/diag.md §10.6).
+            let saved = self.written_dtor_name.replace((name_loc, loc));
             let e = self.member_access(base, b, obj_ty, def, arrow, dn, Some(q), name_loc);
+            self.written_dtor_name = saved;
             return self.note_dtor_written_type(e, destroyed);
         }
         if let Some(def) = def {
@@ -2721,7 +2725,9 @@ impl Sema<'_, '_> {
             self.ensure_implicit(def, crate::class::special::SpecialKind::Dtor);
             let canon = self.ast.types.canonical(self.class_type(def)).ty();
             let dn = self.ast.names.destructor(canon);
+            let saved = self.written_dtor_name.replace((name_loc, loc));
             let e = self.member_access(base, b, obj_ty, def, arrow, dn, None, name_loc);
+            self.written_dtor_name = saved;
             return self.note_dtor_written_type(e, destroyed);
         }
         // A vector type is destroyed like a scalar (clang

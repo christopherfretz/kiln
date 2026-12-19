@@ -141,12 +141,11 @@ impl Sema<'_, '_> {
     pub(crate) fn define_used_vtables(&mut self) -> bool {
         let mut any = false;
         let uses = std::mem::take(&mut self.vtable_uses);
-        // On an empty stack in the drain, what a use instantiates
-        // continues through the chain that used the vtable (spec/diag.md
-        // §10.6).
-        let outer_origin = self.inst.stack.drain_origin;
+        // In the drain, what a use instantiates continues through the
+        // chain that used the vtable (spec/diag.md §10.6).
+        let outer = (self.inst.stack.drain_origin, self.inst.stack.drain_base);
         for VtableUse { class, loc, origin } in uses {
-            self.inst.stack.enter_drained(origin);
+            let _ = self.inst.stack.enter_drained(origin);
             let reqs = self.inst.anon_window.vtable_requesters.remove(&self.ast.first(class));
             if self.vtable_emitted_elsewhere(class) {
                 continue;
@@ -154,7 +153,7 @@ impl Sema<'_, '_> {
             any = true;
             self.mark_virtual_members_referenced(loc, class, reqs.as_deref().unwrap_or(&[]));
         }
-        self.inst.stack.enter_drained(outer_origin);
+        self.inst.stack.leave_drained(outer);
         any
     }
 

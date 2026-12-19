@@ -182,7 +182,7 @@ impl Sema<'_, '_> {
             Vec<crate::class::VtableUse>,
             bool,
             Option<DeclId>,
-            u32,
+            (u32, u32),
         );
         let mut saved: Vec<Saved> = Vec::new();
         loop {
@@ -201,7 +201,7 @@ impl Sema<'_, '_> {
                 let outer = std::mem::take(&mut self.inst.pending);
                 let outer_vt = std::mem::take(&mut self.vtable_uses);
                 let prev = self.inst.drain_capture.replace((self.inst.stack.len(), None));
-                let origin = self.inst.stack.drain_origin;
+                let origin = (self.inst.stack.drain_origin, self.inst.stack.drain_base);
                 let var_def = self.instantiate_pending(p);
                 let frame = std::mem::replace(&mut self.inst.drain_capture, prev).and_then(|c| c.1);
                 // Keep the definition's frame for what it required (not
@@ -230,8 +230,9 @@ impl Sema<'_, '_> {
             if resumed && let Some(f) = self.inst.stack.pop() {
                 self.complete_inst_frame(f.entity, f.kind);
             }
-            // What follows on an empty stack was not requested by it.
-            self.inst.stack.enter_drained(origin);
+            // What follows was not requested by it: back to the state of
+            // the enclosing scope (its kept definition's item).
+            self.inst.stack.leave_drained(origin);
             if let Some(d) = var_def {
                 self.ast.templates.add_end_of_tu_def(d);
             }
@@ -246,10 +247,11 @@ impl Sema<'_, '_> {
     fn instantiate_pending(&mut self, p: PendingInst) -> Option<DeclId> {
         let saved_target =
             self.inst.anon_window.pending_drain_target.replace(self.ast.first(p.decl));
-        // On an empty stack its frames continue through its requesting
-        // chain (spec/diag.md §10.6); so does the definition's frame kept
-        // for what it requires, after this returns.
-        self.inst.stack.enter_drained(p.origin);
+        // Its frames continue through its requesting chain, also under
+        // the frames kept for the definitions that required it
+        // (spec/diag.md §10.6); so does the definition's frame kept for
+        // what it requires, after this returns, until its scope is left.
+        let _ = self.inst.stack.enter_drained(p.origin);
         let res = self.instantiate_pending_inner(p);
         self.inst.anon_window.pending_drain_target = saved_target;
         res

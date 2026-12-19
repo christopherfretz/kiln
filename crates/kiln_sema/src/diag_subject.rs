@@ -41,10 +41,11 @@ impl Sema<'_, '_> {
     /// wrote is not a subject. The token is lexed again and compared as
     /// the parser read it: an identifier by its name (`caf\u00e9` is
     /// `café`), any other token by its spelling with line splices
-    /// removed. A location whose text cannot be read is taken as written.
+    /// removed. A location whose text cannot be read is taken as written;
+    /// an empty `text` is never written (no name is expected there).
     pub(crate) fn written_at(&self, loc: Loc, text: &str) -> bool {
         if text.is_empty() {
-            return true;
+            return false;
         }
         let Some((mut lx, at)) = self.lexer_at(loc) else { return true };
         let tok = lx.next();
@@ -83,25 +84,6 @@ impl Sema<'_, '_> {
         Some((lx, at))
     }
 
-    /// The token after the one at `loc`, as a location in `loc`'s own
-    /// space (the `T` of a written `~T`); `None` when it is not in the
-    /// same source entry.
-    fn next_token(&self, loc: Loc) -> Option<Loc> {
-        let (mut lx, at) = self.lexer_at(loc)?;
-        let first = lx.next();
-        let next = lx.next();
-        if first.span.lo != at || matches!(next.kind, TokKind::Eof | TokKind::Eod) {
-            return None;
-        }
-        let delta = next.span.lo.to_raw().checked_sub(at.to_raw())?;
-        let to = Loc::from_raw(loc.to_raw().checked_add(delta)?);
-        let sm = self.diags.sm();
-        sm.same_entry_distance(loc, to)?;
-        // In a macro expansion the next token is in the same entry only
-        // when it is spelled right there.
-        (!loc.is_macro() || sm.spelling_loc(to) == next.span.lo).then_some(to)
-    }
-
     /// `d`, a use of the deleted function `f` at `loc`
     /// ([dcl.fct.def.delete]/2), about the name written there: the
     /// function's name (`d` of `ns::d`), the member name, the operator
@@ -124,15 +106,15 @@ impl Sema<'_, '_> {
         match name.kind() {
             DeclNameKind::Constructor | DeclNameKind::DeductionGuide => d,
             DeclNameKind::Identifier => self.about_name(d, role, loc, Some(f), name),
-            DeclNameKind::Destructor => {
-                if !loc.is_valid() || !self.written_at(loc, "~") {
-                    return d.no_written_subject();
+            // The type-name the parser read after the `~` of this member
+            // access; none (an implicit destructor call, a temporary's):
+            // no written subject.
+            DeclNameKind::Destructor => match self.written_dtor_name {
+                Some((tilde, name)) if tilde == loc && name.is_valid() && name != loc => {
+                    self.about(d, role, name, Some(f))
                 }
-                match self.next_token(loc) {
-                    Some(t) => self.about(d, role, t, Some(f)),
-                    None => d,
-                }
-            }
+                _ => d.no_written_subject(),
+            },
             DeclNameKind::Operator => {
                 let op = name.as_operator();
                 let new_delete = matches!(
@@ -162,7 +144,14 @@ impl Sema<'_, '_> {
     }
 
     /// `d` about the written name `name` at `loc`, as `role`: no written
-    /// subject when the token there is not that name (an implicit call).
+    /// subject when the token there is not the first token of that name
+    /// (an identifier; the operator token of an operator use; `operator`
+    /// of an operator-, conversion-function- or literal-operator-id),
+    /// when the name has no such token to check (a constructor,
+    /// destructor or deduction-guide name), or, for a function or member
+    /// name, when sema built the call for a use the source does not
+    /// write ([`Sema::in_unwritten_use`]: the `begin` of a range-based
+    /// `for` over a variable named `begin` is still not written).
     #[cold]
     #[inline(never)]
     pub(crate) fn about_name(
@@ -173,15 +162,23 @@ impl Sema<'_, '_> {
         decl: Option<DeclId>,
         name: DeclName,
     ) -> Diag {
-        let text = match (name.as_ident(), name.as_operator()) {
-            (Some(s), _) => self.ast.symbols().as_str(s).to_owned(),
-            (None, Some(op)) if role == SubjectRole::Operator => {
-                operator_token(op.spelling()).to_owned()
+        if matches!(role, SubjectRole::Callee | SubjectRole::Member) && self.in_unwritten_use() {
+            return d.no_written_subject();
+        }
+        let text = match name.kind() {
+            DeclNameKind::Identifier => match name.as_ident() {
+                Some(s) => self.ast.symbols().as_str(s),
+                None => "",
+            },
+            DeclNameKind::Operator if role == SubjectRole::Operator => {
+                name.as_operator().map_or("", |op| operator_token(op.spelling()))
             }
-            (None, Some(_)) => "operator".to_owned(),
-            (None, None) => String::new(),
+            DeclNameKind::Operator | DeclNameKind::Conversion | DeclNameKind::LiteralOperator => {
+                "operator"
+            }
+            _ => "",
         };
-        self.about_text(d, role, loc, decl, &text)
+        self.about_text(d, role, loc, decl, text)
     }
 
     /// `d` about the token `text` at `loc` ([`Self::about_name`]).
@@ -264,6 +261,9 @@ impl Sema<'_, '_> {
     #[cold]
     #[inline(never)]
     pub(crate) fn about_callee(&self, d: Diag, callee: ExprId, decl: Option<DeclId>) -> Diag {
+        if self.in_unwritten_use() {
+            return d.no_written_subject();
+        }
         match self.callee_name(callee) {
             Some((role, loc)) => match decl {
                 Some(f) => self.about_name(d, role, loc, decl, self.ast.decls.get(f).name()),

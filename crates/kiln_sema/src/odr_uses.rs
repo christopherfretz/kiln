@@ -46,10 +46,18 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Whether what is built now is a use the source does not write
+    /// ([`Sema::odr_implicit`] at this depth: an instantiation it causes
+    /// is written in its template): a call built now names no written
+    /// callee (spec/diag.md §10.6).
+    pub(crate) fn in_unwritten_use(&self) -> bool {
+        self.odr_implicit_at == Some(self.inst.stack.len())
+    }
+
     /// The kind of a record for a name resolved now: `Implicit` inside
     /// [`Sema::odr_implicit`] at its depth, else `Named`.
     pub(crate) fn odr_name_kind(&self) -> OdrUseKind {
-        if self.odr_implicit_at == Some(self.inst.stack.len()) {
+        if self.in_unwritten_use() {
             OdrUseKind::Implicit
         } else {
             OdrUseKind::Named
