@@ -128,8 +128,8 @@ contributed, so it differs with them.
 
 §4 refines the 36.2% and 6.9% figures.
 
-**Build cost** is not measured. The consumer side is known: on `CommandLine.cpp` a PCH consumer takes 185 ms against
-479 ms for the plain parse (`bench/entry-cost/results.md`, WP-5446).
+**Build cost** is not measured. The consumer side is known: on `CommandLine.cpp` a PCH consumer takes 189 ms against
+484 ms for the plain parse (`bench/entry-cost/results.md`, WP-5446).
 
 ## 2. What kiln has today
 

@@ -2449,7 +2449,8 @@ mod tests {
         let units: Vec<(Unit, Rec)> = ks.into_iter().map(|k| (k.unit, k.rec)).collect();
         let t = tables(&units, &[], &[], &[]);
         assert!(t.contains("- Strict: 2 distinct keys over 3 commands; commands per key -> keys: 1 -> 1, 2 -> 1"), "{t}");
-        // k = 1: a and b share "one.h"'s prefix, c has its own.
-        assert!(t.contains("| 1 | 3 | 2 | 2 | 2 |"), "{t}");
+        // k = 1: a and b share "one.h"'s prefix, c has its own (also
+        // without the block's text, the largest group being a and b).
+        assert!(t.contains("| 1 | 3 | 2 | 2 | 2 (2) | 2 |"), "{t}");
     }
 }
