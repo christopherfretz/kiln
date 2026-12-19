@@ -18,6 +18,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -334,7 +335,10 @@ fn withheld_cut(ran: &Ran, ctx: &str) -> CutCause {
 /// carries.
 #[test]
 fn r3_open_declaration_default_limit_route_is_withheld() {
-    let prefix: String = (1..=19).map(|i| format!("int e{i} = gone{i};\n")).collect();
+    let mut prefix = String::new();
+    for i in 1..=19 {
+        writeln!(prefix, "int e{i} = gone{i};").unwrap();
+    }
     for (i, shape) in R3_LIMIT_SHAPES.iter().enumerate() {
         let text = format!("{prefix}{shape}");
         let cut = run(&format!("wh-r3-limit-{i}"), &text, &[], &[], |_| {});
@@ -351,8 +355,7 @@ fn r3_open_declaration_default_limit_route_is_withheld() {
             .enumerate()
             .filter(|(_, d)| d.level == Level::Error)
             .nth(19)
-            .map(|(k, _)| k)
-            .unwrap_or_else(|| panic!("{shape}: no 20th error"));
+            .map_or_else(|| panic!("{shape}: no 20th error"), |(k, _)| k);
         let reached = twin.r.diagnostics[twentieth].id.unwrap();
         assert_eq!(c, CutCause::ErrorLimit { error: reached }, "{shape}");
         assert!(
