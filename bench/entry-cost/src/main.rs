@@ -21,8 +21,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use kiln_driver::SharedWriter;
+use kiln_ast::DeclId;
+use kiln_ast::decl::DeclKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::{MovedDeclarations, SharedWriter, UsingDirectiveWitnessIndex};
 use kiln_pp::PpRecordScope;
 use kiln_source::{FileId, FileOrigin, Loc, Overlay};
 
@@ -33,9 +35,13 @@ usage: kiln-entry-cost run <list> --kiln <kiln> [--runs N] [--scratch <dir>]
                            [--only <unit,...>] [--rows <row,...>]
        kiln-entry-cost one <list> <unit> <row> --scratch <dir>   (one measured process)
        kiln-entry-cost digest <list> --scratch <dir> [--only <unit,...>] [--text <dir>]
-       kiln-entry-cost digest-file <file> [--text <path>] [-- <word>...]
+                           [--no-layout] [--more]
+       kiln-entry-cost digest-file <file> [--text <path>] [--no-layout] [--more] [-- <word>...]
                            (digests of the written-reference key table and the
-                           declaration-extent table under the `all` row's options)
+                           declaration-extent table under the `all` row's options;
+                           --no-layout: the `all-no-layout` row's; --more: also the
+                           rows, the pp record, the lookup log and the
+                           using-directive witnesses)
 
 The list holds one block per unit; paths are relative to the list's directory:
   unit <name>
@@ -159,6 +165,10 @@ enum Row {
     /// The judging parse's options: `written_refs` + `written_ref_keys` +
     /// `decl_extents` + `pp_record` (`Full`) + `record_lookups`.
     All,
+    /// [`Row::All`] with the namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457): the judging set
+    /// without the layout only the namespace views read.
+    AllNoLayout,
     /// [`Row::All`] with an overlay replacing the edited header (its bytes
     /// read before the parse).
     AllOverlay,
@@ -190,7 +200,7 @@ enum Row {
     CliPchRefs,
 }
 
-const ROWS: [(Row, &str); 22] = [
+const ROWS: [(Row, &str); 23] = [
     (Row::Plain, "plain"),
     (Row::Refs, "refs"),
     (Row::MapPass, "map-pass"),
@@ -202,6 +212,7 @@ const ROWS: [(Row, &str); 22] = [
     (Row::RefsPpLookupsKeys, "refs+pp+lookups+keys"),
     (Row::RefsPpLookupsExtents, "refs+pp+lookups+extents"),
     (Row::All, "all"),
+    (Row::AllNoLayout, "all-no-layout"),
     (Row::AllOverlay, "all+overlay"),
     (Row::AllLazy, "all+lazy"),
     (Row::AllTwoParse, "all+2parse"),
@@ -255,7 +266,7 @@ impl Row {
             Row::RefsPpLookups => (true, false, false, Some(PpRecordScope::Full), true),
             Row::RefsPpLookupsKeys => (true, true, false, Some(PpRecordScope::Full), true),
             Row::RefsPpLookupsExtents => (true, false, true, Some(PpRecordScope::Full), true),
-            Row::All | Row::AllOverlay | Row::AllLazy | Row::AllTwoParse => {
+            Row::All | Row::AllNoLayout | Row::AllOverlay | Row::AllLazy | Row::AllTwoParse => {
                 (true, true, true, Some(PpRecordScope::Full), true)
             }
             _ => (false, false, false, None, false),
@@ -269,6 +280,7 @@ impl Row {
             o.pp_record_scope = scope;
         }
         o.record_lookups = lookups;
+        o.ns_layout = self != Row::AllNoLayout;
         o
     }
 
@@ -525,19 +537,103 @@ fn fnv64(bytes: &[u8]) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// The text of the tables [`tables_text`] leaves out, for the twin of a
+/// parse with and without the namespace layout (WP-5457): every
+/// written-reference row as stored, the preprocessing record, the lookup
+/// log, and the answers of a [`UsingDirectiveWitnessIndex`] for every
+/// using-directive of the unit, its moved set every declaration whose
+/// semantic parent is a named or unnamed namespace (not the unit's).
+fn more_text(fe: &FrontEnd<'_, '_>) -> [String; 4] {
+    let ast = fe.ast;
+    let mut rows = String::new();
+    for (id, row) in ast.written_refs.iter() {
+        let _ = writeln!(rows, "{id:?} {row:?}");
+    }
+    let pp = pp_text(fe.pp.record());
+    let lookups = format!("{:#?}", fe.lookups);
+    let is_ns = |d: DeclId| ast.decls.get(d).kind() == DeclKind::Namespace;
+    let moved: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| !is_ns(d) && ast.semantic_parent(d).is_some_and(|p| p != ast.tu && is_ns(p)))
+        .collect();
+    let mut index = UsingDirectiveWitnessIndex::new(ast, fe.sm, MovedDeclarations::Decls(&moved));
+    let mut witness = format!("moved={}\n", moved.len());
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() == DeclKind::UsingDirective {
+            let _ = writeln!(witness, "{d:?} {:?}", index.query(d));
+        }
+    }
+    [rows, pp, lookups, witness]
+}
+
+/// The preprocessing record's text for a comparison: its `Debug` text with
+/// the address-keyed definition index (`by_ptr`, keyed by `Arc` address,
+/// so different in every parse) replaced by the sorted indices it maps to.
+fn pp_text(record: Option<&kiln_pp::PpRecord>) -> String {
+    let full = format!("{record:#?}");
+    let mut out = String::new();
+    let mut held: Vec<u32> = Vec::new();
+    let mut inside = false;
+    for line in full.lines() {
+        if !inside && line.trim_start() == "by_ptr: {" {
+            inside = true;
+            continue;
+        }
+        if inside {
+            if line.trim_start().starts_with('}') {
+                held.sort_unstable();
+                let _ = writeln!(out, "by_ptr (indices) {held:?}");
+                inside = false;
+            } else if let Ok(n) = line.trim().trim_end_matches(',').parse::<u32>() {
+                held.push(n);
+            }
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// What a digest line holds besides the key and extent tables.
+#[derive(Clone, Copy, Debug, Default)]
+struct DigestMode {
+    /// Decline the namespace layout ([`Row::AllNoLayout`]).
+    no_layout: bool,
+    /// Also digest [`more_text`]'s tables (`rows=`, `pp=`, `lookups=`,
+    /// `witness=` at the end of the line).
+    more: bool,
+}
+
 /// One parse with the judging parse's options ([`Row::All`]): the digest
 /// line of its two tables and, when `text` is set, the tables' text
 /// written beside it (`<text>.keys`, `<text>.extents`).
+#[cfg(test)]
 fn digest_one(
     argv0: &str,
     words: &[String],
     dir: Option<&Path>,
     text: Option<&Path>,
 ) -> Result<String, String> {
-    let mut opts = Row::All.options();
+    digest_with(argv0, words, dir, text, DigestMode::default())
+}
+
+/// The digest line of one parse under `mode`; with `more` and `text`, the further
+/// tables go beside the others (`<text>.rows`, `.pp`, `.lookups`,
+/// `.witness`).
+fn digest_with(
+    argv0: &str,
+    words: &[String],
+    dir: Option<&Path>,
+    text: Option<&Path>,
+    mode: DigestMode,
+) -> Result<String, String> {
+    let mut opts = if mode.no_layout { Row::AllNoLayout } else { Row::All }.options();
     opts.working_directory = dir.map(Path::to_path_buf);
     let report = run_front_end(argv0, words, opts, |fe| {
         let (k, e) = tables_text(fe);
+        let extra = mode.more.then(|| more_text(fe));
         let counts = format!(
             "keys_n={} subst_rows_n={} extents_n={}",
             fe.ast.written_refs.subst_key_len(),
@@ -548,36 +644,49 @@ fn digest_one(
                 .sum::<usize>(),
             fe.ast.decl_extents.len()
         );
-        (k, e, counts)
+        (k, e, counts, extra)
     })
     .map_err(|e| e.to_string())?;
     let errors = report.errors;
-    let (k, e, counts) = report
+    let (k, e, counts, extra) = report
         .value
         .ok_or_else(|| format!("no parse: {:?}", report.first_error.map(|e| e.message)))?;
+    let with = |t: &Path, ext: &str| PathBuf::from(format!("{}.{ext}", t.display()));
     if let Some(t) = text {
-        let with = |ext: &str| PathBuf::from(format!("{}.{ext}", t.display()));
-        std::fs::write(with("keys"), &k).map_err(|e| e.to_string())?;
-        std::fs::write(with("extents"), &e).map_err(|e| e.to_string())?;
+        std::fs::write(with(t, "keys"), &k).map_err(|e| e.to_string())?;
+        std::fs::write(with(t, "extents"), &e).map_err(|e| e.to_string())?;
     }
-    Ok(format!(
+    let mut line = format!(
         "keys={:016x} extents={:016x} {counts} errors={errors}",
         fnv64(k.as_bytes()),
         fnv64(e.as_bytes())
-    ))
+    );
+    if let Some(extra) = extra {
+        for (name, t) in ["rows", "pp", "lookups", "witness"].into_iter().zip(&extra) {
+            let _ = write!(line, " {name}={:016x}", fnv64(t.as_bytes()));
+            if let Some(p) = text {
+                std::fs::write(with(p, name), t).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(line)
 }
 
-/// `digest <list> --scratch <dir> [--only <unit,...>] [--text <dir>]`:
-/// the digest line of every unit of the list (its `all` row's command).
+/// `digest <list> --scratch <dir> [--only <unit,...>] [--text <dir>]
+/// [--no-layout] [--more]`: the digest line of every unit of the list (its
+/// `all` row's command).
 fn digest(args: &[String]) -> Result<(), String> {
     let mut list = None;
     let mut scratch = None;
     let mut only: Option<Vec<String>> = None;
     let mut text = None;
+    let mut mode = DigestMode::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
+            "--no-layout" => mode.no_layout = true,
+            "--more" => mode.more = true,
             "--scratch" => scratch = Some(PathBuf::from(value()?)),
             "--only" => only = Some(value()?.split(',').map(str::to_owned).collect()),
             "--text" => text = Some(PathBuf::from(value()?)),
@@ -596,27 +705,37 @@ fn digest(args: &[String]) -> Result<(), String> {
             std::fs::create_dir_all(t).map_err(|e| e.to_string())?;
         }
         let t = text.as_ref().map(|t| t.join(&u.name));
-        println!("DIGEST {} {}", u.name, digest_one(&u.argv0, &words, Some(&u.dir), t.as_deref())?);
+        let line = digest_with(&u.argv0, &words, Some(&u.dir), t.as_deref(), mode)?;
+        println!("DIGEST {} {line}", u.name);
     }
     Ok(())
 }
 
-/// `digest-file <file> [--text <path>] [-- <word>...]`: the digest line
-/// of `kiln++ <word>... <file>` (default words `-std=c++26
-/// -fsyntax-only`), in the current directory.
+/// `digest-file <file> [--text <path>] [--no-layout] [--more] [--
+/// <word>...]`: the digest line of `kiln++ <word>... <file>` (default
+/// words `-std=c++26 -fsyntax-only`), in the current directory.
 fn digest_file(args: &[String]) -> Result<(), String> {
     let (head, words) = match args.iter().position(|a| a == "--") {
         Some(i) => (&args[..i], args[i + 1..].to_vec()),
         None => (args, vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()]),
     };
-    let (file, text) = match head {
-        [f] => (f, None),
-        [f, t, p] if t == "--text" => (f, Some(PathBuf::from(p))),
-        _ => return Err(USAGE.to_owned()),
-    };
+    let mut file = None;
+    let mut text = None;
+    let mut mode = DigestMode::default();
+    let mut it = head.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--text" => text = Some(PathBuf::from(it.next().ok_or("--text needs a value")?)),
+            "--no-layout" => mode.no_layout = true,
+            "--more" => mode.more = true,
+            _ if file.is_none() && !a.starts_with('-') => file = Some(a.clone()),
+            _ => return Err(USAGE.to_owned()),
+        }
+    }
+    let file = file.ok_or(USAGE)?;
     let mut w = words;
     w.push(file.clone());
-    println!("DIGEST {file} {}", digest_one("kiln++", &w, None, text.as_deref())?);
+    println!("DIGEST {file} {}", digest_with("kiln++", &w, None, text.as_deref(), mode)?);
     Ok(())
 }
 
@@ -1319,8 +1438,12 @@ mod tests {
         assert_eq!(switches(Row::RefsPpLookupsExtents), (true, false, true, full, true));
         // The judging parse's set; the overlay rows differ from `all` only
         // in the overlay, which `one` adds.
-        for r in [Row::All, Row::AllOverlay, Row::AllLazy, Row::AllTwoParse] {
+        for r in [Row::All, Row::AllNoLayout, Row::AllOverlay, Row::AllLazy, Row::AllTwoParse] {
             assert_eq!(switches(r), (true, true, true, full, true), "{r:?}");
+        }
+        // Only the no-layout row declines the namespace layout (WP-5457).
+        for (r, _) in ROWS {
+            assert_eq!(r.options().ns_layout, r != Row::AllNoLayout, "{r:?}");
         }
         assert_eq!(switches(Row::SeededPlain), (false, false, false, None, false));
         assert_eq!(switches(Row::SeededRefs), (true, false, false, None, false));
@@ -1442,6 +1565,39 @@ mod tests {
         for l in got.lines() {
             assert!(!l.contains(" keys_n=0 "), "{l}");
             assert!(!l.contains(" extents_n=0 "), "{l}");
+        }
+    }
+
+    /// The tables twin of WP-5457: every table the judging parse records,
+    /// and the using-directive witnesses read from them, are the same
+    /// with the namespace layout declined.
+    #[test]
+    fn declining_the_layout_changes_no_table_of_the_digest_inputs() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("Inputs");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "cpp" || x == "cppm"))
+            .collect();
+        files.sort();
+        assert!(files.len() >= 6, "{files:?}");
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            let mut words: Vec<String> =
+                match text.lines().next().and_then(|l| l.strip_prefix("// words:")) {
+                    Some(w) => w.split_whitespace().map(str::to_owned).collect(),
+                    None => vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()],
+                };
+            // The pinned target of `the_tables_of_the_digest_inputs_are_unchanged`.
+            words.push("--target=x86_64-unknown-linux-gnu".to_owned());
+            words.push(f.file_name().unwrap().to_string_lossy().into_owned());
+            let line = |no_layout| {
+                let mode = DigestMode { no_layout, more: true };
+                digest_with("kiln++", &words, Some(&dir), None, mode).unwrap()
+            };
+            let (on, off) = (line(false), line(true));
+            assert_eq!(on, off, "{}", f.display());
+            assert!(on.contains(" witness="), "{on}");
         }
     }
 

@@ -213,6 +213,11 @@ pub enum DependentRespellRefusal {
     /// active, coverage gaps, macro sites, incomplete routes, unanswerable
     /// lookup, replay mismatch, or narrowed failed resolutions).
     NoEvidence(NoEvidenceReason),
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 struct MemberQualResult {
@@ -249,6 +254,9 @@ pub fn dependent_site_respell_admissible(
 ) -> Result<DependentRespellCert, DependentRespellRefusal> {
     use DependentRespellRefusal as R;
     use NoEvidenceReason as N;
+    if session.ast.written_refs.ns_layout_declined() {
+        return Err(DependentRespellRefusal::LayoutNotRecorded);
+    }
 
     // Step 0: Forwarder admission and planned spelling syntax validation.
     session.require_forwarder_admission().map_err(|r| R::NoEvidence(N::Lookup(r)))?;
@@ -372,7 +380,10 @@ pub fn dependent_site_respell_admissible(
             })?;
         }
         for &component in spelling.qualifier {
-            match ast.macro_state_at(component, edit_at) {
+            match ast
+                .macro_state_at_checked(component, edit_at)
+                .map_err(|_| R::LayoutNotRecorded)?
+            {
                 Some(MacroState::Defined(_)) => {
                     return Err(R::InvalidSpelling(RequalReason::QualifierIsMacro(component)));
                 }
@@ -1164,6 +1175,7 @@ fn map_dep_refusal(r: DependentSiteRefusal) -> DependentRespellRefusal {
         DependentSiteRefusal::GainedExisting { member, name, decl, found } => {
             R::GainedExisting { member, name, decl, found }
         }
+        DependentSiteRefusal::LayoutNotRecorded => R::LayoutNotRecorded,
         DependentSiteRefusal::AdlGained { .. }
         | DependentSiteRefusal::RewriteTargetChanged { .. } => {
             R::NoEvidence(NoEvidenceReason::RecordMismatch)

@@ -219,6 +219,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
     /// or namespace IDs, parent cycles, invalid remove entries, etc.) or
     /// if the view lacks the source evidence required for a text edit.
     pub fn new(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Result<Self, NsViewError> {
+        crate::ns_lookup::require_layout(ast)?;
         Ok(Self { view: View::new(ast, cf)? })
     }
 

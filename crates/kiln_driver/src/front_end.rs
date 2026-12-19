@@ -36,7 +36,7 @@ use crate::{Engines, EntryRules, SharedWriter};
 /// How one run behaves. `Default` is: diagnostics discarded, no lookup
 /// log, a thread of its own, the PCH probe on, the process environment,
 /// no preprocessing record, no written-reference table, no declaration-extent
-/// table, no static-initialization facts, no builtin-macro
+/// table (the namespace layout recorded when both are on), no static-initialization facts, no builtin-macro
 /// literal table, no token table, the process's working directory (read
 /// once), no overlay, the command line's error limit, the closure not
 /// called on a unit cut short.
@@ -112,6 +112,15 @@ pub struct FrontEndOptions {
     /// and print nothing: the closure reads it as `fe.ast.decl_extents`.
     /// Off by default (WP-3694).
     pub decl_extents: bool,
+    /// Record the namespace layout (`ParseOptions::ns_layout`, spec/ast.md
+    /// §4.3.1), the source evidence of the namespace views, when
+    /// `written_refs` and `decl_extents` are both on: on by default. Off
+    /// declines it (WP-5457): every other table is recorded as before,
+    /// nothing of the layout is, and every namespace view and
+    /// requalification query on the unit refuses with its
+    /// `LayoutNotRecorded` error (`fe.ast.written_refs.ns_layout_declined()`).
+    /// No command-line flag.
+    pub ns_layout: bool,
     /// Record the clause-extent table (`ParseOptions::clause_extents`,
     /// spec/ast.md §27), as `-fkiln-clause-extents` on the command line does:
     /// the closure reads it through `kiln_parse::clause_extent::ClauseExtents`
@@ -204,6 +213,7 @@ impl Default for FrontEndOptions {
             written_ref_keys: false,
             written_ref_marks: false,
             decl_extents: false,
+            ns_layout: true,
             clause_extents: false,
             static_init_facts: false,
             fn_names: false,
@@ -236,6 +246,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("written_ref_keys", &self.written_ref_keys)
             .field("written_ref_marks", &self.written_ref_marks)
             .field("decl_extents", &self.decl_extents)
+            .field("ns_layout", &self.ns_layout)
             .field("clause_extents", &self.clause_extents)
             .field("static_init_facts", &self.static_init_facts)
             .field("fn_names", &self.fn_names)
@@ -1230,6 +1241,7 @@ fn run_here<R>(
     args.written_ref_keys |= options.written_ref_keys;
     args.written_ref_marks |= options.written_ref_marks;
     args.decl_extents |= options.decl_extents;
+    args.no_ns_layout |= !options.ns_layout;
     args.clause_extents |= options.clause_extents;
     args.static_init_facts |= options.static_init_facts;
     args.fn_names |= options.fn_names;

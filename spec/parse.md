@@ -94,6 +94,15 @@ once` files).
   parse is identical.
 - `token_table` records the token table, `ParsedTu::token_table`
   (§2.6, WP-2825). Off by default; the parse is identical.
+- `ns_layout` records the namespace layout, the source evidence of the
+  namespace views (spec/ast.md §4.3.1), when written references and
+  declaration extents are both on. On by default. Off declines it
+  (WP-5457): no directive sites, no macro history, no end-of-unit layout,
+  the other tables unchanged, and the unit is marked declined, so every
+  namespace view refuses with `LayoutNotRecorded`. `FrontEndOptions::ns_layout`
+  sets it; no command-line flag. The PCH consumer path
+  (`continue_preprocessed`) never begins a layout; with the option off it
+  marks the unit declined too.
 
 `ConstexprLimits { budget, backtrace_limit }` are the driver's
 `-fconstexpr-*` limits (WP-054; spec/oven.md "Integration"), applied to

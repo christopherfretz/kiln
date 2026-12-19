@@ -60,6 +60,7 @@ pub fn respell_namespace_declarator_admissible(
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
+    super::require_layout(session.ast)?;
     session.require_forwarder_admission()?;
 
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
@@ -190,7 +191,7 @@ pub(super) fn inspect_unqualified_c_linkage(
     if decl.name().as_ident().is_none() || original.name != decl.name() {
         return Err(R::DeclaratorId);
     }
-    if ast.macro_state_at(original.terminal, original.start).is_none() {
+    if super::macro_state(ast, original.terminal, original.start)?.is_none() {
         return Err(R::NoEvidence);
     }
     let lexical = namespace_parent(ast, declaration, true).ok_or(R::DeclaratorId)?;
