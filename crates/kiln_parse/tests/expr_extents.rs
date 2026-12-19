@@ -2655,3 +2655,372 @@ void k(Q q) { int s = 0; template for (auto e : q) int y = (s += e); }
     }
     assert_eq!(checked, 3, "expected f, f_iter, and k to be checked");
 }
+
+/// WP-5461: lambdas in instantiated bodies. A tooling client's repro
+/// (`f`: a lambda written as a call argument whose non-dependent call names
+/// the lambda's own parameters) and its variants: a generic lambda, a
+/// by-copy and an init-capture, a nested lambda, a lambda in a member
+/// function of a class template, one in a discarded `if constexpr` branch
+/// (and one in the kept branch), and one in a default member initializer of
+/// a class template.
+const LAMBDA_BODIES: &str = r"
+int g(int, int);
+template <class A, class F> int h(A &&a, F fn) { return fn(a[0], a[5]); }
+
+template <class R> int f(R &&r) { return h(r, [](int a, int b) { return g(a, b); }); }
+
+template <class R> int f_generic(R &&r) { return h(r, [](auto a, int b) { return g(a, b); }); }
+
+template <class R> int f_captures(R &&r) {
+  int c = r[1];
+  return h(r, [c, d = r[2]](int a, int b) { return g(a, b) + g(c, d); });
+}
+
+template <class R> int f_nested(R &&r) {
+  return h(r, [](int a, int b) { return [a](int x) { return g(a, x); }(b); });
+}
+
+template <class T> struct K {
+  int m(int (&x)[6]) { return h(x, [](int a, int b) { return g(a, b); }); }
+};
+
+template <class R> int f_discarded(R &&r) {
+  if constexpr (sizeof(R) == 1) {
+    return h(r, [](int a, int b) { return g(a, b); });
+  } else {
+    return h(r, [](int a, int b) { return g(b, a); });
+  }
+}
+
+template <class T> struct Dmi {
+  int (*p)(int, int) = [](int a, int b) { return g(a, b); };
+};
+
+int u(int (&x)[6]) {
+  Dmi<int> d;
+  return f(x) + f_generic(x) + f_captures(x) + f_nested(x) + K<int>().m(x) + f_discarded(x)
+         + d.p(1, 2);
+}
+";
+
+fn parse_src_with(src: &str, opts: &ParseOptions) -> Parsed {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source has errors: {:?}", sink.take());
+    drop(engine);
+    Parsed { sm, interner, tu }
+}
+
+/// The statements of `body` in pre-order (compound, declaration, expression,
+/// `return` and `if` statements; a lambda's body is its own).
+fn body_stmts(ast: &kiln_ast::Ast, body: kiln_ast::StmtId) -> Vec<kiln_ast::StmtId> {
+    use kiln_ast::stmt::StmtKind;
+    let mut out = Vec::new();
+    let mut stack = vec![body];
+    while let Some(s) = stack.pop() {
+        out.push(s);
+        match ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                let list: Vec<_> =
+                    ast.lists.iter::<kiln_ast::StmtId>(ast.stmts.compound_body(s)).collect();
+                stack.extend(list.into_iter().rev());
+            }
+            StmtKind::IfStmt => {
+                let i = *ast.stmts.if_data(s);
+                stack.extend(i.els);
+                stack.extend(i.then);
+                stack.extend(i.init);
+            }
+            StmtKind::DeclStmt | StmtKind::ExprStmt | StmtKind::ReturnStmt => {}
+            other => panic!("unexpected statement kind in a lambda body: {other:?}"),
+        }
+    }
+    out
+}
+
+/// The call operator bodies of lambda `l`: its call operator's and, for a
+/// generic lambda, each specialization's of its call operator template.
+fn call_op_bodies(
+    ast: &kiln_ast::Ast,
+    l: kiln_ast::ids::LambdaId,
+) -> Vec<(kiln_ast::DeclId, kiln_ast::StmtId)> {
+    let data = ast.exprs.lambdas.get(l);
+    let op = data.call_op.expect("call operator");
+    let mut out = vec![(op, data.body.expect("lambda body"))];
+    assert_eq!(ast.decls.function(op).and_then(|f| f.body), data.body, "call operator body");
+    if let Some(t) = ast.described_template(op) {
+        for &s in ast.templates.specs_of(t) {
+            out.push((s, ast.decls.function(s).and_then(|f| f.body).expect("specialization body")));
+        }
+    }
+    out
+}
+
+/// `(kind, text, shared)` of every expression of an instantiated call
+/// operator body (and of the bodies of the lambdas written in it).
+type LambdaBodyNodes = Vec<(kiln_ast::expr::ExprKind, Option<String>, bool)>;
+
+/// Checks the lambdas of one parse of [`LAMBDA_BODIES`]: each instantiated
+/// closure's call operator body (every specialization of a generic lambda's
+/// too) has, for every expression and statement, the written extent of its
+/// pattern node. Returns the nodes of each lambda's instantiated bodies, by
+/// the line and column of its `[`, and the number of closures each lambda has.
+#[allow(clippy::too_many_lines, reason = "one check per clause of the contract")]
+fn check_lambda_bodies(
+    p: &Parsed,
+    odr_uses: bool,
+) -> std::collections::BTreeMap<(u32, u32), (usize, Vec<LambdaBodyNodes>)> {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::ids::LambdaId;
+    use kiln_source::fx::{FxHashMap, FxHashSet};
+
+    let ast = &p.tu.ast;
+    let std = ParseOptions::default().std;
+    let tree = WrittenExtents::new(ast);
+    let client = ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(std));
+    let stmt_client = kiln_parse::StmtExtents::new(ast, &p.sm, &p.interner, LexOptions::new(std));
+    let implicit_captures = implicit_capture_inits(ast);
+    let text_of = |e: kiln_ast::ExprId| -> Option<String> {
+        let (f, b, end) = client.written_range(e)?;
+        Some(p.sm.text(f)[b as usize..end as usize].to_owned())
+    };
+    let mut lambda_exprs: FxHashMap<LambdaId, Vec<kiln_ast::ExprId>> = FxHashMap::default();
+    for i in 1..=ast.exprs.len() {
+        let e = kiln_ast::ExprId::new(u32::try_from(i).unwrap());
+        if ast.exprs.get(e).kind() == ExprKind::LambdaExpr {
+            lambda_exprs.entry(ast.exprs.lambda_id(e)).or_default().push(e);
+        }
+    }
+    // A rebuilt lambda-expression keeps its pattern's `[`: the lambdas by
+    // introducer, the parsed (pattern) one first.
+    let mut by_intro: std::collections::BTreeMap<(u32, u32), Vec<LambdaId>> = Default::default();
+    for i in 1..=ast.exprs.lambdas.len() {
+        let l = LambdaId::new(u32::try_from(i).unwrap());
+        let lc = p.sm.line_col(ast.exprs.lambdas.get(l).lbracket).expect("`[` location");
+        by_intro.entry((lc.line, lc.col)).or_default().push(l);
+    }
+    let mut out = std::collections::BTreeMap::new();
+    let mut problems = Vec::new();
+    for (&(line, col), ls) in &by_intro {
+        let label = format!("lambda at {line}:{col}");
+        let pat = ls[0];
+        let pat_data = ast.exprs.lambdas.get(pat);
+        let pat_op = pat_data.call_op.expect("pattern call operator");
+        let pat_body = pat_data.body.expect("pattern body");
+        let [pat_lambda] = lambda_exprs[&pat][..] else { panic!("{label}: one pattern node") };
+        let pat_nodes = body_exprs(ast, pat_body);
+        let pat_ids: FxHashSet<_> = pat_nodes.iter().copied().collect();
+        let pat_extents: FxHashSet<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        let pat_stmts: Vec<_> = body_stmts(ast, pat_body)
+            .into_iter()
+            .map(|s| (ast.stmts.get(s).kind(), stmt_client.written_extent(s)))
+            .collect();
+        let mut bodies = Vec::new();
+        for &l in &ls[1..] {
+            let data = ast.exprs.lambdas.get(l);
+            let op = data.call_op.expect("call operator");
+            // The rebuilt lambda-expression has the pattern's written extent.
+            let [lambda] = lambda_exprs[&l][..] else { panic!("{label}: one node per lambda") };
+            assert_ne!(lambda, pat_lambda, "{label}: a lambda-expression is rebuilt");
+            assert_eq!(tree.get(lambda), tree.get(pat_lambda), "{label}: lambda extent");
+            assert_eq!(text_of(lambda), text_of(pat_lambda), "{label}: lambda text");
+            // From the instantiated closure's call operator to the pattern
+            // closure's: no `instantiated_from` link; the odr-use pattern
+            // step when odr-use recording is on.
+            assert_eq!(ast.instantiated_from(op), None, "{label}: call operator link");
+            assert_eq!(ast.instantiated_from(data.closure), None, "{label}: closure link");
+            let step = kiln_ast::odr_uses::pattern_step(ast, ast.first(op));
+            let want = odr_uses.then(|| ast.first(pat_op));
+            assert_eq!(step, want, "{label}: pattern_step of the call operator");
+            for (idx, (f, body)) in call_op_bodies(ast, l).into_iter().enumerate() {
+                let at = format!("{label} body {idx}");
+                if idx > 0 && odr_uses {
+                    // A generic lambda's specialization: through the call
+                    // operator template of the rebuilt closure.
+                    let chain = kiln_ast::odr_uses::pattern_chain(ast, ast.first(f));
+                    assert_eq!(chain, vec![ast.first(op), ast.first(pat_op)], "{at}: chain");
+                }
+                assert_ne!(body, pat_body, "{at}: the body is rebuilt");
+                // Statements: rebuilt, each with its pattern statement's extent.
+                let stmts: Vec<_> = body_stmts(ast, body)
+                    .into_iter()
+                    .map(|s| (ast.stmts.get(s).kind(), stmt_client.written_extent(s)))
+                    .collect();
+                assert_eq!(stmts, pat_stmts, "{at}: statements");
+                // Expressions: shared, or rebuilt with a pattern node's extent.
+                let mut nodes = LambdaBodyNodes::new();
+                let mut seen_extents = FxHashSet::default();
+                for e in body_exprs(ast, body) {
+                    let kind = ast.exprs.get(e).kind();
+                    let ext = tree.get(e);
+                    assert_eq!(ext, client.written_extent(e), "{at} {kind:?}");
+                    let shared = pat_ids.contains(&e);
+                    nodes.push((kind, text_of(e), shared));
+                    match ext {
+                        Some(ext) => {
+                            seen_extents.insert(ext);
+                            if !pat_extents.contains(&ext) {
+                                let lc = p.sm.line_col(ext.0);
+                                problems.push(format!(
+                                    "{at}: {kind:?} {:?} at {lc:?}: extent not a pattern node's",
+                                    text_of(e)
+                                ));
+                            }
+                        }
+                        None if !is_legitimately_unwritten(ast, e, &implicit_captures) => {
+                            let lc = p.sm.line_col(ast.exprs.get(e).loc());
+                            problems.push(format!("{at}: {kind:?} at {lc:?} has no extent"));
+                        }
+                        None => {}
+                    }
+                }
+                // ... and no written pattern node is lost.
+                for &pe in &pat_nodes {
+                    if let Some(ext) = tree.get(pe)
+                        && !seen_extents.contains(&ext)
+                    {
+                        problems.push(format!(
+                            "{at}: pattern {:?} {:?} has no instantiated node",
+                            ast.exprs.get(pe).kind(),
+                            text_of(pe)
+                        ));
+                    }
+                }
+                bodies.push(nodes);
+            }
+        }
+        out.insert((line, col), (ls.len(), bodies));
+    }
+    assert!(problems.is_empty(), "lambda body extent discrepancies:\n{}", problems.join("\n"));
+    out
+}
+
+/// Whether `bodies` (the instantiated call operator bodies of one lambda)
+/// each hold the node `kind` `text`, shared with the pattern when `shared`.
+fn assert_lambda_node(
+    bodies: &[LambdaBodyNodes],
+    which: &str,
+    kind: kiln_ast::expr::ExprKind,
+    text: &str,
+    shared: bool,
+) {
+    assert!(!bodies.is_empty(), "{which}: no instantiated body");
+    for (i, nodes) in bodies.iter().enumerate() {
+        let found: Vec<_> =
+            nodes.iter().filter(|(k, t, _)| *k == kind && t.as_deref() == Some(text)).collect();
+        assert!(!found.is_empty(), "{which} body {i}: missing {kind:?} `{text}` in {nodes:?}");
+        assert!(
+            found.iter().all(|&&(_, _, s)| s == shared),
+            "{which} body {i}: {kind:?} `{text}` shared={:?}, expected {shared}",
+            found.iter().map(|(_, _, s)| s).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn instantiated_lambda_bodies_keep_pattern_written_extents() {
+    use kiln_ast::expr::ExprKind::{CallExpr, DeclRefExpr, LambdaExpr, UnresolvedLookupExpr};
+
+    let configs = [
+        ("default", ParseOptions::default()),
+        ("odr-uses", ParseOptions { odr_uses: true, ..ParseOptions::default() }),
+        (
+            "written-refs",
+            ParseOptions { written_refs: true, odr_uses: true, ..ParseOptions::default() },
+        ),
+    ];
+    for (name, opts) in configs {
+        let p = parse_src_with(LAMBDA_BODIES, &opts);
+        let ast = &p.tu.ast;
+        let lambdas = check_lambda_bodies(&p, opts.odr_uses);
+        let at = |line: u32, col: u32| -> &[LambdaBodyNodes] {
+            let (n, bodies) = &lambdas[&(line, col)];
+            assert!(*n >= 2, "{name}: the lambda at {line}:{col} has no instantiated closure");
+            bodies
+        };
+        // The repro: in `f<int (&)[6]>`'s closure, `g(a, b)` and its
+        // arguments are rebuilt (they name the rebuilt call operator's own
+        // parameters), the name `g` is shared; each with the pattern's extent.
+        let repro = at(5, 47);
+        assert_eq!(repro.len(), 1, "{name}: one closure of `f`");
+        assert_lambda_node(repro, name, CallExpr, "g(a, b)", false);
+        assert_lambda_node(repro, name, DeclRefExpr, "a", false);
+        assert_lambda_node(repro, name, DeclRefExpr, "b", false);
+        assert_lambda_node(repro, name, DeclRefExpr, "g", true);
+        // A generic lambda: the call operator template of the rebuilt
+        // closure (a pattern still: `g` an unresolved name) and its
+        // specialization `operator()<int>` are both rebuilt.
+        let generic = at(7, 55);
+        assert_eq!(generic.len(), 2, "{name}: the rebuilt template and one specialization");
+        assert_lambda_node(&generic[..1], name, UnresolvedLookupExpr, "g", false);
+        assert_lambda_node(&generic[1..], name, DeclRefExpr, "g", false);
+        for nodes in [&generic[..1], &generic[1..]] {
+            assert_lambda_node(nodes, name, CallExpr, "g(a, b)", false);
+            assert_lambda_node(nodes, name, DeclRefExpr, "a", false);
+            assert_lambda_node(nodes, name, DeclRefExpr, "b", false);
+        }
+        // A by-copy capture and an init-capture: their uses are rebuilt.
+        let captures = at(11, 15);
+        assert_lambda_node(captures, name, CallExpr, "g(a, b)", false);
+        assert_lambda_node(captures, name, CallExpr, "g(c, d)", false);
+        assert_lambda_node(captures, name, DeclRefExpr, "c", false);
+        assert_lambda_node(captures, name, DeclRefExpr, "d", false);
+        // A nested lambda: both closures are rebuilt.
+        let outer = at(15, 15);
+        assert_eq!(outer.len(), 1, "{name}: one closure of `f_nested`");
+        assert_lambda_node(outer, name, LambdaExpr, "[a](int x) { return g(a, x); }", false);
+        assert_lambda_node(outer, name, CallExpr, "g(a, x)", false);
+        assert_lambda_node(outer, name, DeclRefExpr, "x", false);
+        let inner = at(15, 41);
+        assert_eq!(inner.len(), 1, "{name}: the inner closure rebuilt once");
+        assert_lambda_node(inner, name, CallExpr, "g(a, x)", false);
+        assert_lambda_node(inner, name, DeclRefExpr, "a", false);
+        // A member function of a class template.
+        assert_lambda_node(at(19, 36), name, CallExpr, "g(a, b)", false);
+        // A discarded `if constexpr` branch: no closure is rebuilt; the kept
+        // branch's is.
+        assert_eq!(lambdas[&(24, 17)].0, 1, "{name}: a discarded lambda is not instantiated");
+        assert_lambda_node(at(26, 17), name, CallExpr, "g(b, a)", false);
+        // A default member initializer of a class template.
+        assert_lambda_node(at(31, 24), name, CallExpr, "g(a, b)", false);
+        assert_lambda_node(at(31, 24), name, DeclRefExpr, "a", false);
+
+        // The rebuilt `a` and `b` of the repro name the parameters of the
+        // instantiated closure's call operator.
+        let (pat, inst) = {
+            let mut ls = (1..=ast.exprs.lambdas.len())
+                .map(|i| kiln_ast::ids::LambdaId::new(u32::try_from(i).unwrap()))
+                .filter(|&l| {
+                    p.sm.line_col(ast.exprs.lambdas.get(l).lbracket).map(|lc| lc.line) == Some(5)
+                });
+            (ls.next().unwrap(), ls.next().unwrap())
+        };
+        for (l, other) in [(pat, inst), (inst, pat)] {
+            let data = ast.exprs.lambdas.get(l);
+            let op = data.call_op.unwrap();
+            let params: Vec<kiln_ast::DeclId> = ast
+                .lists
+                .iter::<kiln_ast::DeclId>(ast.decls.function(op).unwrap().params)
+                .collect();
+            let other_op = ast.exprs.lambdas.get(other).call_op.unwrap();
+            let other_params: Vec<kiln_ast::DeclId> = ast
+                .lists
+                .iter::<kiln_ast::DeclId>(ast.decls.function(other_op).unwrap().params)
+                .collect();
+            assert_eq!(params.len(), 2);
+            assert!(params.iter().all(|x| !other_params.contains(x)), "{name}: own parameters");
+            let refs: Vec<_> = body_exprs(ast, data.body.unwrap())
+                .into_iter()
+                .filter(|&e| ast.exprs.get(e).kind() == DeclRefExpr)
+                .map(|e| ast.exprs.decl(e))
+                .filter(|d| ast.decls.get(*d).kind() == kiln_ast::decl::DeclKind::ParmVar)
+                .collect();
+            assert_eq!(refs, params, "{name}: `a`, `b` name the call operator's parameters");
+        }
+    }
+}
