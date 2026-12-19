@@ -15,6 +15,11 @@
 //!
 //! Unarmed, every floor is 0: no row is below it, and the choke point is
 //! one load and one compare.
+#![expect(
+    clippy::inline_always,
+    reason = "the choke point is on every in-place write: one load and one compare, inlined into \
+              each writer (WP-5444's cost line)"
+)]
 
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -232,7 +237,7 @@ impl WrittenRefs {
     /// dropped by the rollback of the tentative parse
     /// ([`Self::truncate`]), the per-specialization rows are marked dead,
     /// the keys removed. Disarms the cut.
-    pub fn apply_cut(&mut self, c: RefCut) {
+    pub fn apply_cut(&mut self, c: &RefCut) {
         let take = |a: &mut AtomicU32| std::mem::take(a.get_mut()) as usize;
         let floors = &mut self.cut;
         let (rows, token_less, specs, keys) = (

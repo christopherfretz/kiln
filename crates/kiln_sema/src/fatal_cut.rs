@@ -165,7 +165,7 @@ impl Sema<'_, '_> {
         } = *cut;
         let ast = &mut self.ast;
         let decls = refs.decls();
-        ast.written_refs.apply_cut(refs);
+        ast.written_refs.apply_cut(&refs);
         decl_extents.drop_unfinished();
         ast.decl_extents = decl_extents;
         ast.clause_extents = clause_extents;
