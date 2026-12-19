@@ -8,6 +8,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -107,10 +108,10 @@ fn has_row(rows: &[Row], file: &str, name: &str) -> bool {
 fn many_errors() -> String {
     let mut t = String::new();
     for i in 1..=25 {
-        t.push_str(&format!("int base_{i} = {i};\n"));
+        writeln!(t, "int base_{i} = {i};").unwrap();
     }
     for i in 1..=25 {
-        t.push_str(&format!("int ok_{i} = base_{i};\nint bad_{i} = gone_{i};\n"));
+        writeln!(t, "int ok_{i} = base_{i};\nint bad_{i} = gone_{i};").unwrap();
     }
     t
 }
@@ -378,7 +379,7 @@ fn parser_stack_guard_is_a_fatal_there() {
     for (n, m) in [("100", "10"), ("1000", "100"), ("10000", "1000")] {
         let o = format!("O{m} ").repeat(10);
         let c = format!("C{m} ").repeat(10);
-        text.push_str(&format!("#define O{n} {o}\n#define C{n} {c}\n"));
+        writeln!(text, "#define O{n} {o}\n#define C{n} {c}").unwrap();
     }
     text.push_str("#define O50000 O10000 O10000 O10000 O10000 O10000\n");
     text.push_str("#define C50000 C10000 C10000 C10000 C10000 C10000\n");
