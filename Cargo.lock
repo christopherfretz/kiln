@@ -82,6 +82,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiln_entry_cost"
+version = "1.4.0"
+dependencies = [
+ "kiln_driver",
+ "kiln_pp",
+ "kiln_source",
+]
+
+[[package]]
 name = "kiln_lex"
 version = "1.4.0"
 dependencies = [

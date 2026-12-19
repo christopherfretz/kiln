@@ -1,0 +1,20 @@
+# Entry cost
+
+`kiln-entry-cost` measures one parse through the library entry per
+recording option (written references, the preprocessing record, header
+lookups, all three, with an eager or a lazy overlay, and the two-parse
+pattern), with the CLI driver's PCH and `import std` cache paths as the
+reference for what the entry does without (WP-5446). The contract is
+`spec/bench.md` "Entry cost"; the last recorded table is
+[results.md](results.md).
+
+```
+cargo build --release -p kiln_driver --bin kiln -p kiln_entry_cost
+target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <dir>
+```
+
+`<list>` is a local command list (never committed: it names a corpus
+outside the repository); `kiln-entry-cost` with no arguments prints its
+format. Run it on a quiet host: every measurement is one process, rows
+run in rounds (`--runs`, default 3) and the table holds the medians.
+`--only <unit,...>` and `--rows <row,...>` narrow a run.

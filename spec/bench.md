@@ -871,6 +871,80 @@ never-crash verdicts, the same count line, then
 `external: compile time S.SSs in total, largest peak RSS M.M MiB`.
 Nothing from `<dir>` is written; `-v` adds the failing cases' paths.
 
+## Entry cost
+
+`bench/entry-cost` (the `kiln_entry_cost` package, binary
+`kiln-entry-cost`; WP-5446) measures what one parse through the library
+entry (spec/driver.md "Front-end library entry") costs per recording
+option, with the CLI driver's precompiled-header and `import std` paths
+beside it as the reference for what the entry does without. It is not an
+entry group: `cargo xtask bench` finds no `.cpp` there, and the harness is
+run by hand, from a release build, on a quiet host:
+
+```
+cargo build --release -p kiln_driver --bin kiln -p kiln_entry_cost
+target/release/kiln-entry-cost run <list> --kiln target/release/kiln --scratch <dir>
+```
+
+- **Inputs.** `<list>` is a local command list, never committed (it holds
+  the paths of a corpus outside the repository). One block per unit:
+  `unit <name>`, `dir <working directory>`, `argv0 <program name>`
+  (`clang++-19` infers `-fclang-compat=19`, as the executable's name does),
+  `edit <header>` (the header the overlay rows edit), `prefix` (measure a
+  PCH of the unit's leading `#include` block), `std` (the unit imports
+  `std`), and `cmd <words>` (the `-fsyntax-only` command line after the
+  program name, its last word the input). Relative paths are relative to
+  the list.
+- **Entry rows.** Each differs from `plain` (no option) only in what its
+  name says: `refs` (`written_refs`), `pp-structure` / `pp-full`
+  (`pp_record` with that scope), `lookups` (`record_lookups`, which also
+  records directives), `all` (the three, the record `Full`);
+  `all+overlay` (`all` with an overlay replacing the edited header, eagerly:
+  the header's bytes with a comment line appended, so the parse is the
+  same); `all+lazy` (`all` with a lazy loader, `Overlay::replace_with`,
+  for every file the unit reads except its input, the edited header's
+  yielding the edit; the row reports how many loaders fired of how many
+  were registered); `all+2parse` (`all+overlay`, then every file that parse
+  read from disk is read into a second overlay with the edit and `all` is
+  parsed again over it: what a caller does today when the unit read files
+  it had not loaded; one process, both parses). `std` units add
+  `std-seeded` and `std-seeded+refs` (below).
+- **CLI rows.** `cli` (the unit's command), `cli+refs`
+  (`-fkiln-written-refs`); `prefix` units add `cli-include` (`-include` of
+  the prefix header), `cli-pch` (`-include-pch` of a PCH built from it
+  with the unit's flags, unmeasured), and both with `-fkiln-written-refs`
+  (the PCH built with it). A pair differs only in the PCH.
+- **`import std`.** A `std` unit's rows get `-fmodules-cache-path=` of a
+  cache of the harness's own. The CLI fills one cache with refs off and
+  one with refs on, unmeasured, and its rows hit them. The entry's cache
+  is read-only and its key names the executable (spec/driver.md "Module
+  cache"), so the program that links the entry never hits the CLI's
+  entries: the entry rows miss and build `std` in process. The two
+  `std-seeded` rows copy the CLI's module file into the key the harness's
+  own entry asks for (from `-v`'s remark), as a caller sharing the cache
+  would, and are what cache reuse would give the entry at most.
+- **Measurement.** Before measuring, each unit is prepared (the files it
+  reads, by an unmeasured `all` parse; its PCHs; its caches). Then every
+  row of every unit runs once per round (`--runs`, default 3), each run
+  one process under GNU `time`: wall clock measured by the harness around
+  the process, CPU as `%U + %S`, peak RSS as `%M`. An entry row's process
+  is the harness itself (`one`), which also reports the time inside the
+  process (`parse ms`: building the overlay and the parse, both parses
+  for `all+2parse`) and the counts: written-reference entries and live
+  per-specialization rows, expansions and inclusions of the record, header
+  lookups, files read (disk or overlay) and their bytes, files overlaid.
+  The table holds the median of the rounds per figure and the first
+  round's counts, with a note when counts differ between rounds or a run
+  failed. Before each unit of each round the harness waits until no
+  `rustc` runs and logs the load average.
+- **Detail.** The preparing parse also attributes the `all` row's
+  written-reference entries and expansions (by the file their spelling is
+  in) and the files' bytes to three groups: the input, the edited header,
+  and the rest: what a filter to the edited files could drop at most.
+- **Output.** `<dir>/samples.tsv` (every run) and `<dir>/table.md` (the
+  medians, the detail lines, the load log). A recorded table, with its
+  date, commit and host load, is `bench/entry-cost/results.md`.
+
 ## Tests backing this spec
 
 - `xtask/src/util/{json,header,process}.rs`: JSON round-trip, foreign and
