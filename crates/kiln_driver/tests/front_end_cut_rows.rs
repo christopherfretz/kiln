@@ -336,6 +336,7 @@ fn error_limit_in_an_open_class_drops_its_late_rows() {
     let c = r.unit_end.cut_short().unwrap();
     assert_eq!(c.cause, CutCause::ErrorLimit { error: DiagId::sema_unknown_typename });
     check_open_class(&r, &main, &text);
+    kept_rows_match_twin(&[("main.cpp", &text)], &[], Some(1));
 }
 
 /// A fatal preprocessor error inside the class (an `#include` not found):
@@ -349,6 +350,7 @@ fn fatal_include_in_an_open_class_drops_its_late_rows() {
     let c = r.unit_end.cut_short().unwrap();
     assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
     check_open_class(&r, &main, &text);
+    kept_rows_match_twin(&[("main.cpp", &text)], &[], None);
 }
 
 /// A function body open at the fatal error: its end action completes the
@@ -368,6 +370,7 @@ fn construct_open_at_the_cut_records_nothing_at_its_end() {
     assert!(t.has_extent("kept_l"), "{t:#?}");
     assert!(!t.has_extent("f"), "{t:#?}");
     assert!(t.within(&main, offset(text, "  return")..u32::MAX).is_empty(), "{t:#?}");
+    kept_rows_match_twin(&[("main.cpp", text)], &[], Some(1));
 }
 
 /// (i) The cut inside an included header: the includer's rows before the
@@ -389,6 +392,7 @@ fn cut_inside_a_header_keeps_the_rows_before_it_in_both_files() {
         assert!(t.has("refs", &h, span(&h_text, "int h_v = g_v")), "{t:#?}");
         assert!(t.within(&h, offset(&h_text, "int h_after")..u32::MAX).is_empty(), "{t:#?}");
         assert!(t.within(&main, offset(text, "int after_v")..u32::MAX).is_empty(), "{t:#?}");
+        kept_rows_match_twin(&[("main.cpp", text), ("h.h", &h_text)], &[], limit);
     }
 }
 
@@ -409,6 +413,7 @@ fn cut_after_a_header_entered_twice_keeps_both_entries() {
     assert_eq!(in_h, 2, "{t:#?}");
     assert!(t.has("refs", &main, span(text, "int late_l = g_v")), "{t:#?}");
     assert!(t.within(&main, offset(text, "  int after_l")..u32::MAX).is_empty(), "{t:#?}");
+    kept_rows_match_twin(&[("main.cpp", text), ("h.h", "  g_v++;\n")], &[], Some(1));
 }
 
 /// (iii) Read ahead before the fatal error, parsed after it: the
@@ -429,6 +434,7 @@ fn rows_of_tokens_read_ahead_of_the_cut_are_dropped() {
     assert!(t.has("refs", &main, span(text, "  T(x_v);")), "the first statement: {t:#?}");
     let second = offset(text, "  T(x_v)\n");
     assert!(t.within(&main, second..u32::MAX).is_empty(), "{t:#?}");
+    kept_rows_match_twin(&[("main.cpp", text)], &[], None);
 }
 
 /// The one preprocessor exception: the item that raised a fatal error
@@ -448,6 +454,7 @@ fn the_item_that_raised_the_fatal_keeps_its_preprocessor_rows() {
     assert_eq!(t.weak, ["w_a"]);
     assert!(t.has_ref(&main, "w_a"));
     assert!(!t.has_ref(&main, "w_b"));
+    kept_rows_match_twin(&[("main.cpp", text)], &[], None);
 }
 
 /// Self-contained inputs that run to their end, with and without errors.
@@ -615,6 +622,7 @@ fn late_part_before_the_fatal_error_has_no_row() {
         assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_unknown_typename), "{late}");
         let within = r.value.as_ref().unwrap().within(&main, at.clone());
         assert!(within.is_empty(), "{late}: {within:#?}");
+        kept_rows_match_twin(&[("main.cpp", &text)], &["-Wfatal-errors"], Some(0));
         // The default limit: 19 errors before the class, `gone_t` the 20th.
         let mut limited = String::new();
         for i in 1..=19 {
@@ -629,6 +637,7 @@ fn late_part_before_the_fatal_error_has_no_row() {
         let at = at.start + prefix..at.end + prefix;
         let within = r.value.as_ref().unwrap().within(&main, at);
         assert!(within.is_empty(), "{late}: {within:#?}");
+        kept_rows_match_twin(&[("limited.cpp", &limited)], &[], None);
     }
 }
 
@@ -653,6 +662,7 @@ fn rows_are_kept_by_recording_time_not_by_position() {
     assert!(t.has_ref(&main, "a"));
     assert!(t.within(&main, offset(text, "int c")..u32::MAX).is_empty(), "{t:#?}");
     assert!(t.within(&h, 0..u32::MAX).is_empty(), "{t:#?}");
+    kept_rows_match_twin(&[("main.cpp", text), ("h.h", "#include \"nope.h\"\n")], &[], None);
 }
 
 /// WP-5444's first review, finding 3: a cut in the parse cuts
@@ -675,6 +685,7 @@ fn every_cut_in_the_parse_cuts_instantiation() {
     let r = run_front_end("kiln++", &words(&twin), options(None), specs).unwrap();
     assert!(r.unit_end.is_complete(), "{:?}", r.unit_end);
     assert_eq!(r.value, Some(1));
+    kept_rows_match_twin(&[("main.cpp", text)], &[], None);
 }
 
 /// A fatal error raised by Sema inside a member body parsed when its
@@ -701,6 +712,7 @@ fn fatal_error_in_a_replayed_body_drops_the_rest_of_it() {
     assert!(t.within(&main, span(&text, late)).is_empty(), "{t:#?}");
     assert!(t.within(&main, offset(&text, "int after")..u32::MAX).is_empty(), "{t:#?}");
     assert!(t.has_extent("g_v"), "the row before: {t:#?}");
+    kept_rows_match_twin(&[("main.cpp", &text)], &["-Wfatal-errors"], Some(0));
 }
 
 /// The command line never cuts (`ParseOptions::cut_at_fatal` is the
@@ -763,9 +775,8 @@ struct RefRow {
     entity: Option<(u32, bool)>,
 }
 
-/// The written-reference rows of the main file, and the number of live
-/// per-specialization rows.
-fn ref_rows(fe: &FrontEnd<'_, '_>) -> (Vec<RefRow>, usize) {
+/// The written-reference rows of the main file.
+fn ref_rows(fe: &FrontEnd<'_, '_>) -> Vec<RefRow> {
     let (ast, sm) = (fe.ast, fe.sm);
     let main = fe.main_file.map(|f| sm.file_name(f).to_owned()).unwrap_or_default();
     let decl_at = |d: DeclId| place(sm, ast.decls.get(d).loc()).map_or(u32::MAX, |(_, o)| o);
@@ -779,18 +790,321 @@ fn ref_rows(fe: &FrontEnd<'_, '_>) -> (Vec<RefRow>, usize) {
             Some(p) => (decl_at(p), true),
             None => (decl_at(e), false),
         });
-        rows.push(RefRow {
-            offset,
-            text: sm.span_text(r.range).unwrap_or_default().to_owned(),
-            entity,
-        });
+        let text = sm.span_text(r.range).unwrap_or_default().to_owned();
+        rows.push(RefRow { offset, text, entity });
     }
-    (rows, ast.written_refs.specs().count())
+    rows
 }
 
-/// Runs `cl` with every table on, reading [`ref_rows`].
-fn run_rows(cl: &[&str], limit: Option<u32>) -> FrontEndReport<(Vec<RefRow>, usize)> {
+/// Runs `cl` (after `-std=c++26 -fsyntax-only`) with every table on,
+/// reading [`ref_rows`].
+fn run_rows(cl: &[&str], limit: Option<u32>) -> FrontEndReport<Vec<RefRow>> {
     let mut words = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
     words.extend(cl.iter().map(|&w| w.to_owned()));
     run_front_end("kiln++", &words, options(limit), ref_rows).unwrap()
+}
+
+/// The row of `rows` at `offset` spelling `text`.
+fn row_at<'a>(rows: &'a [RefRow], offset: u32, text: &str) -> Option<&'a RefRow> {
+    rows.iter().find(|r| r.offset == offset && r.text == text)
+}
+
+/// Every row of the written-reference table, field by field: each entry
+/// with its side data, by id; the live per-specialization rows and the
+/// keys, by id.
+#[derive(Debug, Default)]
+struct AllRows {
+    refs: Vec<String>,
+    specs: Vec<(usize, String)>,
+    keys: Vec<String>,
+}
+
+fn all_rows(fe: &FrontEnd<'_, '_>) -> AllRows {
+    let w = &fe.ast.written_refs;
+    let refs = w
+        .iter()
+        .map(|(id, r)| {
+            format!(
+                "{id:?} {r:?} declared={:?} companion={} failed={} lead={:?} udir={:?} \
+                 path={:?} routes={:?} flags={} found={:?} adl={:?} mark={:?} search={:?} \
+                 tid={:?} holders={:?}",
+                w.declared(id),
+                w.is_dtor_companion(id),
+                w.is_failed_unqual_member_call(id),
+                w.lead(id),
+                w.using_directive(id),
+                w.ref_udir_path_status(id),
+                w.routes(id),
+                w.route_flags(id),
+                w.found_at_definition(id),
+                w.adl_set(id),
+                w.mark_of(id),
+                w.search(id),
+                w.template_id_recognition(id),
+                w.holders(id),
+            )
+        })
+        .collect();
+    let specs = w.specs().map(|(id, r)| (id.index(), format!("{r:?}"))).collect();
+    let keys = w.subst_keys().map(|(id, k)| format!("{id:?} {k:?}")).collect();
+    AllRows { refs, specs, keys }
+}
+
+/// The property of the cut (spec/parse.md §2.9): every row a cut unit
+/// keeps equals, field by field, the row of the same id in its twin, the
+/// same text that does not stop (the missing headers exist, no
+/// `-Wfatal-errors`, no error limit). `files` are written into a
+/// directory of their own for each unit, the first is the main file;
+/// `cl` holds the flags. Returns the rows the cut unit keeps and the
+/// twin's.
+fn kept_rows_match_twin(files: &[(&str, &str)], cl: &[&str], limit: Option<u32>) -> (usize, usize) {
+    let unit = |twin: bool| {
+        let s = Scratch::new(if twin { "cut-rows-twin" } else { "cut-rows-cut" });
+        let paths: Vec<String> = files.iter().map(|&(n, t)| s.write(n, t)).collect();
+        let mut words = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
+        let mut limit = limit;
+        if twin {
+            if !files.iter().any(|&(n, _)| n == "nope.h") {
+                s.write("nope.h", "");
+            }
+            limit = Some(0);
+        }
+        words.extend(cl.iter().filter(|&&w| !twin || w != "-Wfatal-errors").map(|&w| w.to_owned()));
+        words.push(paths[0].clone());
+        run_front_end("kiln++", &words, options(limit), all_rows).unwrap()
+    };
+    let (cut, twin) = (unit(false), unit(true));
+    assert!(cut.unit_end.cut_short().is_some(), "{:?}", cut.unit_end);
+    assert!(twin.unit_end.is_complete(), "the twin: {:?}", twin.unit_end);
+    let (cut, twin) = (cut.value.unwrap(), twin.value.unwrap());
+    assert!(cut.refs.len() <= twin.refs.len());
+    for (kept, theirs) in cut.refs.iter().zip(&twin.refs) {
+        assert_eq!(kept, theirs, "a kept row differs from its twin's");
+    }
+    for (id, kept) in &cut.specs {
+        let theirs = twin.specs.iter().find(|(t, _)| t == id).map(|(_, r)| r);
+        assert_eq!(Some(kept), theirs, "a kept per-specialization row differs from its twin's");
+    }
+    for (kept, theirs) in cut.keys.iter().zip(&twin.keys) {
+        assert_eq!(kept, theirs, "a kept key differs from its twin's");
+    }
+    assert!(cut.keys.len() <= twin.keys.len());
+    (cut.refs.len(), twin.refs.len())
+}
+
+/// The overloaded `f` of WP-5444's second review, finding 4.
+const F4: &str = "template <class T> void f(T) {}\nvoid f(long) {}\n\
+                  [[deprecated]] int dep = 0;\nvoid g() { f(dep); }\n";
+
+/// WP-5444's second review, finding 4: the callee `f` awaits overload
+/// resolution when the fatal error is raised at `dep`; the call is
+/// resolved after it, with the semantics after a fatal error (`f(long)`).
+/// The row was not complete at the fatal error: it is not kept. The twin
+/// (no fatal error) names `f<int>`. Both routes: `-Wfatal-errors`, and an
+/// error limit of 1 reached at `dep`.
+#[test]
+fn callee_resolved_after_the_fatal_error_is_dropped() {
+    let s = Scratch::new("cut-rows-f4");
+    for (prefix, cl, limit) in [
+        ("", &["-Werror=deprecated-declarations", "-Wfatal-errors"][..], Some(0)),
+        ("int e0 = gone0;\n", &["-Werror=deprecated-declarations"][..], Some(1)),
+    ] {
+        let text = format!("{prefix}{F4}");
+        let main = s.write("f4.cpp", &text);
+        let (at_f, at_dep) = (offset(&text, "f(dep)"), offset(&text, "dep)"));
+        let mut words = cl.to_vec();
+        words.push(&main);
+        let r = run_rows(&words, limit);
+        let c = r.unit_end.cut_short().unwrap();
+        let expected = if prefix.is_empty() {
+            CutCause::Fatal(DiagId::sema_deprecated)
+        } else {
+            CutCause::ErrorLimit { error: DiagId::sema_deprecated }
+        };
+        assert_eq!(c.cause, expected);
+        let CutPoint::At(at) = &c.at else { panic!("{c:?}") };
+        assert_eq!(at.offset, at_dep);
+        let rows = r.value.unwrap();
+        assert_eq!(row_at(&rows, at_f, "f"), None, "{rows:#?}");
+        assert!(rows.iter().all(|r| r.offset < at_f), "{rows:#?}");
+        // The twin names the specialization of the template.
+        let twin = run_rows(&[cl[0], &main], Some(0));
+        assert!(twin.unit_end.is_complete(), "{:?}", twin.unit_end);
+        let rows = twin.value.unwrap();
+        let pattern = offset(&text, "f(T)");
+        assert_eq!(row_at(&rows, at_f, "f").unwrap().entity, Some((pattern, true)), "{rows:#?}");
+        kept_rows_match_twin(&[("f4.cpp", &text)], cl, limit);
+    }
+}
+
+/// A callee awaiting overload resolution at the fatal error and never
+/// resolved after it (the error limit is reached in its argument): not
+/// complete at the fatal error, not kept.
+#[test]
+fn callee_awaiting_resolution_at_the_fatal_error_is_dropped() {
+    let s = Scratch::new("cut-rows-awaiting");
+    let mut text = String::new();
+    for i in 1..=19 {
+        writeln!(text, "int e{i} = gone{i};").unwrap();
+    }
+    text.push_str("template <class T> void f(T) {}\nvoid f(long) {}\nvoid g() { f(gone20); }\n");
+    let main = s.write("main.cpp", &text);
+    let r = run_rows(&[&main], None);
+    let c = r.unit_end.cut_short().unwrap();
+    assert_eq!(c.cause, CutCause::ErrorLimit { error: DiagId::sema_undeclared_var_use });
+    let rows = r.value.unwrap();
+    assert_eq!(row_at(&rows, offset(&text, "f(gone20)"), "f"), None, "{rows:#?}");
+    assert!(row_at(&rows, offset(&text, "gone19"), "gone19").is_some(), "{rows:#?}");
+    kept_rows_match_twin(&[("main.cpp", &text)], &[], None);
+}
+
+/// A template callee recorded as dependent before its arguments, and
+/// resolved at the definition once they are not: at the fatal error
+/// raised in its arguments its call is open, so the row is not kept
+/// (both routes, and a fatal `#include` between the arguments). A
+/// dependent call closed before the fatal error in the same unit is
+/// complete: kept, and equal to the twin's.
+#[test]
+fn dependent_callee_of_a_call_open_at_the_fatal_error_is_dropped() {
+    let s = Scratch::new("cut-rows-open-call");
+    let head = "template <class T> void f(T) {}\nvoid f(long) {}\n\
+                [[deprecated]] int dep = 0;\ntemplate <class T> void h(T t) { f(t); }\n";
+    let cases = [
+        ("", "f(dep)", &["-Werror=deprecated-declarations", "-Wfatal-errors"][..], Some(0)),
+        ("int e0 = gone0;\n", "f(dep)", &["-Werror=deprecated-declarations"][..], Some(1)),
+        ("", "f(\n#include \"nope.h\"\n1)", &[][..], None),
+    ];
+    for (prefix, call, cl, limit) in cases {
+        let text = format!("{prefix}{head}template <class T> void g(T) {{ {call}; }}\nint z;\n");
+        let main = s.write("main.cpp", &text);
+        let mut words = cl.to_vec();
+        words.push(&main);
+        let r = run_rows(&words, limit);
+        assert!(r.unit_end.cut_short().is_some(), "{call}: {:?}", r.unit_end);
+        let rows = r.value.unwrap();
+        let (at_h, at_g) = (offset(&text, "f(t)"), offset(&text, call));
+        assert_eq!(row_at(&rows, at_g, "f"), None, "{call}: {rows:#?}");
+        // The dependent call closed before the fatal error.
+        let closed = row_at(&rows, at_h, "f").unwrap_or_else(|| panic!("{call}: {rows:#?}"));
+        assert_eq!(closed.entity, None, "{call}");
+        // The twin resolves the open call's callee at the definition.
+        let twin = s.write("twin.cpp", &text.replace("#include \"nope.h\"", "                 "));
+        let mut words: Vec<&str> = cl.iter().copied().filter(|&w| w != "-Wfatal-errors").collect();
+        words.push(&twin);
+        let r = run_rows(&words, Some(0));
+        assert!(r.unit_end.is_complete(), "{call}: {:?}", r.unit_end);
+        let rows = r.value.unwrap();
+        let pattern = offset(&text, "f(T)");
+        let resolved = row_at(&rows, at_g, "f").unwrap_or_else(|| panic!("{call}: {rows:#?}"));
+        assert_eq!(resolved.entity, Some((pattern, true)), "{call}");
+        assert_eq!(row_at(&rows, at_h, "f"), Some(closed), "{call}");
+        kept_rows_match_twin(&[("main.cpp", &text)], cl, limit);
+    }
+}
+
+/// A row written in place after the fatal error by the end of the
+/// declaration open at it: the mem-initializer-id `m` gets its member when
+/// its initializer is done (`set_target`), and the declaration claims its
+/// rows at its end. No row of the constructor's definition is kept; the
+/// twin names `S::m`.
+#[test]
+fn rows_of_a_declaration_open_at_the_fatal_error_are_dropped() {
+    let s = Scratch::new("cut-rows-mem-init");
+    let text = "struct S { int m; S(); };\n[[deprecated]] int dep = 0;\nS::S() : m(dep) {}\n";
+    let cl = ["-Werror=deprecated-declarations", "-Wfatal-errors"];
+    let main = s.write("main.cpp", text);
+    let r = run_rows(&[cl[0], cl[1], &main], Some(0));
+    let c = r.unit_end.cut_short().unwrap();
+    assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_deprecated));
+    let rows = r.value.unwrap();
+    let def = offset(text, "S::S()");
+    assert!(rows.iter().all(|r| r.offset < def), "{rows:#?}");
+    let r = run_rows(&[cl[0], &main], Some(0));
+    assert!(r.unit_end.is_complete(), "{:?}", r.unit_end);
+    let rows = r.value.unwrap();
+    let m = row_at(&rows, offset(text, "m(dep)"), "m").unwrap();
+    assert_eq!(m.entity, Some((offset(text, "m; S()"), false)));
+    kept_rows_match_twin(&[("main.cpp", text)], &cl, Some(0));
+}
+
+/// A function template-id re-pointed at its target after the fatal error
+/// (the constructor's overload resolution converts `f<int>` once the
+/// arguments are done): not complete at the fatal error, not kept. The
+/// twin names `f<int>`.
+#[test]
+fn template_id_re_pointed_after_the_fatal_error_is_dropped() {
+    let s = Scratch::new("cut-rows-repoint");
+    let text = "template <class T> void f(T) {}\nvoid f(long) {}\n[[deprecated]] int dep = 0;\n\
+                struct P { P(void (*)(int), int); };\nP p(f<int>, dep);\n";
+    let cl = ["-Werror=deprecated-declarations", "-Wfatal-errors"];
+    let main = s.write("main.cpp", text);
+    let at = offset(text, "f<int>, dep");
+    let r = run_rows(&[cl[0], cl[1], &main], Some(0));
+    assert!(r.unit_end.cut_short().is_some(), "{:?}", r.unit_end);
+    let rows = r.value.unwrap();
+    assert_eq!(row_at(&rows, at, "f"), None, "{rows:#?}");
+    assert!(row_at(&rows, offset(text, "P p("), "P").is_some(), "{rows:#?}");
+    let r = run_rows(&[cl[0], &main], Some(0));
+    let rows = r.value.unwrap();
+    assert_eq!(row_at(&rows, at, "f").unwrap().entity, Some((offset(text, "f(T)"), true)));
+    kept_rows_match_twin(&[("main.cpp", text)], &cl, Some(0));
+}
+
+/// A fatal error raised in an instantiation at the end of the unit: the
+/// rows and per-specialization rows recorded before it are kept, equal
+/// to the twin's.
+#[test]
+fn fatal_error_in_an_instantiation_keeps_the_rows_before_it() {
+    let text = "void helper(int);\ntemplate <class T> void f(T t) { helper(t); t.gone(); helper(t); }\n\
+                int x = (f(1), 0);\n";
+    let (kept, twin) = kept_rows_match_twin(&[("main.cpp", text)], &["-Wfatal-errors"], Some(0));
+    assert!(kept > 0 && kept <= twin, "{kept} {twin}");
+}
+
+/// A namespace open at the fatal error: its header is recorded before its
+/// body and its row at its close, so neither is kept; the declarations
+/// completed in it before the fatal error keep theirs.
+#[test]
+fn namespace_open_at_the_fatal_error_has_no_header() {
+    let s = Scratch::new("cut-rows-namespace");
+    // `x2`'s end action reads the token after it, raising the fatal
+    // error: it is not complete then.
+    let text = "int a;\nnamespace N {\nint x;\nint x2;\n#include \"nope.h\"\nint y;\n}\n";
+    let main = s.write("main.cpp", text);
+    let heads = |fe: &FrontEnd<'_, '_>| {
+        let n = fe.ast.decls.ids().find(|&d| name_of(fe.ast, d) == "N").unwrap();
+        (fe.ast.decl_extents.namespace_head(n).is_some(), fe.ast.decl_extent(n).is_some())
+    };
+    let words = |m: &str| ["-std=c++26", "-fsyntax-only", m].map(str::to_owned);
+    let r = run_front_end("kiln++", &words(&main), options(None), heads).unwrap();
+    assert!(r.unit_end.cut_short().is_some(), "{:?}", r.unit_end);
+    assert_eq!(r.value, Some((false, false)));
+    let t = run(&main, None).value.unwrap();
+    assert!(t.has_extent("x") && !t.has_extent("x2") && !t.has_extent("y"), "{t:#?}");
+    kept_rows_match_twin(&[("main.cpp", text)], &[], None);
+    let twin = s.write("twin.cpp", &text.replace("#include \"nope.h\"", "                 "));
+    let r = run_front_end("kiln++", &words(&twin), options(None), heads).unwrap();
+    assert_eq!(r.value, Some((true, true)));
+}
+
+/// The measured unit of WP-5444's third round: standard headers, a
+/// function, then an `#include` not found. Nothing is in flight at the
+/// fatal error: every row recorded before it is kept (the template
+/// callees of the headers, dependent and resolved per specialization,
+/// are complete), and each equals the twin's.
+#[test]
+fn standard_headers_then_a_fatal_include_keep_every_row_before_it() {
+    let body = "#include <vector>\n#include <string>\nint main() { std::vector<int> v; \
+                v.push_back(1); std::string s = \"x\"; return v[0] + s.size(); }\n";
+    let text = format!("{body}#include \"nope.h\"\n");
+    let (kept, twin) = kept_rows_match_twin(&[("main.cpp", &text)], &[], None);
+    // The unit without the directive records the same rows, as many.
+    let s = Scratch::new("cut-rows-std-plain");
+    let plain = s.write("main.cpp", &format!("{body}                 \n"));
+    let words = ["-std=c++26", "-fsyntax-only", &plain].map(str::to_owned);
+    let count = |fe: &FrontEnd<'_, '_>| fe.ast.written_refs.len();
+    let r = run_front_end("kiln++", &words, options(None), count).unwrap();
+    assert!(r.unit_end.is_complete(), "{:?}", r.unit_end);
+    assert_eq!(Some(kept), r.value, "kept {kept} of the twin's {twin}");
+    eprintln!("kept {kept} rows; the twin has {twin}");
 }

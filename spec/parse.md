@@ -1107,11 +1107,12 @@ the first lex in a skipped group and at a split `>>`).
     `cut_at_fatal` it is a flag test.
 - What is cut, and how (`Sema::apply_fatal_cut`):
   - the written-reference table, its rows and substitution keys and every
-    side table they index (`WrittenRefs::truncate` to the `RefMark` taken
-    at the fatal error, the tentative parse's rollback);
+    side table they index, by the rule below (`WrittenRefs::arm_cut` at
+    the fatal error, `WrittenRefs::apply_cut` at the end);
   - the declaration-extent table (§19, a copy at the fatal error, without
     the rows not completed by then: `DeclExtents::drop_unfinished`, the
-    declarations open at the fatal error);
+    declarations open at the fatal error, and the header of a namespace
+    open then, whose row is recorded at its close);
   - the clause-extent table (§27), the `__func__` table (§24), the
     odr-use records (§29.6; `invalid_unit` stays set if it was set later),
     the builtin-macro literal table (§22), `Ast::split_greaters` (so the
@@ -1125,9 +1126,40 @@ the first lex in a skipped group and at a split `>>`).
     error (the declarations past it were made after it). The arena itself
     is not cut: the AST may hold declarations built after the fatal error
     with their diagnostics dropped.
-- A kept row may still be completed after the fatal error (its role,
-  routes or found declaration set while the construct that recorded it
-  finishes); no row is added that way.
+- The rule for the written-reference table (WP-5444, third round): **a
+  row is kept only if it was complete at the fatal error**, so that no
+  in-place writer could still change it in the unit without the fatal
+  error. A row awaiting completion at the fatal error is not kept, whether
+  it is completed after it or not:
+  - a name awaiting a non-dependent overload resolution (the table's
+    pending set), and a name recorded as dependent before its call's
+    arguments whose call is still open: no call expression built by then
+    holds it (`Sema::open_dependent_calls`, one pass over the expressions
+    on the fatal error's path). A dependent name a built call holds is
+    complete: its call is resolved per specialization, never in place;
+  - a row written in place after the fatal error. Every in-place writer
+    of an existing row (`resolve`, `repoint`, `repoint_id`, `set_target`,
+    `set_role`, the side-table setters, the claims of a declaration's
+    names, the per-specialization rows' and the keys' writers) goes
+    through one choke point (`WrittenRefs::wrote` and its siblings),
+    which lowers the floor of the row's sequence to it. Unarmed, the
+    floor is 0: the choke point is one load and one compare. A debug
+    build checks, at the cut, that no row below a floor changed since the
+    fatal error (a writer past the choke point);
+  - per-specialization rows and keys recorded or committed after the
+    fatal error (their floors are their lengths then).
+  Row ids are positions, so each sequence (rows, token-less rows,
+  per-specialization rows, keys) keeps the prefix of its rows before the
+  first one not complete at the fatal error: a complete row recorded
+  after an incomplete one is dropped too. A declaration open at the fatal
+  error claims its names at its end (their enclosing declaration), so its
+  rows, and every row after them, are dropped: `S::S() : m(dep) {}`
+  with the fatal error at `dep` keeps no row of the constructor's
+  definition. A unit cut with nothing in flight keeps every row recorded
+  before the fatal error (standard headers, then a missing `#include`:
+  all of them). Each kept row equals the row of the same id in the unit
+  without the fatal error, field by field (the tests check it on every
+  cut unit).
 - The preprocessor's tables (the preprocessing record, the lookup log,
   the consulted files, the delivered tokens) are not cut: the
   preprocessor is not called after a fatal error (§2.1), except to finish

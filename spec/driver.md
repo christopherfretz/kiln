@@ -2399,7 +2399,7 @@ read ahead are parsed; each records rows with every diagnostic dropped.
 So the entry drops every row recorded after the first fatal error before
 the closure runs (spec/parse.md §2.9): **in a `CutShort` unit a row is
 present only if it was recorded before the fatal error, while every
-diagnostic was still delivered.** Recording time decides, not position:
+diagnostic was still delivered, and was complete then.** Recording time decides, not position:
 a row sited before `at` but recorded after the fatal error (a member body
 of a class left open, a statement read ahead) is dropped, and a row sited
 after `at` (in another file, or later in the same one) but recorded before
@@ -2408,14 +2408,19 @@ state at the fatal error:
 
 | table | how its rows are cut |
 |---|---|
-| written references (`fe.ast.written_refs`), with the substitution keys, marks, directive index and side tables | truncated to the mark at the fatal error (the tentative parse's rollback, `WrittenRefs::truncate`) |
+| written references (`fe.ast.written_refs`), with the substitution keys, marks, directive index and side tables | each row sequence cut before its first row not complete at the fatal error (spec/parse.md §2.9): recorded after it, awaiting an overload resolution then (a dependent name only while its call is open), or written in place after it |
 | declaration extents (`fe.ast.decl_extents`) | its state at the fatal error, without the rows not completed then (the declarations open at the fatal error) |
 | clause extents, `__func__` spans, odr-use records, builtin-macro literals, `>>` splits (so the token table's splits), non-gluing `)` | each its state at the fatal error |
 | `fe.pos_reads`, `fe.answers`, `fe.ambient_log`, `fe.ordered_pragmas` | each its state at the fatal error |
 | preprocessing record, lookup log, `consulted`, token table's tokens | not cut: the preprocessor is not called after a fatal error, except to finish the item that raised it (a missing `#include` keeps its inclusion row and its lookup) |
 
-A kept row may be completed after the fatal error by the construct that
-recorded it (its role, its routes); no row is added. A missing row says
+A row awaiting completion at the fatal error is not kept, whether the
+construct that recorded it completes it after the fatal error or not: a
+kept row is never written after it, and equals the row of the same id in
+the unit without the fatal error. Row ids are positions, so a sequence
+keeps the prefix before its first incomplete row; a declaration open at
+the fatal error claims its names at its end, so its rows and every later
+row are dropped. No row is added. A missing row says
 nothing (the site may never have been read). A present row says the site
 was read and its diagnostics were delivered, **but "row present, no
 error" is never a pass in a `CutShort` unit**: the checks that run after
