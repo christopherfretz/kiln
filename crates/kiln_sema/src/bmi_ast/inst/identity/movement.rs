@@ -344,7 +344,7 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// Returns `Unkeyable` when the declaration lacks identity evidence.
     pub fn declaration_key(&self, d: DeclId) -> Result<Box<[u8]>, DeclIdentityMoveError> {
-        encode(self.ast, d, None, Some(self)).ok_or(DeclIdentityMoveError::Unkeyable(d))
+        encode(self.ast, d, None, Some(self)).map_err(|_| DeclIdentityMoveError::Unkeyable(d))
     }
 
     /// Returns `None` if the placement walk cannot reach a decision.

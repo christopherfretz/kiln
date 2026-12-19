@@ -29,7 +29,10 @@ pub use definition_candidates::{
     DefinitionCandidate, DefinitionCandidates, DefinitionCandidatesError, OpenDefinitionLookup,
     definition_candidate_row, definition_candidates, definition_candidates_after_move,
 };
-pub use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
+pub use kiln_sema::{
+    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, UnkeyableReason, decl_identity_key,
+    decl_identity_key_or_reason,
+};
 pub mod entry;
 pub mod env;
 pub mod exact_path;
@@ -150,6 +153,8 @@ pub use using_directive_witnesses::{
     MovedDeclarations, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
 };
 pub mod version;
+mod written_ref_keys;
+pub use written_ref_keys::{NoKeyReason, RefKey, RowKeys, WrittenRefKeys, written_ref_keys};
 pub mod x86_features;
 pub mod x86_targets;
 

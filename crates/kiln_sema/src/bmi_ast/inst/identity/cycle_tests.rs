@@ -16,7 +16,7 @@ use kiln_source::{Loc, SourceManager};
 
 use super::{
     IdentityCx, MAX_CLIENT_KEY_BYTES, MAX_CLIENT_WORK_QUEUE, MAX_CLIENT_WORK_STEPS,
-    NamespaceRename, Work, decl_identity_key,
+    NamespaceRename, UnkeyableReason, Work, decl_identity_key, decl_identity_key_or_reason,
 };
 
 fn empty_ast() -> (Ast, SourceManager, Arc<Interner>) {
@@ -130,6 +130,9 @@ fn cyclic_record_parent_fails_closed() {
     cx.work.push(Work::Ent { d: first, moved: None });
     assert!(cx.run().is_none());
     assert!(cx.steps < 64, "expected active-path cycle abort, took {} steps", cx.steps);
+    assert_eq!(cx.why, None, "a cycle is no budget overrun");
+    let why = decl_identity_key_or_reason(&ast, &sm, first, None);
+    assert_eq!(why, Err(UnkeyableReason::Unsupported));
 }
 
 #[test]
@@ -155,6 +158,9 @@ fn output_byte_budget_fails_closed() {
     assert!(cx.steps < 64, "expected byte-budget abort, took {} steps", cx.steps);
     assert!(cx.peak_work < 64, "expected byte-budget abort, peak_work={}", cx.peak_work);
     assert!(cx.out.len() > MAX_CLIENT_KEY_BYTES);
+    assert_eq!(cx.why, Some(UnkeyableReason::OverBudget));
+    let why = decl_identity_key_or_reason(&ast, &sm, huge_rec, None);
+    assert_eq!(why, Err(UnkeyableReason::OverBudget));
 }
 
 #[test]
@@ -186,6 +192,7 @@ fn work_step_budget_fails_closed() {
         cx.peak_work
     );
     assert!(cx.steps > MAX_CLIENT_WORK_STEPS);
+    assert_eq!(cx.why, Some(UnkeyableReason::OverBudget));
 }
 
 #[test]
@@ -208,6 +215,7 @@ fn work_queue_budget_fails_closed() {
         cx.steps
     );
     assert!(cx.peak_work > MAX_CLIENT_WORK_QUEUE);
+    assert_eq!(cx.why, Some(UnkeyableReason::OverBudget));
 }
 
 #[test]

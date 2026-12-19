@@ -6,7 +6,7 @@ use kiln_ast::ids::{ArgListId, ListId};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 use kiln_ast::{DeclId, ExprId, QualType};
 
-use super::{IdentityCx, Work};
+use super::{IdentityCx, UnkeyableReason, Work};
 
 // Neither can occur as the leading DeclNameKind of an ordinary name.
 const LINKAGE_TYPEDEF: u8 = 0xfe;
@@ -36,10 +36,13 @@ impl IdentityCx<'_> {
         // The semantic parent already distinguishes equal enumerator
         // spellings in different classes and template specializations.
         if node.kind() != DeclKind::Enum || node.has(DeclFlags::IMPLICIT) || ast.is_scoped_enum(d) {
-            return None;
+            return self.fail(UnkeyableReason::UnnamedClass);
         }
-        let first =
-            ast.decls.members(d).find(|&m| ast.decls.get(m).kind() == DeclKind::EnumConstant)?;
+        let Some(first) =
+            ast.decls.members(d).find(|&m| ast.decls.get(m).kind() == DeclKind::EnumConstant)
+        else {
+            return self.fail(UnkeyableReason::UnnamedClass);
+        };
         let enumerator = ast.decls.get(first).name();
         enumerator.as_ident()?;
         self.out.push(FIRST_ENUMERATOR);
