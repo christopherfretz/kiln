@@ -527,14 +527,16 @@ fn module_files_refused_under_creating_or_removing_overlays() {
     assert!(text.contains("unrelated.h', which the module file 'm.pcm' cannot be checked against"));
     let prebuilt = ["-fsyntax-only", "-std=c++26", "-fprebuilt-module-path=.", "a.cpp"];
     let (value, _, id, text) = refused(&t.0, &prebuilt, creating());
-    assert_eq!((value, id), (Some(()), Some(DiagId::pp_module_file_overlay_creates)), "{text}");
+    // A fatal error of the job: the unit is cut short, its value withheld
+    // (WP-5444).
+    assert_eq!((value, id), (None, Some(DiagId::pp_module_file_overlay_creates)), "{text}");
 
     let removing = || overlay_of(&t, &[Edit::Remove("m.cppm")]);
     let (value, _, id, text) = refused(&t.0, &named, removing());
     assert_eq!((value, id), (None, Some(DiagId::drv_front_end_overlay_input)), "{text}");
     assert!(text.contains("the overlay replaces or removes 'm.cppm'"), "{text}");
     let (value, _, id, text) = refused(&t.0, &prebuilt, removing());
-    assert_eq!((value, id), (Some(()), Some(DiagId::pp_module_file_overlaid)), "{text}");
+    assert_eq!((value, id), (None, Some(DiagId::pp_module_file_overlaid)), "{text}");
 }
 
 /// An overlay with replacements only behaves as stage 1's (the edited

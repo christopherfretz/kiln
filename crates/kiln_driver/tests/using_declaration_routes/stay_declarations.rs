@@ -106,11 +106,10 @@ fn run<R: Send>(
     record: bool,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> FrontEndReport<R> {
-    run_with(dir, compat, extra, options(dir, record), f)
+    run_with(compat, extra, options(dir, record), f)
 }
 
 fn run_with<R: Send>(
-    dir: &Path,
     compat: u8,
     extra: &[&str],
     opts: FrontEndOptions,
@@ -666,7 +665,7 @@ fn answers_unknown_when_the_unit_is_incomplete() {
             std::fs::write(dir.join("main.cpp"), main).unwrap();
             let mut opts = options(&dir, record);
             opts.call_on_cut_short = call_on_cut_short;
-            run_with(&dir, compat, extra, opts, |fe| {
+            run_with(compat, extra, opts, |fe| {
                 let legacy = namespace(fe, &["legacy"]);
                 fe.first_stay_declaration(StayNominee::Decl(legacy), &set)
             })

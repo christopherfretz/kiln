@@ -162,6 +162,36 @@ fn loader_failing_under_has_include_calls_nothing() {
     assert!(ok.r.unit_end.is_complete());
 }
 
+/// A loader that fails when the closure reads its file, after the parse:
+/// the unit end is final only after the closure, so the value it returned
+/// is dropped and the unit is cut short by the overlay.
+#[test]
+fn loader_failing_while_the_closure_reads_voids_the_value() {
+    let dir = scratch::scratch("wh-late-load");
+    std::fs::write(dir.join("main.cpp"), "int x = 0;\n").unwrap();
+    std::fs::write(dir.join("late.h"), "int late;\n").unwrap();
+    let mut ov = Overlay::new();
+    let fail: kiln_source::Loader = Box::new(|| Err(std::io::Error::other("no bytes")));
+    let late = dir.join("late.h");
+    ov.replace_with(&late, fail).unwrap();
+    let words: Vec<String> = ["-std=c++26", "-fsyntax-only", "main.cpp"].map(str::to_owned).into();
+    let mut o = FrontEndOptions::default();
+    o.working_directory = Some(dir.to_path_buf());
+    o.overlay = Some(Arc::new(ov));
+    let calls = AtomicUsize::new(0);
+    let r = run_front_end("kiln++", &words, o, |fe| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(fe.unit_end, &UnitEnd::Complete, "complete when the closure starts");
+        fe.sm.load_file(&late).is_err()
+    })
+    .unwrap();
+    assert_eq!(calls.into_inner(), 1);
+    assert_eq!(r.overlay_failures.len(), 1);
+    assert_eq!(r.value, None, "the value of a unit voided by the overlay");
+    assert_eq!(r.unit_end.cut_short().map(|c| c.cause), Some(CutCause::OverlayLoad));
+    assert!(matches!(r.into_value(), Err(Withheld::CutShort(_))));
+}
+
 /// Units that a fatal error stops inside an open declaration: a parameter
 /// list (the declaration is abandoned mid-declarator, in a namespace), and
 /// a nested class complete while its enclosing class is still open. No
@@ -388,6 +418,10 @@ const UNITS: &[&str] = &[
     "template <int N> void rec() { if constexpr (N < 6) rec<N + 1>(); }\nvoid start() { rec<0>(); }\n\
      int after35 = nope35;\n",
     "int e1 = u1;\nint e2 = u2;\nint e3 = u3;\nint ok = 0;\nint e4 = u4 + ok;\n",
+    "struct M { int a; };\nM mm;\nint b1 = mm.x1;\nint b2 = mm.x2;\n\
+     void fm() { mm.y1(); mm.y2(); undeclared3(); }\n",
+    "template <class T> struct W { T t; };\nW<int> w1;\nint c1 = w1.t + q1;\nint c2 = w1.u;\n\
+     W<void> w2;\nint c3 = q3;\n",
 ];
 
 /// The insertion points of `text`: each whitespace byte not on a directive
@@ -421,6 +455,7 @@ struct Counts {
 /// at every count below and at the unit's, and the template depth from 1
 /// to 8.
 fn cut_everywhere_unit(u: usize, text: &str, n: &mut Counts) {
+    const DIRECTIVE: &str = "\n#include \"gone.h\"\n";
     let dir = scratch::scratch(&format!("wh-prop-{u}"));
     let main = dir.join("main.cpp");
     let gone = dir.join("gone.h");
@@ -433,7 +468,6 @@ fn cut_everywhere_unit(u: usize, text: &str, n: &mut Counts) {
     assert!(base.r.unit_end.is_complete(), "{ctx}: the unit itself is complete");
 
     // Loop 1: the missing `#include` everywhere.
-    const DIRECTIVE: &str = "\n#include \"gone.h\"\n";
     for i in positions(text) {
         let ctx = format!("unit {u} include at {i}");
         let edited = format!("{}{DIRECTIVE}{}", &text[..i], &text[i..]);
@@ -523,5 +557,10 @@ fn cut_everywhere() {
         n.limit_cuts,
         n.depth_cuts
     );
-    assert!(n.limit_cuts >= 10 && n.depth_cuts >= 10, "the loops cut");
+    assert!(
+        n.limit_cuts >= 10 && n.depth_cuts >= 10,
+        "the loops cut: {} {}",
+        n.limit_cuts,
+        n.depth_cuts
+    );
 }

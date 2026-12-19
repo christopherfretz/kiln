@@ -440,7 +440,9 @@ fn pch_and_module_file_inputs_refused() {
 
     let prebuilt = ["-fsyntax-only", "-std=c++26", "-fprebuilt-module-path=.", "a.cpp"];
     let (value, _, id, text) = refused(&t.0, &prebuilt, overlaid());
-    assert_eq!((value, id), (Some(()), Some(DiagId::pp_module_file_overlaid)), "{text}");
+    // A fatal error of the job: the unit is cut short, its value withheld
+    // (WP-5444).
+    assert_eq!((value, id), (None, Some(DiagId::pp_module_file_overlaid)), "{text}");
     assert!(text.contains("which the overlay replaces"), "{text}");
 
     // Another file overlaid: the module file is used.

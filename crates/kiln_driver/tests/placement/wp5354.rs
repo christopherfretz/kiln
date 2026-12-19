@@ -28,6 +28,9 @@ fn run_fixture<R: Send>(
     fe.pp_record_resolve_skipped = true;
     fe.pp_record_scope = scope;
     fe.decl_extents = true;
+    // The queries answer on a unit cut short (a missing header) too
+    // (WP-5444).
+    fe.call_on_cut_short = true;
     let argv = vec![
         "-std=c++20".to_string(),
         compat.to_string(),

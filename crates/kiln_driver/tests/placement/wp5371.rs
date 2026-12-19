@@ -77,6 +77,9 @@ fn hosted_source(
         // Resolve the resource wrapper's other #include_next to the same
         // entered system header. It needs no separate skipped-include waiver.
         opts.pp_record_resolve_skipped = true;
+        // The live missing header cuts the unit short; the query answers
+        // on it (WP-5444).
+        opts.call_on_cut_short = true;
         let argv = ["-std=c++20", compat, "-fsyntax-only"]
             .into_iter()
             .chain(include_flags.iter().copied())

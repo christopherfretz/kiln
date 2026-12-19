@@ -1003,6 +1003,9 @@ fn lookup_log(cl: &[&str], cwd: Option<&str>) -> (LookupLog, u32) {
     let mut o = quiet();
     o.record_lookups = true;
     o.working_directory = cwd.map(PathBuf::from);
+    // The log of a unit cut short too (a module file not found): the
+    // lookup log is the preprocessor's, read on such a unit (WP-5444).
+    o.call_on_cut_short = true;
     let r = run_front_end("kiln++", &argv(cl), o, |fe| fe.lookups.cloned()).unwrap();
     (r.value.flatten().expect("a lookup log"), r.errors)
 }

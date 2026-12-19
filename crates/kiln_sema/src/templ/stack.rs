@@ -1176,6 +1176,69 @@ fn is_explicit_read_owner_frame(kind: FrameKind) -> bool {
 mod tests {
     use super::*;
 
+    /// A fresh Sema over an empty unit, its depth limit `depth`, and the
+    /// records its engine delivered.
+    fn with_depth(depth: u32, f: impl FnOnce(&mut Sema<'_, '_>, &kiln_diag::DiagEngine<'_>)) {
+        use std::sync::Arc;
+        let sm = kiln_source::SourceManager::new();
+        let sink = kiln_diag::MemorySink::new();
+        let engine =
+            kiln_diag::DiagEngine::new(&sm, &kiln_diag::DiagOptions::default(), sink.clone());
+        let target = kiln_ast::types::TargetTypes::default();
+        let ast = kiln_ast::Ast::new(
+            Arc::new(kiln_source::symbol::Interner::new()),
+            kiln_ast::types::TypeContext::new(target.clone()),
+        );
+        let mut s = Sema::new(ast, &engine, target);
+        s.inst.limits.depth = depth;
+        f(&mut s, &engine);
+        let ids: Vec<_> = sink.take().iter().map(|d| d.id).collect();
+        assert_eq!(ids, [Some(DiagId::sema_template_recursion_depth)], "one fatal record");
+    }
+
+    /// WP-5444: the depth limit's fatal error reaches the engine past a
+    /// capture that holds it (a checks capture with only satisfaction
+    /// checks above it, whose held diagnostics may never be emitted), so
+    /// instantiation never stops without a fatal error.
+    #[test]
+    fn depth_fatal_passes_a_holding_capture() {
+        with_depth(0, |s, engine| {
+            let capture = s.open_capture(true);
+            let tu = s.ast.tu;
+            assert!(!s.push_inst_frame(FrameKind::ConceptCheck, tu, tu, Loc::INVALID));
+            let held = s.close_capture(capture);
+            assert!(held.diags.is_empty(), "the capture held nothing");
+            assert!(engine.has_fatal());
+            assert!(s.instantiation_has_stopped());
+            s.report_unreported_instantiation_stop();
+        });
+    }
+
+    /// WP-5444: the same past a suppressed next error.
+    #[test]
+    fn depth_fatal_passes_a_suppressed_next_error() {
+        with_depth(0, |s, engine| {
+            s.inst.suppress_next_error.set(true);
+            let tu = s.ast.tu;
+            assert!(!s.push_inst_frame(FrameKind::ConceptCheck, tu, tu, Loc::INVALID));
+            assert!(engine.has_fatal());
+        });
+    }
+
+    /// WP-5444: an instantiation stop with no fatal error on the engine is
+    /// a bug the end of the unit reports: a debug assertion, and in a
+    /// release build the fatal error, without a location.
+    #[test]
+    #[cfg_attr(debug_assertions, should_panic(expected = "instantiation stopped with no fatal"))]
+    fn unreported_instantiation_stop_is_reported() {
+        with_depth(4, |s, engine| {
+            s.inst.fatal = true;
+            assert!(!engine.has_fatal());
+            s.report_unreported_instantiation_stop();
+            assert!(engine.has_fatal());
+        });
+    }
+
     fn frame(kind: FrameKind, poi: u32) -> InstFrame {
         InstFrame {
             kind,
