@@ -190,6 +190,7 @@ pub fn placement_certificate(
     target: NsRef,
     rooted: bool,
 ) -> Result<PlacementCertificate, RequalReason> {
+    super::require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     // A namespace prefix row answers as the member it qualifies, exactly
     // as `respell_admissible` does (WP-5418).
@@ -217,6 +218,7 @@ pub fn respell_stringized_argument_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<(Vec<Symbol>, PlacementCertificate), RequalReason> {
+    super::require_layout(session.ast)?;
     let cert = stringized_argument_certificate(session, row, replaced, target, rooted)?;
     cert.admissible()?;
     let _mode = MacroMode::enter(session);
@@ -237,6 +239,7 @@ pub fn stringized_argument_certificate(
     target: NsRef,
     rooted: bool,
 ) -> Result<PlacementCertificate, RequalReason> {
+    super::require_layout(session.ast)?;
     let mut cert = placement_certificate(session, row, replaced, target, rooted)?;
     if !matches!(cert.site.place, Place::Arg { .. }) {
         return Err(RequalReason::UnsupportedForm);

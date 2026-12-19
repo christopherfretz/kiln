@@ -122,6 +122,7 @@ pub fn respell_member_declarator_admissible(
     target: NsRef,
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
+    super::require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
     let _certified = if form == MemberDeclaratorForm::Unrooted {

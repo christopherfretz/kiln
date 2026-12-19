@@ -86,6 +86,12 @@ pub struct UnplacedMember {
 }
 
 impl SplitSegmentRefusal {
+    /// The refusal of a unit whose namespace layout was declined: no
+    /// segment, opening, boundary or declaration is named.
+    pub(super) fn layout_not_recorded(reason: RequalReason) -> Self {
+        Self { segment: None, opening: None, boundary: None, decl: None, reason }
+    }
+
     pub(super) fn new(
         segment: Option<usize>,
         opening: Option<DeclId>,

@@ -759,6 +759,12 @@ pub enum NsViewError {
     /// reached by the lookup, names nothing under the view
     /// ([namespace.udecl]/1).
     UsingNamesNothing(DeclId),
+    /// The unit was parsed with its namespace layout declined
+    /// (`ParseOptions::ns_layout` off, spec/ast.md §4.3.1 "Declined
+    /// layout", WP-5457): no namespace view is answered on it. Every view
+    /// entry returns this before it reads its arguments; it says nothing
+    /// about the source.
+    LayoutNotRecorded,
 }
 
 impl std::fmt::Display for NsViewError {
@@ -848,11 +854,27 @@ impl std::fmt::Display for NsViewError {
                 "using-declaration {} names nothing under the view (ill-formed)",
                 d.index()
             ),
+            NsViewError::LayoutNotRecorded => {
+                write!(f, "the unit was parsed without its namespace layout")
+            }
         }
     }
 }
 
 impl std::error::Error for NsViewError {}
+
+/// [`NsViewError::LayoutNotRecorded`] when `ast` was parsed with its
+/// namespace layout declined (WP-5457): the first check of every
+/// namespace-view entry.
+///
+/// # Errors
+/// The unit's layout was declined.
+pub(crate) fn require_layout(ast: &Ast) -> Result<(), NsViewError> {
+    if ast.written_refs.ns_layout_declined() {
+        return Err(NsViewError::LayoutNotRecorded);
+    }
+    Ok(())
+}
 
 /// What a using-declaration found by a lookup brings in, under the view.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1017,6 +1039,7 @@ pub fn lookup_in_namespace(
     name: DeclName,
     cf: &NsCounterfactual<'_>,
 ) -> Result<NsLookup, NsViewError> {
+    require_layout(ast)?;
     lookup_complete(&View::new(ast, cf)?, ns, name)
 }
 
@@ -1048,6 +1071,7 @@ pub fn resolve_ns_path(
     from: NsRef,
     path: &[Symbol],
 ) -> Result<Option<NsRef>, NsViewError> {
+    require_layout(ast)?;
     resolve_complete(&View::new(ast, cf)?, from, path)
 }
 
@@ -1101,6 +1125,7 @@ pub fn ns_closure(
     ns: NsRef,
     cf: &NsCounterfactual<'_>,
 ) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
+    require_layout(ast)?;
     closure_complete(&View::new(ast, cf)?, ns)
 }
 
@@ -1109,6 +1134,7 @@ pub fn ns_closure(
 /// # Errors
 /// The view is invalid or unanswerable.
 pub fn ns_rename_merges(ast: &Ast, cf: &NsCounterfactual<'_>) -> Result<Vec<NsMerge>, NsViewError> {
+    require_layout(ast)?;
     Ok(View::new(ast, cf)?.rename_merges())
 }
 

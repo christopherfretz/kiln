@@ -56,6 +56,11 @@ pub enum UsingDeclReason {
     /// Lookup at this delivered token or pragma might change. A dependent
     /// use can be written before the paste and resolved after it.
     UnprovedLookup(Loc),
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 /// Checks an insertion of `using ::path::name;` into one finished observer
@@ -79,6 +84,9 @@ pub fn using_decl_admissible(
     entity: DeclId,
 ) -> Result<UsingDeclPlacement, UsingDeclReason> {
     use UsingDeclReason as R;
+    if fe.ast.written_refs.ns_layout_declined() {
+        return Err(UsingDeclReason::LayoutNotRecorded);
+    }
     let pp = fe.pp.record().ok_or(R::Placement(PlacementReason::NoRecord))?;
     let (placement, base) =
         placement_admissible_with_base(fe.ast, fe.sm, pp, file, offset).map_err(R::Placement)?;

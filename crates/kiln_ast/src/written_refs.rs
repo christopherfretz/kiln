@@ -1958,6 +1958,11 @@ pub struct WrittenRefs {
     ns_alias_rows: std::sync::OnceLock<(usize, Vec<WrittenRefId>)>,
     /// Source evidence for namespace views. Never carried.
     pub(crate) ns_layout: Option<Box<NsLayout>>,
+    /// The unit's parse declined the namespace layout
+    /// (`ParseOptions::ns_layout` off, WP-5457): every namespace view
+    /// refuses with `NsViewError::LayoutNotRecorded`. Never carried: a
+    /// consumer of a snapshot or an image sets it from its own options.
+    ns_layout_declined: bool,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,

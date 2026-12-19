@@ -405,6 +405,7 @@ impl SyntaxJob<'_> {
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,
+            ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,
             cfg_stats: a.cfg_stats,
             cfg_max_elems: a.cfg_max_elems.unwrap_or(kiln_sema::cfg::DEFAULT_MAX_ELEMS),

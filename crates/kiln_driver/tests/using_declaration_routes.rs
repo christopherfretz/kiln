@@ -7,11 +7,14 @@ mod scratch;
 
 use std::path::Path;
 
+use kiln_ast::DeclId;
+use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{RefLookup, RefRole, WrittenRefId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    AdlUsingRoutes, NamespaceRename, UsingDeclarationBinding, UsingDeclarationRoutes,
-    UsingRouteUnknown, decl_identity_key, spec_using_declaration_routes, using_declaration_routes,
+    AdlUsingRoutes, MovedDeclarations, NamespaceRename, UsingDeclarationBinding,
+    UsingDeclarationRoutes, UsingDirectiveWitnessIndex, UsingRouteUnknown, decl_identity_key,
+    spec_using_declaration_routes, using_declaration_routes,
 };
 use scratch::scratch;
 
@@ -72,6 +75,55 @@ fn parse(path: &Path, compat: u8, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) 
     opts.written_refs = true;
     let report = run_front_end("kiln++", &args, opts, check).unwrap();
     assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
+    assert_witnesses_ignore_the_layout(&args);
+}
+
+/// Every using-directive's witnesses, under the options of a tool's judging
+/// parse (written references, keys, extents, the full pp record, the lookup
+/// log), with the namespace layout recorded or declined: the moved set is
+/// every declaration whose semantic parent is a namespace other than the
+/// unit's.
+fn witness_answers(args: &[String], ns_layout: bool) -> String {
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.written_ref_keys = true;
+    opts.decl_extents = true;
+    opts.pp_record = true;
+    opts.pp_record_scope = kiln_pp::PpRecordScope::Full;
+    opts.record_lookups = true;
+    opts.ns_layout = ns_layout;
+    let report = run_front_end("kiln++", args, opts, |fe| {
+        let ast = fe.ast;
+        assert_eq!(ast.written_refs.ns_layout_declined(), !ns_layout);
+        let is_ns = |d: DeclId| ast.decls.get(d).kind() == DeclKind::Namespace;
+        let moved: Vec<DeclId> = ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                !is_ns(d) && ast.semantic_parent(d).is_some_and(|p| p != ast.tu && is_ns(p))
+            })
+            .collect();
+        let mut index =
+            UsingDirectiveWitnessIndex::new(ast, fe.sm, MovedDeclarations::Decls(&moved));
+        let mut out = format!("moved {}\n", moved.len());
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() == DeclKind::UsingDirective {
+                out.push_str(&format!("{d:?} {:?}\n", index.query(d)));
+            }
+        }
+        out
+    })
+    .unwrap();
+    report.value.expect("no translation unit")
+}
+
+/// The witness index reads nothing the namespace layout records: a unit
+/// parsed with the layout declined (WP-5457) answers byte for byte as the
+/// same unit with it, and is not refused.
+fn assert_witnesses_ignore_the_layout(args: &[String]) {
+    let with = witness_answers(args, true);
+    let without = witness_answers(args, false);
+    assert_eq!(with, without, "the layout changed a witness answer of {args:?}");
 }
 
 fn at(fe: &FrontEnd<'_, '_>, src: &str, phrase: &str, name: &str, role: RefRole) -> WrittenRefId {
@@ -287,10 +339,7 @@ constexpr Color local_color() {
                 let id = at(fe, src, phrase, name, RefRole::Expr);
                 let raw = fe.ast.written_refs.get(id).found.unwrap();
                 let introducer = fe.ast.shadow_using(raw).unwrap();
-                assert_eq!(
-                    fe.ast.decls.get(introducer).kind(),
-                    kiln_ast::decl::DeclKind::UsingEnum
-                );
+                assert_eq!(fe.ast.decls.get(introducer).kind(), DeclKind::UsingEnum);
                 assert!(matches!(
                     using_declaration_routes(fe.ast, fe.sm, id, None),
                     UsingDeclarationRoutes::Unknown(_)

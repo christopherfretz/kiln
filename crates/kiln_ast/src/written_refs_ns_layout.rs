@@ -253,7 +253,10 @@ impl crate::Ast {
     /// Macro state at a live file-instance position in the original
     /// translation (spec/ast.md §4.3.1). A defined state's identity can
     /// compare equal across repeated equivalent definitions. `None`
-    /// means the position or its history is unavailable.
+    /// means the position or its history is unavailable: it is not
+    /// evidence about the source. On a unit parsed with its namespace
+    /// layout declined ([`crate::written_refs::WrittenRefs::ns_layout_declined`],
+    /// WP-5457) it is always `None`; ask that first.
     pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState> {
         let history = self.written_refs.ns_layout.as_deref()?.macros.as_ref()?;
         Some(history.state_at(name, history.epoch_at(at)?))
@@ -513,10 +516,29 @@ impl WrittenRefs {
     #[doc(hidden)]
     pub fn begin_ns_layout(&mut self) {
         self.ns_layout = Some(Box::default());
+        self.ns_layout_declined = false;
+    }
+
+    /// Marks the unit's namespace layout declined (WP-5457): no layout is
+    /// kept, and every namespace view refuses with
+    /// [`crate::ns_lookup::NsViewError::LayoutNotRecorded`].
+    #[doc(hidden)]
+    pub fn decline_ns_layout(&mut self) {
+        self.ns_layout = None;
+        self.ns_layout_declined = true;
+    }
+
+    /// Whether the unit was parsed with its namespace layout declined
+    /// (`ParseOptions::ns_layout` off, spec/ast.md §4.3.1 "Declined
+    /// layout", WP-5457). The namespace views then answer nothing: each
+    /// returns [`crate::ns_lookup::NsViewError::LayoutNotRecorded`].
+    #[must_use]
+    pub fn ns_layout_declined(&self) -> bool {
+        self.ns_layout_declined
     }
 
     /// Discards source evidence when part of the unit came from an
-    /// image that did not carry it.
+    /// image that did not carry it. A declined unit stays declined.
     #[doc(hidden)]
     pub fn abandon_ns_layout(&mut self) {
         self.ns_layout = None;

@@ -60,6 +60,7 @@ pub fn respell_namespace_declarator_admissible(
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
+    super::require_layout(session.ast)?;
     session.require_forwarder_admission()?;
 
     // KM-3: only the unrooted form edits nothing but the namespace prefix.

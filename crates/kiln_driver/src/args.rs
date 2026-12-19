@@ -1062,6 +1062,11 @@ pub struct Args {
     /// the `std` module cache is only read (a valid entry is used, no
     /// use noted, nothing built or pruned). Not a command-line option.
     pub no_side_outputs: bool,
+    /// The parse declines the namespace layout (`ParseOptions::ns_layout`
+    /// off, from `FrontEndOptions::ns_layout`, WP-5457). Not a
+    /// command-line option; outside a precompiled header's identity and
+    /// an implicit module's cache key (neither carries the layout).
+    pub no_ns_layout: bool,
     /// GCC's `-fpermissive`: the C++26 enumeration arithmetic error
     /// (P2864) is the C++20 deprecation warning instead
     /// ([`kiln_sema::Sema::permissive`]; spec/driver.md).

@@ -221,6 +221,14 @@ impl SiteEvidence {
 
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
+///
+/// On a unit parsed with its namespace layout declined
+/// (`FrontEndOptions::ns_layout` off; check
+/// `ast.written_refs.ns_layout_declined()`, spec/ast.md §4.3.1, WP-5457),
+/// [`Self::new`] still builds a session, but every fallible constructor and
+/// every query refuses up front with its type's `LayoutNotRecorded`
+/// ([`RequalReason::LayoutNotRecorded`] and its siblings), before any
+/// evidence is read. No query answers about the source on such a unit.
 pub struct RequalSession<'a, 'c> {
     ast: &'a Ast,
     sm: &'a SourceManager,
@@ -581,6 +589,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
         use RequalReason as R;
+        require_layout(ast)?;
         let probe = Self::new(ast, sm, pp, cf).with_placement_options(options.clone());
         let mut canonical = Vec::with_capacity(placements.len());
         let mut actuals = Vec::with_capacity(placements.len());
@@ -684,6 +693,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
+        require_layout(ast)?;
         let mut seen = HashSet::new();
         let mut edited = Vec::with_capacity(openings.len());
         let mut segments = Vec::with_capacity(openings.len());
@@ -759,6 +769,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -827,6 +838,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         let invalid_root = || SplitSegmentRefusal {
             segment: None,
             opening: Some(root),
@@ -876,6 +888,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// replacement-list token, or the site and all of its copies cannot
     /// be certified.
     pub fn header_site(&self, site: Loc) -> Result<usize, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         self.header_plan.as_ref().ok_or(RequalReason::UnsupportedForm)?.query(self, site)
     }
@@ -932,6 +945,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pair: SplitDirectivePair<'_>,
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         let pairs = [pair];
         split::build_split_session(
             ast,
@@ -1000,6 +1014,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pairs: &[SplitDirectivePair<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1073,6 +1088,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         (pairs, stubs): (&[SplitDirectivePair<'_>], &[SplitRetainedStub<'_>]),
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1128,6 +1144,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         respellings: &[SplitDirectiveRespelling<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1162,6 +1179,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         respellings: &[SplitDirectiveRespelling<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1244,6 +1262,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         respellings: &[SplitDirectiveRespelling<'_>],
         options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
+        require_layout(ast).map_err(SplitSegmentRefusal::layout_not_recorded)?;
         split::build_split_session(
             ast,
             sm,
@@ -1273,6 +1292,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         retained: DeclId,
     ) -> Result<SplitNomineeEmptiness, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?.split_nominee_emptiness(retained).map_err(lookup_refusal)
     }
 
@@ -1294,6 +1314,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         nominee: DeclId,
     ) -> Result<SplitNomineeEmptiness, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?.split_retained_emptiness(nominee).map_err(lookup_refusal)
     }
 
@@ -1305,6 +1326,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Refuses when the edited lookup cannot be built.
     #[doc(hidden)]
     pub fn split_retained_proof_walks(&self) -> Result<(u32, usize), RequalReason> {
+        require_layout(self.ast)?;
         Ok(self.edited_lookup()?.split_retained_proof_walks())
     }
 
@@ -1319,6 +1341,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         id: WrittenRefId,
     ) -> Result<RetainedNamespaceLookup, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         split::retained_namespace_lookup(self, id)
     }
@@ -1342,6 +1365,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         unresolved_openings: &[DeclId],
         watched_heads: &[WrittenRefId],
     ) -> SplitOpeningIndependence {
+        if self.ast.written_refs.ns_layout_declined() {
+            return SplitOpeningIndependence::LayoutNotRecorded;
+        }
         split::split_directive_pair_independence(self, unresolved_openings, watched_heads)
     }
 
@@ -1357,7 +1383,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`respell_admissible`]`(self, row, 0, NsRef::Real(ast.tu), false)`
     /// certifies the spelling as written, and otherwise returns a closed
     /// [`KeptQualifiedRefRefusal`] with the exact [`RequalReason`] and an
-    /// optional post-edit lookup witness.
+    /// optional post-edit lookup witness. On a unit whose namespace layout
+    /// was declined (WP-5457) every verdict is refused with
+    /// [`RequalReason::LayoutNotRecorded`] by [`respell_admissible`]'s own
+    /// check.
     #[must_use]
     pub fn check_kept_qualified_refs_in_file(&self, file: FileId) -> Vec<KeptQualifiedRefCheck> {
         kept_qualified::check_kept_qualified_refs_in_file(self, file)
@@ -1388,6 +1417,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// # Errors
     /// The original location or the namespace view lacks usable evidence.
     pub fn tag_refusal_at(&self, at: Loc) -> Result<Option<RequalReason>, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         let (base, _) = self.sm.entry_bounds(at).ok_or(RequalReason::NoEvidence)?;
         check_source_site(self, Span::new(at, at), base)?;
@@ -1410,6 +1440,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`RequalReason::NoEvidence`] when the declaration or projection lacks
     /// usable evidence.
     pub fn projected_owner(&self, decl: DeclId) -> Result<NsRef, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?
             .projected_owner(decl)
             .map_err(lookup_refusal)?
@@ -1449,6 +1480,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// # Errors
     /// The target is invalid or its binding or ancestry lacks usable evidence.
     pub fn projected_namespace(&self, target: NsRef) -> Result<ProjectedNamespace, RequalReason> {
+        require_layout(self.ast)?;
         self.edited_lookup()?.projected_namespace(target).map_err(lookup_refusal)
     }
 
@@ -1473,6 +1505,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
         use RequalReason as R;
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         let refs = &self.ast.written_refs;
         if row.index() >= refs.len() {
@@ -1683,6 +1716,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Returns [`RequalReason::NoEvidence`] when `decl` is invalid or required
     /// source-span evidence is unavailable in a split session.
     pub fn split_redeclarations(&self, decl: DeclId) -> Result<SplitRedeclarations, RequalReason> {
+        require_layout(self.ast)?;
         if !self.opening_split {
             return Ok(SplitRedeclarations::NotApplicable);
         }
@@ -1719,6 +1753,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         row: WrittenRefId,
     ) -> Result<SplitRedeclarations, RequalReason> {
+        require_layout(self.ast)?;
         self.require_forwarder_admission()?;
         if !self.opening_split {
             return Ok(SplitRedeclarations::NotApplicable);
@@ -2164,6 +2199,11 @@ pub enum RequalReason {
     /// namespace encloses its other declarations (`[dcl.link]/6-7`), and a
     /// qualified declarator-id would remove its own binding (WP-5408).
     Unchanged(UnchangedDeclarator),
+    /// The unit was parsed with its namespace layout declined
+    /// (`FrontEndOptions::ns_layout` off, WP-5457;
+    /// `ast.written_refs.ns_layout_declined()`): nothing is certified or
+    /// refused on its evidence. Says nothing about the source.
+    LayoutNotRecorded,
 }
 
 fn lookup_refusal(error: NsViewError) -> RequalReason {
@@ -2181,6 +2221,16 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
     }
 }
 
+/// Refuses every query of a unit whose namespace layout was declined
+/// (spec/ast.md §4.3.1 "Declined layout", WP-5457): the one up-front check
+/// of each entry, before any evidence is read.
+pub(crate) fn require_layout(ast: &Ast) -> Result<(), RequalReason> {
+    if ast.written_refs.ns_layout_declined() {
+        return Err(RequalReason::LayoutNotRecorded);
+    }
+    Ok(())
+}
+
 /// Checks insertion of a namespace qualifier before an unqualified written
 /// name and returns the components to insert. The caller writes a leading
 /// `::` when `rooted` is true, then each component followed by `::`.
@@ -2195,6 +2245,7 @@ pub fn requal_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    require_layout(session.ast)?;
     check_spelling(session, row, 0, target, rooted, false, None)
 }
 
@@ -2219,6 +2270,7 @@ pub fn respell_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    require_layout(session.ast)?;
     check_spelling(session, row, replaced, target, rooted, true, None).map_err(|reason| {
         if rooted
             && let Some(unchanged) =
@@ -2257,6 +2309,7 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
@@ -2294,6 +2347,7 @@ pub fn respell_admissible_written(
     written: &[Symbol],
     rooted: bool,
 ) -> Result<(), RequalReason> {
+    require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     check_written_components(session, written)?;
     check_spelling(session, row, replaced, target, rooted, true, Some(written)).map(|_| ())
@@ -2310,6 +2364,7 @@ pub fn projected_respell_target(
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
+    require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
