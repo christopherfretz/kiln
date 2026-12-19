@@ -614,3 +614,214 @@ fn error_held_by_typo_speculation_keeps_its_subject() {
     let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
     one_site_at(&r, rec, SubjectRole::Callee, offset(src, "f(1), 0"));
 }
+
+// ---------------------------------------------------------------------------
+// Round 2: deleted functions, constructors in casts, constinit and
+// immediate invocations, vtables in the drain, names spelled with a UCN
+// or a line splice.
+
+/// The record with diagnostic `id` whose caret is spelled at `at` in the
+/// main file.
+fn record_at(report: &FrontEndReport<Unit>, id: DiagId, at: u32) -> &DiagRecord {
+    let v: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.id == Some(id) && d.caret.spelled_at().is_some_and(|p| p.offset == at))
+        .collect();
+    assert_eq!(v.len(), 1, "one {id:?} at {at} in {:#?}", report.diagnostics);
+    v[0]
+}
+
+/// `rec`'s one subject site: spelled at `at` in the main file, as `role`,
+/// naming a declaration, and joining the written-reference row at its
+/// position whose entity is that declaration.
+fn joins_entity_at(report: &FrontEndReport<Unit>, rec: &DiagRecord, role: SubjectRole, at: u32) {
+    let unit = report.value.as_ref().unwrap();
+    let s = sites(rec);
+    assert_eq!(s.len(), 1, "{:?}: {s:#?}", rec.id);
+    assert_eq!(s[0].role, role, "{:?}: {s:#?}", rec.id);
+    let p = s[0].begin.spelled_at().expect("spelled in a file");
+    assert_eq!((p.file, p.offset), (unit.main, at), "{:?}: {:#?}", rec.id, s[0]);
+    let decl = s[0].decl.expect("the deleted function").get();
+    let k = key(&s[0].begin);
+    assert!(
+        unit.rows.iter().any(|r| r.key == k && r.entity == Some(decl)),
+        "{:?}: {:#?} joins no row naming {decl}: {:#?}",
+        rec.id,
+        s[0],
+        unit.rows.iter().filter(|r| r.key == k).collect::<Vec<_>>()
+    );
+}
+
+const DELETED: &str = "namespace ns { void d(int) = delete; }\n\
+    struct S {\n  void dm() = delete;\n  int operator+(int) = delete;\n\
+    \x20 operator int() = delete;\n  ~S() = delete;\n  void operator()(int) = delete;\n};\n\
+    struct T { void operator delete(void *) = delete; };\n\
+    struct U { void *operator new(decltype(sizeof 0)) = delete; };\n\
+    void g(S s, S *p, T *t) {\n  ns::d(1);\n  s.dm();\n  p->dm();\n  s.operator+(1);\n\
+    \x20 s.operator int();\n  p->~S();\n  delete p;\n  delete t;\n  s(1);\n  new U;\n}\n";
+
+/// Every use of a deleted function names what is written at the use, and
+/// joins the row whose entity is the deleted function; a use that writes
+/// no name (a delete-expression, a new-expression) has no written subject.
+#[test]
+fn deleted_function_uses_name_the_written_name() {
+    let src = DELETED;
+    let (r, _s) = compile("deleted-uses", src, &[], &[], |_| {});
+    let id = DiagId::sema_use_deleted_function;
+    let at = |n: &str| offset(src, n);
+    for (caret, role, name) in [
+        ("d(1)", SubjectRole::Callee, "d(1)"),
+        ("dm();\n  p", SubjectRole::Member, "dm();\n  p"),
+        ("dm();\n  s.operator+", SubjectRole::Member, "dm();\n  s.operator+"),
+        ("operator+(1)", SubjectRole::Member, "operator+(1)"),
+        ("operator int();\n  p", SubjectRole::Member, "operator int();\n  p"),
+        // The caret is on `~`; the row of a destructor name is `S`'s.
+        ("~S();\n  delete", SubjectRole::Member, "S();\n  delete"),
+    ] {
+        let rec = record_at(&r, id, at(caret));
+        joins_entity_at(&r, rec, role, at(name));
+    }
+    // The deleted `operator()` named again at the `(`: the operator
+    // token's row (which records no entity for a call that failed).
+    let rec = record_at(&r, id, at("(1);\n  new"));
+    let site = one_site_at(&r, rec, SubjectRole::Operator, at("(1);\n  new"));
+    assert!(site.decl.is_some(), "{site:#?}");
+    // The delete-expressions: the destructor and the deallocation
+    // function are implicit.
+    for caret in ["delete p", "delete t"] {
+        let rec = record_at(&r, id, at(caret));
+        assert_eq!(rec.subject, Subject::NoWrittenSubject, "{caret}: {rec:#?}");
+    }
+    // The new-expression's allocation function.
+    let rec = record(&r, DiagId::sema_call_deleted_function);
+    assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
+    // The object call's own error is about the `(` too... its caret is on
+    // `s`, its subject the call's operator token.
+    let rec = record(&r, DiagId::sema_ovl_deleted_object_call);
+    assert!(matches!(rec.subject, Subject::Sites(_)), "{rec:#?}");
+}
+
+/// A cast to a class whose constructors fail is a constructor failure:
+/// not recorded (constructors are not in this package), never "no
+/// written subject"; a cast whose conversion functions fail has none.
+#[test]
+fn constructor_cast_is_not_recorded_but_conversion_function_cast_has_no_subject() {
+    let src = "struct S { S(int *); S(char *); };\n\
+               void f() { S(3); static_cast<S>(3); (S)4; }\n";
+    let (r, _s) = compile("ctor-cast", src, &[], &[], |_| {});
+    let recs: Vec<_> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.id == Some(DiagId::sema_ovl_no_conversion_in_cast))
+        .collect();
+    assert_eq!(recs.len(), 3, "{:#?}", r.diagnostics);
+    for rec in recs {
+        assert_eq!(rec.subject, Subject::NotRecorded, "{rec:#?}");
+    }
+    let src = "struct E { E(long); E(short); };\nvoid f() { E e = 1; (void)e; }\n";
+    let (r, _s) = compile("ctor-conv", src, &[], &[], |_| {});
+    let rec = record(&r, DiagId::sema_ovl_ambiguous_conversion);
+    assert_eq!(rec.subject, Subject::NotRecorded, "{rec:#?}");
+
+    let src = "struct C { operator int(); operator long(); };\n\
+               void f(C c) { static_cast<double>(c); }\n";
+    let (r, _s) = compile("conv-cast", src, &[], &[], |_| {});
+    let rec = record(&r, DiagId::sema_ovl_ambiguous_conversion_in_cast);
+    assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
+}
+
+/// A `constinit` variable (and one with `require_constant_initialization`)
+/// whose initializer is not constant: the variable's declarator.
+#[test]
+fn constinit_failure_is_about_the_variable() {
+    let src = "int nc();\nconstinit int ci = nc();\n\
+               [[clang::require_constant_initialization]] int rc = nc();\n";
+    let (r, _s) = compile("constinit", src, &[], &[], |_| {});
+    let recs: Vec<_> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.id == Some(DiagId::sema_constinit_non_constant))
+        .collect();
+    assert_eq!(recs.len(), 2, "{:#?}", r.diagnostics);
+    one_site_at(&r, recs[0], SubjectRole::Declaration, offset(src, "ci ="));
+    assert!(matches!(recs[0].eval_frames, EvalFrames::TextOnly { .. }), "{:#?}", recs[0]);
+    one_site_at(&r, recs[1], SubjectRole::Declaration, offset(src, "rc ="));
+}
+
+/// A failed immediate invocation: the callee as written, joined with the
+/// row of `ce` (and of the member `mce`).
+#[test]
+fn immediate_invocation_is_about_the_callee() {
+    let src = "consteval int ce(int n) { if (n) throw 0; return 0; }\n\
+               struct M { consteval int mce(int n) const { if (n) throw 0; return 0; } };\n\
+               int y = ce(1);\nconstexpr M m{};\nint w = m.mce(1);\n";
+    let (r, _s) = compile("consteval", src, &[], &[], |_| {});
+    let id = DiagId::sema_immediate_call_non_constant;
+    let rec = r
+        .diagnostics
+        .iter()
+        .find(|d| d.id == Some(id) && d.message.contains("'ce'"))
+        .unwrap_or_else(|| panic!("{:#?}", r.diagnostics));
+    joins_entity_at(&r, rec, SubjectRole::Callee, offset(src, "ce(1)"));
+    let rec = r
+        .diagnostics
+        .iter()
+        .find(|d| d.id == Some(id) && d.message.contains("mce"))
+        .unwrap_or_else(|| panic!("{:#?}", r.diagnostics));
+    joins_entity_at(&r, rec, SubjectRole::Member, offset(src, "mce(1)"));
+}
+
+const VTABLE: &str = "void take(int *);\nvoid take(char *);\n\
+    template <class T> struct V { virtual void f(T t) { take(t); } };\n";
+
+/// A virtual member instantiated in the drain because the vtable was
+/// used in the parse: the chain is complete, with its one frame.
+#[test]
+fn vtable_use_in_the_parse_drains_complete() {
+    let src = format!("{VTABLE}V<int> v;\n");
+    for on in [true, false] {
+        let (r, _s) = compile("vtable", &src, &[], &[], |o| o.drain_inst_chains = on);
+        let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
+        assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{on}: {rec:#?}");
+        assert_eq!(rec.instantiation.len(), 1, "{on}: {:#?}", rec.instantiation);
+        assert_eq!(rec.instantiation[0].phase, InstPhase::EndOfUnitDrain);
+    }
+}
+
+/// The vtable is used inside `mk<int>`, instantiated in the parse: with
+/// the switch the chain goes on through `mk<int>` to `mk(1)`, complete;
+/// without it, it says it is partial.
+#[test]
+fn vtable_use_inside_an_instantiation_carries_its_chain() {
+    let src =
+        format!("{VTABLE}template <class T> auto mk(T) {{ V<T> v; return 0; }}\nint z = mk(1);\n");
+    let (r, _s) = compile("vtable-mk", &src, &[], &[], |o| o.drain_inst_chains = true);
+    let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
+    assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{:#?}", rec.instantiation);
+    let phases: Vec<_> = rec.instantiation.iter().map(|f| f.phase).collect();
+    assert_eq!(phases, [InstPhase::EndOfUnitDrain, InstPhase::MainParse], "{rec:#?}");
+    let outer = rec.instantiation.last().unwrap();
+    assert_eq!(outer.poi.spelled_at().unwrap().offset, offset(&src, "mk(1)"));
+
+    let (r, _s) = compile("vtable-mk-off", &src, &[], &[], |_| {});
+    let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
+    assert_eq!(rec.instantiation_chain, FrameChain::Partial, "{:#?}", rec.instantiation);
+}
+
+/// A callee whose name is spelled with a universal-character-name, or
+/// split by a line splice, is still the written name: the guard compares
+/// the token as lexed, not its raw bytes.
+#[test]
+fn name_spelled_with_ucn_or_line_splice_is_written() {
+    let src = "void caf\\u00e9(int *);\nvoid caf\\u00e9(char *);\n\
+               void g() { caf\\u00e9(1); }\n";
+    let (r, _s) = compile("ucn", src, &[], &[], |_| {});
+    let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
+    one_site_at(&r, rec, SubjectRole::Callee, offset(src, "caf\\u00e9(1)"));
+
+    let src = "void foo(int *);\nvoid foo(char *);\nvoid g() { fo\\\no(1); }\n";
+    let (r, _s) = compile("splice", src, &[], &[], |_| {});
+    let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
+    one_site_at(&r, rec, SubjectRole::Callee, offset(src, "fo\\\no(1)"));
+}

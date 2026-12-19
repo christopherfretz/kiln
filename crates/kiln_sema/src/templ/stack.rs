@@ -294,40 +294,16 @@ pub(crate) const ORIGIN_UNKNOWN: u32 = 0;
 /// in the parse, outside every instantiation).
 pub(crate) const ORIGIN_NONE: u32 = u32::MAX;
 
-/// A frame's attribution data (spec/diag.md §10.6, WP-5447): entered in
-/// the end-of-unit drain, the requesting chain below it, the origin node
-/// made for it. The default is a frame entered in the main parse, with
-/// nothing below it, so only a frame entered in the drain is stamped
-/// ([`InstantiationStack::stamp`]).
-#[derive(Clone, Debug)]
+/// A frame's attribution data (spec/diag.md §10.6, WP-5447): the origin
+/// node made for it. Whether it was entered in the end-of-unit drain and
+/// what lies below it are not stored per frame: they follow from its
+/// position ([`InstantiationStack::drain_phase`],
+/// [`InstantiationStack::drain_origin`]), so entering a frame costs
+/// nothing.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct FrameAttr {
-    /// Stamped in the drain: a frame pushed again keeps its stamp.
-    stamped: bool,
-    drain: bool,
-    /// What lies below this frame when it is the bottom one: an origin
-    /// link ([`ORIGIN_UNKNOWN`], [`ORIGIN_NONE`] or a node index + 1).
-    beyond: u32,
     /// The origin node made for this frame (index + 1; 0: none yet).
     node: Cell<u32>,
-}
-
-impl Default for FrameAttr {
-    fn default() -> FrameAttr {
-        FrameAttr { stamped: false, drain: false, beyond: ORIGIN_NONE, node: Cell::new(0) }
-    }
-}
-
-impl FrameAttr {
-    /// The stamp of a frame that takes the place of this one (same
-    /// position, same phase), with no origin node yet.
-    pub(crate) fn for_replacement(&self) -> FrameAttr {
-        FrameAttr {
-            stamped: self.stamped,
-            drain: self.drain,
-            beyond: self.beyond,
-            node: Cell::new(0),
-        }
-    }
 }
 
 /// A frame that was live when a pending instantiation was queued: the
@@ -417,10 +393,15 @@ pub struct InstantiationStack {
     /// `{a[I]...}` share one location, and clang reports each one
     /// ([temp.variadic]/8; spec/sema.md §9).
     pub(crate) element_salt: u64,
-    /// Frames are entered in the end-of-unit drain (WP-5447).
+    /// The end-of-unit drain is running (WP-5447): every frame on the
+    /// stack was entered in it (the stack is empty when it starts).
     #[snap(skip)]
     pub(crate) drain_phase: bool,
-    /// The origin link of the pending instantiation being drained.
+    /// In the drain, the origin link below the bottom frame, and of an
+    /// instantiation queued on an empty stack: the requesting chain of
+    /// the pending instantiation being drained on an empty stack (until
+    /// the drain leaves its scope), or of the vtable use being marked on
+    /// one ([`Self::enter_drained`]).
     #[snap(skip)]
     pub(crate) drain_origin: u32,
     /// Record the chain that requests each pending instantiation
@@ -433,18 +414,20 @@ pub struct InstantiationStack {
 }
 
 impl InstantiationStack {
-    /// Stamps a frame entered now in the end-of-unit drain
-    /// ([`FrameAttr`]); a frame pushed again keeps its stamp. A frame
-    /// entered in the main parse keeps the default.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn stamp(&self, f: &mut InstFrame) {
-        if f.attr.stamped {
-            return;
+    /// A pending instantiation or a vtable use requested by the chain
+    /// `origin` is processed now in the drain: on an empty stack its
+    /// frames start a new chain, which continues through `origin`
+    /// (spec/diag.md §10.6). Once per drained item, never per frame.
+    pub(crate) fn enter_drained(&mut self, origin: u32) {
+        if self.frames.is_empty() {
+            self.drain_origin = origin;
         }
-        f.attr.stamped = true;
-        f.attr.drain = true;
-        f.attr.beyond = self.drain_origin;
+    }
+
+    /// The origin link below the bottom frame: in the drain, the chain
+    /// that requested it; in the main parse, nothing.
+    fn beyond_bottom(&self) -> u32 {
+        if self.drain_phase { self.drain_origin } else { ORIGIN_NONE }
     }
 
     /// The origin link of an instantiation queued now: the live frames,
@@ -453,14 +436,13 @@ impl InstantiationStack {
     /// One queued from the parse outside every instantiation needs no
     /// node, so it is known whatever [`Self::chains`] says.
     pub(crate) fn origin_here(&mut self) -> u32 {
-        let Some(bottom) = self.frames.first() else {
-            return if self.drain_phase { self.drain_origin } else { ORIGIN_NONE };
-        };
+        if self.frames.is_empty() {
+            return self.beyond_bottom();
+        }
         if !self.chains {
             return ORIGIN_UNKNOWN;
         }
-        let beyond = bottom.attr.beyond;
-        self.origin_nodes(beyond)
+        self.origin_nodes(self.beyond_bottom())
     }
 
     /// The live frames as origin nodes over `beyond`, made once per frame
@@ -479,7 +461,7 @@ impl InstantiationStack {
                 note: f.kind.note(),
                 poi: f.poi,
                 entity: f.entity,
-                drain: f.attr.drain,
+                drain: self.drain_phase,
                 parent: link,
             });
             link = u32::try_from(self.origins.len()).unwrap_or(ORIGIN_UNKNOWN);
@@ -504,10 +486,10 @@ impl InstantiationStack {
                 note: f.kind.note(),
                 poi: f.poi,
                 entity: entity(f.entity),
-                phase: phase(f.attr.drain),
+                phase: phase(self.drain_phase),
             })
             .collect();
-        let mut link = self.frames.first().map_or(ORIGIN_NONE, |f| f.attr.beyond);
+        let mut link = self.beyond_bottom();
         // A bound on the walk: links only point to earlier nodes.
         for _ in 0..=self.origins.len() {
             match link {
@@ -626,10 +608,7 @@ impl InstantiationStack {
         h.finish().max(1)
     }
 
-    pub(crate) fn push(&mut self, mut f: InstFrame) {
-        if self.drain_phase {
-            self.stamp(&mut f);
-        }
+    pub(crate) fn push(&mut self, f: InstFrame) {
         if !f.kind.is_instantiation() {
             self.non_inst += 1;
         }

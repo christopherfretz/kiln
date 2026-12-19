@@ -209,6 +209,18 @@ impl Diag {
         self
     }
 
+    /// States that the diagnostic's subject is not recorded at this emit
+    /// site, though its family records one elsewhere (a constructor
+    /// failure reported with a conversion's id; spec/diag.md §10.6): the
+    /// record reads `NotRecorded` and the family's default does not apply.
+    pub fn subject_not_recorded(mut self) -> Diag {
+        let about = self.about_mut();
+        if about.subject == SubjectSpec::NotRecorded {
+            about.subject = SubjectSpec::NotRecordedHere;
+        }
+        self
+    }
+
     /// Whether a subject (or its absence) was stated.
     pub fn subject_stated(&self) -> bool {
         self.about.as_ref().is_some_and(|a| a.subject != SubjectSpec::NotRecorded)

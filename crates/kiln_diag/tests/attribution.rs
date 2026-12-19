@@ -81,6 +81,21 @@ fn not_recorded_no_written_subject_and_cannot_attribute() {
     assert!(matches!(recs[0].subject, Subject::Sites(_)), "{:?}", recs[0].subject);
 }
 
+/// An emit site that states its subject is not recorded (a constructor
+/// failure under a conversion's id): the record reads `NotRecorded`, the
+/// statement counts as stated (so a family's default does not replace
+/// it), and a later `no_written_subject` does not override it.
+#[test]
+fn subject_not_recorded_is_stated() {
+    let (sm, f) = source("s.cpp", SRC);
+    let d = Diag::new(DiagId::sema_static_assert_failed, sp(&sm, f, 2, 1, 3));
+    assert!(!d.subject_stated());
+    let d = d.subject_not_recorded();
+    assert!(d.subject_stated());
+    let (recs, _) = records(&sm, &[], |e| d.no_written_subject().emit(e));
+    assert_eq!(recs[0].subject, Subject::NotRecorded);
+}
+
 #[test]
 fn frames_are_taken_once_and_all_of_them() {
     let (sm, f) = source("s.cpp", SRC);

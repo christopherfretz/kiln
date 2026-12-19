@@ -286,6 +286,10 @@ pub struct SubjectSpan {
 pub(crate) enum SubjectSpec {
     #[default]
     NotRecorded,
+    /// Stated by the emit site: not recorded there (a constructor failure
+    /// of a family that records subjects elsewhere); the family's default
+    /// does not apply.
+    NotRecordedHere,
     NoWrittenSubject,
     Sites(Vec<SubjectSpan>),
 }
@@ -389,7 +393,9 @@ pub(crate) fn subject_of(sm: &SourceManager, spec: Option<&SubjectSpec>, located
         return Subject::CannotAttribute;
     }
     match spec {
-        None | Some(SubjectSpec::NotRecorded) => Subject::NotRecorded,
+        None | Some(SubjectSpec::NotRecorded | SubjectSpec::NotRecordedHere) => {
+            Subject::NotRecorded
+        }
         Some(SubjectSpec::NoWrittenSubject) => Subject::NoWrittenSubject,
         Some(SubjectSpec::Sites(v)) => Subject::Sites(
             v.iter()

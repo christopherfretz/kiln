@@ -1319,7 +1319,7 @@ pub struct Sema<'a, 'sm> {
     /// Classes whose vtables are used ([basic.def.odr]/8; clang
     /// `VTableUses`), with the use: their virtual members are marked
     /// referenced at the end of the TU (spec/sema-class.md §3.5).
-    pub(crate) vtable_uses: Vec<(DeclId, Loc)>,
+    pub(crate) vtable_uses: Vec<class::VtableUse>,
     /// The classes ever pushed on `vtable_uses` (first declarations).
     pub(crate) vtables_used: kiln_source::fx::FxHashSet<DeclId>,
     /// The final overriders in each used vtable, by class (first

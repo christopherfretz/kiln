@@ -18,6 +18,21 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::graph::{self, is_pure};
 use crate::Sema;
 
+/// A use of a class's vtable, queued for the end of the unit
+/// ([`Sema::define_used_vtables`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub(crate) struct VtableUse {
+    /// The class (its definition).
+    pub(crate) class: DeclId,
+    /// Where it is used.
+    pub(crate) loc: Loc,
+    /// The chain of frames that used it (an origin link, as
+    /// `PendingInst::origin`; spec/diag.md §10.6, WP-5447). Not in a
+    /// snapshot: a use restored from one has none.
+    #[snap(skip)]
+    pub(crate) origin: u32,
+}
+
 impl Sema<'_, '_> {
     /// clang `MarkVTableUsed`: the vtable of `class` is used at `loc`.
     pub(crate) fn mark_vtable_used(&mut self, class: DeclId, loc: Loc) {
@@ -41,7 +56,7 @@ impl Sema<'_, '_> {
                 && let Some(unit) = self.anon_current_unit()
             {
                 let pins = self.anon_pins_for_unit(unit);
-                if self.vtable_uses.iter().any(|&(c, _)| self.ast.first(c) == first) {
+                if self.vtable_uses.iter().any(|u| self.ast.first(u.class) == first) {
                     let entry = self.inst.anon_window.vtable_requesters.entry(first).or_default();
                     if !entry.iter().any(|(u, p)| *u == unit && *p == pins) {
                         entry.push((unit, pins));
@@ -64,7 +79,8 @@ impl Sema<'_, '_> {
                     entry.push((unit, pins));
                 }
             }
-            self.vtable_uses.push((def, loc));
+            let origin = self.inst.stack.origin_here();
+            self.vtable_uses.push(VtableUse { class: def, loc, origin });
         }
     }
 
@@ -125,7 +141,12 @@ impl Sema<'_, '_> {
     pub(crate) fn define_used_vtables(&mut self) -> bool {
         let mut any = false;
         let uses = std::mem::take(&mut self.vtable_uses);
-        for (class, loc) in uses {
+        // On an empty stack in the drain, what a use instantiates
+        // continues through the chain that used the vtable (spec/diag.md
+        // §10.6).
+        let outer_origin = self.inst.stack.drain_origin;
+        for VtableUse { class, loc, origin } in uses {
+            self.inst.stack.enter_drained(origin);
             let reqs = self.inst.anon_window.vtable_requesters.remove(&self.ast.first(class));
             if self.vtable_emitted_elsewhere(class) {
                 continue;
@@ -133,6 +154,7 @@ impl Sema<'_, '_> {
             any = true;
             self.mark_virtual_members_referenced(loc, class, reqs.as_deref().unwrap_or(&[]));
         }
+        self.inst.stack.enter_drained(outer_origin);
         any
     }
 

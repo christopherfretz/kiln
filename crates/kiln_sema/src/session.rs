@@ -1337,7 +1337,8 @@ impl<'a, 'sm> EvalSession<'a, 'sm> {
             if !consteval && let Some(note) = s.escalation_reason_note(f) {
                 msg = msg.with_note(note);
             }
-            msg
+            // A session's run writes no call (spec/diag.md §10.6).
+            msg.no_written_subject()
         } else {
             s.diag(DiagId::sema_session_entry_non_constant, at).arg(name).allow_duplicate()
         };

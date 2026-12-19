@@ -28,6 +28,7 @@ mod special;
 pub(crate) use special::{PendingDeleted, PendingTidUse};
 mod temporary;
 mod r#virtual;
+pub(crate) use r#virtual::VtableUse;
 
 use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, TagKind};
 use kiln_ast::expr::ExprKind;

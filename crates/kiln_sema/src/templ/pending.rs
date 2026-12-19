@@ -130,6 +130,7 @@ impl Sema<'_, '_> {
     pub fn end_of_tu_instantiations(&mut self) {
         self.with_tu_diagnostic_frame(|s| {
             s.inst.at_end_of_tu = true;
+            debug_assert!(s.inst.stack.is_empty(), "the drain starts on an empty stack");
             s.inst.stack.drain_phase = true;
             if !s.special.pending_tid_uses.is_empty() {
                 #[cfg(debug_assertions)]
@@ -176,13 +177,18 @@ impl Sema<'_, '_> {
     /// definition after it (post-order, `InstantiateVariableDefinition`'s
     /// `PassToConsumerRAII` runs once its nested `perform` is done).
     fn drain_pending_instantiations(&mut self) {
-        type Saved =
-            (std::collections::VecDeque<PendingInst>, Vec<(DeclId, Loc)>, bool, Option<DeclId>);
+        type Saved = (
+            std::collections::VecDeque<PendingInst>,
+            Vec<crate::class::VtableUse>,
+            bool,
+            Option<DeclId>,
+            u32,
+        );
         let mut saved: Vec<Saved> = Vec::new();
         loop {
             if self.instantiation_stopped() {
                 self.inst.pending.clear();
-                for (q, _, resumed, _) in &mut saved {
+                for (q, _, resumed, _, _) in &mut saved {
                     q.clear();
                     if *resumed && let Some(f) = self.inst.stack.pop() {
                         self.complete_inst_frame(f.entity, f.kind);
@@ -195,6 +201,7 @@ impl Sema<'_, '_> {
                 let outer = std::mem::take(&mut self.inst.pending);
                 let outer_vt = std::mem::take(&mut self.vtable_uses);
                 let prev = self.inst.drain_capture.replace((self.inst.stack.len(), None));
+                let origin = self.inst.stack.drain_origin;
                 let var_def = self.instantiate_pending(p);
                 let frame = std::mem::replace(&mut self.inst.drain_capture, prev).and_then(|c| c.1);
                 // Keep the definition's frame for what it required (not
@@ -209,7 +216,7 @@ impl Sema<'_, '_> {
                     self.inst.stack.push(f);
                     true
                 });
-                saved.push((outer, outer_vt, resumed, var_def));
+                saved.push((outer, outer_vt, resumed, var_def, origin));
                 // `GlobalEagerInstantiationScope::perform`.
                 self.define_used_vtables();
                 continue;
@@ -219,10 +226,12 @@ impl Sema<'_, '_> {
                 continue;
             }
             // Leave the scope: its queue and vtable uses are exhausted.
-            let Some((outer, outer_vt, resumed, var_def)) = saved.pop() else { return };
+            let Some((outer, outer_vt, resumed, var_def, origin)) = saved.pop() else { return };
             if resumed && let Some(f) = self.inst.stack.pop() {
                 self.complete_inst_frame(f.entity, f.kind);
             }
+            // What follows on an empty stack was not requested by it.
+            self.inst.stack.enter_drained(origin);
             if let Some(d) = var_def {
                 self.ast.templates.add_end_of_tu_def(d);
             }
@@ -237,11 +246,11 @@ impl Sema<'_, '_> {
     fn instantiate_pending(&mut self, p: PendingInst) -> Option<DeclId> {
         let saved_target =
             self.inst.anon_window.pending_drain_target.replace(self.ast.first(p.decl));
-        // Frames it enters at the bottom of the stack carry its requesting
-        // chain (spec/diag.md §10.6).
-        let saved_origin = std::mem::replace(&mut self.inst.stack.drain_origin, p.origin);
+        // On an empty stack its frames continue through its requesting
+        // chain (spec/diag.md §10.6); so does the definition's frame kept
+        // for what it requires, after this returns.
+        self.inst.stack.enter_drained(p.origin);
         let res = self.instantiate_pending_inner(p);
-        self.inst.stack.drain_origin = saved_origin;
         self.inst.anon_window.pending_drain_target = saved_target;
         res
     }

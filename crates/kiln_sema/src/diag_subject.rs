@@ -7,8 +7,11 @@
 use kiln_ast::DeclId;
 use kiln_ast::ExprId;
 use kiln_ast::expr::ExprKind;
-use kiln_ast::names::DeclName;
+use std::borrow::Cow;
+
+use kiln_ast::names::{DeclName, DeclNameKind, OverloadedOperator};
 use kiln_diag::{Diag, DiagId, SubjectRole};
+use kiln_lex::TokKind;
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
@@ -32,26 +35,130 @@ impl Sema<'_, '_> {
         d.subject(role, self.name_span(loc), decl.map(DeclId::index))
     }
 
-    /// Whether the token spelled at `loc` is `text` (an identifier ending
-    /// there, or an operator or its alternative spelling): a name an
-    /// implicit call or operator (the `begin` of a range-based `for`, a
-    /// conversion) never wrote is not a subject. A location whose text
-    /// cannot be read is taken as written.
+    /// Whether the token spelled at `loc` is `text` (an identifier, or an
+    /// operator or its alternative spelling): a name an implicit call or
+    /// operator (the `begin` of a range-based `for`, a conversion) never
+    /// wrote is not a subject. The token is lexed again and compared as
+    /// the parser read it: an identifier by its name (`caf\u00e9` is
+    /// `café`), any other token by its spelling with line splices
+    /// removed. A location whose text cannot be read is taken as written.
     pub(crate) fn written_at(&self, loc: Loc, text: &str) -> bool {
         if text.is_empty() {
             return true;
         }
+        let Some((mut lx, at)) = self.lexer_at(loc) else { return true };
+        let tok = lx.next();
+        if tok.span.lo != at {
+            return false;
+        }
+        let spelled = match tok.kind {
+            TokKind::Identifier(name) => Cow::Borrowed(self.ast.symbols().as_str(name)),
+            TokKind::Eof | TokKind::Eod => return false,
+            _ => kiln_lex::spelling(self.diags.sm(), &tok, &self.lex_opts.unwrap_or_default()),
+        };
+        spelled == text || alternative_token(text).is_some_and(|a| spelled == a)
+    }
+
+    /// A lexer at the token spelled at `loc` (where its characters are,
+    /// for a macro location), and that position; `None` when the text
+    /// there cannot be read.
+    fn lexer_at(&self, loc: Loc) -> Option<(kiln_lex::Lexer<'_>, Loc)> {
         let sm = self.diags.sm();
         let at = if loc.is_macro() { sm.spelling_loc(loc) } else { loc };
-        let Some((file, pos)) = sm.offset_of(at) else { return true };
-        let rest = sm.text(file).as_bytes().get(pos as usize..).unwrap_or_default();
-        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
-        let at_token = |t: &str| {
-            rest.starts_with(t.as_bytes())
-                && !(t.bytes().last().is_some_and(ident)
-                    && rest.get(t.len()).is_some_and(|&b| ident(b)))
+        if at.is_macro() {
+            return None;
+        }
+        let (file, pos) = sm.offset_of(at)?;
+        let text = sm.text(file);
+        if pos as usize >= text.len() || !text.is_char_boundary(pos as usize) {
+            return None;
+        }
+        let base = Loc::from_raw(at.to_raw() - pos);
+        let len = u32::try_from(text.len()).ok()?;
+        let mut opts = self.lex_opts.unwrap_or_default();
+        opts.keep_comments = false;
+        let mut lx =
+            kiln_lex::Lexer::new_in_range(sm, self.ast.symbols(), file, pos..len, base, opts);
+        lx.set_mode(kiln_lex::LexMode::Normal);
+        Some((lx, at))
+    }
+
+    /// The token after the one at `loc`, as a location in `loc`'s own
+    /// space (the `T` of a written `~T`); `None` when it is not in the
+    /// same source entry.
+    fn next_token(&self, loc: Loc) -> Option<Loc> {
+        let (mut lx, at) = self.lexer_at(loc)?;
+        let first = lx.next();
+        let next = lx.next();
+        if first.span.lo != at || matches!(next.kind, TokKind::Eof | TokKind::Eod) {
+            return None;
+        }
+        let delta = next.span.lo.to_raw().checked_sub(at.to_raw())?;
+        let to = Loc::from_raw(loc.to_raw().checked_add(delta)?);
+        let sm = self.diags.sm();
+        sm.same_entry_distance(loc, to)?;
+        // In a macro expansion the next token is in the same entry only
+        // when it is spelled right there.
+        (!loc.is_macro() || sm.spelling_loc(to) == next.span.lo).then_some(to)
+    }
+
+    /// `d`, a use of the deleted function `f` at `loc`
+    /// ([dcl.fct.def.delete]/2), about the name written there: the
+    /// function's name (`d` of `ns::d`), the member name, the operator
+    /// token of an operator use (`(` of a call of a deleted
+    /// `operator()`), `operator` of an operator- or conversion-function-id,
+    /// the type name of `~T`. A use that writes no name (a temporary's
+    /// destructor, the allocation and deallocation functions of a
+    /// new-expression or delete-expression) has no written subject. A
+    /// constructor is not recorded (spec/diag.md §10.6).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn about_deleted_use(&self, d: Diag, f: DeclId, loc: Loc) -> Diag {
+        let n = self.ast.decls.get(f);
+        let name = n.name();
+        let role = if n.kind() == kiln_ast::decl::DeclKind::Function {
+            SubjectRole::Callee
+        } else {
+            SubjectRole::Member
         };
-        at_token(text) || alternative_token(text).is_some_and(at_token)
+        match name.kind() {
+            DeclNameKind::Constructor | DeclNameKind::DeductionGuide => d,
+            DeclNameKind::Identifier => self.about_name(d, role, loc, Some(f), name),
+            DeclNameKind::Destructor => {
+                if !loc.is_valid() || !self.written_at(loc, "~") {
+                    return d.no_written_subject();
+                }
+                match self.next_token(loc) {
+                    Some(t) => self.about(d, role, t, Some(f)),
+                    None => d,
+                }
+            }
+            DeclNameKind::Operator => {
+                let op = name.as_operator();
+                let new_delete = matches!(
+                    op,
+                    Some(
+                        OverloadedOperator::New
+                            | OverloadedOperator::Delete
+                            | OverloadedOperator::ArrayNew
+                            | OverloadedOperator::ArrayDelete
+                    )
+                );
+                match op {
+                    Some(op)
+                        if !new_delete
+                            && loc.is_valid()
+                            && self.written_at(loc, operator_token(op.spelling())) =>
+                    {
+                        self.about(d, SubjectRole::Operator, loc, Some(f))
+                    }
+                    _ => self.about_text(d, role, loc, Some(f), "operator"),
+                }
+            }
+            DeclNameKind::Conversion | DeclNameKind::LiteralOperator => {
+                self.about_text(d, role, loc, Some(f), "operator")
+            }
+        }
     }
 
     /// `d` about the written name `name` at `loc`, as `role`: no written

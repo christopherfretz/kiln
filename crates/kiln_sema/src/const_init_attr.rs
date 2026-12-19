@@ -124,6 +124,8 @@ impl Sema<'_, '_> {
         let loc = vn.loc();
         let note = self.diag(DiagId::note_require_constant_init_here, at);
         let msg = self.diag(DiagId::sema_constinit_non_constant, loc).with_note(note);
+        // The variable's declarator-id (spec/diag.md §10.6).
+        let msg = self.about_decl(msg, v);
         if self.std < kiln_lex::Std::Cxx11 {
             let is_ref = vn.ty().is_some_and(|t| self.ast.types.is_reference(t));
             let full_ok = self.eval_const(e, EvalContext::init(v, loc)).is_ok();

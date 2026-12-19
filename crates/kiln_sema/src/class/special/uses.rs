@@ -103,8 +103,10 @@ impl Sema<'_, '_> {
         if !self.is_deleted_fn(d) {
             return;
         }
-        let mut msg =
+        let msg =
             self.diag(DiagId::sema_use_deleted_function, loc).arg(self.delete_message_suffix(d));
+        // The name written at the use (spec/diag.md §10.6).
+        let mut msg = self.about_deleted_use(msg, d, loc);
         for n in self.deleted_function_notes(d, 0) {
             msg = msg.with_note(n);
         }
@@ -356,6 +358,7 @@ impl Sema<'_, '_> {
                         .arg(kind)
                         .arg(u8::from(spec)),
                 );
+            let msg = self.about_deleted_use(msg, p.decl, p.loc);
             self.emit(msg);
             return;
         }
@@ -370,6 +373,7 @@ impl Sema<'_, '_> {
                 self.diag(DiagId::note_candidate_deleted, self.ast.decls.get(p.decl).loc())
                     .arg(u8::from(!own)),
             );
+        let msg = self.about_deleted_use(msg, p.decl, p.loc);
         self.emit(msg);
     }
 

@@ -11011,6 +11011,8 @@ impl Sema<'_, '_> {
             let note = self.diag(DiagId::note_constinit_specified_here, at);
             let msg = self.diag(DiagId::sema_constinit_non_constant, err_at).with_note(note);
             let msg = Self::with_failure_notes(msg, f);
+            // The variable's declarator-id (spec/diag.md §10.6).
+            let msg = self.about_decl(msg, v);
             self.emit(msg);
             return false;
         }

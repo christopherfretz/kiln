@@ -1225,8 +1225,13 @@ fn bind_reference(
                     && err.id == DiagId::sema_ref_init_ambiguous
                 {
                     let (to_str, from_str) = strs(s);
-                    let mut d =
-                        s.diag(DiagId::sema_ovl_ambiguous_conversion, at).arg(from_str).arg(to_str);
+                    // The temporary's converting constructors: not
+                    // recorded (spec/diag.md §10.6).
+                    let mut d = s
+                        .diag(DiagId::sema_ovl_ambiguous_conversion, at)
+                        .arg(from_str)
+                        .arg(to_str)
+                        .subject_not_recorded();
                     for n in &err.notes {
                         d = d.with_note(n.clone());
                     }
