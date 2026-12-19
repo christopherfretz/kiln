@@ -16717,10 +16717,14 @@ signature without a deduced result, and the discriminator among equal
 signatures. The template head records whether each parameter was
 written or invented for an `auto` parameter, distinguishing `[](auto) {}`
 from `[]<class T>(T) {}`. A numbered closure in a function's default
-argument uses the function's identity and the zero-based parameter slot
-as its owner (WP-5353). Equal signatures can restart numbering in each
-parameter. Renaming that parameter leaves the key unchanged. An
-unnumbered closure has no such identity.
+argument of a member function defined in its class uses the function's
+identity and the zero-based parameter slot as its owner (WP-5353). Equal
+signatures can restart numbering in each parameter. Renaming that parameter leaves the key unchanged. A numbered
+closure in a default member initializer, a variable's initializer, an
+enumerator or a template head uses that declaration as its owner
+(`Ast::closure_owner`, §5.9); the discriminator counts within the
+numbering context §18.12.10 lists for it, which can be wider than the
+owner. An unnumbered closure has no such identity.
 
 Expression-dependent signatures (WP-5357, [temp.over.link]) retain the
 structure of the return type and associated constraints. A new-expression
@@ -17028,12 +17032,43 @@ closed: an insertion gives a spurious mismatch, never a false match.
 
 | ordinal | changes the key | keeps the key |
 |---|---|---|
-| a closure type's number among the lambdas with its signature (`<lambda-sig>`) in its context: one inline function body (nested blocks included), one variable or static member initializer, or one default argument (then also the parameter's position, part of the function's signature) (Itanium §5.1.8) | inserting an earlier lambda with the same signature in the same context; and so every key that goes through the closure (`g<get()::lambda>`) | a lambda with another signature, a lambda in another context (another inline function, variable, static member or default argument), a later lambda |
+| a closure type's number among the lambdas with its signature (`<lambda-sig>`) in its numbering context (Itanium §5.1.8; the contexts are listed below) | inserting an earlier lambda with the same signature in the same numbering context; and so every key that goes through the closure (`g<get()::lambda>`) | a lambda with another signature, a lambda in another numbering context, a later lambda |
 | an unnamed unscoped enumeration without a typedef name for linkage is named by its first enumerator ([dcl.enum]) | inserting an enumerator before the first: the enumeration and all its enumerators get new keys | a later enumerator; with a typedef name for linkage, any enumerator |
 | an unnamed class or enumeration is named by the first typedef name its declaration declares for it ([dcl.typedef]/9) | inserting a declarator before that typedef name | a later typedef name or alias |
 | a temporary whose lifetime a declaration extends is keyed by that declaration and its number among the temporaries the same declaration extends | an earlier extended temporary in the same initializer | another declaration's temporaries |
 
-The last row is reached only through a constant value; C++ excludes a
+Closure numbering contexts. Sema picks one when it creates the closure
+type (`number_lambda`, `lambda_numbering_context` and
+`lambda_var_numbering_context` in kiln_sema's `lambda` module, after
+clang's `getCurrentMangleNumberContext`); the encoder reads the number it
+recorded (`push_identity_closure`). A lambda in a template instantiation
+keeps its pattern's number, so an instantiation counts as its template
+definition. Each line is pinned by `closure_numbering_contexts` (`[]{
+return 2; }` has the target's signature) unless it names another test:
+
+| numbering context | an earlier same-signature lambda changes the key when it is | keeps the key when it is |
+|---|---|---|
+| the body of an inline or templated function, nested blocks included | in that body; in the parameter clause of a lambda in that body; in a requires-expression in a templated function's body (clang 19 numbers it so; clang 22 does not) | in another function's body; in the body of a lambda in that body; in a requires-expression in a non-templated function's body |
+| the body of a lambda, together with its noexcept-specifier | in that body or that noexcept-specifier | in the enclosing function's body |
+| the initializer of one inline variable, variable template or static data member (and, in a named module unit, of a variable with module or external linkage) | in that initializer | in another variable's initializer |
+| one default member initializer (per member) | in that initializer | in another member's default member initializer |
+| the default member initializers of one class template specialization, instantiated (per class, as clang numbers `S<int>::{lambda()#2}`) | in any default member initializer of that class | in another class |
+| one default argument of a member function defined in its class (per parameter) | in that default argument | in another parameter's default argument; in the function body |
+| the enumerator initializers of one enumeration in a templated class (per enumeration) | in any enumerator initializer of that enumeration | in another enumeration's initializers or a member's default member initializer |
+| the declarations of one class template, or the templated declarations of one namespace, outside a body: a `static_assert`, a member's signature or requires-clause, a variable template's declared type | in another such declaration of that class or namespace | in another class or namespace |
+| a namespace's stream in a named module unit, per module attachment; imported closures of that namespace and attachment advance the count (`modules_bmi` `wp4861_*`, checked against clang) | an imported numbered closure of that namespace and attachment | a closure attached to another module, or to the global module |
+
+A closure sema leaves unnumbered has no key (`UnnumberedLambda`), and so
+no ordinal: one in a non-inline, non-templated function body; in a
+default argument of a namespace-scope function; in a non-inline
+variable's initializer or declared type outside a named module; in an
+enumerator of a non-templated enumeration; in a concept's
+requires-expression; and, as clang 22 does, in a requires-expression of a
+deferred noexcept-specifier. A closure in a default template argument is
+owned by the template parameter, so it has no key either
+(`TemplateParameter`); one in a local enumeration is `Local`.
+
+The extended-temporary row is reached only through a constant value; C++ excludes a
 temporary from template arguments ([temp.arg.nontype]), so no row of a
 valid unit was found that reaches it. No other ordinal enters a key: a
 member of an anonymous union, or of an unnamed class without a typedef
@@ -17140,6 +17175,7 @@ Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 `overloaded_calls_key_the_selected_function`,
 `rename_gives_the_post_key_from_the_pre_parse`,
 `closure_keys_count_earlier_same_signature_lambdas_in_their_context`,
+`closure_numbering_contexts`,
 `unnamed_enum_keys_follow_the_first_enumerator`,
 `unnamed_class_keys_follow_the_first_typedef_name`,
 `anonymous_classes_have_no_key_rather_than_an_ordinal`; the measurement is the

@@ -857,6 +857,214 @@ void probe() { S().use(); }
     let plain = key("", "");
     assert_ne!(key("[]{ return 2; }(),", ""), plain, "same argument, earlier lambda");
     assert_eq!(key("", "g([]{ return 1; }) + "), plain, "another argument numbers apart");
+    // A default member initializer numbers per member: an earlier lambda in
+    // the same initializer counts, one in another member's does not.
+    let nsdmi = "template <class T> int g(T) { return 0; }
+struct S { int y = OTHER; int x = (EARLIER g([]{ return 1; })); };
+void probe() { S s; (void)s; }
+";
+    let key = |earlier: &str, other: &str| {
+        let source = nsdmi.replace("EARLIER", earlier).replace("OTHER", other);
+        let key = entity_key_in("wrk-closure-nsdmi", &source, " g([", "g", RefRole::Expr);
+        assert!(key.is_ok(), "{source}: {key:?}");
+        key
+    };
+    let plain = key("", "0");
+    assert_ne!(key("[]{ return 2; }(),", "0"), plain, "same initializer, earlier lambda");
+    assert_eq!(key("", "([]{ return 2; }(), 0)"), plain, "another member numbers apart");
+    // A lambda nested in an earlier lambda's body is numbered in that
+    // body, not in the enclosing function.
+    let nested = "template <class T> int g(T) { return 0; }
+inline auto get() { EARLIER auto a = []{ return 1; }; return a; }
+void probe() { g(get()); }
+";
+    let key = |earlier: &str| {
+        let source = nested.replace("EARLIER", earlier);
+        entity_key_in("wrk-closure-nested", &source, "g(get())", "g", RefRole::Expr)
+    };
+    let inner = "auto w = [](int){ auto in = []{ return 2; }; return in(); }; (void)w;";
+    assert!(key("").is_ok());
+    assert_eq!(key(inner), key(""), "a lambda in another lambda's body does not count");
+}
+
+/// The keys of every closure type whose lambda-expression starts at the
+/// first `[]{ return 1; }` of `source`: the pattern's and each
+/// instantiation's, sorted.
+fn target_closure_keys(source: &str) -> Vec<Answer> {
+    let dir = scratch("wrk-closures");
+    let src = dir.join("closures.cpp");
+    std::fs::write(&src, source).unwrap();
+    parse(&src, |fe| {
+        let ast = fe.ast;
+        let at = source.find("[]{ return 1; }").expect("a target lambda") as u32;
+        let main = fe.main_file.unwrap();
+        let mut keys: Vec<Answer> = ast
+            .decls
+            .ids()
+            .filter(|&d| ast.first(d) == d && ast.closure_lambda(d).is_some())
+            .filter(|&d| fe.sm.offset_of(ast.decls.get(d).loc()) == Some((main, at)))
+            .map(|d| decl_identity_key_or_reason(ast, fe.sm, d, None).map_err(NoKeyReason::from))
+            .collect();
+        keys.sort_unstable_by_key(|k| format!("{k:?}"));
+        keys
+    })
+}
+
+/// Every numbering context sema gives a closure (`lambda_numbering_context`
+/// and `number_lambda` in kiln_sema's lambda module), with an edit that
+/// changes the target closure's key (`true`) or keeps it (`false`). The
+/// target is the lambda `[]{ return 1; }`; `[]{ return 2; }` has its
+/// signature, `[](int){ return 2; }` another (spec/ast.md §18.12.10).
+#[test]
+fn closure_numbering_contexts() {
+    type Variant = (&'static [(&'static str, &'static str)], bool);
+    const UNNUMBERED: Answer = Err(NoKeyReason::UnnumberedLambda);
+    const SAME: &str = "auto z = []{ return 2; }; (void)z;";
+    let cases: &[(&str, &str, &[Variant])] = &[
+        (
+            "inline function body",
+            "inline auto get() { A auto t = []{ return 1; }; return t; }
+inline auto other() { B return 0; }
+auto use = get();",
+            &[
+                (&[("A", SAME)], true),
+                (&[("A", "{ { auto z = []{ return 2; }; (void)z; } }")], true),
+                (&[("A", "auto z = [](int){ return 2; }; (void)z;")], false),
+                (&[("B", SAME)], false),
+                (&[("A", "auto w = [](int){ auto in = []{ return 2; }; return in(); }; (void)w;")], false),
+                (&[("A", "auto w = [](int i = []{ return 2; }()) { return i; }; (void)w;")], true),
+                (&[("A", "(void)requires { []{ return 2; }(); };")], false),
+            ],
+        ),
+        (
+            "a lambda's body and its noexcept-specifier",
+            "inline auto get() { B auto w = [](int) A1 { A2 auto t = []{ return 1; }; return t; }; return w(0); }
+auto use = get();",
+            &[
+                (&[("A2", SAME)], true),
+                (&[("A1", "noexcept(noexcept([]{ return 2; }()))")], true),
+                (&[("B", SAME)], false),
+            ],
+        ),
+        (
+            "function template body, instantiated",
+            "template <class T> auto get() { A auto t = []{ return 1; }; return t; }
+template <class T> auto other() { B return 0; }
+auto use = get<int>();",
+            &[
+                (&[("A", SAME)], true),
+                (&[("B", SAME)], false),
+                (&[("A", "(void)requires { []{ return 2; }(); };")], true),
+            ],
+        ),
+        (
+            "inline variable initializer",
+            "inline int y = B 0;
+inline auto v = (A []{ return 1; });",
+            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+        ),
+        (
+            "variable template initializer, instantiated",
+            "template <class T> inline int y = B 0;
+template <class T> inline auto v = (A []{ return 1; });
+auto use = v<int>;",
+            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+        ),
+        (
+            "static data member initializer",
+            "struct M { static inline int y = B 0; static inline auto v = (A []{ return 1; }); };",
+            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+        ),
+        (
+            "default member initializer",
+            "struct S { int y = B 0; int x = (A []{ return 1; }()); };",
+            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], false)],
+        ),
+        (
+            "default member initializer of a class template, instantiated",
+            "template <class T> struct S { int y = B 0; int x = (A []{ return 1; }()); };
+S<int> s;",
+            &[(&[("A", "[]{ return 2; }(),")], true), (&[("B", "([]{ return 2; }(), 0) +")], true)],
+        ),
+        (
+            "default argument of a member function",
+            "struct S { int use(int y = B 0, int x = (A []{ return 1; }())) { C return x + y; } };",
+            &[
+                (&[("A", "[]{ return 2; }(),")], true),
+                (&[("B", "([]{ return 2; }(), 0) +")], false),
+                (&[("C", SAME)], false),
+            ],
+        ),
+        (
+            "enumerator initializers of an enumeration in a class template",
+            "template <class T> struct S { int y = C 0; enum P { a = B 0, b = (A []{ return 1; }()) }; enum Q { c = E 0 }; };
+int x = S<int>::b;",
+            &[
+                (&[("A", "[]{ return 2; }(),")], true),
+                (&[("B", "([]{ return 2; }(), 0) +")], true),
+                (&[("C", "([]{ return 2; }(), 0) +")], false),
+                (&[("E", "([]{ return 2; }(), 0) +")], false),
+            ],
+        ),
+        (
+            "class template member declaration (static_assert)",
+            "template <class T> struct K { B static_assert((A []{ return 1; }())); };
+template <class T> struct D { E };
+K<int> k;",
+            &[
+                (&[("A", "[]{ return 2; }(),")], true),
+                (&[("B", "static_assert([]{ return 2; }());")], true),
+                (&[("E", "static_assert([]{ return 2; }());")], false),
+            ],
+        ),
+    ];
+    for &(name, template, variants) in cases {
+        let fill = |subs: &[(&str, &str)]| {
+            let mut source = template.to_owned();
+            for &(k, v) in subs {
+                source = source.replacen(&format!("{k} "), &format!("{v} "), 1);
+            }
+            for k in ["A1 ", "A2 ", "A ", "B ", "C ", "E "] {
+                // Placeholders are whole words followed by a space; no
+                // other word in a template is a placeholder's name.
+                source = source.replacen(k, "", 1);
+            }
+            source
+        };
+        let plain = target_closure_keys(&fill(&[]));
+        assert!(!plain.is_empty() && plain.iter().any(Result::is_ok), "{name}: {plain:?}");
+        for &(subs, changes) in variants {
+            let source = fill(subs);
+            let keys = target_closure_keys(&source);
+            assert_eq!(keys.len(), plain.len(), "{name}: {source}");
+            assert_eq!(keys != plain, changes, "{name}: {source}\n{keys:?}\n{plain:?}");
+        }
+    }
+    // Closures sema leaves unnumbered, and closures owned by a template
+    // parameter, have no key, so no ordinal.
+    for (source, why) in [
+        ("inline int use(int x = []{ return 1; }()) { return x; }", &[UNNUMBERED][..]),
+        ("int f() { auto t = []{ return 1; }; return t(); }", &[UNNUMBERED]),
+        ("int v = []{ return 1; }();", &[UNNUMBERED]),
+        ("decltype([]{ return 1; }) v;", &[UNNUMBERED]),
+        ("enum E { a = 0, b = []{ return 1; }() };", &[UNNUMBERED]),
+        ("struct S { enum class E { a = 0, b = []{ return 1; }() }; };", &[UNNUMBERED]),
+        (
+            "template <class T> concept K = requires { []{ return 1; }(); }; bool c = K<int>;",
+            &[UNNUMBERED, UNNUMBERED],
+        ),
+        (
+            "namespace n { template <class T = decltype([]{ return 1; })> int t() { return 0; } }
+int use = n::t();",
+            &[Err(NoKeyReason::TemplateParameter), UNNUMBERED],
+        ),
+        (
+            "inline int f() { enum E { a = 0, b = []{ return 1; }() }; return b; }",
+            &[Err(NoKeyReason::Local)],
+        ),
+    ] {
+        assert_eq!(target_closure_keys(source), why, "{source}");
+    }
 }
 
 /// Sibling ordinal (2): an unnamed unscoped enumeration without a typedef
