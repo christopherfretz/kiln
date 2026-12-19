@@ -13985,7 +13985,7 @@ Nothing is silently omitted, **except**:
    holds nothing and whether end-of-unit instantiation was cut;
    spec/driver.md "Front-end library entry", WP-5444). Its tables hold
    only the rows recorded before the fatal error (spec/parse.md §2.9,
-   WP-5454), but a present row there carries no verdict of a check that
+   WP-5444), but a present row there carries no verdict of a check that
    did not run, and with `instantiation_cut` no site has an
    instantiation-derived one.
 

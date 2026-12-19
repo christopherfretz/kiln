@@ -1,5 +1,5 @@
 //! The per-site tables of a unit cut short (spec/parse.md §2.9,
-//! spec/driver.md "Front-end library entry", WP-5454): every table the
+//! spec/driver.md "Front-end library entry", WP-5444): every table the
 //! library entry hands out holds only the rows recorded before the first
 //! fatal error, while every diagnostic was still delivered. The rows
 //! recorded after it (a class body left open whose member bodies, default
@@ -18,8 +18,11 @@ use std::path::Path;
 use kiln_ast::Ast;
 use kiln_ast::dump::AstNames;
 use kiln_ast::ids::DeclId;
-use kiln_diag::DiagId;
-use kiln_driver::front_end::{CutCause, FrontEnd, FrontEndOptions, FrontEndReport, run_front_end};
+use kiln_diag::{DiagId, SharedBuffer};
+use kiln_driver::front_end::{
+    CutCause, CutPoint, FrontEnd, FrontEndOptions, FrontEndReport, Physical, run_front_end,
+};
+use kiln_driver::{Io, SharedWriter, run_as};
 use kiln_source::{Loc, SourceManager};
 
 /// A fresh temporary directory, removed when dropped.
@@ -207,7 +210,13 @@ fn options(limit: Option<u32>) -> FrontEndOptions {
 
 /// Runs `main` (`-std=c++26 -fsyntax-only`) with every table on.
 fn run(main: &str, limit: Option<u32>) -> FrontEndReport<Tables> {
-    let words = ["-std=c++26".to_owned(), "-fsyntax-only".to_owned(), main.to_owned()];
+    run_cl(&[main], limit)
+}
+
+/// Runs `cl` (after `-std=c++26 -fsyntax-only`) with every table on.
+fn run_cl(cl: &[&str], limit: Option<u32>) -> FrontEndReport<Tables> {
+    let mut words = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
+    words.extend(cl.iter().map(|&w| w.to_owned()));
     run_front_end("kiln++", &words, options(limit), tables).unwrap()
 }
 
@@ -475,15 +484,28 @@ fn fnv64(bytes: &[u8]) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// Every table of `fe` as text: each table as stored (its debug text) and
-/// its dump, where it has one.
+/// Every table of `fe` as text: each table as stored (its debug text, in
+/// an order that does not vary between runs) and its dump, where it has
+/// one.
 fn all_text(fe: &FrontEnd<'_, '_>) -> String {
     let (ast, sm) = (fe.ast, fe.sm);
     let mut out = String::new();
     let mut part = |name: &str, s: String| {
         writeln!(out, "--- {name} {:016x} {}", fnv64(s.as_bytes()), s.len()).unwrap();
     };
-    part("refs", format!("{:?}", ast.written_refs));
+    // The table's own maps iterate in a per-process order: its rows and
+    // keys in id order, and its whole debug text as a sorted multiset of
+    // lines.
+    let rows: Vec<_> = ast.written_refs.iter().collect();
+    part("refs.rows", format!("{rows:?}"));
+    let keys: Vec<_> = ast.written_refs.subst_keys().collect();
+    part("refs.keys", format!("{keys:?}"));
+    let specs: Vec<_> = ast.written_refs.specs().collect();
+    part("refs.specs", format!("{specs:?}"));
+    let all = format!("{:#?}", ast.written_refs);
+    let mut lines: Vec<&str> = all.lines().collect();
+    lines.sort_unstable();
+    part("refs.lines", lines.join("\n"));
     part("refs.dump", ast.written_refs.dump(ast, sm, fe.main_file));
     part("extents", format!("{:?}", ast.decl_extents));
     part("extents.dump", ast.decl_extents.dump(ast, sm, fe.main_file));
@@ -509,7 +531,8 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 
 /// (v) A unit processed to its end has every table byte for byte as
 /// before the cut existed: the digests of `front_end_cut_rows.digests`
-/// were taken with the build before WP-5454. `KILN_CUT_ROWS_BLESS=1`
+/// were taken with the build before the tables were cut (WP-5444's first
+/// round), and match it. `KILN_CUT_ROWS_BLESS=1`
 /// rewrites the file.
 #[test]
 fn complete_units_keep_every_table_byte_for_byte() {
@@ -524,6 +547,176 @@ fn complete_units_keep_every_table_byte_for_byte() {
         got.push_str(&r.value.unwrap());
     }
     let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/front_end_cut_rows.digests");
+    if std::env::var_os("KILN_CUT_ROWS_BLESS").is_some() {
+        std::fs::write(&expected, &got).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&expected).unwrap_or_default(), got);
+}
+
+/// A class whose late part (`LATE`) names `NAME`, which the class's
+/// completion checks (an access check, a name lookup); `gone_t` stops the
+/// unit before the class completes.
+const LATE_CHECK: &str = "\
+struct P { private: int v; };
+struct D {
+  LATE
+  gone_t m;
+};
+";
+
+/// The late parts of [`LATE_CHECK`]: a member function body, a default
+/// member initializer, a default argument (each reading the private `v`)
+/// and a member function body naming an undeclared name; the name, and
+/// the error its check gives when the class completes.
+const LATE_CHECKS: [(&str, &str, DiagId); 4] = [
+    ("int g(P& p) { return p.v; }", "v", DiagId::sema_access_member),
+    ("int n = P().v;", "v", DiagId::sema_access_member),
+    ("int h(int a = P().v);", "v", DiagId::sema_access_member),
+    ("int k() { return undeclared_u; }", "undeclared_u", DiagId::sema_undeclared_var_use),
+];
+
+/// The span of `name` within `late` in `text`.
+fn name_in(text: &str, late: &str, name: &str) -> Range<u32> {
+    let at = offset(text, late) + offset(late, name);
+    at..at + u32::try_from(name.len()).unwrap()
+}
+
+/// WP-5444's first review, finding 1: a late part of a class open at the
+/// fatal error, sited before the fatal error, is parsed after it with
+/// its diagnostics dropped. Its row would read as checked and clean; it
+/// is in no table. The twin (`gone_t` declared) completes the class: the
+/// row is there, with its error (for the member body, the access error at
+/// offset 66).
+#[test]
+fn late_part_before_the_fatal_error_has_no_row() {
+    let s = Scratch::new("cut-rows-late-check");
+    for (late, name, error) in LATE_CHECKS {
+        let text = LATE_CHECK.replace("LATE", late);
+        let at = name_in(&text, late, name);
+        // The twin: the class completes and its check reports the error.
+        let twin = s.write("twin.cpp", &text.replace("gone_t", "int"));
+        let r = run_cl(&[&twin], Some(0));
+        assert!(r.unit_end.is_complete(), "{late}: {:?}", r.unit_end);
+        let first = r.first_error.as_ref().unwrap();
+        assert_eq!(first.id, Some(error), "{late}");
+        let Physical::Known { loc, .. } = &first.physical else { panic!("{first:?}") };
+        assert_eq!((loc.path.as_str(), loc.offset), (twin.as_str(), at.start), "{late}");
+        if late.starts_with("int g") {
+            assert_eq!(at.start, 66);
+        }
+        assert!(!r.value.unwrap().within(&twin, at.clone()).is_empty(), "{late}: the twin's row");
+        // `-Wfatal-errors`: `gone_t` is the fatal error.
+        let main = s.write("main.cpp", &text);
+        let r = run_cl(&["-Wfatal-errors", &main], Some(0));
+        let c = r.unit_end.cut_short().unwrap();
+        assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_unknown_typename), "{late}");
+        let within = r.value.as_ref().unwrap().within(&main, at.clone());
+        assert!(within.is_empty(), "{late}: {within:#?}");
+        // The default limit: 19 errors before the class, `gone_t` the 20th.
+        let mut limited = String::new();
+        for i in 1..=19 {
+            writeln!(limited, "int e{i} = gone{i};").unwrap();
+        }
+        let prefix = u32::try_from(limited.len()).unwrap();
+        limited.push_str(&text);
+        let main = s.write("limited.cpp", &limited);
+        let r = run_cl(&[&main], None);
+        let c = r.unit_end.cut_short().unwrap();
+        assert_eq!(c.cause, CutCause::ErrorLimit { error: DiagId::sema_unknown_typename });
+        let at = at.start + prefix..at.end + prefix;
+        let within = r.value.as_ref().unwrap().within(&main, at);
+        assert!(within.is_empty(), "{late}: {within:#?}");
+    }
+}
+
+/// WP-5444's first review, finding 2: the cut is in `h.h`, and the
+/// includer's rows are in another file, which no position orders against
+/// it. The rule needs no order: the row of `a` in `int b = a;` (offset
+/// 19) was recorded before the fatal error and is there; `int c = a;`,
+/// never read, has none.
+#[test]
+fn rows_are_kept_by_recording_time_not_by_position() {
+    let s = Scratch::new("cut-rows-no-order");
+    let h = s.write("h.h", "#include \"nope.h\"\n");
+    let text = "int a = 0;\nint b = a;\n#include \"h.h\"\nint c = a;\n";
+    let main = s.write("main.cpp", text);
+    let r = run(&main, None);
+    let c = r.unit_end.cut_short().unwrap();
+    assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
+    let CutPoint::At(p) = &c.at else { panic!("{c:?}") };
+    assert_eq!(p.path, h);
+    let t = r.value.as_ref().unwrap();
+    assert!(t.has("refs", &main, 19..20), "{t:#?}");
+    assert!(t.has_ref(&main, "a"));
+    assert!(t.within(&main, offset(text, "int c")..u32::MAX).is_empty(), "{t:#?}");
+    assert!(t.within(&h, 0..u32::MAX).is_empty(), "{t:#?}");
+}
+
+/// WP-5444's first review, finding 3: a cut in the parse cuts
+/// instantiation, even with nothing queued at the fatal error: `f<int>`
+/// would have been instantiated by the text after it. The twin, without
+/// the `#include`, records the specialization.
+#[test]
+fn every_cut_in_the_parse_cuts_instantiation() {
+    let s = Scratch::new("cut-rows-instantiation");
+    let text = "int g(int);\ntemplate <class T> int f(T t) { return g(t); }\nint a = 0;\n\
+                #include \"nope.h\"\nint x = f(1);\n";
+    let specs = |fe: &FrontEnd<'_, '_>| fe.ast.written_refs.specs().count();
+    let words = |main: &str| ["-std=c++26", "-fsyntax-only", main].map(str::to_owned);
+    let main = s.write("cut.cpp", text);
+    let r = run_front_end("kiln++", &words(&main), options(None), specs).unwrap();
+    let c = r.unit_end.cut_short().unwrap();
+    assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
+    assert!(c.instantiation_cut, "{c:?}");
+    let twin = s.write("twin.cpp", &text.replace("#include \"nope.h\"\n", ""));
+    let r = run_front_end("kiln++", &words(&twin), options(None), specs).unwrap();
+    assert!(r.unit_end.is_complete(), "{:?}", r.unit_end);
+    assert_eq!(r.value, Some(1));
+}
+
+/// The command line never cuts (`ParseOptions::cut_at_fatal` is the
+/// library entry's): its dumps of a cut-short unit, with the late rows of
+/// the class left open, are byte for byte those of the build before the
+/// tables were cut. `front_end_cut_rows.cli` was taken with that build
+/// (WP-5444's first round); `KILN_CUT_ROWS_BLESS=1` rewrites it.
+#[test]
+fn command_line_dumps_of_a_cut_unit_are_unchanged() {
+    let s = Scratch::new("cut-rows-cli");
+    let mut got = String::new();
+    let cuts = [
+        ("limit.cpp", "  gone_t1 bad1;\n  gone_t2 bad2;\n", "-ferror-limit=1"),
+        ("fatal.cpp", "#include \"nope.h\"\n", "-ferror-limit=0"),
+    ];
+    for (name, cut, limit) in cuts {
+        let main = s.write(name, &OPEN_CLASS.replace("CUT", cut));
+        let dir = Path::new(&main).parent().unwrap().to_str().unwrap().to_owned();
+        let (out, err) = (SharedBuffer::new(), SharedBuffer::new());
+        let io = Io {
+            stdout: Box::new(out.clone()),
+            stderr: SharedWriter::new(err.clone()),
+            stdin: Box::new(std::io::empty()),
+        };
+        let words = [
+            "-std=c++26",
+            "-fsyntax-only",
+            limit,
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-decl-extents",
+            &main,
+        ]
+        .map(str::to_owned);
+        let rc = run_as("kiln++", &words, io);
+        let text = format!(
+            "=== {name} rc={rc}\n--- stdout\n{}--- stderr\n{}",
+            out.contents(),
+            err.contents()
+        );
+        got.push_str(&text.replace(&dir, "DIR"));
+    }
+    // The late rows are in the dumps: the body's local and its read of
+    // `odr_body_v`.
+    assert!(got.contains("local_in_body"), "{got}");
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/front_end_cut_rows.cli");
     if std::env::var_os("KILN_CUT_ROWS_BLESS").is_some() {
         std::fs::write(&expected, &got).unwrap();
     }

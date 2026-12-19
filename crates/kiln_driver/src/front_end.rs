@@ -409,7 +409,8 @@ pub struct FrontEndReport<R> {
     pub overlay_failures: Vec<(PathBuf, String)>,
     /// Whether the unit was processed to its end, and if not, where and
     /// why it was cut short (spec/driver.md "Front-end library entry",
-    /// WP-5444). A site at or after the cut has no verdict.
+    /// WP-5444). In a cut-short unit a row is present only if it was
+    /// recorded before the fatal error; an absent row says nothing.
     pub unit_end: UnitEnd,
     /// CPU nanoseconds charged to the Linux `kiln-front-end` worker since
     /// creation, sampled after compiler teardown and before thread exit.
@@ -501,10 +502,14 @@ impl UnitEnd {
 pub struct CutShort {
     /// Why.
     pub cause: CutCause,
-    /// Where parsing stopped: a site at or after it has no verdict.
+    /// Where the fatal error was reported, for the record: no rule orders
+    /// a site against it (positions in different files have no order).
+    /// The tables hold the rows recorded before the fatal error
+    /// (spec/driver.md "Front-end library entry").
     pub at: CutPoint,
-    /// End-of-unit instantiation work was skipped or cut
-    /// ([`kiln_parse::UnitStop::instantiation_cut`]): the rows and
+    /// The fatal error came before the end-of-unit instantiations
+    /// finished: on every cut in the parse and on a cut in the drain
+    /// ([`kiln_parse::UnitStop::instantiation_cut`]). The rows and
     /// verdicts that come from instantiation (per-specialization and
     /// substitution-key rows, instantiation verdicts) are incomplete for
     /// every site, before the cut too.
@@ -541,9 +546,8 @@ pub enum CutPoint {
     /// The physical position (file and byte offset, unaffected by `#line`)
     /// at which the unit stopped: where the fatal diagnostic was reported
     /// or, for the error limit, the error that reached it; inside a macro
-    /// expansion, the outermost expansion's site. The parser read nothing
-    /// after it; it may hold partial rows at or after it (tokens it had
-    /// already read), which have no verdict either.
+    /// expansion, the outermost expansion's site. Informational: the
+    /// tables are cut by recording time, not by position against it.
     At(PhysicalLoc),
     /// The whole input was parsed; the fatal error came in the
     /// end-of-unit work (instantiation, its checks). Every site was
@@ -1461,6 +1465,9 @@ fn config_of(job: Job<'_>, engine: &DiagEngine<'_>) -> Option<JobConfig> {
     let lang = job.std;
     let sj = SyntaxJob(job);
     let target = sj.target(engine)?;
-    let parse_options = sj.parse_options();
+    let mut parse_options = sj.parse_options();
+    // The entry's own parse cuts the tables at a fatal error
+    // (spec/parse.md §2.9).
+    parse_options.cut_at_fatal = true;
     Some(JobConfig { lang, target, parse_options, pp_options, if_eval, features, search })
 }

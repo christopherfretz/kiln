@@ -2379,17 +2379,17 @@ says how far the run processed its unit, so that a caller never reads
     has no physical location, such as a `-include` that is not found,
     which stops the unit before its first token; a buffer the compiler
     built; ambiguous candidates), and always with `OverlayLoad`.
-  - `instantiation_cut`: end-of-unit instantiation work was skipped or
-    cut ([temp.point]/7: the pending definitions and used vtables queued
-    when the end of the unit was reached were not all instantiated),
-    because the fatal error came before the end of the unit with work
-    queued, or during the drain (`kiln_parse::UnitStop`, spec/parse.md
-    §2.8).
+  - `instantiation_cut`: the fatal error came before the end-of-unit
+    instantiations ([temp.point]/7) finished: on every cut in the parse
+    (`At` and `Unlocated`) and on a cut in the drain. Only a fatal error
+    after the drain (a self-check) leaves it `false` (`kiln_parse::UnitStop`,
+    spec/parse.md §2.8).
 
-The tables of a cut-short unit (WP-5454, replacing WP-5444's rule "a
-site at or after `at` has no verdict", which a caller cannot apply: no
-order relates positions in different files, and a header entered twice
-is read on both sides of a cut). After a fatal error every diagnostic is
+The tables of a cut-short unit (WP-5444). No rule orders sites against
+`at`: no order relates positions in different files (a header entered
+twice is read on both sides of a cut, and an include chain would not
+order a site of one entry against the cut in another), so the rule is
+about when a row was recorded, which needs no position at all. After a fatal error every diagnostic is
 dropped, but the parse does not stop at once: the constructs open at the
 fatal error finish and record rows in their end actions, a class open at
 it is completed and its member function bodies, default arguments,
@@ -2402,7 +2402,8 @@ present only if it was recorded before the fatal error, while every
 diagnostic was still delivered.** Recording time decides, not position:
 a row sited before `at` but recorded after the fatal error (a member body
 of a class left open, a statement read ahead) is dropped, and a row sited
-after `at` but recorded before it is kept. The tables cut, each to its
+after `at` (in another file, or later in the same one) but recorded before
+it is kept. An absent row says nothing. The tables cut, each to its
 state at the fatal error:
 
 | table | how its rows are cut |
@@ -2430,16 +2431,18 @@ instantiations and their checks; and the instantiations a kept site
 started that were in progress at the fatal error. With `Unlocated` or
 `NotParsed` no site has a verdict.
 
-`instantiation_cut` is as WP-5444 defines it: the end-of-unit
-instantiation work was skipped or cut, so what instantiation records
-(per-specialization and substitution-key rows, `spec_misses()`,
-instantiation verdicts; spec/ast.md §18.9) is incomplete for every site.
-It is false on a mid-unit cut when nothing was queued for the end of the
-unit when the fatal error came (no pending definition, no used vtable):
-the drain then had nothing to do. That does not make the kept
-instantiation rows complete: instantiation stops at the fatal error, so
-an instantiation in progress at it (the depth limit, the stack guard) is
-cut, and its rows recorded after the fatal error are dropped.
+With `instantiation_cut`, what instantiation records (per-specialization
+and substitution-key rows, `spec_misses()`, instantiation verdicts;
+spec/ast.md §18.9) is incomplete everywhere in the unit, for the sites
+before the fatal error too: a specialization that a kept site names may
+have been instantiated only by the text after the fatal error or by the
+end-of-unit drain, and an instantiation in progress at the fatal error
+(the depth limit, the stack guard) is cut, its rows recorded after the
+fatal error dropped. It is set on every cut in the parse, even when
+nothing was queued for the end of the unit then: whether anything would
+have been is not known without the rest of the text. It is `false` only
+for a fatal error after the drain (a self-check), when nothing
+instantiation-derived can be missing.
 
 Not cut: the AST itself (`fe.ast`, its arenas, `fe.sema`) may hold
 declarations built after the fatal error with their diagnostics dropped

@@ -1005,7 +1005,7 @@ impl DeclExtents {
     }
 
     /// Drops the rows not completed yet (no [`DeclExtent::full`]): the
-    /// declarations a fatal error left open (spec/parse.md §2.9, WP-5454).
+    /// declarations a fatal error left open (spec/parse.md §2.9, WP-5444).
     pub fn drop_unfinished(&mut self) {
         let open = |e: &DeclExtent| !e.full.lo.is_valid();
         let rows = &self.rows;
@@ -1020,7 +1020,7 @@ impl DeclExtents {
         }
     }
 
-    /// Drops every row, the table staying on as it is (WP-5454).
+    /// Drops every row, the table staying on as it is (WP-5444).
     pub fn drop_rows(&mut self) {
         *self = Self { on: self.on, ..Self::default() };
     }

@@ -130,7 +130,7 @@ fn default_limit_cuts_at_the_twentieth_error() {
     let c = cut(&r);
     assert_eq!(c.cause, CutCause::ErrorLimit { error: DiagId::sema_undeclared_var_use });
     assert_eq!(at(c), (main.as_str(), offset_of(&text, "gone_20")));
-    assert!(!c.instantiation_cut, "nothing was queued");
+    assert!(c.instantiation_cut, "every cut in the parse, queued or not");
     let rows = r.value.unwrap();
     for i in 1..=20 {
         assert!(has_row(&rows, &main, &format!("base_{i}")), "base_{i}: {rows:?}");
@@ -196,7 +196,7 @@ fn missing_include_mid_file_is_a_fatal_at_the_directive() {
     assert_eq!(file, main);
     let line = offset_of(text, "#include");
     assert!((line..offset_of(text, "int r2")).contains(&offset), "{offset} not on the directive");
-    assert!(!c.instantiation_cut);
+    assert!(c.instantiation_cut, "every cut in the parse, queued or not");
     let rows = r.value.unwrap();
     assert!(has_row(&rows, &main, "a"));
     assert!(!rows.iter().any(|r| r.offset >= offset), "{rows:?}");
@@ -237,10 +237,10 @@ fn clean_unit_is_complete() {
     assert!(has_row(&r.value.unwrap(), &main, "u"));
 }
 
-/// A fatal error with instantiation still queued: the record says the
-/// end-of-unit instantiations were skipped. Twin of
-/// `missing_include_mid_file_is_a_fatal_at_the_directive` (nothing
-/// queued, not cut) and of `clean_unit_is_complete`.
+/// A fatal error with instantiation still queued: the record says
+/// instantiation was cut, as on every cut in the parse (also with nothing
+/// queued: `missing_include_mid_file_is_a_fatal_at_the_directive`). Twin
+/// of `clean_unit_is_complete`.
 #[test]
 fn fatal_with_queued_instantiation_cuts_instantiation() {
     let s = Scratch::new("cut-queued");

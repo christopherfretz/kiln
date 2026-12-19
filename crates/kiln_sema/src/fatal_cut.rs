@@ -1,6 +1,6 @@
 //! The per-site tables as they stood at the first fatal diagnostic
 //! (spec/parse.md §2.9, spec/driver.md "Front-end library entry";
-//! WP-5454).
+//! WP-5444).
 //!
 //! After a fatal error every later diagnostic is dropped, yet the parser
 //! still finishes the constructs open at it (their end actions record
@@ -31,10 +31,10 @@ use crate::Sema;
 /// whose rollback is the tentative parse's), and a copy of each table a
 /// later record can change in place.
 #[derive(Debug)]
-pub struct FatalCut {
+pub(crate) struct FatalCut {
     /// The written-reference table's position (entries, token-less rows)
     /// and the declaration arena's length then.
-    pub refs: RefMark,
+    refs: RefMark,
     decl_extents: DeclExtents,
     clause_extents: ClauseExtents,
     fn_names: FnNames,
@@ -91,11 +91,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             pos_reads: self.ambient.pos_reads_len(),
             answers: self.ambient.answer_log(),
         }));
-    }
-
-    /// True once the [`FatalCut`] was taken.
-    pub fn fatal_cut_taken(&self) -> bool {
-        self.fatal_cut.borrow().is_some()
     }
 
     /// Puts the tables back as they stood at the first fatal diagnostic

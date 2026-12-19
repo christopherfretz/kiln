@@ -428,7 +428,7 @@ impl OdrUses {
     }
 
     /// Drops every row, the table's switches staying as they are
-    /// (WP-5454).
+    /// (WP-5444).
     pub fn drop_rows(&mut self) {
         *self = Self {
             on: self.on,

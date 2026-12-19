@@ -1046,11 +1046,16 @@ the first lex in a skipped group and at a split `>>`).
   (read at the start of `end_translation_unit`): the rest of the input was
   never preprocessed or parsed. `false`: the whole input was parsed and
   the fatal error came in the end-of-unit work (or a self-check after it).
-- `instantiation_cut`: the end-of-unit instantiations
-  (`end_of_tu_instantiations`, [temp.point]/7) did not run to completion:
-  the fatal error came before them with work queued
-  (`Sema::end_of_tu_work_pending`: a pending definition or a used vtable)
-  or came during them.
+- `instantiation_cut`: the fatal error came before the end-of-unit
+  instantiations (`end_of_tu_instantiations`, [temp.point]/7) finished:
+  in the parse or during them. Every cut in the parse sets it, also with
+  nothing queued for the end of the unit then: instantiation stops at the
+  fatal error, so an instantiation in progress is cut, and a
+  specialization that the text after the fatal error, or the drain, would
+  have instantiated is missing; what instantiation records is incomplete
+  for every site of the unit, before the fatal error too. `false` only for
+  a fatal error after the drain (a self-check), when nothing
+  instantiation-derived can be missing.
 - Where the fatal error was reported is the engine's
   (`DiagEngine::fatal_stop`, spec/diag.md §7.2). The library entry joins
   the two into `FrontEndReport::unit_end` (spec/driver.md "Front-end
@@ -1060,7 +1065,7 @@ the first lex in a skipped group and at a split `>>`).
   record"), as the token source does at a fatal error.
 - Tests: `kiln_driver/tests/front_end_cut_short.rs`.
 
-### 2.9 The tables at a fatal error (`ParseOptions::cut_at_fatal`, WP-5454)
+### 2.9 The tables at a fatal error (`ParseOptions::cut_at_fatal`, WP-5444)
 - Why: a fatal error drops every later diagnostic, but the parse does not
   end at it. The constructs open at it still finish (their end actions
   record rows: a declaration's extent row is completed, a function's
@@ -1080,17 +1085,22 @@ the first lex in a skipped group and at a split `>>`).
   before the fatal error (a call's arguments parsed before its callee's
   error) stays.
 - The mark is taken where a fatal error can be raised, so the cost is on
-  the error path only (`Sema::note_fatal`, `kiln_sema::FatalCut`):
+  the error path only (`Sema::note_fatal`):
   - after every emission of Sema's emit wrapper (`Sema::emit`, which the
     parser's `Parser::emit` and `Sema::error` go through) and after each
     direct engine emission of Sema and the parser (the self-checks, the
     held warnings, the stack guard, the constant evaluator's, the release
     of held diagnostics);
-  - in the parser's token reader past its window (`Parser::read_on`),
+  - in the parser's token reader past its window (`Parser::read_on`, for
+    both the current token of `bump` and the lookahead of `tok_in`),
     right after the preprocessor pulls: a fatal error of the preprocessor
     (a missing `#include`, a pragma made fatal) is raised inside a pull,
     and the preprocessor records nothing in Sema's tables, so no row is
     recorded between the raise and the mark.
+  - before the parse and after the parser's first pull (`Parser::new`),
+    for a fatal error raised while the preprocessor was set up or by the
+    first token (a `-include` that is not found): nothing is recorded
+    yet.
   - The mark is taken once, at the first fatal error. `note_fatal` reads
     one configuration flag and then the engine's fatal flag; without
     `cut_at_fatal` it is a flag test.

@@ -147,7 +147,6 @@ mod shadow;
 mod side_effects;
 mod sme;
 mod snap;
-pub use fatal_cut::FatalCut;
 pub use snap::FinishedSema;
 mod splice;
 mod splice_local;
@@ -1233,11 +1232,11 @@ pub struct Sema<'a, 'sm> {
     /// recording order (clang's single `ParsingDeclRAIIObject` pool).
     pub(crate) delayed_diag_seq: u64,
     /// Whether the tables are cut at the first fatal diagnostic
-    /// ([`Sema::set_cut_at_fatal`], WP-5454).
+    /// ([`Sema::set_cut_at_fatal`], WP-5444).
     pub(crate) cut_at_fatal: bool,
     /// The tables at the first fatal diagnostic, once taken
-    /// ([`Sema::note_fatal`], WP-5454).
-    pub(crate) fatal_cut: std::cell::RefCell<Option<Box<FatalCut>>>,
+    /// ([`Sema::note_fatal`], WP-5444).
+    pub(crate) fatal_cut: std::cell::RefCell<Option<Box<fatal_cut::FatalCut>>>,
     /// The open deprecation delay points: the context each was opened in.
     pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is

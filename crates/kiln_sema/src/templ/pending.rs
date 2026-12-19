@@ -117,14 +117,6 @@ impl Sema<'_, '_> {
         self.inst.pending.push_back(PendingInst { decl, poi });
     }
 
-    /// Whether [`Self::end_of_tu_instantiations`] has work queued: a
-    /// pending definition or a used vtable. Read before it runs, to tell
-    /// whether a fatal error that stopped instantiation skipped any
-    /// (WP-5444).
-    pub fn end_of_tu_work_pending(&self) -> bool {
-        !self.inst.pending.is_empty() || !self.vtable_uses.is_empty()
-    }
-
     /// Instantiates every queued definition, including the ones queued
     /// while draining ([temp.point]/7: the end of the TU is a point of
     /// instantiation of every specialization).

@@ -207,10 +207,13 @@ impl Parser<'_, '_> {
         // instantiation of every pending definition.
         let phase = activity::enter(activity::Phase::Sema, Loc::INVALID);
         let pending = kiln_source::trace::Scope::new("PerformPendingInstantiations");
-        let work = self.s.end_of_tu_work_pending();
-        let fatal_before_drain = self.s.diags.has_fatal();
         self.s.end_of_tu_instantiations();
-        let fatal_in_drain = !fatal_before_drain && self.s.diags.has_fatal();
+        // A fatal error before the drain or in it: instantiation stopped
+        // there, so what it records may miss rows anywhere in the unit,
+        // also for the sites before the fatal error (a specialization
+        // the text after it would have needed, one the drain would have
+        // completed).
+        let instantiation_cut = self.s.diags.has_fatal();
         debug_assert!(
             self.s.nttp_resolve_at_rest(),
             "Sema.nttp_resolve leaked after end-of-TU instantiations"
@@ -231,10 +234,8 @@ impl Parser<'_, '_> {
         // gives back its spare capacity (spec/ast.md §19.8, WP-2092).
         self.s.ast.decl_extents.shrink_to_fit();
         if self.s.diags.has_fatal() {
-            self.unit_stop = Some(crate::UnitStop {
-                in_parse: stopped_in_parse,
-                instantiation_cut: (fatal_before_drain && work) || fatal_in_drain,
-            });
+            self.unit_stop =
+                Some(crate::UnitStop { in_parse: stopped_in_parse, instantiation_cut });
         }
     }
 

@@ -144,7 +144,7 @@ pub struct Parser<'a, 'sm> {
     pub(crate) ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
     /// The two logs above as they stood at the first fatal error, taken
     /// before the first write after it when the tables are cut there
-    /// ([`Self::note_log_write`], spec/parse.md §2.9; WP-5454).
+    /// ([`Self::note_log_write`], spec/parse.md §2.9; WP-5444).
     log_cut: Option<Box<(kiln_sema::AmbientLog, usize)>>,
     /// Macro-expanded token digest per `#pragma clang attribute` entry keyed by
     /// `entry.name_loc` (WP-3994; transient, never snapshotted).
@@ -585,6 +585,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         s.set_std(std);
         let sm = src.source_manager();
         let cur = src.get(0);
+        // The first pull may raise a fatal error (a `-include` not found):
+        // the tables are cut there, before anything is recorded
+        // (spec/parse.md §2.9).
+        s.note_fatal();
         let mut p = Parser {
             s,
             sm,
@@ -878,7 +882,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// Before a write to the exact-path logs ([`Self::ambient_log`],
     /// [`Self::ordered_pragmas`]): the first one after a fatal error keeps
-    /// them as they stood then, when the tables are cut at it (WP-5454).
+    /// them as they stood then, when the tables are cut at it (WP-5444).
     #[inline]
     fn note_log_write(&mut self) {
         if self.log_cut.is_none() && self.s.cuts_at_fatal() && self.s.diags.has_fatal() {
@@ -1319,7 +1323,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// The token source's token `i`, past its window: reads on. A fatal
     /// error a preprocessor pull raised cuts the tables right then, before
-    /// the parser sees the token (spec/parse.md §2.9, WP-5454).
+    /// the parser sees the token (spec/parse.md §2.9, WP-5444).
     #[inline(never)]
     fn read_on(&self, i: usize) -> Token {
         let t = self.src.borrow_mut().get_slow(i);
@@ -1453,8 +1457,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let src = self.src.get_mut();
         src.release(self.pos);
-        self.cur = src.get(self.pos);
-        if src.has_event(self.pos) {
+        let held = src.get_held(self.pos);
+        self.cur = held.unwrap_or_else(|| self.read_on(self.pos));
+        if self.src.get_mut().has_event(self.pos) {
             if fire_deferred {
                 self.handle_pending_events();
             } else {

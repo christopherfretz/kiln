@@ -328,18 +328,18 @@ impl AmbientSnapshot {
 }
 
 impl Ambient {
-    /// The number of semantic coordinate reads logged (WP-5454).
+    /// The number of semantic coordinate reads logged (WP-5444).
     pub(crate) fn pos_reads_len(&self) -> usize {
         self.pos_reads.len()
     }
 
-    /// A copy of the semantic answer log (WP-5454).
+    /// A copy of the semantic answer log (WP-5444).
     pub(crate) fn answer_log(&self) -> kiln_ast::exact_map::AnswerLog {
         self.answers.borrow().log.clone()
     }
 
     /// Puts the exact-path logs back as they stood at a fatal error: the
-    /// first `pos_reads` coordinate reads and `answers` (WP-5454).
+    /// first `pos_reads` coordinate reads and `answers` (WP-5444).
     pub(crate) fn cut_exact_logs(
         &mut self,
         pos_reads: usize,

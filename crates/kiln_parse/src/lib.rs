@@ -209,7 +209,7 @@ pub struct ParseOptions {
     /// ([`kiln_sema::Sema::set_cut_at_fatal`], spec/parse.md §2.9): the
     /// rows recorded after it are dropped ([`ParsedTu::cut_decls`]). Off
     /// by default; no command-line flag (the library entry sets it,
-    /// WP-5454).
+    /// WP-5444).
     pub cut_at_fatal: bool,
     /// In-place namespace token rewrites applied at the token-source push
     /// funnel ([`kiln_ast::ns_lookup::rename_rewrites`], spec/parse.md §2.7).
@@ -482,7 +482,7 @@ pub struct ParsedTu {
     /// its end and the end-of-unit instantiations ran to completion.
     pub stop: Option<UnitStop>,
     /// When the per-site tables were cut at the first fatal error
-    /// ([`ParseOptions::cut_at_fatal`], spec/parse.md §2.9, WP-5454): the
+    /// ([`ParseOptions::cut_at_fatal`], spec/parse.md §2.9, WP-5444): the
     /// length of the declaration arena then. The declarations past it
     /// were made after the fatal error, with their diagnostics dropped.
     /// `None` when no cut was made.
@@ -499,10 +499,10 @@ pub struct UnitStop {
     /// preprocessed or parsed). `false`: the whole input was parsed and
     /// the fatal error came in the end-of-unit work.
     pub in_parse: bool,
-    /// End-of-unit instantiation work was skipped or cut: the pending
-    /// definitions or used vtables queued when the drain began were not
-    /// all instantiated ([temp.point]/7), because the fatal error came
-    /// before the drain (with work queued) or during it.
+    /// The fatal error came before the end-of-unit instantiations
+    /// ([temp.point]/7) finished, in the parse or during them: what
+    /// instantiation records is incomplete for every site of the unit.
+    /// `false` only for a fatal error after them (spec/parse.md §2.8).
     pub instantiation_cut: bool,
 }
 
@@ -628,6 +628,9 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
     s.ast.clause_extents.set_on(opts.clause_extents);
     s.set_cut_at_fatal(opts.cut_at_fatal);
+    // A fatal error before the parse (a `-include` not found): nothing is
+    // recorded yet (spec/parse.md §2.9).
+    s.note_fatal();
     s.cfg_stats = opts.cfg_stats;
     s.cfg_max_elems = opts.cfg_max_elems;
     s.permissive = opts.permissive;
@@ -1118,6 +1121,8 @@ pub fn continue_preprocessed<'a, 'sm>(
     // The consumer records from its own options (spec/ast.md §27.4).
     p.s.ast.clause_extents.set_on(opts.clause_extents);
     p.s.set_cut_at_fatal(opts.cut_at_fatal);
+    // A fatal error before the main file's parse: the prefix's state.
+    p.s.note_fatal();
     if opts.header_unit {
         p.main_header_unit();
     }
