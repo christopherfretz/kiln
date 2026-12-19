@@ -1,0 +1,6 @@
+dependent.cpp keys=61397ec981357ac8 extents=fbd9a9068839d9aa keys_n=11 subst_rows_n=7 extents_n=64 errors=0
+errors.cpp keys=685946d6fbeefef2 extents=a4b291d4dd796d25 keys_n=4 subst_rows_n=2 extents_n=26 errors=2
+lambdas.cpp keys=e83499e2d07451fa extents=f543c477bd3a60a5 keys_n=4 subst_rows_n=4 extents_n=52 errors=0
+macros.cpp keys=e231b657ee6eeea4 extents=f177f6cf6132bf76 keys_n=3 subst_rows_n=3 extents_n=35 errors=0
+module.cppm keys=b6ee7fa6a8656a15 extents=401ae0e6a285e9de keys_n=3 subst_rows_n=2 extents_n=18 errors=0
+prefixed.cpp keys=1a3bc58827d1b0fc extents=619c4f2a0c2ccdf1 keys_n=3 subst_rows_n=2 extents_n=23 errors=0
