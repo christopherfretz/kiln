@@ -273,6 +273,54 @@ fn exact_path_never_reads_a_second_run_cut_short() {
     assert_eq!(calls.into_inner(), 0, "the closure was called on a second run cut short");
 }
 
+/// The same with a second run cut short exactly as the first (the error
+/// limit, an edit that changes nothing the checks see): `run_exact_path`
+/// reports it with no value and never calls its closure, though the
+/// caller set `call_on_cut_short`.
+#[test]
+fn exact_path_withholds_a_second_run_cut_short() {
+    let dir = scratch::scratch("wh-exact-limit");
+    let main = dir.join("m.cpp");
+    let code = "int a = gone1;\nint b = gone2;\nnamespace B {}\n";
+    std::fs::write(&main, code).unwrap();
+    let cl: Vec<String> =
+        ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()].map(str::to_owned).into();
+    let mut o = FrontEndOptions::default();
+    o.decl_extents = true;
+    o.record_lookups = true;
+    o.error_limit = Some(1);
+    o.call_on_cut_short = true;
+    let calls = AtomicUsize::new(0);
+    let r = run_front_end("kiln++", &cl, o.clone(), |fe| {
+        assert!(matches!(
+            fe.unit_end.cut_short().map(|c| &c.cause),
+            Some(CutCause::ErrorLimit { .. })
+        ));
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let at = u32::try_from(code.find("namespace B").unwrap()).unwrap();
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(at, "\n")],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, o, &edit, |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+        })
+        .map(|p| (p.report.value.is_some(), p.report.unit_end))
+    })
+    .unwrap();
+    let (value, end) = r.value.unwrap().expect("the second run is reported");
+    assert!(!value, "a value on a second run cut short");
+    assert!(
+        matches!(end.cut_short().map(|c| &c.cause), Some(CutCause::ErrorLimit { .. })),
+        "{end:?}"
+    );
+    assert_eq!(calls.into_inner(), 0, "the closure was called on a second run cut short");
+}
+
 /// A4 on the error limit: the records before the fatal are exactly the
 /// unlimited twin's before the error that reached the limit, which the
 /// fatal replaces.
