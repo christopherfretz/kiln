@@ -313,6 +313,7 @@ impl Sema<'_, '_> {
             .context(key)
             .per_instantiation();
         d.emit(self.diags);
+        self.note_fatal();
     }
 
     /// clang `EvaluateForOverflow` of `e` in the evaluator: the

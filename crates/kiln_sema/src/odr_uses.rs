@@ -163,6 +163,7 @@ impl Sema<'_, '_> {
                 names.decl_key(f.holder)
             );
             self.diag(DiagId::drv_verify_odr_uses, f.loc).arg(msg).emit(self.diags);
+            self.note_fatal();
         }
     }
 

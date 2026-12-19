@@ -1814,6 +1814,7 @@ impl Parser<'_, '_> {
             self.s.diags.drop_held(i);
         }
         self.s.diags.release();
+        self.s.note_fatal();
         self.finish_replay();
     }
 

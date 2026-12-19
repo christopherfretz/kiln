@@ -1060,6 +1060,72 @@ the first lex in a skipped group and at a split `>>`).
   record"), as the token source does at a fatal error.
 - Tests: `kiln_driver/tests/front_end_cut_short.rs`.
 
+### 2.9 The tables at a fatal error (`ParseOptions::cut_at_fatal`, WP-5454)
+- Why: a fatal error drops every later diagnostic, but the parse does not
+  end at it. The constructs open at it still finish (their end actions
+  record rows: a declaration's extent row is completed, a function's
+  body ends), the outermost class open at it is completed and its
+  late-parsed parts are replayed from their saved tokens (member function
+  bodies, default arguments, default member initializers,
+  noexcept-specifications, ctor-initializers), and the tokens already in
+  the lookahead window are parsed. Each of these records rows whose
+  diagnostics were dropped. So, with `cut_at_fatal` (set by the library
+  entry only; no command-line flag), `finish_tu` puts every per-site
+  table back as it stood when the first fatal diagnostic was raised,
+  before anything is derived from it: a row is present only if it was
+  recorded before the fatal error, while every diagnostic was still
+  delivered. Recording time decides, not position: a row sited before the
+  cut but recorded after it (a replayed member body, a statement read
+  ahead) goes; a row sited after the reported position but recorded
+  before the fatal error (a call's arguments parsed before its callee's
+  error) stays.
+- The mark is taken where a fatal error can be raised, so the cost is on
+  the error path only (`Sema::note_fatal`, `kiln_sema::FatalCut`):
+  - after every emission of Sema's emit wrapper (`Sema::emit`, which the
+    parser's `Parser::emit` and `Sema::error` go through) and after each
+    direct engine emission of Sema and the parser (the self-checks, the
+    held warnings, the stack guard, the constant evaluator's, the release
+    of held diagnostics);
+  - in the parser's token reader past its window (`Parser::read_on`),
+    right after the preprocessor pulls: a fatal error of the preprocessor
+    (a missing `#include`, a pragma made fatal) is raised inside a pull,
+    and the preprocessor records nothing in Sema's tables, so no row is
+    recorded between the raise and the mark.
+  - The mark is taken once, at the first fatal error. `note_fatal` reads
+    one configuration flag and then the engine's fatal flag; without
+    `cut_at_fatal` it is a flag test.
+- What is cut, and how (`Sema::apply_fatal_cut`):
+  - the written-reference table, its rows and substitution keys and every
+    side table they index (`WrittenRefs::truncate` to the `RefMark` taken
+    at the fatal error, the tentative parse's rollback);
+  - the declaration-extent table (§19, a copy at the fatal error, without
+    the rows not completed by then: `DeclExtents::drop_unfinished`, the
+    declarations open at the fatal error);
+  - the clause-extent table (§27), the `__func__` table (§24), the
+    odr-use records (§29.6; `invalid_unit` stays set if it was set later),
+    the builtin-macro literal table (§22), `Ast::split_greaters` (so the
+    token table's splits, §2.6) and `Ast::non_gluing_rparens`: copies at
+    the fatal error;
+  - the exact-path logs: Sema's coordinate reads (`pos_reads`, truncated)
+    and answer log (a copy), and the parser's ambient-state log and
+    ordered-pragma log (`Parser::note_log_write`: a copy taken before the
+    first write after the fatal error).
+  - `ParsedTu::cut_decls` is the declaration arena's length at the fatal
+    error (the declarations past it were made after it). The arena itself
+    is not cut: the AST may hold declarations built after the fatal error
+    with their diagnostics dropped.
+- A kept row may still be completed after the fatal error (its role,
+  routes or found declaration set while the construct that recorded it
+  finishes); no row is added that way.
+- The preprocessor's tables (the preprocessing record, the lookup log,
+  the consulted files, the delivered tokens) are not cut: the
+  preprocessor is not called after a fatal error (§2.1), except to finish
+  the item that raised it, so a missing `#include` keeps its inclusion
+  row and its lookup.
+- A fatal error no raiser marked drops every row (a debug assertion
+  fails in tests).
+- Tests: `kiln_driver/tests/front_end_cut_rows.rs`.
+
 ## 3. Parser core (`parser.rs`)
 - **Token access:**
   - `tok`, `peek`, `bump`, `at(p)`, `at_kw(k)`, `eat`, `eat_kw`

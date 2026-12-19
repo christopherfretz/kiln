@@ -34,6 +34,7 @@ mod availability;
 mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
+mod fatal_cut;
 pub use bmi_ast::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 mod bmi_image;
 mod builtins;
@@ -146,6 +147,7 @@ mod shadow;
 mod side_effects;
 mod sme;
 mod snap;
+pub use fatal_cut::FatalCut;
 pub use snap::FinishedSema;
 mod splice;
 mod splice_local;
@@ -1230,6 +1232,12 @@ pub struct Sema<'a, 'sm> {
     /// `delayed_deprecations` so interleaved delayed diagnostics flush in
     /// recording order (clang's single `ParsingDeclRAIIObject` pool).
     pub(crate) delayed_diag_seq: u64,
+    /// Whether the tables are cut at the first fatal diagnostic
+    /// ([`Sema::set_cut_at_fatal`], WP-5454).
+    pub(crate) cut_at_fatal: bool,
+    /// The tables at the first fatal diagnostic, once taken
+    /// ([`Sema::note_fatal`], WP-5454).
+    pub(crate) fatal_cut: std::cell::RefCell<Option<Box<FatalCut>>>,
     /// The open deprecation delay points: the context each was opened in.
     pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
@@ -2010,6 +2018,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_access_depth: Vec::new(),
             delayed_deprecations: Vec::new(),
             delayed_diag_seq: 0,
+            cut_at_fatal: false,
+            fatal_cut: std::cell::RefCell::new(None),
             depr_points: Vec::new(),
             depr_init: None,
             member_depr_init: None,
@@ -2325,6 +2335,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             self.emitted_failures.set(self.emitted_failures.get() + 1);
         }
         d.emit(self.diags);
+        self.note_fatal();
     }
 
     /// Whether a hard error emitted in a SFINAE context reports a
@@ -2500,6 +2511,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         for _ in 0..specs {
             self.open_specs = self.open_specs.saturating_sub(1);
             self.diags.release();
+            self.note_fatal();
         }
         if self.open_specs == 0 {
             self.spec_failures.clear();
@@ -2760,6 +2772,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         while self.open_specs > 0 {
             self.open_specs -= 1;
             self.diags.release();
+            self.note_fatal();
         }
         for d in std::mem::take(&mut self.dropped_typos) {
             self.emit(d);

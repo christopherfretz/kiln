@@ -2371,9 +2371,9 @@ says how far the run processed its unit, so that a caller never reads
     fatal diagnostic was reported, or, for the error limit, where the
     error that reached it was (the fatal itself has no location); inside
     a macro expansion, the outermost expansion's site. The parser reads
-    nothing after it; it may hold partial rows at or after it (tokens it
-    had already read when the fatal error came), which have no verdict
-    either. `EndOfUnit`: the whole input was parsed and the fatal error
+    nothing after it. It is informational: which rows the tables keep is
+    decided by when they were recorded, not by their position against
+    it (below). `EndOfUnit`: the whole input was parsed and the fatal error
     came in the end-of-unit work (the pending instantiations, their
     checks). `Unlocated`: no position can be given (the fatal diagnostic
     has no physical location, such as a `-include` that is not found,
@@ -2386,14 +2386,73 @@ says how far the run processed its unit, so that a caller never reads
     queued, or during the drain (`kiln_parse::UnitStop`, spec/parse.md
     §2.8).
 
-The caller's rule: a site at or after `at` has no verdict (no row and no
-error there means nothing); with `Unlocated` or `NotParsed`, no site has
-one; with `instantiation_cut`, what instantiation records
+The tables of a cut-short unit (WP-5454, replacing WP-5444's rule "a
+site at or after `at` has no verdict", which a caller cannot apply: no
+order relates positions in different files, and a header entered twice
+is read on both sides of a cut). After a fatal error every diagnostic is
+dropped, but the parse does not stop at once: the constructs open at the
+fatal error finish and record rows in their end actions, a class open at
+it is completed and its member function bodies, default arguments,
+default member initializers, noexcept-specifications and
+ctor-initializers are replayed from their saved tokens, and the tokens
+read ahead are parsed; each records rows with every diagnostic dropped.
+So the entry drops every row recorded after the first fatal error before
+the closure runs (spec/parse.md §2.9): **in a `CutShort` unit a row is
+present only if it was recorded before the fatal error, while every
+diagnostic was still delivered.** Recording time decides, not position:
+a row sited before `at` but recorded after the fatal error (a member body
+of a class left open, a statement read ahead) is dropped, and a row sited
+after `at` but recorded before it is kept. The tables cut, each to its
+state at the fatal error:
+
+| table | how its rows are cut |
+|---|---|
+| written references (`fe.ast.written_refs`), with the substitution keys, marks, directive index and side tables | truncated to the mark at the fatal error (the tentative parse's rollback, `WrittenRefs::truncate`) |
+| declaration extents (`fe.ast.decl_extents`) | its state at the fatal error, without the rows not completed then (the declarations open at the fatal error) |
+| clause extents, `__func__` spans, odr-use records, builtin-macro literals, `>>` splits (so the token table's splits), non-gluing `)` | each its state at the fatal error |
+| `fe.pos_reads`, `fe.answers`, `fe.ambient_log`, `fe.ordered_pragmas` | each its state at the fatal error |
+| preprocessing record, lookup log, `consulted`, token table's tokens | not cut: the preprocessor is not called after a fatal error, except to finish the item that raised it (a missing `#include` keeps its inclusion row and its lookup) |
+
+A kept row may be completed after the fatal error by the construct that
+recorded it (its role, its routes); no row is added. A missing row says
+nothing (the site may never have been read). A present row says the site
+was read and its diagnostics were delivered, **but "row present, no
+error" is never a pass in a `CutShort` unit**: the checks that run after
+the point of recording did not run for it. Those are, for the kept rows:
+the checks at the completion of an enclosing class (its late-parsed
+parts, implicit special members, overriding and abstract-class checks,
+layout); the end of an enclosing function body (return and flow
+analyses, unused and uninitialized-variable warnings, delayed typo
+corrections); the delayed access and deprecation checks of an enclosing
+declaration; the end-of-unit checks (unused and undefined entities,
+tentative definitions, the module and odr checks); the end-of-unit
+instantiations and their checks; and the instantiations a kept site
+started that were in progress at the fatal error. With `Unlocated` or
+`NotParsed` no site has a verdict.
+
+`instantiation_cut` is as WP-5444 defines it: the end-of-unit
+instantiation work was skipped or cut, so what instantiation records
 (per-specialization and substitution-key rows, `spec_misses()`,
-instantiation verdicts; spec/ast.md §18.9) is incomplete for every site,
-before the cut too. Sites before the cut keep the meaning the
-written-reference table gives them in a unit with errors (spec/ast.md
-§18 "Nothing is silently omitted").
+instantiation verdicts; spec/ast.md §18.9) is incomplete for every site.
+It is false on a mid-unit cut when nothing was queued for the end of the
+unit when the fatal error came (no pending definition, no used vtable):
+the drain then had nothing to do. That does not make the kept
+instantiation rows complete: instantiation stops at the fatal error, so
+an instantiation in progress at it (the depth limit, the stack guard) is
+cut, and its rows recorded after the fatal error are dropped.
+
+Not cut: the AST itself (`fe.ast`, its arenas, `fe.sema`) may hold
+declarations built after the fatal error with their diagnostics dropped
+(`ParsedTu::cut_decls` is the declaration arena's length at it). So a
+consumer's own walk of the AST, and every query that enumerates
+declarations or reads state that is not cut, must not be called on a
+`CutShort` unit: `FrontEnd::position_liveness`, `file_entry_liveness`,
+the `placement_admissible*` and `placement_hazards*` queries,
+`external_macro_neutrality*`, `non_neutral_external_macros`,
+`using_decl_admissible`, `first_stay_declaration`, and
+`UsingDirectiveWitnessIndex::query`. Only the cut per-site tables above
+(rows and keys) may be read from such a unit. A unit processed to its end
+(`Complete`) is unchanged, every table byte for byte.
 
 Every path that stops a unit early goes through the job engine's first
 fatal diagnostic (spec/diag.md §7.2), which `DiagEngine::fatal_stop`

@@ -1870,6 +1870,7 @@ impl Sema<'_, '_> {
                 f.describe()
             );
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            self.note_fatal();
         }
         self.report_declarative_ref_faults();
         self.report_route_presence_faults();
@@ -1880,6 +1881,7 @@ impl Sema<'_, '_> {
             self.verify_written_subst_accounts();
             for msg in self.ast.written_refs.subst_spelling_faults(&self.ast.types) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+                self.note_fatal();
             }
             self.verify_written_made_by();
             self.verify_completed_written_substitutions();
@@ -1892,10 +1894,12 @@ impl Sema<'_, '_> {
             if open != 0 {
                 let msg = format!("{open} entity extent(s) open at the end of the unit");
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+                self.note_fatal();
             }
             // The discarded-only marks (spec/ast.md §18.14.14).
             for msg in self.ast.written_refs.discard_mark_faults(self.ast.decls.len()) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+                self.note_fatal();
             }
         }
     }
@@ -1944,6 +1948,7 @@ impl Sema<'_, '_> {
                             "dependent entry inside template argument list lies outside recorded arg-list span",
                         )
                         .emit(self.diags);
+                    self.note_fatal();
                 }
             }
         }
@@ -1960,16 +1965,19 @@ impl Sema<'_, '_> {
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg(message)
                 .emit(self.diags);
+            self.note_fatal();
         }
         for (at, message) in refs.selection_evidence_faults(&self.ast, &index) {
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg(message)
                 .emit(self.diags);
+            self.note_fatal();
         }
         for at in refs.instantiation_verdict_faults(&self.ast, &index) {
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg("instantiation witness without an attributed touch")
                 .emit(self.diags);
+            self.note_fatal();
         }
         self.verify_selection_twins(&index);
         let suspended = refs.suspended_instantiations();
@@ -1979,6 +1987,7 @@ impl Sema<'_, '_> {
                     "{suspended} instantiation(s) or cache fill(s) with recording suspended"
                 ))
                 .emit(self.diags);
+            self.note_fatal();
         }
     }
 
@@ -2051,6 +2060,7 @@ impl Sema<'_, '_> {
                     r.role
                 );
                 self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                self.note_fatal();
             }
         }
     }
@@ -2097,6 +2107,7 @@ impl Sema<'_, '_> {
                     r.role.spelling()
                 );
                 self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                self.note_fatal();
             }
             return;
         }
@@ -2140,6 +2151,7 @@ impl Sema<'_, '_> {
             r.role.spelling()
         );
         self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        self.note_fatal();
     }
 
     /// Verifies that dumped key identities remain distinguishable.
@@ -2149,6 +2161,7 @@ impl Sema<'_, '_> {
             let at = self.ast.decls.get(decl).loc();
             let msg = format!("distinct substitution keys share the header '{header}'");
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            self.note_fatal();
         }
     }
 
@@ -2172,6 +2185,7 @@ impl Sema<'_, '_> {
                     let at = self.ast.decls.get(d.parameter().unwrap_or(d.template)).loc();
                     let msg = "completed DefaultArg key does not hold one converted argument";
                     self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                    self.note_fatal();
                 }
                 if d.kind == SubstKind::NttpType
                     && !matches!(refs.subst_root(id), [root] if root.as_type().is_some())
@@ -2179,6 +2193,7 @@ impl Sema<'_, '_> {
                     let at = self.ast.decls.get(d.parameter().unwrap_or(d.template)).loc();
                     let msg = "completed NttpType key does not hold one substituted type";
                     self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                    self.note_fatal();
                 }
                 if d.kind == SubstKind::Satisfaction
                     && (refs.subst_root(id).is_empty()
@@ -2193,6 +2208,7 @@ impl Sema<'_, '_> {
                     let at = self.ast.decls.get(d.template).loc();
                     let msg = "completed Satisfaction key lacks atomic constraint roots";
                     self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                    self.note_fatal();
                 }
                 continue;
             }
@@ -2228,6 +2244,7 @@ impl Sema<'_, '_> {
             };
             let at = self.ast.decls.get(decl).loc();
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            self.note_fatal();
         }
     }
 
@@ -2259,6 +2276,7 @@ impl Sema<'_, '_> {
                 "incomplete Alias key for '{name}' has an uncovered row without a {mark} mark"
             );
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            self.note_fatal();
         }
     }
 
@@ -2272,6 +2290,7 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let emit_err = |at: Loc, msg: String| {
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            self.note_fatal();
         };
         for (i, end) in wr.nested_place_ends().into_iter().enumerate() {
             if let Some(end @ (NestedPlaceEnd::Cycle | NestedPlaceEnd::Dead)) = end
@@ -2343,6 +2362,7 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let emit_err = |at: Loc, msg: String| {
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            self.note_fatal();
         };
 
         // Pre-index live qualifying `specs()` rows by `(entry, spec)` once for
@@ -3049,6 +3069,7 @@ impl Sema<'_, '_> {
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(d.loc))
                 .arg(msg)
                 .emit(self.diags);
+            self.note_fatal();
         }
     }
 
@@ -3082,6 +3103,7 @@ impl Sema<'_, '_> {
                     self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                         .arg(msg)
                         .emit(self.diags);
+                    self.note_fatal();
                 }
             }
             for &w in &attempt.occurrences {
@@ -3119,6 +3141,7 @@ impl Sema<'_, '_> {
                         self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                             .arg(msg)
                             .emit(self.diags);
+                        self.note_fatal();
                     }
                 }
             }
@@ -3148,6 +3171,7 @@ impl Sema<'_, '_> {
                 self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(miss.at))
                     .arg(msg)
                     .emit(self.diags);
+                self.note_fatal();
             }
         }
     }
@@ -3216,6 +3240,7 @@ impl Sema<'_, '_> {
                 self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                     .arg(msg)
                     .emit(self.diags);
+                self.note_fatal();
             }
         }
     }
@@ -3319,6 +3344,7 @@ impl Sema<'_, '_> {
                     self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                         .arg(msg)
                         .emit(self.diags);
+                    self.note_fatal();
                 }
             }
             let push_deficit = if group_ok { max_raw_deficit } else { child_deficit };
@@ -3352,6 +3378,7 @@ impl Sema<'_, '_> {
                 let msg =
                     format!("partial {} has complete keys and a match miss", miss.spec.index());
                 self.diag(DiagId::drv_verify_written_refs, miss.at).arg(msg).emit(self.diags);
+                self.note_fatal();
             }
         }
     }

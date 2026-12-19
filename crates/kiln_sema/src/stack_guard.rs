@@ -258,6 +258,7 @@ impl Sema<'_, '_> {
             d.prepend_notes(self.inst_context_notes());
         }
         d.emit(self.diags);
+        self.note_fatal();
     }
 }
 

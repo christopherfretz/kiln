@@ -152,6 +152,7 @@ impl Sema<'_, '_> {
                         enclosing.index(),
                     );
                     self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                    self.note_fatal();
                 }
                 continue;
             }
@@ -181,6 +182,7 @@ impl Sema<'_, '_> {
                     enclosing.index(),
                 );
                 self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                self.note_fatal();
             }
         }
     }
@@ -534,5 +536,6 @@ impl Sema<'_, '_> {
         let at = sm.spelling_loc(at);
         let msg = format!("declared {} at {}: {fault}", d.index(), at.to_raw());
         self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        self.note_fatal();
     }
 }

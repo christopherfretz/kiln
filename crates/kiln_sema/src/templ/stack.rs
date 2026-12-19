@@ -1061,6 +1061,7 @@ impl Sema<'_, '_> {
             // take none of the use's.
             if self.clang_compat >= 22 && !self.inst.stack.is_sfinae() {
                 x.emit(self.diags);
+                self.note_fatal();
             } else {
                 self.emit(x);
             }

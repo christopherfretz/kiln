@@ -205,6 +205,12 @@ pub struct ParseOptions {
     /// §2.6): every token the preprocessor delivers. Off by default; no
     /// command-line flag (`FrontEndOptions::token_table` sets it).
     pub token_table: bool,
+    /// Cut the per-site tables at the first fatal error
+    /// ([`kiln_sema::Sema::set_cut_at_fatal`], spec/parse.md §2.9): the
+    /// rows recorded after it are dropped ([`ParsedTu::cut_decls`]). Off
+    /// by default; no command-line flag (the library entry sets it,
+    /// WP-5454).
+    pub cut_at_fatal: bool,
     /// In-place namespace token rewrites applied at the token-source push
     /// funnel ([`kiln_ast::ns_lookup::rename_rewrites`], spec/parse.md §2.7).
     /// Off (`None`) by default with zero overhead when unset.
@@ -333,6 +339,7 @@ impl Default for ParseOptions {
             decl_extents: false,
             clause_extents: false,
             token_table: false,
+            cut_at_fatal: false,
             ns_token_rewrites: None,
             cfg_stats: false,
             cfg_max_elems: kiln_sema::cfg::DEFAULT_MAX_ELEMS,
@@ -474,6 +481,12 @@ pub struct ParsedTu {
     /// when no fatal error was emitted, so the parser read the input to
     /// its end and the end-of-unit instantiations ran to completion.
     pub stop: Option<UnitStop>,
+    /// When the per-site tables were cut at the first fatal error
+    /// ([`ParseOptions::cut_at_fatal`], spec/parse.md §2.9, WP-5454): the
+    /// length of the declaration arena then. The declarations past it
+    /// were made after the fatal error, with their diagnostics dropped.
+    /// `None` when no cut was made.
+    pub cut_decls: Option<u32>,
 }
 
 /// What a fatal error stopped in a parsed unit ([`ParsedTu::stop`],
@@ -614,6 +627,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.ast.fn_names.set_verify(opts.fn_names_verify);
     s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
     s.ast.clause_extents.set_on(opts.clause_extents);
+    s.set_cut_at_fatal(opts.cut_at_fatal);
     s.cfg_stats = opts.cfg_stats;
     s.cfg_max_elems = opts.cfg_max_elems;
     s.permissive = opts.permissive;
@@ -826,6 +840,9 @@ fn finish_tu<'a, 'sm>(
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
     let unit_stop = p.unit_stop;
     let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
+    // The rows recorded after the first fatal error go before anything
+    // is derived from the tables (spec/parse.md §2.9).
+    let cut_decls = s.apply_fatal_cut();
     let ambient_in_inst_reads = s.ambient_in_inst_reads();
     let pos_reads = s.take_pos_reads();
     let answers = s.take_answers();
@@ -928,6 +945,7 @@ fn finish_tu<'a, 'sm>(
         ordered_pragmas,
         shadow_failed_repeat_mismatches,
         stop,
+        cut_decls,
     };
     (tu, src.into_preprocessor())
 }
@@ -1099,6 +1117,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
     // The consumer records from its own options (spec/ast.md §27.4).
     p.s.ast.clause_extents.set_on(opts.clause_extents);
+    p.s.set_cut_at_fatal(opts.cut_at_fatal);
     if opts.header_unit {
         p.main_header_unit();
     }

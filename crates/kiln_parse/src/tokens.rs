@@ -584,18 +584,21 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
     /// already released reads as the oldest token kept.
     #[inline]
     pub fn get(&mut self, i: usize) -> Token {
-        // The window holds it (the lookahead's usual case; the `Eof`
-        // token, when read, is the window's last).
-        if let Some(&t) = self.toks.get(i.wrapping_sub(self.base)) {
-            return t;
-        }
-        self.get_slow(i)
+        self.get_held(i).unwrap_or_else(|| self.get_slow(i))
+    }
+
+    /// The token at absolute index `i` if the window holds it (the
+    /// lookahead's usual case; the `Eof` token, when read, is the
+    /// window's last): [`TokenSource::get`] without reading on.
+    #[inline]
+    pub(crate) fn get_held(&self, i: usize) -> Option<Token> {
+        self.toks.get(i.wrapping_sub(self.base)).copied()
     }
 
     /// [`TokenSource::get`] past the window: reads on, or the oldest
     /// token kept.
     #[inline(never)]
-    fn get_slow(&mut self, i: usize) -> Token {
+    pub(crate) fn get_slow(&mut self, i: usize) -> Token {
         if let Some(e) = self.eof
             && i >= e
         {

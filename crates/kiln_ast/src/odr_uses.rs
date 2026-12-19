@@ -322,7 +322,7 @@ struct DerivedUse {
 }
 
 /// What the derived clauses add, computed once on the first query.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Derived {
     /// First declaration -> what the derived clauses give it.
     used: FxHashMap<DeclId, DerivedUse>,
@@ -335,7 +335,7 @@ struct Derived {
 /// branch per mark site when off. Written into PCH snapshots with the
 /// AST (spec/ast.md §29.6.11): a consumer that records continues the
 /// prefix's records.
-#[derive(Debug, Default, kiln_snap::Snap)]
+#[derive(Clone, Debug, Default, kiln_snap::Snap)]
 pub struct OdrUses {
     on: bool,
     /// The unit continues a PCH prefix that was not recorded.
@@ -420,6 +420,22 @@ impl OdrUses {
     /// `Unknown(InvalidUnit)`.
     pub fn set_invalid_unit(&mut self) {
         self.invalid_unit = true;
+    }
+
+    /// Whether the unit was marked invalid ([`Self::set_invalid_unit`]).
+    pub fn invalid_unit(&self) -> bool {
+        self.invalid_unit
+    }
+
+    /// Drops every row, the table's switches staying as they are
+    /// (WP-5454).
+    pub fn drop_rows(&mut self) {
+        *self = Self {
+            on: self.on,
+            prefix_unrecorded: self.prefix_unrecorded,
+            invalid_unit: self.invalid_unit,
+            ..Self::default()
+        };
     }
 
     /// The number of entities with a record.
