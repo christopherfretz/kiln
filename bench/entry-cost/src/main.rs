@@ -1582,6 +1582,8 @@ mod tests {
                     Some(w) => w.split_whitespace().map(str::to_owned).collect(),
                     None => vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()],
                 };
+            // The pinned target of `the_tables_of_the_digest_inputs_are_unchanged`.
+            words.push("--target=x86_64-unknown-linux-gnu".to_owned());
             words.push(f.file_name().unwrap().to_string_lossy().into_owned());
             let line = |no_layout| {
                 let mode = DigestMode { no_layout, more: true };
