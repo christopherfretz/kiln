@@ -49,6 +49,7 @@ pub mod multiversion;
 pub mod names;
 mod neon_builtins;
 pub mod ns_lookup;
+pub mod ns_macro_openings;
 #[doc(hidden)]
 pub mod ns_placement;
 pub mod odr_uses;
@@ -93,4 +94,5 @@ pub use ns_lookup::{
     NsTokenAction, NsTokenRewrites, NsUsing, NsUsingSet, NsViewError, lookup_in_namespace,
     ns_closure, ns_rename_merges, rename_rewrites, resolve_ns_path,
 };
+pub use ns_macro_openings::{MacroOpening, MacroPin, PinWhy, ns_macro_openings};
 pub use templates::SpecWrittenArgs;

@@ -349,9 +349,16 @@ fn in_place_wrap_keeps_a_partial_macro_invocation_in_its_body() {
         rehome_ns: &[(yaml, NsRef::New(0))],
         ..Default::default()
     };
+    let yaml_def = u.ast.namespace_def(yaml).expect("namespace def for yaml");
+    let rbrace = yaml_def.rbrace.expect("rbrace for yaml");
     assert_eq!(
         resolve_ns_path(&u.ast, &move_body, root, &[mason, u.sym("yaml")]),
-        Err(NsViewError::NotPlainText(yaml))
+        Err(NsViewError::MacroProducedOpening {
+            opening: yaml,
+            macro_name: u.sym("BODY"),
+            site: u.sm.expansion_loc(rbrace),
+            spelled: u.sm.spelling_loc(rbrace),
+        })
     );
     let target = [mason, u.sym("llvm")];
     let rename = [(llvm, target.as_slice())];
