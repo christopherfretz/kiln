@@ -173,8 +173,12 @@ macro_rules! val {
 /// that would refuse for another reason, or answer, if the entry did not
 /// check for a declined layout first: the `kiln_ast` views (free functions
 /// and the `NamespaceLookupAt` and `FriendView` constructors; their
-/// methods need a view, which a declined unit never builds) and the
-/// driver's queries.
+/// methods need a view, which a declined unit never builds), the checked
+/// macro-state accessor, and the driver's queries. The driver's inner
+/// macro-state reads go through the checked accessor and refuse a declined
+/// unit too, so each driver entry here gets arguments that reach another
+/// refusal before any macro-state read: without its own up-front check it
+/// would not answer `LayoutNotRecorded`.
 #[allow(clippy::too_many_lines, reason = "one line per entry")]
 fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
     use NsViewError::LayoutNotRecorded as NV;
@@ -363,13 +367,13 @@ fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
     res!(
         out,
         "RequalSession::with_retained_openings",
-        RequalSession::with_retained_openings(ast, sm, pp, &[a], fresh, &[]),
+        RequalSession::with_retained_openings(ast, sm, pp, &[directive], fresh, &[]),
         Err(RR)
     );
     res!(
         out,
         "RequalSession::with_retained_openings_options",
-        RequalSession::with_retained_openings_options(ast, sm, pp, &[a], fresh, &[], &opts),
+        RequalSession::with_retained_openings_options(ast, sm, pp, &[directive], fresh, &[], &opts),
         Err(RR)
     );
     let splits: Vec<(&'static str, Result<RequalSession<'_, '_>, SplitSegmentRefusal>)> = vec![
@@ -612,8 +616,8 @@ fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
     res!(out, "RequalSession::split_ref_redeclarations", s.split_ref_redeclarations(call), Err(RR));
 
     // kiln_driver: the free queries.
-    res!(out, "requal_admissible", requal_admissible(s, call, tu, true), Err(RR));
-    res!(out, "respell_admissible", respell_admissible(s, qualified, 0, tu, false), Err(RR));
+    res!(out, "requal_admissible", requal_admissible(s, declarator, tu, true), Err(RR));
+    res!(out, "respell_admissible", respell_admissible(s, dependent, 0, tu, false), Err(RR));
     res!(
         out,
         "respell_admissible_projected",
@@ -623,7 +627,7 @@ fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
     res!(
         out,
         "respell_admissible_written",
-        respell_admissible_written(s, qualified, 0, tu, &path_ab, false),
+        respell_admissible_written(s, dependent, 0, tu, &path_ab, false),
         Err(RR)
     );
     res!(out, "projected_respell_target", projected_respell_target(s, qualified, 0), Err(RR));
@@ -644,7 +648,7 @@ fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
     res!(
         out,
         "respell_member_declarator_admissible",
-        respell_member_declarator_admissible(s, declarator, 0, tu, form),
+        respell_member_declarator_admissible(s, call, 0, tu, form),
         Err(RR)
     );
     res!(
