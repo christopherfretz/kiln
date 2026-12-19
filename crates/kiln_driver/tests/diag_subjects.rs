@@ -5,6 +5,7 @@
 //! the outermost use; notes say what they are; and `counts_as_error`
 //! sums to the engine's error count.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -96,7 +97,11 @@ fn compile(
             .iter()
             .map(|(_, r)| {
                 let t = token_site(unit.sm, r.range.lo);
-                Row { key: key(&t), spelling: t.spelling, entity: r.entity.map(|d| d.index()) }
+                Row {
+                    key: key(&t),
+                    spelling: t.spelling,
+                    entity: r.entity.map(kiln_ast::ids::DeclId::index),
+                }
             })
             .collect();
         let decls = unit
@@ -411,7 +416,7 @@ fn subject_pasted_in_scratch_space() {
 fn macro_chain_beyond_the_limit_is_uncut() {
     let mut src = format!("{NS_F}#define M0(x) ns::f(x)\n");
     for i in 1..12 {
-        src.push_str(&format!("#define M{i}(x) M{}(x)\n", i - 1));
+        writeln!(src, "#define M{i}(x) M{}(x)", i - 1).unwrap();
     }
     src.push_str("void g() { M11(1); }\n");
     let (r, _s) = compile("nested", &src, &[], &[], |_| {});
