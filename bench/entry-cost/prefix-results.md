@@ -2,14 +2,14 @@
 
 The counts behind `docs/design/prefix-image-entry.md` (M1-M5, `kiln-entry-cost prefix-run`, WP-5448).
 
-- **Date:** 2026-12-18/19. **Commit:** `414580290` (the WP-5446 bench harness on main `4b1053ef5`) plus this harness;
-  no library change.
+- **Date:** 2026-12-19 (the counts first on 2026-12-18/19, then this timed run). **Commit:** `5b8c67754` (main
+  `3676e52b2` plus this harness); no library change.
 - **Build:** `cargo build --release -p kiln_entry_cost` (the workspace's `release` profile).
-- **Host:** shared aarch64 Linux machine with other agents' containers running. 1-minute load average 2.90 at the start
-  of the run and 1.16 at the end.
-- **Status:** a *counts run* (`--counts`): every unit was parsed, one process at a time, without waiting for a quiet host.
-  The keys, counts and token shares hold. The wall times and time shares are provisional until a run in a quiet window
-  replaces them.
+- **Host:** shared aarch64 Linux machine, in a quiet window: no other build ran, and no compiler process was running at
+  the start. 1-minute load average 1.30 at the start of the run and 1.05 at the end (19 min).
+- **Status:** a timed run in a quiet window (no `--counts`): every unit was parsed, one process at a time, each after
+  waiting for a quiet host. Its keys, counts and token shares equal those of the earlier counts run; only the times
+  changed.
 - **Inputs:** 226 compile commands of LLVM 19.1.7, `lib/Support` (151) and `lib/IR` (75), from the LLVM build
   (`-std=c++17`, LLVM's flags, `-o`/`-c` dropped, `-fsyntax-only` added), against GCC 14's libstdc++. Single edits: a leaf
   (`llvm/IR/FMF.h`), a mid fan-in header (`llvm/Support/Error.h`), the hubs `llvm/ADT/StringRef.h` and
@@ -24,8 +24,6 @@ The counts behind `docs/design/prefix-image-entry.md` (M1-M5, `kiln-entry-cost p
   The tables are computed from those records (`prefix-report`). Edits are simulated by changing the edited files'
   content hashes. Every approximation is labelled where it is used.
 
-**Counts run: the timings and time shares below were not taken in quiet windows; only the counts hold.**
-
 ## M1: the leading include block
 
 - commands: 226 with a record (0 without: -), 223 with a block; the block ends at: code 186, directive 40; commands with errors in the unit or the block: 0
@@ -38,12 +36,12 @@ min / p25 / median / p75 / max over the commands with a block:
 | block bytes | 25 / 574 / 703 / 968 / 5524 B |
 | files the block reads | 1 / 276 / 302 / 358 / 453 |
 | KiB the block reads | 2 / 3621 / 4034 / 4937 / 7020 |
-| unit parse | 3 / 215 / 334 / 502 / 1428 ms |
-| block parse | 1 / 201 / 298 / 478 / 1007 ms |
-| block time / unit time | 2.4 / 86.3 / 94.5 / 98.3 / 142.1% |
+| unit parse | 2 / 186 / 268 / 454 / 1442 ms |
+| block parse | 1 / 178 / 254 / 405 / 988 ms |
+| block time / unit time | 2.3 / 89.1 / 94.9 / 97.4 / 113.1% |
 | block tokens / unit tokens | 0.3 / 98.5 / 99.6 / 99.9 / 100.0% |
 
-Total over the commands with a block: block time 91.3% of unit time (81.4 s of 89.2 s), block tokens 96.7% of unit tokens.
+Total over the commands with a block: block time 91.1% of unit time (74.3 s of 81.5 s), block tokens 96.7% of unit tokens.
 
 ## M2: keys of the whole block
 
@@ -145,20 +143,20 @@ Share of the blocks' tokens (and of their time, by that share: an approximation)
 
 | headers that | tokens | time (approx.) |
 |---|---|---|
-| have one context (header flags) | 23.5% | 21.7% |
-| have one context (strict) | 20.0% | 18.2% |
-| have at most 2 contexts (header flags) | 42.7% | 40.3% |
-| have at most 5 contexts (header flags) | 60.9% | 58.5% |
-| have one context and no reference out of the subtree | 18.9% | 17.1% |
+| have one context (header flags) | 23.5% | 20.1% |
+| have one context (strict) | 20.0% | 16.7% |
+| have at most 2 contexts (header flags) | 42.7% | 38.4% |
+| have at most 5 contexts (header flags) | 60.9% | 57.4% |
+| have one context and no reference out of the subtree | 18.9% | 15.5% |
 
 Sharing across commands (header flags): 99164 inclusions, 6009 distinct (header, context) images. Served: the blocks' tokens inside the outermost inclusions whose image at least N commands have (the image holds the inclusion's subtree; time by the token share, an approximation).
 
 | N | images | inclusions served (outermost) | tokens | time (approx.) |
 |---|---|---|---|---|
-| 2 | 1412 | 8299 | 87.5% | 86.7% |
-| 5 | 934 | 13121 | 77.9% | 76.6% |
-| 20 | 544 | 18702 | 62.7% | 60.9% |
-| 100 | 177 | 31171 | 16.3% | 15.4% |
+| 2 | 1412 | 8299 | 87.5% | 86.1% |
+| 5 | 934 | 13121 | 77.9% | 75.7% |
+| 20 | 544 | 18702 | 62.7% | 59.6% |
+| 100 | 177 | 31171 | 16.3% | 15.1% |
 
 The 40 headers read by the most commands (subtree share: the tokens of its inclusions' subtrees over all blocks' tokens):
 

@@ -51,8 +51,8 @@ What would change the answer:
 - a record of what a header's lookups depend on, beyond what they found, which could make a key between the two
   above sound.
 
-The time shares in this note come from a run on a busy host. They are provisional until a run in a quiet window
-replaces them; the counts and token shares hold.
+The time shares in this note come from a timed run in a quiet window. Time shares derived from token shares remain
+approximations, and are labelled where they are used.
 
 ## 1. The measurements in short
 
@@ -63,7 +63,7 @@ block:
 - 5 include lines;
 - 302 files read (4.0 MiB);
 - 99.6% of the unit's tokens (96.7% over all units);
-- about 91% of the unit's parse time (provisional: these timings did not come from a quiet window).
+- about 95% of the unit's parse time (91.1% over all units, timed in a quiet window).
 
 **One image of the whole block, or of a shorter prefix, shares nothing across commands (M2, M3).**
 
@@ -98,7 +98,7 @@ would hold this much of the tokens (time is the token share times the block time
 |---|---|---|---|---|
 | images | 1412 | 934 | 544 | 177 |
 | tokens served | 87.5% | 77.9% | 62.7% | 16.3% |
-| time served | 86.7% | 76.6% | 60.9% | 15.4% |
+| time served | 86.1% | 75.7% | 59.6% | 15.1% |
 
 The headers with the most contexts read their includer's macros by design: `bits/version.h` (633 contexts), `cstring`
 (104). For the LLVM headers, most of the difference is which nested includes were already guarded off: `Hashing.h` has
@@ -393,7 +393,7 @@ Sema on the tokens.
 **C2, header-unit images.** Treat a header with one context and no out-reference as an importable header unit, isolated
 as today's header units are (§2).
 
-- Gain: at most what such headers hold, 18.9% of the tokens (17.1% of the time, an approximation).
+- Gain: at most what such headers hold, 18.9% of the tokens (15.5% of the time, an approximation).
 - Silent failure: the isolation itself. A header parsed in isolation binds its names without the declarations before it.
   "No written reference out of the subtree" does not prove that the header needs none. Example: H declares `f(long)` and
   calls `f(0)` in an inline function, and E, read earlier, declares `f(int)`. Textually the call binds `f(int)`; the
