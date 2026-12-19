@@ -902,9 +902,13 @@ leaves a stale one in place.
 - **Entry rows.** Each differs from `plain` (no option) only in what its
   name says: `refs` (`written_refs`), `map-pass` (`written_refs` +
   `written_ref_keys`: a refactoring client's pre-image map pass),
+  `refs+extents` (`written_refs` + `decl_extents`),
   `pp-structure` / `pp-full` (`pp_record` with that scope), `lookups`
   (`record_lookups`, which also records directives), `refs+pp+lookups`
-  (`written_refs`, the record `Full`, `record_lookups`), `all` (a
+  (`written_refs`, the record `Full`, `record_lookups`),
+  `refs+pp+lookups+keys` and `refs+pp+lookups+extents` (`refs+pp+lookups`
+  plus one of the two options `all` adds: the split of the judging
+  parse's extra into keys and declaration extents, WP-5452), `all` (a
   refactoring client's judging parse: `refs+pp+lookups` plus
   `written_ref_keys` and `decl_extents`; `odr_uses` and
   `pp_record_resolve_skipped` off);
@@ -953,6 +957,28 @@ leaves a stale one in place.
 - **Output.** `<dir>/samples.tsv` (every run) and `<dir>/table.md` (the
   medians, the detail lines, the load log). A recorded table, with its
   date, commit and host load, is `bench/entry-cost/results.md`.
+- **Table digests (WP-5452).** `kiln-entry-cost digest <list> --scratch
+  <dir>` parses every unit once with the `all` row's options and prints a
+  64-bit FNV-1a digest of the written-reference key table and one of the
+  declaration-extent table, in a canonical text (`--text <dir>` writes
+  it): every key in commit order with its rows in their order, its root,
+  its account, attempt and discarded-only fields, and its rows' sets and
+  routes, then the per-specialization rows in their order and the
+  written-reference dump (spec/ast.md §18.6, with its `keys` blocks); the
+  extent table as stored (rows, index and side vectors in their order),
+  then its dump (spec/ast.md §19.7). `digest-file <file> [-- <words>]`
+  does the same for one file. Two builds whose digests are equal on a
+  unit recorded the same tables for it, byte for byte. The harness's
+  test `the_tables_of_the_digest_inputs_are_unchanged` checks the digests
+  of the tracked inputs `bench/entry-cost/Inputs/` (dependent
+  names and every key kind they reach, lambdas and an unnamed namespace,
+  macro-spelled templates, a unit with errors, a module interface unit, a
+  unit after an `-include` prefix) against `digests.txt`, parsing them in
+  one process and the first one again last, all with
+  `--target=x86_64-unknown-linux-gnu` on any host; a change meant to alter
+  the tables rewrites the file with `KILN_ENTRY_COST_BLESS=1`. The
+  canonical text holds raw ids, so a change that adds a builtin or an
+  implicit declaration rewrites it too.
 
 ## Tests backing this spec
 

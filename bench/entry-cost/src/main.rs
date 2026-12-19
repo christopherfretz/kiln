@@ -30,6 +30,10 @@ const USAGE: &str = "\
 usage: kiln-entry-cost run <list> --kiln <kiln> [--runs N] [--scratch <dir>]
                            [--only <unit,...>] [--rows <row,...>]
        kiln-entry-cost one <list> <unit> <row> --scratch <dir>   (one measured process)
+       kiln-entry-cost digest <list> --scratch <dir> [--only <unit,...>] [--text <dir>]
+       kiln-entry-cost digest-file <file> [--text <path>] [-- <word>...]
+                           (digests of the written-reference key table and the
+                           declaration-extent table under the `all` row's options)
 
 The list holds one block per unit; paths are relative to the list's directory:
   unit <name>
@@ -133,6 +137,8 @@ enum Row {
     Refs,
     /// `written_refs` + `written_ref_keys`: the pre-image map pass.
     MapPass,
+    /// `written_refs` + `decl_extents` (WP-5452's split).
+    RefsExtents,
     /// `pp_record`, scope `Structure`.
     PpStructure,
     /// `pp_record`, scope `Full`.
@@ -142,6 +148,12 @@ enum Row {
     /// `written_refs` + `pp_record` (`Full`) + `record_lookups`: the
     /// three options without keys and extents.
     RefsPpLookups,
+    /// [`Row::RefsPpLookups`] + `written_ref_keys`: the judging parse
+    /// without extents (WP-5452's split).
+    RefsPpLookupsKeys,
+    /// [`Row::RefsPpLookups`] + `decl_extents`: the judging parse without
+    /// keys (WP-5452's split).
+    RefsPpLookupsExtents,
     /// The judging parse's options: `written_refs` + `written_ref_keys` +
     /// `decl_extents` + `pp_record` (`Full`) + `record_lookups`.
     All,
@@ -176,14 +188,17 @@ enum Row {
     CliPchRefs,
 }
 
-const ROWS: [(Row, &str); 19] = [
+const ROWS: [(Row, &str); 22] = [
     (Row::Plain, "plain"),
     (Row::Refs, "refs"),
     (Row::MapPass, "map-pass"),
+    (Row::RefsExtents, "refs+extents"),
     (Row::PpStructure, "pp-structure"),
     (Row::PpFull, "pp-full"),
     (Row::Lookups, "lookups"),
     (Row::RefsPpLookups, "refs+pp+lookups"),
+    (Row::RefsPpLookupsKeys, "refs+pp+lookups+keys"),
+    (Row::RefsPpLookupsExtents, "refs+pp+lookups+extents"),
     (Row::All, "all"),
     (Row::AllOverlay, "all+overlay"),
     (Row::AllLazy, "all+lazy"),
@@ -231,10 +246,13 @@ impl Row {
         let (refs, keys, extents, record, lookups) = match self {
             Row::Refs | Row::SeededRefs => (true, false, false, None, false),
             Row::MapPass => (true, true, false, None, false),
+            Row::RefsExtents => (true, false, true, None, false),
             Row::PpStructure => (false, false, false, Some(PpRecordScope::Structure), false),
             Row::PpFull => (false, false, false, Some(PpRecordScope::Full), false),
             Row::Lookups => (false, false, false, None, true),
             Row::RefsPpLookups => (true, false, false, Some(PpRecordScope::Full), true),
+            Row::RefsPpLookupsKeys => (true, true, false, Some(PpRecordScope::Full), true),
+            Row::RefsPpLookupsExtents => (true, false, true, Some(PpRecordScope::Full), true),
             Row::All | Row::AllOverlay | Row::AllLazy | Row::AllTwoParse => {
                 (true, true, true, Some(PpRecordScope::Full), true)
             }
@@ -428,6 +446,175 @@ fn one(args: &[String]) -> Result<(), String> {
         let _ = write!(line, " {k}={v}");
     }
     println!("{line}");
+    Ok(())
+}
+
+/// The canonical text of a unit's written-reference key table and of its
+/// declaration-extent table (WP-5452), for a byte-for-byte comparison of
+/// two builds: every key in commit order with its rows in their order,
+/// its root, its account and attempt fields and the side sets its rows
+/// name, the per-specialization rows in their order, then the §18.6 dump
+/// (with its `keys` blocks); the extent table as stored (every row, index
+/// and side vector in its order), then the §19.7 dump.
+fn tables_text(fe: &FrontEnd<'_, '_>) -> (String, String) {
+    let w = &fe.ast.written_refs;
+    let mut k = String::new();
+    let _ = writeln!(
+        k,
+        "keys_on={} complete={} keys={} discard_marked={}",
+        w.subst_keys_on(),
+        w.subst_keys_complete(),
+        w.subst_key_len(),
+        w.subst_discard_marked_len()
+    );
+    for kind in kiln_ast::written_refs::SubstKind::ALL {
+        let _ = writeln!(k, "not_completed {kind:?}={}", w.subst_not_completed(kind));
+    }
+    for (id, key) in w.subst_keys() {
+        let _ = writeln!(k, "key {id:?} {key:?}");
+        for r in w.subst_rows(id) {
+            let _ = writeln!(
+                k,
+                "  row {r:?} adl={:?} names={:?} routes={:?} state={:?}",
+                w.subst_adl_set(r),
+                w.subst_lookup_names(r),
+                w.subst_routes(r),
+                w.subst_route_state(r)
+            );
+        }
+        let _ = writeln!(k, "  root {:?}", w.subst_root(id));
+        let _ = writeln!(
+            k,
+            "  foreign={} misses={} fail={:?} diverged={} region_decl={:?}",
+            w.subst_foreign(id),
+            w.subst_misses(id),
+            w.subst_fail(id),
+            w.subst_diverged(id),
+            w.subst_region_decl_raw(id)
+        );
+        let _ = writeln!(k, "  delegations {:?}", w.subst_delegations(id));
+        let _ = writeln!(k, "  not_reached {:?}", w.subst_not_reached(id));
+        let _ = writeln!(k, "  after_failure {:?}", w.subst_after_failure(id));
+        let _ = writeln!(k, "  reach_short {:?}", w.subst_reach_short(id));
+        let _ = writeln!(k, "  outer_bound {:?}", w.subst_outer_bound(id));
+        let _ = writeln!(
+            k,
+            "  discard {:?} more={}",
+            w.subst_discard_marks(id),
+            w.subst_discard_more(id)
+        );
+    }
+    let _ = writeln!(k, "deduction_passed {:?}", w.deduction_passed_sorted());
+    let _ = writeln!(k, "deduction_failed {:?}", w.deduction_failed_regions_sorted());
+    for (id, r) in w.specs() {
+        let _ = writeln!(k, "spec {id:?} {r:?}");
+    }
+    let _ = writeln!(k, "--- dump");
+    k.push_str(&w.dump(fe.ast, fe.sm, fe.main_file));
+    let mut e = format!("{:#?}\n--- dump\n", fe.ast.decl_extents);
+    e.push_str(&fe.ast.decl_extents.dump(fe.ast, fe.sm, fe.main_file));
+    (k, e)
+}
+
+/// FNV-1a, 64 bits: a digest for equality checks of [`tables_text`].
+fn fnv64(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// One parse with the judging parse's options ([`Row::All`]): the digest
+/// line of its two tables and, when `text` is set, the tables' text
+/// written beside it (`<text>.keys`, `<text>.extents`).
+fn digest_one(
+    argv0: &str,
+    words: &[String],
+    dir: Option<&Path>,
+    text: Option<&Path>,
+) -> Result<String, String> {
+    let mut opts = Row::All.options();
+    opts.working_directory = dir.map(Path::to_path_buf);
+    let report = run_front_end(argv0, words, opts, |fe| {
+        let (k, e) = tables_text(fe);
+        let counts = format!(
+            "keys_n={} subst_rows_n={} extents_n={}",
+            fe.ast.written_refs.subst_key_len(),
+            fe.ast
+                .written_refs
+                .subst_keys()
+                .map(|(id, _)| fe.ast.written_refs.subst_rows(id).len())
+                .sum::<usize>(),
+            fe.ast.decl_extents.len()
+        );
+        (k, e, counts)
+    })
+    .map_err(|e| e.to_string())?;
+    let errors = report.errors;
+    let (k, e, counts) = report
+        .value
+        .ok_or_else(|| format!("no parse: {:?}", report.first_error.map(|e| e.message)))?;
+    if let Some(t) = text {
+        let with = |ext: &str| PathBuf::from(format!("{}.{ext}", t.display()));
+        std::fs::write(with("keys"), &k).map_err(|e| e.to_string())?;
+        std::fs::write(with("extents"), &e).map_err(|e| e.to_string())?;
+    }
+    Ok(format!(
+        "keys={:016x} extents={:016x} {counts} errors={errors}",
+        fnv64(k.as_bytes()),
+        fnv64(e.as_bytes())
+    ))
+}
+
+/// `digest <list> --scratch <dir> [--only <unit,...>] [--text <dir>]`:
+/// the digest line of every unit of the list (its `all` row's command).
+fn digest(args: &[String]) -> Result<(), String> {
+    let mut list = None;
+    let mut scratch = None;
+    let mut only: Option<Vec<String>> = None;
+    let mut text = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--scratch" => scratch = Some(PathBuf::from(value()?)),
+            "--only" => only = Some(value()?.split(',').map(str::to_owned).collect()),
+            "--text" => text = Some(PathBuf::from(value()?)),
+            _ if list.is_none() && !a.starts_with('-') => list = Some(PathBuf::from(a)),
+            _ => return Err(format!("unknown argument {a}\n{USAGE}")),
+        }
+    }
+    let list = list.ok_or(USAGE)?;
+    let scratch = scratch.ok_or("--scratch <dir> is required")?;
+    for u in read_list(&list)? {
+        if only.as_ref().is_some_and(|o| !o.contains(&u.name)) {
+            continue;
+        }
+        let words = u.with(&extra_words(&u, Row::All, &scratch));
+        if let Some(t) = &text {
+            std::fs::create_dir_all(t).map_err(|e| e.to_string())?;
+        }
+        let t = text.as_ref().map(|t| t.join(&u.name));
+        println!("DIGEST {} {}", u.name, digest_one(&u.argv0, &words, Some(&u.dir), t.as_deref())?);
+    }
+    Ok(())
+}
+
+/// `digest-file <file> [--text <path>] [-- <word>...]`: the digest line
+/// of `kiln++ <word>... <file>` (default words `-std=c++26
+/// -fsyntax-only`), in the current directory.
+fn digest_file(args: &[String]) -> Result<(), String> {
+    let (head, words) = match args.iter().position(|a| a == "--") {
+        Some(i) => (&args[..i], args[i + 1..].to_vec()),
+        None => (args, vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()]),
+    };
+    let (file, text) = match head {
+        [f] => (f, None),
+        [f, t, p] if t == "--text" => (f, Some(PathBuf::from(p))),
+        _ => return Err(USAGE.to_owned()),
+    };
+    let mut w = words;
+    w.push(file.clone());
+    println!("DIGEST {file} {}", digest_one("kiln++", &w, None, text.as_deref())?);
     Ok(())
 }
 
@@ -1077,6 +1264,8 @@ fn main() -> ExitCode {
         Some("one") => one(rest),
         Some("prepare") => prepare_child(rest),
         Some("std-key") => std_key_child(rest),
+        Some("digest") => digest(rest),
+        Some("digest-file") => digest_file(rest),
         _ => Err(USAGE.to_owned()),
     };
     match r {
@@ -1113,6 +1302,7 @@ mod tests {
         assert_eq!(switches(Row::Plain), (false, false, false, None, false));
         assert_eq!(switches(Row::Refs), (true, false, false, None, false));
         assert_eq!(switches(Row::MapPass), (true, true, false, None, false));
+        assert_eq!(switches(Row::RefsExtents), (true, false, true, None, false));
         assert_eq!(
             switches(Row::PpStructure),
             (false, false, false, Some(PpRecordScope::Structure), false)
@@ -1120,6 +1310,8 @@ mod tests {
         assert_eq!(switches(Row::PpFull), (false, false, false, full, false));
         assert_eq!(switches(Row::Lookups), (false, false, false, None, true));
         assert_eq!(switches(Row::RefsPpLookups), (true, false, false, full, true));
+        assert_eq!(switches(Row::RefsPpLookupsKeys), (true, true, false, full, true));
+        assert_eq!(switches(Row::RefsPpLookupsExtents), (true, false, true, full, true));
         // The judging parse's set; the overlay rows differ from `all` only
         // in the overlay, which `one` adds.
         for r in [Row::All, Row::AllOverlay, Row::AllLazy, Row::AllTwoParse] {
@@ -1184,6 +1376,68 @@ mod tests {
                     #include <windows.h>\n#endif\n#include <vector>\n\nusing namespace x;\n\
                     #include \"late.h\"\n";
         assert_eq!(leading_includes(text), ["#include \"a.h\"", "#include <vector>"]);
+    }
+
+    /// The digest lines of the tracked inputs (`Inputs/`, each
+    /// parsed with `-std=c++26 -fsyntax-only` or its `// words:` line,
+    /// then `DIGEST_TARGET`), all in one process, the first parsed again
+    /// last: the key and extent tables of every kind of unit WP-5452's
+    /// caches must leave unchanged. `KILN_ENTRY_COST_BLESS=1` rewrites
+    /// `Inputs/digests.txt`.
+    ///
+    /// Known limit: the canonical text holds raw ids (`DeclId`,
+    /// `ArgListId`, type slots), which count the target's builtin and
+    /// implicit declarations. A change that adds a builtin or an implicit
+    /// declaration shifts them, and must regenerate the file.
+    #[test]
+    fn the_tables_of_the_digest_inputs_are_unchanged() {
+        // The inputs are target-free C++, but the raw ids differ per target
+        // (each target has its own builtins), so every input is parsed for
+        // one pinned target, x86_64 Linux, whatever the host is.
+        const DIGEST_TARGET: &str = "--target=x86_64-unknown-linux-gnu";
+        const REGENERATE: &str = "KILN_ENTRY_COST_BLESS=1 cargo test -p kiln_entry_cost \
+                                  the_tables_of_the_digest_inputs_are_unchanged";
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("Inputs");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "cpp" || x == "cppm"))
+            .collect();
+        files.sort();
+        assert!(files.len() >= 6, "{files:?}");
+        let line = |f: &Path| {
+            let text = std::fs::read_to_string(f).unwrap();
+            let mut words: Vec<String> =
+                match text.lines().next().and_then(|l| l.strip_prefix("// words:")) {
+                    Some(w) => w.split_whitespace().map(str::to_owned).collect(),
+                    None => vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()],
+                };
+            words.push(DIGEST_TARGET.to_owned());
+            words.push(f.file_name().unwrap().to_string_lossy().into_owned());
+            let name = f.file_name().unwrap().to_string_lossy().into_owned();
+            format!("{name} {}\n", digest_one("kiln++", &words, Some(&dir), None).unwrap())
+        };
+        let mut got = String::new();
+        for f in &files {
+            got.push_str(&line(f));
+        }
+        let again = line(&files[0]);
+        assert!(got.starts_with(&again), "a second parse in one process differs: {again}");
+        let expected = dir.join("digests.txt");
+        if std::env::var_os("KILN_ENTRY_COST_BLESS").is_some() {
+            std::fs::write(&expected, &got).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(&expected).unwrap_or_default(),
+            got,
+            "Inputs/digests.txt is stale; a change meant to alter the tables \
+             regenerates it with `{REGENERATE}`"
+        );
+        // Every kind the inputs stand for recorded keys and extents.
+        for l in got.lines() {
+            assert!(!l.contains(" keys_n=0 "), "{l}");
+            assert!(!l.contains(" extents_n=0 "), "{l}");
+        }
     }
 
     #[test]
