@@ -157,16 +157,25 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// A unit processed to its end has every table byte for byte as before
 /// WP-5444: the digests of `front_end_cut_rows.digests` were taken with
 /// the build of its first round, before any table was cut, and match it.
-/// Re-taken once since, for WP-5457's new written-reference field (its
-/// `ns_layout_choice` line in `refs.lines` only). `KILN_CUT_ROWS_BLESS=1`
-/// rewrites the file.
+/// Re-taken twice since, each time for a new written-reference field and
+/// in `refs.lines` only: WP-5457's `ns_layout_choice` line, and WP-5450's
+/// `formed` table (without its lines `refs.lines` has the earlier digest on
+/// the three units where that table is empty). `KILN_CUT_ROWS_BLESS=1`
+/// rewrites the file. The target is pinned: the tables' debug text holds
+/// declaration ids, which follow the target's predeclared entities, so the
+/// digests of one target are not another's.
 #[test]
 fn complete_units_keep_every_table_byte_for_byte() {
     let s = Scratch::new("cut-rows-complete");
     let mut got = String::new();
     for (name, text) in COMPLETE {
         let main = s.write(name, text);
-        let words = ["-std=c++26".to_owned(), "-fsyntax-only".to_owned(), main.clone()];
+        let words = [
+            "--target=aarch64-unknown-linux-gnu".to_owned(),
+            "-std=c++26".to_owned(),
+            "-fsyntax-only".to_owned(),
+            main.clone(),
+        ];
         let r = run_front_end("kiln++", &words, options(None), all_text).unwrap();
         assert!(r.unit_end.is_complete(), "{name}: {:?}", r.unit_end);
         writeln!(got, "{name} errors={}", r.errors).unwrap();
