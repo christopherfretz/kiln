@@ -2798,7 +2798,8 @@ fn check_lambda_bodies(
     }
     // A rebuilt lambda-expression keeps its pattern's `[`: the lambdas by
     // introducer, the parsed (pattern) one first.
-    let mut by_intro: std::collections::BTreeMap<(u32, u32), Vec<LambdaId>> = Default::default();
+    let mut by_intro: std::collections::BTreeMap<(u32, u32), Vec<LambdaId>> =
+        std::collections::BTreeMap::default();
     for i in 1..=ast.exprs.lambdas.len() {
         let l = LambdaId::new(u32::try_from(i).unwrap());
         let lc = p.sm.line_col(ast.exprs.lambdas.get(l).lbracket).expect("`[` location");
