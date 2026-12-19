@@ -474,6 +474,8 @@ impl Sema<'_, '_> {
             Ok(c) => Some(c),
             Err(err) if err.id == DiagId::sema_conv_deleted_ctor => {
                 let mut msg = self.diag(DiagId::sema_use_deleted_function, at).arg("");
+                // An implicit conversion: no written name (spec/diag.md §10.6).
+                msg = msg.no_written_subject();
                 for n in err.notes {
                     msg = msg.with_note(n);
                 }

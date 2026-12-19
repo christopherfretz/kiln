@@ -10,7 +10,7 @@ use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::oper_lookup::{OperCandidate, OperSetId};
 use kiln_ast::types::{Quals, RefQual, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
-use kiln_diag::{Diag, DiagId};
+use kiln_diag::{Diag, DiagId, SubjectRole};
 use kiln_source::Loc;
 
 use super::{CandidateFailure, CandidateKind, Ics, IcsOptions, OverloadCandidateSet, OvlOutcome};
@@ -773,6 +773,14 @@ impl Sema<'_, '_> {
                         self.with_ovl_notes(m, &set, false)
                     }
                 };
+                // The operator token (spec/diag.md §10.6).
+                let msg = self.about_name(
+                    msg,
+                    SubjectRole::Operator,
+                    loc,
+                    Some(f),
+                    DeclName::operator(op),
+                );
                 self.emit(msg);
                 // clang's BuildCallToObjectOfClassType keeps the deleted
                 // call in the AST, and naming the operator() for it is a
@@ -801,6 +809,8 @@ impl Sema<'_, '_> {
                         .arg(self.ty_arg(types[1])),
                 };
                 let msg = self.with_ovl_notes(msg, &set, true);
+                let msg =
+                    self.about_name(msg, SubjectRole::Operator, loc, None, DeclName::operator(op));
                 self.emit(msg);
                 None
             }
@@ -835,6 +845,13 @@ impl Sema<'_, '_> {
                 {
                     let msg = self.diag(DiagId::sema_ovl_no_viable_oper, loc).arg(spelling);
                     let msg = self.with_ovl_notes(msg, &set, false);
+                    let msg = self.about_name(
+                        msg,
+                        SubjectRole::Operator,
+                        loc,
+                        None,
+                        DeclName::operator(op),
+                    );
                     self.emit(msg);
                     None
                 }
@@ -861,6 +878,13 @@ impl Sema<'_, '_> {
                     };
                     let msg = self.diag(id, loc).arg(self.ty_arg(t0));
                     let msg = self.with_ovl_notes(msg, &set, false);
+                    let msg = self.about_name(
+                        msg,
+                        SubjectRole::Operator,
+                        loc,
+                        None,
+                        DeclName::operator(op),
+                    );
                     self.emit(msg);
                     None
                 }
@@ -872,6 +896,13 @@ impl Sema<'_, '_> {
                     };
                     let msg = self.diag(id, self.begin_loc(a0)).arg(self.ty_arg(t0));
                     let msg = self.with_ovl_notes(msg, &set, false);
+                    let msg = self.about_name(
+                        msg,
+                        SubjectRole::Operator,
+                        loc,
+                        None,
+                        DeclName::operator(op),
+                    );
                     self.emit(msg);
                     None
                 }

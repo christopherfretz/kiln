@@ -101,13 +101,13 @@
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
 //! | `mangled_types`, `unmangled_region`, `held_region` | transient | the constructs and region whose positions a mangled type may hold (spec/ast.md §18.12.8): zero and false at namespace scope |
-//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
+//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `written_dtor_name`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
 //! | `cleanup`, `cleanup_saved`, `cleanup_marks` | transient | the cleanups of the full-expression being built |
 //! | `delayed_diag_seq` | scratch | monotonic sequence counter for interleaved delayed access and deprecation diagnostics |
 //! | `delayed_access`, `delayed_access_depth`, `delayed_deprecations`, `depr_points`, `depr_init`, `member_depr_init`, `exempt_next_delay` | transient | open access and deprecation delay points |
 //! | `explicit_conv`, `cast_ignores_base_access`, `speculative_friend`, `replaying_access`, `requires_access_replay`, `access_ctx`, `oper_override`, `arith_warning` | transient | set around one conversion or access check |
-//! | `trailing_notes`, `omitted_inits`, `diag_capture`, `subst_ledger`, `delayed_typos`, `typo_delay`, `open_specs`, `spec_failures`, `spec_exempt` | transient | diagnostics held for the construct being built |
+//! | `trailing_notes`, `trailing_subject`, `omitted_inits`, `diag_capture`, `subst_ledger`, `delayed_typos`, `typo_delay`, `open_specs`, `spec_failures`, `spec_exempt` | transient | diagnostics held for the construct being built |
 //! | `nc_strict_only`, `pending_alias_vla`, `reverse_using_shadows`, `declarator_int_recovery`, `declarator_declares_fn`, `declarator_field`, `declarator_distant_exc`, `after_def_prev`, `after_def_held`, `unknown_attr_held`, `unknown_attrs_reported`, `pending_param_abis`, `pattern_member_access`, `base_annotation_packs`, `friend_tag`, `friend_class_template`, `extraneous_tag_head`, `nested_tag`, `inst_enable_if`, `declspec_nulls` | transient | handed from one action to the next within a declaration |
 //! | `image_texprs`, `bmi` | transient | declaration-image and carried-constant recording (module files): a snapshot is not taken with them on |
 //!
@@ -286,7 +286,7 @@ macro_rules! sema_fields {
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
                 pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
-                decltype_calls, typeid_operands, pending_odr, odr_implicit_at, odr_holder_fn, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
+                decltype_calls, typeid_operands, pending_odr, odr_implicit_at, written_dtor_name, odr_holder_fn, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
                 agg_excess, agg_list_end, designator_pending, designated_depth, written_lists,
                 init_entity, init_var, ctor_entity,
@@ -295,7 +295,7 @@ macro_rules! sema_fields {
                 delayed_access_depth, delayed_deprecations, depr_points, depr_init, member_depr_init,
                 exempt_next_delay, explicit_conv, cast_ignores_base_access, speculative_friend,
                 replaying_access, requires_access_replay, access_ctx, oper_override, arith_warning,
-                trailing_notes, omitted_inits, diag_capture, subst_ledger, delayed_typos, typo_delay, open_specs,
+                trailing_notes, trailing_subject, omitted_inits, diag_capture, subst_ledger, delayed_typos, typo_delay, open_specs,
                 spec_failures, spec_exempt, nc_strict_only, pending_alias_vla,
                 reverse_using_shadows, declarator_int_recovery, declarator_declares_fn, declarator_field,
                 declarator_distant_exc, after_def_prev, after_def_held, unknown_attr_held, unknown_attrs_reported, pending_param_abis, this_watch, pattern_member_access, base_annotation_packs, friend_tag, pending_friend_tag_binding,

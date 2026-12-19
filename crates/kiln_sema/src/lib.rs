@@ -66,6 +66,7 @@ pub mod declspec;
 mod deduce;
 mod deprecated;
 pub mod designator;
+mod diag_subject;
 mod diagnose_if;
 mod discard_marks;
 mod empty_body;
@@ -718,6 +719,11 @@ pub struct Sema<'a, 'sm> {
     /// name resolved at that depth is recorded `Implicit`, not `Named`
     /// (spec/ast.md §29.6.4).
     pub(crate) odr_implicit_at: Option<usize>,
+    /// While a member access names a destructor (`p->~T()`): its `~` and
+    /// the type-name after it, as the parser read them (expansion-space
+    /// tokens), for the subject of a deleted destructor's use
+    /// (spec/diag.md §10.6; [`Sema::about_deleted_use`]).
+    pub(crate) written_dtor_name: Option<(Loc, Loc)>,
     /// The function whose definition holds the marks made after its body
     /// was finished (the subobject destructors of a destructor
     /// definition, `act_on_finish_function_body`): the holder of those
@@ -1111,6 +1117,9 @@ pub struct Sema<'a, 'sm> {
     /// operator whose built-in fallback fails, spec/sema-overload.md
     /// §6.2): set and cleared around the fallback.
     pub(crate) trailing_notes: std::cell::RefCell<Vec<Diag>>,
+    /// The operator token of those candidates' operator: the subject of
+    /// the error that takes them (spec/diag.md §10.6).
+    pub(crate) trailing_subject: std::cell::Cell<Option<(Loc, &'static str)>>,
     /// The elements without an initializer whose value-initialization is
     /// being checked, innermost last: each error emitted meanwhile takes
     /// clang's `note_in_omitted_aggregate_initializer` for each, innermost
@@ -1318,7 +1327,7 @@ pub struct Sema<'a, 'sm> {
     /// Classes whose vtables are used ([basic.def.odr]/8; clang
     /// `VTableUses`), with the use: their virtual members are marked
     /// referenced at the end of the TU (spec/sema-class.md §3.5).
-    pub(crate) vtable_uses: Vec<(DeclId, Loc)>,
+    pub(crate) vtable_uses: Vec<class::VtableUse>,
     /// The classes ever pushed on `vtable_uses` (first declarations).
     pub(crate) vtables_used: kiln_source::fx::FxHashSet<DeclId>,
     /// The final overriders in each used vtable, by class (first
@@ -1896,6 +1905,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std: kiln_lex::Std::Cxx26,
             pending_odr: Vec::new(),
             odr_implicit_at: None,
+            written_dtor_name: None,
             odr_holder_fn: None,
             odr_implicit_refs: kiln_source::fx::FxHashSet::default(),
             ref_odr_at_build: kiln_source::fx::FxHashSet::default(),
@@ -1985,6 +1995,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),
             trailing_notes: std::cell::RefCell::new(Vec::new()),
+            trailing_subject: std::cell::Cell::new(None),
             omitted_inits: Vec::new(),
             failures: std::cell::Cell::new(0),
             emitted_failures: std::cell::Cell::new(0),
@@ -2225,6 +2236,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     }
 
     /// [`Sema::emit`]; `unheld`: [`Sema::emit_stopping_fatal`].
+    #[allow(clippy::too_many_lines, reason = "every emission step in order, one pass")]
     fn emit_held_or_not(&self, mut d: Diag, unheld: bool) {
         // Clang classifies substitution failures before diagnostic
         // suppression. Outside that path, __extension__ silences only
@@ -2241,6 +2253,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                 self.emitted_failures.set(self.emitted_failures.get() + 1);
             }
             return;
+        }
+        if let Some(family) = d.id().and_then(diag_subject::subject_family) {
+            d = self.default_subject(d, family);
         }
         let is_failure = d.id().is_some_and(is_failure_diag);
         if is_failure {
@@ -2268,6 +2283,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             for n in self.trailing_notes.take() {
                 d = d.with_note(n);
             }
+            if let Some((at, op)) = self.trailing_subject.take() {
+                d = self.trailing_operator_subject(d, at, op);
+            }
         }
         // The error `incomplete_note` asked to drop is this one, also when
         // a capture would hold it: held, the request would outlive it and
@@ -2279,6 +2297,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             && let Some(c) = self.diag_capture.borrow_mut().as_mut()
             && self.capture_holds(c)
         {
+            // The frames it is emitted under now, not those of its
+            // release (spec/diag.md §10.6).
+            self.take_frames(&mut d);
             c.held.push(d);
             return;
         }
@@ -2327,6 +2348,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             // which print once per depth (§10.2).
             if self.diags.would_emit(&d) {
                 inst_notes = self.inst_context_notes();
+                self.take_frames(&mut d);
             }
         }
         // The instantiations begun inside the innermost implicit
@@ -2345,6 +2367,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             self.emitted_failures.set(self.emitted_failures.get() + 1);
         }
         d.emit(self.diags);
+    }
+
+    /// Attaches to `d` the instantiation frames it is emitted under, all
+    /// of them, with the requesting chain of a drained instantiation
+    /// (spec/diag.md §10.6, WP-5447); a diagnostic that has them keeps
+    /// them.
+    #[cold]
+    #[inline(never)]
+    fn take_frames(&self, d: &mut Diag) {
+        if d.has_frames() || self.inst.stack.is_empty() {
+            return;
+        }
+        let (frames, chain) = self.inst.stack.frame_specs();
+        d.set_frames(frames, chain);
     }
 
     /// Whether a hard error emitted in a SFINAE context reports a

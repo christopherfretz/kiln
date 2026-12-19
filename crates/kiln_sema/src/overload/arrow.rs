@@ -125,6 +125,7 @@ impl Sema<'_, '_> {
             Step::Call(e, _) => Some(e),
             Step::NotFound => {
                 let m = self.diag(DiagId::sema_ovl_no_viable_oper, loc).arg("operator->");
+                let m = self.about_text(m, kiln_diag::SubjectRole::Operator, loc, None, "->");
                 self.emit(m);
                 None
             }
@@ -265,6 +266,8 @@ impl Sema<'_, '_> {
                 self.with_ovl_notes(m, &set, false)
             }
         };
+        // The `->` token (spec/diag.md §10.6).
+        let msg = self.about_text(msg, kiln_diag::SubjectRole::Operator, loc, None, "->");
         self.emit(msg);
         self.end_set(set);
         Step::Err

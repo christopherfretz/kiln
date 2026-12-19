@@ -191,6 +191,11 @@ pub struct ParseOptions {
     /// Record the per-entity odr-use records (`-fkiln-odr-uses`,
     /// `-fkiln-dump-odr-uses`; spec/ast.md §29.6): off by default.
     pub odr_uses: bool,
+    /// Record, for each instantiation queued for the end of the unit, the
+    /// chain of frames that requested it, so a diagnostic in the
+    /// end-of-unit drain reports its frames out to the outermost use
+    /// (spec/diag.md §10.6, WP-5447): off by default.
+    pub drain_inst_chains: bool,
     /// Record the declaration-extent table (`-fkiln-decl-extents`,
     /// `-fkiln-dump-decl-extents`; spec/ast.md §19): off by default.
     pub decl_extents: bool,
@@ -339,6 +344,7 @@ impl Default for ParseOptions {
             fn_names: false,
             fn_names_verify: false,
             odr_uses: false,
+            drain_inst_chains: false,
             decl_order_verify: false,
             decl_extents: false,
             ns_layout: true,
@@ -623,6 +629,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     if opts.odr_uses || opts.verify_odr_uses {
         s.ast.odr_uses.enable();
     }
+    s.set_drain_inst_chains(opts.drain_inst_chains);
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
     s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
@@ -1110,6 +1117,9 @@ pub fn continue_preprocessed<'a, 'sm>(
     } else if p.s.ast.odr_uses.is_on() {
         p.s.ast.odr_uses = kiln_ast::odr_uses::OdrUses::default();
     }
+    // The consumer's own choice (spec/diag.md §10.6): a restored queue
+    // entry has no chain.
+    p.s.set_drain_inst_chains(opts.drain_inst_chains);
     // The consumer's target decides availability (spec/sema.md
     // "Availability").
     p.s.ast.availability_target = opts.availability_target;

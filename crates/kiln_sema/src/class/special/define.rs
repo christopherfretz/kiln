@@ -1344,7 +1344,9 @@ impl Sema<'_, '_> {
                 let (deleted_as, param_note, conversion) = match sites.deleted_as {
                     DeletedAs::Call | DeletedAs::Use => (None, None, false),
                     DeletedAs::Param(n) => (None, Some(n), false),
-                    DeletedAs::Cast(d, _) => (Some(d), None, false),
+                    // A deleted constructor: not recorded (spec/diag.md
+                    // §10.6), stated only now that the cast fails.
+                    DeletedAs::Cast(d, _) => (Some(d.subject_not_recorded()), None, false),
                     DeletedAs::Conversion(n) => (None, n, true),
                     DeletedAs::Return => (None, None, true),
                 };
@@ -1443,7 +1445,14 @@ impl Sema<'_, '_> {
                         DiagId::sema_ovl_no_conversion_in_cast
                     };
                     let from = self.ety(*arg);
-                    self.diag(id, sites.deleted).arg(c).arg(self.ty_arg(from)).arg(self.ty_arg(ty))
+                    // A constructor failure: its subject is not recorded,
+                    // though a conversion function's failure under this
+                    // id has none (spec/diag.md §10.6).
+                    self.diag(id, sites.deleted)
+                        .arg(c)
+                        .arg(self.ty_arg(from))
+                        .arg(self.ty_arg(ty))
+                        .subject_not_recorded()
                 } else if conversion {
                     let from = call.args.first().map_or(QualType::ERROR, |&a| self.ety(a));
                     let id = if ambiguous {
@@ -1453,7 +1462,7 @@ impl Sema<'_, '_> {
                     } else {
                         DiagId::sema_no_viable_conversion
                     };
-                    self.diag(id, sites.deleted).diff_args(self, from, ty)
+                    self.diag(id, sites.deleted).diff_args(self, from, ty).subject_not_recorded()
                 } else if let Some(entity) = call.temp_copy.filter(|_| !ambiguous) {
                     self.diag(DiagId::sema_temp_copy_no_viable, sites.deleted)
                         .arg(entity)

@@ -14,6 +14,7 @@
 //! ```
 #![forbid(unsafe_code)]
 
+mod attribution;
 mod clang_groups;
 mod columns;
 mod diag;
@@ -32,6 +33,11 @@ mod text;
 mod unicode_tables;
 pub mod verify;
 
+pub use attribution::{
+    About, EvalFrames, FrameChain, FrameSpec, InstPhase, InstantiationFrame, NoteKind,
+    PrimaryRange, SiteLoc, Spelling, Subject, SubjectRole, SubjectSite, SubjectSpan, TokenSite,
+    token_site,
+};
 pub use columns::escape_diag_text;
 pub use diag::{Diag, Diagnostic, FixIt, Label, Level, NoteMsg};
 pub use engine::{CaptureMark, DiagEngine, DiagSink, FatalStop, MemorySink, SharedBuffer};

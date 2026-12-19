@@ -17,7 +17,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, FnSpec, VarE
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
-use kiln_diag::DiagId;
+use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalFailure, EvalKind};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -114,6 +114,16 @@ pub(crate) struct ImmState {
     /// Not in a snapshot: transient, empty at a snapshot point (`Sema::snapshot_ready`).
     #[snap(skip)]
     pending: ImmPending,
+    /// The immediate invocations (their `ConstantExpr`s) of calls sema
+    /// built for a use the source does not write ([`Sema::odr_implicit`]:
+    /// a conversion function, `begin`/`end` of a range-based `for`, a
+    /// structured binding's `get`, a coroutine's promise calls, a
+    /// user-defined literal): no written name is their subject
+    /// (spec/diag.md §10.6). Transient, as `pending`: kept for the
+    /// unit's own reports (a shared wrapper rechecked in an
+    /// instantiation included).
+    #[snap(skip)]
+    unwritten_callee: FxHashSet<ExprId>,
     /// The escalated functions and why.
     reasons: FxHashMap<DeclId, Escalation>,
     /// The failed immediate invocations of a `constexpr` or `constinit`
@@ -1395,6 +1405,9 @@ impl Sema<'_, '_> {
         }
         let w = self.builder().constant_expr(call, None);
         self.imm.pending.candidates.push((w, f));
+        if self.in_unwritten_use() {
+            self.imm.unwritten_callee.insert(w);
+        }
         w
     }
 
@@ -2283,12 +2296,44 @@ impl Sema<'_, '_> {
             msg = msg.with_note(note);
         }
         let msg = Self::with_failure_notes(msg, fail);
+        let msg = self.about_immediate_call(msg, c, f);
         self.emit(msg);
+    }
+
+    /// `d`, a failed immediate invocation `c` of `f`, about the callee as
+    /// written (spec/diag.md §10.6): the function or member name of a
+    /// call, the operator token of an operator call; a constructor call
+    /// is not recorded.
+    #[cold]
+    #[inline(never)]
+    fn about_immediate_call(&self, d: Diag, c: ExprId, f: DeclId) -> Diag {
+        // A call the source does not write (an implicit conversion's,
+        // the `begin` of a range-based `for`): decided from how sema
+        // built it, not from the token at its location.
+        if self.imm.unwritten_callee.contains(&c) {
+            return d.no_written_subject();
+        }
+        let inner = match self.ast.exprs.get(c).kind() {
+            ExprKind::ConstantExpr => self.ast.exprs.operand(c),
+            _ => c,
+        };
+        let n = self.ast.exprs.get(inner);
+        match n.kind() {
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr => {
+                self.about_callee(d, self.ast.exprs.callee(inner), Some(f))
+            }
+            ExprKind::CXXOperatorCallExpr => {
+                let name = self.ast.decls.get(f).name();
+                self.about_name(d, kiln_diag::SubjectRole::Operator, n.loc(), Some(f), name)
+            }
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => d,
+            _ => d.no_written_subject(),
+        }
     }
 
     /// clang `DiagnoseImmediateEscalatingReason`: why the escalated
     /// function `f` is immediate, if it is one.
-    pub(crate) fn escalation_reason_note(&self, f: DeclId) -> Option<kiln_diag::Diag> {
+    pub(crate) fn escalation_reason_note(&self, f: DeclId) -> Option<Diag> {
         // clang names the reason for a generic lambda's call operator
         // specialization, not for a non-template call operator.
         let plain_call_op = self.is_lambda_call_op(f)
