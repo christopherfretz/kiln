@@ -1081,16 +1081,22 @@ fn mem_initializer_completed_after_the_fatal_error_is_dropped() {
     kept_rows_match_twin(&[("main.cpp", text)], &cl, Some(0));
 }
 
-/// A member function body replayed after the fatal error (its class was
-/// open at it) declares a function pointer: the owner link of its
-/// prototype parameter, recorded after the fatal error, is not kept. The
-/// twin has it.
+/// Owner links of prototype parameters recorded after the fatal error are
+/// not kept; the twin has them. A member function body replayed after the
+/// fatal error (its class was open at it) declares a function pointer
+/// (parameter and owner made after the fatal error). An alias declaration
+/// open at the fatal error claims its parameters at its end, `p` made
+/// before the fatal error, `q` after it.
 #[test]
 fn owner_links_recorded_after_the_fatal_error_are_dropped() {
-    let text =
+    let body =
         "struct C {\n  void m() { void (*cb)(int p) = nullptr; (void)cb; }\n  gone_t k;\n};\n";
-    let k = kept_rows_match_twin(&[("main.cpp", text)], &["-Wfatal-errors"], Some(0));
+    let k = kept_rows_match_twin(&[("main.cpp", body)], &["-Wfatal-errors"], Some(0));
     assert_eq!(k.owners, (0, 1));
+    let alias = "[[deprecated]] typedef int D;\nusing A = void (*)(int p, D q);\n";
+    let cl = ["-Werror=deprecated-declarations", "-Wfatal-errors"];
+    let k = kept_rows_match_twin(&[("main.cpp", alias)], &cl, Some(0));
+    assert_eq!(k.owners, (0, 2));
 }
 
 /// A function template-id re-pointed at its target after the fatal error
