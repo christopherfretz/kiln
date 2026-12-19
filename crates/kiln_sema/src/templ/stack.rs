@@ -476,7 +476,9 @@ impl InstantiationStack {
         if own == 0 {
             return self.beyond_bottom();
         }
-        if !self.chains && !(self.drain_phase && own == 1) {
+        // The drained item's one own frame is known without the switch.
+        let known = self.chains || (self.drain_phase && own == 1);
+        if !known {
             return ORIGIN_UNKNOWN;
         }
         self.origin_nodes(self.beyond_bottom())
