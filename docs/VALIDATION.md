@@ -1077,8 +1077,10 @@ release, not in CI. The contract is `spec/bench.md`.
 
 `bench/entry-cost` (WP-5446) is a harness, not an entry group: it measures
 one parse through the library entry per recording option (written
-references, the preprocessing record in either scope, header lookups,
-all three, with an eager or lazy overlay, and the two-parse pattern),
+references, alone and with substitution keys, the preprocessing record in
+either scope, header lookups, those three together, and a judging parse
+that adds keys and declaration extents, with an eager or lazy overlay and
+in the two-parse pattern),
 with the CLI's PCH and `import std` cache paths as the reference, over a
 local command list that is never committed. It runs by hand from a
 release build; the contract is spec/bench.md "Entry cost" and the last

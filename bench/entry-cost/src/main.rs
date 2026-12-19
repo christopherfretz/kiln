@@ -129,13 +129,19 @@ enum Row {
     Plain,
     /// `written_refs`.
     Refs,
+    /// `written_refs` + `written_ref_keys`: the pre-image map pass.
+    MapPass,
     /// `pp_record`, scope `Structure`.
     PpStructure,
     /// `pp_record`, scope `Full`.
     PpFull,
     /// `record_lookups`.
     Lookups,
-    /// `written_refs` + `pp_record` (`Full`) + `record_lookups`.
+    /// `written_refs` + `pp_record` (`Full`) + `record_lookups`: the
+    /// three options without keys and extents.
+    RefsPpLookups,
+    /// The judging parse's options: `written_refs` + `written_ref_keys` +
+    /// `decl_extents` + `pp_record` (`Full`) + `record_lookups`.
     All,
     /// [`Row::All`] with an overlay replacing the edited header (its bytes
     /// read before the parse).
@@ -168,12 +174,14 @@ enum Row {
     CliPchRefs,
 }
 
-const ROWS: [(Row, &str); 17] = [
+const ROWS: [(Row, &str); 19] = [
     (Row::Plain, "plain"),
     (Row::Refs, "refs"),
+    (Row::MapPass, "map-pass"),
     (Row::PpStructure, "pp-structure"),
     (Row::PpFull, "pp-full"),
     (Row::Lookups, "lookups"),
+    (Row::RefsPpLookups, "refs+pp+lookups"),
     (Row::All, "all"),
     (Row::AllOverlay, "all+overlay"),
     (Row::AllLazy, "all+lazy"),
@@ -214,21 +222,26 @@ impl Row {
             .collect()
     }
 
-    /// The entry options of this row: the three recording options (the
-    /// overlay is the caller's).
+    /// The entry options of this row: the recording options (the overlay
+    /// is the caller's).
     fn options(self) -> FrontEndOptions {
-        let (refs, record, lookups) = match self {
-            Row::Refs | Row::SeededRefs => (true, None, false),
-            Row::PpStructure => (false, Some(PpRecordScope::Structure), false),
-            Row::PpFull => (false, Some(PpRecordScope::Full), false),
-            Row::Lookups => (false, None, true),
+        // (written_refs, written_ref_keys, decl_extents, pp_record, record_lookups)
+        let (refs, keys, extents, record, lookups) = match self {
+            Row::Refs | Row::SeededRefs => (true, false, false, None, false),
+            Row::MapPass => (true, true, false, None, false),
+            Row::PpStructure => (false, false, false, Some(PpRecordScope::Structure), false),
+            Row::PpFull => (false, false, false, Some(PpRecordScope::Full), false),
+            Row::Lookups => (false, false, false, None, true),
+            Row::RefsPpLookups => (true, false, false, Some(PpRecordScope::Full), true),
             Row::All | Row::AllOverlay | Row::AllLazy | Row::AllTwoParse => {
-                (true, Some(PpRecordScope::Full), true)
+                (true, true, true, Some(PpRecordScope::Full), true)
             }
-            _ => (false, None, false),
+            _ => (false, false, false, None, false),
         };
         let mut o = FrontEndOptions::default();
         o.written_refs = refs;
+        o.written_ref_keys = keys;
+        o.decl_extents = extents;
         if let Some(scope) = record {
             o.pp_record = true;
             o.pp_record_scope = scope;
@@ -283,6 +296,8 @@ struct Counts {
     rows: usize,
     /// Live per-specialization rows.
     spec_rows: usize,
+    /// Declaration-extent rows.
+    extents: usize,
     /// Macro expansions in the preprocessing record.
     exps: usize,
     /// Inclusions in the preprocessing record.
@@ -300,6 +315,7 @@ fn counts(fe: &FrontEnd<'_, '_>) -> Counts {
     let mut c = Counts {
         rows: fe.ast.written_refs.len(),
         spec_rows: fe.ast.written_refs.specs().count(),
+        extents: fe.ast.decl_extents.len(),
         exps: fe.pp.record().map_or(0, |r| r.exps().len()),
         incs: fe.pp.record().map_or(0, |r| r.incs().len()),
         lookups: fe.lookups.map_or(0, |l| l.lookups.len()),
@@ -394,6 +410,7 @@ fn one(args: &[String]) -> Result<(), String> {
     for (k, v) in [
         ("rows", c.rows.to_string()),
         ("spec_rows", c.spec_rows.to_string()),
+        ("extents", c.extents.to_string()),
         ("exps", c.exps.to_string()),
         ("incs", c.incs.to_string()),
         ("lookups", c.lookups.to_string()),
@@ -971,10 +988,11 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut table = String::new();
     let _ = writeln!(
         table,
-        "| unit | row | wall ms | CPU ms | peak RSS MiB | parse ms | rows | spec rows | expansions | \
-         inclusions | lookups | files | KiB read | overlaid | loaders fired/registered | notes |"
+        "| unit | row | wall ms | CPU ms | peak RSS MiB | parse ms | rows | spec rows | extents | \
+         expansions | inclusions | lookups | files | KiB read | overlaid | loaders fired/registered | \
+         notes |"
     );
-    let _ = writeln!(table, "|{}", "---|".repeat(16));
+    let _ = writeln!(table, "|{}", "---|".repeat(17));
     for u in &units {
         for row in Row::of(u) {
             let Some(v) = samples.get(&(u.name.clone(), row)) else { continue };
@@ -1015,12 +1033,13 @@ fn run(args: &[String]) -> Result<(), String> {
             let parse = if row.is_cli() { "-".to_owned() } else { format!("{:.0}", parse / 1e6) };
             let _ = writeln!(
                 table,
-                "| {} | {} | {wall:.0} | {cpu:.0} | {:.0} | {parse} | {} | {} | {} | {} | {} | {} | {kib} | {} | {loaders} | {} |",
+                "| {} | {} | {wall:.0} | {cpu:.0} | {:.0} | {parse} | {} | {} | {} | {} | {} | {} | {} | {kib} | {} | {loaders} | {} |",
                 u.name,
                 row.name(),
                 rss / 1024.0,
                 get("rows"),
                 get("spec_rows"),
+                get("extents"),
                 get("exps"),
                 get("incs"),
                 get("lookups"),
@@ -1064,32 +1083,49 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// The three recording options of a row's entry options.
-    fn switches(r: Row) -> (bool, Option<PpRecordScope>, bool) {
+    /// The recording options of a row's entry options: `written_refs`,
+    /// `written_ref_keys`, `decl_extents`, the record's scope,
+    /// `record_lookups`.
+    fn switches(r: Row) -> (bool, bool, bool, Option<PpRecordScope>, bool) {
         let o = r.options();
-        (o.written_refs, o.pp_record.then_some(o.pp_record_scope), o.record_lookups)
+        (
+            o.written_refs,
+            o.written_ref_keys,
+            o.decl_extents,
+            o.pp_record.then_some(o.pp_record_scope),
+            o.record_lookups,
+        )
     }
 
     #[test]
     fn rows_differ_from_plain_only_in_their_option() {
         let plain = FrontEndOptions::default();
-        assert_eq!(switches(Row::Plain), (false, None, false));
-        assert_eq!(switches(Row::Refs), (true, None, false));
-        assert_eq!(switches(Row::PpStructure), (false, Some(PpRecordScope::Structure), false));
-        assert_eq!(switches(Row::PpFull), (false, Some(PpRecordScope::Full), false));
-        assert_eq!(switches(Row::Lookups), (false, None, true));
+        let full = Some(PpRecordScope::Full);
+        assert_eq!(switches(Row::Plain), (false, false, false, None, false));
+        assert_eq!(switches(Row::Refs), (true, false, false, None, false));
+        assert_eq!(switches(Row::MapPass), (true, true, false, None, false));
+        assert_eq!(
+            switches(Row::PpStructure),
+            (false, false, false, Some(PpRecordScope::Structure), false)
+        );
+        assert_eq!(switches(Row::PpFull), (false, false, false, full, false));
+        assert_eq!(switches(Row::Lookups), (false, false, false, None, true));
+        assert_eq!(switches(Row::RefsPpLookups), (true, false, false, full, true));
+        // The judging parse's set; the overlay rows differ from `all` only
+        // in the overlay, which `one` adds.
         for r in [Row::All, Row::AllOverlay, Row::AllLazy, Row::AllTwoParse] {
-            assert_eq!(switches(r), (true, Some(PpRecordScope::Full), true), "{r:?}");
+            assert_eq!(switches(r), (true, true, true, full, true), "{r:?}");
         }
-        assert_eq!(switches(Row::SeededPlain), (false, None, false));
-        assert_eq!(switches(Row::SeededRefs), (true, None, false));
+        assert_eq!(switches(Row::SeededPlain), (false, false, false, None, false));
+        assert_eq!(switches(Row::SeededRefs), (true, false, false, None, false));
         // Everything else is the entry's default.
         for (r, _) in ROWS {
             let o = r.options();
             assert_eq!(o.overlay.is_none(), plain.overlay.is_none());
             assert_eq!(o.pch_probe, plain.pch_probe);
             assert_eq!(o.own_thread, plain.own_thread);
-            assert!(!o.written_ref_keys && !o.written_ref_marks && !o.decl_extents);
+            assert!(!o.written_ref_marks && !o.clause_extents && !o.odr_uses);
+            assert!(!o.pp_record_resolve_skipped && !o.fn_names && !o.static_init_facts);
             assert!(!o.token_table && !o.consulted_bytes && o.pp_shadow.is_none());
         }
     }

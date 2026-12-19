@@ -1,9 +1,10 @@
 # Entry cost
 
 `kiln-entry-cost` measures one parse through the library entry per
-recording option (written references, the preprocessing record, header
-lookups, all three, with an eager or a lazy overlay, and the two-parse
-pattern), with the CLI driver's PCH and `import std` cache paths as the
+recording option (written references, with substitution keys as a
+pre-image map pass, the preprocessing record, header lookups, those three
+together, and a judging parse that adds keys and declaration extents, also
+with an eager or a lazy overlay and in the two-parse pattern), with the CLI driver's PCH and `import std` cache paths as the
 reference for what the entry does without (WP-5446). The contract is
 `spec/bench.md` "Entry cost"; the last recorded table is
 [results.md](results.md).
