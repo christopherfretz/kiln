@@ -18,23 +18,25 @@ use kiln_ast::builtin_literals::BuiltinLiterals;
 use kiln_ast::clause_extents::ClauseExtents;
 use kiln_ast::decl_extents::DeclExtents;
 use kiln_ast::exact_map::AnswerLog;
+use kiln_ast::expr::ExprKind;
 use kiln_ast::fn_names::FnNames;
+use kiln_ast::ids::ExprId;
 use kiln_ast::odr_uses::OdrUses;
-use kiln_ast::written_refs::RefMark;
+use kiln_ast::written_refs::{RefCut, RefMark, WrittenRefId};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 
 /// The per-site tables at the first fatal diagnostic ([`Sema::note_fatal`]):
-/// a mark of the append-only written-reference table (its rows and keys,
-/// whose rollback is the tentative parse's), and a copy of each table a
-/// later record can change in place.
+/// the written-reference table's armed cut (a row is kept only if it was
+/// complete then, [`RefCut`]), and a copy of each other table a later
+/// record can change in place.
 #[derive(Debug)]
 pub(crate) struct FatalCut {
-    /// The written-reference table's position (entries, token-less rows)
-    /// and the declaration arena's length then.
-    refs: RefMark,
+    /// The written-reference table's cut, and the declaration arena's
+    /// length then.
+    refs: RefCut,
     decl_extents: DeclExtents,
     clause_extents: ClauseExtents,
     fn_names: FnNames,
@@ -80,7 +82,7 @@ impl Sema<'_, '_> {
         }
         let ast = &self.ast;
         *slot = Some(Box::new(FatalCut {
-            refs: ast.written_ref_mark(),
+            refs: ast.written_refs.arm_cut(ast.decls.len(), &self.open_dependent_calls()),
             decl_extents: ast.decl_extents.clone(),
             clause_extents: ast.clause_extents.clone(),
             fn_names: ast.fn_names.clone(),
@@ -93,10 +95,49 @@ impl Sema<'_, '_> {
         }));
     }
 
+    /// The rows of the dependent names awaiting overload resolution
+    /// whose completing construct is still open at the fatal error. Such
+    /// a name is completed, if at all, by the call it is in (its callee or
+    /// an argument): sema resolves it in place when it builds the call,
+    /// after the call's arguments. So a name no call built by now holds
+    /// is open: its row may still change. A name a call holds is complete
+    /// (a dependent call is resolved per specialization). A pass over the
+    /// expressions, on the fatal error's path only.
+    fn open_dependent_calls(&self) -> Vec<WrittenRefId> {
+        let mut open: FxHashMap<ExprId, WrittenRefId> =
+            self.ast.written_refs.pending_dependent().collect();
+        if open.is_empty() {
+            return Vec::new();
+        }
+        let exprs = &self.ast.exprs;
+        let mut seen = vec![false; exprs.len() + 1];
+        let mut stack = Vec::new();
+        for i in 1..=exprs.len() {
+            let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else { break };
+            if seen[i] || !holds_names(exprs.get(e).kind()) {
+                continue;
+            }
+            stack.push(e);
+            while let Some(x) = stack.pop() {
+                let at = x.index() as usize;
+                if std::mem::replace(&mut seen[at], true) {
+                    continue;
+                }
+                open.remove(&x);
+                exprs.children_into(x, &self.ast.lists, &mut stack);
+            }
+            if open.is_empty() {
+                break;
+            }
+        }
+        open.into_values().collect()
+    }
+
     /// Puts the tables back as they stood at the first fatal diagnostic
     /// ([`FatalCut`]), when the cut is on and a fatal error was emitted:
-    /// the written-reference rows and keys recorded after it are dropped
-    /// (the tentative parse's rollback), the other tables are their copy
+    /// the written-reference rows not complete then are dropped (those
+    /// recorded after it, awaiting completion then, or written since;
+    /// [`RefCut`]), the other tables are their copy
     /// then, without the declaration-extent rows not completed by then
     /// (the declarations the fatal left open). Returns the declaration
     /// arena's length at the fatal (declarations past it were made after
@@ -123,7 +164,8 @@ impl Sema<'_, '_> {
             answers,
         } = *cut;
         let ast = &mut self.ast;
-        ast.written_refs.truncate(refs);
+        let decls = refs.decls();
+        ast.written_refs.apply_cut(refs);
         decl_extents.drop_unfinished();
         ast.decl_extents = decl_extents;
         ast.clause_extents = clause_extents;
@@ -137,7 +179,7 @@ impl Sema<'_, '_> {
         ast.split_greaters = split_greaters;
         ast.non_gluing_rparens = non_gluing_rparens;
         self.ambient.cut_exact_logs(pos_reads, answers);
-        Some(refs.decls)
+        Some(decls)
     }
 
     /// The fallback of [`Self::apply_fatal_cut`]: no row is kept.
@@ -169,4 +211,20 @@ fn fn_names_cleared(t: &FnNames) -> FnNames {
     let mut c = FnNames::default();
     c.set_on(t.is_on());
     c
+}
+
+/// Whether an expression of kind `k` is a call: built once its arguments
+/// are, it ends the overload resolution of the names it holds.
+fn holds_names(k: ExprKind) -> bool {
+    matches!(
+        k,
+        ExprKind::CallExpr
+            | ExprKind::CXXMemberCallExpr
+            | ExprKind::CXXOperatorCallExpr
+            | ExprKind::CXXConstructExpr
+            | ExprKind::CXXUnresolvedConstructExpr
+            | ExprKind::UserDefinedLiteral
+            | ExprKind::CXXNewExpr
+            | ExprKind::RecoveryExpr
+    )
 }

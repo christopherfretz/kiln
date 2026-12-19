@@ -255,6 +255,7 @@ impl WrittenRefs {
     /// Records key `id`'s spelling (§18.14.13). Nothing when keys are off.
     pub fn set_subst_spelling(&mut self, id: SubstKeyId, s: KeySpelling) {
         if self.subst_keys_on() {
+            self.wrote_key(id.index());
             self.subst.key_spelling.insert(id, s);
         }
     }
@@ -275,6 +276,9 @@ impl WrittenRefs {
     /// Marks key `id`'s record order-dependent (§18.14.13): another run
     /// spelled the key differently ([`Self::subst_spelling_differs`]).
     pub fn mark_subst_spelling_order_dependent(&mut self, id: SubstKeyId) {
+        if self.subst.key_spelling.contains_key(&id) {
+            self.wrote_key(id.index());
+        }
         if let Some(r) = self.subst.key_spelling.get_mut(&id) {
             r.order_dependent = true;
         }

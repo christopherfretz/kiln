@@ -503,7 +503,10 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
     let specs: Vec<_> = ast.written_refs.specs().collect();
     part("refs.specs", format!("{specs:?}"));
     let all = format!("{:#?}", ast.written_refs);
-    let mut lines: Vec<&str> = all.lines().collect();
+    // The cut's floors (round 3) are 0 on every unit here: the digests
+    // stay those of the round-1 base.
+    let mut lines: Vec<&str> =
+        all.lines().filter(|l| !l.trim_start().starts_with("cut: CutFloors(")).collect();
     lines.sort_unstable();
     part("refs.lines", lines.join("\n"));
     part("refs.dump", ast.written_refs.dump(ast, sm, fe.main_file));
@@ -748,4 +751,46 @@ fn command_line_dumps_of_a_cut_unit_are_unchanged() {
         std::fs::write(&expected, &got).unwrap();
     }
     assert_eq!(std::fs::read_to_string(&expected).unwrap_or_default(), got);
+}
+
+/// One written-reference row of the main file: its offset, its text, and
+/// the entity it names: the offset of the entity's declaration, or of the
+/// pattern it was instantiated from, and whether it is a specialization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RefRow {
+    offset: u32,
+    text: String,
+    entity: Option<(u32, bool)>,
+}
+
+/// The written-reference rows of the main file, and the number of live
+/// per-specialization rows.
+fn ref_rows(fe: &FrontEnd<'_, '_>) -> (Vec<RefRow>, usize) {
+    let (ast, sm) = (fe.ast, fe.sm);
+    let main = fe.main_file.map(|f| sm.file_name(f).to_owned()).unwrap_or_default();
+    let decl_at = |d: DeclId| place(sm, ast.decls.get(d).loc()).map_or(u32::MAX, |(_, o)| o);
+    let mut rows = Vec::new();
+    for (_, r) in ast.written_refs.iter() {
+        let Some((file, offset)) = place(sm, r.range.lo) else { continue };
+        if file != main {
+            continue;
+        }
+        let entity = r.entity.map(|e| match ast.instantiated_from(e) {
+            Some(p) => (decl_at(p), true),
+            None => (decl_at(e), false),
+        });
+        rows.push(RefRow {
+            offset,
+            text: sm.span_text(r.range).unwrap_or_default().to_owned(),
+            entity,
+        });
+    }
+    (rows, ast.written_refs.specs().count())
+}
+
+/// Runs `cl` with every table on, reading [`ref_rows`].
+fn run_rows(cl: &[&str], limit: Option<u32>) -> FrontEndReport<(Vec<RefRow>, usize)> {
+    let mut words = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
+    words.extend(cl.iter().map(|&w| w.to_owned()));
+    run_front_end("kiln++", &words, options(limit), ref_rows).unwrap()
 }

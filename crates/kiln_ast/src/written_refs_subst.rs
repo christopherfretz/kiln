@@ -199,6 +199,7 @@ impl WrittenRefs {
             && let Some(waiters) = self.subst.unlinked_waiters.remove(&identity)
         {
             for caller in waiters {
+                self.wrote_key(caller.index());
                 let min = u16::from(self.subst.key_diverged.contains(&caller));
                 sub_unaccounted(&mut self.subst.keys[caller.index()], min, 1);
             }
@@ -635,6 +636,7 @@ impl WrittenRefs {
     /// ([`Self::subst_late_charges`]).
     pub fn mark_subst_diverged(&mut self, id: SubstKeyId) {
         if self.subst.key_diverged.insert(id) {
+            self.wrote_key(id.index());
             add_unaccounted(&mut self.subst.keys[id.index()], 1);
             self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
             if !self.subst.conserved_certified.is_empty()
@@ -662,10 +664,11 @@ impl WrittenRefs {
     /// changed (a key with no account, or a saturated one, is already
     /// uncertified).
     pub fn charge_subst_late(&mut self, id: SubstKeyId) -> bool {
-        let key = &mut self.subst.keys[id.index()];
-        if key.unaccounted().is_none() {
+        if self.subst.keys[id.index()].unaccounted().is_none() {
             return false;
         }
+        self.wrote_key(id.index());
+        let key = &mut self.subst.keys[id.index()];
         let before = key.unaccounted;
         add_unaccounted(key, 1);
         // One miss, as an eager read of a set bit takes.
@@ -712,6 +715,7 @@ impl WrittenRefs {
     #[doc(hidden)]
     pub fn adjust_subst_unaccounted(&mut self, id: SubstKeyId, delta: i32) {
         let min = i32::from(u16::from(self.subst.key_diverged.contains(&id)));
+        self.wrote_key(id.index());
         let key = &mut self.subst.keys[id.index()];
         if let Some(count) = key.unaccounted() {
             let next = (i32::from(count) + delta).clamp(min, i32::from(SUBST_UNACCOUNTED_MAX));
@@ -725,6 +729,7 @@ impl WrittenRefs {
     /// commit of `d`'s identity with a numeric account reverses that charge.
     pub fn note_subst_unlinked_delegation(&mut self, id: SubstKeyId, d: SubstDelegation) {
         if self.subst.keys[id.index()].unaccounted().is_some() {
+            self.wrote_key(id.index());
             self.subst.unlinked_waiters.entry(d.identity()).or_default().push(id);
         }
     }
@@ -1736,6 +1741,7 @@ impl WrittenRefs {
         if key.index() >= self.subst.keys.len() {
             return;
         }
+        self.wrote_key(key.index());
         self.subst
             .key_place_incomplete
             .entry(key)
@@ -1844,6 +1850,8 @@ impl WrittenRefs {
         if already {
             return;
         }
+        self.wrote_place(place);
+        self.wrote_key(key.index());
         self.subst
             .attempts_by_place
             .entry(place)
@@ -1895,6 +1903,7 @@ impl WrittenRefs {
         if from == to {
             return;
         }
+        self.wrote_place(to);
         if let Some(keys) = self.subst.attempts_by_place.remove(&from) {
             for &key in keys.as_slice() {
                 if let std::collections::hash_map::Entry::Occupied(mut e) =
@@ -2015,6 +2024,7 @@ impl WrittenRefs {
                 .deduction_input_params
                 .push(DeductionParamInput { kind, operands: (ostart, olen) });
         }
+        self.wrote_place(place);
         let id = DeductionInputId::from_index(self.subst.deduction_inputs.len());
         self.subst.deduction_inputs.push(DeductionInput {
             place,
@@ -2174,7 +2184,7 @@ impl WrittenRefs {
         clippy::many_single_char_names,
         reason = "compacts all parallel keyed-table pools together"
     )]
-    pub(super) fn truncate_subst(&mut self, m: RefMark, tl_truncated: bool) {
+    pub(super) fn truncate_subst(&mut self, m: RefMark, tl_truncated: bool, key_floor: usize) {
         let n = m.entries as usize;
         let entries_truncated = n < self.entries.len();
         if tl_truncated && !self.subst.token_less_made_by.is_empty() {
@@ -2274,6 +2284,9 @@ impl WrittenRefs {
         }
         // (The pending scratch is dropped with the entries, by `truncate`.)
         let key_gone = |i: usize, k: &SubstKey, t: &super::SubstTable| {
+            if i >= key_floor {
+                return true;
+            }
             let id = SubstKeyId::from_index(i);
             let lo = k.rows.0 as usize;
             if t.rows[lo..lo + k.rows.1 as usize].iter().any(|r| r.entry.index() >= n) {
@@ -2306,6 +2319,9 @@ impl WrittenRefs {
         if (0..t.keys.len()).any(|i| key_gone(i, &t.keys[i], t)) {
             let gone: Vec<_> = t.keys.iter().enumerate().map(|(i, k)| key_gone(i, k, t)).collect();
             let floor = gone.iter().position(|&g| g).map_or(u32::MAX, |i| i as u32);
+            // A cut armed at a fatal error: the keys from the first one
+            // dropped on are renumbered, and are past its floor now.
+            self.cut.lower_keys(floor as usize);
             if let Some((k, _)) = &mut t.discard_rollback {
                 *k = (*k).min(floor);
             }

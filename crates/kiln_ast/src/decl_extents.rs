@@ -1018,6 +1018,11 @@ impl DeclExtents {
         while self.index.last() == Some(&0) {
             self.index.pop();
         }
+        // A namespace's header is recorded before its body and its row at
+        // its close: the header of one still open has no row.
+        let mut heads = std::mem::take(&mut self.ns_heads);
+        heads.retain(|&(d, _)| self.first_row(d).is_some());
+        self.ns_heads = heads;
     }
 
     /// Drops every row, the table staying on as it is (WP-5444).
