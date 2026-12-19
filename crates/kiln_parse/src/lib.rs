@@ -194,6 +194,16 @@ pub struct ParseOptions {
     /// Record the declaration-extent table (`-fkiln-decl-extents`,
     /// `-fkiln-dump-decl-extents`; spec/ast.md §19): off by default.
     pub decl_extents: bool,
+    /// Record the namespace layout, the source evidence of the namespace
+    /// views ([`kiln_ast::ns_lookup`], spec/ast.md §4.3.1), when
+    /// [`Self::written_refs`] and [`Self::decl_extents`] are both on: on
+    /// by default. Off declines it (WP-5457): nothing of the layout is
+    /// started or recorded (no directive sites, no macro history), the
+    /// other tables are recorded as before, and the unit is marked
+    /// declined (`WrittenRefs::ns_layout_declined`), so every namespace
+    /// view refuses with `NsViewError::LayoutNotRecorded`. No
+    /// command-line flag.
+    pub ns_layout: bool,
     /// Check the declaration-order contract at the end of the unit
     /// (`KILN_DECL_ORDER_VERIFY`, spec/ast.md §4.6); implies
     /// [`Self::decl_extents`].
@@ -331,6 +341,7 @@ impl Default for ParseOptions {
             odr_uses: false,
             decl_order_verify: false,
             decl_extents: false,
+            ns_layout: true,
             clause_extents: false,
             token_table: false,
             ns_token_rewrites: None,
@@ -767,7 +778,10 @@ fn parse_to_end<'a, 'sm>(
         s.record_carried_constants();
     }
     let mut pp = pp;
-    if s.ast.written_refs.is_on() && s.ast.decl_extents.is_on() {
+    if !opts.ns_layout {
+        // Declined (WP-5457): nothing of the layout is recorded.
+        s.ast.written_refs.decline_ns_layout();
+    } else if s.ast.written_refs.is_on() && s.ast.decl_extents.is_on() {
         s.ast.written_refs.begin_ns_layout();
         pp.record_directive_sites();
     }
@@ -1035,6 +1049,12 @@ pub fn continue_preprocessed<'a, 'sm>(
     // continues the prefix's (spec/ast.md §18.10.1).
     p.s.ast.written_refs.set_on(opts.written_refs);
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    // The namespace layout is never carried: a consumer that declines it
+    // drops one an in-process prefix began and marks the unit declined
+    // (WP-5457).
+    if !opts.ns_layout {
+        p.s.ast.written_refs.decline_ns_layout();
+    }
     if !p.s.is_c() {
         p.s.ast.begin_instantiation_continuation();
     }

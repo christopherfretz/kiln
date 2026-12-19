@@ -5390,7 +5390,7 @@ fn moved_declaration_macro_state_checks_all_points_in_an_opening() {
     assert!(m.qi("T", "g").ends_with(" own"));
     let state_at = |member| {
         let at = u.ast.decl_extent(u.decl("T", member)).unwrap().full.lo;
-        u.ast.macro_state_at(u.sym("NAME"), at).unwrap()
+        u.ast.macro_state_at_checked(u.sym("NAME"), at).unwrap().unwrap()
     };
     assert_eq!(state_at("before"), state_at("after"));
     assert_ne!(state_at("before"), state_at("anchor"));
@@ -5687,7 +5687,10 @@ namespace T {{}}
         let unit = parse_checked_with_headers(&src, true, &[("open.h", "WRAP(\n")]).unwrap();
         let d = unit.decl("S", "moved");
         let at = unit.ast.decl_extent(d).unwrap().full.lo;
-        assert_eq!(unit.ast.macro_state_at(unit.sym("WRAP"), at).is_some(), has_history);
+        assert_eq!(
+            unit.ast.macro_state_at_checked(unit.sym("WRAP"), at).unwrap().is_some(),
+            has_history
+        );
     }
 }
 

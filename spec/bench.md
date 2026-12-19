@@ -912,6 +912,9 @@ leaves a stale one in place.
   refactoring client's judging parse: `refs+pp+lookups` plus
   `written_ref_keys` and `decl_extents`; `odr_uses` and
   `pp_record_resolve_skipped` off);
+  `all-no-layout` (`all` with `ns_layout` off: the judging parse of a
+  client that calls no namespace view, spec/ast.md §4.3.1 "Declined
+  layout", WP-5457);
   `all+overlay` (`all` with an overlay replacing the edited header, eagerly:
   the header's bytes with a comment line appended, so the parse is the
   same); `all+lazy` (`all` with a lazy loader, `Overlay::replace_with`,
@@ -979,6 +982,16 @@ leaves a stale one in place.
   the tables rewrites the file with `KILN_ENTRY_COST_BLESS=1`. The
   canonical text holds raw ids, so a change that adds a builtin or an
   implicit declaration rewrites it too.
+  `--no-layout` digests the `all-no-layout` row's parse instead, and
+  `--more` adds the digests of the tables the line otherwise leaves out
+  (`rows=`: every written-reference row as stored; `pp=`: the
+  preprocessing record; `lookups=`: the lookup log; `witness=`: the
+  using-directive witness index's answer for every directive, its moved
+  set every declaration of a namespace other than the unit's), each
+  written beside the others under `--text`; the line without them is
+  unchanged. `declining_the_layout_changes_no_table_of_the_digest_inputs`
+  checks the `--more` lines of the inputs, for the same pinned target, are
+  the same with and without the layout (WP-5457).
 
 ## Tests backing this spec
 

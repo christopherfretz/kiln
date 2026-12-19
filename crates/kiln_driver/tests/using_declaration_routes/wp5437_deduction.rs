@@ -59,6 +59,7 @@ fn run(name: &str, src: &str, moved: &[Moved<'_>], compats: &[u32]) -> Run {
                 out.dump = fe.ast.written_refs.dump(fe.ast, fe.sm, None);
             })
             .unwrap();
+            super::assert_witnesses_ignore_the_layout(&args);
             assert_eq!(
                 report.errors,
                 0,
