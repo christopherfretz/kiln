@@ -1489,11 +1489,11 @@ fn wp5439_reference_through_added_directive_unconditional() {
 /// both. A command that reads only one of them breaks the other's group
 /// although one would do. This is the documented over-refusal of linking
 /// by the names a directive's nominee declares rather than by the lookup
-/// that found them.
+/// that found them. `B* mid();` between the two depends on the first only.
 #[test]
 fn wp5439_two_candidate_directives_over_refuse() {
-    let main = "#include \"split.h\"\nusing namespace llvm;\n#include \"dir.h\"\n#ifndef NO_D2\n\
-                #include \"dir2.h\"\n#endif\nB* use();\n";
+    let main = "#include \"split.h\"\nusing namespace llvm;\n#include \"dir.h\"\nB* mid();\n\
+                #ifndef NO_D2\n#include \"dir2.h\"\n#endif\nB* use();\n";
     let tree = Tree::new(&[
         ("split.h", SPLIT_H),
         ("dir.h", DMARK_H),
@@ -1514,18 +1514,26 @@ fn wp5439_two_candidate_directives_over_refuse() {
                     s("split.h", past(SPLIT_H, "llvm {")),
                     s("dir.h", 0),
                     s("dir2.h", 0),
+                    s("main.cpp", off(main, "B* mid")),
                     s("main.cpp", off(main, "B* use")),
                 ],
                 "{compat}"
             );
-            let lookups: Vec<u32> = all[4]
+            let first = groups(&all[2])[1];
+            assert_eq!(first.1, ObservedGroupKind::DirectiveLookup, "{compat}");
+            let mid: Vec<_> = groups(&all[4])
+                .into_iter()
+                .filter(|m| m.1 == ObservedGroupKind::DirectiveLookup)
+                .collect();
+            assert_eq!(mid, [(first.0, first.1, ObservedPairRole::Dependent)], "{compat}");
+            let lookups: Vec<u32> = all[5]
                 .pairing
                 .groups()
                 .iter()
                 .filter(|m| m.kind == ObservedGroupKind::DirectiveLookup)
                 .map(|m| m.group)
                 .collect();
-            assert_eq!(lookups.len(), 2, "{compat}: {:?}", groups(&all[4]));
+            assert_eq!(lookups.len(), 2, "{compat}: {:?}", groups(&all[5]));
             observed.lock().unwrap().extend(all);
         });
         let observed = observed.into_inner().unwrap();
@@ -1537,7 +1545,7 @@ fn wp5439_two_candidate_directives_over_refuse() {
             .unwrap()
             .0;
         let (read, groups) = replay_defining(&tree, compat, "main.cpp", &["NO_D2"], &observed);
-        assert_eq!(read, [true, true, true, false, true], "{compat}");
+        assert_eq!(read, [true, true, true, false, true, true], "{compat}");
         assert_eq!(groups, [second], "{compat}: refused although `dir.h` alone serves `B`");
     }
 }
@@ -1682,5 +1690,36 @@ fn wp5439_reference_through_a_guard() {
         assert!(groups.is_empty(), "{compat}: {groups:?}");
         let (_, groups) = replay_defining(&tree, compat, "main.cpp", &["NO_G"], &observed);
         assert!(!groups.is_empty(), "{compat}: reads `moved_fn` but not the guard");
+    }
+}
+
+/// A respelled written directive inside a namespace serves qualified
+/// lookups into that namespace: `using namespace legacy;` in `app`,
+/// respelled `::acme`, serves `S` of `app::S`, which is not the
+/// reference's first name.
+#[test]
+fn wp5439_respelled_directive_in_a_namespace_serves_qualified_lookups() {
+    let main = "#include \"kb.h\"\n#include \"late.h\"\nnamespace app { using namespace legacy; }\n\
+                int f() { return app::S{1}.v; }\n#include \"after.h\"\n";
+    let tree =
+        Tree::new(&[("kb.h", KB_H), ("late.h", LATE_H), ("after.h", AFTER_H), ("main.cpp", main)]);
+    for compat in COMPATS {
+        tree.run("main.cpp", compat, |fe| {
+            let session = respelled(fe, ("main.cpp", main), "legacy;", &a8())
+                .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let directives = session.directive_observed_placements();
+            assert_eq!(sites(directives), [s("main.cpp", off(main, "using namespace legacy;"))]);
+            let lookup = groups(&directives[0])
+                .into_iter()
+                .find(|g| g.1 == ObservedGroupKind::DirectiveLookup)
+                .unwrap_or_else(|| panic!("{compat}: {:?}", groups(&directives[0])));
+            assert_eq!(lookup.2, ObservedPairRole::Provider);
+            let references = session.reference_observed_placements();
+            assert_eq!(sites(references), [s("main.cpp", off(main, "S{1}"))], "{compat}");
+            assert_eq!(
+                group(&references[0]),
+                (lookup.0, ObservedGroupKind::DirectiveLookup, ObservedPairRole::Dependent)
+            );
+        });
     }
 }
