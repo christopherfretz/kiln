@@ -26,6 +26,8 @@ use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_pp::PpRecordScope;
 use kiln_source::{FileId, FileOrigin, Loc, Overlay};
 
+mod prefix;
+
 const USAGE: &str = "\
 usage: kiln-entry-cost run <list> --kiln <kiln> [--runs N] [--scratch <dir>]
                            [--only <unit,...>] [--rows <row,...>]
@@ -1266,7 +1268,10 @@ fn main() -> ExitCode {
         Some("std-key") => std_key_child(rest),
         Some("digest") => digest(rest),
         Some("digest-file") => digest_file(rest),
-        _ => Err(USAGE.to_owned()),
+        Some("prefix-run") => prefix::run(rest),
+        Some("prefix-one") => prefix::one(rest),
+        Some("prefix-report") => prefix::report(rest),
+        _ => Err(format!("{USAGE}\n{}", prefix::USAGE)),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
