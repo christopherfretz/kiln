@@ -106,10 +106,20 @@ fn run<R: Send>(
     record: bool,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> FrontEndReport<R> {
+    run_with(dir, compat, extra, options(dir, record), f)
+}
+
+fn run_with<R: Send>(
+    dir: &Path,
+    compat: u8,
+    extra: &[&str],
+    opts: FrontEndOptions,
+    f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
+) -> FrontEndReport<R> {
     let mut args = vec!["-std=c++20".to_owned(), format!("-fclang-compat={compat}")];
     args.extend(extra.iter().map(|s| (*s).to_owned()));
     args.extend(["-fsyntax-only".to_owned(), "main.cpp".to_owned()]);
-    run_front_end("kiln++", &args, options(dir, record), f).unwrap()
+    run_front_end("kiln++", &args, opts, f).unwrap()
 }
 
 /// Parses `main` (in `dir`, with `files` beside it) and answers the query
@@ -650,17 +660,26 @@ fn answers_unknown_when_the_unit_is_incomplete() {
         let plan = plan(&dir, compat);
         let keys = plan.keys(&["s0"]);
         let set = StaySet { keys: &keys, ..StaySet::default() };
-        let query = |main: &str, extra: &[&str], record: bool| {
+        // The query of a unit cut short needs the closure called on it
+        // (WP-5444); the option changes nothing on a complete unit.
+        let query_with = |main: &str, extra: &[&str], record: bool, call_on_cut_short: bool| {
             std::fs::write(dir.join("main.cpp"), main).unwrap();
-            run(&dir, compat, extra, record, |fe| {
+            let mut opts = options(&dir, record);
+            opts.call_on_cut_short = call_on_cut_short;
+            run_with(&dir, compat, extra, opts, |fe| {
                 let legacy = namespace(fe, &["legacy"]);
                 fe.first_stay_declaration(StayNominee::Decl(legacy), &set)
             })
         };
+        let query =
+            |main: &str, extra: &[&str], record: bool| query_with(main, extra, record, true);
         let unknown = |reason| FirstStayDeclaration::Unknown(reason);
         // The stayer is declared before each defect: still Unknown.
-        let report =
-            query(&format!("{stayer}int bad = nope;\nint more;\n"), &["-Wfatal-errors"], true);
+        let fatal_text = format!("{stayer}int bad = nope;\nint more;\n");
+        let report = query_with(&fatal_text, &["-Wfatal-errors"], true, false);
+        assert!(report.fatal);
+        assert_eq!(report.value, None, "a unit cut short is withheld by default");
+        let report = query(&fatal_text, &["-Wfatal-errors"], true);
         assert!(report.fatal);
         assert_eq!(report.value, Some(unknown(StayUnknown::StoppedEarly)));
         let report = query(&format!("{stayer}#include \"missing.h\"\n"), &[], true);

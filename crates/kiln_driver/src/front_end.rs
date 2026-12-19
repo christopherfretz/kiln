@@ -515,10 +515,12 @@ pub struct Position {
 pub enum UnitEnd {
     /// Processed to its end: the parser read the whole input, the
     /// end-of-unit instantiations ran to completion, no fatal error was
-    /// emitted and no overlay loader failed. Every site has its verdict
-    /// (errors and the written-reference table's own gaps aside).
+    /// emitted and no overlay loader failed. The only unit the closure
+    /// sees by default; every site has its verdict (errors and the
+    /// written-reference table's own gaps aside).
     Complete,
-    /// Not processed to its end ([`CutShort`]).
+    /// Not processed to its end ([`CutShort`]): the closure was not
+    /// called, unless [`FrontEndOptions::call_on_cut_short`] is set.
     CutShort(CutShort),
     /// No unit was parsed: the driver refused the command line, or the job
     /// stopped before parsing (an unreadable input, an unsupported
@@ -548,16 +550,16 @@ pub struct CutShort {
     /// Why.
     pub cause: CutCause,
     /// Where the fatal error was reported, for the record: no rule orders
-    /// a site against it (positions in different files have no order).
-    /// The tables hold the rows recorded before the fatal error
+    /// a site against it (positions in different files have no order),
+    /// and nothing per site of the unit is handed out
     /// (spec/driver.md "Front-end library entry").
     pub at: CutPoint,
     /// The fatal error came before the end-of-unit instantiations
     /// finished: on every cut in the parse and on a cut in the drain
-    /// ([`kiln_parse::UnitStop::instantiation_cut`]). The rows and
-    /// verdicts that come from instantiation (per-specialization and
-    /// substitution-key rows, instantiation verdicts) are incomplete for
-    /// every site, before the cut too.
+    /// ([`kiln_parse::UnitStop::instantiation_cut`]). With
+    /// [`FrontEndOptions::call_on_cut_short`], the rows and verdicts that
+    /// come from instantiation (per-specialization and substitution-key
+    /// rows, instantiation verdicts) are incomplete for every site.
     pub instantiation_cut: bool,
 }
 
@@ -579,8 +581,8 @@ pub enum CutCause {
     /// `#pragma clang diagnostic fatal`.
     Fatal(DiagId),
     /// An overlay entry's loader failed ([`FrontEndReport::overlay_failures`]):
-    /// the run did not read the tree the caller described, so no site has
-    /// a verdict ([`CutPoint::Unlocated`]), whatever else happened.
+    /// the run did not read the tree the caller described
+    /// ([`CutPoint::Unlocated`]), whatever else happened.
     OverlayLoad,
 }
 
@@ -591,17 +593,17 @@ pub enum CutPoint {
     /// The physical position (file and byte offset, unaffected by `#line`)
     /// at which the unit stopped: where the fatal diagnostic was reported
     /// or, for the error limit, the error that reached it; inside a macro
-    /// expansion, the outermost expansion's site. Informational: the
-    /// tables are cut by recording time, not by position against it.
+    /// expansion, the outermost expansion's site. Informational: no site
+    /// is ordered against it.
     At(PhysicalLoc),
     /// The whole input was parsed; the fatal error came in the
-    /// end-of-unit work (instantiation, its checks). Every site was
-    /// parsed; [`CutShort::instantiation_cut`] says what is missing.
+    /// end-of-unit work (instantiation, its checks), or after it.
+    /// [`CutShort::instantiation_cut`] says whether instantiation finished.
     EndOfUnit,
     /// No position can be given: the fatal diagnostic (or the error that
     /// reached the limit) has no physical source location (a buffer the
     /// compiler built, no location, ambiguous candidates), or the cause
-    /// voids the whole run. No site of the unit has a verdict.
+    /// voids the whole run ([`CutCause::OverlayLoad`]).
     Unlocated,
 }
 

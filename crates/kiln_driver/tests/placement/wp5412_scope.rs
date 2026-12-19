@@ -33,7 +33,11 @@ pub(super) fn a8() -> PlacementOptions {
 }
 
 /// Runs `unit.cpp` (with `files` beside it) and hands the front end to
-/// `inspect`. `errors_ok` lets a unit with diagnostics through.
+/// `inspect`. `errors_ok` lets a unit with diagnostics through. The
+/// placement queries answer on a unit cut short too (stopped early, or
+/// unknown), so the closure is called on one
+/// ([`FrontEndOptions::call_on_cut_short`], WP-5444), and `fe.unit_end`
+/// agrees with the report's.
 pub(super) fn run<T: Send>(
     name: &str,
     compat: &str,
@@ -54,6 +58,7 @@ pub(super) fn run<T: Send>(
     opts.pp_record_scope = PpRecordScope::Full;
     opts.pp_record_resolve_skipped = true;
     opts.decl_extents = true;
+    opts.call_on_cut_short = true;
     let mut command: Vec<String> = vec![
         "-std=c++20".into(),
         compat.into(),
@@ -63,12 +68,15 @@ pub(super) fn run<T: Send>(
     ];
     command.extend(args.iter().map(|a| (*a).to_owned()));
     command.push("unit.cpp".into());
-    let res = run_front_end("kiln++", &command, opts, inspect).unwrap();
+    let res =
+        run_front_end("kiln++", &command, opts, |fe| (fe.unit_end.clone(), inspect(fe))).unwrap();
     if !errors_ok {
         assert_eq!(res.errors, 0, "{name} {compat} {args:?}: errors");
     }
     assert_eq!(res.driver_errors, 0, "{name} {compat} {args:?}: driver errors");
-    res.value.unwrap_or_else(|| panic!("{name} {compat}: callback did not run"))
+    let (end, value) = res.value.unwrap_or_else(|| panic!("{name} {compat}: callback did not run"));
+    assert_eq!(end, res.unit_end, "{name} {compat}: the closure's unit end is the report's");
+    value
 }
 
 pub(super) fn file_of(fe: &FrontEnd<'_, '_>, name: &str) -> Option<FileId> {

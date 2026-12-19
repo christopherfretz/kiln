@@ -1060,116 +1060,44 @@ the first lex in a skipped group and at a split `>>`).
   (`DiagEngine::fatal_stop`, spec/diag.md §7.2). The library entry joins
   the two into `FrontEndReport::unit_end` (spec/driver.md "Front-end
   library entry").
+- `instantiation_cut` is read right after the end-of-unit instantiations,
+  before `act_on_end_of_translation_unit` (whose self-checks can emit a
+  fatal error that cuts no instantiation).
+- Every instantiation stop is a fatal error on the engine: the depth
+  limit's diagnostic is emitted on the engine directly, past every hold
+  of `Sema::emit` (`Sema::emit_stopping_fatal`), and at the end of the
+  unit `Sema::report_unreported_instantiation_stop` checks that a stop
+  has its fatal error (a debug assertion; a release build emits the fatal
+  diagnostic then, without a location). So `stop` is `Some` whenever
+  instantiation stopped.
 - The halt of the stack guard also marks the preprocessing record stopped
   early (`Preprocessor::note_stopped_early`, spec/pp.md "Preprocessing
   record"), as the token source does at a fatal error.
 - Tests: `kiln_driver/tests/front_end_cut_short.rs`.
 
-### 2.9 The tables at a fatal error (`ParseOptions::cut_at_fatal`, WP-5444)
-- Why: a fatal error drops every later diagnostic, but the parse does not
-  end at it. The constructs open at it still finish (their end actions
-  record rows: a declaration's extent row is completed, a function's
-  body ends), the outermost class open at it is completed and its
-  late-parsed parts are replayed from their saved tokens (member function
-  bodies, default arguments, default member initializers,
-  noexcept-specifications, ctor-initializers), and the tokens already in
-  the lookahead window are parsed. Each of these records rows whose
-  diagnostics were dropped. So, with `cut_at_fatal` (set by the library
-  entry only; no command-line flag), `finish_tu` puts every per-site
-  table back as it stood when the first fatal diagnostic was raised,
-  before anything is derived from it: a row is present only if it was
-  recorded before the fatal error, while every diagnostic was still
-  delivered. Recording time decides, not position: a row sited before the
-  cut but recorded after it (a replayed member body, a statement read
-  ahead) goes; a row sited after the reported position but recorded
-  before the fatal error (a call's arguments parsed before its callee's
-  error) stays.
-- The mark is taken where a fatal error can be raised, so the cost is on
-  the error path only (`Sema::note_fatal`):
-  - after every emission of Sema's emit wrapper (`Sema::emit`, which the
-    parser's `Parser::emit` and `Sema::error` go through) and after each
-    direct engine emission of Sema and the parser (the self-checks, the
-    held warnings, the stack guard, the constant evaluator's, the release
-    of held diagnostics);
-  - in the parser's token reader past its window
-    (`TokenSource::get_noting`, out of line on the read past the window
-    only, for both the current token of `bump` and the lookahead of
-    `tok_in`), right after the preprocessor pulls: a fatal error of the preprocessor
-    (a missing `#include`, a pragma made fatal) is raised inside a pull,
-    and the preprocessor records nothing in Sema's tables, so no row is
-    recorded between the raise and the mark.
-  - before the parse and after the parser's first pull (`Parser::new`),
-    for a fatal error raised while the preprocessor was set up or by the
-    first token (a `-include` that is not found): nothing is recorded
-    yet.
-  - The mark is taken once, at the first fatal error. `note_fatal` reads
-    one configuration flag and then the engine's fatal flag; without
-    `cut_at_fatal` it is a flag test.
-- What is cut, and how (`Sema::apply_fatal_cut`):
-  - the written-reference table, its rows and substitution keys and every
-    side table they index, by the rule below (`WrittenRefs::arm_cut` at
-    the fatal error, `WrittenRefs::apply_cut` at the end);
-  - the declaration-extent table (§19, a copy at the fatal error, without
-    the rows not completed by then: `DeclExtents::drop_unfinished`, the
-    declarations open at the fatal error, and the header of a namespace
-    open then, whose row is recorded at its close);
-  - the clause-extent table (§27), the `__func__` table (§24), the
-    odr-use records (§29.6; `invalid_unit` stays set if it was set later),
-    the builtin-macro literal table (§22), `Ast::split_greaters` (so the
-    token table's splits, §2.6) and `Ast::non_gluing_rparens`: copies at
-    the fatal error;
-  - the exact-path logs: Sema's coordinate reads (`pos_reads`, truncated)
-    and answer log (a copy), and the parser's ambient-state log and
-    ordered-pragma log (`Parser::note_log_write`: a copy taken before the
-    first write after the fatal error).
-  - `ParsedTu::cut_decls` is the declaration arena's length at the fatal
-    error (the declarations past it were made after it). The arena itself
-    is not cut: the AST may hold declarations built after the fatal error
-    with their diagnostics dropped.
-- The rule for the written-reference table (WP-5444, third round): **a
-  row is kept only if it was complete at the fatal error**, so that no
-  in-place writer could still change it in the unit without the fatal
-  error. A row awaiting completion at the fatal error is not kept, whether
-  it is completed after it or not:
-  - a name awaiting a non-dependent overload resolution (the table's
-    pending set), and a name recorded as dependent before its call's
-    arguments whose call is still open: no call expression built by then
-    holds it (`Sema::open_dependent_calls`, one pass over the expressions
-    on the fatal error's path). A dependent name a built call holds is
-    complete: its call is resolved per specialization, never in place;
-  - a row written in place after the fatal error. Every in-place writer
-    of an existing row (`resolve`, `repoint`, `repoint_id`, `set_target`,
-    `set_role`, the side-table setters, the claims of a declaration's
-    names, the per-specialization rows' and the keys' writers) goes
-    through one choke point (`WrittenRefs::wrote` and its siblings),
-    which lowers the floor of the row's sequence to it. Unarmed, the
-    floor is 0: the choke point is one load and one compare. A debug
-    build checks, at the cut, that no row below a floor changed since the
-    fatal error (a writer past the choke point);
-  - per-specialization rows and keys recorded or committed after the
-    fatal error (their floors are their lengths then), and the owner
-    links of prototype parameters and member defaults recorded or
-    changed after it (each link is kept only as it stood then).
-  Row ids are positions, so each sequence (rows, token-less rows,
-  per-specialization rows, keys) keeps the prefix of its rows before the
-  first one not complete at the fatal error: a complete row recorded
-  after an incomplete one is dropped too. A declaration open at the fatal
-  error claims its names at its end (their enclosing declaration), so its
-  rows, and every row after them, are dropped: `S::S() : m(dep) {}`
-  with the fatal error at `dep` keeps no row of the constructor's
-  definition. A unit cut with nothing in flight keeps every row recorded
-  before the fatal error (standard headers, then a missing `#include`:
-  all of them). Each kept row equals the row of the same id in the unit
-  without the fatal error, field by field (the tests check it on every
-  cut unit).
-- The preprocessor's tables (the preprocessing record, the lookup log,
-  the consulted files, the delivered tokens) are not cut: the
-  preprocessor is not called after a fatal error (§2.1), except to finish
-  the item that raised it, so a missing `#include` keeps its inclusion
-  row and its lookup.
-- A fatal error no raiser marked drops every row (a debug assertion
-  fails in tests).
-- Tests: `kiln_driver/tests/front_end_cut_rows.rs`.
+### 2.9 The tables at a fatal error (WP-5444)
+- The parser cuts nothing. A fatal error drops every later diagnostic,
+  but the parse does not end at it: the constructs open at it still
+  finish (their end actions record rows: a declaration's extent row is
+  completed, a function's body ends), the outermost class open at it is
+  completed and its late-parsed parts are replayed from their saved
+  tokens (member function bodies, default arguments, default member
+  initializers, noexcept-specifications, ctor-initializers), and the
+  tokens already in the lookahead window are parsed. Each of these
+  records rows, and builds declarations, with its diagnostics dropped.
+- So when `ParsedTu::stop` is `Some` (§2.8), the per-site tables (the
+  written-reference table and its keys, the declaration and clause
+  extents, the odr-use records, the exact-path logs, and the AST they
+  index) mix what was recorded before the fatal error with what was
+  recorded after it, and are not the unit's. A consumer must not read
+  them as verdicts then. The library entry withholds such a unit
+  (spec/driver.md "Front-end library entry": the closure is not called
+  unless the caller opts in with `call_on_cut_short`). The preprocessor's
+  tables (the preprocessing record, the lookup log, the consulted files)
+  stop where the preprocessor stopped (§2.1), and the record says it
+  stopped early.
+- The command-line dumps print the tables as they are (they are not
+  gated): `kiln_driver/tests/front_end_cut_rows.rs`.
 
 ## 3. Parser core (`parser.rs`)
 - **Token access:**

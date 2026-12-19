@@ -136,6 +136,9 @@ fn run(dir: &Path, cl: &[String], overlay: Option<Arc<Overlay>>) -> (Outcome, Ve
     o.working_directory = Some(dir.to_owned());
     o.record_lookups = true;
     o.overlay = overlay;
+    // The overlay and its copy are compared on units cut short too (a
+    // missing `#include`), so the closure is called on them (WP-5444).
+    o.call_on_cut_short = true;
     let r = run_front_end("kiln++", cl, o, |fe: &FrontEnd<'_, '_>| {
         let opts = DumpOptions {
             locs: true,

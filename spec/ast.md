@@ -13985,11 +13985,11 @@ Nothing is silently omitted, **except**:
    the run. The library entry reports it as `FrontEndReport::unit_end`
    (`UnitEnd::CutShort`, with the cause, the position from which the unit
    holds nothing and whether end-of-unit instantiation was cut;
-   spec/driver.md "Front-end library entry", WP-5444). Its tables hold
-   only the rows recorded before the fatal error (spec/parse.md §2.9,
-   WP-5444), but a present row there carries no verdict of a check that
-   did not run, and with `instantiation_cut` no site has an
-   instantiation-derived one.
+   spec/driver.md "Front-end library entry", WP-5444) and withholds the
+   unit: the closure is not called and there is no value, as the parse
+   goes on after a fatal error with its diagnostics dropped and the
+   tables are not the unit's (spec/parse.md §2.9). A caller that opts in
+   (`call_on_cut_short`) reads them with no verdict at any site.
 
 **Current gaps and documented no-row/no-miss sites (status and scope):**
 

@@ -2,7 +2,8 @@
 //! (`FrontEndOptions::error_limit`, `FrontEndReport::unit_end`,
 //! spec/driver.md "Front-end library entry", WP-5444): a unit that a fatal
 //! error, the error limit or an overlay loader failure cut short says so,
-//! with the cause and the position from which no site has a verdict; a
+//! with the cause and where it stopped, and its value is withheld (the
+//! closure is not called, the fatal error is the job's last record); a
 //! unit processed to its end says `Complete`.
 #![forbid(unsafe_code)]
 
@@ -11,10 +12,12 @@ mod scratch;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use kiln_diag::DiagId;
+use kiln_diag::{DiagId, Level};
 use kiln_driver::front_end::{
-    CutCause, CutPoint, CutShort, FrontEnd, FrontEndOptions, FrontEndReport, UnitEnd, run_front_end,
+    CutCause, CutPoint, CutShort, FrontEnd, FrontEndOptions, FrontEndReport, UnitEnd, Withheld,
+    run_front_end,
 };
 use kiln_source::Overlay;
 
@@ -58,30 +61,65 @@ fn rows(fe: &FrontEnd<'_, '_>) -> Vec<Row> {
     out
 }
 
+/// A report and how many times the closure was called.
+struct Ran {
+    r: FrontEndReport<Vec<Row>>,
+    calls: usize,
+}
+
 /// Runs `cl` (after `-std=c++26 -fsyntax-only`) with the written-reference
 /// table on and `limit` as the option's error limit; the value is the
 /// table's rows.
-fn run(cl: &[&str], limit: Option<u32>) -> FrontEndReport<Vec<Row>> {
+fn run(cl: &[&str], limit: Option<u32>) -> Ran {
     run_with(cl, limit, None)
 }
 
-fn run_with(
-    cl: &[&str],
-    limit: Option<u32>,
-    overlay: Option<Arc<Overlay>>,
-) -> FrontEndReport<Vec<Row>> {
+fn run_with(cl: &[&str], limit: Option<u32>, overlay: Option<Arc<Overlay>>) -> Ran {
     let mut words = vec!["-std=c++26".to_owned(), "-fsyntax-only".to_owned()];
     words.extend(cl.iter().map(|&w| w.to_owned()));
     let mut o = FrontEndOptions::default();
     o.written_refs = true;
     o.error_limit = limit;
     o.overlay = overlay;
-    run_front_end("kiln++", &words, o, rows).unwrap()
+    let calls = AtomicUsize::new(0);
+    let r = run_front_end("kiln++", &words, o, |fe| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        rows(fe)
+    })
+    .unwrap();
+    Ran { r, calls: calls.into_inner() }
 }
 
-/// The cut-short record of `r`, which must have one.
-fn cut<R>(r: &FrontEndReport<R>) -> &CutShort {
-    r.unit_end.cut_short().unwrap_or_else(|| panic!("not cut short: {:?}", r.unit_end))
+/// The cut-short record of `ran`, which must have one, with its value
+/// withheld: no value, the closure never called, `into_value` saying why,
+/// and the job's last record the one fatal error of the cause (the error
+/// limit's `diag_too_many_errors`). An overlay loader failure needs no
+/// fatal error.
+fn cut(ran: &Ran) -> &CutShort {
+    let r = &ran.r;
+    let c = r.unit_end.cut_short().unwrap_or_else(|| panic!("not cut short: {:?}", r.unit_end));
+    assert!(r.value.is_none(), "a value on a unit cut short");
+    assert_eq!(ran.calls, 0, "the closure was called on a unit cut short");
+    let fatal = match c.cause {
+        CutCause::ErrorLimit { .. } => Some(DiagId::diag_too_many_errors),
+        CutCause::Fatal(id) => Some(id),
+        _ => None,
+    };
+    if let Some(id) = fatal {
+        let last = r.diagnostics.last().unwrap_or_else(|| panic!("no record: {c:?}"));
+        assert_eq!((last.id, last.level), (Some(id), Level::Fatal), "the last record");
+        let fatals = r.diagnostics.iter().filter(|d| d.level == Level::Fatal).count();
+        assert_eq!(fatals, 1, "one fatal record");
+    }
+    assert_eq!(r.clone().into_value(), Err(Withheld::CutShort(c.clone())));
+    c
+}
+
+/// The value of a complete unit, called once.
+fn complete(ran: Ran) -> Vec<Row> {
+    assert_eq!(ran.r.unit_end, UnitEnd::Complete);
+    assert_eq!(ran.calls, 1);
+    ran.r.into_value().unwrap()
 }
 
 /// The position of a `CutPoint::At`, else a panic.
@@ -118,29 +156,19 @@ fn many_errors() -> String {
 
 /// The default limit (19, the option unset): the 20th error stops the unit.
 /// The record says error limit, the error it replaced, and the position of
-/// that 20th error; the rows before it are there, none after it.
+/// that 20th error; nothing per site is handed out.
 #[test]
 fn default_limit_cuts_at_the_twentieth_error() {
     let s = Scratch::new("cut-default-limit");
     let text = many_errors();
     let main = s.write("main.cpp", text.as_bytes());
-    let r = run(&[&main], None);
-    assert!(r.fatal);
-    assert_eq!(r.errors, 20, "19 errors and the fatal");
-    let c = cut(&r);
+    let ran = run(&[&main], None);
+    assert!(ran.r.fatal);
+    assert_eq!(ran.r.errors, 20, "19 errors and the fatal");
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::ErrorLimit { error: DiagId::sema_undeclared_var_use });
     assert_eq!(at(c), (main.as_str(), offset_of(&text, "gone_20")));
     assert!(c.instantiation_cut, "every cut in the parse, queued or not");
-    let rows = r.value.unwrap();
-    for i in 1..=20 {
-        assert!(has_row(&rows, &main, &format!("base_{i}")), "base_{i}: {rows:?}");
-    }
-    for i in 21..=25 {
-        assert!(!has_row(&rows, &main, &format!("base_{i}")), "base_{i}: {rows:?}");
-    }
-    let cut_at = offset_of(&text, "gone_20");
-    let after: Vec<_> = rows.iter().filter(|r| r.file == main && r.offset > cut_at).collect();
-    assert_eq!(after, Vec::<&Row>::new(), "no row after the cut");
 }
 
 /// Twin: the same input with `Some(0)` (no limit) is processed to its end,
@@ -149,12 +177,11 @@ fn default_limit_cuts_at_the_twentieth_error() {
 fn unlimited_is_complete_with_every_row() {
     let s = Scratch::new("cut-unlimited");
     let main = s.write("main.cpp", many_errors().as_bytes());
-    let r = run(&[&main], Some(0));
-    assert!(!r.fatal);
-    assert_eq!(r.errors, 25);
-    assert_eq!(r.unit_end, UnitEnd::Complete);
-    assert!(r.unit_end.is_complete());
-    let rows = r.value.unwrap();
+    let ran = run(&[&main], Some(0));
+    assert!(!ran.r.fatal);
+    assert_eq!(ran.r.errors, 25);
+    assert!(ran.r.unit_end.is_complete());
+    let rows = complete(ran);
     for i in 1..=25 {
         assert!(has_row(&rows, &main, &format!("base_{i}")), "base_{i}: {rows:?}");
     }
@@ -168,60 +195,52 @@ fn option_wins_over_the_command_line_limit() {
     let text = many_errors();
     let main = s.write("main.cpp", text.as_bytes());
     // The command line's limit alone.
-    let r = run(&["-ferror-limit=5", &main], None);
-    assert_eq!(r.errors, 6);
-    assert_eq!(at(cut(&r)), (main.as_str(), offset_of(&text, "gone_6")));
+    let ran = run(&["-ferror-limit=5", &main], None);
+    assert_eq!(ran.r.errors, 6);
+    assert_eq!(at(cut(&ran)), (main.as_str(), offset_of(&text, "gone_6")));
     // The command line says no limit, the option says 3.
-    let r = run(&["-ferror-limit=0", &main], Some(3));
-    assert_eq!(r.errors, 4);
-    let c = cut(&r);
+    let ran = run(&["-ferror-limit=0", &main], Some(3));
+    assert_eq!(ran.r.errors, 4);
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::ErrorLimit { error: DiagId::sema_undeclared_var_use });
     assert_eq!(at(c), (main.as_str(), offset_of(&text, "gone_4")));
     // The command line says 3, the option says no limit.
-    let r = run(&["-ferror-limit=3", &main], Some(0));
-    assert_eq!((r.errors, &r.unit_end), (25, &UnitEnd::Complete));
+    let ran = run(&["-ferror-limit=3", &main], Some(0));
+    assert_eq!(ran.r.errors, 25);
+    complete(ran);
 }
 
 /// A missing `#include` in the middle of the main file: the fatal
-/// `pp_file_not_found` at that directive; the text after it has no rows.
+/// `pp_file_not_found` at that directive.
 #[test]
 fn missing_include_mid_file_is_a_fatal_at_the_directive() {
     let s = Scratch::new("cut-missing-include");
     let text = "int a = 0;\nint r1 = a;\n#include \"nope.h\"\nint r2 = a;\nint r3 = r1;\n";
     let main = s.write("main.cpp", text.as_bytes());
-    let r = run(&[&main], None);
-    let c = cut(&r);
+    let ran = run(&[&main], None);
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
     let (file, offset) = at(c);
     assert_eq!(file, main);
     let line = offset_of(text, "#include");
     assert!((line..offset_of(text, "int r2")).contains(&offset), "{offset} not on the directive");
     assert!(c.instantiation_cut, "every cut in the parse, queued or not");
-    let rows = r.value.unwrap();
-    assert!(has_row(&rows, &main, "a"));
-    assert!(!rows.iter().any(|r| r.offset >= offset), "{rows:?}");
-    assert!(!has_row(&rows, &main, "r1"), "{rows:?}");
 }
 
 /// A fatal error inside an included header: the position is in that
-/// header, and neither the header's later text nor the includer's has
-/// rows.
+/// header.
 #[test]
 fn fatal_inside_a_header_is_located_in_the_header() {
     let s = Scratch::new("cut-header-fatal");
     let h_text = "int h1 = 0;\nint h2 = h1;\n#include \"nope.h\"\nint h3 = h1;\n";
     let h = s.write("h.h", h_text.as_bytes());
     let main = s.write("main.cpp", b"int m0 = 0;\n#include \"h.h\"\nint m1 = m0;\n");
-    let r = run(&[&main], None);
-    let c = cut(&r);
+    let ran = run(&[&main], None);
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
     let (file, offset) = at(c);
     assert_eq!(file, h);
     assert!((offset_of(h_text, "#include")..offset_of(h_text, "int h3")).contains(&offset));
-    let rows = r.value.unwrap();
-    assert!(has_row(&rows, &h, "h1"), "h2's initializer: {rows:?}");
-    assert_eq!(rows.iter().filter(|r| r.file == h).count(), 1, "{rows:?}");
-    assert!(!has_row(&rows, &main, "m0"), "{rows:?}");
 }
 
 /// A clean unit, with an end-of-unit instantiation: `Complete`.
@@ -232,9 +251,9 @@ fn clean_unit_is_complete() {
         "main.cpp",
         b"template <class T> T id(T x) { return x; }\nint u = id(1);\nint v = u;\n",
     );
-    let r = run(&[&main], None);
-    assert_eq!((r.errors, &r.unit_end), (0, &UnitEnd::Complete));
-    assert!(has_row(&r.value.unwrap(), &main, "u"));
+    let ran = run(&[&main], None);
+    assert_eq!(ran.r.errors, 0);
+    assert!(has_row(&complete(ran), &main, "u"));
 }
 
 /// A fatal error with instantiation still queued: the record says
@@ -248,8 +267,8 @@ fn fatal_with_queued_instantiation_cuts_instantiation() {
         "main.cpp",
         b"template <class T> T id(T x) { return x; }\nint u = id(1);\n#include \"nope.h\"\n",
     );
-    let r = run(&[&main], None);
-    let c = cut(&r);
+    let ran = run(&[&main], None);
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
     assert!(c.instantiation_cut, "id<int> was queued");
     assert!(matches!(c.at, CutPoint::At(_)));
@@ -263,18 +282,16 @@ fn depth_limit_in_the_parse_is_a_fatal_there() {
     let text = "template <int N> struct R { static constexpr int v = R<N + 1>::v; };\n\
                 int x = R<0>::v;\nint after = 0;\nint y = after;\n";
     let main = s.write("main.cpp", text.as_bytes());
-    let r = run(&["-ftemplate-depth=16", &main], Some(0));
-    let c = cut(&r);
+    let ran = run(&["-ftemplate-depth=16", &main], Some(0));
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_template_recursion_depth));
     let (file, offset) = at(c);
     assert_eq!(file, main);
     assert!(offset < offset_of(text, "int after"), "{offset}");
-    assert!(!has_row(&r.value.unwrap(), &main, "after"));
 }
 
 /// The template depth limit reached in the end-of-unit instantiations:
-/// the whole input was parsed (`EndOfUnit`, every row of the main file
-/// there), instantiation cut.
+/// the whole input was parsed (`EndOfUnit`), instantiation cut.
 #[test]
 fn depth_limit_in_the_drain_is_end_of_unit() {
     let s = Scratch::new("cut-depth-drain");
@@ -283,12 +300,30 @@ fn depth_limit_in_the_drain_is_end_of_unit() {
         b"template <int N> void f() { f<N + 1>(); }\nvoid g() { f<0>(); }\n\
           int after = 0;\nint y = after;\n",
     );
-    let r = run(&["-ftemplate-depth=16", &main], Some(0));
-    let c = cut(&r);
+    let ran = run(&["-ftemplate-depth=16", &main], Some(0));
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_template_recursion_depth));
     assert_eq!(c.at, CutPoint::EndOfUnit);
     assert!(c.instantiation_cut);
-    assert!(has_row(&r.value.unwrap(), &main, "after"));
+}
+
+/// A fatal error after the end-of-unit instantiations (clang's
+/// `ActOnEndOfTranslationUnit` check of delegating constructor cycles, an
+/// error made fatal by `-Wfatal-errors`): `EndOfUnit`, and instantiation
+/// was not cut, as it finished before it.
+#[test]
+fn fatal_after_the_drain_does_not_cut_instantiation() {
+    let s = Scratch::new("cut-after-drain");
+    let main = s.write(
+        "main.cpp",
+        b"template <class T> T id(T x) { return x; }\nint u = id(1);\n\
+          struct C { C(int) : C('c') {} C(char) : C(1) {} };\n",
+    );
+    let ran = run(&["-Wfatal-errors", &main], None);
+    let c = cut(&ran);
+    assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_delegating_ctor_cycle));
+    assert_eq!(c.at, CutPoint::EndOfUnit);
+    assert!(!c.instantiation_cut, "the drain finished before the fatal error");
 }
 
 /// `-Wfatal-errors`: the first error is fatal, by its own id.
@@ -297,11 +332,10 @@ fn fatal_errors_flag_is_a_fatal_of_the_error() {
     let s = Scratch::new("cut-wfatal");
     let text = "int a = gone;\nint b = 0;\nint c = b;\n";
     let main = s.write("main.cpp", text.as_bytes());
-    let r = run(&["-Wfatal-errors", &main], Some(0));
-    let c = cut(&r);
+    let ran = run(&["-Wfatal-errors", &main], Some(0));
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_undeclared_var_use));
     assert_eq!(at(c), (main.as_str(), offset_of(text, "gone")));
-    assert!(!has_row(&r.value.unwrap(), &main, "b"));
 }
 
 /// An error that reaches the limit inside a macro expansion: the position
@@ -312,8 +346,8 @@ fn cut_inside_a_macro_is_at_the_expansion() {
     let s = Scratch::new("cut-macro");
     let text = "#define USE(x) int x##_v = x;\nUSE(gone1)\nUSE(gone2)\nint after = 0;\n";
     let main = s.write("main.cpp", text.as_bytes());
-    let r = run(&[&main], Some(1));
-    let c = cut(&r);
+    let ran = run(&[&main], Some(1));
+    let c = cut(&ran);
     assert!(matches!(c.cause, CutCause::ErrorLimit { .. }), "{c:?}");
     assert_eq!(at(c), (main.as_str(), offset_of(text, "USE(gone2)")));
 }
@@ -324,20 +358,21 @@ fn cut_inside_a_macro_is_at_the_expansion() {
 fn locationless_fatal_is_unlocated() {
     let s = Scratch::new("cut-unlocated");
     let main = s.write("main.cpp", b"int a = 0;\nint b = a;\n");
-    let r = run(&["-include", &s.path("nope.h"), &main], None);
-    let c = cut(&r);
+    let ran = run(&["-include", &s.path("nope.h"), &main], None);
+    let c = cut(&ran);
     assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
     assert_eq!(c.at, CutPoint::Unlocated);
-    assert!(!has_row(&r.value.unwrap(), &main, "a"));
 }
 
 /// No parse at all (an input that does not exist): `NotParsed`.
 #[test]
 fn no_parse_is_not_parsed() {
     let s = Scratch::new("cut-no-parse");
-    let r = run(&[&s.path("absent.cpp")], None);
-    assert!(r.value.is_none());
-    assert_eq!(r.unit_end, UnitEnd::NotParsed);
+    let ran = run(&[&s.path("absent.cpp")], None);
+    assert!(ran.r.value.is_none());
+    assert_eq!((&ran.r.unit_end, ran.calls), (&UnitEnd::NotParsed, 0));
+    assert!(ran.r.errors > 0, "a unit not parsed says why");
+    assert_eq!(ran.r.into_value(), Err(Withheld::NotParsed));
 }
 
 /// A failing overlay loader read by `__has_include` (no diagnostic, the
@@ -354,22 +389,22 @@ fn overlay_loader_failure_voids_the_unit() {
     let fail: kiln_source::Loader = Box::new(|| Err(std::io::Error::other("no bytes")));
     o.replace_with(Path::new(&s.path("there.h")), fail).unwrap();
     let o = Arc::new(o);
-    let r = run_with(&[&probe], None, Some(Arc::clone(&o)));
-    assert_eq!(r.errors, 0);
-    assert_eq!(r.overlay_failures.len(), 1);
-    let c = cut(&r);
+    let ran = run_with(&[&probe], None, Some(Arc::clone(&o)));
+    assert_eq!(ran.r.errors, 0);
+    assert_eq!(ran.r.overlay_failures.len(), 1);
+    let c = cut(&ran);
     assert_eq!((c.cause, &c.at), (CutCause::OverlayLoad, &CutPoint::Unlocated));
-    let r = run_with(&[&include], None, Some(o));
-    let c = cut(&r);
+    let ran = run_with(&[&include], None, Some(o));
+    let c = cut(&ran);
     assert_eq!((c.cause, &c.at), (CutCause::OverlayLoad, &CutPoint::Unlocated));
     // Twin: the same input without the overlay is complete.
-    let r = run_with(&[&probe], None, None);
-    assert_eq!(r.unit_end, UnitEnd::Complete);
+    complete(run_with(&[&probe], None, None));
 }
 
 /// The parser's stack guard (nesting deeper than the stack): the fatal
-/// `sema_stack_exhausted`, at the nesting's outermost macro expansion; the
-/// rest of the input is never parsed, and the preprocessing record says it
+/// `sema_stack_exhausted`, at the nesting's outermost macro expansion,
+/// the value withheld. With `call_on_cut_short`, the closure shows the
+/// rest of the input never parsed, and the preprocessing record says it
 /// stopped early, as after any other fatal error (WP-5422).
 #[test]
 fn parser_stack_guard_is_a_fatal_there() {
@@ -388,19 +423,24 @@ fn parser_stack_guard_is_a_fatal_there() {
     let main = s.write("main.cpp", text.as_bytes());
     let words: Vec<String> =
         ["-std=c++26", "-fsyntax-only", "-fkiln-stack-size=8M", &main].map(str::to_owned).into();
+    let ran = run(&["-fkiln-stack-size=8M", &main], None);
+    let c = cut(&ran);
+    assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_stack_exhausted));
+    assert_eq!(at(c), (main.as_str(), offset_of(&text, "O50000 0")));
     let mut o = FrontEndOptions::default();
     o.written_refs = true;
     o.pp_record = true;
+    o.call_on_cut_short = true;
     let r = run_front_end("kiln++", &words, o, |fe| {
+        assert_eq!(fe.unit_end, &ran.r.unit_end);
         let stopped = fe.pp.record().is_some_and(kiln_pp::PpRecord::stopped_early);
         (rows(fe), stopped)
     })
     .unwrap();
-    let c = cut(&r);
-    assert_eq!(c.cause, CutCause::Fatal(DiagId::sema_stack_exhausted));
-    assert_eq!(at(c), (main.as_str(), offset_of(&text, "O50000 0")));
-    let (rows, stopped) = r.value.unwrap();
+    assert_eq!(r.unit_end, ran.r.unit_end);
+    let (rows, stopped) = r.value.clone().unwrap();
     assert!(has_row(&rows, &main, "before"), "{rows:?}");
     assert!(!has_row(&rows, &main, "after"), "{rows:?}");
     assert!(stopped, "the record stopped early");
+    assert_eq!(r.into_value().map(|_| ()), Err(Withheld::CutShort(c.clone())));
 }

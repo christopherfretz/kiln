@@ -17,8 +17,8 @@ use kiln_diag::{DiagId, SharedBuffer};
 use kiln_driver::SharedWriter;
 use kiln_driver::env::Environment;
 use kiln_driver::front_end::{
-    Consulted, ConsultedKind, Content, FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport,
-    content_digest, run_front_end, std_config,
+    Consulted, ConsultedKind, Content, CutCause, FrontEnd, FrontEndError, FrontEndOptions,
+    FrontEndReport, content_digest, run_front_end, std_config,
 };
 use kiln_pp::{DirGroup, DropReason, DroppedDir, Found, LookupForm, LookupLog, SearchDirOrigin};
 use kiln_sema::Oven;
@@ -912,7 +912,16 @@ fn deep_nesting_is_fatal_on_own_thread() {
     let cl = argv(&["-fsyntax-only", "-fkiln-stack-size=8M", file.to_str().unwrap()]);
     let r = run_front_end("kiln++", &cl, quiet(), |fe| fe.tokens).unwrap();
     assert!(r.fatal, "{r:?}");
-    assert!(r.value.is_some(), "the closure runs after a fatal error");
+    // A unit cut short is withheld (WP-5444): the closure does not run.
+    assert!(r.value.is_none(), "the closure does not run on a unit cut short");
+    assert!(
+        matches!(
+            r.unit_end.cut_short().map(|c| c.cause),
+            Some(CutCause::Fatal(DiagId::sema_stack_exhausted))
+        ),
+        "{:?}",
+        r.unit_end
+    );
     let first = r.first_error.unwrap();
     assert!(first.message.contains("stack exhausted during parsing"), "{first:?}");
     assert_eq!(first.at.map(|p| p.line), Some(22));

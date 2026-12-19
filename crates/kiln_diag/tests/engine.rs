@@ -121,6 +121,41 @@ fn fatal_stop_records_the_first_fatal() {
     assert_eq!((e.has_fatal(), e.fatal_stop()), (false, None));
 }
 
+// spec: diag.md §7.2, "Held diagnostics" (WP-5444): a fatal error is never
+// held; it reaches the sink at once, the diagnostics held at that moment
+// are dropped (neither emitted nor counted when the hold is released), and
+// it is the last record.
+#[test]
+fn fatal_during_a_hold_drops_the_held_and_is_last() {
+    let (sm, f) = source("e.c", SRC);
+    let mem = MemorySink::new();
+    let e = DiagEngine::new(&sm, &DiagOptions::default(), mem.clone());
+    endif(&e, f, 1);
+    e.hold();
+    endif(&e, f, 2);
+    warning(&e, f);
+    e.hold();
+    endif(&e, f, 3);
+    Diag::new(DiagId::pp_file_not_found, sp(&sm, f, 4, 2, 5)).arg("x.h").emit(&e);
+    assert!(e.has_fatal());
+    let d = mem.diagnostics();
+    assert_eq!(d.len(), 2, "the fatal error is not held: {d:?}");
+    e.release();
+    endif(&e, f, 4);
+    e.release();
+    endif(&e, f, 4);
+    let d = mem.take();
+    let got: Vec<_> = d.iter().map(|d| (d.id, d.level)).collect();
+    assert_eq!(
+        got,
+        [
+            (Some(DiagId::pp_endif_without_if), Level::Error),
+            (Some(DiagId::pp_file_not_found), Level::Fatal)
+        ]
+    );
+    assert_eq!((e.error_count(), e.warning_count()), (2, 0), "the held ones are not counted");
+}
+
 // spec: diag.md §7.2 (fatal errors stop everything after them)
 #[test]
 fn fatal_suppresses_rest() {
