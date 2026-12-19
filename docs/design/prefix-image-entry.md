@@ -213,7 +213,7 @@ Every claim below was checked at the cited line. `FORMAT_VERSION` is 349 (`crate
 
 **No image under the library entry.**
 
-- The entry refuses `-include-pch` after the probe (`crates/kiln_driver/src/lib.rs:1456-1459`).
+- The entry refuses `-include-pch` after the probe (`crates/kiln_driver/src/lib.rs:1463-1466`).
 - Its job path has no restore branch (`front_end.rs:1036-1057` → `syntax_cmd.rs:874-891`, `run_hooked`).
 - Every call builds a fresh source manager, interner and engines (`front_end.rs:1023`, `syntax_cmd.rs:876-883`). Nothing
   survives between calls.

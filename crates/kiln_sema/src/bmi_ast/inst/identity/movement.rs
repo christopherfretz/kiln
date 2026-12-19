@@ -12,8 +12,8 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::super::MAX_DEPTH;
 use super::{
-    NamespaceRename, encode, encode_overload_signature, identity_parent, namespace_path,
-    valid_rename,
+    IdentityTarget, NamespaceRename, decl_identity_target, encode, encode_overload_signature,
+    identity_parent, namespace_path, valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
@@ -313,28 +313,10 @@ impl<'a> DeclIdentityMove<'a> {
     }
 
     fn target(&self, d: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        let mut target = ast.strip_shadow(d);
-        if ast.decls.get(target).kind() == DeclKind::Using {
-            let mut shadows = ast.using_shadows(target);
-            target = ast.strip_shadow(shadows.next()?);
-            if shadows.any(|s| ast.entity_key(ast.strip_shadow(s)) != ast.entity_key(target)) {
-                return None;
-            }
+        match decl_identity_target(self.ast, d) {
+            Ok(IdentityTarget::Direct(target) | IdentityTarget::Aliased(target)) => Some(target),
+            Ok(IdentityTarget::Template(_)) | Err(_) => None,
         }
-        if ast.decls.get(target).kind() == DeclKind::NamespaceAlias {
-            target = ast.resolve_alias(target);
-            return (ast.decls.get(target).kind() == DeclKind::Namespace).then_some(target);
-        }
-        if ast.decls.get(target).kind() == DeclKind::TypeAliasTemplate {
-            target = ast.template_info(target)?.pattern?;
-        }
-        let node = ast.decls.get(target);
-        if matches!(node.kind(), DeclKind::Typedef | DeclKind::TypeAlias) {
-            let ty = node.ty()?;
-            return ast.types.as_record(ty).or_else(|| ast.types.as_enum(ty));
-        }
-        Some(target)
     }
 
     /// Encode a declaration as recorded, preserving a using-shadow or
@@ -344,7 +326,7 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// Returns `Unkeyable` when the declaration lacks identity evidence.
     pub fn declaration_key(&self, d: DeclId) -> Result<Box<[u8]>, DeclIdentityMoveError> {
-        encode(self.ast, d, None, Some(self)).ok_or(DeclIdentityMoveError::Unkeyable(d))
+        encode(self.ast, d, None, Some(self)).map_err(|_| DeclIdentityMoveError::Unkeyable(d))
     }
 
     /// Returns `None` if the placement walk cannot reach a decision.
