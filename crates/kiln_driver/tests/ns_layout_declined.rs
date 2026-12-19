@@ -638,7 +638,7 @@ fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
         stringized_argument_certificate(s, qualified, 0, tu, false),
         Err(RR)
     );
-    let form = MemberDeclaratorForm::Unrooted;
+    let form = MemberDeclaratorForm::TrailingReturn;
     res!(
         out,
         "respell_member_declarator_admissible",
