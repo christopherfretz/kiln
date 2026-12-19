@@ -184,11 +184,17 @@ pub(crate) enum Flags {
     Strict,
     /// [`Flags::Strict`] without the search-path options and the warning
     /// options: the search list is then represented by the lookups'
-    /// results, as the PCH's lookup-tolerant check does, and the
-    /// diagnostics are taken to be filtered again at the restore.
+    /// results, as the PCH's lookup-tolerant check does. Leaving the
+    /// warning options out is NOT sound: a restored prefix's warnings are
+    /// neither shown nor counted (design note §6), so an image built under
+    /// a quieter policy would drop a consumer's warnings. Keys with these
+    /// flags are therefore an upper bound on sharing.
     Relaxed,
     /// [`Flags::Relaxed`] without `-D`/`-U` (a header's context reads the
-    /// macros it uses, M4).
+    /// macros it uses, M4). An upper bound on sharing too: the context
+    /// does not hash `push_macro` stack reads of a command-line macro, and
+    /// the predefines are hashed only under [`Flags::Strict`] (design note
+    /// §5, "What the tool's context key leaves out").
     Header,
 }
 

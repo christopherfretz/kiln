@@ -11,7 +11,8 @@ The edits arrive as an overlay. The caller's mass-edit run edited 765 files, 387
 goes to the headers that the unit's leading `#include` lines read. This note measures what reusable images of that work
 could share. It covers per-header images (C, §3-§7) and a per-command chain of prefix snapshots (D, §8). It states what
 an image would have to check and carry, and for each option it names the case in which that option would give a wrong
-table silently. It is not an implementation plan.
+table silently. It is not an implementation plan: it ends with a recommendation and the two packages that would change
+the answer (§12).
 
 The measurements are in `bench/entry-cost/prefix-results.md` (M1-M5), over LLVM 19.1.7 `lib/Support` and `lib/IR`:
 226 commands, 223 of them with a leading include block. The tool is `kiln-entry-cost prefix-run`
@@ -20,12 +21,15 @@ The measurements are in `bench/entry-cost/prefix-results.md` (M1-M5), over LLVM 
 ## Conclusion
 
 No prefix-image shape pays today for the caller's pattern: one map parse, then judging rounds on an overlay that edits
-hundreds of files, the later rounds differing only in reverted files. None is pursued. The reasons, shape by shape:
+hundreds of files, the later rounds differing only in reverted files. None is pursued now (§12). The reasons, shape by
+shape:
 
 - **One image of the whole block, or of a shorter prefix:** nothing is shared across commands. The whole-block key gives
   223 keys for 223 commands, and from k = 2 on every k-prefix is unique (§1). Within one command, the image does not
   survive an edit to any file the block reads: the mass edit keeps 11 of 223.
-- **Per-header images:**
+- **Per-header images.** Every per-header figure is an upper bound on sharing: the tool's context key leaves out four
+  kinds of input (§5, "What the tool's context key leaves out"), and a complete key can only split an image further.
+  So the case against per-header images is drawn from an upper bound, and holds a fortiori for a sound key.
   - The key that shares is the preprocessor-context key. With it, round 0 parses 19.1% and round 1 12.2% (§4). But it
     is unsound: a declaration or a pragma in an earlier edited file changes a later header's tables without changing
     its key, and the table comes out wrong without an error (§5, §7).
@@ -65,6 +69,25 @@ block:
 - 99.6% of the unit's tokens (96.7% over all units);
 - about 95% of the unit's parse time (91.1% over all units, timed in a quiet window).
 
+**The block against what a PCH accepts as a prefix (spec/pch.md).** A PCH holds the state after a pass over an empty
+main file whose `-include`s are the producer's own followed by the header (spec/pch.md:891, "The snapshot pass"), and a
+consumer behaves as if that header were `-include`d (spec/pch.md:12, [cpp.include]/2). A leading block is not such a
+prefix by itself: WP-5446's `cli-pch` row made it one by copying the block's include lines into a header and consuming
+that header's PCH with `-include-pch`. The main file then enters its own include lines again, and the include guards
+and `#pragma once` skip them. That stands in for the block only when:
+
+- every header the block includes is guarded or once-only, so that its second entry adds nothing;
+- the block reads nothing that differs between a header and the main file: `__FILE__` and `__LINE__` at the block's
+  own level, `__INCLUDE_LEVEL__` (one deeper in the header), `__BASE_FILE__`, and a quoted include's first directory
+  (the includer's: the main file's directory against the header's);
+- none of the producer's refusals applies (spec/pch.md:922, "Refusals"): no error in the prefix, every part of the
+  state at rest at the end, the prefix's lookups recorded.
+
+The block's definition guarantees one of these by construction: it never ends inside a conditional, so the
+preprocessor's conditional stack is at rest at its end. The others it does not guarantee. A leading block is therefore
+a candidate PCH prefix, which a producer may still refuse or which may differ in the cases above. A prefix that cuts at
+a top-level include line inside the block (M3, and D in §8) has the same conditions.
+
 **One image of the whole block, or of a shorter prefix, shares nothing across commands (M2, M3).**
 
 - The whole-block key gives 223 distinct keys for 223 commands, under the strict key and the relaxed one alike.
@@ -72,6 +95,35 @@ block:
   commands, the largest group being 5. The cause is the files: each LLVM source file includes its own header first,
   and the blocks read 222 distinct file lists.
 - From k = 2 on, every k-prefix key is unique. Images shared by ≥ 2 commands serve 0.0% of the block time at every k.
+
+**What the whole-block keys hold, against the snapshot identity.** Both keys hash the flags as words, plus what the
+parse resolved from them. The strict key takes every word that can change the block's parse; the relaxed key leaves out
+the words whose effect it takes from the lookups' results instead. The identity a PCH snapshot checks today
+(spec/pch.md:658-747, `pch_snapshot.rs:806-917`) compares most of these by effect:
+
+| component | strict | relaxed | why it is in the key | the snapshot identity today |
+|---|---|---|---|---|
+| program name, working directory | yes | yes | the program name sets the driver mode and the language default; the working directory resolves relative `-I` and `__FILE__` | the program is left out; the language is compared; the working directory unless the prefix does not depend on it |
+| `-D`/`-U`, in order | yes | yes | the block's macros | `-D/-U list`, in order |
+| every other word that reaches the parse (`-std`, `-f...`, `-m...`, `--target`, `-O`, `-include`, `-x`), in order | yes | yes | any of them can change the language, the predefines or the parse | separate components by effect: language, target, predefines, feature queries, options; `-include`s matched by the record |
+| the predefines, as computed | yes | yes | the macros those words make | `predefined macros` |
+| `-I`, `-isystem`, `-iquote`, `-idirafter`, `-cxx-isystem`, as spelled, and the resolved list | yes | no: the lookups' results stand in | two lists that find the same files parse the block alike: the lookup-tolerant check's argument | the resolved list; another list is accepted when the prefix's lookups give the same results |
+| `-W...`, `-w`, `-pedantic...` | yes | no | they change only diagnostics; leaving them out is **unsound** (§5, gap (b)), so the relaxed counts are an upper bound | `warning policy`: `policy_fingerprint`, by effect |
+| every lookup: its key and its result, misses included | with the directory found | with the file found, or none | a failed lookup or a false `__has_include` is part of the key: a file that appears later changes the parse | repeated at the consumer; a producer miss is trusted when the working directory is the same or the directory absolute (`lookups.rs:455-458`) |
+| the block's own text | yes | yes (M3 also has a no-text variant) | its include lines, comments and line numbers | the header's file check |
+| the ordered contents of every file read | yes | yes | the parse reads them | file check: size, then mtime or a hash, read from the disk (§2) |
+| the main file's path, when the block expands `__BASE_FILE__` or `__FILE__` in the main file | yes | yes | the expansion names it | not refused (§2) |
+| a block that reads the time | never shared | never shared | each parse has its own time | rebuilt from the consumer's clock |
+| `SOURCE_DATE_EPOCH`, `KILN_REPRODUCIBLE_TIME` | yes | yes | they fix the time | `reproducible time` |
+
+Left out of both keys, as the identity leaves them out (`pch_snapshot::excluded`, spec/pch.md:724): the input, `-o`,
+`-c`/`-S`/`-E`/`-fsyntax-only`, the dependency-file options, `-g...`, `-v`, and how diagnostics are shown. The kiln build
+is not in the keys because one run uses one build. The identity's build policies stand for that.
+
+The keys differ from the identity in three ways. They spell words where the identity compares effects, so they can only
+split commands the identity would match, which errs on the side of fewer shared images. They hash file contents and
+misses from the consumer's view, where the snapshot checks the disk and trusts misses. And the relaxed key drops the
+warning options, which the identity keeps. Neither key changes M2's answer: both give 223 keys for 223 commands.
 
 The whole-block image is therefore not pursued. It would serve only the parses of one command whose prefix is
 unchanged, such as a judging round in which only the command's own main file changed.
@@ -87,6 +139,11 @@ its *context*:
   - an expansion of an outside macro;
   - `__COUNTER__`'s ordinal, `__INCLUDE_LEVEL__`, `__FILE__`/`__BASE_FILE__`, the time;
 - the subtree's files with their contents.
+
+**These counts are upper bounds on sharing.** The context the tool computes is incomplete: it leaves out four kinds of
+input (§5, "What the tool's context key leaves out"). A missing input can only split a (header, context) pair into
+several, never merge two. So every count of contexts here is a lower bound, and every share served an upper bound. The
+same holds for every per-header (option C) figure in M5, §4, §7 and §10.
 
 The 223 blocks read 775 headers in 6009 distinct (header, context) pairs. 277 headers have one context. The blocks'
 tokens inside the outermost inclusion of a header with one context are 23.5%; with at most 5 contexts, 60.9%.
@@ -228,7 +285,9 @@ the own tokens of all of that round's inclusions (the work without images). The 
 - **round 1:** the mass-edited tree, with round 0's images in the store;
 - **a revert round:** K edited files reverted, picked by highest and by median fan-in, with rounds 0 and 1 in the store.
 
-The images are keyed three ways, because the context key is the open question (§5):
+The images are keyed three ways, because the context key is the open question (§5). All three build on the tool's
+context, so all three are upper bounds on sharing, that is lower bounds on the work. Closed, too, uses the header flags:
+it lacks the `-D`/`-U` list, the predefines and the warning options (§5, gaps (a) and (b)).
 
 - **Pp:** the preprocessor context of §1; a definition read from outside counts as changed when its file is.
 - **Self-contained:** Pp, but an inclusion that has a written reference to a declaration outside its subtree is never
@@ -259,8 +318,9 @@ header.
   declaration outside its own subtree (`std::size_t`, `llvm::StringRef`), so a key that must cover those references
   shares almost nothing either.
 
-The 36.2% and 6.9% of M5 are therefore Pp figures, an upper bound. Under a sound key, the mass edit leaves 3.5% of the
-work reusable in round 1. Reverting the top-fan-in file rebuilds 76.8% of round 1's work, not 6.9%.
+The 36.2% and 6.9% of M5 are therefore Pp figures, an upper bound. Under the Closed key, itself an upper bound (§5), the
+mass edit leaves at most 3.5% of the work reusable in round 1. Reverting the top-fan-in file rebuilds 76.8% of round 1's
+work, not 6.9%.
 
 ## 5. (i) What a header's context key must hold to be sound under an overlay
 
@@ -273,8 +333,9 @@ three, plus the inputs H reads from the file system.
    - The outcome of each nested inclusion: entered, skipped by `#pragma once`, or skipped by a guard. Files before H set
      the guard and once state.
 
-   The Pp key has all three. It takes them from the pp record's stage-3 reads (`PpRecord::reads`) and its inclusion
-   rows.
+   The tool's Pp key takes these from the pp record's stage-3 reads of directives (`PpRecord::reads`), its expansions
+   and its inclusion rows. It does not have all of a header's preprocessor inputs: see "What the tool's context key
+   leaves out" below.
 2. **Through Sema's ambient state.** A `#pragma pack`, a floating-point pragma, a `#pragma clang attribute` or a
    visibility push in E that is still in effect at H. The pp record does not see these. The key must hold
    `ambient_snapshot()` taken at H's entry (§2). The tool does not measure this, because the entry does not expose the
@@ -306,10 +367,40 @@ three, plus the inputs H reads from the file system.
 **What follows from the rest:**
 
 - `#include_next`: its start directory is part of the lookup.
-- `push_macro` and `pop_macro` inside the subtree: they are macro reads and definitions.
+- `push_macro` and `pop_macro`: a push reads a definition onto the stack, and a later pop restores it. The stack reads
+  belong in the key. The tool's key misses them (gap (a) below).
 - `__COUNTER__`: its starting value is the ordinal read.
 
 A subtree that expands `__DATE__`, `__TIME__` or `__TIMESTAMP__` is never shared. None of the 226 blocks does.
+
+**What the tool's context key leaves out.** Four kinds of input a sound key must hold are missing from the context
+the tool computes (`Rec::context`, `Flags::Header`). For each, two commands get equal Pp and Closed keys while the
+header leaves a different state or different diagnostics:
+
+- **(a) `push_macro` stack reads, and the command line.** The record keeps a `#pragma push_macro("PM")` as a stack read
+  (`ReadOwner::Stack`, `crates/kiln_pp/src/record/stage3.rs:99`), which the tool does not hash. The header flags drop
+  `-D`/`-U`, and the predefines are hashed only under the strict flags. So a header that pushes `PM` gets equal keys
+  under `-DPM=1` and `-DPM=2`, though the stack it leaves differs and a later `pop_macro` restores 1 or 2. A sound key
+  holds the stack reads, and for Closed the `-D`/`-U` list and the predefines.
+- **(b) The warning policy and the diagnostic-pragma state.** The header flags drop every `-W`, `-w` and `-pedantic`
+  option. A header that calls a `[[deprecated]]` function gets equal keys with and without
+  `-Wno-deprecated-declarations`, with one warning against none. An image built under the quiet command emitted
+  nothing, so R-a's refusal (§6) does not refuse it, and the consumer's diagnostic table silently lacks the warning. A
+  sound key holds the warning policy (the identity's `policy_fingerprint`, spec/pch.md:706) and the `#pragma ...
+  diagnostic` state in effect at the header's entry.
+- **(c) Outside definitions that the header replaces.** A `#define RD 2` in the header, of a name defined outside it,
+  is not a read in the record. So the key is the same whether or not `-DRD=1` was given, though `-Wmacro-redefined`
+  fires in one command only. A sound key holds the outside definition of every name the header defines or undefines.
+- **(d) Identifiers that were not macros.** The record's reads cover directive operands and expansions only (`ReadKind`:
+  `Tested`, `Expanded`, `Left`; `stage3.rs:85`). An identifier in the header that was not a macro when the image was
+  built leaves no read. A consumer in which an earlier file now defines it as a macro validates the image and restores
+  the unexpanded tokens. A sound Pp key holds, for every identifier of the subtree, whether it was a macro at the
+  header's entry (or a digest of the macro table's names there). For Closed, the contents of the earlier files already
+  cover an earlier `#define`, and only a command-line one is left (gap (a)).
+
+Each gap can only split an image the tool counts as shared. So the per-header counts are upper bounds on sharing, and a
+sound key shares less. The tool does not close the gaps: every conclusion this note draws from those counts is drawn
+from the upper bound, which is the direction that cannot flatter an image.
 
 ## 6. (ii) Can a per-header image carry the tables the caller reads?
 
@@ -354,6 +445,10 @@ record and the entry emits it again in place, with attribution on as R-a asks. W
 table silently lacks the prefix's warnings. How often a header's build emits a warning is unknown: the records keep the
 error count, not the warnings (§11). No block of the 226 commands had an error.
 
+Refusing an image whose build emitted a diagnostic is sound only if the warning policy and the diagnostic-pragma state
+are in the key (§5, gap (b)). Otherwise an image built under a quieter policy emitted nothing, is not refused, and
+serves a consumer that would have warned.
+
 **R-b (drain parent links).** With the attribution switch on, the image stores the parent link of every instantiation
 its subtree queued. A chain drained after a restored image then is not `Partial` because of the image. The cost is one
 link per queued entry. How many entries a header subtree queues is not exposed (§11). With the switch off the image
@@ -363,7 +458,7 @@ drain.
 ## 7. Options for per-header images and their silent failures
 
 For each option: what it reuses, what it gains on the numbers above, and **the case in which it gives a wrong table
-without any error**. In every example, E is a file entered before the header H, and the overlay edits E. "Work" is the
+without any error**. The work figures are lower bounds (upper bounds on sharing): the tool's keys are incomplete (§5). In every example, E is a file entered before the header H, and the overlay edits E. "Work" is the
 share of the block's work a round still builds (§4).
 
 | option | key | work, round 0 / round 1 | silent wrong table when |
@@ -372,7 +467,7 @@ share of the block's work a round still builds (§4).
 | C2 header units | isolated | ≥ 81.1% (at most 18.9% served) | H's call binds its own overload in isolation, while textually E's earlier one is the better match |
 | C3 merged, Pp | Pp | 19.1% / 12.2% | E gains a better overload or a specialization, with no macro involved |
 | C4 merged, Self-contained | Pp + no out-reference | 94.2% / 94.0% | as C3 when H's lookup found its own declaration; also ADL and pragma state |
-| C5 merged, Closed | Pp + contents before | 96.8% / 96.5% | an overlay loader is hashed from disk; an out-reference is remapped by an ambiguous `(file, offset)` |
+| C5 merged, Closed | Pp + contents before | 96.8% / 96.5% | an overlay loader is hashed from disk; an out-reference is remapped by an ambiguous `(file, offset)`; the key lacks `-D`/`-U`, the predefines or the warning policy (§5, gaps (a), (b)) |
 | D snapshot chain (§8) | one command's whole prefix | 100% / 99.9% (top-level points) | the overlay edits a file before the cut and the check reads the disk; the prefix's warnings are dropped |
 | E in memory | any | as its key | as its key: C3's case with Pp, C5's with Closed |
 
@@ -383,12 +478,17 @@ Sema on the tokens.
   ambient state is live.
 - Gain: the preprocessor's share of the parse only, which is unmeasured (§11). Of that share, round 0 still builds
   19.1% and round 1 12.2%, as for Pp.
-- C1 is the one option for which the cheap key is enough. A token stream depends on preprocessor inputs only (§5, point
-  1), and the Pp key holds them all, given the overlay rules of §5. The pp-record rows still need their indices
-  remapped (§6).
-- Silent failure: a preprocessor input missing from the Pp key. Example: H has `#if __has_include("probe.h")`, the
-  producer missed `probe.h`, and the overlay creates it. Under producer trust the miss is not looked up again, so the
-  image's tokens and its pp record keep the false branch (§5).
+- C1 is the one option for which a preprocessor-only key is enough: a token stream depends on preprocessor inputs only
+  (§5, point 1). The tool's Pp key does not hold all of them. It misses the stack reads, the definitions the header
+  replaces and the identifiers that were not macros (§5, gaps (a), (c), (d)). A key that adds those, under the overlay
+  rules of §5, would be enough for the tokens; the diagnostics also need gap (b). The pp-record rows still need their
+  indices remapped (§6).
+- Silent failures, each a preprocessor input missing from the key:
+  - H has `#if __has_include("probe.h")`, the producer missed `probe.h`, and the overlay creates it. Under producer
+    trust the miss is not looked up again, so the image's tokens and its pp record keep the false branch (§5).
+  - H uses an identifier `X` that was no macro when the image was built, and an earlier edited file now defines `X`.
+    The image restores `X` unexpanded (gap (d)).
+  - H pushes a command-line macro and a later header pops it: the stack holds the producer's value (gap (a)).
 
 **C2, header-unit images.** Treat a header with one context and no out-reference as an importable header unit, isolated
 as today's header units are (§2).
@@ -407,7 +507,8 @@ context.
 - Silent failure: E edits a declaration that H's parse depends on, with no macro involved (§5, point 3). Example: the
   edit adds `void g(int)` to E, and H's inline `g(0)` bound `g(long)`. H's Pp key is unchanged, its image is reused, and
   its written ref still names `g(long)`. A second case is the ambient state of §5 point 2: an edit adds `#pragma
-  pack(1)` to E, and H's layouts and records keep the old packing, unless the digest is in the key.
+  pack(1)` to E, and H's layouts and records keep the old packing, unless the digest is in the key. Every C1 case
+  above also applies, and gaps (b) and (c) drop or add a warning (§5).
 
 **C4, merged images under the Self-contained key.** As C3, but an inclusion with an out-reference is never shared.
 
@@ -430,8 +531,11 @@ context.
   - **An out-reference is remapped by an ambiguous identity.** One macro expansion declares two entities, such as a
     macro that defines a pair of overloads, so both written names sit at the expansion's `(file, offset)`. A row that
     named the second can be bound to the first.
-  - **State that no file holds** (a command-line `-include`, `-D`, `-fpack-struct`) is not a case: it is in the flags
-    and the predefines, which are in the key.
+  - **State that no file holds.** The tool's Closed key builds on the header flags, so it lacks the `-D`/`-U` list, the
+    predefines and the warning options (§5, gaps (a), (b)). Two commands that differ only in `-DPM=1` against `-DPM=2`
+    under a `push_macro`, or in `-Wno-deprecated-declarations`, get equal keys and different tables. A sound Closed key
+    adds the `-D`/`-U` list, the predefines and the warning policy, as the snapshot identity does (spec/pch.md:703-706).
+    With those added, gaps (c) and (d) are covered by the contents of the earlier files.
 
 **E, in-memory images.** An image kept inside one process helps nothing here. The caller runs one process per job, and
 each `run_front_end` call builds its state afresh (§2). D would help only if the caller ran a command's map and judging
@@ -537,6 +641,22 @@ Its files are still on disk:
 - **The lookups and token rows of the prefix are absent**, with no per-call mark.
 - **An edit inside the main file's include lines** goes unseen when the key hashes only the included files.
 
+**Options A and B, and the in-memory option, answered by D's text.** The brief's option A (one image of the whole
+block, keyed as in M2) is D with one point, at the block's last top-level include line. Option B (shared shorter
+prefixes, M3) is D with the point at include line k. So for both:
+
+- the validity condition is §8 (2), with the cut at the block's end (A) or at line k (B);
+- the restorable set, and what today's snapshot carries or lacks, is §8 (1), with §6's R-a and R-b;
+- the overlay interaction is §5's overlay rules and §8's silent failures, WP-5455 first among them;
+- memory and storage are §8 (3) per image: 14-26 MB, one image per M2 key (223 for 223 commands; M3: no k-prefix
+  shared by 2 or more commands beyond k = 1);
+- build-once, eviction and why a stale image is impossible are §9, which applies to any key.
+
+The in-memory option (E in §7, the brief's D) has the validity condition of the key it uses (§5), the restorable set
+of §6, and no build-once or storage. Its memory is one front-end state per kept image, of the order of the PCH's size
+(unmeasured). An overlay changed between two calls reaches it only through that key. It helps nothing while the
+caller runs one process per job.
+
 ## 9. On disk: build-once, storage, eviction
 
 Requirements, whatever the key:
@@ -579,7 +699,7 @@ Requirements, whatever the key:
 
 - Shared shorter prefixes share nothing to begin with (M3).
 - Per-header images survive edits better only under the Pp key: 36.2% of the images' tokens against 0.1% for whole
-  blocks, and 6.9% against 98.4% for the top revert.
+  blocks, and 6.9% against 98.4% for the top revert. These are upper bounds from an incomplete key (§5).
 - Under the Closed key, round 1 reuses 3.5% of the work. Reverting a top-fan-in file rebuilds 76.8% of round 1's work,
   against 98.4% of the tokens for whole blocks.
 - The units survive better only to the degree that the key ignores what an edit before them can change.
@@ -598,3 +718,40 @@ Requirements, whatever the key:
 - What it costs to remap the tables on load: no existing code does it for part of a unit.
 - How far tokens are a fair cost measure for time (all time shares are approximations).
 - The caller's per-round changed-file lists, which will replace the mass-edit model with exact groups.
+
+## 12. Recommendation and the next two packages
+
+**Recommendation: build none of these now.** For the caller's pattern, no shape has a measured gain that justifies its
+machinery. Whole-block and shorter-prefix images share nothing across commands. Per-header images share across
+commands only under an unsound key: under the sound key even the upper bound is 3-4% of a round's work. The snapshot
+chain (D) pays only in revert rounds, and only when the reverted files are read late, on a modelled edit. Two packages
+would change that answer, and they come first.
+
+**Package 1: the caller's exact rounds, with a complete key (bench, report-only).** Feed the caller's per-round
+changed-file lists to `prefix-run` in place of the mass-edit model, and close gaps (a)-(d) of the context key. Then
+report, per round, the work left under D's top-level chain and under per-header images with the Closed key, and the
+wall time either would save net of building and restoring the images (M6). It changes the answer if, on the real
+lists, D's revert rounds leave little to parse for most commands. Done when:
+
+- `prefix-run` takes a per-round changed-file list and reports per-round work for D (top-level points) and for the
+  Closed per-header key, beside today's mass-edit tables;
+- the context key hashes the `push_macro` stack reads, the `-D`/`-U` list and the predefines for Closed, the warning
+  policy and the diagnostic-pragma state, the outside definitions a header replaces, and the macro status of the
+  subtree's identifiers. Each gap has a unit test on a tracked example that gives different keys where the state or the
+  diagnostics differ (the review's `push_macro`, `[[deprecated]]` and `#define` examples, and one for (d));
+- the results file states, per round, the time saved net of M6's build and restore costs, with date, commit and load;
+- no library behaviour changes.
+
+**Package 2: overlay-sound snapshot validation (WP-5455).** The snapshot's file check and lookup check read through
+the consumer's overlay view. Lazy loaders are forced, contents are hashed as the overlay presents them, and lookups are
+repeated with `Trust::Nothing`. Every image shape above (A, B, D, or a merged per-header image) needs this before it
+can be restored under an overlay. Done when:
+
+- a test in which the overlay edits a header that the prefix read refuses the snapshot (or replays it) instead of
+  restoring it;
+- a test in which the overlay creates a file that the producer's lookup missed refuses the snapshot;
+- a test with a `replace_with` loader that nothing has read yet shows it forced and hashed before validation;
+- a consumer with no overlay restores as today, and its restore time is unchanged within noise (M6's restore row).
+
+Only if Package 1 shows a net gain on the caller's rounds would a third package be cut: a restore under the library
+entry, with snapshots written in the same pass at the top-level include lines (§8, "Missing machinery").
