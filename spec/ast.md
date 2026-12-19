@@ -26624,11 +26624,12 @@ This section is the promise kiln makes, and where it makes none.
     lifetime-extended temporary copied by `unshare_temporaries` together
     with its `end_loc` and `templates.expr_begin`), the specialization
     holds the pattern's own `ExprId`, so its extent is the pattern's.
-  - *Rebuilt nodes*: a node rebuilt from a pattern expression takes the
-    pattern node's `loc` and `end_loc` and inherits its recorded
-    side-table `end_loc` (a template-id's `>`, an operator- or
-    conversion-function-id's last token, a pseudo-destructor's destroyed
-    type, a concept-id's `>`) and `templates.expr_begin` (a qualifier's
+  - *Rebuilt nodes*: a node rebuilt from a pattern expression keeps the
+    pattern node's written extent: it takes the pattern node's `end_loc`
+    and inherits its recorded side-table `end_loc` (a template-id's `>`,
+    an operator- or conversion-function-id's last token, a
+    pseudo-destructor's destroyed type, a concept-id's `>`) and
+    `templates.expr_begin` (a qualifier's
     begin, or a parenthesized aggregate initialization's begin), so its
     written extent equals the pattern node's written extent whatever its
     instantiated kind (a dependent call or operator becoming
@@ -26645,6 +26646,12 @@ This section is the promise kiln makes, and where it makes none.
     the delimiter. An explicit-object member call (`t.template f<int>()`)
     keeps the full call extent on the `CallExpr` (`ExprFlags::MEMBER_SYNTAX`),
     while its callee `DeclRefExpr` spans the member name (`f`, as clang).
+    Its `loc()` need not be the pattern node's: a call rebuilt from a
+    pattern `CallExpr` has its callee's first token as `loc()` (clang
+    `TransformCallExpr`'s "fake" `(`), while the parsed call's `loc()` is
+    the `(`; in `template <class T> int f(T a, T b) { return g(a, b); }`
+    the rebuilt `g(a, b)` of `f<int>` has `loc()` at `g` and the pattern's
+    at `(`, and both have the written extent `g(a, b)` (WP-5461).
     Statements keep the pattern statement's location.
   - *Pack expansions*: expanding a `PackExpansionExpr` in a list
     (`h(xs...)`, `h(int(xs)...)`) substitutes the expansion's pattern
@@ -26666,6 +26673,48 @@ This section is the promise kiln makes, and where it makes none.
     lambda capture initializers, compiler-synthesized operator and
     conversion callees, rewritten comparison internals, and
     `SubstNonTypeTemplateParmExpr` follow the bullets above.
+  - *Lambdas* (WP-5461): a lambda-expression in an instantiated body is
+    rebuilt with a closure type of its own ([expr.prim.lambda.closure]/1,
+    spec/sema-lambda.md §9) whose call operator declares its parameters
+    anew, and its body is substituted. So every node of the body that
+    names a parameter, a by-copy capture or an init-capture is rebuilt
+    (in `[](int a, int b) { return g(a, b); }` written as a call argument
+    of a function template, `a`, `b` and `g(a, b)` with its implicit
+    conversions; `a` and `b` name the new call operator's parameters), as
+    is every statement, each with its pattern node's written extent; a
+    name that substitution does not rebuild (the `g` of `g(a, b)`) is the
+    pattern's own `ExprId`. The rebuilt `LambdaExpr` has the pattern's
+    written extent and `LambdaData::lbracket`. A generic lambda's call
+    operator template is rebuilt the same way (a still-dependent node in
+    it is a further pattern node of its written-reference entry,
+    §18.12.4.1), and each of its specializations is rebuilt from that
+    template, with the written extents of the original pattern's nodes.
+    The same holds for a nested lambda (both closures are rebuilt, the
+    inner one once per rebuild of the enclosing body), a
+    lambda in a member function of a class template and one in a default
+    member initializer of a class template. A lambda in a discarded
+    `if constexpr` branch is not instantiated: the specialization has no
+    closure for it. `Ast::instantiated_from` links neither the rebuilt
+    closure, its call operator nor its parameters to the pattern's. With
+    `ParseOptions::odr_uses` (`-fkiln-odr-uses`),
+    `kiln_ast::odr_uses::pattern_step(ast, ast.first(op))` of a rebuilt
+    call operator `op` goes back one rebuild level, to the call operator
+    of the closure that `op`'s closure was rebuilt from
+    (`OdrUses::note_closure_pattern`, §29.6.5), and `pattern_end` (the
+    last entry of `pattern_chain`) is the written closure's call
+    operator, however many rebuilds lie between. A lambda in a generic
+    lambda in a function template is rebuilt twice: in the rebuilt call
+    operator template, then in each of its specializations; that second
+    closure's call operator has a `pattern_chain` of two (the first
+    rebuild's call operator, then the written one), a specialization of
+    its call operator template (when it is generic too) three, and each
+    further enclosing generic lambda adds a level. Without odr-use
+    recording (`pattern_chain` then gives a specialization's call
+    operator template only), a client joins by `LambdaData::lbracket`:
+    every rebuild keeps the written `[`, so several `LambdaData`s can
+    share it, and the written one is the first of them (the smallest
+    `LambdaId` in `exprs.lambdas`), since the parser records it before
+    any instantiation can rebuild it.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written
