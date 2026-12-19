@@ -674,6 +674,32 @@ fn every_cut_in_the_parse_cuts_instantiation() {
     assert_eq!(r.value, Some(1));
 }
 
+/// A fatal error raised by Sema inside a member body parsed when its
+/// class completes: the rest of the body comes from saved tokens, with no
+/// preprocessor pull before the class ends, so only the mark at the
+/// emission itself keeps its rows out. The twin declares `gone_f`.
+#[test]
+fn fatal_error_in_a_replayed_body_drops_the_rest_of_it() {
+    let s = Scratch::new("cut-rows-replayed-fatal");
+    let text = "int g_v = 0;\nDECL\nstruct S {\n  void f() { gone_f(); int k = g_v; }\n};\n\
+                int after = g_v;\n";
+    let late = "int k = g_v;";
+    let twin = text.replace("DECL", "void gone_f();");
+    let twin_main = s.write("twin.cpp", &twin);
+    let r = run_cl(&["-Wfatal-errors", &twin_main], Some(0));
+    assert!(r.unit_end.is_complete(), "{:?}", r.unit_end);
+    assert!(r.value.unwrap().has("refs", &twin_main, span(&twin, late)));
+    let text = text.replace("DECL", "");
+    let main = s.write("main.cpp", &text);
+    let r = run_cl(&["-Wfatal-errors", &main], Some(0));
+    let cut = r.unit_end.cut_short().unwrap();
+    assert!(matches!(cut.cause, CutCause::Fatal(_)), "{cut:?}");
+    let t = r.value.as_ref().unwrap();
+    assert!(t.within(&main, span(&text, late)).is_empty(), "{t:#?}");
+    assert!(t.within(&main, offset(&text, "int after")..u32::MAX).is_empty(), "{t:#?}");
+    assert!(t.has_extent("g_v"), "the row before: {t:#?}");
+}
+
 /// The command line never cuts (`ParseOptions::cut_at_fatal` is the
 /// library entry's): its dumps of a cut-short unit, with the late rows of
 /// the class left open, are byte for byte those of the build before the
