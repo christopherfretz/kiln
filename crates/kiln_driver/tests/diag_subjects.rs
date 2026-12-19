@@ -310,7 +310,7 @@ fn undefined_used_names_the_declaration_and_first_use() {
     assert_eq!(s[1].begin.spelled_at().unwrap().offset, offset(src, "u(); }\nvoid h"));
     let rows = joined(unit, rec);
     assert_eq!(rows.len(), 1, "the use joins a row");
-    assert_eq!(rows[0].entity, s[0].decl.map(|d| d.get()), "{rows:#?}");
+    assert_eq!(rows[0].entity, s[0].decl.map(std::num::NonZero::get), "{rows:#?}");
     assert_eq!(s[0].decl, s[1].decl);
     assert_eq!(rec.notes[0].note_kind, Some(NoteKind::UsedHere));
 }

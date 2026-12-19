@@ -46,7 +46,7 @@ fn subject_sites_carry_their_token_sites_and_decl() {
     let Subject::Sites(s) = &r.subject else { panic!("{:?}", r.subject) };
     assert_eq!(s.len(), 1);
     assert_eq!(s[0].role, SubjectRole::Callee);
-    assert_eq!(s[0].decl.map(|d| d.get()), Some(7));
+    assert_eq!(s[0].decl.map(std::num::NonZero::get), Some(7));
     assert_eq!(s[0].begin.spelled_at().unwrap().offset, common::offset(&sm, f, 2, 12));
     assert_eq!(s[0].end.spelled_at().unwrap().offset, common::offset(&sm, f, 2, 13));
     assert!(matches!(r.range, PrimaryRange::Range { .. }));
