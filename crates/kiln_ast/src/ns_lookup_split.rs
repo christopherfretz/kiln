@@ -3772,41 +3772,6 @@ impl NamespaceLookupAt<'_, '_> {
         Ok(SplitRedeclarations::Opposite(entries))
     }
 
-    /// Whether the using-directive `directive` of this split projection can
-    /// supply a declaration named `name` to a lookup (WP-5439): whether the
-    /// namespace it nominates, a namespace of that namespace's inline set,
-    /// or a namespace that these nominate by using-directives, transitively,
-    /// declares `name`, of any kind, counting every declaration and
-    /// directive of the unit. A using-directive changes a lookup only by the
-    /// declarations it makes visible (`[namespace.udir]/2`,
-    /// `[namespace.qual]/2`), so a lookup of `name` at any position goes
-    /// through `directive` only when this holds.
-    ///
-    /// # Errors
-    /// The view is no split projection, `directive` is none of its
-    /// directives, or its nominee or the lookup cannot be answered.
-    pub fn split_directive_supplies(
-        &self,
-        directive: SplitDirectiveId,
-        name: DeclName,
-    ) -> Result<bool, NsViewError> {
-        let refuse = NsViewError::Unanswerable(self.view.ast.tu);
-        let split = self.split.as_ref().ok_or(refuse)?;
-        let target = match directive {
-            SplitDirectiveId::Written(decl) => self.split_directive_nominee(decl)?,
-            id => split
-                .directives
-                .values()
-                .flatten()
-                .find(|d| d.id == id)
-                .map(|d| d.target)
-                .ok_or(refuse)?,
-        };
-        self.view.take_fail();
-        let found = self.qualified_split(target, name, LookupKind::All, LookupLimit::EndOfTu, None);
-        Ok(!self.view.finish(found)?.is_empty())
-    }
-
     /// Every position at which this split projection starts namespace `ns`
     /// (WP-5439): an opening of the split's affected namespace tree whose
     /// first segment lies on `ns`'s side, a cut boundary that reopens `ns`,

@@ -143,11 +143,11 @@ struct RequalPlacementState {
     /// One A8 observation per distinct certified added directive or guard.
     directive_observed: Vec<ObservedPlacement>,
     /// One A8 observation per distinct written reference that relies on a
-    /// cut or a directive of a split session (WP-5439).
+    /// cut of a split session (WP-5439).
     reference_observed: Vec<ObservedPlacement>,
-    /// Under A8, each directive of a split session with the references the
-    /// pairing record links to it (WP-5439).
-    directive_links: Vec<observed_pairing::DirectiveLink>,
+    /// The written-reference rows that rely on a cut, ascending: the rows
+    /// whose entries `reference_observed` lists (WP-5439).
+    reference_rows: Vec<WrittenRefId>,
 }
 
 /// Placement evidence accumulated over a set of certified positions (split
@@ -180,7 +180,7 @@ impl RequalPlacementState {
             split_cut_or_paste_observed: cuts.observed,
             directive_observed: directives.observed,
             reference_observed: Vec::new(),
-            directive_links: Vec::new(),
+            reference_rows: Vec::new(),
         }
     }
 }
@@ -529,12 +529,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// start of each cut opening's body and of each opening that starts a
     /// namespace a directive nominates (with the split cuts), each
     /// directive pair's retained directive and each respelled written
-    /// directive that is in a group (with the directives), and then every
-    /// written reference that relies on a cut or that a directive of the
-    /// session can serve ([`Self::reference_observed_placements`]). Every entry carries its
+    /// directive that is in a group (with the directives). These are
+    /// construction positions only: the written references the session
+    /// relies on are listed apart, by
+    /// [`Self::reference_observed_placements`], with group numbers of the
+    /// same numbering. Every entry carries its
     /// [`ObservedPlacement::pairing`]: the groups of positions a unit must
-    /// read together, over this whole list (a position listed once carries
-    /// every group it belongs to). Placements are unpaired.
+    /// read together (a position listed once carries every group it belongs
+    /// to). Placements are unpaired. The session certifies its edit for the
+    /// command it was built in and for no other: the caller's contract
+    /// across commands is spec/ast.md §4.3.1.
     #[must_use]
     pub fn observed_placements(&self) -> Vec<ObservedPlacement> {
         let Some(state) = self.placement_state.as_deref() else {
@@ -544,7 +548,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             observed: state.split_cut_or_paste_observed.clone(),
             ..SiteEvidence::default()
         };
-        for observed in state.directive_observed.iter().chain(&state.reference_observed) {
+        for observed in &state.directive_observed {
             all.observe(observed.clone());
         }
         all.observed
@@ -575,26 +579,24 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// Under A8, the observation of every written reference whose meaning
     /// relies on a cut of this split session (WP-5439), in written-reference
-    /// order, except one already listed by
-    /// [`Self::split_cut_observed_placements`] or
-    /// [`Self::directive_observed_placements`]: a reference that lies inside
-    /// a cut opening, or that names a declaration (what it denotes, what
-    /// lookup found, a route or a definition-time candidate, the
-    /// using-declaration of a shadow among these, or any redeclaration of
-    /// these) lying inside one. Each is an
+    /// order: a reference that lies inside a cut opening, or that names a
+    /// declaration (what it denotes, what lookup found, a route or a
+    /// definition-time candidate, the using-declaration of a shadow among
+    /// these, or any redeclaration of these) lying inside one. Each is an
     /// [`crate::ObservedPairRole::Dependent`] of the
     /// [`crate::ObservedGroupKind::SplitOpening`] group of every cut opening it
     /// relies on: the session certifies its respelling, or its spelling as
-    /// written, from that opening's cuts. Also every written reference that
-    /// a using-directive of the session (added, a pair's guard, or a written
-    /// one whose nominee the edit changes) can serve: the directive comes before
-    /// it and its nominee's closure declares a name the reference looks up
-    /// (the first one only for a directive outside every namespace). Each
-    /// is a dependent of that directive's
-    /// [`crate::ObservedGroupKind::DirectiveLookup`] group, which
-    /// over-approximates: a reference two directives can serve depends on
-    /// both. Positions only, one per written
-    /// position (several references at one position are one entry). Empty
+    /// written, against that opening's cuts. One entry per position of a
+    /// row that relies on a cut: the first token of that row's own range at
+    /// its expansion location (for a row written in a macro argument or
+    /// body, the outermost invocation's macro-name token). Rows at one
+    /// position share one entry, and one written reference can carry
+    /// several (a qualifier row that itself relies on a cut has its own).
+    /// A position [`Self::observed_placements`] also lists is listed here
+    /// too, with the same pairing record. A caller takes a row's entry from
+    /// [`Self::reference_observed_placement`] and never derives it. An entry
+    /// is an obligation, never an admission: every command that reads it
+    /// proves its lookup with its own row query (spec/ast.md §4.3.1). Empty
     /// for a session that is not a split and under fleet scope.
     #[must_use]
     pub fn reference_observed_placements(&self) -> &[ObservedPlacement] {
@@ -602,6 +604,32 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             return &[];
         }
         self.placement_state.as_deref().map_or(&[], |s| &s.reference_observed)
+    }
+
+    /// The entry of [`Self::reference_observed_placements`] that written
+    /// reference `row` owes a query at: `Some` if and only if the row itself
+    /// relies on a cut (the predicate that lists it), and then the entry at
+    /// the row's position, the first token of its own range at its
+    /// expansion location. `None` for a row that relies on no cut, even
+    /// where it shares its position with a row that does (two rows written
+    /// in one macro invocation), for a session that is not an A8 split, and
+    /// for a row out of range (WP-5439).
+    #[must_use]
+    pub fn reference_observed_placement(&self, row: WrittenRefId) -> Option<&ObservedPlacement> {
+        let refs = &self.ast.written_refs;
+        let relies = self
+            .placement_state
+            .as_deref()
+            .is_some_and(|s| s.reference_rows.binary_search(&row).is_ok());
+        if row.index() >= refs.len() || !relies {
+            return None;
+        }
+        let at = self.sm.expansion_loc(refs.get(row).range.lo);
+        let (file, offset) = self.sm.offset_of(at)?;
+        let name = self.sm.file_name(file);
+        self.reference_observed_placements()
+            .iter()
+            .find(|o| o.witness.offset == offset && o.witness.file == name)
     }
 
     /// Uses the actual, independently admissible paste offsets for added
@@ -2222,11 +2250,9 @@ pub enum RequalReason {
     /// for example a reference live in two instances of its file, or no
     /// observed position starts the namespace before the directive). The
     /// refusal's boundary and declaration name the position (for a
-    /// reference, its position and the declaration it denotes). From a
-    /// query: the certified spelling looks up a name that a directive of the
-    /// session can supply, where the pairing record does not link that
-    /// directive to the reference
-    /// ([`crate::ObservedGroupKind::DirectiveLookup`]).
+    /// reference, its position and the declaration it denotes). A
+    /// session-construction refusal only: no row query of a built session
+    /// gives it.
     ObservedPairing,
     /// Not a refusal: keep the declaration exactly as written. No respelling
     /// is certified because none is needed. Given for an unqualified
@@ -2551,16 +2577,9 @@ fn check_spelling(
         return Err(RequalReason::NoNameToken);
     }
     if matches!(refs.get(id).role, RefRole::Operator | RefRole::UdSuffix) {
-        let path =
-            operator::check_operator_or_ud_suffix(session, id, replaced, target, rooted, proposed)?;
-        let terminal = refs
-            .get(id)
-            .entity
-            .map_or(DeclName::EMPTY, |e| session.ast.decls.get(session.ast.strip_shadow(e)).name());
-        // The certified spelling is the written one, so every directive that
-        // serves it was linked at construction (WP-5439).
-        observed_pairing::check_spelling_links(session, id, &path, terminal)?;
-        return Ok(path);
+        return operator::check_operator_or_ud_suffix(
+            session, id, replaced, target, rooted, proposed,
+        );
     }
     if let Some(member_step) = session.delegated_nns_row(id, declarative) {
         if !declarative {
@@ -3153,7 +3172,6 @@ fn check_namespace_spelling_impl(
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     check_split_moving_ool_body(session, id, row)?;
-    observed_pairing::check_spelling_links(session, id, &qualifier, name)?;
     Ok(path)
 }
 

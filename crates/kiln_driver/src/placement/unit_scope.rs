@@ -249,6 +249,13 @@ pub struct ObservedPlacement {
 ///
 /// Otherwise the edit is refused. A group can have any number of members,
 /// dependents and providers, and a position can belong to several groups.
+///
+/// The record is structural. It does not say which declaration, directive,
+/// alias or using-declaration serves a lookup: a session certifies its edit
+/// for the command it was built in and for no other, and every command that
+/// reads a written reference proves that reference's lookup with its own
+/// row query. Reading a group whole is one of the four conditions of the
+/// caller's contract (spec/ast.md §4.3.1).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ObservedPairing {
     /// The position is in no group: the session relies on no other observed
@@ -310,21 +317,6 @@ pub enum ObservedGroupKind {
     /// starts its nominee, or at a cut that does, needs no group: what it
     /// needs is live wherever it is.
     Nomination,
-    /// One using-directive the split session adds, a directive pair's
-    /// guarded import, or a written directive (a pair's retained directive
-    /// or a respelled one) whose nominee the edit changes, with the written
-    /// references whose lookups it can change. A written directive that
-    /// keeps its nominee (every retained directive does) serves each lookup
-    /// as before the edit and has no such group. Provider: the
-    /// directive. Dependents: every observed written reference after it
-    /// that looks up a name the directive's nominee, the nominee's inline
-    /// set or a namespace these nominate declares. For a directive at file
-    /// or block scope that name is the first name the reference looks up
-    /// (only an unqualified or `::`-rooted first lookup reads such a
-    /// directive); for one in a namespace it is any name of the reference.
-    /// This over-approximates the lookups that go through the directive: a
-    /// reference two such directives can serve depends on both (WP-5439).
-    DirectiveLookup,
 }
 
 /// A position's role in one group (WP-5439); see [`ObservedPairing`].
