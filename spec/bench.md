@@ -977,8 +977,11 @@ leaves a stale one in place.
   names and every key kind they reach, lambdas and an unnamed namespace,
   macro-spelled templates, a unit with errors, a module interface unit, a
   unit after an `-include` prefix) against `digests.txt`, parsing them in
-  one process and the first one again last; a change meant to alter the
-  tables rewrites the file with `KILN_ENTRY_COST_BLESS=1`.
+  one process and the first one again last, all with
+  `--target=x86_64-unknown-linux-gnu` on any host; a change meant to alter
+  the tables rewrites the file with `KILN_ENTRY_COST_BLESS=1`. The
+  canonical text holds raw ids, so a change that adds a builtin or an
+  implicit declaration rewrites it too.
   `--no-layout` digests the `all-no-layout` row's parse instead, and
   `--more` adds the digests of the tables the line otherwise leaves out
   (`rows=`: every written-reference row as stored; `pp=`: the
@@ -987,8 +990,8 @@ leaves a stale one in place.
   set every declaration of a namespace other than the unit's), each
   written beside the others under `--text`; the line without them is
   unchanged. `declining_the_layout_changes_no_table_of_the_digest_inputs`
-  checks the `--more` lines of the inputs are the same with and without
-  the layout (WP-5457).
+  checks the `--more` lines of the inputs, for the same pinned target, are
+  the same with and without the layout (WP-5457).
 
 ## Tests backing this spec
 
