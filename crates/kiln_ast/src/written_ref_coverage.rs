@@ -827,7 +827,6 @@ mod tests {
     /// chain (past the 128-step cap, entered first deep, then shallower),
     /// a second header, and nested macro and argument expansions.
     #[test]
-    #[expect(clippy::disallowed_methods, reason = "test: the reference mapping")]
     fn the_snapshot_walk_records_what_the_per_location_walk_did() {
         let sm = SourceManager::new();
         let main =
