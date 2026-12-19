@@ -2231,6 +2231,20 @@ pub(crate) fn require_layout(ast: &Ast) -> Result<(), RequalReason> {
     Ok(())
 }
 
+/// [`Ast::macro_state_at_checked`] for the requalification entries: a
+/// declined layout is [`RequalReason::LayoutNotRecorded`] (WP-5457).
+/// `Ok(None)` means the history is unavailable at `at`; it is not evidence.
+pub(crate) fn macro_state(
+    ast: &Ast,
+    name: Symbol,
+    at: Loc,
+) -> Result<Option<MacroState>, RequalReason> {
+    ast.macro_state_at_checked(name, at).map_err(|error| match error {
+        NsViewError::LayoutNotRecorded => RequalReason::LayoutNotRecorded,
+        other => lookup_refusal(other),
+    })
+}
+
 /// Checks insertion of a namespace qualifier before an unqualified written
 /// name and returns the components to insert. The caller writes a leading
 /// `::` when `rooted` is true, then each component followed by `::`.
@@ -3606,7 +3620,7 @@ fn check_namespace_token(
     written: &WrittenName,
     declarative: bool,
 ) -> Result<(), RequalReason> {
-    if ast.macro_state_at(written.terminal, written.start).is_none() {
+    if macro_state(ast, written.terminal, written.start)?.is_none() {
         return Err(RequalReason::NoEvidence);
     }
     if !declarative && (written.rooted || !written.qualifier.is_empty()) {
@@ -4006,7 +4020,7 @@ fn check_edit_site_with_boundary(
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
     for &component in path {
-        match session.ast.macro_state_at(component, edit_at) {
+        match macro_state(session.ast, component, edit_at)? {
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(component)),
             Some(MacroState::Undefined) => {}
             None => return Err(R::NoEvidence),
@@ -4066,7 +4080,8 @@ fn written_builtin_conversion_type(
         && tokens[1..].iter().all(|t| match t.kind {
             TokKind::Identifier(word) => {
                 builtin_type_word(word.as_str(ast.symbols()))
-                    && ast.macro_state_at(word, t.span.lo) == Some(MacroState::Undefined)
+                    && ast.macro_state_at_checked(word, t.span.lo)
+                        == Ok(Some(MacroState::Undefined))
             }
             TokKind::Punct(Punct::Star | Punct::Amp | Punct::AmpAmp) => true,
             _ => false,
@@ -4449,7 +4464,7 @@ fn is_elaborated_tag_use(
     let Some(kw) = session.keywords().and_then(|kws| kws.get(word)) else { return false };
     let Ok(source) = session.source_index() else { return false };
     source.macro_position(prev.span.lo) == source.macro_position(original.start)
-        && session.ast.macro_state_at(word, prev.span.lo) == Some(MacroState::Undefined)
+        && session.ast.macro_state_at_checked(word, prev.span.lo) == Ok(Some(MacroState::Undefined))
         && matches!(kw, Kw::Struct | Kw::Class | Kw::Union | Kw::Enum)
 }
 
@@ -5312,7 +5327,7 @@ fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
     let token =
         Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts).next();
     let TokKind::Identifier(name) = token.kind else { return None };
-    matches!(session.ast.macro_state_at(name, spelling), Some(MacroState::Defined(_)))
+    matches!(session.ast.macro_state_at_checked(name, spelling), Ok(Some(MacroState::Defined(_))))
         .then_some(name)
 }
 
@@ -5362,9 +5377,10 @@ fn can_activate_adl(session: &RequalSession<'_, '_>, end: Loc) -> bool {
         TokKind::Punct(Punct::LParen) => lexer.next().kind != TokKind::Punct(Punct::RParen),
         TokKind::Punct(Punct::Less | Punct::Hash) => true,
         TokKind::Eof => session.sm.include_loc(end).is_valid(),
-        TokKind::Identifier(name) => {
-            !matches!(session.ast.macro_state_at(name, next.span.lo), Some(MacroState::Undefined))
-        }
+        TokKind::Identifier(name) => !matches!(
+            session.ast.macro_state_at_checked(name, next.span.lo),
+            Ok(Some(MacroState::Undefined))
+        ),
         _ => false,
     }
 }
@@ -5498,7 +5514,7 @@ fn rsquare_boundary_admissible(
         && source.macro_position(del.span.lo) == start_macro
     {
         for at in [del.span.lo, edit_at] {
-            match session.ast.macro_state_at(word, at) {
+            match macro_state(session.ast, word, at)? {
                 Some(MacroState::Undefined) => {}
                 Some(MacroState::Defined(_)) => return Ok(false),
                 None => return Err(R::NoEvidence),
@@ -5748,7 +5764,7 @@ fn check_root_identifier(
     // expand to a namespace/class name or empty, changing the boundary.
     if !landing && let Some(edit_at) = edit_at {
         for at in [prev.span.lo, edit_at] {
-            match session.ast.macro_state_at(word, at) {
+            match macro_state(session.ast, word, at)? {
                 Some(MacroState::Undefined) => {}
                 Some(MacroState::Defined(_)) => return Err(R::QualifierGlues),
                 None => return Err(R::NoEvidence),

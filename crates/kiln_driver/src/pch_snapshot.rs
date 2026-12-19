@@ -3505,7 +3505,7 @@ int g = a + b;
                         .namespace_kw;
                     (
                         ast.written_refs.ns_layout_declined(),
-                        ast.macro_state_at(mac, app),
+                        ast.macro_state_at_checked(mac, app),
                         NamespaceLookupAt::new(ast, sm, &cf).err(),
                         resolve_ns_path(ast, &cf, NsRef::Real(ast.tu), &[lib]).map(|r| r.is_some()),
                     )
@@ -3513,13 +3513,13 @@ int g = a + b;
             };
             let (declined, state, view, path) = answers(false);
             assert!(declined);
-            assert_eq!(state, None);
+            assert_eq!(state, Err(NsViewError::LayoutNotRecorded));
             assert_eq!(view, Some(NsViewError::LayoutNotRecorded));
             assert_eq!(path, Err(NsViewError::LayoutNotRecorded));
             // Pinned (WP-5457): the default consumer has no layout today.
             let (declined, state, view, path) = answers(true);
             assert!(!declined);
-            assert_eq!(state, None);
+            assert_eq!(state, Ok(None));
             assert_eq!(view, None);
             assert_eq!(path, Ok(true));
         }
@@ -3617,6 +3617,124 @@ int g = a + b;
         ) -> R,
     ) -> R {
         with_restored_pch_layout(pch_s, use_s, flags, true, inspect)
+    }
+
+    /// Produces the declaration image `pcm` of the module interface
+    /// `interface` (`--precompile -fkiln-bmi-image`, with written references
+    /// and declaration extents, so a producer that keeps the option begins
+    /// its namespace layout) with the producer's layout recorded or declined
+    /// (`Args::no_ns_layout`, which has no command line spelling), and
+    /// returns the image's bytes.
+    fn produce_image_layout(interface: &str, pcm: &str, ns_layout: bool) -> Vec<u8> {
+        use super::Capture;
+        use crate::SharedWriter;
+
+        let words = [
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-decl-extents",
+            "-fkiln-bmi-image",
+            "--precompile",
+            interface,
+            "-o",
+            pcm,
+        ]
+        .map(String::from);
+        let mut args = crate::args::Args::parse_as("kiln++", &words);
+        args.no_ns_layout = !ns_layout;
+        let drv_sm = SourceManager::new();
+        let diag_opts = crate::diag_options(&args);
+        let err = Capture::default();
+        let drv = crate::make_engine(&drv_sm, &diag_opts, SharedWriter::new(err.clone()), None);
+        let tc = crate::toolchain_of(&args, &drv);
+        let inputs: Vec<&crate::args::Input> = args.inputs.iter().collect();
+        drop(drv);
+        let mut io = crate::Io {
+            stdout: Box::new(Capture::default()),
+            stderr: SharedWriter::new(err.clone()),
+            stdin: Box::new(std::io::empty()),
+        };
+        let rc = crate::run_jobs(&args, &tc, inputs, &diag_opts, &mut io);
+        assert_eq!(rc, 0, "{}", err.text());
+        std::fs::read(pcm).unwrap()
+    }
+
+    /// WP-5457: a declaration image never carries the layout and the
+    /// decline is the importer's own. The image is the same bytes whether
+    /// its producer recorded the layout or declined it. An importer that
+    /// declines refuses every view with `LayoutNotRecorded`, whatever the
+    /// producer did; one that keeps the option answers as an importer did
+    /// before the option existed (the import abandons its layout, so its
+    /// views have no layout evidence), whatever the producer did.
+    #[test]
+    fn the_layout_option_is_the_importers_own_across_an_image() {
+        use kiln_ast::ns_lookup::{
+            NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, resolve_ns_path,
+        };
+
+        use crate::front_end::{FrontEndOptions, run_front_end};
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5457-image-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (interface, pcm, source) = (d.join("m.cppm"), d.join("m.pcm"), d.join("u.cpp"));
+        std::fs::write(
+            &interface,
+            "export module m;\n#define M_NS m\nexport namespace M_NS { int h(); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &source,
+            "import m;\n#define A_NS a\nnamespace A_NS { int g(); }\nint u = a::g() + m::h();\n",
+        )
+        .unwrap();
+        let (interface, pcm, source) =
+            (interface.to_str().unwrap(), pcm.to_str().unwrap(), source.to_str().unwrap());
+        let module = format!("-fmodule-file=m={pcm}");
+        // Each importer, over the image on disk.
+        let answers = |ns_layout| {
+            let opts = FrontEndOptions {
+                written_refs: true,
+                decl_extents: true,
+                ns_layout,
+                ..FrontEndOptions::default()
+            };
+            let words = ["-std=c++20", "-fsyntax-only", "-fkiln-bmi-image", &module, source]
+                .map(String::from);
+            let report = run_front_end("kiln++", &words, opts, |fe| {
+                let ast = fe.ast;
+                let cf = NsCounterfactual::NONE;
+                let a = ast.symbols().get("a").unwrap();
+                let mac = ast.symbols().intern("A_NS");
+                let at = fe.sm.loc(fe.main_file.unwrap(), 0);
+                (
+                    ast.written_refs.ns_layout_declined(),
+                    ast.macro_state_at_checked(mac, at),
+                    NamespaceLookupAt::new(ast, fe.sm, &cf).err(),
+                    resolve_ns_path(ast, &cf, NsRef::Real(ast.tu), &[a]).map(|r| r.is_some()),
+                )
+            })
+            .unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.first_error);
+            report.value.expect("no translation unit")
+        };
+        let mut images = Vec::new();
+        for producer_layout in [true, false] {
+            images.push(produce_image_layout(interface, pcm, producer_layout));
+            let (declined, state, view, path) = answers(false);
+            assert!(declined, "producer layout {producer_layout}");
+            assert_eq!(state, Err(NsViewError::LayoutNotRecorded));
+            assert_eq!(view, Some(NsViewError::LayoutNotRecorded));
+            assert_eq!(path, Err(NsViewError::LayoutNotRecorded));
+            // Pinned (WP-5457): the default importer abandons its layout
+            // today; its views build and answer without layout evidence.
+            let (declined, state, view, path) = answers(true);
+            assert!(!declined, "producer layout {producer_layout}");
+            assert_eq!(state, Ok(None));
+            assert_eq!(view, None);
+            assert_eq!(path, Ok(true));
+        }
+        assert!(images[0] == images[1], "the producer's layout reached the image");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// [`with_restored_pch`] with the consumer's namespace layout recorded

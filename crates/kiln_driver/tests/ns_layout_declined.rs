@@ -61,7 +61,7 @@ int u = a::g();
 ";
 
 /// The entries the table runs (see [`entries`]).
-const ENTRIES: usize = 70;
+const ENTRIES: usize = 71;
 
 /// The options of a tool's judging parse, with the layout recorded or
 /// declined.
@@ -224,6 +224,8 @@ fn entries(fe: &FrontEnd<'_, '_>) -> Vec<Verdict> {
     let mut out: Vec<Verdict> = Vec::new();
 
     // kiln_ast: the free views and the constructors of the positional view.
+    let twice = names.get("TWICE").unwrap();
+    res!(out, "Ast::macro_state_at_checked", ast.macro_state_at_checked(twice, at), Err(NV));
     res!(out, "lookup_in_namespace", lookup_in_namespace(ast, tu, g_name, &cf), Err(NV));
     res!(out, "resolve_ns_path", resolve_ns_path(ast, &cf, tu, &path_ab), Err(NV));
     res!(out, "ns_closure", ns_closure(ast, NsRef::Real(a), &cf), Err(NV));
@@ -776,14 +778,16 @@ fn a_unit_with_its_layout_answers_as_before() {
         assert!(FriendView::new(ast, &cf).is_ok());
         let macro_name = names.get("TWICE").unwrap();
         let end = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(SRC.len() - 1).unwrap());
-        assert!(ast.macro_state_at(macro_name, end).is_some());
+        assert!(matches!(ast.macro_state_at_checked(macro_name, end), Ok(Some(_))));
     });
 }
 
 /// Nothing of the layout is recorded: no macro history, no directive
 /// sites, no position or elaborated-tag rows (the layout that holds them
-/// is never begun), so `macro_state_at` has nothing to answer from.
+/// is never begun), so the deprecated `macro_state_at` has nothing to
+/// answer from, and `macro_state_at_checked` refuses.
 #[test]
+#[expect(deprecated, reason = "pins what the unchecked accessor reads on a declined unit")]
 fn a_declined_unit_records_no_layout() {
     parse("declined-nothing", SRC, false, |fe| {
         let ast = fe.ast;
@@ -794,6 +798,11 @@ fn a_declined_unit_records_no_layout() {
         for off in [0, SRC.find("namespace c").unwrap(), SRC.len() - 1] {
             let at = fe.sm.loc(file, u32::try_from(off).unwrap());
             assert_eq!(ast.macro_state_at(macro_name, at), None, "at {off}");
+            assert_eq!(
+                ast.macro_state_at_checked(macro_name, at),
+                Err(NsViewError::LayoutNotRecorded),
+                "at {off}"
+            );
         }
     });
 }
@@ -931,7 +940,7 @@ fn references_without_extents_keep_their_answers() {
         assert!(!fe.ast.written_refs.ns_layout_declined());
         let macro_name = fe.ast.symbols().get("TWICE").unwrap();
         let end = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(SRC.len() - 1).unwrap());
-        assert_eq!(fe.ast.macro_state_at(macro_name, end), None);
+        assert_eq!(fe.ast.macro_state_at_checked(macro_name, end), Ok(None));
         (
             NamespaceLookupAt::new(fe.ast, fe.sm, &NsCounterfactual::NONE).err(),
             resolve_ns_path(
@@ -979,13 +988,25 @@ const IMPORTER: &str = "import m;\nnamespace a { int g(); }\nint u = a::g() + m:
 /// A unit that imports a declaration image abandons its layout (images
 /// carry declarations, not the source's directive sites): its views keep
 /// today's answers on the default option, and a declined unit stays
-/// declined.
+/// declined. Both whether the image's producer recorded no written
+/// references (no layout begun) or recorded them with extents (its layout
+/// begun, on the default option); `pch_snapshot`'s
+/// `the_layout_option_is_the_importers_own_across_an_image` also declines
+/// it on the producer.
 #[test]
 fn an_image_import_abandons_the_layout_and_keeps_a_decline() {
-    let dir = scratch("image");
+    for producer in [&[][..], &["-fkiln-written-refs", "-fkiln-decl-extents"][..]] {
+        image_import_answers(producer);
+    }
+}
+
+fn image_import_answers(producer: &[&str]) {
+    let dir = scratch(if producer.is_empty() { "image" } else { "image-refs" });
     std::fs::write(dir.join("m.cppm"), MODULE).unwrap();
     std::fs::write(dir.join("u.cpp"), IMPORTER).unwrap();
-    kiln(&dir, &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let produce =
+        [producer, &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]].concat();
+    kiln(&dir, &produce);
     let words = ["-fkiln-bmi-image", "-fmodule-file=m=m.pcm"];
     let path = dir.join("u.cpp");
     let mut opts = options(true);

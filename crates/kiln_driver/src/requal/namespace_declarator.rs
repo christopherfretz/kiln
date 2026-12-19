@@ -191,7 +191,7 @@ pub(super) fn inspect_unqualified_c_linkage(
     if decl.name().as_ident().is_none() || original.name != decl.name() {
         return Err(R::DeclaratorId);
     }
-    if ast.macro_state_at(original.terminal, original.start).is_none() {
+    if super::macro_state(ast, original.terminal, original.start)?.is_none() {
         return Err(R::NoEvidence);
     }
     let lexical = namespace_parent(ast, declaration, true).ok_or(R::DeclaratorId)?;

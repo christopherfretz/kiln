@@ -1057,6 +1057,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
                        PositionBuiltin, MacroStateUnknown, Unanswerable(DeclId),
                        UsingNamesNothing(DeclId), /* ... */ LayoutNotRecorded }
 impl Ast {
+    pub fn macro_state_at_checked(&self, name: Symbol, at: Loc)
+        -> Result<Option<MacroState>, NsViewError>;          // WP-5457
+    #[deprecated] // use macro_state_at_checked
     pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState>;
 }
 impl WrittenRefs {
@@ -1346,15 +1349,19 @@ pub enum MacroState { Undefined, Defined(u32) }
     intervals. It caches relevant names by extent and eligible epoch
     intervals by destination. The evidence is live-only and changes
     neither snapshot nor module-image formats.
-    `Ast::macro_state_at` reads the original state of a name at a file
-    position, returning `None` for unavailable positions or history.
-    `None` has three causes and is never evidence about the source: the
-    unit has no layout (declined, or never begun: a PCH consumer, written
-    references without extents, an imported declaration image); the
-    layout holds no macro history; or `at` lies outside the recorded
-    runs (a macro location, an invalid location, PCH-prefix or
-    imported-module text, the predefines and builtin buffers). A caller
-    asks `WrittenRefs::ns_layout_declined()` first.
+    `Ast::macro_state_at_checked` reads the original state of a name at
+    a file position. On a unit that declined its layout it returns
+    `Err(NsViewError::LayoutNotRecorded)` first, before it reads
+    anything, and that is its only error. Otherwise `Ok(None)` means the
+    position or its history is unavailable, which is never evidence
+    about the source: the unit has no layout (never begun: a PCH
+    consumer, written references without extents, an imported
+    declaration image); the layout holds no macro history; or `at` lies
+    outside the recorded runs (a macro location, an invalid location,
+    PCH-prefix or imported-module text, the predefines and builtin
+    buffers). Every in-tree caller uses it. `Ast::macro_state_at`, its
+    unchecked form, is deprecated (WP-5457): it returns `None` for all of
+    these causes and for a declined layout alike.
     Definition identities can be compared within the AST.
   - Tag-set invariant (L-tag and L-kept). For every name a query reads,
     the namespaces and declarations of its tags must agree with the
@@ -2431,8 +2438,9 @@ imported image's abandon keeps it). On such a unit every entry that
 reads the layout refuses up front with its type's `LayoutNotRecorded`
 before reading any evidence, so no answer, `MacroStateUnknown` or other
 refusal is read as a statement about the source: the free views and
-every `NamespaceLookupAt` and `FriendView` constructor
-(`NsViewError::LayoutNotRecorded`), and in the driver every
+every `NamespaceLookupAt` and `FriendView` constructor, and
+`Ast::macro_state_at_checked` (`NsViewError::LayoutNotRecorded`; the
+deprecated `Ast::macro_state_at` answers `None`), and in the driver every
 `RequalSession` constructor and query and every requalification entry
 (`RequalReason`, `SplitSegmentRefusal` with only its reason,
 `SplitOpeningIndependence`, `ForwarderReason`, `DependentSiteRefusal`,
@@ -2443,12 +2451,13 @@ using-directive witness index reads none of the layout and answers a
 declined unit as it answers the same unit with it. The units without a
 layout on the default option keep their answers: written references
 without extents, a unit that imports a declaration image (the layout is
-abandoned), a PCH consumer (it never begins one). A PCH's snapshot is
-the same bytes whatever its producer chose; the choice is the
-consumer's. Pinned by `crates/kiln_driver/tests/ns_layout_declined.rs` (every
+abandoned), a PCH consumer (it never begins one). A PCH's snapshot and a
+declaration image are each the same bytes whatever their producer chose;
+the choice is the consumer's (the importer's). Pinned by `crates/kiln_driver/tests/ns_layout_declined.rs` (every
 entry on a declined unit, by name; the same entries on a unit with its
 layout; the table twin; the no-layout cases),
-`pch_snapshot::changed_file_tests::the_layout_option_is_the_consumers_own_across_a_pch`
+`pch_snapshot::changed_file_tests::the_layout_option_is_the_consumers_own_across_a_pch`,
+`pch_snapshot::changed_file_tests::the_layout_option_is_the_importers_own_across_an_image`
 and `crates/kiln_driver/tests/using_declaration_routes.rs` (the witness
 index with the layout declined, on every unit those tests parse).
 

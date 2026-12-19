@@ -227,10 +227,11 @@ pub(crate) fn check_macro_spelling(
     {
         return Err(UsingDeclReason::PoisonedSpelling(symbol, loc));
     }
-    match ast.macro_state_at(symbol, at) {
-        Some(MacroState::Undefined) => Ok(()),
-        Some(MacroState::Defined(_)) => Err(UsingDeclReason::MacroSpelling(symbol)),
-        None => Err(UsingDeclReason::UnknownMacroState(symbol)),
+    match ast.macro_state_at_checked(symbol, at) {
+        Err(_) => Err(UsingDeclReason::LayoutNotRecorded),
+        Ok(Some(MacroState::Undefined)) => Ok(()),
+        Ok(Some(MacroState::Defined(_))) => Err(UsingDeclReason::MacroSpelling(symbol)),
+        Ok(None) => Err(UsingDeclReason::UnknownMacroState(symbol)),
     }
 }
 

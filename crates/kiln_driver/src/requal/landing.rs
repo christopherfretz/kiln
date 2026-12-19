@@ -25,7 +25,9 @@ use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
-use super::{RequalReason, RequalSession, check_root_boundary, check_spelling, is_live};
+use super::{
+    RequalReason, RequalSession, check_root_boundary, check_spelling, is_live, macro_state,
+};
 use crate::placement::precedes_line_splice;
 
 mod decay;
@@ -715,7 +717,7 @@ fn check_site(
         }
     }
     for &component in path {
-        match session.ast.macro_state_at(component, w) {
+        match macro_state(session.ast, component, w)? {
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(component)),
             Some(MacroState::Undefined) => {}
             None => return Err(R::NoEvidence),
@@ -1050,7 +1052,7 @@ fn check_landing(
     }
     let rescan = session.sm.expansion_loc(at);
     for &component in path {
-        match session.ast.macro_state_at(component, rescan) {
+        match macro_state(session.ast, component, rescan)? {
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(component)),
             Some(MacroState::Undefined) => {}
             None => return Err(R::NoEvidence),

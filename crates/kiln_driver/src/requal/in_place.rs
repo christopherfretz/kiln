@@ -694,7 +694,7 @@ fn selected_openings_inner(
             {
                 return Err(R::UnsupportedForm);
             }
-            match ast.macro_state_at(new_root, name.lo) {
+            match super::macro_state(ast, new_root, name.lo)? {
                 Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(new_root)),
                 Some(MacroState::Undefined) => name.lo,
                 None => return Err(R::NoEvidence),

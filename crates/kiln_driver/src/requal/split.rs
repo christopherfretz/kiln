@@ -2053,7 +2053,9 @@ fn validate_renamed_root_header(
     {
         return Err(refuse(Some(name.lo), None, R::UnsupportedForm));
     }
-    match session.ast.macro_state_at(new_root, name.lo) {
+    match super::macro_state(session.ast, new_root, name.lo)
+        .map_err(|reason| refuse(Some(name.lo), None, reason))?
+    {
         Some(MacroState::Defined(_)) => {
             Err(refuse(Some(name.lo), None, R::QualifierIsMacro(new_root)))
         }
