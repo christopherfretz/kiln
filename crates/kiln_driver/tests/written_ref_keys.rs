@@ -2278,13 +2278,15 @@ struct B : n::V<int> {
 struct n::V<unsigned>* er;
 void kill(n::V<int>* p) { p->~V<int>(); p->~V(); }
 int q = n::V<int>::k;
+template <class T> void killt(n::V<T>* pt, n::V<int>* rt) { pt->~V<T>(); rt->~V<int>(); pt->~V(); }
 ";
 
 /// Every role that carries a class template-id (STEP 0): base-specifier,
 /// mem-initializer-id, friend (elaborated), explicit specialization and
 /// explicit instantiation heads, an elaborated reference, a qualifier and
-/// a destructor name. A partial specialization's head is dependent. Twin:
-/// a destructor name without arguments is no template-id.
+/// a destructor name, in a template too, where a dependent one is
+/// dependent. A partial specialization's head is dependent. Twin: a
+/// destructor name without arguments is no template-id.
 #[test]
 fn formed_keys_in_every_role() {
     use NoKeyReason as R;
@@ -2318,6 +2320,11 @@ fn formed_keys_in_every_role() {
         }
         assert_eq!(at("struct V<T*>", "V", RefRole::SpecTarget), Err(R::FormedDependent));
         assert_eq!(at("p->~V()", "V", RefRole::Type), Err(R::NotTemplateId));
+        // In a template: a dependent destructor template-id is dependent,
+        // a non-dependent one keyed as outside.
+        assert_eq!(at("pt->~V<T>()", "V", RefRole::Type), Err(R::FormedDependent));
+        assert_eq!(at("rt->~V<int>()", "V", RefRole::Type), int);
+        assert_eq!(at("pt->~V()", "V", RefRole::Type), Err(R::NotTemplateId));
     });
 }
 
@@ -2560,13 +2567,14 @@ void f() {
 }
 ";
 
-/// A template-id parsed tentatively (a declaration-or-expression, a
-/// type-id-or-expression), rolled back and parsed again has one row with
-/// one record, the class of the final parse (spec/ast.md §18.12.10 (b)).
+/// A template-id after a disambiguation (a declaration-or-expression, a
+/// type-id-or-expression; the disambiguation is a token lookahead without
+/// side effects, spec/ast.md §18.5) has one row with one record, the
+/// class of the final parse (spec/ast.md §18.12.10 (b)).
 /// Twin: the same template-ids written as plain declarations have the
 /// same keys.
 #[test]
-fn a_rolled_back_tentative_parse_leaves_no_stale_record() {
+fn a_disambiguated_template_id_has_one_record() {
     let dir = scratch("wrk-formed-tentative");
     let src = dir.join("tentative.cpp");
     let s = TENTATIVE;
@@ -2805,6 +2813,93 @@ fn formed_records_survive_a_pch() {
     assert_eq!(in_header(&|a| a.is_ok()), 4, "{plain:#?}");
     assert!(in_header(&|a| *a == Err(NoKeyReason::FormedDependent)) >= 2, "{plain:#?}");
     assert_eq!(in_header(&|a| *a == Err(NoKeyReason::FormedNoClass)), 1, "{plain:#?}");
+}
+
+const FORMED_MODULE: &str = "\
+export module fm;
+namespace n {
+export template <class T> struct V {};
+export template <class T> using W = V<T>;
+export template <class T> using P = T*;
+}
+export n::V<int> a1;
+export n::W<long> a2;
+export n::P<int> a3;
+export template <class T> struct Box { n::V<T> m; };
+";
+
+/// The record is carried in a module's declaration image (`refs`
+/// section, spec/modules.md): an importer recording the table has the
+/// imported rows' formed answers, and an imported row's key equals the
+/// importer's own row for the same specialization. Twin: another argument
+/// has another key; the dependent and no-class rows keep their reasons.
+#[test]
+fn formed_records_survive_a_module_image() {
+    let dir = scratch("wrk-formed-image");
+    std::fs::write(dir.join("fm.cppm"), FORMED_MODULE).unwrap();
+    let use_src = "import fm;\nn::V<int> u1;\nn::V<long> u2;\nn::V<char> u3;\n";
+    std::fs::write(dir.join("use.cpp"), use_src).unwrap();
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let made = std::process::Command::new(&kilnpp)
+        .args(["-v", "-std=c++26", "-fkiln-written-refs", "-fkiln-bmi-image", "--precompile"])
+        .args(["-x", "c++-module", "fm.cppm", "-o", "fm.pcm"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{err}");
+    assert!(err.contains("with a declaration image of "), "no declaration image:\n{err}");
+    let mod_file = format!("-fmodule-file=fm={}", dir.join("fm.pcm").display());
+    let used = std::process::Command::new(&kilnpp)
+        .args(["-v", "-std=c++26", "-fsyntax-only", "-fkiln-written-refs", "-fkiln-bmi-image"])
+        .args([mod_file.as_str(), "use.cpp"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&used.stderr);
+    assert!(used.status.success(), "{err}");
+    assert!(err.contains("imported 'fm' from its declaration image"), "{err}");
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.working_directory = Some(dir.clone());
+    let args: Vec<String> =
+        ["-std=c++26", "-fsyntax-only", "-fkiln-bmi-image", &mod_file, "use.cpp"]
+            .map(str::to_owned)
+            .to_vec();
+    let report = run_front_end("kiln++", &args, opts, |fe| {
+        let k = keys(fe, None);
+        let imported: Vec<(u32, Answer)> = k
+            .formed
+            .iter()
+            .filter_map(|f| {
+                let r = fe.ast.written_refs.get(f.row);
+                let (file, off) = fe.sm.offset_of(r.range.lo)?;
+                fe.sm
+                    .file_name(file)
+                    .ends_with("fm.cppm")
+                    .then(|| (off, k.bytes(f.key).map(Box::from)))
+            })
+            .collect();
+        let at = |marker: &str| {
+            let off = (FORMED_MODULE.find(marker).unwrap() + marker.find('V').unwrap_or(0)) as u32;
+            let mut found = imported.iter().filter(|(o, _)| *o == off);
+            let (_, a) =
+                found.next().unwrap_or_else(|| panic!("no imported row at {marker}: {imported:?}"));
+            assert!(found.next().is_none());
+            a.clone()
+        };
+        let own = |marker| formed_at(fe, &k, use_src, marker, "V", RefRole::Template);
+        let (a1, a2) = (at("V<int> a1"), at("W<long> a2"));
+        assert!(a1.is_ok(), "{a1:?}");
+        assert_eq!(a1, own("n::V<int> u1"));
+        assert_eq!(a2, own("n::V<long> u2"));
+        assert_ne!(a1, a2);
+        assert_ne!(a1, own("n::V<char> u3"));
+        assert_eq!(at("P<int> a3"), Err(NoKeyReason::FormedNoClass));
+        assert_eq!(at("V<T> m"), Err(NoKeyReason::FormedDependent));
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
 }
 
 /// Known limits of closure keys (WP-5445, spec/ast.md §18.12.10 Examples,

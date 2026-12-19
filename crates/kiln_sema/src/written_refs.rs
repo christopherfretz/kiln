@@ -298,6 +298,15 @@ impl Sema<'_, '_> {
             flags
         };
         let id = self.push_written_ref_row(at, entity, found, role, q, flags)?;
+        // `p->~V<T>()` in a template, or a pseudo-destructor `x->~I<int>()`:
+        // a destructor name written as a template-id is keyed by the
+        // destroyed type (spec/ast.md §18.12.10 (b)), as in
+        // [`Self::note_written_dtor_type`].
+        if let Target::Type(t) = target
+            && self.written_as_template_id(t)
+        {
+            self.note_written_formed(id, Some(t));
+        }
         self.finish_written_name_row(id, e, peeled_expr, entity, pending, q, flags);
         self.note_written_name_pattern_node(
             id,

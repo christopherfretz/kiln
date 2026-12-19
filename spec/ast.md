@@ -17278,8 +17278,8 @@ alias through a member of a dependent specialization, a value-dependent or
 instantiation-dependent argument), so it answers `FormedDependent`, never
 the definition's key. A partial specialization's head is dependent.
 
-The record follows its row. A rollback (`WrittenRefs::truncate`, tentative
-parses) drops the records of the rows after the mark, and a class declared
+The record follows its row. A rollback (`WrittenRefs::truncate`) drops
+the records of the rows after the mark, and a class declared
 after the mark leaves its row `Dependent`. A second record of a row
 replaces the first. An in-place write to what a row names (`set_target`,
 `resolve`, `repoint`, `repoint_id`) goes through one drop path: the row
@@ -17315,7 +17315,12 @@ libstdc++): 207,466 rows; 47,480 encoder runs; a pool of 10,444 keys,
 bytes), 408 distinct targets of which 123 needed a run of their own; the
 query takes about 15 ms, of which about 4 ms is the target pass, against
 about 34 ms for `decl_identity_key` called per row and field. The
-measurement is `measure_a_large_unit`.
+formed record (WP-5450) on that unit: 17,453 class or alias template-id
+rows, 1,861 of them forming a class or enumeration (all keyed), 15,540
+dependent, 52 no class; 41,240 bytes (the row bits, 25,936, and 8 bytes
+per class or reason entry). The query's `formed` holds 12 bytes per
+entry (209,436 bytes); the formed classes add 630 encoder runs and
+65,740 pool bytes, about 0.9 ms. The measurement is `measure_a_large_unit`.
 
 Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 (`each_no_key_reason_names_its_class`,
@@ -17335,10 +17340,10 @@ Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 `an_incomplete_specialization_has_a_key_and_stays_incomplete`,
 `body_template_ids_match_every_instantiation_or_are_dependent`,
 `formed_keys_of_template_template_arguments_and_builtin_templates`,
-`a_rolled_back_tentative_parse_leaves_no_stale_record`,
+`a_disambiguated_template_id_has_one_record`,
 `formed_keys_survive_unrelated_edits_and_a_second_command`,
 `formed_keys_follow_a_moved_namespace_under_rename`,
-`formed_records_survive_a_pch`,
+`formed_records_survive_a_pch`, `formed_records_survive_a_module_image`,
 `using_declaration_rows_key_the_first_overload`,
 `overloaded_calls_key_the_selected_function`,
 `rename_gives_the_post_key_from_the_pre_parse`,
