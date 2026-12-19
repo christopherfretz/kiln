@@ -4,6 +4,7 @@
 use kiln_snap::Snap;
 use kiln_source::{ExpansionInfo, ExpansionKind, FileId, FileOrigin, Loc, SourceManager};
 
+use crate::attribution::Spelling;
 use crate::layout;
 
 /// A physical byte position in a source buffer, unaffected by `#line`
@@ -189,31 +190,64 @@ fn collect_expansions(
 /// Resolves `loc` in `sm` to its typed [`Physical`] location, independent of
 /// `#line` directives.
 pub fn physical_loc(sm: &SourceManager, loc: Loc) -> Physical {
+    physical_parts(sm, loc).physical
+}
+
+/// [`physical_loc`] with the token's spelling and its expansion chain kept
+/// whatever the variant (WP-5447): an `Ambiguous` or built-in location
+/// keeps them, and the spelling says `Builtin` or `Scratch`.
+pub(crate) struct PhysicalParts {
+    pub physical: Physical,
+    pub spelling: Spelling,
+    pub expansions: Vec<PhysicalLoc>,
+}
+
+fn spelling_of(class: &FileClass) -> Spelling {
+    match class {
+        FileClass::Physical(p) => Spelling::File(p.clone()),
+        FileClass::Builtin => Spelling::Builtin,
+        FileClass::Scratch => Spelling::Scratch,
+        FileClass::Unavailable => Spelling::NoLocation,
+    }
+}
+
+/// The parts of `loc`'s typed location ([`PhysicalParts`]).
+pub(crate) fn physical_parts(sm: &SourceManager, loc: Loc) -> PhysicalParts {
+    let parts = |physical, spelling| PhysicalParts { physical, spelling, expansions: Vec::new() };
     if !loc.is_valid() {
-        return Physical::NoLocation;
+        return parts(Physical::NoLocation, Spelling::NoLocation);
     }
     if !loc.is_macro() {
-        return match classify_file_loc(sm, loc) {
-            FileClass::Physical(loc) => Physical::Known { loc, macro_chain: None },
-            FileClass::Builtin | FileClass::Scratch => Physical::Builtin,
-            FileClass::Unavailable => Physical::NoLocation,
+        let class = classify_file_loc(sm, loc);
+        let spelling = spelling_of(&class);
+        return match class {
+            FileClass::Physical(loc) => parts(Physical::Known { loc, macro_chain: None }, spelling),
+            FileClass::Builtin | FileClass::Scratch => parts(Physical::Builtin, spelling),
+            FileClass::Unavailable => parts(Physical::NoLocation, spelling),
         };
     }
 
     let Some(first_info) = sm.expansion_info(loc) else {
-        return Physical::NoLocation;
+        return parts(Physical::NoLocation, Spelling::NoLocation);
     };
 
     // `#embed` bytes map to the directive's `#` with no macro expansion chain.
     if first_info.kind == ExpansionKind::Embed {
-        return match classify_file_loc(sm, layout::file_loc(sm, loc)) {
-            FileClass::Physical(loc) => Physical::Known { loc, macro_chain: None },
-            FileClass::Builtin | FileClass::Scratch => Physical::Builtin,
-            FileClass::Unavailable => Physical::NoLocation,
+        let class = classify_file_loc(sm, layout::file_loc(sm, loc));
+        let spelling = spelling_of(&class);
+        return match class {
+            FileClass::Physical(loc) => parts(Physical::Known { loc, macro_chain: None }, spelling),
+            FileClass::Builtin | FileClass::Scratch => parts(Physical::Builtin, spelling),
+            FileClass::Unavailable => parts(Physical::NoLocation, spelling),
         };
     }
 
     let spelling_class = classify_file_loc(sm, sm.spelling_loc(loc));
+    let token_spelling = spelling_of(&spelling_class);
+
+    let mut expansions = Vec::new();
+    let mut visited = Vec::new();
+    collect_expansions(sm, loc, &mut visited, &mut expansions);
 
     // A scratch-spelled expansion (e.g. `##` token paste) whose endpoints
     // resolve to distinct physical files has no single physical file.
@@ -223,7 +257,11 @@ pub fn physical_loc(sm: &SourceManager, loc: Loc) -> Physical {
         if let (FileClass::Physical(a), FileClass::Physical(b)) = (lo_exp, hi_exp)
             && a.file != b.file
         {
-            return Physical::Ambiguous { candidates: vec![a, b] };
+            return PhysicalParts {
+                physical: Physical::Ambiguous { candidates: vec![a, b] },
+                spelling: token_spelling,
+                expansions,
+            };
         }
     }
 
@@ -231,10 +269,6 @@ pub fn physical_loc(sm: &SourceManager, loc: Loc) -> Physical {
         FileClass::Physical(p) => Some(p.clone()),
         FileClass::Builtin | FileClass::Scratch | FileClass::Unavailable => None,
     };
-
-    let mut expansions = Vec::new();
-    let mut visited = Vec::new();
-    collect_expansions(sm, loc, &mut visited, &mut expansions);
 
     let primary_class = classify_file_loc(sm, layout::file_loc(sm, loc));
     let primary = match &primary_class {
@@ -244,10 +278,10 @@ pub fn physical_loc(sm: &SourceManager, loc: Loc) -> Physical {
         }
     };
 
-    match primary {
+    let physical = match primary {
         Some(loc) => {
             let macro_chain = if spelling.is_some() || !expansions.is_empty() {
-                Some(MacroChain { spelling, expansions })
+                Some(MacroChain { spelling, expansions: expansions.clone() })
             } else {
                 None
             };
@@ -258,5 +292,6 @@ pub fn physical_loc(sm: &SourceManager, loc: Loc) -> Physical {
             | (_, FileClass::Builtin | FileClass::Scratch) => Physical::Builtin,
             _ => Physical::NoLocation,
         },
-    }
+    };
+    PhysicalParts { physical, spelling: token_spelling, expansions }
 }

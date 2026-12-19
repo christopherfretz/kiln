@@ -844,7 +844,9 @@ impl Sema<'_, '_> {
                         .arg(format!("'{}'", op_spelling(op)))
                         .arg(self.delete_message_suffix(op_new));
                     let msg = notes.into_iter().fold(msg, kiln_diag::Diag::with_note);
-                    self.emit(msg);
+                    // The new-expression writes no name of the allocation
+                    // function (spec/diag.md §10.6).
+                    self.emit(msg.no_written_subject());
                     return Err(self.recover_err(&kids, loc));
                 }
                 if self.is_deleted_fn(op_new) {
@@ -857,7 +859,7 @@ impl Sema<'_, '_> {
                         .arg(self.decl_arg(op_new))
                         .arg(self.delete_message_suffix(op_new))
                         .with_note(note);
-                    self.emit(msg);
+                    self.emit(msg.no_written_subject());
                     return Err(self.recover_err(&kids, loc));
                 }
                 self.mark_function_referenced(op_new, loc);
@@ -1625,6 +1627,8 @@ impl Sema<'_, '_> {
             Err(err) if class && err.id == DiagId::sema_conv_deleted_ctor => {
                 // ... and a deleted one as a use of a deleted function.
                 let mut msg = self.diag(DiagId::sema_use_deleted_function, at).arg("");
+                // An implicit conversion: no written name (spec/diag.md §10.6).
+                msg = msg.no_written_subject();
                 for n in err.notes {
                     msg = msg.with_note(n);
                 }
