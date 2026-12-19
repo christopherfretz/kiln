@@ -1447,10 +1447,13 @@ fn wp5439_reference_through_added_directive() {
 
 /// The unconditional twin: every command that reads the reference reads
 /// the directive, and nothing breaks. A command of the header alone reads
-/// only the cut's group.
+/// only the cut's group. A `B` before the directive and a member access
+/// `h.B` after it look up through no added directive and are not observed.
 #[test]
 fn wp5439_reference_through_added_directive_unconditional() {
-    let main = "#include \"split.h\"\nusing namespace llvm;\n#include \"dir.h\"\nB* use();\n";
+    let main = "#include \"split.h\"\nusing namespace llvm;\n\
+                void early() { struct B {}; B b; (void)b; }\n#include \"dir.h\"\nB* use();\n\
+                struct H { int B; };\nint k(H h) { return h.B; }\n";
     let other = "#include \"split.h\"\nint other();\n";
     let tree = Tree::new(&[
         ("split.h", SPLIT_H),
@@ -1463,6 +1466,11 @@ fn wp5439_reference_through_added_directive_unconditional() {
         tree.run("main.cpp", compat, |fe| {
             let session = directive_session(fe, &[(("dir.h", DMARK_H), "int dmark();")], &a8());
             let all = session.observed_placements();
+            assert_eq!(
+                sites(session.reference_observed_placements()),
+                [s("main.cpp", off(main, "B* use"))],
+                "{compat}"
+            );
             assert_eq!(sites(&all)[3], s("main.cpp", off(main, "B* use")), "{compat}");
             assert_eq!(groups(&all[3])[1].1, ObservedGroupKind::DirectiveLookup, "{compat}");
             observed.lock().unwrap().extend(all);
@@ -1620,5 +1628,59 @@ fn wp5439_respelling_through_unlinked_directive_refuses() {
                 "{compat}"
             );
         });
+    }
+}
+
+/// A pair's guard is a directive of the session: `moved_fn` of `main.cpp`'s
+/// `legacy::cl`, moved whole to `mason`, is found after the edit only
+/// through the guarded import of `::mason::cl`, so the reference is in the
+/// guard's `DirectiveLookup` group. A command that reads the reference but
+/// not the guard header breaks it.
+#[test]
+fn wp5439_reference_through_a_guard() {
+    let main = "#include \"lookup.h\"\nnamespace legacy { struct Moved {}; namespace cl { int moved_fn(); } }\n\
+                #include \"dir.h\"\n#ifndef NO_G\n#include \"guard.h\"\n#endif\n\
+                int u() { return moved_fn(); }\n";
+    let tree = Tree::new(&[
+        ("lookup.h", LOOKUP_H),
+        ("dir.h", DIR_H),
+        ("guard.h", GUARD_H),
+        ("main.cpp", main),
+    ]);
+    for compat in COMPATS {
+        let observed = std::sync::Mutex::new(Vec::new());
+        tree.run("main.cpp", compat, |fe| {
+            let session = pair_session(fe, ("dir.h", DIR_H), ("guard.h", GUARD_H), &a8())
+                .unwrap_or_else(|e| panic!("{compat}: {e:?}"));
+            let all = session.observed_placements();
+            let guard = all
+                .iter()
+                .find(|o| site(o) == s("guard.h", off(GUARD_H, "void cl::keep()")))
+                .unwrap_or_else(|| panic!("{compat}: {:?}", sites(&all)));
+            let lookup = groups(guard)
+                .into_iter()
+                .find(|g| g.1 == ObservedGroupKind::DirectiveLookup)
+                .unwrap_or_else(|| panic!("{compat}: {:?}", groups(guard)));
+            assert_eq!(lookup.2, ObservedPairRole::Provider);
+            let reference = all
+                .iter()
+                .find(|o| site(o) == s("main.cpp", off(main, "moved_fn(); }\n")))
+                .unwrap_or_else(|| panic!("{compat}: {:?}", sites(&all)));
+            assert!(
+                groups(reference).contains(&(
+                    lookup.0,
+                    ObservedGroupKind::DirectiveLookup,
+                    ObservedPairRole::Dependent
+                )),
+                "{compat}: {:?}",
+                groups(reference)
+            );
+            observed.lock().unwrap().extend(all);
+        });
+        let observed = observed.into_inner().unwrap();
+        let (_, groups) = replay(&tree, compat, "main.cpp", &observed);
+        assert!(groups.is_empty(), "{compat}: {groups:?}");
+        let (_, groups) = replay_defining(&tree, compat, "main.cpp", &["NO_G"], &observed);
+        assert!(!groups.is_empty(), "{compat}: reads `moved_fn` but not the guard");
     }
 }

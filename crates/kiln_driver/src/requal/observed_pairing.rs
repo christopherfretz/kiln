@@ -282,6 +282,10 @@ impl DirectiveLink {
     }
 }
 
+/// A directive of the session, its site and, for a written one, the
+/// observation it needs.
+type SessionDirective = (DirectiveLink, Site, Option<(Site, Needed)>);
+
 /// A [`DirectiveLink`] being planned: its group and, for a written
 /// directive, the observation it needs when the group pairs anything.
 struct LinkPlan {
@@ -533,7 +537,7 @@ impl Planner<'_, '_, '_> {
         &self,
         lookup: &NamespaceLookupAt<'_, '_>,
         input: &PairingInput<'_, '_>,
-    ) -> Result<Vec<(DirectiveLink, Site, Option<(Site, Needed)>)>, SplitSegmentRefusal> {
+    ) -> Result<Vec<SessionDirective>, SplitSegmentRefusal> {
         let (ast, sm) = (self.session.ast, self.session.sm);
         let link = |id, at: Loc, own, file_scope| DirectiveLink {
             id,
@@ -542,7 +546,7 @@ impl Planner<'_, '_, '_> {
             file_scope,
             linked: HashSet::new(),
         };
-        let mut out: Vec<(DirectiveLink, Site, Option<(Site, Needed)>)> = Vec::new();
+        let mut out: Vec<SessionDirective> = Vec::new();
         for (index, directive) in input.directives.iter().enumerate() {
             let site = self.site_or(directive.at, None, None)?;
             let file_scope = directive.opening == ast.tu;
@@ -750,7 +754,8 @@ fn observe_needed(
 /// lookup starts from) or names a declaration with a declaration inside it
 /// (the cuts decide the namespace that declaration lands in, and so the
 /// spelling that names it). It relies on a directive when the directive
-/// comes before it and can serve one of its lookups ([`serves`]). The
+/// comes before it and can serve one of its lookups ([`lookup_names`],
+/// [`DirectiveLink::read_by`]). The
 /// session certifies the respelling of such a reference, or its spelling as
 /// written, only on those cuts and directives. A reference that relies on
 /// one and cannot be observed refuses the session.
@@ -801,24 +806,24 @@ fn observe_references(
                 }
             }
         }
-        let mut served: Vec<usize> = Vec::new();
+        let mut through: Vec<usize> = Vec::new();
         if links.iter().any(|plan| plan.link.precedes(sm, at))
             && let Some(names) = lookup_names(ast, sm, row, entry)
         {
             for (index, plan) in links.iter().enumerate() {
                 let link = &plan.link;
-                let serves = link.precedes(sm, at)
+                let reads = link.precedes(sm, at)
                     && link.read_by(&names).iter().any(|&name| {
                         *supplies.entry((link.id, name)).or_insert_with(|| {
                             lookup.split_directive_supplies(link.id, name).unwrap_or(true)
                         })
                     });
-                if serves {
-                    served.push(index);
+                if reads {
+                    through.push(index);
                 }
             }
         }
-        if relies.is_empty() && served.is_empty() {
+        if relies.is_empty() && through.is_empty() {
             continue;
         }
         let refuse = || refuse_at(Some(at), None, entry.entity);
@@ -827,7 +832,7 @@ fn observe_references(
         for index in relies {
             groups[index].add(site, ObservedPairRole::Dependent, Some(at));
         }
-        for index in served {
+        for index in through {
             let plan = &mut links[index];
             groups[plan.group].add(site, ObservedPairRole::Dependent, Some(at));
             plan.link.linked.insert(site);
