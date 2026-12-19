@@ -4034,6 +4034,75 @@ mod tests {
         }
     }
 
+    /// spec/ast.md §18.12.10 (b) (WP-5450): the formed-type record is
+    /// written only for rows of a role that carries a template-id, a second
+    /// write replaces the first, an in-place write to the row answers
+    /// `Dependent` (never a key, never "no template-id"), a rollback drops
+    /// the rows after the mark and the classes declared after it, and a
+    /// snapshot round trips and is validated.
+    #[test]
+    fn formed_records_follow_rollback_drop_and_validate() {
+        use crate::written_refs::FormedType as F;
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let later = DeclId::new(tu.index() + 1);
+        let decls = ast.decls.len();
+        let refs = &mut ast.written_refs;
+        let tmpl = WrittenRef { role: RefRole::Template, ..entry(RefQualifier::NONE) };
+        refs.note_formed(WrittenRefId::from_index(0), F::Class(tu));
+        assert!(refs.formed_mem_row().is_none());
+        refs.set_on(true);
+        let expr = refs.push(entry(RefQualifier::NONE)).unwrap();
+        let [a, b, c, d] = [(); 4].map(|()| refs.push(tmpl).unwrap());
+        refs.note_formed(expr, F::Class(tu));
+        assert_eq!(refs.formed(expr), None, "an expression row carries no template-id");
+        refs.note_formed(a, F::Class(tu));
+        refs.note_formed(b, F::Dependent);
+        refs.note_formed(c, F::Failed);
+        refs.note_formed(d, F::Failed);
+        refs.note_formed(d, F::NoClass);
+        let all = |r: &WrittenRefs| r.formed_rows().collect::<Vec<_>>();
+        let want = [(a, F::Class(tu)), (b, F::Dependent), (c, F::Failed), (d, F::NoClass)];
+        assert_eq!(all(refs), want);
+        assert_eq!(refs.formed_mem_row().unwrap().count, 4);
+
+        let section = refs.section();
+        let restored = WrittenRefs::from_section(section.clone(), true).unwrap();
+        assert_eq!(all(&restored), want);
+        let check_bad = |why: &str, corrupt: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = section.clone();
+            corrupt(&mut bad);
+            assert!(WrittenRefs::from_section(bad, true).is_err(), "accepted: {why}");
+        };
+        check_bad("a bit past the rows", &|s| s.formed_rows[0] |= 1 << 40);
+        check_bad("a trailing zero word", &|s| s.formed_rows.push(0));
+        check_bad("a bit on a row of another role", &|s| s.formed_rows[0] |= 1);
+        check_bad("a class on an unmarked row", &|s| s.formed_classes.insert(0, (expr, tu)));
+        check_bad("a reason on a class row", &|s| s.formed_reasons.insert(0, (a, 0)));
+        check_bad("an unknown reason", &|s| s.formed_reasons[0].1 = 7);
+        check_bad("reasons out of order", &|s| s.formed_reasons.swap(0, 1));
+
+        // The drop path: an in-place write to the row.
+        refs.set_target(a, Some(tu), None, 0);
+        assert_eq!(refs.formed(a), Some(F::Dependent));
+        refs.note_formed(a, F::Class(tu));
+        refs.set_role(a, RefRole::Base);
+        assert_eq!(refs.formed(a), Some(F::Class(tu)), "a base keeps the record");
+
+        // Rollback: rows after the mark, and classes declared after it.
+        let mark = refs.mark(decls);
+        let e = refs.push(tmpl).unwrap();
+        refs.note_formed(e, F::Class(tu));
+        refs.note_formed(a, F::Class(later));
+        refs.truncate(mark);
+        assert_eq!(refs.formed(a), Some(F::Dependent), "a class declared after the mark");
+        assert_eq!(refs.formed(d), Some(F::NoClass));
+        let e2 = refs.push(entry(RefQualifier::NONE)).unwrap();
+        assert_eq!(e2, e);
+        assert_eq!(refs.formed(e2), None, "a stale record after rollback");
+        assert!(WrittenRefs::from_section(refs.section(), true).is_ok());
+    }
+
     #[test]
     fn dtor_companions_round_trip_and_validate() {
         let mut t = WrittenRefs::default();

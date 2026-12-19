@@ -11,8 +11,8 @@ use kiln_ast::written_refs::{FormedType, RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    AliasTarget, IdentityTarget, NamespaceRename, NoIdentityTarget, NoKeyReason, RowKeys,
-    WrittenRefKeys, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
+    AliasTarget, FormedKey, IdentityTarget, NamespaceRename, NoIdentityTarget, NoKeyReason,
+    RowKeys, WrittenRefKeys, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
     written_ref_keys,
 };
 use kiln_source::fx::FxHashSet;
@@ -106,6 +106,7 @@ fn keys(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> WrittenRe
             continue;
         };
         formed += 1;
+        assert!(ast.written_refs.get(id).role.supports_formed());
         match f {
             FormedType::Class(d) => {
                 anchors.insert(if ast.shadow_using(d).is_some() { d } else { ast.entity_key(d) });
@@ -951,12 +952,17 @@ fn target_closures(source: &str) -> (Vec<Answer>, Vec<StreamAbi>) {
 /// first `[]{ return 1; }` of `source`: the pattern's and each
 /// instantiation's, sorted.
 fn target_closure_keys(source: &str) -> Vec<Answer> {
+    closure_keys_at(source, "[]{ return 1; }")
+}
+
+/// [`target_closure_keys`] for the lambda-expression `target`.
+fn closure_keys_at(source: &str, target: &str) -> Vec<Answer> {
     let dir = scratch("wrk-closures");
     let src = dir.join("closures.cpp");
     std::fs::write(&src, source).unwrap();
     parse(&src, |fe| {
         let ast = fe.ast;
-        let at = source.find("[]{ return 1; }").expect("a target lambda") as u32;
+        let at = source.find(target).expect("a target lambda") as u32;
         let main = fe.main_file.unwrap();
         let mut keys: Vec<Answer> = ast
             .decls
@@ -1310,7 +1316,66 @@ fn measure_a_large_unit() {
         );
         eprintln!("{reasons:#?}");
         measure_targets(fe, &k, elapsed);
+        measure_formed(fe, &k);
     });
+}
+
+/// The formed-type part of [`measure_a_large_unit`] (WP-5450): the
+/// record's rows and bytes, the answers, and the encoder runs and pool
+/// keys the formed classes add.
+fn measure_formed(fe: &FrontEnd<'_, '_>, k: &WrittenRefKeys) {
+    let ast = fe.ast;
+    let mem = ast.written_refs.formed_mem_row();
+    let mut answers = std::collections::BTreeMap::<String, usize>::new();
+    for f in &k.formed {
+        let name = match f.key {
+            Ok(_) => "key".to_owned(),
+            Err(e) => format!("{e:?}"),
+        };
+        *answers.entry(name).or_default() += 1;
+    }
+    let mut anchors = FxHashSet::default();
+    for (_, r) in ast.written_refs.iter() {
+        for d in [r.entity, r.found].into_iter().flatten() {
+            anchors.insert(if ast.shadow_using(d).is_some() { d } else { ast.entity_key(d) });
+        }
+        if let Some(Ok(IdentityTarget::Aliased(t) | IdentityTarget::Template(t))) =
+            r.entity.map(|d| decl_identity_target(ast, d))
+        {
+            anchors.insert(if ast.shadow_using(t).is_some() { t } else { ast.entity_key(t) });
+        }
+    }
+    let start = std::time::Instant::now();
+    let mut added = FxHashSet::default();
+    let mut added_bytes = 0usize;
+    for (_, f) in ast.written_refs.formed_rows() {
+        let FormedType::Class(d) = f else { continue };
+        let anchor = if ast.shadow_using(d).is_some() { d } else { ast.entity_key(d) };
+        if !anchors.contains(&anchor) && added.insert(anchor) {
+            added_bytes += decl_identity_key(ast, fe.sm, d, None).map_or(0, |b| b.len());
+        }
+    }
+    let formed_pass = start.elapsed();
+    let classes =
+        ast.written_refs.formed_rows().filter(|(_, f)| matches!(f, FormedType::Class(_))).count();
+    eprintln!(
+        "formed rows {} (classes {classes}) record {:?} live bytes, {:?} reserved; \
+         added encoder runs {} added key bytes {added_bytes} formed encoding {formed_pass:?} \
+         side vector bytes {} ({} per entry)",
+        k.formed.len(),
+        mem.as_ref().map(|m| m.live_bytes),
+        mem.as_ref().map(|m| m.reserved_bytes),
+        added.len(),
+        k.formed.len() * size_of::<FormedKey>(),
+        size_of::<FormedKey>(),
+    );
+    eprintln!("{answers:#?}");
+    let mut roles = std::collections::BTreeMap::<String, [usize; 2]>::new();
+    for f in &k.formed {
+        let e = roles.entry(format!("{:?}", ast.written_refs.get(f.row).role)).or_default();
+        e[usize::from(f.key.is_ok())] += 1;
+    }
+    eprintln!("by role [no key, key]: {roles:#?}");
 }
 
 /// The alias-target part of [`measure_a_large_unit`].
@@ -1646,12 +1711,20 @@ void use() { S<int>().f(); }",
 ];
 
 /// The in-tree mangling and codegen tests of closures (`tests/mangle/*lambda*`,
-/// `tests/codegen/lambda*`) with their `//@ args:`; a test needing a PCH is
-/// left out.
+/// `tests/codegen/lambda*`) and the conformance tests of lambda-expressions
+/// (`tests/conformance/expr.prim.lambda*/`, WP-5450) with their `//@ std:`
+/// and `//@ args:`; a test needing a PCH, a module or another unit is left
+/// out.
 fn lambda_test_files() -> Vec<(String, Vec<String>, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let mut out = Vec::new();
-    for (dir, wanted) in [("mangle", "lambda"), ("codegen", "lambda")] {
+    for (dir, wanted) in [
+        ("mangle", "lambda"),
+        ("codegen", "lambda"),
+        ("conformance/expr.prim.lambda", ""),
+        ("conformance/expr.prim.lambda.capture", ""),
+        ("conformance/expr.prim.lambda.closure", ""),
+    ] {
         let mut files: Vec<_> = std::fs::read_dir(root.join(dir))
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -1668,13 +1741,20 @@ fn lambda_test_files() -> Vec<(String, Vec<String>, String)> {
         files.sort();
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
-            if source.contains("//@ pch:") {
+            if ["//@ pch:", "//@ module", "//@ unit", "//@ clang-unit"]
+                .iter()
+                .any(|d| source.contains(d))
+            {
                 continue;
             }
             let args = source
                 .lines()
-                .filter_map(|l| l.strip_prefix("//@ args:"))
-                .flat_map(|a| a.split_whitespace().map(str::to_owned))
+                .filter_map(|l| {
+                    l.strip_prefix("//@ args:")
+                        .map(str::to_owned)
+                        .or_else(|| Some(format!("-std={}", l.strip_prefix("//@ std:")?.trim())))
+                })
+                .flat_map(|a| a.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
                 .collect();
             out.push((path.to_str().unwrap().to_owned(), args, source));
         }
@@ -1725,9 +1805,15 @@ fn closure_keys_determine_the_abi_name() {
         args.push(src.to_str().unwrap().to_owned());
         let mut opts = FrontEndOptions::default();
         opts.written_refs = true;
-        let report = run_front_end("kiln++", &args, opts, |fe| closure_probes(fe, source)).unwrap();
-        // Every in-tree source parses; a test file with errors here (it
-        // needs other flags or inputs) is left out.
+        // Every in-tree source parses; a test file the entry refuses or
+        // with errors here (it needs other flags or inputs) is left out.
+        let report = match run_front_end("kiln++", &args, opts, |fe| closure_probes(fe, source)) {
+            Ok(report) => report,
+            Err(e) => {
+                assert!(i >= in_tree, "{name}: {e:?}");
+                continue;
+            }
+        };
         assert!(i >= in_tree || report.errors == 0, "{name}: {:?}", report.first_error);
         let Some(probes) = report.value.filter(|_| report.errors == 0) else { continue };
         files += 1;
@@ -1876,6 +1962,8 @@ fn key_digest_dump() {
     jobs.extend(
         std::fs::read_to_string(files).unwrap().lines().map(|f| (f.to_owned(), Vec::new())),
     );
+    // The in-tree closure tests, conformance lambda files included (WP-5450).
+    jobs.extend(lambda_test_files().into_iter().map(|(f, args, _)| (f, args)));
     let mut text = String::new();
     let (mut parsed, mut skipped) = (0usize, 0usize);
     for (file, flags) in jobs {
@@ -1930,4 +2018,896 @@ fn key_digest_dump() {
     }
     std::fs::write(out, text).unwrap();
     eprintln!("digest: {parsed} parsed, {skipped} skipped");
+}
+
+// ---------------------------------------------------------------------------
+// Formed types of class and alias template-ids (spec/ast.md §18.12.10 (b),
+// WP-5450).
+
+/// The formed answer of the row of `role` at `name` in `marker`.
+fn formed_at(
+    fe: &FrontEnd<'_, '_>,
+    keys: &WrittenRefKeys,
+    source: &str,
+    marker: &str,
+    name: &str,
+    role: RefRole,
+) -> Answer {
+    keys.bytes(keys.formed(row_at(fe, source, marker, name, role))).map(Box::from)
+}
+
+/// The key of the class (through pointers) of each non-dependent
+/// declaration named `var` whose name is on `marker`'s line: the pattern's
+/// and every instantiation's, in arena order.
+fn class_keys_of(fe: &FrontEnd<'_, '_>, source: &str, marker: &str, var: &str) -> Vec<Answer> {
+    let ast = fe.ast;
+    let types = &ast.types;
+    let at = source.find(marker).unwrap_or_else(|| panic!("{marker}"));
+    let lo = source[..at].rfind('\n').map_or(0, |i| i + 1) as u32;
+    let hi = source[at..].find('\n').map_or(source.len(), |i| at + i) as u32;
+    let main = fe.main_file.unwrap();
+    let mut out = Vec::new();
+    for d in ast.decls.ids() {
+        let n = ast.decls.get(d);
+        let named = n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == var);
+        let Some(ty) = n.ty().filter(|_| named) else { continue };
+        let Some((file, off)) = fe.sm.offset_of(n.loc()) else { continue };
+        if file != main || off < lo || off >= hi {
+            continue;
+        }
+        let mut t = ty;
+        while let Some(p) = types.pointee(t) {
+            t = p;
+        }
+        if types.is_dependent(t) {
+            continue;
+        }
+        let class = types.as_record(t).or_else(|| types.as_enum(t)).expect("a class type");
+        out.push(decl_identity_key_or_reason(ast, fe.sm, class, None).map_err(NoKeyReason::from));
+    }
+    out
+}
+
+const FORMED: &str = r"
+namespace n {
+template <class T, class D = int> struct V { void h(); static int k; };
+template <int N> struct A {};
+template <class T> using W = V<T>;
+template <class T> using WW = W<T>;
+template <class T, class D = int> using WD = V<T, D>;
+template <class T> using P = T*;
+template <class... T> struct Pk {};
+template <class... T> using PkA = Pk<T...>;
+template <template <class, class> class TT> struct H { TT<int, int> x; };
+enum class E {};
+template <class T> using En = E;
+}
+using VI = n::V<int>;
+n::V<int> d1;
+n::V<long> d2;
+n::V<int, int> d3;
+n::W<int> d4;
+n::WW<int> d5;
+n::WD<int> d6;
+n::WD<int, int> d7;
+VI d8;
+n::A<1 + 1> a1;
+n::A<2> a2;
+n::Pk<int, long> p1;
+n::PkA<int, long> p2;
+n::H<n::V> h1;
+n::En<int> e1;
+n::P<int> q1;
+n::V<int>* inc;
+int k1 = n::V<int>::k;
+";
+
+/// A template-id's formed key is the specialization's own key, the key of
+/// its declaration's type, and the alias target of `using VI = V<int>;`
+/// (spec/ast.md §18.12.10 (b)); `V<int>` and `V<long>` differ. Twin: the
+/// entity key stays the template's.
+#[test]
+fn formed_keys_are_the_specialization_keys() {
+    let dir = scratch("wrk-formed");
+    let src = dir.join("formed.cpp");
+    let s = FORMED;
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let at = |marker, name, role| formed_at(fe, &k, s, marker, name, role);
+        let own = |marker, var| {
+            let keys = class_keys_of(fe, s, marker, var);
+            assert_eq!(keys.len(), 1, "{marker}");
+            keys[0].clone()
+        };
+        let vi = at("n::V<int> d1", "V", RefRole::Template);
+        assert!(vi.is_ok());
+        assert_eq!(vi, own("n::V<int> d1", "d1"));
+        let vl = at("n::V<long> d2", "V", RefRole::Template);
+        assert_eq!(vl, own("n::V<long> d2", "d2"));
+        assert_ne!(vi, vl);
+        let target = k.target(row_at(fe, s, "VI d8", "VI", RefRole::Type)).unwrap();
+        assert_eq!(k.bytes(target.key).map(Box::from), vi);
+        assert_eq!(at("n::V<int>::k", "V", RefRole::Nns), vi);
+        assert_eq!(
+            at("n::A<1 + 1>", "A", RefRole::Template),
+            at("n::A<2>", "A", RefRole::Template)
+        );
+        assert_eq!(at("n::A<2>", "A", RefRole::Template), own("n::A<2>", "a2"));
+        let p1 = at("n::Pk<int, long>", "Pk", RefRole::Template);
+        assert!(p1.is_ok());
+        assert_eq!(p1, at("n::PkA<int, long>", "PkA", RefRole::Template));
+        assert_eq!(at("n::H<n::V>", "H", RefRole::Template), own("n::H<n::V>", "h1"));
+        assert_eq!(at("n::En<int>", "En", RefRole::Template), own("n::En<int>", "e1"));
+        // The twin: the row's entity is the template, one key for both.
+        let entity = |marker| key_at(fe, &k, s, marker, "V", RefRole::Template).entity;
+        assert_eq!(entity("n::V<int> d1"), entity("n::V<long> d2"));
+        assert_ne!(k.bytes(entity("n::V<int> d1")).map(Box::from), vi);
+    });
+}
+
+/// Client requirement (1): one specialization written directly, through
+/// alias templates (an alias of an alias, an alias with a default) and
+/// through default arguments has the same formed key bytes. Twin: another
+/// argument written each way has another key.
+#[test]
+fn formed_is_one_key_direct_through_an_alias_and_through_default_arguments() {
+    let dir = scratch("wrk-formed-one");
+    let src = dir.join("one.cpp");
+    let s = FORMED;
+    std::fs::write(&src, s).unwrap();
+    let twin = FORMED.replace("<int>", "<char>").replace("<int, int>", "<char, int>");
+    let tw = dir.join("twin.cpp");
+    std::fs::write(&tw, &twin).unwrap();
+    let ways = |fe: &FrontEnd<'_, '_>, s: &str| {
+        let k = keys(fe, None);
+        let at = |var: &str, name: &str| {
+            // The line declaring `var`, from its start.
+            let end = s.find(&format!(" {var};")).unwrap();
+            let start = s[..end].rfind('\n').unwrap() + 1;
+            formed_at(fe, &k, s, &s[start..end], name, RefRole::Template)
+        };
+        let ways = [
+            at("d1", "V"),
+            at("d3", "V"),
+            at("d4", "W"),
+            at("d5", "WW"),
+            at("d6", "WD"),
+            at("d7", "WD"),
+        ];
+        assert!(ways[0].is_ok());
+        assert!(ways.iter().all(|w| *w == ways[0]), "{ways:?}");
+        ways[0].clone()
+    };
+    let int = parse(&src, |fe| ways(fe, s));
+    let char_ = parse(&tw, |fe| ways(fe, &twin));
+    assert_ne!(int, char_);
+}
+
+const FAILS: &str = r"
+namespace n { template <class T> struct V {}; template <class T> struct R { struct X {}; }; }
+using namespace n;
+n::V<1> f1;
+V<1> f2;
+template <class T> struct G {
+  n::V<T> g1;
+  typename n::R<T>::X g2;
+};
+n::V<int> ok;
+";
+
+/// Client requirement (2): a failed formation and a dependent template-id
+/// answer `FormedFailed` and `FormedDependent`, never a key and never
+/// `NotTemplateId`, and a row that is no template-id answers
+/// `NotTemplateId`. Twin: the valid template-id has a key.
+#[test]
+fn failed_and_dependent_never_collapse_into_a_key_or_not_template_id() {
+    use NoKeyReason as R;
+    let dir = scratch("wrk-formed-fail");
+    let src = dir.join("fail.cpp");
+    let s = FAILS;
+    std::fs::write(&src, s).unwrap();
+    run(&src, &[], true, |fe| {
+        let k = keys(fe, None);
+        let rows = |marker: &str, name: &str| {
+            let at = s.find(marker).unwrap() + marker.find(name).unwrap();
+            let lo = fe.sm.loc(fe.main_file.unwrap(), at as u32);
+            fe.ast
+                .written_refs
+                .iter()
+                .filter(|(_, r)| r.range.lo == lo)
+                .map(|(id, _)| k.formed(id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows("n::V<1> f1", "V"), [Err(R::FormedFailed)]);
+        assert_eq!(rows("V<1> f2", "V"), [Err(R::FormedFailed)]);
+        assert_eq!(rows("n::V<T> g1", "V"), [Err(R::FormedDependent)]);
+        assert_eq!(rows("n::R<T>::X", "R"), [Err(R::FormedDependent)]);
+        assert_eq!(rows("n::R<T>::X", "X"), [Err(R::NotTemplateId)]);
+        assert_eq!(rows("n::V<1> f1", "n"), [Err(R::NotTemplateId)]);
+        assert!(rows("n::V<int> ok", "V")[0].is_ok());
+    });
+}
+
+const REASONS_FORMED: &str = r"
+namespace n { template <class T> struct V {}; template <class T> using P = T*; }
+namespace { struct Hidden {}; }
+n::P<int> nc;
+n::V<Hidden> hid;
+void f() {
+  struct Local {};
+  n::V<Local> loc;
+  n::V<int> keyed;
+}
+template <class T> struct D { n::V<T> dep; };
+";
+
+/// Each formed reason, and the encoder's reasons passed through for a
+/// formed class (spec/ast.md §18.12.10 (b)). Twin: `n::V<int>` keys.
+#[test]
+fn each_formed_reason_names_its_class() {
+    use NoKeyReason as R;
+    let dir = scratch("wrk-formed-reasons");
+    let src = dir.join("reasons.cpp");
+    let s = REASONS_FORMED;
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let at = |marker, name| formed_at(fe, &k, s, marker, name, RefRole::Template);
+        assert_eq!(at("n::P<int> nc", "P"), Err(R::FormedNoClass));
+        assert_eq!(at("n::V<Hidden>", "V"), Err(R::UnnamedNamespace));
+        assert_eq!(at("n::V<Local>", "V"), Err(R::Local));
+        assert_eq!(at("n::V<T> dep", "V"), Err(R::FormedDependent));
+        assert!(at("n::V<int> keyed", "V").is_ok());
+        let not = k.formed(row_at(fe, s, "n::V<Hidden>", "Hidden", RefRole::Type));
+        assert_eq!(not, Err(R::NotTemplateId));
+    });
+}
+
+const ROLES: &str = r"
+namespace n {
+template <class T> struct V { V(); ~V(); static int k; };
+template <class T> struct V<T*> {};
+}
+template <> struct n::V<char> { V(); ~V(); };
+template struct n::V<short>;
+struct B : n::V<int> {
+  B() : n::V<int>() {}
+  friend class n::V<long>;
+};
+struct n::V<unsigned>* er;
+void kill(n::V<int>* p) { p->~V<int>(); p->~V(); }
+int q = n::V<int>::k;
+";
+
+/// Every role that carries a class template-id (STEP 0): base-specifier,
+/// mem-initializer-id, friend (elaborated), explicit specialization and
+/// explicit instantiation heads, an elaborated reference, a qualifier and
+/// a destructor name. A partial specialization's head is dependent. Twin:
+/// a destructor name without arguments is no template-id.
+#[test]
+fn formed_keys_in_every_role() {
+    use NoKeyReason as R;
+    let dir = scratch("wrk-formed-roles");
+    let src = dir.join("roles.cpp");
+    let s = ROLES;
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let at = |marker, name, role| formed_at(fe, &k, s, marker, name, role);
+        let int = at("int q = n::V<int>::k", "V", RefRole::Nns);
+        assert!(int.is_ok());
+        assert_eq!(at("struct B : n::V<int>", "V", RefRole::Base), int);
+        assert_eq!(at(": n::V<int>() {}", "V", RefRole::MemInit), int);
+        assert_eq!(at("kill(n::V<int>* p)", "V", RefRole::Template), int);
+        assert_eq!(at("p->~V<int>()", "V", RefRole::Type), int);
+        let own = |marker, role| {
+            let f = at(marker, "V", role);
+            assert!(f.is_ok(), "{marker}: {f:?}");
+            f
+        };
+        assert_eq!(int, class_keys_of(fe, s, "kill(n::V<int>* p)", "p")[0]);
+        let long = own("friend class n::V<long>", RefRole::Elaborated);
+        let char_ = own("struct n::V<char> {", RefRole::SpecTarget);
+        let short = own("struct n::V<short>;", RefRole::SpecTarget);
+        let unsigned = own("struct n::V<unsigned>* er", RefRole::Template);
+        assert_eq!(unsigned, class_keys_of(fe, s, "n::V<unsigned>* er", "er")[0]);
+        let all = [&int, &long, &char_, &short, &unsigned];
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[i + 1..].iter().all(|b| a != b));
+        }
+        assert_eq!(at("struct V<T*>", "V", RefRole::SpecTarget), Err(R::FormedDependent));
+        assert_eq!(at("p->~V()", "V", RefRole::Type), Err(R::NotTemplateId));
+    });
+}
+
+/// Forming `V<int>` for `V<int>* p;` declares the specialization; neither
+/// the record nor the query defines it (spec/ast.md §18.12.10 (b)). Twin:
+/// `V<int> v;` defines it, with the same key.
+#[test]
+fn an_incomplete_specialization_has_a_key_and_stays_incomplete() {
+    let dir = scratch("wrk-formed-incomplete");
+    let src = dir.join("inc.cpp");
+    let s = "namespace n { template <class T> struct V { T t; }; }\nn::V<int>* p;\n";
+    std::fs::write(&src, s).unwrap();
+    let twin = format!("{s}n::V<int> v;\n");
+    let tw = dir.join("twin.cpp");
+    std::fs::write(&tw, &twin).unwrap();
+    let check = |fe: &FrontEnd<'_, '_>, s: &str, defined: bool| {
+        let k = keys(fe, None);
+        let id = row_at(fe, s, "n::V<int>* p", "V", RefRole::Template);
+        let Some(FormedType::Class(spec)) = fe.ast.written_refs.formed(id) else {
+            panic!("no class formed")
+        };
+        assert_eq!(fe.ast.definition_unaudited(spec).is_some(), defined);
+        let key: Answer = k.bytes(k.formed(id)).map(Box::from);
+        assert!(key.is_ok());
+        assert_eq!(fe.ast.definition_unaudited(spec).is_some(), defined, "the query defined it");
+        key
+    };
+    let a = parse(&src, |fe| check(fe, s, false));
+    let b = parse(&tw, |fe| check(fe, &twin, true));
+    assert_eq!(a, b);
+}
+
+/// A template-id in a template body (the probe shapes of WP-5450): one
+/// that is non-dependent at the definition has the key of the class every
+/// instantiation's declaration at that site has; one an instantiation can
+/// form differently answers `FormedDependent` (fail closed). Twin: the
+/// dependent shapes' instantiations do differ.
+#[test]
+fn body_template_ids_match_every_instantiation_or_are_dependent() {
+    use NoKeyReason as R;
+    let dir = scratch("wrk-formed-inst");
+    let src = dir.join("inst.cpp");
+    let s = BODY_SHAPES;
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let at = |marker, name, role| formed_at(fe, &k, s, marker, name, role);
+        // (marker, template name, role, declared name, declarations: the
+        // pattern's when non-dependent, and each instantiation's).
+        let keyed: &[(&str, &str, RefRole, &str, usize)] = &[
+            ("n::A<k> a2", "A", RefRole::Template, "a2", 3),
+            ("n::V<int, X> a3", "V", RefRole::Template, "a3", 3),
+            ("AA<> a4", "AA", RefRole::Template, "a4", 3),
+            ("TrT<char> b1", "TrT", RefRole::Template, "b1", 3),
+            ("n::V<double>* d1", "V", RefRole::Template, "d1", 2),
+            ("n::V<int*>* d3", "V", RefRole::Template, "d3", 2),
+            ("n::V<int> e1", "V", RefRole::Template, "e1", 3),
+            ("n::V<float>* f1", "V", RefRole::Template, "f1", 2),
+            ("Ign<T> g1", "Ign", RefRole::Template, "g1", 2),
+            ("n::A<sizeof(int)> g3", "A", RefRole::Template, "g3", 2),
+        ];
+        for &(marker, name, role, var, n) in keyed {
+            let formed = at(marker, name, role);
+            assert!(formed.is_ok(), "{marker}: {formed:?}");
+            let decls = class_keys_of(fe, s, marker, var);
+            assert_eq!(decls.len(), n, "{marker}");
+            assert!(decls.iter().all(|d| *d == formed), "{marker}: {decls:?}");
+        }
+        // The dependent shapes, and how many distinct classes their
+        // instantiations formed (at least one shape per kind differs).
+        let dependent: &[(&str, &str, RefRole, &str, usize)] = &[
+            ("In<int> a1", "In", RefRole::Template, "a1", 2),
+            ("n::A<j> a5", "A", RefRole::Template, "a5", 2),
+            ("TrT<T> b2", "TrT", RefRole::Template, "b2", 2),
+            ("M<int> c1", "M", RefRole::Template, "c1", 2),
+            ("template M<int> c2", "M", RefRole::Template, "c2", 2),
+            ("n::V<double, T>* d2", "V", RefRole::Template, "d2", 1),
+            ("Base<T>::template M<int> e2", "Base", RefRole::Nns, "e2", 2),
+            ("Base<T>::template M<int> e2", "M", RefRole::Template, "e2", 2),
+            ("n::V<decltype(sizeof(T))> g2", "V", RefRole::Template, "g2", 1),
+        ];
+        for &(marker, name, role, var, distinct) in dependent {
+            assert_eq!(at(marker, name, role), Err(R::FormedDependent), "{marker}");
+            let decls = class_keys_of(fe, s, marker, var);
+            let set: FxHashSet<&Answer> = decls.iter().collect();
+            assert_eq!(set.len(), distinct, "{marker}: {decls:?}");
+        }
+    });
+}
+
+/// The source of [`body_template_ids_match_every_instantiation_or_are_dependent`].
+const BODY_SHAPES: &str = r"
+namespace n {
+template <class T, class D = int> struct V { int v; };
+template <int N> struct A {};
+}
+// (a) a default argument naming a member of the enclosing template
+template <class T> struct Ea {
+  static constexpr int k = 3;
+  static constexpr int j = sizeof(T);
+  template <class U, int N = k> struct In {};
+  In<int> a1;
+  n::A<k> a2;
+  using X = int;
+  n::V<int, X> a3;
+  template <int N = k> using AA = n::A<N>;
+  AA<> a4;
+  n::A<j> a5;
+};
+Ea<char> ea1;
+Ea<long> ea2;
+// (b) an alias template whose target depends on a later specialization
+template <class T> struct Tr { using type = n::V<int>; };
+template <class T> using TrT = typename Tr<T>::type;
+template <class T> struct Bb {
+  TrT<char> b1;
+  TrT<T> b2;
+};
+template <> struct Tr<short> { using type = n::V<long>; };
+Bb<short> bb1;
+Bb<int> bb2;
+// (c) a member template of the current instantiation
+template <class T> struct Cc {
+  template <class U> struct M { U u; };
+  M<int> c1;
+  typename Cc::template M<int> c2;
+};
+Cc<char> cc1;
+Cc<int> cc2;
+// (d) an explicit or partial specialization declared after the body,
+// before the instantiation
+template <class T> struct Dd {
+  n::V<double>* d1;
+  n::V<int*>* d3;
+  n::V<double, T>* d2;
+};
+template <> struct n::V<double> { long special; };
+namespace n { template <class T> struct V<T*, int> { T* p; }; }
+Dd<int> dd1;
+int dd2 = sizeof(dd1.d1->special) + sizeof(dd1.d3->p);
+// (e) a dependent base
+template <class T> struct Base { template <class U> struct M {}; };
+template <class T> struct Ee : Base<T> {
+  n::V<int> e1;
+  typename Base<T>::template M<int> e2;
+};
+template <> struct Base<int> { template <class U> struct M { int x; }; };
+Ee<int> ee1;
+Ee<long> ee2;
+// (f) a function template body, specialized after the body
+template <class T> void ff() { n::V<float>* f1 = nullptr; (void)f1; }
+template <> struct n::V<float> {};
+template void ff<int>();
+// (g) an alias ignoring its parameter; an instantiation-dependent argument
+template <class T> using Ign = n::V<int>;
+template <class T> struct Gg {
+  Ign<T> g1;
+  n::V<decltype(sizeof(T))> g2;
+  n::A<sizeof(int)> g3;
+};
+Gg<int> gg1;
+";
+
+const TEMPLATE_ARGS: &str = r"
+namespace n {
+template <class T, class D = int> struct V {};
+template <template <class, class> class TT> struct H { TT<int, int> x; };
+template <class T, T... I> struct Seq {};
+}
+n::H<n::V> h1;
+n::V<long> d1;
+__type_pack_element<1, int, n::V<long>> b1;
+__make_integer_seq<n::Seq, int, 2> b2;
+__type_pack_element<0, int> b3;
+template <class... Ts> struct Pg { __type_pack_element<0, Ts...> b4; };
+";
+
+/// A template template argument is no template-id (`NotTemplateId`), the
+/// template-id it is an argument of keys the specialization with it, and a
+/// template template parameter's template-id is dependent. Builtin type
+/// templates key the class they form, or say why there is none
+/// (spec/ast.md §18.12.10 (b)). Twin: `__type_pack_element` picking
+/// `n::V<long>` has the key of `n::V<long>` written directly, and not
+/// `n::V<int>`'s.
+#[test]
+fn formed_keys_of_template_template_arguments_and_builtin_templates() {
+    use NoKeyReason as R;
+    let dir = scratch("wrk-formed-targs");
+    let src = dir.join("targs.cpp");
+    let s = TEMPLATE_ARGS;
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let at = |marker, name| formed_at(fe, &k, s, marker, name, RefRole::Template);
+        let own = |marker, var| class_keys_of(fe, s, marker, var)[0].clone();
+        let h = at("n::H<n::V> h1", "H");
+        assert!(h.is_ok());
+        assert_eq!(h, own("n::H<n::V> h1", "h1"));
+        assert_eq!(at("n::H<n::V> h1", "V"), Err(R::NotTemplateId));
+        assert_eq!(at("TT<int, int> x", "TT"), Err(R::FormedDependent));
+        let long = at("n::V<long> d1", "V");
+        assert!(long.is_ok());
+        let picked = at("__type_pack_element<1, int, n::V<long>> b1", "__type_pack_element");
+        assert_eq!(picked, long);
+        let seq = at("__make_integer_seq<n::Seq, int, 2> b2", "__make_integer_seq");
+        assert!(seq.is_ok());
+        assert_eq!(seq, own("__make_integer_seq<n::Seq, int, 2> b2", "b2"));
+        assert_eq!(
+            at("__type_pack_element<0, int> b3", "__type_pack_element"),
+            Err(R::FormedNoClass)
+        );
+        assert_eq!(
+            at("__type_pack_element<0, Ts...> b4", "__type_pack_element"),
+            Err(R::FormedDependent)
+        );
+    });
+    let twin = s.replace("n::V<long>> b1", "n::V<int>> b1");
+    std::fs::write(&src, &twin).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let at = |marker, name| formed_at(fe, &k, &twin, marker, name, RefRole::Template);
+        let picked = at("__type_pack_element<1, int, n::V<int>> b1", "__type_pack_element");
+        assert!(picked.is_ok());
+        assert_ne!(picked, at("n::V<long> d1", "V"));
+    });
+}
+
+const TENTATIVE: &str = r"
+namespace n { template <class T> struct V { V(); V(int); int h() const; }; }
+int t00 = 0;
+n::V<long> w1;
+n::V<char> w2;
+n::V<short> w3;
+n::V<int> w4;
+void f() {
+  n::V<int>(t01);
+  n::V<long>(t00).h();
+  int r = sizeof(n::V<char>) + sizeof(n::V<short>(1));
+  (void)r;
+}
+";
+
+/// A template-id parsed tentatively (a declaration-or-expression, a
+/// type-id-or-expression), rolled back and parsed again has one row with
+/// one record, the class of the final parse (spec/ast.md §18.12.10 (b)).
+/// Twin: the same template-ids written as plain declarations have the
+/// same keys.
+#[test]
+fn a_rolled_back_tentative_parse_leaves_no_stale_record() {
+    let dir = scratch("wrk-formed-tentative");
+    let src = dir.join("tentative.cpp");
+    let s = TENTATIVE;
+    std::fs::write(&src, s).unwrap();
+    parse(&src, |fe| {
+        let k = keys(fe, None);
+        let main = fe.main_file.unwrap();
+        // Every recorded row is a row of a template-id's name, and no two
+        // rows at one place carry a record.
+        let mut at_place = FxHashSet::default();
+        for (id, r) in fe.ast.written_refs.iter() {
+            if fe.ast.written_refs.formed(id).is_none() {
+                continue;
+            }
+            assert!(r.role.supports_formed(), "{:?}", r.role);
+            assert!(at_place.insert((r.range.lo, r.role)), "two records at one place");
+            let (file, off) = fe.sm.offset_of(r.range.lo).unwrap();
+            if file == main {
+                let text = &s[off as usize..];
+                assert!(text.starts_with("V<"), "{text:.20}");
+            }
+        }
+        let at = |marker, name| formed_at(fe, &k, s, marker, name, RefRole::Template);
+        for (tentative, plain) in [
+            ("n::V<int>(t01)", "n::V<int> w4"),
+            ("n::V<long>(t00).h()", "n::V<long> w1"),
+            ("sizeof(n::V<char>)", "n::V<char> w2"),
+            ("sizeof(n::V<short>(1))", "n::V<short> w3"),
+        ] {
+            let formed = at(tentative, "V");
+            assert!(formed.is_ok(), "{tentative}: {formed:?}");
+            assert_eq!(formed, at(plain, "V"), "{tentative}");
+        }
+    });
+}
+
+/// The template-id rows of the main file from `marker` to the next line
+/// that is a lone `}`, in source order: role, spelling and formed answer.
+fn formed_probe(
+    fe: &FrontEnd<'_, '_>,
+    source: &str,
+    marker: &str,
+    rename: Option<NamespaceRename<'_>>,
+) -> Vec<(RefRole, String, Answer)> {
+    let keys = keys(fe, rename);
+    let main = fe.main_file.unwrap();
+    let start = source.find(marker).unwrap();
+    let stop = (start + source[start..].find("\n}\n").unwrap_or(source.len() - start)) as u32;
+    let start = start as u32;
+    let mut rows: Vec<_> = fe
+        .ast
+        .written_refs
+        .iter()
+        .filter(|&(id, _)| fe.ast.written_refs.formed(id).is_some())
+        .filter_map(|(id, r)| {
+            let (file, at) = fe.sm.offset_of(r.range.lo)?;
+            let (_, end) = fe.sm.offset_of(r.range.hi)?;
+            (file == main && at >= start && at < stop).then_some((at, end, id, r.role))
+        })
+        .collect();
+    rows.sort_unstable_by_key(|&(at, _, id, _)| (at, id));
+    rows.into_iter()
+        .map(|(at, end, id, role)| {
+            let text = source[at as usize..end as usize].to_owned();
+            (role, text, keys.bytes(keys.formed(id)).map(Box::from))
+        })
+        .collect()
+}
+
+/// Formed keys, like the others, depend on the specialization only: edits
+/// before and after, an edited header, reordered includes and a second
+/// command keep them (spec/ast.md §18.12.10). Twin: another argument
+/// changes the key.
+#[test]
+fn formed_keys_survive_unrelated_edits_and_a_second_command() {
+    let dir = scratch("wrk-formed-stable");
+    let (header, other, main) = (dir.join("lib.h"), dir.join("other.h"), dir.join("main.cpp"));
+    std::fs::write(&header, HEADER).unwrap();
+    std::fs::write(&other, OTHER).unwrap();
+    let read = |source: &str| {
+        std::fs::write(&main, source).unwrap();
+        parse(&main, |fe| formed_probe(fe, source, "void probe()", None))
+    };
+    let base = read(MAIN);
+    assert_eq!(base.len(), 2, "{base:#?}");
+    assert!(base.iter().all(|(_, _, k)| k.is_ok()), "{base:#?}");
+    assert_ne!(base[0].2, base[1].2);
+    let before = MAIN.replace(
+        "void probe()",
+        "// A comment.\nnamespace lib { struct Before {}; }\nlib::Box<char> before;\nvoid probe()",
+    );
+    assert_eq!(read(&before), base, "edit before the reference");
+    let after = format!("{MAIN}lib::Box<short> after;\n");
+    assert_eq!(read(&after), base, "edit after the reference");
+    let swapped = MAIN.replace(
+        "#include \"lib.h\"\n#include \"other.h\"",
+        "#include \"other.h\"\n#include \"lib.h\"",
+    );
+    assert_eq!(read(&swapped), base, "reordered includes");
+    std::fs::write(
+        &header,
+        HEADER.replace("namespace lib {\n", "namespace lib {\nstruct Pad {};\nint pad(int);\n"),
+    )
+    .unwrap();
+    assert_eq!(read(MAIN), base, "edit of the header before the declarations");
+    std::fs::write(&header, HEADER).unwrap();
+    let second = format!("#define EXTRA 1\nint unrelated_first;\n{MAIN}");
+    let path = dir.join("second.cpp");
+    std::fs::write(&path, &second).unwrap();
+    let other_command =
+        run(&path, &["-DSECOND=2"], false, |fe| formed_probe(fe, &second, "void probe()", None));
+    assert_eq!(other_command, base, "second command");
+    // The twin: `Box<char>` is another specialization.
+    let changed = read(&MAIN.replace("lib::Box<int> b;", "lib::Box<char> b;"));
+    assert_ne!(changed[0].2, base[0].2);
+    assert_eq!(changed[1], base[1]);
+}
+
+/// `rename` projects formed keys like the others: the pre parse under the
+/// rule gives the post parse's formed keys, through an alias template too.
+/// Twin: without the rule the pre parse's keys differ.
+#[test]
+fn formed_keys_follow_a_moved_namespace_under_rename() {
+    let dir = scratch("wrk-formed-move");
+    let src = dir.join("move.cpp");
+    let pre = PRE.replace(
+        "template <class T> struct Box {};",
+        "template <class T> struct Box {};\ntemplate <class T> using B2 = Box<T>;",
+    ) + "void probe2() { legacy::B2<int> c; legacy::Box<int>* d = &c; (void)d; }\n";
+    let read = |source: &str, rename| {
+        std::fs::write(&src, source).unwrap();
+        parse(&src, |fe| formed_probe(fe, source, "void probe()", rename))
+    };
+    let rename = NamespaceRename { from: &["legacy"], to: &["fresh"] };
+    let projected = read(&pre, Some(rename));
+    assert_eq!(projected.len(), 3, "{projected:#?}");
+    assert!(projected.iter().all(|(_, _, k)| k.is_ok()), "{projected:#?}");
+    assert_eq!(projected[1].2, projected[2].2, "alias and direct spelling");
+    let post = pre.replace("legacy", "fresh");
+    let post_rows = read(&post, None);
+    let keys_of = |rows: &[(RefRole, String, Answer)]| {
+        rows.iter().map(|(role, _, k)| (*role, k.clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(keys_of(&post_rows), keys_of(&projected));
+    let unprojected = read(&pre, None);
+    assert!(unprojected.iter().zip(&projected).all(|(a, b)| a.2 != b.2));
+}
+
+const CARRIED_HEADER: &str = r"
+namespace n {
+template <class T, class D = int> struct V { static int k; };
+template <class T> using W = V<T>;
+template <class T> using P = T*;
+template <class T> struct G { V<T> g; };
+}
+n::V<int> h1;
+n::W<long> h2;
+int hk = n::V<char>::k;
+n::P<int> hp;
+struct HB : n::V<short> {};
+";
+
+/// The record is carried with the table: the snapshot's written-reference
+/// section, restored, gives the formed answers of the parse it was written
+/// from, and a PCH made with the table restores (spec/ast.md §18.10.1).
+/// Twin: the formed rows are there to compare (keyed, dependent and
+/// no-class ones).
+#[test]
+fn formed_records_survive_a_pch() {
+    let dir = scratch("wrk-formed-pch");
+    std::fs::write(dir.join("p.h"), CARRIED_HEADER).unwrap();
+    std::fs::write(dir.join("m.cpp"), "n::V<int> m1;\nn::W<short> m2;\n").unwrap();
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let made = std::process::Command::new(&kilnpp)
+        .args(["-std=c++26", "-fkiln-written-refs", "-x", "c++-header", "p.h", "-o", "p.pch"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    // Per row: file name, offset, role and formed answer.
+    type Formed = Vec<(String, u32, RefRole, Answer)>;
+    let formed_of = |fe: &FrontEnd<'_, '_>, ast: &Ast| -> Formed {
+        let k = written_ref_keys(ast, fe.sm, None);
+        k.formed
+            .iter()
+            .map(|f| {
+                let r = ast.written_refs.get(f.row);
+                let (file, off) = fe.sm.offset_of(r.range.lo).unwrap();
+                let name = fe.sm.file_name(file).rsplit('/').next().unwrap().to_owned();
+                (name, off, r.role, k.bytes(f.key).map(Box::from))
+            })
+            .collect()
+    };
+    // The section a PCH snapshot carries (`Ast::put_written_refs`), read
+    // back into a restored `Ast` as the consumer does.
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.working_directory = Some(dir.clone());
+    let args: Vec<String> =
+        ["-std=c++26", "-fsyntax-only", "-include", "p.h", "m.cpp"].map(str::to_owned).to_vec();
+    let report = run_front_end("kiln++", &args, opts, |fe| {
+        let mut w = kiln_snap::Writer::new();
+        fe.ast.put_written_refs(&mut w);
+        let section = w.into_bytes();
+        let mut restored: Ast = kiln_snap::from_bytes(&kiln_snap::to_bytes(fe.ast)).unwrap();
+        restored
+            .get_written_refs(&mut kiln_snap::Reader::new(&section), (true, false), 0)
+            .expect("the written-reference section");
+        (formed_of(fe, fe.ast), formed_of(fe, &restored))
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    let (plain, carried) = report.value.unwrap();
+    // A consumer recording the table restores the producer's snapshot (the
+    // entry refuses `-include-pch`, so through `kiln++`), formed records
+    // included, rather than replaying the header.
+    let used = std::process::Command::new(&kilnpp)
+        .args([
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-include-pch",
+            "p.pch",
+            "m.cpp",
+        ])
+        .current_dir(&dir)
+        .env("KILN_SNAP_TIMING", "1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&used.stderr);
+    assert!(err.contains("snapshot-timing: restore"), "{err}");
+    assert_eq!(carried, plain);
+    let in_header = |pred: &dyn Fn(&Answer) -> bool| {
+        plain.iter().filter(|(f, _, _, a)| f == "p.h" && pred(a)).count()
+    };
+    assert_eq!(in_header(&|a| a.is_ok()), 4, "{plain:#?}");
+    assert!(in_header(&|a| *a == Err(NoKeyReason::FormedDependent)) >= 2, "{plain:#?}");
+    assert_eq!(in_header(&|a| *a == Err(NoKeyReason::FormedNoClass)), 1, "{plain:#?}");
+}
+
+/// Known limits of closure keys (WP-5445, spec/ast.md §18.12.10 Examples,
+/// K2): a closure written in the noexcept-specifier, trailing
+/// requires-clause or trailing return type of a namespace-scope lambda that
+/// is not numbered (tests/conformance/expr.prim.lambda.capture/
+/// capture-default-lambda-declarator.cpp, lines 10-13) is unnumbered too.
+/// Twin: with the lambda in an inline variable, numbered, the closure in
+/// its noexcept-specifier has a key, and in a generic lambda's
+/// requires-clause or trailing return type the instantiation's closure
+/// answers `Unsupported` (K3) beside the pattern's unnumbered one.
+#[test]
+fn closures_in_an_unnumbered_lambdas_declarator_are_unnumbered() {
+    for (i, (source, target)) in [
+        (
+            "auto v = []() noexcept(([=] { return true; })()) {};\nvoid use() { v(); }",
+            "[=] { return true; }",
+        ),
+        (
+            "auto v = []<class T>(T) requires (([=] { return true; })()) {};\nvoid use() { v(1); }",
+            "[=] { return true; }",
+        ),
+        (
+            "auto v = []<class T>(T) -> decltype([=] { return 1; }()) { return 1; };\nvoid use() { v(1); }",
+            "[=] { return 1; }",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let keys = closure_keys_at(source, target);
+        assert!(!keys.is_empty(), "{source}");
+        assert!(keys.iter().all(|k| *k == UNNUMBERED), "{source}\n{keys:?}");
+        let twin = format!("inline {source}");
+        let keys = closure_keys_at(&twin, target);
+        if i == 0 {
+            assert!(!keys.is_empty() && keys.iter().all(Result::is_ok), "{twin}\n{keys:?}");
+        } else {
+            assert_eq!(
+                keys,
+                [UNNUMBERED, Err(NoKeyReason::Unsupported)],
+                "{twin}\n{keys:?}"
+            );
+        }
+    }
+}
+
+/// Known limits of closure keys (WP-5445, K3): a closure numbered in a
+/// generic call operator's signature, from a default member initializer
+/// (capture-default-lambda-declarator.cpp, line 25) or in a generic
+/// lambda's trailing return type, answers `Unsupported`. Twin: in a
+/// non-generic lambda's trailing return type the closure is unnumbered
+/// (K2), not `Unsupported`.
+#[test]
+fn closures_numbered_in_a_generic_call_operators_signature_are_unsupported() {
+    const UNSUPPORTED: Answer = Err(NoKeyReason::Unsupported);
+    for (source, target) in [
+        (
+            "struct S {\n  int x = 1;\n  int dmi_this = [this]<class T>(T) requires requires { [=] {}; } { return 1; }(1);\n};\nS s;",
+            "[=] {}",
+        ),
+        (
+            "inline auto g = [](auto x) -> decltype([]{ return 1; }()) { return x; };\nint u = g(1);",
+            "[]{ return 1; }",
+        ),
+    ] {
+        let keys = closure_keys_at(source, target);
+        assert!(keys.contains(&UNSUPPORTED), "{source}\n{keys:?}");
+    }
+    let twin =
+        "inline auto g = [](int x) -> decltype([]{ return 1; }()) { return x; };\nint u = g(1);";
+    assert_eq!(closure_keys_at(twin, "[]{ return 1; }"), [UNNUMBERED], "{twin}");
+}
+
+/// The source of
+/// [`closures_numbered_in_an_alias_deduction_guide_are_unsupported`]
+/// (tests/conformance/over.match.class.deduct/
+/// p3-alias-lambda-template-argument.cpp).
+const ALIAS_CTAD_LAMBDA: &str = "template <class T, auto V> struct A {
+  A() {}
+  A(T) {}
+};
+template <class T> using AT = A<T, [] {}>;
+AT<int> a;
+AT b = a;
+AT c = 1;
+template <class T> using AV = A<T, [] { return 1; }()>;
+AV e = 2L;
+";
+
+/// Known limits of closure keys (WP-5445, K3): closures numbered in a
+/// deduction guide's signature during alias CTAD answer `Unsupported`.
+/// Twin: without the CTAD uses no closure there does.
+#[test]
+fn closures_numbered_in_an_alias_deduction_guide_are_unsupported() {
+    const UNSUPPORTED: Answer = Err(NoKeyReason::Unsupported);
+    for target in ["[] {}", "[] { return 1; }"] {
+        let keys = closure_keys_at(ALIAS_CTAD_LAMBDA, target);
+        assert!(keys.contains(&UNSUPPORTED), "{target}\n{keys:?}");
+        let twin = ALIAS_CTAD_LAMBDA
+            .replace("AT b = a;\nAT c = 1;\n", "")
+            .replace("AV e = 2L;\n", "A<long, 1> e = 2L;\n");
+        let keys = closure_keys_at(&twin, target);
+        assert!(!keys.contains(&UNSUPPORTED), "{target} (no CTAD)\n{keys:?}");
+    }
 }

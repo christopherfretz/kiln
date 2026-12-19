@@ -5351,6 +5351,18 @@ record of its written declaration. The entry must have role `redecl`,
 increasing. The writer requires replay when it cannot carry the exact
 declaration. The reader attaches each link to its imported entry.
 
+Since WP-5450, `formed` follows `declared` (and precedes
+`proto_params`): the formed-type record of class and alias template-id
+entries (spec/ast.md §18.12.10, "Formed types"), one `(entry, kind,
+decl)` row per marked entry, strictly increasing by entry. `kind` is `0`
+a class or enumeration, `decl` its declaration record; `1` dependent, `2`
+no class, `3` failed, each with `decl == NONE`. A formed class the image
+does not carry as a record is written `1` (dependent, fail closed). The
+reader validates the order, the kind, `decl` in range for kind `0`, and
+an entry whose role carries a template-id (`RefRole::supports_formed`),
+and records each row on its imported entry (`WrittenRefs::note_formed`).
+The image version is bumped for it at landing.
+
 Since WP-4702 (`IMAGE_VERSION = 170`), `proto_params` follows `declared`.
 Each record carries a function-prototype `ParmVar` of the unit
 (`ctx`, canonical non-`ParmVar`/non-scope text `owner`, `loc`, optional
@@ -5402,6 +5414,7 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            ref_paths:n (entry:u32 path)*
            pattern_paths:n (entry:u32 candidate:u32 path)*
            declared:n (entry:u32 declaration:u32)*
+           formed:n (entry:u32 kind:u8 decl:u32)*                since WP-5450
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
            (dtor_companions, stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)

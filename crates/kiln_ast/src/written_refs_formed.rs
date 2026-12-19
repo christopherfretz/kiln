@@ -110,9 +110,7 @@ impl WrittenRefs {
     /// role carries no template-id. A second record for the row replaces
     /// the first.
     pub fn note_formed(&mut self, id: WrittenRefId, formed: FormedType) {
-        if !self.on
-            || !self.entries.get(id.index()).is_some_and(|r| r.role.supports_formed())
-        {
+        if !self.on || !self.entries.get(id.index()).is_some_and(|r| r.role.supports_formed()) {
             return;
         }
         let t = &mut self.formed;
@@ -163,17 +161,32 @@ impl WrittenRefs {
         })
     }
 
-    /// The one drop path for an in-place write to row `id` (`set_target`,
-    /// `resolve`, `repoint`, `repoint_id`, and `set_role` to a role that
-    /// carries no template-id): the record no longer vouches for the
-    /// formed type, so the row keeps its bit and loses its entry, and
-    /// answers `Dependent` (fail closed: no key, and still a template-id
-    /// row; spec/ast.md §18.12.10 (b)).
+    /// The one drop path for an in-place write to what row `id` names
+    /// (`set_target`, `resolve`, `repoint`, `repoint_id`): the record no
+    /// longer vouches for the formed type, so the row keeps its bit and
+    /// loses its entry, and answers `Dependent` (fail closed: no key, and
+    /// still a template-id row; spec/ast.md §18.12.10 (b)).
     pub(super) fn drop_formed(&mut self, id: WrittenRefId) {
         let t = &mut self.formed;
         if t.has_bit(id.index()) {
             FormedTable::remove(&mut t.classes, id);
             FormedTable::remove(&mut t.reasons, id);
+        }
+    }
+
+    /// `set_role` to a role that carries no template-id: the row is no
+    /// template-id row any more, so it loses its bit as well (no caller
+    /// does this today; the roles given later, `Base`, `MemInit` and
+    /// `Elaborated`, keep the record).
+    pub(super) fn forget_formed(&mut self, id: WrittenRefId) {
+        self.drop_formed(id);
+        let t = &mut self.formed;
+        let i = id.index();
+        if let Some(w) = t.rows.get_mut(i / 64) {
+            *w &= !(1u64 << (i % 64));
+        }
+        while t.rows.last() == Some(&0) {
+            t.rows.pop();
         }
     }
 
@@ -220,7 +233,8 @@ impl WrittenRefs {
         let c = size_of::<(WrittenRefId, DeclId)>() as u64;
         let r = size_of::<(WrittenRefId, u8)>() as u64;
         let count = t.rows.iter().map(|w| u64::from(w.count_ones())).sum();
-        let live = t.rows.len() as u64 * w + t.classes.len() as u64 * c + t.reasons.len() as u64 * r;
+        let live =
+            t.rows.len() as u64 * w + t.classes.len() as u64 * c + t.reasons.len() as u64 * r;
         let reserved = t.rows.capacity() as u64 * w
             + t.classes.capacity() as u64 * c
             + t.reasons.capacity() as u64 * r;
@@ -240,7 +254,8 @@ impl FormedTable {
         reasons: Vec<(WrittenRefId, u8)>,
         entries: &[super::WrittenRef],
     ) -> Result<Self, &'static str> {
-        const BAD: &str = "a formed-type record out of order, out of range, or on an invalid written reference";
+        const BAD: &str =
+            "a formed-type record out of order, out of range, or on an invalid written reference";
         let n = entries.len();
         let t = Self {
             max_decl: classes.iter().map(|e| e.1.index()).max().unwrap_or(0),

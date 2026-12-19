@@ -15546,7 +15546,12 @@ names to be carried.
   `(DeclId, DeclId)` links from function-prototype `ParmVar`s to their
   canonical non-`ParmVar`, non-scope text-owning declarations, §18.3.2,
   WP-4702, PCH `FORMAT_VERSION` 265, validated for strict ordering,
-  `ParmVar` key kind, and non-`ParmVar`/non-scope owner kind on restore). Maps are
+  `ParmVar` key kind, and non-`ParmVar`/non-scope owner kind on restore);
+  and the formed-type record of class and alias template-id rows
+  (`formed_rows`, `formed_classes`, `formed_reasons`, §18.12.10, WP-5450,
+  validated on restore: marks only on rows of a role that carries a
+  template-id and none past the table, each list strictly sorted, on a
+  marked row, and a row in one list only). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -16921,15 +16926,18 @@ identity evidence is `Unkeyable`. This correspondence compares recorded
 identities across parses. The client still checks the edited program's
 lookup and its other edit obligations.
 
-#### 18.12.10 Identity keys of rows (WP-5445)
+#### 18.12.10 Identity keys of rows (WP-5445, WP-5450)
 
 `kiln_driver::written_ref_keys(ast, sm, rename) -> WrittenRefKeys` gives,
 for every row of a parse made with written references on, the
 cross-parse identity key of its `entity` and of its `found` (§18.2), each
 separately: an index into a pool of distinct keys, or the reason there is
-none. It reads the finished table and AST only: no lookup, no
-instantiation, nothing recorded at parse time, no AST or image format
-change. A tooling client uses it as the "expected key" of a reference:
+none; and for every row whose name is the template-name of a class or
+alias template-id, the key of the class the template-id formed
+(**Formed types**, below). It reads the finished table and AST only: no
+lookup, no instantiation. The only thing recorded at parse time for it is
+the formed-type record (WP-5450), carried in PCH snapshots and module
+images with the table. A tooling client uses it as the "expected key" of a reference:
 what the name resolved to before an edit, compared with what the
 reference at the same site resolves to after it, under the client's own
 mapping of entities.
@@ -16941,6 +16949,8 @@ mapping of entities.
 | `RowKeys::entity`, `RowKeys::found` | `RefKey = Result<u32, NoKeyReason>` |
 | `WrittenRefKeys::targets` | `Vec<AliasTarget>`, sorted by row: one entry for every row whose `entity` is alias-like (below), none for any other row; `target(id)` reads one |
 | `AliasTarget::row`, `::key`, `::template_only` | the row; the key of what the alias denotes, or why there is none (`RefKey`, same pool); the target is a class template named through a dependent specialization |
+| `WrittenRefKeys::formed` | `Vec<FormedKey>`, sorted by row: one entry for every class or alias template-id row (**Formed types**, below), none for any other row; `formed(id)` reads one, `NotTemplateId` for a row without an entry |
+| `FormedKey::row`, `::key` | the row; the key of the class or enumeration the template-id formed at that site, or why there is none (`RefKey`, same pool) |
 | `WrittenRefKeys::encoder_runs` | the encoder runs the query made |
 
 A key is exactly the bytes of `decl_identity_key(ast, sm, d, rename)`
@@ -16954,7 +16964,7 @@ a declaration.
 The encoder anchors a key at a using-shadow itself and at any other
 declaration through `Ast::entity_key` (§4.4), so all redeclarations of an
 entity have one key. The query runs the encoder once per distinct anchor
-among the rows' `entity`, `found` and alias targets, and stores the answer
+among the rows' `entity`, `found`, alias targets and formed classes, and stores the answer
 for the anchor. The pool then holds each distinct key once, by its bytes:
 two anchors can encode alike (each redeclaration of a using-declaration
 has a shadow of its own with the same key), and their rows share one pool
@@ -16968,7 +16978,8 @@ key depend on the order of the rows, which the stability contract below
 excludes.
 
 **No-key reasons.** `NoKeyReason` has one variant per class. The first
-five describe the row, the three `Target*` ones an alias without a target
+five describe the row, the three `Target*` ones an alias without a target,
+`NotTemplateId` and the three `Formed*` ones a row without a formed class
 (below); the others are `UnkeyableReason`, the first reason
 the encoder met, which can concern a declaration the key needs rather than
 the row's own (a member of a local class is `Local`, a function taking a
@@ -16984,6 +16995,10 @@ class of an unnamed namespace is `UnnamedNamespace`):
 | `TargetNoClass` | target only: the alias denotes no class, enumeration or namespace (a builtin, pointer, reference, array or function type) |
 | `TargetDependent` | target only: the alias denotes a dependent type that is no specialization of a class template (`typename T::type`, `T`) |
 | `TargetNotOne` | target only: a using-declaration with no target or several entities; no row has one as `entity` (rows of a using-declaration record the declarations it introduces, (c) below), so only `decl_identity_target` gives it |
+| `NotTemplateId` | formed only: the row's name is not the template-name of a class or alias template-id: a row of any other role or name, a template template argument (`H<V>`'s `V`), a CTAD placeholder, a deduction-guide name, a function, variable or concept template-id |
+| `FormedDependent` | formed only: the template-id's type depends on template parameters (a partial specialization's head, a member template of the current instantiation, a template-id naming a template parameter), or an in-place write to the row after the record dropped it; the per-specialization rows (§18.9) say what each specialization formed |
+| `FormedNoClass` | formed only: the canonical type is no class or enumeration (`template <class T> using P = T*;`, `__type_pack_element<0, int>`) |
+| `FormedFailed` | formed only: forming the type failed (diagnosed) |
 | `Local` | a block-scope entity, a function parameter, a member of a local class ([basic.scope.block]) |
 | `InternalLinkage` | an internal-linkage declaration outside an unnamed namespace (a `static` function, a non-`const` `static` variable) |
 | `UnnamedNamespace` | a declaration in an unnamed namespace ([namespace.unnamed]) |
@@ -17083,7 +17098,9 @@ extending declaration and the mangler's index.
 `closure_keys_determine_the_abi_name` checks K1 and K2 on every closure
 of its corpus: the sources below, closure shapes at C++17 and at the
 default level, the design review's probes and sites, and the in-tree
-lambda mangling and codegen tests.
+lambda mangling and codegen tests and lambda conformance tests
+(`tests/conformance/expr.prim.lambda*/`, WP-5450) that parse without
+errors; `key_digest_dump` adds the same files to its corpus.
 
 Examples (not exhaustive, not normative), pinned by
 `closure_numbering_contexts` (which also checks that each edit changes the
@@ -17124,6 +17141,25 @@ a default template argument is owned by the template parameter
 function template's return type is `Unsupported`
 (`closure_reasons_take_the_owner_first`).
 
+Known limits since WP-5445 (K3 and the explicit `Unsupported`): closures
+that had a key before it and have none now, one example per shape. A
+closure written in the noexcept-specifier, trailing requires-clause or
+trailing return type of an unnumbered namespace-scope lambda
+(`auto v = []() noexcept(([=] { return true; })()) {};`,
+tests/conformance/expr.prim.lambda.capture/capture-default-lambda-declarator.cpp
+lines 10-13) answers `UnnumberedLambda`
+(`closures_in_an_unnumbered_lambdas_declarator_are_unnumbered`). A closure
+numbered in a generic call operator's signature answers `Unsupported`:
+one in the requires-clause of a generic lambda in a default member
+initializer (that file's line 25), and one in a generic lambda's trailing
+return type, where two instantiations' closures shared one key before
+(`closures_numbered_in_a_generic_call_operators_signature_are_unsupported`).
+Closures numbered in a deduction guide's signature during alias CTAD
+(`template <class T> using AT = A<T, [] {}>;`,
+tests/conformance/over.match.class.deduct/p3-alias-lambda-template-argument.cpp
+lines 17, 30) answer `Unsupported`
+(`closures_numbered_in_an_alias_deduction_guide_are_unsupported`).
+
 The extended-temporary row is reached only through a constant value; C++ excludes a
 temporary from template arguments ([temp.arg.nontype]), so no row of a
 valid unit was found that reaches it. No other ordinal enters a key: a
@@ -17144,12 +17180,14 @@ are close:
   a direct spelling of the class share it.
 - (b) A class template-id (`V<int> v;`, role `template`; a qualifier
   `V<int>::k`, role `nns`): `entity` is the class template, so `V<int>`
-  and `V<long>` have one key. The row cannot tell the specializations
-  apart, and kiln records nothing that links a non-dependent template-id's
-  row to the specialization it formed: only the type of the declaration
-  or expression the type-specifier is in holds it. Rows of members reached
-  through it do key the specialization (`v.h()`, `V<int>::k`: below), and
-  a dependent template-id has per-specialization rows (§18.9).
+  and `V<long>` have one entity key. The row's formed key (**Formed
+  types**, below) is the key of the specialization the template-id formed
+  at that site, so `V<int>` and `V<long>` differ there, and `V<int>`,
+  `V<int, D>` with `D` the default argument and an alias `W<int>` of it
+  are equal. Rows of members reached through it also key the
+  specialization (`v.h()`, `V<int>::k`: below). A dependent template-id has
+  no formed key (`FormedDependent`); its per-specialization rows (§18.9)
+  say what each specialization formed.
 - (c) A using-declaration (`using n::o;`, role `using-decl`): `entity` is
   the first declaration lookup found, so with overloads the key is one
   overload's. The row's routes (`WrittenRefs::routes`, §18.16) and
@@ -17197,14 +17235,77 @@ itself.
 - An alias template whose pattern is a dependent specialization
   (`template <class T> using V = vec<T>;`) gives the class template `vec`,
   with `template_only` set. The target says which template, NOT the
-  arguments: `= vec<T>` and `= vec<T*>` have the same target key, and the
-  row of `V<int>` cannot tell `V<int>` from `V<long>` either (b).
+  arguments: `= vec<T>` and `= vec<T*>` have the same target key. The
+  row of a use `V<int>` tells `V<int>` from `V<long>` by its formed key
+  (b), which is the key of `vec<int>`, the class written directly.
 - A non-dependent specialization (`using VI = vec<int>;`) gives the
   class `vec<int>`, keyed with its arguments (§18.12.9): `= vec<int>` and
   `= vec<long>` differ, and neither is the template's key.
 - A using-declaration row gets no entry: its `entity` is already the
   declaration introduced (c). A using-shadow of an alias is followed like
   the alias.
+
+**Formed types (WP-5450).** A class or alias template-id row is a row
+whose name is the template-name of a simple-template-id written with its
+argument list and naming a class template, an alias template, a builtin
+type template (`__make_integer_seq`, `__type_pack_element`) or a template
+template parameter, or a dependent template name (`T::template M<int>`),
+in one of these roles: `template` (a type-specifier, an elaborated
+reference `struct n::V<int>* p;`, a functional cast `V<int>(x)`), `nns` (a
+qualifier component), `base`, `mem-init`, `elaborated` (a friend),
+`spec-target` (an explicit specialization or explicit instantiation
+head), and `type` for a destructor name written as a template-id
+(`p->~V<int>()`, recorded with the destroyed type). For each, with written
+references on, the parser records what the template-id formed at that
+site (`WrittenRefs::formed(id) -> Option<FormedType>`): `Class(d)`, the
+class or enumeration its canonical type denotes (after default arguments,
+pack expansion, non-type argument conversion and alias template
+substitution), or `Dependent`, `NoClass` or `Failed`. The value is the type
+the recording site already holds: forming `V<int>` finds or declares the
+specialization by its canonical arguments, and the record defines,
+completes and instantiates nothing and moves no point of instantiation;
+a unit's diagnostics, rows, AST and IR are the same as without it. An
+incomplete specialization (`V<int>* p;`) has a key and stays undefined.
+
+Nothing is recorded during instantiation. A template-id in a template body
+is recorded once, at the definition: one that is non-dependent there forms
+the same class in every instantiation (a default argument naming a
+non-dependent member, an alias template that ignores its parameter, an
+explicit or partial specialization declared after the body before the
+instantiation), and one whose class an instantiation can form otherwise
+is dependent there (a member template of the current instantiation, an
+alias through a member of a dependent specialization, a value-dependent or
+instantiation-dependent argument), so it answers `FormedDependent`, never
+the definition's key. A partial specialization's head is dependent.
+
+The record follows its row. A rollback (`WrittenRefs::truncate`, tentative
+parses) drops the records of the rows after the mark, and a class declared
+after the mark leaves its row `Dependent`. A second record of a row
+replaces the first. An in-place write to what a row names (`set_target`,
+`resolve`, `repoint`, `repoint_id`) goes through one drop path: the row
+stays a template-id row and loses its class, so it answers
+`FormedDependent`, never a key and never `NotTemplateId`. The roles given
+later (`base`, `mem-init`, `elaborated`) keep the record. Layout: one bit
+per row (a class or alias template-id row), the formed classes as sorted
+`(row, declaration)` pairs and the no-class and failed rows as sorted
+`(row, reason)` pairs; a marked row without an entry is dependent.
+Recording off allocates nothing and costs one flag read per site;
+`Ast::memory()` reports `written_refs.formed`. The record is carried in a
+PCH snapshot (§18.10.1) and in a module image's `refs` section
+(spec/modules.md), where a class the image does not carry is written
+dependent (fail closed).
+
+The query answers for each formed class `decl_identity_key` of it, under
+the same `rename`: byte for byte the key an `AliasTarget` of
+`using VI = V<int>;` holds and the owner part of `V<int>::h`'s key. The
+encoder's reasons pass through (a specialization whose argument is a local
+class is `Local`, a class of an unnamed namespace `UnnamedNamespace`,
+`OverBudget`, `Unsupported`). What stays out, `NotTemplateId`: a template
+template argument (no template-id; the template-id it is an argument of
+keys the specialization), a CTAD placeholder (written without arguments,
+the deduced class is not known at the name), a deduction guide's name, a
+using-declaration, and function, variable and concept template-ids (their
+rows key the specialization already, (d)).
 
 **Cost.** One answer per row and field is 8 bytes (`RowKeys` 16 bytes per
 row), plus the pool; an `AliasTarget` entry is 16 bytes. Measured in a
@@ -17227,6 +17328,17 @@ Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 `alias_targets_say_why_there_is_none`,
 `alias_targets_follow_a_moved_class_under_rename`,
 `template_ids_key_the_template_and_specializations_their_arguments`,
+`formed_keys_are_the_specialization_keys`,
+`formed_is_one_key_direct_through_an_alias_and_through_default_arguments`,
+`failed_and_dependent_never_collapse_into_a_key_or_not_template_id`,
+`each_formed_reason_names_its_class`, `formed_keys_in_every_role`,
+`an_incomplete_specialization_has_a_key_and_stays_incomplete`,
+`body_template_ids_match_every_instantiation_or_are_dependent`,
+`formed_keys_of_template_template_arguments_and_builtin_templates`,
+`a_rolled_back_tentative_parse_leaves_no_stale_record`,
+`formed_keys_survive_unrelated_edits_and_a_second_command`,
+`formed_keys_follow_a_moved_namespace_under_rename`,
+`formed_records_survive_a_pch`,
 `using_declaration_rows_key_the_first_overload`,
 `overloaded_calls_key_the_selected_function`,
 `rename_gives_the_post_key_from_the_pre_parse`,
@@ -17235,10 +17347,16 @@ Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 `closure_keys_determine_the_abi_name`, `closure_reasons_take_the_owner_first`,
 `unnamed_enum_keys_follow_the_first_enumerator`,
 `unnamed_class_keys_follow_the_first_typedef_name`,
-`anonymous_classes_have_no_key_rather_than_an_ordinal`; the measurement is the
+`anonymous_classes_have_no_key_rather_than_an_ordinal`,
+`closures_in_an_unnumbered_lambdas_declarator_are_unnumbered`,
+`closures_numbered_in_a_generic_call_operators_signature_are_unsupported`,
+`closures_numbered_in_an_alias_deduction_guide_are_unsupported`; the measurement is the
 ignored `measure_a_large_unit`), the budget and cycle reasons in
 `crates/kiln_sema/src/bmi_ast/inst/identity/cycle_tests.rs`, and the row
-reasons in the driver's `written_ref_keys` unit tests.
+reasons in the driver's `written_ref_keys` unit tests; the formed record's
+rollback, drop path and validation in `kiln_ast`
+(`formed_records_follow_rollback_drop_and_validate`) and its module image
+carriage in `kiln_sema` (`formed_records_round_trip_and_validate`).
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 

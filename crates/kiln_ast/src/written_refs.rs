@@ -4967,7 +4967,7 @@ impl WrittenRefs {
         }
         entry.role = role;
         if !role.supports_formed() {
-            self.drop_formed(id);
+            self.forget_formed(id);
         }
     }
 
