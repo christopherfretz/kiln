@@ -1145,15 +1145,43 @@ Each end is a token site, and `end` is one past the last byte.
 - `NoWrittenSubject`: the family records subjects, but this error
   concerns no written name. Examples are an implicit conversion, a
   `static_assert`, or a call the source does not write (the `begin` of a
-  range-based `for`). The *written-name guard* (`Sema::written_at`)
-  enforces this: a subject is kept only when the token spelled at its
-  position is the name it reports. That name is the identifier, the
-  operator token (or its alternative spelling, `and`, `<:` and so on),
-  or `operator` for an operator-function-id. The guard lexes the token
-  again and compares it as the parser read it: an identifier by its
-  name, so `caf\u00e9` is `café`, and any token with its line splices
-  removed. When the token is anything else (the `:` of a range-based
-  `for`, for example), the family states `NoWrittenSubject`.
+  range-based `for`). Two rules decide it:
+  - *Calls sema builds without a written name.* A call that sema builds
+    for a use the source does not write (`Sema::odr_implicit`) has no
+    written callee or member name, whatever token stands at its
+    location. This is decided from how the call was built, not from
+    that token. The calls are: the conversion function of an implicit
+    conversion (`int a = c;`, a call argument, a return value), the
+    `begin` and `end` of a range-based `for` or an expansion statement,
+    a structured binding's `get`, a user-defined literal's operator,
+    and a coroutine's promise calls. The immediate invocation of such a
+    call (`sema_immediate_call_non_constant` for a `consteval operator
+    int` reached by `int a1 = c;`) reads `NoWrittenSubject` too: the
+    `c` at its location is the variable's row, not the conversion
+    function's. A range-based `for` over a variable named `begin` still
+    writes no `begin` call.
+  - *The written-name guard* (`Sema::written_at`). A subject is kept
+    only when the token spelled at its position is the name it reports.
+    That name is the identifier, the operator token (or its alternative
+    spelling, `and`, `<:` and so on), or `operator` for an
+    operator-function-id, a conversion-function-id or a literal-operator-id.
+    A name with no such token (a constructor's, a deduction guide's)
+    never passes: the guard is false for an empty expected name. The
+    guard lexes the one token at that known location again and compares
+    it as the parser read it: an identifier by its name, so `caf\u00e9`
+    is `café`, and any token with its line splices removed. When the
+    token is anything else (the `:` of a range-based `for`, for
+    example), the family states `NoWrittenSubject`.
+
+  No site is computed by lexing `#define` text and adding a byte
+  offset. A name's location comes from the AST: the destructor name of
+  `p->~T()` is the type-name the parser read after the `~`, which is
+  the expansion-space token with its own spelling and expansion (the
+  argument `S` of `DT(p, S)` for `#define DT(p, T) p->~T()`). Where the
+  AST holds no name location (an implicit destructor call, a
+  temporary's destructor), the subject is `NoWrittenSubject`. The only
+  re-lexing left is the guard's read of one token, and `name_span`'s
+  measure of the same token's end.
 - `CannotAttribute`: the record has no location (`-ferror-limit`'s
   "too many errors").
 - `Sites(Vec<SubjectSite>)`: the written names, in order. Each site has:
@@ -1170,6 +1198,11 @@ name, not the caret: for `ns::f(1)` the caret is on `ns` and the
 subject is `f`. A pasted name is spelled in scratch space on both sides
 and joins by its expansion.
 
+The join names the same entity: when a site joins a written-reference
+row that holds an `entity`, the site's `decl` (when set) is that entity.
+A failed call's row holds no entity, and joins by position only. The
+tests check this over every record and note of every unit they compile.
+
 A `Declaration` site is a declarator-id. That is a written-reference
 row only when it is written qualified (role `Redecl`, §18.4), so a
 `Declaration` site joins the declaration itself: the one whose index is
@@ -1181,7 +1214,7 @@ same key.
 | 1 overload: call | `sema_ovl_no_viable_function_in_call`, `sema_ovl_ambiguous_call`, `sema_call_deleted_function` | the callee | `Callee`: the callee's name (`f` of `ns::f`); `decl` the function when one was chosen | `qualified_call_subject_is_the_function_name`, `ambiguous_and_deleted_calls` |
 | 1 overload: member | `sema_ovl_no_viable_member_function_in_call`, `sema_ovl_ambiguous_member_call`, `sema_ovl_deleted_member_call` | the callee | `Member`: the member name | `member_call_subject_is_the_member_name`, `range_for_implicit_call_has_no_written_subject` |
 | 1 overload: operator | `sema_ovl_no_viable_oper`, `sema_ovl_ambiguous_oper_unary`/`_binary`, `sema_ovl_deleted_oper`, `sema_ovl_deleted_special_oper`, `sema_ovl_deleted_comparison`, `sema_ovl_*_object_call`, `sema_ovl_*_subscript*`; the built-in fallback's error that takes the candidate notes | as emitted | `Operator`: the operator token (`[` or `(` for subscript and call; alternative tokens included) | `operator_subject_is_the_operator_token` |
-| 1 deleted uses | `sema_use_deleted_function`; `sema_call_deleted_function` of a new-expression's allocation function | none | the name written at the use, `decl` the deleted function: `Callee` (`d` of `ns::d`), `Member` (`dm` of `p->dm`; `operator` of `s.operator+` and `s.operator int`; `S` of `p->~S`, the row of a destructor name), `Operator` (the `(` of a call of a deleted `operator()`); `NoWrittenSubject` for an implicit use (a temporary's destructor, the functions a new- or delete-expression calls); `NotRecorded` for a constructor | `deleted_function_uses_name_the_written_name` |
+| 1 deleted uses | `sema_use_deleted_function`; `sema_call_deleted_function` of a new-expression's allocation function | none | the name written at the use, `decl` the deleted function: `Callee` (`d` of `ns::d`), `Member` (`dm` of `p->dm`; `operator` of `s.operator+` and `s.operator int`; `S` of `p->~S`, the type-name the parser read after `~`, also from a macro argument or body), `Operator` (the `(` of a call of a deleted `operator()`); `NoWrittenSubject` for an implicit use (a temporary's or a variable's destructor, any destructor use with no written type-name, the functions a new- or delete-expression calls, a range-based `for`'s `begin`); `NotRecorded` for a constructor | `deleted_function_uses_name_the_written_name`, `deleted_destructor_in_macro_names_the_type_name`, `implicit_deleted_destructor_has_no_written_subject`, `range_for_begin_named_variable_is_not_written` |
 | 1 constructors | `sema_ovl_no_viable_ctor`, `sema_ovl_ambiguous_ctor`, other initialization failures; the conversion ids below when the failed candidates are constructors (`S(3)`, `static_cast<S>(3)`, `(S)4`, `E e = 1`) | the initializer | `NotRecorded`, stated by the emit site | `uncovered_family_is_not_recorded`, `constructor_cast_is_not_recorded_but_conversion_function_cast_has_no_subject` |
 | 1 conversions | `sema_ovl_ambiguous_conversion`, `sema_ovl_ambiguous_conversion_in_cast`, `sema_ovl_deleted_conversion_in_cast`, `sema_ovl_no_conversion_in_cast`, `sema_ref_init_ambiguous`, when conversion functions failed | as emitted | `NoWrittenSubject` (a written conversion-function-id is a member call above) | `static_assert_and_conversion_have_no_written_subject`, `constructor_cast_is_not_recorded_but_conversion_function_cast_has_no_subject` |
 | 2 ambiguous lookup | `sema_ambiguous_reference` | none | `Name`: the name looked up | `ambiguous_lookup_subject_is_the_name` |
@@ -1190,7 +1223,7 @@ same key.
 | 5 undefined but used | `sema_undefined_internal`, `sema_undefined_internal_type`, `sema_undefined_inline`, `sema_undefined_inline_var` | none | `Declaration` (the entity's declarator, `decl` set), then `Use`: the first use only | `undefined_used_names_the_declaration_and_first_use` |
 | 6 constant evaluation | `sema_constexpr_var_non_constant` | none | `Declaration`: the variable; `eval_frames` | `constexpr_variable_with_cut_call_frames` |
 | 6 `constinit` | `sema_constinit_non_constant` (`constinit` and `require_constant_initialization`) | none | `Declaration`: the variable; `eval_frames` | `constinit_failure_is_about_the_variable` |
-| 6 immediate invocation | `sema_immediate_call_non_constant` | none | the callee as written: `Callee`, `Member`, or `Operator` for an operator call; `NotRecorded` for a constructor; `NoWrittenSubject` for an evaluation session's run; `eval_frames` | `immediate_invocation_is_about_the_callee` |
+| 6 immediate invocation | `sema_immediate_call_non_constant` | none | the callee as written: `Callee`, `Member`, or `Operator` for an operator call; `NotRecorded` for a constructor; `NoWrittenSubject` for an evaluation session's run and for a call sema built without a written name (an implicit conversion's conversion function, a range-based `for`'s `begin`); `eval_frames` | `immediate_invocation_is_about_the_callee`, `implicit_consteval_conversion_has_no_written_subject`, `range_for_begin_named_variable_is_not_written` |
 | 6 other constant expressions | `sema_expr_not_cce`, `sema_expr_not_ice` | as emitted | `NotRecorded` (not in this package) | none |
 | 6 `static_assert` | `sema_static_assert_failed`, `_failed_msg`, `_requirement_failed`, `_requirement_failed_msg`, `_not_ice` | the condition | `NoWrittenSubject` | `static_assert_and_conversion_have_no_written_subject` |
 
@@ -1223,10 +1256,19 @@ virtual member that the drain instantiates for a used vtable
 (`define_used_vtables`) continues through the frames that used the
 vtable (`V<T> v;` in `mk<int>`) out to `mk(1)`.
 
-The drain stores nothing per frame: every frame on the stack while the
-drain runs was entered in it (the stack is empty when it starts), and
-what lies below the bottom frame is the chain of the pending
-instantiation or vtable use being processed on the empty stack.
+The drain stores nothing per frame. Each drained item (a pending
+instantiation, or a vtable use) is entered once: its own frames are the
+ones pushed above the frames already on the stack, and what lies below
+its own frames is the chain recorded for it. The stack is empty when the
+drain starts. A definition drained there keeps its frame while what it
+required is drained in a nested scope, so the frames below an item can
+be the kept frames of the definitions that required it. An item drained
+in a nested scope still continues through its recorded chain, not
+through the kept frames: the chain holds what was live between the kept
+definition and the item (`inner<int>`, a deduced-return function
+instantiated at once in the body of the drained `mk2<int>`, which then
+queued `leaf<int>` or used `V<int>`'s vtable). The kept frames are in
+that chain when it is known.
 
 `instantiation_chain: FrameChain` says whether the list reaches that
 use:
@@ -1236,9 +1278,18 @@ use:
   under frames whose chain was not recorded (the switch was off, or the
   queue entry or the vtable use came from a PCH snapshot).
 
-A drained chain is never reported `Complete` with a short list. An
+`Complete` is claimed only when every frame's requester is known, so a
+drained chain is never reported `Complete` with a short list. An
 instantiation queued from the parse outside every instantiation needs
-no chain, and is `Complete` either way.
+no chain, and is `Complete` either way. One queued in the drain directly
+by the definition or virtual member being drained (its only own frame)
+is known without the switch too: its chain is that frame over the
+drained item's own chain, recorded once per such item. One queued under
+more own frames than that, with the switch off, reads `Partial`. The
+test `drained_chains_equal_their_parse_twins` checks, for each chain
+shape and each choice of which templates are drained, that with the
+switch the frames equal those of the twin instantiated during the
+parse, and that without it they are equal or the chain reads `Partial`.
 
 **Evaluation frames.** `eval_frames: EvalFrames` describes the
 evaluator's call frames:

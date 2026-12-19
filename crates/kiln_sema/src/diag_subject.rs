@@ -336,3 +336,37 @@ const fn alternative_token(text: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::Ast;
+    use kiln_ast::types::TypeContext;
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    use crate::Sema;
+    use crate::target::{Arch, Target};
+
+    /// The written-name guard never passes on an empty expected name (a
+    /// name with no token to check: a constructor's, a destructor's), at
+    /// any token; a written name still passes (spec/diag.md §10.6).
+    #[test]
+    fn written_at_empty_is_never_written() {
+        let src = "c operator f";
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = Target::for_arch(Arch::X86_64);
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+        let s = Sema::for_target(ast, &diags, target);
+        for at in [0, 2, 11] {
+            assert!(!s.written_at(sm.loc(file, at), ""), "empty name at {at}");
+        }
+        assert!(s.written_at(sm.loc(file, 0), "c"));
+        assert!(s.written_at(sm.loc(file, 2), "operator"));
+        assert!(!s.written_at(sm.loc(file, 0), "operator"));
+    }
+}

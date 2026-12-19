@@ -68,6 +68,8 @@ struct Unit {
     main: FileId,
     rows: Vec<Row>,
     decls: Vec<(u32, Key)>,
+    /// The identifier each declaration is named with, if any.
+    idents: std::collections::HashMap<u32, String>,
 }
 
 /// Compiles `main` (with the other `files` beside it) with `args`.
@@ -110,10 +112,49 @@ fn compile(
             .ids()
             .map(|d| (d.index(), key(&token_site(unit.sm, unit.ast.decls.get(d).loc()))))
             .collect();
-        Unit { main: unit.main_file.unwrap(), rows, decls }
+        let idents = unit
+            .ast
+            .decls
+            .ids()
+            .filter_map(|d| {
+                let n = unit.ast.decls.get(d).name().as_ident()?;
+                Some((d.index(), unit.ast.symbols().as_str(n).to_owned()))
+            })
+            .collect();
+        Unit { main: unit.main_file.unwrap(), rows, decls, idents }
     })
     .unwrap();
+    assert_join_contract(&report);
     (report, s)
+}
+
+/// The join contract, over every record (and note) of every unit these
+/// tests compile: a site that joins a written-reference row holding an
+/// entity names that entity (`decl`, when set). A row with no entity (a
+/// failed call's) is a join by position only.
+fn assert_join_contract(report: &FrontEndReport<Unit>) {
+    let Some(unit) = report.value.as_ref() else { return };
+    fn walk(unit: &Unit, rec: &DiagRecord) {
+        if let Subject::Sites(v) = &rec.subject {
+            for s in v {
+                let Some(decl) = s.decl else { continue };
+                let k = key(&s.begin);
+                let entities: Vec<u32> =
+                    unit.rows.iter().filter(|r| r.key == k).filter_map(|r| r.entity).collect();
+                assert!(
+                    entities.is_empty() || entities.contains(&decl.get()),
+                    "{:?}: {s:#?} names {decl} but joins rows naming {entities:?}",
+                    rec.id
+                );
+            }
+        }
+        for n in &rec.notes {
+            walk(unit, n);
+        }
+    }
+    for rec in &report.diagnostics {
+        walk(unit, rec);
+    }
 }
 
 fn opts_in(dir: &Path) -> FrontEndOptions {
@@ -847,4 +888,276 @@ fn name_spelled_with_ucn_or_line_splice_is_written() {
     let (r, _s) = compile("splice", src, &[], &[], |_| {});
     let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
     one_site_at(&r, rec, SubjectRole::Callee, offset(src, "fo\\\no(1)"));
+}
+
+// ---------------------------------------------------------------------------
+// Round 3: calls the source writes no name for, destructor names from the
+// AST, and drained chains that continue through their recorded origin.
+
+/// The subject records with diagnostic `id`, in emission order.
+fn records(report: &FrontEndReport<Unit>, id: DiagId) -> Vec<&DiagRecord> {
+    report.diagnostics.iter().filter(|d| d.id == Some(id)).collect()
+}
+
+/// `site` ends one past the `len` bytes of its name, spelled where it
+/// begins (the guard's and `name_span`'s one-token read, in a macro
+/// argument or body as in a file).
+fn ends_after(site: &SubjectSite, len: u32) {
+    let b = site.begin.spelled_at().expect("begin spelled in a file");
+    let e = site.end.spelled_at().expect("end spelled in a file");
+    assert_eq!((e.file, e.offset), (b.file, b.offset + len), "{site:#?}");
+}
+
+/// An immediate invocation of a `consteval` conversion function made by
+/// an implicit conversion (an initializer, a temporary's, a call
+/// argument, a return value) writes no name: no written subject, decided
+/// from how sema built the call. The explicit `c.operator int()` names
+/// `operator`, which joins the row of the conversion function.
+#[test]
+fn implicit_consteval_conversion_has_no_written_subject() {
+    let src = "struct C { consteval operator int() const { return 10 / v; } int v; };\n\
+               constexpr C c{0};\nint take(int);\n\
+               int a1 = c;\nint a2 = c.operator int();\nint a3 = C{0};\nint a4 = take(c);\n\
+               int ret() { return c; }\n";
+    let (r, _s) = compile("imm-conv", src, &[], &["-std=c++2c"], |_| {});
+    let recs = records(&r, DiagId::sema_immediate_call_non_constant);
+    assert_eq!(recs.len(), 5, "{:#?}", r.diagnostics);
+    for (i, rec) in recs.iter().enumerate() {
+        if i == 1 {
+            joins_entity_at(&r, rec, SubjectRole::Member, offset(src, "operator int();\nint a3"));
+            ends_after(&sites(rec)[0], 8);
+        } else {
+            assert_eq!(rec.subject, Subject::NoWrittenSubject, "{i}: {rec:#?}");
+        }
+    }
+}
+
+/// The range of a range-based `for` is a variable named `begin`: the
+/// token at the implicit `begin` call's location is `begin`, and still no
+/// name is written for the call (a deleted `begin`, a `consteval` one
+/// that fails).
+#[test]
+fn range_for_begin_named_variable_is_not_written() {
+    let src = "struct R { int *begin() const = delete; int *end() const; };\n\
+               struct Q { consteval const int *begin() const { throw 0; }\n\
+               \x20 consteval const int *end() const { return nullptr; } };\n\
+               void g(R begin) { for (int x : begin) (void)x; }\n\
+               void h() { constexpr Q begin{}; for (int x : begin) (void)x; }\n";
+    let (r, _s) = compile("rangefor-begin", src, &[], &["-std=c++2c"], |_| {});
+    let errors: Vec<_> = r.diagnostics.iter().filter(|d| d.level == Level::Error).collect();
+    assert!(errors.len() >= 2, "{:#?}", r.diagnostics);
+    let ids: Vec<_> = errors.iter().map(|d| d.id).collect();
+    assert!(ids.contains(&Some(DiagId::sema_use_deleted_function)), "{ids:?}");
+    assert!(ids.contains(&Some(DiagId::sema_immediate_call_non_constant)), "{ids:?}");
+    for rec in errors {
+        assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
+    }
+}
+
+/// A deleted destructor named in a macro: the type-name the parser read
+/// after `~` (from the AST, not the `#define` bytes) is the site. A
+/// macro argument is spelled where it is written, a `~` from another
+/// macro does not hide the name after it, and a name in a macro body is
+/// spelled in the `#define` and expanded at the invocation; each joins
+/// the row naming the destructor.
+#[test]
+fn deleted_destructor_in_macro_names_the_type_name() {
+    let src = "struct S { ~S() = delete; };\n#define DT(p, T) p->~T()\n#define TILDE ~\n\
+               #define DTB(p) p->~S()\n\
+               void g(S *p, S *q, S *r) { DT(p, S); q->TILDE S(); DTB(r); }\n";
+    let (r, _s) = compile("dtor-macro", src, &[], &[], |_| {});
+    let recs = records(&r, DiagId::sema_use_deleted_function);
+    assert_eq!(recs.len(), 3, "{:#?}", r.diagnostics);
+    joins_entity_at(&r, recs[0], SubjectRole::Member, offset(src, "S); q"));
+    assert!(sites(recs[0])[0].begin.in_macro());
+    joins_entity_at(&r, recs[1], SubjectRole::Member, offset(src, "S(); DTB"));
+    joins_entity_at(&r, recs[2], SubjectRole::Member, offset(src, "S()\nvoid"));
+    let exp = sites(recs[2])[0].begin.outermost_expansion().expect("expanded").offset;
+    assert_eq!(exp, offset(src, "DTB(r)"));
+    for rec in recs {
+        ends_after(&sites(rec)[0], 1);
+    }
+}
+
+/// A destructor call the source writes no type-name for (a temporary's,
+/// an object's at the end of its scope): no written subject.
+#[test]
+fn implicit_deleted_destructor_has_no_written_subject() {
+    let src = "struct S { ~S() = delete; };\nS mk();\nvoid g() { mk(); S s; }\n";
+    let (r, _s) = compile("dtor-implicit", src, &[], &[], |_| {});
+    let recs = records(&r, DiagId::sema_use_deleted_function);
+    assert_eq!(recs.len(), 2, "{:#?}", r.diagnostics);
+    for rec in recs {
+        assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
+    }
+}
+
+/// The guard's and `name_span`'s one-token read in a macro body and in a
+/// macro argument: the callee's site ends after `f`.
+#[test]
+fn name_end_in_macro_body_and_argument() {
+    let src = format!(
+        "{NS_F}#define CALL(x) ns::f(x)\n#define ID(x) x\nvoid g() {{ CALL(1); ID(ns::f)(1); }}\n"
+    );
+    let (r, _s) = compile("macro-ends", &src, &[], &[], |_| {});
+    let recs = records(&r, DiagId::sema_ovl_no_viable_function_in_call);
+    assert_eq!(recs.len(), 2, "{:#?}", r.diagnostics);
+    one_site_at(&r, recs[0], SubjectRole::Callee, offset(&src, "f(x)"));
+    one_site_at(&r, recs[1], SubjectRole::Callee, offset(&src, "f)(1)"));
+    for rec in recs {
+        ends_after(&sites(rec)[0], 1);
+    }
+}
+
+/// One instantiation frame as the twins compare it: its note, the name
+/// of the entity, and the token at its point of instantiation.
+type FrameKey = (DiagId, String, String);
+
+fn frame_keys(unit: &Unit, src: &str, rec: &DiagRecord) -> Vec<FrameKey> {
+    rec.instantiation
+        .iter()
+        .map(|f| {
+            let name = f
+                .entity
+                .and_then(|e| unit.idents.get(&e.get()).cloned())
+                .unwrap_or_else(|| "?".to_owned());
+            let poi = f.poi.spelled_at().map_or_else(String::new, |p| {
+                let tail = &src[p.offset as usize..];
+                let n = tail
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(tail.len())
+                    .max(1);
+                tail[..n].to_owned()
+            });
+            (f.note, name, poi)
+        })
+        .collect()
+}
+
+/// The first error of a unit, its frames as keys, and its chain.
+fn first_error_chain(src: &str, tag: &str, on: bool) -> (Vec<FrameKey>, FrameChain, DiagRecord) {
+    let (r, _s) = compile(tag, src, &[], &[], |o| o.drain_inst_chains = on);
+    let rec = r
+        .diagnostics
+        .iter()
+        .find(|d| d.level == Level::Error)
+        .unwrap_or_else(|| panic!("{tag}: no error in {:#?}", r.diagnostics))
+        .clone();
+    (frame_keys(r.value.as_ref().unwrap(), src, &rec), rec.instantiation_chain, rec)
+}
+
+/// Each `%N` of a twin shape is a function template's declared return
+/// type: `auto` makes it instantiated at once where it is used (during
+/// the parse), `void` queues it for the end-of-unit drain.
+const TWIN_SHAPES: &[(&str, &str, usize)] = &[
+    // The pending form: leaf queued by inner, inner by mk2.
+    (
+        "pending",
+        "void take(int *);\nvoid take(char *);\n\
+         template <class T> %0 leaf(T t) { take(t); }\n\
+         template <class T> %1 inner(T t) { leaf(t); }\n\
+         template <class T> %2 mk2(T t) { inner(t); }\nvoid use() { mk2(1); }\n",
+        3,
+    ),
+    // The vtable form: the virtual member is drained, used in inner.
+    (
+        "vtable",
+        "void take(int *);\nvoid take(char *);\n\
+         template <class T> struct V { virtual void f(T t) { take(t); } };\n\
+         template <class T> %0 inner(T) { V<T> v; }\n\
+         template <class T> %1 mk2(T t) { inner(t); }\nvoid use() { mk2(1); }\n",
+        2,
+    ),
+    // The auto-return form: the deduced-return inner between the drained
+    // leaf and mk2, or the other way round.
+    (
+        "auto-return",
+        "void take(int *);\nvoid take(char *);\n\
+         template <class T> %0 h(T t) { take(t); }\n\
+         template <class T> %1 a(T t) { h(t); }\nvoid use() { a(1); }\n",
+        2,
+    ),
+    // A recursion thirteen frames deep.
+    (
+        "recursion",
+        "void take(int *);\nvoid take(char *);\n\
+         template <class T, int N> %0 f(T t) { if constexpr (N == 0) take(t); else f<T, N - 1>(t); }\n\
+         template <class T> %1 w(T t) { f<T, 12>(t); }\nvoid use() { w(1); }\n",
+        2,
+    ),
+    // A class-template chain twelve deep, required from a function template.
+    (
+        "class-chain",
+        "template <int N> struct R { using T = typename R<N - 1>::T; };\n\
+         template <> struct R<0> {};\n\
+         template <class U> %0 w(U) { typename R<12>::T x; }\n\
+         template <class U> %1 o(U u) { w(u); }\nvoid use() { o(1); }\n",
+        2,
+    ),
+    // A range-based `for` whose captured error is released.
+    (
+        "captured",
+        "struct R { int *begin(int); int *begin(char *); int *end(); };\n\
+         template <class T> %0 g(T r) { for (int x : r) (void)x; }\n\
+         template <class T> %1 o(T t) { g(t); }\nvoid use() { o(R{}); }\n",
+        2,
+    ),
+];
+
+fn twin_source(shape: &str, n: usize, drained: u32) -> String {
+    let mut s = shape.to_owned();
+    for i in 0..n {
+        let kw = if drained & (1 << i) != 0 { "void" } else { "auto" };
+        s = s.replace(&format!("%{i}"), kw);
+    }
+    s
+}
+
+/// `Complete` is claimed only when every frame's requester is known. For
+/// every shape and every choice of which templates are drained: (a) with
+/// the switch, the frames equal those of the twin instantiated wholly
+/// during the parse, and the chain is complete; (b) without it, the
+/// frames equal those, or the chain says it is partial.
+#[test]
+fn drained_chains_equal_their_parse_twins() {
+    for &(tag, shape, n) in TWIN_SHAPES {
+        let twin = twin_source(shape, n, 0);
+        let (want, chain, rec) = first_error_chain(&twin, &format!("twin-{tag}"), true);
+        assert_eq!(chain, FrameChain::Complete, "{tag} twin: {rec:#?}");
+        assert!(!want.is_empty(), "{tag} twin: {rec:#?}");
+        let (off, chain, rec) = first_error_chain(&twin, &format!("twin-{tag}-off"), false);
+        assert!(chain == FrameChain::Partial || off == want, "{tag} twin off: {rec:#?}");
+        for drained in 1..(1u32 << n) {
+            let src = twin_source(shape, n, drained);
+            let (on, chain, rec) = first_error_chain(&src, &format!("{tag}-{drained}"), true);
+            assert_eq!((&on, chain), (&want, FrameChain::Complete), "{tag} {drained}: {rec:#?}");
+            let (off, chain, rec) = first_error_chain(&src, &format!("{tag}-{drained}-off"), false);
+            assert!(
+                chain == FrameChain::Partial || off == want,
+                "{tag} {drained} off: never complete with other frames: {rec:#?}"
+            );
+        }
+    }
+}
+
+/// The reviewer's shapes: a drained `mk2<int>` whose body instantiates
+/// the deduced-return `inner<int>` at once, which uses `V<int>`'s vtable
+/// or queues `leaf<int>`. With the switch the drained item continues
+/// through the chain recorded for it, `inner` included; without it, the
+/// chain is partial.
+#[test]
+fn drained_definition_continues_through_the_recorded_origin() {
+    for (tag, src, leaf) in [
+        ("vt", twin_source(TWIN_SHAPES[1].1, 2, 0b10), "V"),
+        ("pend", twin_source(TWIN_SHAPES[0].1, 3, 0b101), "leaf"),
+    ] {
+        let (on, chain, rec) = first_error_chain(&src, &format!("rev-{tag}"), true);
+        assert_eq!(chain, FrameChain::Complete, "{tag}: {rec:#?}");
+        let names: Vec<_> = on.iter().map(|k| k.1.as_str()).collect();
+        let want: &[&str] =
+            if leaf == "V" { &["f", "inner", "mk2"] } else { &["leaf", "inner", "mk2"] };
+        assert_eq!(names, want, "{tag}: {rec:#?}");
+        let (_, chain, rec) = first_error_chain(&src, &format!("rev-{tag}-off"), false);
+        assert_eq!(chain, FrameChain::Partial, "{tag} off: {rec:#?}");
+    }
 }

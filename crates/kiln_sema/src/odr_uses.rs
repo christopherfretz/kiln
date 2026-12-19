@@ -57,11 +57,7 @@ impl Sema<'_, '_> {
     /// The kind of a record for a name resolved now: `Implicit` inside
     /// [`Sema::odr_implicit`] at its depth, else `Named`.
     pub(crate) fn odr_name_kind(&self) -> OdrUseKind {
-        if self.in_unwritten_use() {
-            OdrUseKind::Implicit
-        } else {
-            OdrUseKind::Named
-        }
+        if self.in_unwritten_use() { OdrUseKind::Implicit } else { OdrUseKind::Named }
     }
 
     /// The holder of a record made now (spec/ast.md §29.6.3): the
