@@ -17059,7 +17059,7 @@ return 2; }` has the target's signature) unless it names another test:
 | a namespace's stream in a named module unit, per module attachment; imported closures of that namespace and attachment advance the count (`modules_bmi` `wp4861_*`, checked against clang) | an imported numbered closure of that namespace and attachment | a closure attached to another module, or to the global module |
 
 A closure sema leaves unnumbered has no key (`UnnumberedLambda`), and so
-no ordinal: one in a non-inline, non-templated function body; in a
+no ordinal (pinned by `closures_without_a_number_have_no_key`): one in a non-inline, non-templated function body; in a
 default argument of a namespace-scope function; in a non-inline
 variable's initializer or declared type outside a named module; in an
 enumerator of a non-templated enumeration; in a concept's
@@ -17175,7 +17175,7 @@ Tests: `crates/kiln_driver/tests/written_ref_keys.rs`
 `overloaded_calls_key_the_selected_function`,
 `rename_gives_the_post_key_from_the_pre_parse`,
 `closure_keys_count_earlier_same_signature_lambdas_in_their_context`,
-`closure_numbering_contexts`,
+`closure_numbering_contexts`, `closures_without_a_number_have_no_key`,
 `unnamed_enum_keys_follow_the_first_enumerator`,
 `unnamed_class_keys_follow_the_first_typedef_name`,
 `anonymous_classes_have_no_key_rather_than_an_ordinal`; the measurement is the

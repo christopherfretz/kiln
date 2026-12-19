@@ -910,17 +910,17 @@ fn target_closure_keys(source: &str) -> Vec<Answer> {
     })
 }
 
+/// An edit to a closure context: placeholder substitutions, and whether
+/// they change the target closure's key.
+type Variant = (&'static [(&'static str, &'static str)], bool);
+
 /// Every numbering context sema gives a closure (`lambda_numbering_context`
-/// and `number_lambda` in kiln_sema's lambda module), with an edit that
-/// changes the target closure's key (`true`) or keeps it (`false`). The
-/// target is the lambda `[]{ return 1; }`; `[]{ return 2; }` has its
-/// signature, `[](int){ return 2; }` another (spec/ast.md §18.12.10).
-#[test]
-fn closure_numbering_contexts() {
-    type Variant = (&'static [(&'static str, &'static str)], bool);
-    const UNNUMBERED: Answer = Err(NoKeyReason::UnnumberedLambda);
-    const SAME: &str = "auto z = []{ return 2; }; (void)z;";
-    let cases: &[(&str, &str, &[Variant])] = &[
+/// and `number_lambda` in the `kiln_sema` lambda module): a name, a source
+/// with placeholders, and edits that change the target closure's key
+/// (`true`) or keep it (`false`). The target is the lambda `[]{ return 1;
+/// }`; `[]{ return 2; }` has its signature, `[](int){ return 2; }` another
+/// (spec/ast.md §18.12.10).
+static CLOSURE_CONTEXTS: &[(&str, &str, &[Variant])] = &[
         (
             "inline function body",
             "inline auto get() { A auto t = []{ return 1; }; return t; }
@@ -1017,8 +1017,14 @@ K<int> k;",
                 (&[("E", "static_assert([]{ return 2; }());")], false),
             ],
         ),
-    ];
-    for &(name, template, variants) in cases {
+];
+
+/// An earlier lambda with the target's signature, as a statement.
+const SAME: &str = "auto z = []{ return 2; }; (void)z;";
+
+#[test]
+fn closure_numbering_contexts() {
+    for &(name, template, variants) in CLOSURE_CONTEXTS {
         let fill = |subs: &[(&str, &str)]| {
             let mut source = template.to_owned();
             for &(k, v) in subs {
@@ -1040,8 +1046,14 @@ K<int> k;",
             assert_eq!(keys != plain, changes, "{name}: {source}\n{keys:?}\n{plain:?}");
         }
     }
-    // Closures sema leaves unnumbered, and closures owned by a template
-    // parameter, have no key, so no ordinal.
+}
+
+/// Closures sema leaves unnumbered, and closures owned by a template
+/// parameter or a local enumeration, have no key, so no ordinal (spec/ast.md
+/// §18.12.10).
+#[test]
+fn closures_without_a_number_have_no_key() {
+    const UNNUMBERED: Answer = Err(NoKeyReason::UnnumberedLambda);
     for (source, why) in [
         ("inline int use(int x = []{ return 1; }()) { return x; }", &[UNNUMBERED][..]),
         ("int f() { auto t = []{ return 1; }; return t(); }", &[UNNUMBERED]),
