@@ -1,6 +1,6 @@
 # Prefix images: recorded results
 
-The counts behind `docs/design/prefix-image-entry.md` (M1-M5, `kiln-entry-cost prefix-run`, WP-5448).
+The counts behind `docs/design/prefix-image-entry.md` (M1-M5, `kiln-entry-cost prefix-run`, WP-5448), and M6 at the end.
 
 - **Date:** 2026-12-19 (the counts first on 2026-12-18/19, then this timed run). **Commit:** `5b8c67754` (main
   `3676e52b2` plus this harness); no library change.
@@ -272,3 +272,59 @@ Snapshot chain (D), counted in work as above: each command keeps snapshots of it
 | top-level include lines | 5.0 | 100.0% | 99.9% | 92.1% | 95.4% | 93.7% | 0.8% | 3.7% | 18.7% |
 | every inclusion boundary | 444.7 | 100.0% | 99.7% | 79.7% | 90.7% | 92.7% | 0.8% | 3.7% | 14.3% |
 
+## M6: build cost of an image against a parse
+
+- **Date:** 2026-12-19, 09:07-09:08, in a quiet window. **Commit:** `04d0e85d6`; the release `kiln` of that commit.
+  **Host:** the same machine; 1-minute load average 1.18 at the start and 1.13 at the end; no compiler process running.
+- **Method:** the CLI driver, one process at a time, 5 runs of each row, round-robin over rows and blocks. The block is
+  the M1 block of three units, from 255 ms to 834 ms of block parse in the timed run above: its text, cut from the main
+  file, is a header compiled with the unit's own flags.
+  - `parse`: `-fsyntax-only -x c++-header` of the block;
+  - `build`: the same command with `-o <pch>` and no `-fsyntax-only`: a PCH with its snapshot;
+  - `restore`: `-fsyntax-only -include-pch <pch>` over an empty main file;
+  - `+refs`: each with `-fkiln-written-refs`.
+
+  Wall time is the child's elapsed time, and CPU its user plus system time. Before timing, one `-v` run per PCH checked
+  that the snapshot restores (it did: "snapshot matches; restoring it"). The encode time and the producer's pass come
+  from `KILN_SNAP_TIMING=1`.
+
+| block | include lines -> bytes | row | runs | wall (median, min-max) | CPU (median) | PCH size | snapshot encode (median) | producer pass |
+|---|---|---|---|---|---|---|---|---|
+| Support/StringRef | 8 -> 611 | parse | 5 | 257 ms (252-302) | 257 ms | - | - | - |
+| Support/StringRef | 8 -> 611 | build | 5 | 289 ms (281-313) | 284 ms | 14.2 MB | 9.0 ms | single |
+| Support/StringRef | 8 -> 611 | restore | 5 | 55 ms (51-56) | 55 ms | - | - | - |
+| Support/StringRef | 8 -> 611 | parse+refs | 5 | 316 ms (308-328) | 315 ms | - | - | - |
+| Support/StringRef | 8 -> 611 | build+refs | 5 | 361 ms (350-402) | 360 ms | 17.8 MB | 13.5 ms | single |
+| Support/StringRef | 8 -> 611 | restore+refs | 5 | 65 ms (62-72) | 65 ms | - | - | - |
+| Support/CommandLine | 27 -> 1732 | parse | 5 | 384 ms (382-389) | 384 ms | - | - | - |
+| Support/CommandLine | 27 -> 1732 | build | 5 | 436 ms (432-442) | 431 ms | 20.6 MB | 12.6 ms | single |
+| Support/CommandLine | 27 -> 1732 | restore | 5 | 94 ms (92-98) | 94 ms | - | - | - |
+| Support/CommandLine | 27 -> 1732 | parse+refs | 5 | 454 ms (450-483) | 453 ms | - | - | - |
+| Support/CommandLine | 27 -> 1732 | build+refs | 5 | 515 ms (503-522) | 512 ms | 25.0 MB | 17.3 ms | single |
+| Support/CommandLine | 27 -> 1732 | restore+refs | 5 | 110 ms (105-111) | 110 ms | - | - | - |
+| IR/Instructions | 36 -> 1664 | parse | 5 | 810 ms (808-818) | 810 ms | - | - | - |
+| IR/Instructions | 36 -> 1664 | build | 5 | 910 ms (881-973) | 898 ms | 40.7 MB | 21.1 ms | single |
+| IR/Instructions | 36 -> 1664 | restore | 5 | 201 ms (190-207) | 201 ms | - | - | - |
+| IR/Instructions | 36 -> 1664 | parse+refs | 5 | 945 ms (934-970) | 945 ms | - | - | - |
+| IR/Instructions | 36 -> 1664 | build+refs | 5 | 1018 ms (1016-1037) | 1014 ms | 47.2 MB | 27.0 ms | single |
+| IR/Instructions | 36 -> 1664 | restore+refs | 5 | 221 ms (220-228) | 221 ms | - | - | - |
+
+| block | image | measure | build / parse | restore / parse | break-even uses, build extra (B / (P - R)) | break-even uses, build replaces one parse ((B - P) / (P - R)) |
+|---|---|---|---|---|---|---|
+| Support/StringRef | plain | wall | 1.12 | 0.21 | 1.43 | 0.16 |
+| Support/StringRef | plain | CPU | 1.11 | 0.21 | 1.41 | 0.14 |
+| Support/StringRef | with written refs | wall | 1.14 | 0.21 | 1.44 | 0.18 |
+| Support/StringRef | with written refs | CPU | 1.14 | 0.21 | 1.44 | 0.18 |
+| Support/CommandLine | plain | wall | 1.14 | 0.25 | 1.51 | 0.18 |
+| Support/CommandLine | plain | CPU | 1.12 | 0.25 | 1.49 | 0.16 |
+| Support/CommandLine | with written refs | wall | 1.14 | 0.24 | 1.50 | 0.18 |
+| Support/CommandLine | with written refs | CPU | 1.13 | 0.24 | 1.49 | 0.17 |
+| IR/Instructions | plain | wall | 1.12 | 0.25 | 1.50 | 0.16 |
+| IR/Instructions | plain | CPU | 1.11 | 0.25 | 1.47 | 0.14 |
+| IR/Instructions | with written refs | wall | 1.08 | 0.23 | 1.41 | 0.10 |
+| IR/Instructions | with written refs | CPU | 1.07 | 0.23 | 1.40 | 0.10 |
+
+Break-even counts the uses after which an image is cheaper than parsing each time. B, P and R are the medians of
+`build`, `parse` and `restore`. When the build is an extra job, k uses cost B + kR against kP, so the image pays after
+B / (P - R) uses. When the build is the parse that one command needed anyway, it pays after (B - P) / (P - R) further
+uses. In every case the image pays from its second use.

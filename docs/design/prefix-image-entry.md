@@ -39,7 +39,9 @@ shape:
     exists (§6).
 - **A chain of prefix snapshots per command (D):** no remap, but round 1 still parses 99.9%, because each command's
   first include is its own edited header (§8).
-  - Only the revert rounds gain: 0.8-18.7% left to parse for median-fan-in reverts, 92-95% for top-fan-in ones.
+  - Only the revert rounds gain: 0.8-18.7% left to parse for median-fan-in reverts, 92-95% for top-fan-in ones. With
+    M6's restore at 0.21-0.25 of the block's parse, a median-fan-in revert round would cost about 22-44% of the
+    block's parse, and a top-fan-in one about as much as parsing.
   - It would need a restore under the library entry, a resume point inside the main file, writes in the same pass, and
     the prefix's lookups, token rows and warnings carried.
   - Each command and round would store about 58-83 MB.
@@ -185,8 +187,20 @@ contributed, so it differs with them.
 
 §4 refines the 36.2% and 6.9% figures.
 
-**Build cost** is not measured. The consumer side is known: on `CommandLine.cpp` a PCH consumer takes 189 ms against
-484 ms for the plain parse (`bench/entry-cost/results.md`, WP-5446).
+**Build cost (M6).** For 3 blocks (Support/StringRef, Support/CommandLine, IR/Instructions; 8-36 include lines; 5 runs
+each, in a quiet window), the CLI compared a PCH build of the block with a `-fsyntax-only` parse of the same block,
+and with a restore of that PCH over an empty main file:
+
+- the build costs 1.07-1.14 times the parse, in wall and CPU time alike. The producer's single pass stood in for the
+  header pass every time, and the snapshot's encode took 9-27 ms (3-4% of the parse);
+- the restore costs 0.21-0.25 times the parse;
+- the PCH is 14.2-40.7 MB plain and 17.8-47.2 MB with written references. Written references add 17-23% to the parse
+  and 16-25% to the size.
+
+So an image pays from its second use: break-even is 1.4-1.5 uses when its build is an extra job, and 0.1-0.2 extra
+uses when its build is the parse a command needed anyway. The build cost is not what stops any shape: sharing is
+(`prefix-results.md`, M6). On a whole unit, a PCH consumer takes 189 ms against 484 ms for the plain parse on
+`CommandLine.cpp` (`bench/entry-cost/results.md`, WP-5446).
 
 ## 2. What kiln has today
 
@@ -617,19 +631,24 @@ Missing machinery:
 Today's file check meets none of the overlay rows. It reads size and mtime, or a hash, from the disk (§2), so a header
 the overlay edits still passes.
 
-**(3) Disk and write cost per snapshot.** WP-5446 timed the consumer, not the producer: its PCHs were built unmeasured.
-Its files are still on disk:
+**(3) Disk and write cost per snapshot.** From WP-5446's PCH files and M6's builds:
 
 - **Size of a whole-block PCH:** 14.2-21.1 MB plain (median 15.6) and 17.9-25.5 MB with written references (median
-  19.4), over the seven units.
+  19.4) over WP-5446's seven `lib/Support` units. An IR block is larger: 40.7 MB plain and 47.2 MB with written
+  references for IR/Instructions (M6).
 - **Size of a chain**, if size is proportional to the prefix's tokens (an assumption): one command's chain adds up to
   4.3 whole-block PCHs on average (median 3.0, max 30.4). That is about 58-83 MB per command and round with written
-  references (median and mean). Keys, the Full pp record and decl extents add to that by an unmeasured amount.
+  references (median and mean) for `lib/Support`, and more for IR. Keys, the Full pp record and decl extents add to
+  that by an unmeasured amount.
 - **Restore gain:** with the block restored from a PCH (`cli-pch`), the CLI parses a unit 51-76% faster than with the
   same block as `-include` (`cli-include`).
-- **Write cost:** not measured. With today's second-pass producer, each point would cost
-  a further parse of its prefix: about 4.3 block parses per command and round. Three revert rounds can save at most
-  3. An in-pass write costs the encode only, which `KILN_SNAP_TIMING` prints.
+- **Restore cost (M6):** 0.21-0.25 of the block's parse, for a whole block over an empty main file.
+- **Write cost (M6):** a PCH build of a prefix costs 1.07-1.14 times its parse. Built as today's producer builds it, a
+  separate job per point, each point would cost about one further parse of its prefix: about 4.3 block parses per
+  command and round, more than three revert rounds can save. Written in the same pass, a point costs its encode only:
+  9-27 ms per whole block in M6, 3-4% of the parse, so about 11-18% for a chain of 4.3 block-equivalents.
+- **Net, per revert round:** a restore (at most 0.25 of the block) plus the rest of the parse. That is about 22-44% of the
+  block's parse for median-fan-in reverts, and no gain for top-fan-in ones.
 
 **D's silent failures:**
 
@@ -648,7 +667,7 @@ prefixes, M3) is D with the point at include line k. So for both:
 - the validity condition is §8 (2), with the cut at the block's end (A) or at line k (B);
 - the restorable set, and what today's snapshot carries or lacks, is §8 (1), with §6's R-a and R-b;
 - the overlay interaction is §5's overlay rules and §8's silent failures, WP-5455 first among them;
-- memory and storage are §8 (3) per image: 14-26 MB, one image per M2 key (223 for 223 commands; M3: no k-prefix
+- memory and storage are §8 (3) per image: 14-47 MB, one image per M2 key (223 for 223 commands; M3: no k-prefix
   shared by 2 or more commands beyond k = 1);
 - build-once, eviction and why a stale image is impossible are §9, which applies to any key.
 
@@ -675,7 +694,7 @@ Requirements, whatever the key:
   reused: two threads of one process would share it.
 - **Storage.** The store holds one image per distinct key in use: 6009 per tree for the Pp key on this corpus, 95699
   for Closed. Each round's edited images are new. The size of one per-header image is not measured; a whole-block PCH is
-  14-21 MB (§8).
+  14-47 MB (§8, M6).
 - **Eviction.** Images are immutable and content-addressed: an edit makes new keys and never rewrites an image. A
   round's edited images are shared within the round but never with the unedited tree, so they are garbage when the
   round ends. Beyond that, a size cap, then least recently used by a stamp touched on use, pruned by renaming the stamp
@@ -706,8 +725,9 @@ Requirements, whatever the key:
 
 ## 11. Unknowns
 
-- The build cost of one image, and so the break-even reuse count (not measured: the package ends without it). For D:
-  the size with keys, the Full pp record and decl extents, and the encode time of one in-pass snapshot.
+- The build cost of a per-header image (M6 measured whole blocks only: build 1.07-1.14 times the parse, break-even
+  from the second use). For D: the size with keys, the Full pp record and decl extents, and the encode time of a
+  snapshot taken mid-parse, which M6 bounds by the whole-block encode (9-27 ms).
 - The preprocessor's share of a parse, which is C1's whole gain.
 - A key between Self-contained and Closed: the contents of the files that hold the declarations a subtree's written refs
   name. It needs per-reference target files, which the records do not keep, and a re-run. It would still not be sound
