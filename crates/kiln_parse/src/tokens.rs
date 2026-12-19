@@ -23,6 +23,7 @@ use kiln_ast::ns_lookup::{NsTokenAction, NsTokenRewrites};
 use kiln_diag::DiagEngine;
 use kiln_lex::{LexOptions, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{Marker, PpItem, Preprocessor};
+use kiln_sema::Sema;
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
@@ -584,21 +585,41 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
     /// already released reads as the oldest token kept.
     #[inline]
     pub fn get(&mut self, i: usize) -> Token {
-        self.get_held(i).unwrap_or_else(|| self.get_slow(i))
+        // The window holds it (the lookahead's usual case; the `Eof`
+        // token, when read, is the window's last).
+        if let Some(&t) = self.toks.get(i.wrapping_sub(self.base)) {
+            return t;
+        }
+        self.get_slow(i, None)
     }
 
-    /// The token at absolute index `i` if the window holds it (the
-    /// lookahead's usual case; the `Eof` token, when read, is the
-    /// window's last): [`TokenSource::get`] without reading on.
+    /// [`TokenSource::get`] for the parser: a read past the window ends
+    /// with [`Sema::note_fatal`], so that a fatal error the preprocessor
+    /// raised in the pull cuts the tables before the parser sees the token
+    /// (spec/parse.md §2.9, WP-5444). The window's tokens cost nothing
+    /// more.
     #[inline]
-    pub(crate) fn get_held(&self, i: usize) -> Option<Token> {
-        self.toks.get(i.wrapping_sub(self.base)).copied()
+    pub(crate) fn get_noting(&mut self, i: usize, s: &Sema<'_, '_>) -> Token {
+        if let Some(&t) = self.toks.get(i.wrapping_sub(self.base)) {
+            return t;
+        }
+        self.get_slow(i, Some(s))
     }
 
     /// [`TokenSource::get`] past the window: reads on, or the oldest
-    /// token kept.
+    /// token kept; then `s`'s [`Sema::note_fatal`].
     #[inline(never)]
-    pub(crate) fn get_slow(&mut self, i: usize) -> Token {
+    fn get_slow(&mut self, i: usize, s: Option<&Sema<'_, '_>>) -> Token {
+        let t = self.read_to(i);
+        if let Some(s) = s {
+            s.note_fatal();
+        }
+        t
+    }
+
+    /// Reads on to token `i`, or the oldest token kept.
+    #[inline(always)]
+    fn read_to(&mut self, i: usize) -> Token {
         if let Some(e) = self.eof
             && i >= e
         {

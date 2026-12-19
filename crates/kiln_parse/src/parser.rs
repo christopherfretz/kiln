@@ -1309,26 +1309,13 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// token source).
     fn tok_in(&self, level: usize, i: usize) -> Token {
         let Some(r) = level.checked_sub(1).and_then(|l| self.replay.get(l)) else {
-            if let Some(t) = self.src.borrow().get_held(i) {
-                return t;
-            }
-            return self.read_on(i);
+            return self.src.borrow_mut().get_noting(i, &self.s);
         };
         match r.toks.get(i) {
             Some(t) => *t,
             None if r.inject => self.tok_in(level - 1, r.pos + (i - r.toks.len())),
             None => r.eof,
         }
-    }
-
-    /// The token source's token `i`, past its window: reads on. A fatal
-    /// error a preprocessor pull raised cuts the tables right then, before
-    /// the parser sees the token (spec/parse.md §2.9, WP-5444).
-    #[inline(never)]
-    fn read_on(&self, i: usize) -> Token {
-        let t = self.src.borrow_mut().get_slow(i);
-        self.s.note_fatal();
-        t
     }
 
     /// The current index (for lookahead scans).
@@ -1457,9 +1444,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let src = self.src.get_mut();
         src.release(self.pos);
-        let held = src.get_held(self.pos);
-        self.cur = held.unwrap_or_else(|| self.read_on(self.pos));
-        if self.src.get_mut().has_event(self.pos) {
+        self.cur = src.get_noting(self.pos, &self.s);
+        if src.has_event(self.pos) {
             if fire_deferred {
                 self.handle_pending_events();
             } else {
