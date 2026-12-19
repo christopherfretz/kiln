@@ -1,6 +1,6 @@
 //! Transient source evidence for namespace views (spec/ast.md §4.3.1).
 
-use super::{RefUdirPath, WrittenRefs};
+use super::{NsLayoutChoice, RefUdirPath, WrittenRefs};
 use crate::decl::{ConstexprKind, DeclKind, VarStorage};
 use crate::expr_extent::WrittenExtents;
 use crate::ids::DeclId;
@@ -516,7 +516,7 @@ impl WrittenRefs {
     #[doc(hidden)]
     pub fn begin_ns_layout(&mut self) {
         self.ns_layout = Some(Box::default());
-        self.ns_layout_declined = false;
+        self.ns_layout_choice = NsLayoutChoice::Asked;
     }
 
     /// Marks the unit's namespace layout declined (WP-5457): no layout is
@@ -525,7 +525,7 @@ impl WrittenRefs {
     #[doc(hidden)]
     pub fn decline_ns_layout(&mut self) {
         self.ns_layout = None;
-        self.ns_layout_declined = true;
+        self.ns_layout_choice = NsLayoutChoice::Declined;
     }
 
     /// Whether the unit was parsed with its namespace layout declined
@@ -534,7 +534,7 @@ impl WrittenRefs {
     /// returns [`crate::ns_lookup::NsViewError::LayoutNotRecorded`].
     #[must_use]
     pub fn ns_layout_declined(&self) -> bool {
-        self.ns_layout_declined
+        self.ns_layout_choice == NsLayoutChoice::Declined
     }
 
     /// Discards source evidence when part of the unit came from an
