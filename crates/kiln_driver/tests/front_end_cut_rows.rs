@@ -424,27 +424,25 @@ fn cut_after_a_header_entered_twice_keeps_both_entries() {
 #[test]
 fn rows_of_tokens_read_ahead_of_the_cut_are_dropped() {
     let s = Scratch::new("cut-rows-lookahead");
-    // With `T` a class its call is resolved after the `)`; with `T` a
-    // typedef of `int` (`T(x_v)` complete when read) only the mark at the
-    // read ahead drops the second statement's rows.
-    for head in ["struct T { T(int); };\n", "typedef int T;\n"] {
-        read_ahead_of_the_cut(
-            &s,
-            &format!(
-                "{head}int x_v = 1;\nvoid f() {{\n  T(x_v);\n  T(x_v)\n\
-                                           #include \"nope.h\"\n  ;\n}}\n"
-            ),
-        );
-    }
+    // With `T` a class its call is resolved after the `)`. With `T` a
+    // typedef of `int` and `+ 1` after the directive, the second
+    // statement's rows are complete when read, and equal to the twin's:
+    // only the mark at the read ahead drops them.
+    let class = "struct T { T(int); };\nint x_v = 1;\nvoid f() {\n  T(x_v);\n  T(x_v)\n\
+                 #include \"nope.h\"\n  ;\n}\n";
+    read_ahead_of_the_cut(&s, class, "  T(x_v);");
+    let typedef = "typedef int T;\nint x_v = 1;\nvoid f() {\n  T(x_v) + 1;\n  T(x_v)\n\
+                   #include \"nope.h\"\n  + 1;\n}\n";
+    read_ahead_of_the_cut(&s, typedef, "  T(x_v) + 1;");
 }
 
-fn read_ahead_of_the_cut(s: &Scratch, text: &str) {
+fn read_ahead_of_the_cut(s: &Scratch, text: &str, first: &str) {
     let main = s.write("main.cpp", text);
     let r = run(&main, None);
     let c = r.unit_end.cut_short().unwrap();
     assert_eq!(c.cause, CutCause::Fatal(DiagId::pp_file_not_found));
     let t = r.value.unwrap();
-    assert!(t.has("refs", &main, span(text, "  T(x_v);")), "the first statement: {t:#?}");
+    assert!(t.has("refs", &main, span(text, first)), "the first statement: {t:#?}");
     let second = offset(text, "  T(x_v)\n");
     assert!(t.within(&main, second..u32::MAX).is_empty(), "{t:#?}");
     kept_rows_match_twin(&[("main.cpp", text)], &[], None);
@@ -1090,7 +1088,7 @@ fn mem_initializer_completed_after_the_fatal_error_is_dropped() {
 #[test]
 fn owner_links_recorded_after_the_fatal_error_are_dropped() {
     let text =
-        "struct C {\n  void m() { void (*cb)(int p) = nullptr; (void)cb; }\n  int k = gone;\n};\n";
+        "struct C {\n  void m() { void (*cb)(int p) = nullptr; (void)cb; }\n  gone_t k;\n};\n";
     let k = kept_rows_match_twin(&[("main.cpp", text)], &["-Wfatal-errors"], Some(0));
     assert_eq!(k.owners, (0, 1));
 }
