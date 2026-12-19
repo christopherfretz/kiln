@@ -942,13 +942,16 @@ fn range_for_begin_named_variable_is_not_written() {
                struct Q { consteval const int *begin() const { throw 0; }\n\
                \x20 consteval const int *end() const { return nullptr; } };\n\
                void g(R begin) { for (int x : begin) (void)x; }\n\
-               void h() { constexpr Q begin{}; for (int x : begin) (void)x; }\n";
+               void h() { constexpr Q begin{}; for (int x : begin) (void)x; }\n\
+               struct P { int *begin(int); int *begin(char *); int *end(); };\n\
+               void k(P begin) { for (int x : begin) (void)x; }\n";
     let (r, _s) = compile("rangefor-begin", src, &[], &["-std=c++2c"], |_| {});
     let errors: Vec<_> = r.diagnostics.iter().filter(|d| d.level == Level::Error).collect();
-    assert!(errors.len() >= 2, "{:#?}", r.diagnostics);
+    assert!(errors.len() >= 3, "{:#?}", r.diagnostics);
     let ids: Vec<_> = errors.iter().map(|d| d.id).collect();
     assert!(ids.contains(&Some(DiagId::sema_use_deleted_function)), "{ids:?}");
     assert!(ids.contains(&Some(DiagId::sema_immediate_call_non_constant)), "{ids:?}");
+    assert!(ids.contains(&Some(DiagId::sema_ovl_no_viable_member_function_in_call)), "{ids:?}");
     for rec in errors {
         assert_eq!(rec.subject, Subject::NoWrittenSubject, "{rec:#?}");
     }
@@ -1160,4 +1163,12 @@ fn drained_definition_continues_through_the_recorded_origin() {
         let (_, chain, rec) = first_error_chain(&src, &format!("rev-{tag}-off"), false);
         assert_eq!(chain, FrameChain::Partial, "{tag} off: {rec:#?}");
     }
+    // Every template drained: each item is queued by the one definition
+    // being drained (its only own frame), so the chain is known without
+    // the switch too.
+    let src = twin_source(TWIN_SHAPES[0].1, 3, 0b111);
+    let (off, chain, rec) = first_error_chain(&src, "rev-all-off", false);
+    assert_eq!(chain, FrameChain::Complete, "{rec:#?}");
+    let names: Vec<_> = off.iter().map(|k| k.1.as_str()).collect();
+    assert_eq!(names, ["leaf", "inner", "mk2"], "{rec:#?}");
 }
