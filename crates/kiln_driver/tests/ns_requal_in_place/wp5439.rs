@@ -1874,7 +1874,7 @@ fn wp5439_dependent_respell_through_unlinked_directive_refuses() {
             assert_eq!(check(&PlacementOptions::off()), [Ok(1), Ok(1), Ok(1)], "{compat}");
             let refused =
                 Err(DependentRespellRefusal::InvalidSpelling(RequalReason::ObservedPairing));
-            assert_eq!(check(&a8()), [refused.clone(), refused, Ok(1)], "{compat}");
+            assert_eq!(check(&a8()), [refused, refused, Ok(1)], "{compat}");
         });
     }
 }
