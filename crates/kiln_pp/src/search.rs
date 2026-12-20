@@ -993,127 +993,162 @@ struct OverlaySkippedFs {
     overlay: Arc<Overlay>,
 }
 
+impl OverlaySkippedFs {
+    fn probe_created(
+        sm: &SourceManager,
+        path: &str,
+        need_text: bool,
+        key: &kiln_source::CreatedKey,
+        content: &kiln_source::Content,
+    ) -> SkippedFsProbe {
+        let origin = SkippedProbeOrigin::Overlay;
+        let sm_file = sm.lookup_regular_file_id(Path::new(path));
+        let tkey = sm_file
+            .map_or_else(|| SkippedTargetKey::Overlay(key.identity()), SkippedTargetKey::File);
+        if !need_text {
+            return SkippedFsProbe::Found { key: tkey, sm_file, text: None, origin };
+        }
+        if let Some(fid) = sm_file
+            && sm.is_loaded(fid)
+        {
+            return SkippedFsProbe::Found {
+                key: tkey,
+                sm_file,
+                text: Some(Arc::from(sm.text(fid))),
+                origin,
+            };
+        }
+        let Ok(bytes) = content.bytes() else {
+            return SkippedFsProbe::Opaque {
+                origin,
+                reason: SkippedOpaqueReason::OverlayLoadFailed,
+            };
+        };
+        match decode_skipped_utf8(&bytes) {
+            Ok(text) => SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text), origin },
+            Err(reason) => SkippedFsProbe::Opaque { origin, reason },
+        }
+    }
+
+    fn probe_disk(
+        sm: &SourceManager,
+        path: &str,
+        need_text: bool,
+        disk: &Path,
+        meta: &std::fs::Metadata,
+        replaced: Option<&kiln_source::Content>,
+        redirected: Option<&Path>,
+    ) -> SkippedFsProbe {
+        let from_overlay = replaced.is_some() || redirected.is_some();
+        let dir_origin =
+            if from_overlay { SkippedProbeOrigin::Overlay } else { SkippedProbeOrigin::Disk };
+        if meta.is_dir() {
+            return SkippedFsProbe::Missing { origin: dir_origin };
+        }
+        if !meta.is_file() {
+            return SkippedFsProbe::Opaque {
+                origin: dir_origin,
+                reason: SkippedOpaqueReason::NotRegularFile,
+            };
+        }
+        let actual = redirected.unwrap_or(disk);
+        let sm_file = sm.lookup_regular_file_id(Path::new(path));
+        let origin = if from_overlay {
+            SkippedProbeOrigin::Overlay
+        } else {
+            sm_file_probe_origin(sm, sm_file)
+        };
+        let tkey = if let Some(fid) = sm_file {
+            SkippedTargetKey::File(fid)
+        } else {
+            let Ok(canon) = std::fs::canonicalize(actual) else {
+                return SkippedFsProbe::Opaque {
+                    origin,
+                    reason: SkippedOpaqueReason::CanonicalizeFailed,
+                };
+            };
+            SkippedTargetKey::Disk(canon)
+        };
+        if !need_text {
+            return SkippedFsProbe::Found { key: tkey, sm_file, text: None, origin };
+        }
+        if let Some(fid) = sm_file
+            && sm.is_loaded(fid)
+        {
+            return SkippedFsProbe::Found {
+                key: tkey,
+                sm_file,
+                text: Some(Arc::from(sm.text(fid))),
+                origin,
+            };
+        }
+        let bytes = if let Some(c) = replaced {
+            let Ok(b) = c.bytes() else {
+                return SkippedFsProbe::Opaque {
+                    origin,
+                    reason: SkippedOpaqueReason::OverlayLoadFailed,
+                };
+            };
+            b
+        } else {
+            if meta.len() > MAX_SKIPPED_FILE_BYTES {
+                return SkippedFsProbe::Opaque { origin, reason: SkippedOpaqueReason::TooLarge };
+            }
+            let Some(b) = read_file_shared(actual) else {
+                return SkippedFsProbe::Opaque { origin, reason: SkippedOpaqueReason::ReadError };
+            };
+            b
+        };
+        match decode_skipped_utf8(&bytes) {
+            Ok(text) => SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text), origin },
+            Err(reason) => SkippedFsProbe::Opaque { origin, reason },
+        }
+    }
+}
+
 impl SkippedHeaderFs for OverlaySkippedFs {
     fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
         let disk = self.work_dir.join_str(path);
         let mut cache = DirCache::default();
-        match self.overlay.resolve(&disk, &mut cache) {
-            Resolved::Missing => SkippedFsProbe::Missing { origin: SkippedProbeOrigin::Disk },
+        // Inspect `metadata` directly before falling back to `absent_path` so
+        // non-NotFound/NotADirectory stat errors (such as EACCES or ELOOP)
+        // fail closed as `Opaque(StatError)` like `RealSkippedFs`, and files
+        // removed by the overlay report `Missing` with `Overlay` origin
+        // without changing `Overlay::resolve` during live parsing (WP-5477).
+        let (resolved, removed_by_overlay) = match std::fs::metadata(&disk) {
+            Ok(meta) => {
+                let r = self.overlay.on_disk(&disk, meta);
+                let removed = matches!(r, Resolved::Missing);
+                (r, removed)
+            }
+            Err(e)
+                if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
+            {
+                (self.overlay.absent_path(&disk, &mut cache), false)
+            }
+            Err(_) => {
+                return SkippedFsProbe::Opaque {
+                    origin: SkippedProbeOrigin::Disk,
+                    reason: SkippedOpaqueReason::StatError,
+                };
+            }
+        };
+        match resolved {
+            Resolved::Missing => SkippedFsProbe::Missing {
+                origin: if removed_by_overlay {
+                    SkippedProbeOrigin::Overlay
+                } else {
+                    SkippedProbeOrigin::Disk
+                },
+            },
             Resolved::CreatedDir(_) => {
                 SkippedFsProbe::Missing { origin: SkippedProbeOrigin::Overlay }
             }
             Resolved::Created { key, content } => {
-                let origin = SkippedProbeOrigin::Overlay;
-                let sm_file = sm.lookup_regular_file_id(Path::new(path));
-                let tkey = sm_file.map_or_else(
-                    || SkippedTargetKey::Overlay(key.identity()),
-                    SkippedTargetKey::File,
-                );
-                if !need_text {
-                    return SkippedFsProbe::Found { key: tkey, sm_file, text: None, origin };
-                }
-                if let Some(fid) = sm_file
-                    && sm.is_loaded(fid)
-                {
-                    return SkippedFsProbe::Found {
-                        key: tkey,
-                        sm_file,
-                        text: Some(Arc::from(sm.text(fid))),
-                        origin,
-                    };
-                }
-                let Ok(bytes) = content.bytes() else {
-                    return SkippedFsProbe::Opaque {
-                        origin,
-                        reason: SkippedOpaqueReason::OverlayLoadFailed,
-                    };
-                };
-                match decode_skipped_utf8(&bytes) {
-                    Ok(text) => SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text), origin },
-                    Err(reason) => SkippedFsProbe::Opaque { origin, reason },
-                }
+                Self::probe_created(sm, path, need_text, &key, content)
             }
             Resolved::Disk { meta, replaced, redirected } => {
-                let from_overlay = replaced.is_some() || redirected.is_some();
-                if meta.is_dir() {
-                    return SkippedFsProbe::Missing {
-                        origin: if from_overlay {
-                            SkippedProbeOrigin::Overlay
-                        } else {
-                            SkippedProbeOrigin::Disk
-                        },
-                    };
-                }
-                if !meta.is_file() {
-                    return SkippedFsProbe::Opaque {
-                        origin: if from_overlay {
-                            SkippedProbeOrigin::Overlay
-                        } else {
-                            SkippedProbeOrigin::Disk
-                        },
-                        reason: SkippedOpaqueReason::NotRegularFile,
-                    };
-                }
-                let actual = redirected.as_deref().unwrap_or(&disk);
-                let sm_file = sm.lookup_regular_file_id(Path::new(path));
-                let origin = if from_overlay {
-                    SkippedProbeOrigin::Overlay
-                } else {
-                    sm_file_probe_origin(sm, sm_file)
-                };
-                let tkey = if let Some(fid) = sm_file {
-                    SkippedTargetKey::File(fid)
-                } else {
-                    let Ok(canon) = std::fs::canonicalize(actual) else {
-                        return SkippedFsProbe::Opaque {
-                            origin,
-                            reason: SkippedOpaqueReason::CanonicalizeFailed,
-                        };
-                    };
-                    SkippedTargetKey::Disk(canon)
-                };
-                if !need_text {
-                    return SkippedFsProbe::Found { key: tkey, sm_file, text: None, origin };
-                }
-                if let Some(fid) = sm_file
-                    && sm.is_loaded(fid)
-                {
-                    return SkippedFsProbe::Found {
-                        key: tkey,
-                        sm_file,
-                        text: Some(Arc::from(sm.text(fid))),
-                        origin,
-                    };
-                }
-                let bytes = if let Some(c) = replaced {
-                    let Ok(b) = c.bytes() else {
-                        return SkippedFsProbe::Opaque {
-                            origin,
-                            reason: SkippedOpaqueReason::OverlayLoadFailed,
-                        };
-                    };
-                    b
-                } else {
-                    if meta.len() > MAX_SKIPPED_FILE_BYTES {
-                        return SkippedFsProbe::Opaque {
-                            origin,
-                            reason: SkippedOpaqueReason::TooLarge,
-                        };
-                    }
-                    let Some(b) = read_file_shared(actual) else {
-                        return SkippedFsProbe::Opaque {
-                            origin,
-                            reason: SkippedOpaqueReason::ReadError,
-                        };
-                    };
-                    b
-                };
-                match decode_skipped_utf8(&bytes) {
-                    Ok(text) => {
-                        SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text), origin }
-                    }
-                    Err(reason) => SkippedFsProbe::Opaque { origin, reason },
-                }
+                Self::probe_disk(sm, path, need_text, &disk, &meta, replaced, redirected.as_deref())
             }
         }
     }

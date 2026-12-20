@@ -771,6 +771,94 @@ int stay();
     assert_eq!(d.outcome, SkippedProbeOutcome::Found { text_read: true });
 }
 
+/// Under an active `Overlay`, `OverlaySkippedFs::probe_file` (WP-5477):
+/// 1. fails closed as `Opaque(StatError)` on non-NotFound stat errors (such as
+///    an `ELOOP` symlink loop), matching `RealSkippedFs` without altering
+///    `Overlay::resolve` during live parsing; and
+/// 2. reports an overlay-removed disk file as `Missing` with
+///    `SkippedProbeOrigin::Overlay` while search continues to a later dir.
+#[test]
+fn overlay_stat_error_is_opaque_and_removed_file_has_overlay_origin() {
+    // 1. Overlay-removed file earlier on search path -> Missing with Overlay origin
+    {
+        let dir = ScratchDir::new("overlay_removed");
+        let early = dir.write("early/dep.h", "namespace disk_broken {\n");
+        dir.write("late/dep.h", "int late_ok();\n");
+        let main_src = "\
+#ifdef ALT
+#include <dep.h>
+#endif
+namespace n {
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+
+        let mut overlay = Overlay::new();
+        overlay.remove(&early).expect("remove early/dep.h in overlay");
+        let mut opts = base_options(dir.path(), false);
+        opts.overlay = Some(Arc::new(overlay));
+        let argv = argv_cpp(&["-UALT", "-I", "early", "-I", "late", "main.cpp"]);
+
+        let (v, probes) = run_front_end("kiln++", &argv, opts, |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap();
+        assert!(v.is_ok(), "overlay-removed broken file skipped to inert late/dep.h: {v:?}");
+        assert_sorted_unique(&probes);
+
+        let e_early = find_entry(&probes, "early/dep.h");
+        assert_eq!(e_early.origin, SkippedProbeOrigin::Overlay);
+        assert_eq!(e_early.outcome, SkippedProbeOutcome::Missing);
+
+        let e_late = find_entry(&probes, "late/dep.h");
+        assert_eq!(e_late.origin, SkippedProbeOrigin::Disk);
+        assert_eq!(e_late.outcome, SkippedProbeOutcome::Found { text_read: true });
+    }
+
+    // 2. Non-NotFound stat error (ELOOP symlink loop) under active Overlay -> Opaque(StatError)
+    #[cfg(unix)]
+    {
+        let dir = ScratchDir::new("overlay_eloop");
+        std::os::unix::fs::symlink("loop.h", dir.path().join("loop.h")).expect("create loop");
+        let main_src = "\
+#ifdef ALT
+#include \"loop.h\"
+#endif
+namespace n {
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+
+        let mut overlay = Overlay::new();
+        overlay
+            .create(&dir.path().join("unrelated_overlay.h"), Arc::from(b"int u;\n".as_slice()))
+            .expect("activate overlay");
+        let mut opts = base_options(dir.path(), false);
+        opts.overlay = Some(Arc::new(overlay));
+        let argv = argv_cpp(&["-UALT", "main.cpp"]);
+
+        let (v, probes) = run_front_end("kiln++", &argv, opts, |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap();
+        assert!(v.is_err(), "ELOOP under active Overlay must fail closed: {v:?}");
+        assert_sorted_unique(&probes);
+        let e = find_entry(&probes, "./loop.h");
+        assert_eq!(e.origin, SkippedProbeOrigin::Disk);
+        assert_eq!(e.outcome, SkippedProbeOutcome::Opaque(SkippedOpaqueReason::StatError));
+    }
+}
+
 /// PCH snapshot consumer gets a fresh consumer probe log that records skipped
 /// includes probed on the consumer unit (including skipped includes in carried
 /// prefix headers).

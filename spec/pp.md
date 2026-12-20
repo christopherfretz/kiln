@@ -1734,7 +1734,13 @@ queries (`resolve_skipped`, `resolve_skipped_readable`, and internal
 `SkippedIncludeLookup::skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>>`
 defaults to `None` (untracked custom lookup); `PpRecord::skipped_probes()`
 delegates to the attached lookup and returns `Some(Vec::new())` when no
-lookup is attached (since no skipped-include probe can occur).
+lookup is attached (since no skipped-include probe can occur). In
+`OverlaySkippedFs::probe_file`, non-`NotFound`/`NotADirectory` `metadata`
+errors (such as `EACCES` or `ELOOP`) fail closed as
+`SkippedOpaqueReason::StatError` (matching `RealSkippedFs`) and an
+overlay-removed regular file reports `Missing` with
+`SkippedProbeOrigin::Overlay`, leaving `Overlay::resolve` during live
+parsing unchanged.
 
 *Operand rule.* Inside a skipped group, when recording is enabled,
 kiln lexes past an inclusion directive's name with `LexMode::HeaderName`
