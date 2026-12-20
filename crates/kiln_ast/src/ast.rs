@@ -2417,6 +2417,36 @@ impl Ast {
         self.decls.members(ctx)
     }
 
+    /// Whether `d` was created inside a failed silent substitution
+    /// (spec/ast.md §4.1 "Silent failures"): `true` when `d` itself carries
+    /// [`DeclArena::subst_failed`](crate::decl::DeclArena::subst_failed) or
+    /// its `closure_owner` / lexical `ctx` chain reaches a declaration that
+    /// does.
+    pub fn in_failed_substitution(&self, d: DeclId) -> bool {
+        let mut cur = d;
+        let limit = self.decls.len();
+        let mut steps = 0usize;
+        loop {
+            if self.decls.subst_failed(cur).is_some()
+                || self.decls.subst_failed(self.first(cur)).is_some()
+            {
+                return true;
+            }
+            let Some(parent) = self.closure_owner(cur).or_else(|| self.decls.get(cur).ctx()) else {
+                return false;
+            };
+            steps += 1;
+            debug_assert!(
+                parent != cur && steps < limit,
+                "cycle in closure_owner/ctx chain starting at {d:?}"
+            );
+            if parent == cur || steps >= limit {
+                return false;
+            }
+            cur = parent;
+        }
+    }
+
     // -- classes (spec/sema-class.md §8.1) ------------------------------
 
     /// Whether `d` is a destroying operator delete
