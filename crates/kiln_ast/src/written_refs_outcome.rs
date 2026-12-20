@@ -1508,6 +1508,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "pins unreachable/reachable cycles and unplaced classes"
+    )]
     fn outcome_index_memo_cycles_and_unplaced_classes() {
         use super::super::{PlaceIncomplete, RefQualifier, RefRole, WrittenRef};
         use kiln_source::Span;

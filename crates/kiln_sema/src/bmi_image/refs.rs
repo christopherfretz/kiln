@@ -4149,14 +4149,14 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && has_tilde(companion)
                     && has_tilde(primary)
             });
-    const PLACE_PRODUCED: u8 = 0x80;
+    let place_produced: u8 = 0x80;
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
         && t.place_attempts.windows(2).all(|w| {
-            (w[0].0 & !PLACE_PRODUCED, w[0].1, w[0].2, w[0].3)
-                < (w[1].0 & !PLACE_PRODUCED, w[1].1, w[1].2, w[1].3)
+            (w[0].0 & !place_produced, w[0].1, w[0].2, w[0].3)
+                < (w[1].0 & !place_produced, w[1].1, w[1].2, w[1].3)
         })
         && t.place_attempts.iter().all(|&(raw_tag, place, extra, key)| {
-            let tag = raw_tag & !PLACE_PRODUCED;
+            let tag = raw_tag & !place_produced;
             let kind_ok = (key as usize) < t.keys.len();
             let place_ok = match tag {
                 0 => place < ne && extra == 0,

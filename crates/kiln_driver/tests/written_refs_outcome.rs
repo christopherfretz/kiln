@@ -1914,6 +1914,7 @@ int r = call_ce(new_root::X{{}});
 /// and non-entity-producing kinds (`Alias`, `DefaultArg`, `Satisfaction`,
 /// `Deduction`).
 #[test]
+#[allow(clippy::too_many_lines, reason = "pins specialization handles across all SubstKind cases")]
 fn outcome_handles_specialization_equals_selecting_row_entity() {
     let src = r"
 template <class T> struct B1 { static constexpr int val = 1; };
@@ -2084,6 +2085,7 @@ int fd = fail_ded(0);
 ///    - non-template constrained member overload losing at `s.pick(1L)` ->
 ///      `Attempt` / `EvidenceOnly` (when checked only as a losing candidate).
 #[test]
+#[allow(clippy::too_many_lines, reason = "pins both non-derivable place-role counterexamples")]
 fn outcome_membership_non_derivable_place_role_counterexamples() {
     let src = r"
 template <class T> struct Pick { static constexpr int v = 0; };
@@ -2153,8 +2155,7 @@ int call_holder(Holder<long> h) { return h.pick(1L); }
                             .as_ident()
                             .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
                 })
-                .map(|(id, _)| id)
-                .unwrap_or_else(|| panic!("expected Satisfaction key `{name}`"))
+                .map_or_else(|| panic!("expected Satisfaction key `{name}`"), |(id, _)| id)
         };
         let direct_sat = find_sat("DirectConcept");
         assert_eq!(wr.subst_key(direct_sat).outcome, SubstOutcome::Unsatisfied);
@@ -2195,6 +2196,7 @@ int call_holder(Holder<long> h) { return h.pick(1L); }
 ///   to `new_root` leaves the set of `InOutcome` keys equal pre vs. post
 ///   (at both handle-level summary and printed `SubstKeyOutcome` level).
 #[test]
+#[allow(clippy::too_many_lines, reason = "pins Printer::PrintValue pair and real-use promotion")]
 fn outcome_membership_printer_pair_and_attempt_subkey_promotion() {
     let make_printer = |in_old_root: bool, reach_enable_if_for_real: bool| {
         let x_decl = if in_old_root {
@@ -2377,8 +2379,7 @@ int r = try_only(0);
                             .as_ident()
                             .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
                 })
-                .map(|(id, _)| id)
-                .unwrap_or_else(|| panic!("expected BaseClause key `{name}`"))
+                .map_or_else(|| panic!("expected BaseClause key `{name}`"), |(id, _)| id)
         };
 
         let live_bc = find_base_clause("LiveDer");

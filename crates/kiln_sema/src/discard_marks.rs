@@ -918,10 +918,10 @@ impl Sema<'_, '_> {
         first_opts: IcsOptions,
     ) {
         let cm = self.begin_cand_attempt_bracket(set);
-        if !self.dm_on() {
-            self.add_candidate_body(set, f, found, kind, first_opts);
-        } else {
+        if self.dm_on() {
             self.add_candidate_traced(set, f, found, kind, first_opts);
+        } else {
+            self.add_candidate_body(set, f, found, kind, first_opts);
         }
         self.end_cand_attempt_bracket(cm, set);
     }
@@ -957,10 +957,10 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) {
         let cm = self.begin_cand_attempt_bracket(set);
-        if !self.dm_on() {
-            self.add_template_candidate_body(set, ft, found, explicit, kind, first_opts, loc);
-        } else {
+        if self.dm_on() {
             self.add_template_candidate_traced(set, ft, found, explicit, kind, first_opts, loc);
+        } else {
+            self.add_template_candidate_body(set, ft, found, explicit, kind, first_opts, loc);
         }
         self.end_cand_attempt_bracket(cm, set);
     }
@@ -997,10 +997,10 @@ impl Sema<'_, '_> {
         opts: IcsOptions,
     ) {
         let cm = self.begin_cand_attempt_bracket(set);
-        if !self.dm_on() {
-            self.add_conversion_candidate_body(set, f, found, to, opts);
-        } else {
+        if self.dm_on() {
             self.add_conversion_candidate_traced(set, f, found, to, opts);
+        } else {
+            self.add_conversion_candidate_body(set, f, found, to, opts);
         }
         self.end_cand_attempt_bracket(cm, set);
     }
@@ -1033,10 +1033,10 @@ impl Sema<'_, '_> {
         opts: IcsOptions,
     ) {
         let cm = self.begin_cand_attempt_bracket(set);
-        if !self.dm_on() {
-            self.add_conversion_template_candidate_body(set, ft, found, to, opts);
-        } else {
+        if self.dm_on() {
             self.add_conversion_template_candidate_traced(set, ft, found, to, opts);
+        } else {
+            self.add_conversion_template_candidate_body(set, ft, found, to, opts);
         }
         self.end_cand_attempt_bracket(cm, set);
     }

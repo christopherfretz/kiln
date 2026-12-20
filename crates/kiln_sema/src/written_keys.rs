@@ -4752,11 +4752,7 @@ impl Sema<'_, '_> {
         }
         let pushed = set.cands.get(m.cand_start..).unwrap_or(&[]);
         let any_viable = pushed.iter().any(|cand| cand.viable);
-        if !any_viable {
-            for a in &mut c.buf[m.buf_start..buf_end] {
-                a.role = DelegationRole::Attempt;
-            }
-        } else {
+        if any_viable {
             let cand_lo = u32::try_from(m.cand_start).unwrap_or(u32::MAX);
             let cand_hi = u32::try_from(set.cands.len()).unwrap_or(u32::MAX);
             let buf_lo = u32::try_from(m.buf_start).unwrap_or(u32::MAX);
@@ -4767,6 +4763,10 @@ impl Sema<'_, '_> {
                 m.collector_serial,
                 buf_lo..buf_hi,
             ));
+        } else {
+            for a in &mut c.buf[m.buf_start..buf_end] {
+                a.role = DelegationRole::Attempt;
+            }
         }
     }
 
@@ -6002,6 +6002,10 @@ impl Sema<'_, '_> {
         self.link_completion_as(spec, None, false, None);
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "completion linking checks extent/selection rules and tags partial roles"
+    )]
     fn link_completion_as(
         &mut self,
         spec: DeclId,
