@@ -18,7 +18,8 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
-    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DiscardMarks,
+    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DelegationRole,
+    DiscardMarks,
     DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
     REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
     RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
@@ -142,7 +143,20 @@ impl WrittenRefs {
         let dstart =
             u32::try_from(self.subst.delegations.len()).expect("delegation table exhausted");
         let dlen = u32::try_from(account.delegations.len()).expect("delegation table exhausted");
+        debug_assert!(
+            account.delegation_roles.is_empty()
+                || account.delegation_roles.len() == account.delegations.len(),
+            "delegation_roles must be empty or parallel to delegations"
+        );
         self.subst.delegations.extend_from_slice(account.delegations);
+        if account.delegation_roles.is_empty() {
+            self.subst.delegation_roles.resize(
+                self.subst.delegations.len(),
+                DelegationRole::Produced,
+            );
+        } else {
+            self.subst.delegation_roles.extend_from_slice(account.delegation_roles);
+        }
         self.subst.delegation_spans.push((dstart, dlen));
         let id = SubstKeyId::from_index(self.subst.keys.len());
         self.subst.keys.push(SubstKey {
@@ -591,6 +605,63 @@ impl WrittenRefs {
         let (start, len) = self.subst.delegation_spans[id.index()];
         let lo = start as usize;
         &self.subst.delegations[lo..lo + len as usize]
+    }
+
+    /// The per-delegation role tags parallel to [`Self::subst_delegations`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_delegation_roles(&self, id: SubstKeyId) -> &[DelegationRole] {
+        let (start, len) = self.subst.delegation_spans[id.index()];
+        let lo = start as usize;
+        &self.subst.delegation_roles[lo..lo + len as usize]
+    }
+
+    /// Key `id`'s delegations paired with their [`DelegationRole`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_delegations_with_roles(
+        &self,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = (SubstDelegation, DelegationRole)> + '_ {
+        self.subst_delegations(id)
+            .iter()
+            .copied()
+            .zip(self.subst_delegation_roles(id).iter().copied())
+    }
+
+    /// Key `id`'s [`DelegationRole::Produced`] delegations (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_produced_delegations(
+        &self,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = SubstDelegation> + '_ {
+        self.subst_delegations_with_roles(id)
+            .filter_map(|(d, role)| (role == DelegationRole::Produced).then_some(d))
+    }
+
+    /// Key `id`'s [`DelegationRole::Attempt`] delegations (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_attempt_delegations(
+        &self,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = SubstDelegation> + '_ {
+        self.subst_delegations_with_roles(id)
+            .filter_map(|(d, role)| (role == DelegationRole::Attempt).then_some(d))
+    }
+
+    /// The failed child delegation of `Failed` key `id` by identity rather than
+    /// raw index into [`Self::subst_delegations`] (spec/ast.md §18.14.12,
+    /// WP-5479).
+    pub fn subst_fail_child(&self, id: SubstKeyId) -> Option<SubstDelegation> {
+        let f = self.subst_fail(id)?;
+        if f.child == SubstFail::NO_CHILD {
+            return None;
+        }
+        self.subst_delegations(id).get(usize::from(f.child)).copied()
+    }
+
+    /// The committed key of [`Self::subst_fail_child`], when committed
+    /// (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_fail_child_key(&self, id: SubstKeyId) -> Option<SubstKeyId> {
+        self.subst_fail_child(id).and_then(|d| self.subst_delegation_key(d))
     }
 
     /// The recorded `region_decl` override for key `id`, if different from
@@ -2316,6 +2387,7 @@ impl WrittenRefs {
             let mut slots = Vec::with_capacity(t.root_slots.len());
             let mut dspans = Vec::with_capacity(t.delegation_spans.len());
             let mut delegs = Vec::with_capacity(t.delegations.len());
+            let mut droles = Vec::with_capacity(t.delegation_roles.len());
             let mut key_region_decl = HashMap::new();
             let mut key_spelling = FxHashMap::default();
             let mut key_foreign = HashMap::new();
@@ -2366,6 +2438,7 @@ impl WrittenRefs {
                 slots.extend_from_slice(&t.root_slots[lo as usize..(lo + len) as usize]);
                 dspans.push((delegs.len() as u32, dlen));
                 delegs.extend_from_slice(edges);
+                droles.extend_from_slice(&t.delegation_roles[dlo as usize..(dlo + dlen) as usize]);
                 if let Some(&rd) = t.key_region_decl.get(&old_id) {
                     key_region_decl.insert(new_id, rd);
                 }
@@ -2434,6 +2507,7 @@ impl WrittenRefs {
             t.root_slots = slots;
             t.delegation_spans = dspans;
             t.delegations = delegs;
+            t.delegation_roles = droles;
             t.key_region_decl = key_region_decl;
             t.key_spelling = key_spelling;
             t.key_foreign = key_foreign;
@@ -2635,6 +2709,7 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, (WrittenRefId, super::ScopeRef))>() as u64) * 2;
         let dspan = size_of::<(u32, u32)>() as u64;
         let deleg = size_of::<SubstDelegation>() as u64;
+        let drole = size_of::<DelegationRole>() as u64;
         let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
         let obe = size_of::<OuterBoundEntry>() as u64;
         let kdecl = (size_of::<(SubstKeyId, DeclId)>() as u64) * 2;
@@ -2684,6 +2759,7 @@ impl WrittenRefs {
             + t.pending.len() as u64 * pend
             + t.delegation_spans.len() as u64 * dspan
             + t.delegations.len() as u64 * deleg
+            + t.delegation_roles.len() as u64 * drole
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
@@ -2718,6 +2794,7 @@ impl WrittenRefs {
             + t.pending.capacity() as u64 * pend
             + t.delegation_spans.capacity() as u64 * dspan
             + t.delegations.capacity() as u64 * deleg
+            + t.delegation_roles.capacity() as u64 * drole
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl

@@ -132,7 +132,7 @@ pub struct RefLead {
 /// The syntactic role of a written name (spec/ast.md §18.4). The full
 /// set; stage 1 fills `Expr`, `Member` and `Nns`, stage 2 `Type`,
 /// `Template`, `Base` and `MemInit`, stage 3 the declarative roles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum RefRole {
     /// An id-expression, enumerator, `&f`, `case E:`, lambda capture.
@@ -485,7 +485,7 @@ pub struct DeclGroupRec {
 }
 
 /// How lookup found a written name (spec/ast.md §18.7.2, WP-2130).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, kiln_snap::Snap)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum RefLookup {
     /// No entity: a dependent name or a failed resolution.
@@ -2103,6 +2103,8 @@ struct SubstTable {
     delegation_spans: Vec<(u32, u32)>,
     /// Explicit delegation records naming sub-substitutions run by keys.
     delegations: Vec<SubstDelegation>,
+    /// Per-delegation role (parallel to `delegations`; §18.14.12, WP-5479).
+    delegation_roles: Vec<DelegationRole>,
     /// Per written declaration (first declaration or redeclaration; for
     /// `DefaultArg`, the template parameter), its run of [`RegionSpan`]s
     /// in `region_spans`. Presence in this map means the declaration's
@@ -3779,6 +3781,43 @@ pub struct RegionSpan {
     pub index: u16,
 }
 
+/// Whether a delegation edge on a substitution key was produced directly by
+/// the key's own pattern substitution or recorded only because an attempt /
+/// candidate bookkeeping path ran under it (spec/ast.md §18.14.12, WP-5479).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum DelegationRole {
+    /// Direct sub-substitution produced by the key's own pattern evaluation
+    /// (alias expansion, default template argument, NTTP type, satisfaction
+    /// check, selected partial specialization, dependent value or base-clause
+    /// read used by the key's bindings, or failed-child replay target).
+    Produced = 0,
+    /// Candidate attempt or bookkeeping edge (discarded `Deduction` or
+    /// `PartialMatch` attempt, unselected partial, instantiation-propagated
+    /// attempt event, charged placed child, or succeeded-deduction handoff).
+    Attempt = 1,
+}
+
+impl DelegationRole {
+    /// The role with discriminant `b`.
+    pub const fn from_u8(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(Self::Produced),
+            1 => Some(Self::Attempt),
+            _ => None,
+        }
+    }
+
+    /// Stable textual spelling of the role.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Produced => "produced",
+            Self::Attempt => "attempt",
+        }
+    }
+}
+
 /// Explicit delegation record persisted on a substitution key naming a
 /// sub-substitution (alias expansion, default template argument, or
 /// satisfaction check) that the key's substitution ran (spec/ast.md §18.14,
@@ -3885,6 +3924,9 @@ pub struct SubstAccountCommit<'a> {
     pub region_decl: Option<DeclId>,
     /// Explicit delegation records for sub-substitutions run by this key.
     pub delegations: &'a [SubstDelegation],
+    /// Role tag parallel to `delegations` (empty slice defaults every edge to
+    /// [`DelegationRole::Produced`]; §18.14.12, WP-5479).
+    pub delegation_roles: &'a [DelegationRole],
     /// Region entries positively marked not-reached on this key.
     pub not_reached: &'a [WrittenRefId],
     /// Region entries skipped after the failure point.
@@ -3905,6 +3947,7 @@ impl Default for SubstAccountCommit<'_> {
             misses: 0,
             region_decl: None,
             delegations: &[],
+            delegation_roles: &[],
             not_reached: &[],
             after_failure: &[],
             failure: None,

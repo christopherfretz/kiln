@@ -58,7 +58,7 @@ use super::template_id::TemplateIdTable;
 use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
     DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
-    DeductionParamKind, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder, FailReason,
+    DeductionParamKind, DelegationRole, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder, FailReason,
     FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling, KnownDivergence,
     OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
     QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
@@ -132,6 +132,8 @@ pub struct WrittenRefsSection {
     /// Per key, its delegations' run of `subst_delegations` (WP-4245 D1a).
     subst_delegation_spans: Vec<(u32, u32)>,
     subst_delegations: Vec<SubstDelegation>,
+    /// Per-delegation role tag parallel to `subst_delegations` (§18.14.12, WP-5479).
+    subst_delegation_roles: Vec<DelegationRole>,
     /// Parse-time region spans per written declaration (sorted by `DeclId`).
     subst_regions: Vec<(DeclId, (u32, u16))>,
     subst_region_spans: Vec<RegionSpan>,
@@ -412,6 +414,7 @@ impl WrittenRefs {
             subst_root_slots: self.subst.root_slots.clone(),
             subst_delegation_spans: self.subst.delegation_spans.clone(),
             subst_delegations: self.subst.delegations.clone(),
+            subst_delegation_roles: self.subst.delegation_roles.clone(),
             subst_regions: sorted(&self.subst.regions),
             subst_region_spans: self.subst.region_spans.clone(),
             subst_outer_bound: sorted(&self.subst.outer_bound),
@@ -581,6 +584,9 @@ impl WrittenRefs {
         }
         if end != s.subst_delegations.len() {
             return Err("a delegation of no substitution key");
+        }
+        if s.subst_delegation_roles.len() != s.subst_delegations.len() {
+            return Err("delegation roles do not match delegations");
         }
         // Regions: sorted by DeclId, spans within `subst_region_spans`, each
         // span `lo <= hi <= entries.len()`.
@@ -853,6 +859,7 @@ impl WrittenRefs {
             root_slots: std::mem::take(&mut s.subst_root_slots),
             delegation_spans: std::mem::take(&mut s.subst_delegation_spans),
             delegations: std::mem::take(&mut s.subst_delegations),
+            delegation_roles: std::mem::take(&mut s.subst_delegation_roles),
             regions: s.subst_regions.drain(..).collect(),
             region_spans: std::mem::take(&mut s.subst_region_spans),
             outer_bound: s.subst_outer_bound.drain(..).collect(),
@@ -3190,6 +3197,7 @@ mod tests {
                     misses: 2,
                     region_decl: None,
                     delegations: &[deleg],
+                    delegation_roles: &[DelegationRole::Produced],
                     not_reached: &[e1],
                     after_failure: &[],
                     failure: None,
@@ -3209,6 +3217,7 @@ mod tests {
         assert_eq!(wr.subst_region_spans(tu), &[span]);
         assert_eq!(wr.subst_outer_bound_of(tu), &[ob]);
         assert_eq!(wr.subst_delegations(key), &[deleg]);
+        assert_eq!(wr.subst_delegation_roles(key), &[DelegationRole::Produced]);
         assert_eq!(wr.subst_not_reached(key), &[e1]);
         assert_eq!(wr.subst_reach_short(key), &[e0]);
 
@@ -3218,6 +3227,7 @@ mod tests {
             ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
             ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
             ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
+            ("delegation roles len mismatch", |s| s.subst_delegation_roles.clear()),
             ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
             ("misses zero", |s| s.subst_key_misses[0].1 = 0),
             ("outer_bound entry out of range", |s| {

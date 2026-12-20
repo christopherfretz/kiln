@@ -36,7 +36,8 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
-    DeductionParamKind, FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind,
+    DeductionParamKind, DelegationRole, FailReason, FoundDecl, FoundSetId, KnownDivergence,
+    KnownDivergenceKind,
     OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
     REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
     REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
@@ -89,6 +90,7 @@ const KEY_SPELLING: u8 = 4;
 const KEYS_ON: u8 = 1;
 const KEYS_DIAG_SCHEMA: u8 = 2;
 const DELEG_LINKED: u8 = 0x80;
+const DELEG_ATTEMPT: u8 = 0x40;
 const DIAG_SCHEMA_HASH: u64 = <kiln_diag::DiagId as kiln_snap::Snap>::SCHEMA_HASH;
 const KEY_ROW_BYTES: usize = 7 * 4 + 2;
 const REGION_SPAN_BYTES: usize = 4 + 4 + 1 + 2;
@@ -645,6 +647,9 @@ pub(super) struct DelegRec {
     /// (`WrittenRefs::is_delegation_linked`), meaning the producer's stored
     /// `unaccounted` count did not charge `+1` for this edge.
     linked: bool,
+    /// Whether this delegation edge has [`DelegationRole::Attempt`]
+    /// (else [`DelegationRole::Produced`]; §18.14.12, WP-5479).
+    attempt: bool,
     template: u32,
     args: Vec<ArgRec>,
     extra: u32,
@@ -1940,6 +1945,7 @@ impl Writer<'_, '_, '_> {
         Some(DelegRec {
             kind: d.kind as u8,
             linked,
+            attempt: false,
             template: self.ref_word(d.template)?,
             args: self
                 .spec_arg_recs_with_holes(
@@ -2011,7 +2017,7 @@ impl Writer<'_, '_, '_> {
                     root.push(self.slot_rec(slot)?);
                 }
                 let mut delegations = Vec::with_capacity(t.subst_delegations(id).len());
-                for &d in t.subst_delegations(id) {
+                for (d, role) in t.subst_delegations_with_roles(id) {
                     let dextra = match d.kind {
                         SubstKind::Deduction => d.deduction()?.encode(),
                         SubstKind::DefaultArg | SubstKind::NttpType => {
@@ -2022,6 +2028,7 @@ impl Writer<'_, '_, '_> {
                     delegations.push(DelegRec {
                         kind: d.kind as u8,
                         linked: t.is_delegation_linked(&s.ast, d),
+                        attempt: role == DelegationRole::Attempt,
                         template: self.ref_key_word(d.template)?,
                         args: self
                             .spec_arg_recs_with_holes(
@@ -2213,6 +2220,7 @@ impl Writer<'_, '_, '_> {
                     Some(DelegRec {
                         kind: SubstKind::Deduction as u8,
                         linked: false,
+                        attempt: false,
                         template: self.ref_word(d.template)?,
                         args: self.spec_arg_recs_with_holes(d.args, false).ok()?,
                         extra: d.extra,
@@ -2984,6 +2992,7 @@ fn decode_late_deleg(r: &mut Rd) -> Res<DelegRec> {
     Ok(DelegRec {
         kind,
         linked: false,
+        attempt: false,
         template: r.u32()?,
         args: r.args_with_holes(matches!(
             SubstKind::from_u8(kind),
@@ -3161,7 +3170,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.len(k.delegations.len());
         for d in &k.delegations {
             let linked = if d.linked { DELEG_LINKED } else { 0 };
-            b.u8(d.kind | linked);
+            let attempt = if d.attempt { DELEG_ATTEMPT } else { 0 };
+            b.u8(d.kind | linked | attempt);
             b.u32(d.template);
             b.args(&d.args);
             b.u32(d.extra);
@@ -3490,6 +3500,7 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
                 InstCallerEvent::Edge(DelegRec {
                     kind,
                     linked: false,
+                    attempt: false,
                     template: r.u32()?,
                     args: r.args_with_holes(matches!(
                         SubstKind::from_u8(kind),
@@ -3666,10 +3677,11 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mut delegations = Vec::new();
         for _ in 0..r.count(DELEG_BYTES)? {
             let word = r.u8()?;
-            let kind = word & !DELEG_LINKED;
+            let kind = word & !(DELEG_LINKED | DELEG_ATTEMPT);
             delegations.push(DelegRec {
                 kind,
                 linked: word & DELEG_LINKED != 0,
+                attempt: word & DELEG_ATTEMPT != 0,
                 template: r.u32()?,
                 args: r.args_with_holes(matches!(
                     SubstKind::from_u8(kind),
@@ -3783,6 +3795,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             let d = DelegRec {
                 kind: SubstKind::Deduction as u8,
                 linked: false,
+                attempt: false,
                 template: r.u32()?,
                 args: r.args_with_holes(false)?,
                 extra: r.u32()?,
@@ -5816,6 +5829,7 @@ impl Sema<'_, '_> {
                     root.push(self.image_root_slot(img, tys, cx.ids, x)?);
                 }
                 let mut delegations = Vec::with_capacity(k.delegations.len());
+                let mut delegation_roles = Vec::with_capacity(k.delegations.len());
                 for d in &k.delegations {
                     let dk = SubstKind::from_u8(d.kind)?;
                     let dt = self.ast.first(dec(d.template)?);
@@ -5836,6 +5850,11 @@ impl Sema<'_, '_> {
                         template: dt,
                         args: da,
                         extra: de,
+                    });
+                    delegation_roles.push(if d.attempt {
+                        DelegationRole::Attempt
+                    } else {
+                        DelegationRole::Produced
                     });
                 }
                 let mut not_reached = Vec::with_capacity(k.not_reached.len());
@@ -5900,6 +5919,7 @@ impl Sema<'_, '_> {
                         misses: k.misses,
                         region_decl,
                         delegations: &delegations,
+                        delegation_roles: &delegation_roles,
                         not_reached,
                         after_failure,
                         failure,
@@ -6345,6 +6365,7 @@ mod tests {
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
                     linked: false,
+                    attempt: false,
                     template: 7,
                     args: vec![ArgRec::Type(int)],
                     extra: 0,
@@ -6492,7 +6513,8 @@ mod tests {
         second.outcome = SubstOutcome::Unsatisfied as u8;
         second.rows = 0;
         table.keys.push(second);
-        table.keys[2].delegations[0] = DelegRec { kind, linked: true, template: 7, args, extra: 0 };
+        table.keys[2].delegations[0] =
+            DelegRec { kind, linked: true, attempt: false, template: 7, args, extra: 0 };
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
     }
 
@@ -6542,6 +6564,7 @@ mod tests {
         t.keys[1].delegations.push(DelegRec {
             kind: deduction.kind,
             linked: true,
+            attempt: true,
             template: deduction.template,
             args: deduction.args.clone(),
             extra: deduction.extra,
@@ -6555,6 +6578,7 @@ mod tests {
         t.keys[1].delegations.push(DelegRec {
             kind: SubstKind::PartialMatch as u8,
             linked: true,
+            attempt: false,
             template: 7,
             args: partial_args,
             extra: 0,
@@ -6564,6 +6588,7 @@ mod tests {
         t.key_passes.push(DelegRec {
             kind: SubstKind::Deduction as u8,
             linked: false,
+            attempt: false,
             template: pass.template,
             args: pass.args.clone(),
             extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
@@ -6572,6 +6597,7 @@ mod tests {
         let rec = |extra| DelegRec {
             kind: SubstKind::Deduction as u8,
             linked: false,
+            attempt: false,
             template: pass.template,
             args: pass.args.clone(),
             extra,
@@ -8147,7 +8173,7 @@ mod tests {
     fn late_selection_nodes_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let t = table(&mut img);
-        let key = DelegRec { linked: false, ..t.keys[1].delegations[0].clone() };
+        let key = DelegRec { linked: false, attempt: false, ..t.keys[1].delegations[0].clone() };
         t.late_vertices = vec![vec![LateEdgeRec::Key(key)]];
         t.late_nodes = vec![
             LateNodeRec { tag: 0, decl: 0, vertex: 0 },
@@ -8178,7 +8204,11 @@ mod tests {
     fn inst_caller_events_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let edge = |t: &RefsRec, i: usize| {
-            InstCallerEvent::Edge(DelegRec { linked: false, ..t.keys[1].delegations[i].clone() })
+            InstCallerEvent::Edge(DelegRec {
+                linked: false,
+                attempt: false,
+                ..t.keys[1].delegations[i].clone()
+            })
         };
         let t = table(&mut img);
         let (deduce, partial) = (edge(t, 0), edge(t, 1));

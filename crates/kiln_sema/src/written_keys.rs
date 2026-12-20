@@ -29,7 +29,8 @@ use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionParamKind,
-    DeductionStep, DependentLookupKind, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder,
+    DeductionStep, DelegationRole, DependentLookupKind, ExtentChargeEvent, ExtentDropDeclKind,
+    ExtentDropHolder,
     FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT,
     REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD,
     SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX,
@@ -853,7 +854,7 @@ struct DeducedDefaultAttempt {
     /// written proof covers (WP-5018): charged to the caller whether the
     /// deduction is accepted or rejected.
     signature_missed: bool,
-    delegations: Vec<SubstDelegation>,
+    delegations: Vec<(SubstDelegation, DelegationRole)>,
     /// The holder serial of this attempt (WP-5033 M1).
     serial: u32,
     /// The late-wait edges of the signature's reads (pending bits read
@@ -1011,7 +1012,7 @@ pub(crate) struct KeyedAtom {
     pub(crate) root: RootSlot,
     rows: Vec<SubstRef>,
     events: Vec<ScopeEvent>,
-    delegations: Vec<SubstDelegation>,
+    delegations: Vec<(SubstDelegation, DelegationRole)>,
     misses: u16,
 }
 
@@ -1144,9 +1145,11 @@ pub(crate) struct KeyScope {
     pub(crate) events: Vec<ScopeEvent>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
     pub(crate) delegations: Vec<SubstDelegation>,
-    /// Lazy O(1) dedup index for `delegations`, populated once
-    /// `delegations.len() >= 16` (WP-4999).
-    delegation_set: FxHashSet<SubstDelegation>,
+    /// Role tag parallel to `delegations` (§18.14.12, WP-5479).
+    pub(crate) delegation_roles: Vec<DelegationRole>,
+    /// Lazy O(1) dedup index for `delegations` -> index, populated once
+    /// `delegations.len() >= 16` (WP-4999, WP-5479).
+    delegation_set: FxHashMap<SubstDelegation, u32>,
     /// Overload-set expressions deferred under this scope (for probe rollback).
     pub(crate) pending_exprs: Vec<ExprId>,
     /// The argument count of each unqualified call resolved under this scope
@@ -1431,22 +1434,39 @@ impl KeyScope {
         self.misses != 0 || self.undelivered_misses != 0
     }
 
-    /// Pushes `deleg` onto `self.delegations` if not already present,
-    /// switching to `self.delegation_set` above 16 entries for O(1) dedup
-    /// (WP-4999).
-    pub(crate) fn push_delegation(&mut self, deleg: SubstDelegation) {
+    /// Pushes `deleg` with `role` onto `self.delegations` / `self.delegation_roles`
+    /// if not already present, switching to `self.delegation_set` above 16 entries
+    /// for O(1) dedup (WP-4999). If `deleg` is already present, merges roles with
+    /// lattice join `Produced | Attempt == Produced` (never downgrades; WP-5479).
+    pub(crate) fn push_delegation(&mut self, deleg: SubstDelegation, role: DelegationRole) {
         if self.delegation_set.is_empty() {
-            if self.delegations.contains(&deleg) {
+            if let Some(pos) = self.delegations.iter().position(|&d| d == deleg) {
+                if role == DelegationRole::Produced {
+                    self.delegation_roles[pos] = DelegationRole::Produced;
+                }
                 return;
             }
             if self.delegations.len() >= 16 {
-                self.delegation_set = self.delegations.iter().copied().collect();
-                let _ = self.delegation_set.insert(deleg);
+                self.delegation_set = self
+                    .delegations
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &d)| (d, i as u32))
+                    .collect();
+                let idx = self.delegations.len() as u32;
+                let _ = self.delegation_set.insert(deleg, idx);
             }
-        } else if !self.delegation_set.insert(deleg) {
+        } else if let Some(&pos) = self.delegation_set.get(&deleg) {
+            if role == DelegationRole::Produced {
+                self.delegation_roles[pos as usize] = DelegationRole::Produced;
+            }
             return;
+        } else {
+            let idx = self.delegations.len() as u32;
+            let _ = self.delegation_set.insert(deleg, idx);
         }
         self.delegations.push(deleg);
+        self.delegation_roles.push(role);
     }
 
     /// Whether the scope records delegation `deleg`.
@@ -1454,7 +1474,7 @@ impl KeyScope {
         if self.delegation_set.is_empty() {
             self.delegations.contains(&deleg)
         } else {
-            self.delegation_set.contains(&deleg)
+            self.delegation_set.contains_key(&deleg)
         }
     }
 
@@ -1639,7 +1659,7 @@ struct TraitInitMemo {
     closure: Vec<TraitInitRead>,
     /// A holder-free entry: the charge and delegations it gave its reader.
     charge: Option<ReaderCharge>,
-    delegations: Vec<SubstDelegation>,
+    delegations: Vec<(SubstDelegation, DelegationRole)>,
     /// The selection home the evaluation ran in, and the attempts it
     /// propagated there.
     home: Option<NotedHome>,
@@ -1978,6 +1998,8 @@ pub(crate) struct KeyScopes {
     event_pool: Vec<Vec<ScopeEvent>>,
     /// Cleared delegation buffers for the next scopes.
     deleg_pool: Vec<Vec<SubstDelegation>>,
+    /// Cleared delegation-role buffers for the next scopes.
+    deleg_role_pool: Vec<Vec<DelegationRole>>,
     /// Cleared pending-expr buffers for the next scopes.
     pending_pool: Vec<Vec<ExprId>>,
     /// Cleared attempt-key buffers for `KeyScope` and `attempt_collectors`
@@ -2769,6 +2791,7 @@ impl Sema<'_, '_> {
         let root = self.key_scopes.root_pool.pop().unwrap_or_default();
         let events = self.key_scopes.event_pool.pop().unwrap_or_default();
         let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
+        let delegation_roles = self.key_scopes.deleg_role_pool.pop().unwrap_or_default();
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
@@ -2801,7 +2824,8 @@ impl Sema<'_, '_> {
             root,
             events,
             delegations,
-            delegation_set: FxHashSet::default(),
+            delegation_roles,
+            delegation_set: FxHashMap::default(),
             pending_exprs,
             call_args: Vec::new(),
             skip_failed_child: None,
@@ -2871,6 +2895,7 @@ impl Sema<'_, '_> {
         let root = self.key_scopes.root_pool.pop().unwrap_or_default();
         let events = self.key_scopes.event_pool.pop().unwrap_or_default();
         let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
+        let delegation_roles = self.key_scopes.deleg_role_pool.pop().unwrap_or_default();
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
@@ -2903,7 +2928,8 @@ impl Sema<'_, '_> {
             root,
             events,
             delegations,
-            delegation_set: FxHashSet::default(),
+            delegation_roles,
+            delegation_set: FxHashMap::default(),
             pending_exprs,
             call_args: Vec::new(),
             skip_failed_child: None,
@@ -3307,7 +3333,14 @@ impl Sema<'_, '_> {
             for d in delegs {
                 bump_inst_event_work();
                 if matches!(d.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                    self.key_scope_delegate_to(enclosing, d.kind, d.template, d.args, d.extra);
+                    self.key_scope_delegate_to_as(
+                        enclosing,
+                        d.kind,
+                        d.template,
+                        d.args,
+                        d.extra,
+                        DelegationRole::Attempt,
+                    );
                 }
             }
         }
@@ -3438,19 +3471,22 @@ impl Sema<'_, '_> {
                 continue;
             }
             let key = *refs.subst_key(k);
-            s.push_delegation(SubstDelegation {
-                kind: key.kind,
-                template: key.template,
-                args: key.args,
-                extra: if matches!(
-                    key.kind,
-                    SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
-                ) {
-                    key.extra
-                } else {
-                    0
+            s.push_delegation(
+                SubstDelegation {
+                    kind: key.kind,
+                    template: key.template,
+                    args: key.args,
+                    extra: if matches!(
+                        key.kind,
+                        SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
+                    ) {
+                        key.extra
+                    } else {
+                        0
+                    },
                 },
-            });
+                DelegationRole::Attempt,
+            );
         }
     }
 
@@ -3558,6 +3594,7 @@ impl Sema<'_, '_> {
         s.root.clear();
         s.events.clear();
         s.delegations.clear();
+        s.delegation_roles.clear();
         s.delegation_set.clear();
         s.pending_exprs.clear();
         s.attempt_keys.clear();
@@ -3567,6 +3604,7 @@ impl Sema<'_, '_> {
         self.key_scopes.root_pool.push(std::mem::take(&mut s.root));
         self.key_scopes.event_pool.push(std::mem::take(&mut s.events));
         self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
+        self.key_scopes.deleg_role_pool.push(std::mem::take(&mut s.delegation_roles));
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
         self.key_scopes.attempt_pool.push(std::mem::take(&mut s.attempt_keys));
         self.key_scopes.attempt_pool.push(std::mem::take(&mut s.sfinae_attempt_keys));
@@ -6113,7 +6151,13 @@ impl Sema<'_, '_> {
             self.late_close_scope(key, late);
         }
         for d in delegations {
-            self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+            self.key_scope_delegate_as(
+                d.kind,
+                d.template,
+                d.args,
+                d.extra,
+                DelegationRole::Attempt,
+            );
         }
         if misses {
             self.note_extent_miss(None, ExtentChargeEvent::ChildKey);
@@ -6402,9 +6446,10 @@ impl Sema<'_, '_> {
                 extra: ek.extra,
             };
             let pos = if let Some(i) = s.delegations.iter().position(|&d| d == child_deleg) {
+                s.delegation_roles[i] = DelegationRole::Produced;
                 i
             } else {
-                s.push_delegation(child_deleg);
+                s.push_delegation(child_deleg, DelegationRole::Produced);
                 s.delegations.len() - 1
             };
             s.events.push(ScopeEvent::FailedChild(u32::try_from(pos).unwrap_or(u32::MAX)));
@@ -6790,6 +6835,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.scopes[id.0 as usize].kind != SubstKind::Alias {
             return true;
         }
+        let selected_partial = info.from_args.map(|_| self.ast.first(info.from));
         let spec = self.ast.first(var);
         self.ensure_spec_partial_keys_cached(spec);
         let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec).cloned() else {
@@ -6800,13 +6846,27 @@ impl Sema<'_, '_> {
         }
         for key in keys {
             let k = *self.ast.written_refs.subst_key(key);
+            let role = if k.outcome == SubstOutcome::Substituted
+                && selected_partial.is_some_and(|sel| {
+                    k.template == sel
+                        || self
+                            .ast
+                            .templates
+                            .instantiated_from_map(k.template)
+                            .is_some_and(|pat| self.ast.first(pat) == sel)
+                })
+            {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
             let d = SubstDelegation {
                 kind: SubstKind::PartialMatch,
                 template: k.template,
                 args: k.args,
                 extra: 0,
             };
-            self.record_delegation_on_holder(holder, d);
+            self.record_delegation_on_holder_as(holder, d, role);
         }
         false
     }
@@ -6909,8 +6969,8 @@ impl Sema<'_, '_> {
                                 .note_extent_charge(ExtentChargeEvent::ExtentSummary);
                         }
                     } else if accepted {
-                        for d in attempt.delegations {
-                            caller.push_delegation(d);
+                        for (d, _) in attempt.delegations {
+                            caller.push_delegation(d, DelegationRole::Attempt);
                         }
                     }
                 }
@@ -7877,8 +7937,11 @@ impl Sema<'_, '_> {
 
     /// Whether any delegation in `delegations` targets a committed key that
     /// is not certified.
-    fn atom_delegations_carry_miss(&mut self, delegations: &[SubstDelegation]) -> bool {
-        for &d in delegations {
+    fn atom_delegations_carry_miss(
+        &mut self,
+        delegations: &[(SubstDelegation, DelegationRole)],
+    ) -> bool {
+        for &(d, _) in delegations {
             if let Some(k) = self.ast.written_refs.subst_delegation_key(d)
                 && !self.key_certified(k)
             {
@@ -11409,7 +11472,7 @@ impl Sema<'_, '_> {
         } else {
             let scope = &mut self.key_scopes.scopes[index];
             for d in delegs {
-                scope.push_delegation(d);
+                scope.push_delegation(d, DelegationRole::Attempt);
             }
         }
     }
@@ -11466,8 +11529,17 @@ impl Sema<'_, '_> {
     }
 
     fn record_delegation_on_holder(&mut self, holder: ExtentHolder, d: SubstDelegation) -> bool {
+        self.record_delegation_on_holder_as(holder, d, DelegationRole::Produced)
+    }
+
+    fn record_delegation_on_holder_as(
+        &mut self,
+        holder: ExtentHolder,
+        d: SubstDelegation,
+        role: DelegationRole,
+    ) -> bool {
         let mut teed = false;
-        self.record_read_delegation(holder, d, &mut teed)
+        self.record_read_delegation_as(holder, d, role, &mut teed)
     }
 
     /// Records delegation `d` on `holder`, and on the recording `Deduction`
@@ -11485,28 +11557,45 @@ impl Sema<'_, '_> {
         d: SubstDelegation,
         teed: &mut bool,
     ) -> bool {
+        self.record_read_delegation_as(holder, d, DelegationRole::Produced, teed)
+    }
+
+    fn record_read_delegation_as(
+        &mut self,
+        holder: ExtentHolder,
+        d: SubstDelegation,
+        role: DelegationRole,
+        teed: &mut bool,
+    ) -> bool {
         let (_, scopes) = self.extent_holder_tees();
         for &id in &scopes {
-            self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
+            self.key_scope_delegate_to_as(id, d.kind, d.template, d.args, d.extra, role);
         }
         *teed |= !scopes.is_empty();
-        self.record_delegation_on_holder_only(holder, d)
+        self.record_delegation_on_holder_only(holder, d, role)
     }
 
     fn record_delegation_on_holder_only(
         &mut self,
         holder: ExtentHolder,
         d: SubstDelegation,
+        role: DelegationRole,
     ) -> bool {
         match holder {
             ExtentHolder::Key(id) => {
-                self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
+                self.key_scope_delegate_to_as(id, d.kind, d.template, d.args, d.extra, role);
                 true
             }
             ExtentHolder::Attempt => {
                 if let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut() {
-                    if !attempt.delegations.contains(&d) {
-                        attempt.delegations.push(d);
+                    if let Some((_, existing_role)) =
+                        attempt.delegations.iter_mut().find(|(x, _)| *x == d)
+                    {
+                        if role == DelegationRole::Produced {
+                            *existing_role = DelegationRole::Produced;
+                        }
+                    } else {
+                        attempt.delegations.push((d, role));
                     }
                     true
                 } else {
@@ -11895,8 +11984,8 @@ impl Sema<'_, '_> {
         }
         if !delegations.is_empty() {
             let holder = self.extent_holder();
-            for d in delegations {
-                let _ = self.record_delegation_on_holder(holder, d);
+            for (d, role) in delegations {
+                let _ = self.record_delegation_on_holder_as(holder, d, role);
             }
         }
         if !attempts.is_empty() {
@@ -12125,16 +12214,26 @@ impl Sema<'_, '_> {
 
     /// The delegations the innermost holder recorded since it had `since`
     /// (WP-5059 r3).
-    fn trait_init_reader_delegations(&self, since: usize) -> Vec<SubstDelegation> {
-        let list = match self.extent_holder() {
-            ExtentHolder::Key(id) => &self.key_scopes.scopes[id.0 as usize].delegations,
+    fn trait_init_reader_delegations(
+        &self,
+        since: usize,
+    ) -> Vec<(SubstDelegation, DelegationRole)> {
+        match self.extent_holder() {
+            ExtentHolder::Key(id) => {
+                let s = &self.key_scopes.scopes[id.0 as usize];
+                match (s.delegations.get(since..), s.delegation_roles.get(since..)) {
+                    (Some(ds), Some(rs)) => {
+                        ds.iter().copied().zip(rs.iter().copied()).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
             ExtentHolder::Attempt => match self.key_scopes.deduced_default_attempts.last() {
-                Some(a) => &a.delegations,
-                None => return Vec::new(),
+                Some(a) => a.delegations.get(since..).map(<[_]>::to_vec).unwrap_or_default(),
+                None => Vec::new(),
             },
-            _ => return Vec::new(),
-        };
-        list.get(since..).map(<[_]>::to_vec).unwrap_or_default()
+            _ => Vec::new(),
+        }
     }
 
     /// Replays the selection attempts a memoized trait-form re-evaluation
@@ -18687,6 +18786,7 @@ impl Sema<'_, '_> {
                 misses: s.misses,
                 region_decl: (s.region_decl != s.template).then_some(s.region_decl),
                 delegations: &s.delegations,
+                delegation_roles: &s.delegation_roles,
                 not_reached: &account.not_reached,
                 after_failure: &account.after_failure,
                 failure,
@@ -18879,9 +18979,7 @@ impl Sema<'_, '_> {
             }
         }
         for d in delegs {
-            if !s.delegations.contains(&d) {
-                s.delegations.push(d);
-            }
+            s.push_delegation(d, DelegationRole::Produced);
         }
     }
 
@@ -18985,7 +19083,7 @@ impl Sema<'_, '_> {
             s.misses = 1;
         }
         for d in delegs {
-            s.push_delegation(d);
+            s.push_delegation(d, DelegationRole::Produced);
         }
     }
 
@@ -19039,7 +19137,7 @@ impl Sema<'_, '_> {
         let mut delegs = Vec::new();
         let _ = self.collect_row_binding_delegations(&s, &mut delegs);
         for d in delegs {
-            s.push_delegation(d);
+            s.push_delegation(d, DelegationRole::Produced);
         }
         self.key_scopes.scopes.push(s);
     }
@@ -19741,6 +19839,17 @@ impl Sema<'_, '_> {
         args: ArgListId,
         extra: u32,
     ) {
+        self.key_scope_delegate_as(kind, template, args, extra, DelegationRole::Produced);
+    }
+
+    pub(crate) fn key_scope_delegate_as(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+        role: DelegationRole,
+    ) {
         if !self.key_scopes.extents.is_empty() && self.extent_holder() == ExtentHolder::Extent {
             // Rule K: the extent relies on the substitution; it publishes no
             // edges, so the key's verdict goes into its bit.
@@ -19760,7 +19869,7 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(id) = self.written_key_scope() else { return };
-        self.key_scope_delegate_to(id, kind, template, args, extra);
+        self.key_scope_delegate_to_as(id, kind, template, args, extra, role);
     }
 
     /// Records an explicit delegation on scope `id` when it is recording
@@ -19773,6 +19882,18 @@ impl Sema<'_, '_> {
         args: ArgListId,
         extra: u32,
     ) {
+        self.key_scope_delegate_to_as(id, kind, template, args, extra, DelegationRole::Produced);
+    }
+
+    pub(crate) fn key_scope_delegate_to_as(
+        &mut self,
+        id: KeyScopeId,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+        role: DelegationRole,
+    ) {
         if !self.key_scope_records(id) {
             return;
         }
@@ -19783,7 +19904,7 @@ impl Sema<'_, '_> {
                 0
             };
         let deleg = SubstDelegation { kind, template, args, extra };
-        self.key_scopes.scopes[id.0 as usize].push_delegation(deleg);
+        self.key_scopes.scopes[id.0 as usize].push_delegation(deleg, role);
     }
 
     /// Snapshots the active recording key scope before a pack probe (§3.1).
@@ -20136,7 +20257,7 @@ impl Sema<'_, '_> {
             return;
         }
         bump_inst_event_work();
-        self.key_scope_delegate_to(id, kind, template, args, extra);
+        self.key_scope_delegate_to_as(id, kind, template, args, extra, DelegationRole::Attempt);
         if let Some((entity, reach)) = self.inst_event_home(Some(id)) {
             let _ = self.ast.written_refs.note_inst_caller_event(
                 entity,
@@ -20442,7 +20563,14 @@ impl Sema<'_, '_> {
                 bump_inst_event_work();
                 match event_at(self, i) {
                     CallerEvent::Edge(d) => {
-                        self.key_scope_delegate_to(outer, d.kind, d.template, d.args, d.extra);
+                        self.key_scope_delegate_to_as(
+                            outer,
+                            d.kind,
+                            d.template,
+                            d.args,
+                            d.extra,
+                            DelegationRole::Attempt,
+                        );
                     }
                     CallerEvent::Inst(entity, reach) => self.visit_inst(outer, (entity, reach)),
                     CallerEvent::Miss => {}
@@ -20509,18 +20637,19 @@ impl Sema<'_, '_> {
             return;
         }
         let direct = std::mem::take(&mut s.delegations);
+        let direct_roles = std::mem::take(&mut s.delegation_roles);
         s.delegation_set.clear();
         let remap_failed_child = s.events.iter().any(|e| matches!(e, ScopeEvent::FailedChild(_)));
         let mut remap: Vec<u32> = Vec::new();
         let mut next = start;
-        for (i, &d) in direct.iter().enumerate() {
+        for (i, (&d, &role)) in direct.iter().zip(&direct_roles).enumerate() {
             while next < end && s.inst_given_pos[next] as usize <= i {
                 self.expand_inst_entry(s, next, &mut visited);
                 next += 1;
             }
             bump_inst_event_work();
             let before = s.delegations.len();
-            s.push_delegation(d);
+            s.push_delegation(d, role);
             if remap_failed_child {
                 let at = if s.delegations.len() > before {
                     before
@@ -20567,7 +20696,7 @@ impl Sema<'_, '_> {
         for &ev in events.get(start as usize..end).unwrap_or(&[]) {
             bump_inst_event_work();
             match ev {
-                CallerEvent::Edge(d) => s.push_delegation(d),
+                CallerEvent::Edge(d) => s.push_delegation(d, DelegationRole::Attempt),
                 CallerEvent::Inst(entity, reach) => {
                     self.expand_inst_root(s, (entity, reach), visited);
                 }
@@ -20599,7 +20728,7 @@ impl Sema<'_, '_> {
             *cursor += 1;
             bump_inst_event_work();
             match ev {
-                CallerEvent::Edge(d) => s.push_delegation(d),
+                CallerEvent::Edge(d) => s.push_delegation(d, DelegationRole::Attempt),
                 CallerEvent::Miss => s.misses = s.misses.saturating_add(1),
                 CallerEvent::Inst(entity, reach) => {
                     let child = (entity, reach);
@@ -20638,7 +20767,14 @@ impl Sema<'_, '_> {
             bump_inst_event_work();
             match ev {
                 CallerEvent::Edge(d) => {
-                    self.key_scope_delegate_to(scope, d.kind, d.template, d.args, d.extra);
+                    self.key_scope_delegate_to_as(
+                        scope,
+                        d.kind,
+                        d.template,
+                        d.args,
+                        d.extra,
+                        DelegationRole::Attempt,
+                    );
                 }
                 CallerEvent::Miss => {
                     let s = &mut self.key_scopes.scopes[scope.0 as usize];
@@ -20788,7 +20924,11 @@ impl Sema<'_, '_> {
             root,
             rows: rows.to_vec(),
             events: events.to_vec(),
-            delegations: s.delegations[mark.delegations_len..].to_vec(),
+            delegations: s.delegations[mark.delegations_len..]
+                .iter()
+                .copied()
+                .zip(s.delegation_roles[mark.delegations_len..].iter().copied())
+                .collect(),
             misses,
         })
     }
@@ -20803,8 +20943,8 @@ impl Sema<'_, '_> {
             }
         }
         s.events.extend_from_slice(&atom.events);
-        for &delegation in &atom.delegations {
-            s.push_delegation(delegation);
+        for &(delegation, role) in &atom.delegations {
+            s.push_delegation(delegation, role);
         }
         s.misses = s.misses.saturating_add(atom.misses);
     }
@@ -20828,6 +20968,7 @@ impl Sema<'_, '_> {
                     s.delegation_set.remove(&d);
                 }
             }
+            s.delegation_roles.truncate(m.delegations_len);
         }
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
@@ -25335,6 +25476,7 @@ mod tests {
                         misses: 0,
                         region_decl: None,
                         delegations: &[],
+                        delegation_roles: &[],
                         not_reached: &[],
                         after_failure: &[],
                         failure: None,
@@ -25362,6 +25504,7 @@ mod tests {
                         misses: 0,
                         region_decl: None,
                         delegations: &[],
+                        delegation_roles: &[],
                         not_reached: &[],
                         after_failure: &[],
                         failure: Some(SubstFail {
