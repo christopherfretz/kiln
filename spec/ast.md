@@ -26769,10 +26769,10 @@ This section is the promise kiln makes, and where it makes none.
     the delimiter. An explicit-object member call (`t.template f<int>()`)
     keeps the full call extent on the `CallExpr` (`ExprFlags::MEMBER_SYNTAX`),
     while its callee `DeclRefExpr` spans the member name (`f`, as clang).
-    Its `loc()` need not be the pattern node's: a call rebuilt from a
-    pattern `CallExpr` has its callee's first token as `loc()` (clang
-    `TransformCallExpr`'s "fake" `(`), while the parsed call's `loc()` is
-    the `(`; in `template <class T> int f(T a, T b) { return g(a, b); }`
+    A rebuilt node's `loc()` need not be the pattern node's: a call
+    rebuilt from a pattern `CallExpr` has its callee's first token as
+    `loc()` (clang `TransformCallExpr`'s "fake" `(`), while the parsed
+    call's `loc()` is the `(`; in `template <class T> int f(T a, T b) { return g(a, b); }`
     the rebuilt `g(a, b)` of `f<int>` has `loc()` at `g` and the pattern's
     at `(`, and both have the written extent `g(a, b)` (WP-5461).
     Statements keep the pattern statement's location.
@@ -26791,6 +26791,17 @@ This section is the promise kiln makes, and where it makes none.
     `t + ... + xs`). An empty unary fold over `&&`, `||` or `,`
     synthesizes `true`, `false` or `void()` at the `...` token, whose
     extent is `...` (as clang).
+  - *Known gaps* (WP-5465): two rebuilt nodes do not keep their pattern
+    node's written extent yet. An instantiated `sizeof...(pack)` (the
+    `IntegerLiteral` of spec/sema-templates.md §7.4) has the extent of
+    its `sizeof` token only. An instantiated pack index `pack...[i]` (the
+    selected element: a `DeclRefExpr` to an element of a function
+    parameter pack, or the `SubstNonTypeTemplateParmExpr` of a non-type
+    template parameter pack) has the extent of the pack's name, and a
+    parent that ends with it ends there too: `a + ts...[0]` has the
+    extent `a + ts` (`xs...[0] * 2`, which does not end with it, is
+    whole). Both hold in a lambda body as anywhere else; WP-5465 gives
+    them the pattern's extents.
   - *Nothing-written and implicit nodes*: implicit conversions,
     temporaries, default arguments (`CXXDefaultArgExpr`), implicit
     lambda capture initializers, compiler-synthesized operator and
@@ -26838,6 +26849,39 @@ This section is the promise kiln makes, and where it makes none.
     share it, and the written one is the first of them (the smallest
     `LambdaId` in `exprs.lambdas`), since the parser records it before
     any instantiation can rebuild it.
+    With packs (WP-5464): a lambda in the pattern of a pack expansion
+    (a fold operand, `(h(ts, [](int a, int b) { return g(a, b); }) + ...)`,
+    or a call argument, `k(h1(ts, [x = ts](int a) { return g(a, x); })...)`)
+    gets one live closure (one with a body) per element, rebuilt by the
+    rule above, whatever its captures (by copy or reference, an init-capture by value or
+    reference, an init-capture pack, `&`, `=`, `this`, `*this`, or none)
+    and when it is generic. A pack expansion in a lambda body (`[ts...]`,
+    `[&]` or `[...xs = ts]` with `g3(a, ts...)`) is expanded in the one
+    rebuilt closure, each element with the pattern operand's written
+    extent (*Pack expansions*) and a fold's combinations with the fold's
+    (*Fold expressions*). A generic lambda's own pack
+    (`[](auto... as) { return g3(as...); }`) stays unexpanded in the
+    rebuilt call operator template and is expanded in each
+    specialization. A lambda in an expansion pattern in a generic lambda
+    in a function template is rebuilt per element of the enclosing
+    function's pack in the rebuilt call operator template
+    (`pattern_chain` one) and again in its specialization (two);
+    expanding the generic lambda's own pack, it is rebuilt once in the
+    template (still a pattern) and once per element in a specialization.
+    A lambda in a discarded `if constexpr` branch of an expansion
+    pattern gets a live closure only for the elements whose branch is
+    kept.
+    Abandoned rebuilds: the pack-length probe and the length sweep for
+    an empty first pack (spec/sema-templates.md §7.2) substitute an
+    expansion pattern without producing an element, and a substitution
+    of the pattern that they abandon may leave `LambdaData`s at the
+    written `[` with `call_op` set, `body` `None`, no `LambdaExpr` and an
+    invalid closure (`DeclFlags::INVALID`). How many is unspecified: it
+    depends on where the lambda sits in the pattern and on what it
+    captures, and may change. A client skips the `LambdaData`s whose
+    `body` is `None`; the written lambda is the one with the smallest
+    `LambdaId` at that `[`, and the live closures are one per element. The counts the tests pin (§21.5) are observed values for
+    the listed shapes, not a guarantee.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written
@@ -26976,6 +27020,10 @@ a valid file range by construction (`ExprExtents::written_range`).
 `crates/kiln_parse/tests/expr_extents.rs` (every kind of 21.2,
 `explicit_object_member_calls_begin_at_the_object`,
 `instantiated_expressions_keep_pattern_written_extents`,
+`instantiated_lambda_bodies_keep_pattern_written_extents`,
+`a_rebuilt_call_keeps_the_written_extent_not_the_loc`,
+`instantiated_pack_lambda_bodies_keep_pattern_written_extents`,
+`known_gap_wp5465_sizeof_pack_and_pack_index_extents`,
 `inherited_specialization_default_keeps_its_pattern_extent`,
 `dependent_construct_instantiations_keep_extents`,
 `rewritten_comparison_semantic_forms_cover_written_extent`,
