@@ -117,7 +117,10 @@ pub struct FrontEndOptions {
     /// `None` (the default) follows the command line (on by default when
     /// substitution keys are recorded). `Some(false)` turns marks off even
     /// when the command line omits the flag or passes `=on`; `Some(true)`
-    /// turns marks on even when the command line passes `=off`. Has no
+    /// turns marks on even when the command line passes `=off`. An explicit
+    /// `Some(_)` replaces whatever the command line selected, the two hidden
+    /// two-pass switches (`-fkiln-discard-trials-log=` and
+    /// `-fkiln-discard-trials-skip=`) included. Has no
     /// effect when substitution keys are not recorded, and no effect in
     /// [`run_preprocess`] (no semantic analysis).
     pub discard_marks: Option<bool>,

@@ -204,6 +204,30 @@ fn front_end_option_precedence_and_cli_parsing() {
     assert_eq!(on_over_off.marked_len, on_default.marked_len);
     assert_eq!(on_over_off.dump, on_default.dump);
 
+    // Explicit Some(_) also replaces the hidden two-pass switches
+    // (`-fkiln-discard-trials-log=` and `-fkiln-discard-trials-skip=`).
+    let log_off = dir.join("trials-overridden-off.log");
+    let log_on = dir.join("trials-overridden-on.log");
+    let log_none = dir.join("trials-followed.log");
+    let flag_log_off = format!("-fkiln-discard-trials-log={}", log_off.display());
+    let flag_log_on = format!("-fkiln-discard-trials-log={}", log_on.display());
+    let flag_log_none = format!("-fkiln-discard-trials-log={}", log_none.display());
+    let (off_over_log, _) = run_snapshot(&dir, &[&flag_log_off], Some(false));
+    let (on_over_log, _) = run_snapshot(&dir, &[&flag_log_on], Some(true));
+    let (_none_over_log, _) = run_snapshot(&dir, &[&flag_log_none], None);
+    assert_eq!(off_over_log.marked_len, 0);
+    assert_eq!(off_over_log.dump, off_opt.dump);
+    assert!(!log_off.exists(), "Some(false) must replace -fkiln-discard-trials-log=");
+    assert_eq!(on_over_log.marked_len, on_default.marked_len);
+    assert_eq!(on_over_log.dump, on_default.dump);
+    assert!(!log_on.exists(), "Some(true) must replace -fkiln-discard-trials-log=");
+    assert!(log_none.exists(), "None must preserve -fkiln-discard-trials-log=");
+    let missing_skip = format!("-fkiln-discard-trials-skip={}", dir.join("no-such.log").display());
+    let (off_over_skip, _) = run_snapshot(&dir, &[&missing_skip], Some(false));
+    let (on_over_skip, _) = run_snapshot(&dir, &[&missing_skip], Some(true));
+    assert_eq!(off_over_skip.marked_len, 0);
+    assert_eq!(on_over_skip.marked_len, on_default.marked_len);
+
     // None follows CLI: =off, =on, and last-one-wins both ways.
     let (cli_off, _) = run_snapshot(&dir, &["-fkiln-discard-marks=off"], None);
     let (cli_on, _) = run_snapshot(&dir, &["-fkiln-discard-marks=on"], None);
