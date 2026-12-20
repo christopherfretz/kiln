@@ -1718,6 +1718,24 @@ sees `SkippedIncResolution::Unresolved` for skipped-inclusion rows that
 came from the PCH prefix (only skipped inclusions parsed in the consumer
 itself are probed). When off it performs zero filesystem lookups.
 
+*Post-parse skipped-include lookup and probe log (WP-5271, WP-5477).*
+When recording is enabled, `Preprocessor::set_include_resolver` and
+`Preprocessor::snap_restore_record` attach the resolver's
+`IncludeResolver::skipped_include_lookup() -> Option<Arc<dyn SkippedIncludeLookup>>`
+to `PpRecord` (`#[snap(skip)]`, not serialized in PCH snapshots or BMIs).
+`HeaderSearch::skipped_include_lookup` wraps its `HeaderFs::skipped_fs()`
+inside a private `LoggingSkippedFs` (never exposing the raw
+`SkippedHeaderFs`), so every candidate probe made during post-parse
+queries (`resolve_skipped`, `resolve_skipped_readable`, and internal
+`resolve_skipped_path`) passes through one logging seam and records
+`SkippedProbeEntry { path, origin, outcome }` into a lazy per-unit
+`OnceLock<Mutex<BTreeMap<String, _>>>`. `MemoryResolver`'s
+`MemorySkippedLookup` logs its `InMemory` probes into the same structure.
+`SkippedIncludeLookup::skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>>`
+defaults to `None` (untracked custom lookup); `PpRecord::skipped_probes()`
+delegates to the attached lookup and returns `Some(Vec::new())` when no
+lookup is attached (since no skipped-include probe can occur).
+
 *Operand rule.* Inside a skipped group, when recording is enabled,
 kiln lexes past an inclusion directive's name with `LexMode::HeaderName`
 and lexer diagnostics suppressed (`quiet_lex`):

@@ -21574,9 +21574,8 @@ impl StdintClosureCache {
             return cached.clone();
         }
         let path = sm.include_search_name(fid);
-        let resolved = match lookup.resolve_skipped_readable(sm, path, path.starts_with('/'), None)
-        {
-            // Defensive fail-closed invariant: `resolve_skipped_readable` on a
+        let resolved = match lookup.resolve_skipped_path(sm, path) {
+            // Defensive fail-closed invariant: `resolve_skipped_path` on a
             // loaded `FileId`'s search name normally maps back to `Some(fid)`;
             // verifying `hdr.sm_file == Some(fid)` guards against path aliasing
             // or shadowing in custom lookup implementations.

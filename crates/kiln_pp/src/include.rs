@@ -6,11 +6,150 @@
 //! (`#include`) and WP-016 (`#embed`); they plug in by implementing
 //! this trait. [`MemoryResolver`] is an in-memory resolver for tests.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use kiln_source::{FileId, SourceManager, Span};
+
+/// Storage layer that answered a post-parse skipped-header probe (WP-5477).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SkippedProbeOrigin {
+    /// Probed against the real filesystem on disk.
+    Disk,
+    /// Answered by an active [`kiln_source::Overlay`] (created, replaced, or
+    /// removed entry).
+    Overlay,
+    /// Answered by an in-memory buffer or resolver (`MemoryFs`,
+    /// `MemoryResolver`, or a virtual `SourceManager` file).
+    InMemory,
+}
+
+/// Reason a skipped-header probe returned [`SkippedProbeOutcome::Opaque`]
+/// (WP-5477).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SkippedOpaqueReason {
+    /// `metadata` failed with an error other than `NotFound` or
+    /// `NotADirectory` (for example `EACCES` or `ELOOP`).
+    StatError,
+    /// Target exists but is neither a regular file nor a directory (for
+    /// example a device, FIFO, or socket).
+    NotRegularFile,
+    /// `canonicalize` failed on an existing regular file.
+    CanonicalizeFailed,
+    /// File exceeds the 4 MiB skipped-header read limit.
+    TooLarge,
+    /// Opening or reading the regular file failed.
+    ReadError,
+    /// Overlay lazy loader failed when reading the entry's bytes.
+    OverlayLoadFailed,
+    /// File bytes are not valid UTF-8.
+    InvalidUtf8,
+}
+
+/// Outcome of probing one candidate path during post-parse skipped-include
+/// analysis (WP-5477).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SkippedProbeOutcome {
+    /// Regular file found at this candidate path.
+    Found {
+        /// `true` if file text was read (or served from `SourceManager` /
+        /// overlay / memory); `false` if only existence was checked
+        /// (`need_text == false`).
+        text_read: bool,
+    },
+    /// Definitively no regular file at this path (missing, non-directory
+    /// ancestor, or directory).
+    Missing,
+    /// Probe could not prove absence or could not safely read/decode (callers
+    /// fail closed).
+    Opaque(SkippedOpaqueReason),
+}
+
+/// One candidate path probed outside entered files during post-parse queries
+/// on a translation unit (WP-5477).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub struct SkippedProbeEntry {
+    /// Candidate path in the same spelling/identity space as
+    /// `SourceManager::file_name` and `Consulted::path`.
+    pub path: String,
+    /// Storage layer that answered this probe.
+    pub origin: SkippedProbeOrigin,
+    /// Probe outcome (`Found { text_read }`, `Missing`, or `Opaque(reason)`).
+    pub outcome: SkippedProbeOutcome,
+}
+
+/// Lazy, thread-safe, monotone per-unit log of post-parse skipped-header
+/// probes (WP-5477).
+///
+/// Allocates nothing and takes no lock until the first probe is recorded.
+/// Recovers from mutex poisoning rather than panicking a query or dropping
+/// recorded entries.
+#[derive(Debug, Default)]
+pub(crate) struct SkippedProbeLog {
+    entries: OnceLock<Mutex<BTreeMap<String, (SkippedProbeOrigin, SkippedProbeOutcome)>>>,
+}
+
+impl SkippedProbeLog {
+    pub(crate) const fn new() -> Self {
+        Self { entries: OnceLock::new() }
+    }
+
+    pub(crate) fn record(
+        &self,
+        path: &str,
+        origin: SkippedProbeOrigin,
+        outcome: SkippedProbeOutcome,
+    ) {
+        let map = self.entries.get_or_init(|| Mutex::new(BTreeMap::new()));
+        let mut guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cur_origin, cur_outcome)) = guard.get_mut(path) {
+            let (next_origin, next_outcome) =
+                merge_probe((*cur_origin, *cur_outcome), (origin, outcome));
+            *cur_origin = next_origin;
+            *cur_outcome = next_outcome;
+        } else {
+            guard.insert(path.to_owned(), (origin, outcome));
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<SkippedProbeEntry> {
+        let Some(map) = self.entries.get() else {
+            return Vec::new();
+        };
+        let guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .iter()
+            .map(|(path, &(origin, outcome))| SkippedProbeEntry {
+                path: path.clone(),
+                origin,
+                outcome,
+            })
+            .collect()
+    }
+}
+
+fn outcome_rank(outcome: SkippedProbeOutcome) -> u8 {
+    match outcome {
+        SkippedProbeOutcome::Missing => 0,
+        SkippedProbeOutcome::Found { text_read: false } => 1,
+        SkippedProbeOutcome::Found { text_read: true } => 2,
+        SkippedProbeOutcome::Opaque(_) => 3,
+    }
+}
+
+/// Monotone lattice merge for repeated probes of the same `path`:
+/// `Missing < Found { text_read: false } < Found { text_read: true } < Opaque(_)`.
+fn merge_probe(
+    cur: (SkippedProbeOrigin, SkippedProbeOutcome),
+    new: (SkippedProbeOrigin, SkippedProbeOutcome),
+) -> (SkippedProbeOrigin, SkippedProbeOutcome) {
+    if outcome_rank(new.1) > outcome_rank(cur.1) { new } else { cur }
+}
 
 /// Canonical identity of a resolved skipped `#include` target (WP-5271).
 /// Used for cycle detection, memoization, and matching against live `FileId`s
@@ -91,6 +230,24 @@ pub trait SkippedIncludeLookup: std::fmt::Debug + Send + Sync {
         includer_search_name: Option<&str>,
     ) -> SkippedLookupResult {
         self.resolve_skipped(sm, name, angled, includer_search_name)
+    }
+
+    /// Resolves a header already identified by its `SourceManager` search path
+    /// (as recorded by `SourceManager::include_search_name`) without prepending
+    /// a redundant `./` prefix (WP-5477).
+    #[doc(hidden)]
+    fn resolve_skipped_path(&self, sm: &SourceManager, path: &str) -> SkippedLookupResult {
+        let trimmed = path.strip_prefix("./").unwrap_or(path);
+        self.resolve_skipped_readable(sm, trimmed, path.starts_with('/'), None)
+    }
+
+    /// Cumulative, deterministically sorted (by `path` bytes) snapshot of all
+    /// candidate paths probed through this lookup so far (WP-5477).
+    ///
+    /// Returns `None` if this lookup implementation does not track probes so
+    /// callers never mistake an unlogged custom resolver for "no probes".
+    fn skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>> {
+        None
     }
 }
 
@@ -420,6 +577,7 @@ struct MemorySkippedLookup {
     headers: HashMap<String, Arc<str>>,
     system_headers: HashSet<String>,
     loaded: Arc<Mutex<HashMap<(u8, String), FileId>>>,
+    log: SkippedProbeLog,
 }
 
 impl SkippedIncludeLookup for MemorySkippedLookup {
@@ -431,6 +589,11 @@ impl SkippedIncludeLookup for MemorySkippedLookup {
         _includer_search_name: Option<&str>,
     ) -> SkippedLookupResult {
         if let Some(text) = self.headers.get(name) {
+            self.log.record(
+                name,
+                SkippedProbeOrigin::InMemory,
+                SkippedProbeOutcome::Found { text_read: true },
+            );
             let sm_file = self
                 .loaded
                 .lock()
@@ -450,6 +613,11 @@ impl SkippedIncludeLookup for MemorySkippedLookup {
             });
         }
         if angled && self.system_headers.contains(name) {
+            self.log.record(
+                name,
+                SkippedProbeOrigin::InMemory,
+                SkippedProbeOutcome::Found { text_read: false },
+            );
             let sm_file = self
                 .loaded
                 .lock()
@@ -458,7 +626,12 @@ impl SkippedIncludeLookup for MemorySkippedLookup {
                 .copied();
             return SkippedLookupResult::PlatformSystem { sm_file };
         }
+        self.log.record(name, SkippedProbeOrigin::InMemory, SkippedProbeOutcome::Missing);
         SkippedLookupResult::NotFound
+    }
+
+    fn skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>> {
+        Some(self.log.snapshot())
     }
 }
 
@@ -570,6 +743,152 @@ impl IncludeResolver for MemoryResolver {
                 .collect(),
             system_headers: self.system_headers.keys().cloned().collect(),
             loaded: Arc::clone(&self.loaded),
+            log: SkippedProbeLog::new(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct UnloggedLookup;
+
+    impl SkippedIncludeLookup for UnloggedLookup {
+        fn resolve_skipped(
+            &self,
+            _sm: &SourceManager,
+            _name: &str,
+            _angled: bool,
+            _includer_search_name: Option<&str>,
+        ) -> SkippedLookupResult {
+            SkippedLookupResult::NotFound
+        }
+    }
+
+    #[test]
+    fn probe_log_is_lazy_monotone_sorted_and_poison_tolerant() {
+        let log = SkippedProbeLog::new();
+        assert!(log.entries.get().is_none());
+        assert!(log.snapshot().is_empty());
+        assert!(log.entries.get().is_none(), "snapshot on empty log allocates nothing");
+
+        // Record out of order and exercise the full monotone merge lattice.
+        log.record("z.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
+        log.record(
+            "a.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: false },
+        );
+        log.record("a.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
+        log.record(
+            "m.h",
+            SkippedProbeOrigin::Overlay,
+            SkippedProbeOutcome::Found { text_read: false },
+        );
+        log.record(
+            "m.h",
+            SkippedProbeOrigin::Overlay,
+            SkippedProbeOutcome::Found { text_read: true },
+        );
+        log.record(
+            "m.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: false },
+        );
+        log.record(
+            "b.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: false },
+        );
+        log.record(
+            "b.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
+        );
+        log.record("b.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Found { text_read: true });
+
+        // Poison the mutex and verify snapshot and record both recover without panicking.
+        let lock = log.entries.get().expect("initialized");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = lock.lock().unwrap();
+            panic!("intentional poison");
+        }));
+        log.record("z.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Found { text_read: true });
+
+        let snap = log.snapshot();
+        assert_eq!(
+            snap,
+            vec![
+                SkippedProbeEntry {
+                    path: "a.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Found { text_read: false },
+                },
+                SkippedProbeEntry {
+                    path: "b.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
+                },
+                SkippedProbeEntry {
+                    path: "m.h".to_owned(),
+                    origin: SkippedProbeOrigin::Overlay,
+                    outcome: SkippedProbeOutcome::Found { text_read: true },
+                },
+                SkippedProbeEntry {
+                    path: "z.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Found { text_read: true },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn memory_skipped_lookup_logs_in_memory_probes_and_unlogged_returns_none() {
+        let sm = SourceManager::new();
+        let unlogged = UnloggedLookup;
+        assert_eq!(unlogged.skipped_probes(), None);
+
+        let resolver = MemoryResolver::new()
+            .with_header("u.h", "int u;\n")
+            .with_system_header("sys.h", "int s;\n");
+        let lookup = resolver.skipped_include_lookup().expect("memory skipped lookup");
+        assert_eq!(lookup.skipped_probes(), Some(Vec::new()));
+
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "missing.h", false, None),
+            SkippedLookupResult::NotFound
+        ));
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "sys.h", true, None),
+            SkippedLookupResult::PlatformSystem { .. }
+        ));
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "u.h", false, None),
+            SkippedLookupResult::Found(_)
+        ));
+
+        assert_eq!(
+            lookup.skipped_probes(),
+            Some(vec![
+                SkippedProbeEntry {
+                    path: "missing.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Missing,
+                },
+                SkippedProbeEntry {
+                    path: "sys.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Found { text_read: false },
+                },
+                SkippedProbeEntry {
+                    path: "u.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Found { text_read: true },
+                },
+            ])
+        );
     }
 }

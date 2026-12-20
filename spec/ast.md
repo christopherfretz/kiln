@@ -5121,6 +5121,71 @@ The position must satisfy each step in order.
    `Precompiled` too, or `RecordGap` when the prefix's record was not
    carried. Neither is `NotEntered`.
 
+   *Files a placement answer depends on (WP-5477).* Step-7 placement,
+   external-macro neutrality, `macro_name_status`, and `paste_closure`
+   queries can resolve and read non-entered headers reachable through
+   skipped `#include` directives (including transitive children) without
+   entering them into `SourceManager`, `FrontEnd::consulted`, or
+   `FrontEnd::lookups`. To let a tooling client build an exact cache key
+   for its post-parse answers, kiln keeps one cumulative per-unit probe log
+   behind `PpRecord`'s `SkippedIncludeLookup`, read as a snapshot via
+   `FrontEnd::skipped_probes()`, `PpRecord::skipped_probes()`, and
+   `SkippedIncludeLookup::skipped_probes()` ->
+   `Option<Vec<SkippedProbeEntry>>` (all types `#[non_exhaustive]`,
+   re-exported from `kiln_pp`, `kiln_driver::front_end`, and
+   `kiln_driver`):
+
+   - *Coverage and identity space.* Every candidate path probed by kiln's
+     own skipped-include resolution (`resolve_skipped`,
+     `resolve_skipped_readable`, transitive closure walks, and A2'
+     platform-system checks) is recorded in the exact same spelling /
+     identity space as `SourceManager::file_name` and `Consulted::path`
+     (relative to `SourceManager::work_dir()`, or absolute). Each
+     `SkippedProbeEntry` records `{ path, origin, outcome }`:
+     - `origin: SkippedProbeOrigin` (`Disk`, `Overlay`, `InMemory`),
+       distinguishing disk probes from entries served by an active
+       `Overlay` or in-memory resolver/buffer;
+     - `outcome: SkippedProbeOutcome`: `Found { text_read }`, `Missing`
+       (including absent paths and directories at candidate paths earlier
+       on the search path), or `Opaque(SkippedOpaqueReason)` (`StatError`,
+       `NotRegularFile`, `CanonicalizeFailed`, `TooLarge`, `ReadError`,
+       `OverlayLoadFailed`, `InvalidUtf8`).
+   - *Lazy, cumulative, monotone, deterministic.* The log allocates nothing
+     and takes no lock until the first skipped-header probe runs. It is
+     cumulative across all queries on the unit (no per-query attribution),
+     merges repeat probes of the same `path` monotonically
+     (`Missing < Found { text_read: false } < Found { text_read: true } <
+     Opaque(_)`), recovers from mutex poisoning without panicking or
+     dropping entries, and returns entries sorted by `path` bytes (one
+     entry per path). When no query ran, or when no `PpRecord` or
+     `SkippedIncludeLookup` is attached (in which case queries fail closed
+     without reading any non-entered file), `skipped_probes()` returns
+     `Some(Vec::new())`. A custom `SkippedIncludeLookup` that does not
+     override `skipped_probes()` returns `None` so callers never mistake
+     an unlogged resolver for "no probes".
+   - *PCH snapshots and module images.* `PpRecord::skipped_lookup` stays
+     `#[snap(skip)]` (no PCH `FORMAT_VERSION`, `SCHEMA_HASH`, or
+     `MODULE_IMAGE_VERSION` change). A PCH consumer restored via
+     `Preprocessor::snap_restore_record` attaches a fresh logging lookup
+     from the consumer's `HeaderSearch`, so every skipped-include probe
+     performed on the consumer unit (including skipped includes in prefix
+     headers) is logged on the consumer. A C++20 module consumer likewise
+     logs any consumer-side skipped-include probes before `has_bmi_image`
+     refuses step 7.
+   - *Separate file-identity dependence of `file_entry_liveness`.*
+     `skipped_probes()` covers every non-entered file a query reaches by
+     kiln's own include resolution; it does **not** record
+     `file_entry_liveness` (WP-5422). `file_entry_liveness(path, content)`
+     additionally depends on the caller-supplied `path` (existence and
+     bytes) and on **file identity** (device, inode, and canonical path)
+     of the queried path and of every read buffer, read straight from disk
+     (not through an `Overlay`); a content hash alone does not capture
+     file identity (pinned in
+     `crates/kiln_driver/tests/placement/wp5422_file_entry.rs`:
+     `symlink_alias_is_unknown`, `hard_link_alias_is_unknown`,
+     `same_path_other_content_is_unknown`,
+     `absent_query_path_and_vanished_buffers`).
+
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every
    command answered (C2; a command with no answer blocks the cut, and a

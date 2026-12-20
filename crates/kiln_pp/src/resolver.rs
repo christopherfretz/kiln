@@ -23,7 +23,8 @@ use kiln_source::{FileId, SourceManager};
 
 use crate::include::{
     EmbedData, EmbedRequest, IncludeKind, IncludeRequest, IncludeResolver, ResolvedInclude,
-    ResolvedSkippedHeader, SkippedIncludeLookup, SkippedLookupResult,
+    ResolvedSkippedHeader, SkippedIncludeLookup, SkippedLookupResult, SkippedProbeEntry,
+    SkippedProbeLog, SkippedProbeOutcome,
 };
 use crate::lookups::{Found, Lookup, LookupForm, LookupLog, Recorder};
 use crate::search::{
@@ -780,14 +781,56 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
     }
 
     fn skipped_include_lookup(&self) -> Option<Arc<dyn SkippedIncludeLookup>> {
-        let fs = self.fs.skipped_fs()?;
+        let fs = LoggingSkippedFs::new(self.fs.skipped_fs()?);
         Some(Arc::new(HeaderSearchSkippedLookup { fs, list: self.list.clone() }))
+    }
+}
+
+/// Private logging wrapper around [`SkippedHeaderFs`] (WP-5477).
+///
+/// [`HeaderSearchSkippedLookup`] holds only this wrapper (never a raw
+/// `Arc<dyn SkippedHeaderFs>`) and exposes no accessor to the underlying
+/// filesystem, so every candidate probe passes through `probe_file` and is
+/// recorded in `log`.
+#[derive(Debug)]
+struct LoggingSkippedFs {
+    inner: Arc<dyn SkippedHeaderFs>,
+    log: SkippedProbeLog,
+}
+
+impl LoggingSkippedFs {
+    fn new(inner: Arc<dyn SkippedHeaderFs>) -> Self {
+        Self { inner, log: SkippedProbeLog::new() }
+    }
+
+    fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
+        let probe = self.inner.probe_file(sm, path, need_text);
+        match &probe {
+            SkippedFsProbe::Found { text, origin, .. } => {
+                self.log.record(
+                    path,
+                    *origin,
+                    SkippedProbeOutcome::Found { text_read: text.is_some() },
+                );
+            }
+            SkippedFsProbe::Missing { origin } => {
+                self.log.record(path, *origin, SkippedProbeOutcome::Missing);
+            }
+            SkippedFsProbe::Opaque { origin, reason } => {
+                self.log.record(path, *origin, SkippedProbeOutcome::Opaque(*reason));
+            }
+        }
+        probe
+    }
+
+    fn snapshot(&self) -> Vec<SkippedProbeEntry> {
+        self.log.snapshot()
     }
 }
 
 #[derive(Debug)]
 struct HeaderSearchSkippedLookup {
-    fs: Arc<dyn SkippedHeaderFs>,
+    fs: LoggingSkippedFs,
     list: SearchList,
 }
 
@@ -802,7 +845,7 @@ impl HeaderSearchSkippedLookup {
     ) -> SkippedLookupResult {
         if name.starts_with('/') {
             return match self.fs.probe_file(sm, name, true) {
-                SkippedFsProbe::Found { key, sm_file, text: Some(text) } => {
+                SkippedFsProbe::Found { key, sm_file, text: Some(text), .. } => {
                     SkippedLookupResult::Found(ResolvedSkippedHeader {
                         key,
                         sm_file,
@@ -810,17 +853,17 @@ impl HeaderSearchSkippedLookup {
                         text,
                     })
                 }
-                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque => {
+                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque { .. } => {
                     SkippedLookupResult::Opaque
                 }
-                SkippedFsProbe::Missing => SkippedLookupResult::NotFound,
+                SkippedFsProbe::Missing { .. } => SkippedLookupResult::NotFound,
             };
         }
         if !angled {
             let dir = includer_search_name.map_or(".", parent_dir);
             let path = join_path(dir, name);
             match self.fs.probe_file(sm, &path, true) {
-                SkippedFsProbe::Found { key, sm_file, text: Some(text) } => {
+                SkippedFsProbe::Found { key, sm_file, text: Some(text), .. } => {
                     return SkippedLookupResult::Found(ResolvedSkippedHeader {
                         key,
                         sm_file,
@@ -828,10 +871,10 @@ impl HeaderSearchSkippedLookup {
                         text,
                     });
                 }
-                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque => {
+                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque { .. } => {
                     return SkippedLookupResult::Opaque;
                 }
-                SkippedFsProbe::Missing => {}
+                SkippedFsProbe::Missing { .. } => {}
             }
         }
         let start = if angled { self.list.angled_start() } else { 0 };
@@ -844,7 +887,7 @@ impl HeaderSearchSkippedLookup {
                 SkippedFsProbe::Found { sm_file, .. } if is_platform_angle => {
                     return SkippedLookupResult::PlatformSystem { sm_file };
                 }
-                SkippedFsProbe::Found { key, sm_file, text: Some(text) } => {
+                SkippedFsProbe::Found { key, sm_file, text: Some(text), .. } => {
                     return SkippedLookupResult::Found(ResolvedSkippedHeader {
                         key,
                         sm_file,
@@ -852,10 +895,10 @@ impl HeaderSearchSkippedLookup {
                         text,
                     });
                 }
-                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque => {
+                SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque { .. } => {
                     return SkippedLookupResult::Opaque;
                 }
-                SkippedFsProbe::Missing => {}
+                SkippedFsProbe::Missing { .. } => {}
             }
         }
         SkippedLookupResult::NotFound
@@ -881,5 +924,164 @@ impl SkippedIncludeLookup for HeaderSearchSkippedLookup {
         includer_search_name: Option<&str>,
     ) -> SkippedLookupResult {
         self.resolve_skipped_inner(sm, name, angled, includer_search_name, true)
+    }
+
+    fn resolve_skipped_path(&self, sm: &SourceManager, path: &str) -> SkippedLookupResult {
+        match self.fs.probe_file(sm, path, true) {
+            SkippedFsProbe::Found { key, sm_file, text: Some(text), .. } => {
+                SkippedLookupResult::Found(ResolvedSkippedHeader {
+                    key,
+                    sm_file,
+                    search_name: path.to_owned(),
+                    text,
+                })
+            }
+            SkippedFsProbe::Found { text: None, .. } | SkippedFsProbe::Opaque { .. } => {
+                SkippedLookupResult::Opaque
+            }
+            SkippedFsProbe::Missing { .. } => SkippedLookupResult::NotFound,
+        }
+    }
+
+    fn skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>> {
+        Some(self.fs.snapshot())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::include::{SkippedOpaqueReason, SkippedProbeOrigin, SkippedTargetKey};
+    use crate::search::{DirGroup, MemoryFs, SearchDirSpec};
+
+    #[derive(Debug)]
+    struct CustomFs;
+
+    impl HeaderFs for CustomFs {
+        fn dir_identity(&mut self, path: &str) -> Option<String> {
+            Some(path.to_owned())
+        }
+        fn open(&mut self, _sm: &SourceManager, _path: &str) -> Option<FileId> {
+            None
+        }
+        fn read(&mut self, _path: &str) -> Option<Arc<[u8]>> {
+            None
+        }
+        fn skipped_fs(&self) -> Option<Arc<dyn SkippedHeaderFs>> {
+            Some(Arc::new(CustomSkippedFs))
+        }
+    }
+
+    #[derive(Debug)]
+    struct CustomSkippedFs;
+
+    impl SkippedHeaderFs for CustomSkippedFs {
+        fn probe_file(&self, _sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
+            if path.ends_with("opaque.h") {
+                return SkippedFsProbe::Opaque {
+                    origin: SkippedProbeOrigin::InMemory,
+                    reason: SkippedOpaqueReason::InvalidUtf8,
+                };
+            }
+            if path.ends_with("hit.h") {
+                return SkippedFsProbe::Found {
+                    key: SkippedTargetKey::Memory(0, path.to_owned()),
+                    sm_file: None,
+                    text: need_text.then(|| Arc::from("int ok;\n")),
+                    origin: SkippedProbeOrigin::InMemory,
+                };
+            }
+            SkippedFsProbe::Missing { origin: SkippedProbeOrigin::InMemory }
+        }
+    }
+
+    #[test]
+    fn header_search_skipped_lookup_wraps_every_fs_in_logging_seam() {
+        let sm = SourceManager::new();
+        let mut fs =
+            MemoryFs::new().with_file("inc/a.h", "int a;\n").with_file("sys/s.h", "int s;\n");
+        let list = SearchList::build(
+            &[
+                SearchDirSpec::new("inc", DirGroup::Angled),
+                SearchDirSpec::new("sys", DirGroup::System),
+            ],
+            true,
+            &mut fs,
+        );
+        let search = HeaderSearch::new(fs, list);
+        let lookup = search.skipped_include_lookup().expect("lookup");
+        assert_eq!(lookup.skipped_probes(), Some(Vec::new()));
+
+        // Angled platform system header -> text_read: false, then readable -> upgrades to true.
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "s.h", true, None),
+            SkippedLookupResult::PlatformSystem { .. }
+        ));
+        assert_eq!(
+            lookup.skipped_probes(),
+            Some(vec![
+                SkippedProbeEntry {
+                    path: "inc/s.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Missing,
+                },
+                SkippedProbeEntry {
+                    path: "sys/s.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Found { text_read: false },
+                },
+            ])
+        );
+
+        // resolve_skipped_path keeps exact path spelling without adding "./".
+        assert!(matches!(
+            lookup.resolve_skipped_path(&sm, "sys/s.h"),
+            SkippedLookupResult::Found(_)
+        ));
+        assert_eq!(
+            lookup.skipped_probes(),
+            Some(vec![
+                SkippedProbeEntry {
+                    path: "inc/s.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Missing,
+                },
+                SkippedProbeEntry {
+                    path: "sys/s.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Found { text_read: true },
+                },
+            ])
+        );
+
+        // Custom HeaderFs::skipped_fs is automatically wrapped in LoggingSkippedFs too.
+        let mut custom = CustomFs;
+        let clist =
+            SearchList::build(&[SearchDirSpec::new("d", DirGroup::Angled)], true, &mut custom);
+        let csearch = HeaderSearch::new(custom, clist);
+        let clookup = csearch.skipped_include_lookup().expect("custom lookup");
+        assert!(matches!(
+            clookup.resolve_skipped(&sm, "opaque.h", true, None),
+            SkippedLookupResult::Opaque
+        ));
+        assert!(matches!(
+            clookup.resolve_skipped(&sm, "hit.h", true, None),
+            SkippedLookupResult::Found(_)
+        ));
+        assert_eq!(
+            clookup.skipped_probes(),
+            Some(vec![
+                SkippedProbeEntry {
+                    path: "d/hit.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Found { text_read: true },
+                },
+                SkippedProbeEntry {
+                    path: "d/opaque.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Opaque(SkippedOpaqueReason::InvalidUtf8),
+                },
+            ])
+        );
     }
 }

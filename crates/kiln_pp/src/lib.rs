@@ -70,6 +70,7 @@ pub use ifeval::IfEval;
 pub use include::{
     EmbedData, EmbedRequest, IncludeKind, IncludeRequest, IncludeResolver, MemoryResolver,
     NoIncludes, ResolvedInclude, ResolvedSkippedHeader, SkippedIncludeLookup, SkippedLookupResult,
+    SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin, SkippedProbeOutcome,
     SkippedTargetKey,
 };
 pub use lookups::{Found, Lookup, LookupForm, LookupLog, Trust};
