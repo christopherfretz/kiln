@@ -3443,6 +3443,9 @@ struct M {
   template <class... T> int n_this(T... ts) { return k(h1(ts, [this](int a) { return g(a, v); })...); }
   template <class... T> int n_sthis(T... ts) { return k(h1(ts, [*this](int a) { return g(a, v); })...); }
 };
+template <class F> int h2(F fn, int t) { return fn(t); }
+template <class... T> int p_first_dref(T... ts) { return k(h2([&](int a) { return g(a, ts); }, ts)...); }
+template <class... T> int p_mix3(T... ts) { return k(h1(ts, [x = ts, ts](int a) { return g(x, ts); })...); }
 ";
 
 /// The uses of [`PACK_LAMBDA_TEMPLATES`] with 0, 1 and 3 pack elements
@@ -3454,7 +3457,7 @@ const PACK_LAMBDA_USES: [(usize, &str); 3] = [
   return a_call() + b_call() + c_copy() + c_ref() + c_init() + d_fold() + e_fn(1)
          + E<int>().m(1) + e_both() + f_outer() + f_own() + g_disc() + n_init() + n_rinit()
          + n_copy() + n_ref() + n_pack() + n_dref() + n_dcopy() + n_gen() + n_ginit()
-         + M{1}.n_this() + M{1}.n_sthis();
+         + M{1}.n_this() + M{1}.n_sthis() + p_first_dref() + p_mix3();
 }
 ",
     ),
@@ -3464,7 +3467,8 @@ const PACK_LAMBDA_USES: [(usize, &str); 3] = [
   return a_fold(1) + a_call(1) + b_fold(1) + b_call(1) + c_copy(1) + c_ref(1) + c_init(1)
          + d_fold(1) + d_index(1) + e_fn(1) + E<int>().m(1) + e_both(1) + f_outer(1) + f_own(1)
          + g_disc('c') + n_init(1) + n_rinit(1) + n_copy(1) + n_ref(1) + n_pack(1) + n_dref(1)
-         + n_dcopy(1) + n_gen(1) + n_ginit(1) + M{1}.n_this(1) + M{1}.n_sthis(1);
+         + n_dcopy(1) + n_gen(1) + n_ginit(1) + M{1}.n_this(1) + M{1}.n_sthis(1)
+         + p_first_dref(1) + p_mix3(1);
 }
 ",
     ),
@@ -3477,7 +3481,7 @@ const PACK_LAMBDA_USES: [(usize, &str); 3] = [
          + f_own(1, 2, 3) + g_disc(1, 'c', 2) + n_init(1, 2, 3) + n_rinit(1, 2, 3)
          + n_copy(1, 2, 3) + n_ref(1, 2, 3) + n_pack(1, 2, 3) + n_dref(1, 2, 3)
          + n_dcopy(1, 2, 3) + n_gen(1, 2, 3) + n_ginit(1, 2, 3) + M{1}.n_this(1, 2, 3)
-         + M{1}.n_sthis(1, 2, 3);
+         + M{1}.n_sthis(1, 2, 3) + p_first_dref(1, 2, 3) + p_mix3(1, 2, 3);
 }
 ",
     ),
@@ -3527,12 +3531,17 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
             // `[` -> (`LambdaData`s sharing it, abandoned ones, the
             // `pattern_chain` length of each instantiated call operator
             // body with odr-use recording; without it, the checker holds a
-            // chain to a specialization's link to its template).
+            // chain to a specialization's link to its template). The
+            // abandoned counts, and so the `LambdaData` counts, are
+            // observed values, not promised (spec/ast.md §21.2: how many
+            // abandoned `LambdaData`s a `[` gets is unspecified); a change
+            // that moves them updates these pins.
             let rebuilt = |k: usize| (1 + k, 0, vec![1; k]);
             let once = |chains: Vec<usize>| (2, 0, chains);
             let probes = if n == 0 { 2 } else { 1 };
             // A lambda in an expansion pattern: one closure per element,
-            // plus the one the length sweep abandons for an empty pack.
+            // plus, observed and not promised, one the length sweep
+            // abandons for an empty pack.
             let swept = |chains: Vec<usize>| {
                 let abandoned = usize::from(n == 0);
                 (1 + n + abandoned, abandoned, chains)
@@ -3568,20 +3577,20 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
                 // in the template (still a pattern), then once per element.
                 ((40, 12), once(vec![1, 2])),
                 ((40, 44), (2 + n, 0, [vec![1], vec![2; n]].concat())),
-                // g: one closure per element; the pack-length probe
-                // abandons one more (two for an empty pack: the probe and
-                // the length sweep).
+                // g: one closure per element; observed, not promised: the
+                // pack-length probe abandons one more (two for an empty
+                // pack: the probe and the length sweep).
                 ((44, 12), (1 + probes + n, probes, vec![1; n])),
                 // ... the lambda in the discarded branch: only for the
                 // `char` element.
                 ((46, 14), rebuilt(usize::from(n != 0))),
-                // n: one closure per element whatever the capture. For
-                // an empty pack, the length sweep abandons one closure of
-                // the lambdas here that take the element by an
-                // init-capture (`[x = ts]`, `[&x = ts]`, a generic
-                // lambda's) or by a capture default (`[&]`, `[=]`), and
-                // none of those with `[ts]`, `[&ts]`, `[...xs = ts]`, no
-                // capture, `[this]` or `[*this]`.
+                // n: one closure per element whatever the capture.
+                // Observed, not promised: for an empty pack, the length
+                // sweep abandons one closure of the lambdas here that
+                // take the element by an init-capture (`[x = ts]`,
+                // `[&x = ts]`, a generic lambda's) or by a capture default
+                // (`[&]`, `[=]`), and none of those with `[ts]`, `[&ts]`,
+                // `[...xs = ts]`, no capture, `[this]` or `[*this]`.
                 ((52, 61), swept(vec![1; n])),
                 ((53, 62), swept(vec![1; n])),
                 ((54, 61), rebuilt(n)),
@@ -3593,6 +3602,13 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
                 ((60, 62), swept([1, 2].repeat(n))),
                 ((63, 63), rebuilt(n)),
                 ((64, 64), rebuilt(n)),
+                // p: one closure per element. Observed, not promised: the
+                // lambda before the element (`h2([&]..., ts)`) is reached
+                // before any pack, so the probe abandons one (two for an
+                // empty pack); an init-capture next to a by-copy capture
+                // of the element (`[x = ts, ts]`) leaves none.
+                ((67, 63), (1 + probes + n, probes, vec![1; n])),
+                ((68, 61), rebuilt(n)),
             ];
             assert_eq!(lambdas.len(), want.len(), "{name}: the `[`s");
             let got: Vec<_> = lambdas
