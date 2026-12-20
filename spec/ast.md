@@ -112,7 +112,7 @@ After a node is created its header and side record are immutable, except:
 | `LetData.value` (`LifetimeExtendedTemporary`) | once | Oven via bridge |
 | `FnSpec::deleted` | once, at `}` (`= default` members found deleted; part of `FnSpec::LATE`) | sema |
 | `FnSpec` `defaulted` (`Explicit`), `constexpr` (`Constexpr`) | once, at `= default` after the declarator (WP-067a; part of `FnSpec::LATE`, ORed in from `No`/`None` only) | sema |
-| `ParamData::DEFAULT_ARG_PENDING`, `ParamData.default_arg` | the flag set at the declaration; the argument once, when the late-parsed tokens are parsed ([class.mem]/7) | parser / sema |
+| `ParamData::DEFAULT_ARG_PENDING`, `ParamData.default_arg` | the flag set when the default is deferred (late-parsed in-class member [class.mem]/7, deferred template/explicit specialization default [temp.inst]/12, deferred local-class member default, or reset after a failed instantiation); `default_arg` set when parsed or instantiated at a use, and reset to `None` with the flag kept on instantiation failure; the flag persists once set (§16.10) | parser / sema / module-image importer |
 | `DeclNode.ty` | re-pointed for deduced return types and resolved exception specs | sema |
 | `RedeclGroup.latest/definition` | on each redeclaration / definition | sema |
 | `DeclFlags::{USED, REFERENCED, INVALID}` | monotone set | sema |
@@ -12207,6 +12207,61 @@ These refine or replace the text above where they differ; each says why.
     enclosing its own (clang's `getFunctionScopeDepth`; `scope_depth()`,
     `scope_depth_flags(depth)`; WP-305, used by the `fL` mangling and the
     canonical profile of a parameter reference, spec/abi.md §8.15).
+
+    **`DEFAULT_ARG_PENDING` and `default_arg` contract (WP-5474).** Readers
+    must inspect the **pair** `(param.default_arg, param.flags &
+    ParamData::DEFAULT_ARG_PENDING != 0)`, never the flag bit alone:
+    - *Flag persistence:* setting `default_arg` (`set_default_arg`) does
+      **not** clear `DEFAULT_ARG_PENDING`. After late class replay
+      ([class.mem]/7) or on-demand instantiation ([temp.inst]/12), a
+      materialized parameter reads `(Some(expr), true)`. A parameter whose
+      default was parsed in place (or imported already materialized on a
+      pattern from a module declaration image) reads `(Some(expr), false)`.
+      A parameter with no default on that declaration reads `(None, false)`.
+    - *All setters of `DEFAULT_ARG_PENDING`:*
+      1. late-parsed in-class member defaults (`DefaultArg::Unparsed`,
+         [class.mem]/7, spec/sema-class.md §2.7), materialized at class
+         replay;
+      2. deferred template defaults (`defer_default_args`, [temp.inst]/12)
+         on implicit instantiations, explicit instantiation declarations and
+         definitions, class-template member functions, member function
+         templates (including parameters shifted after an expanded pack),
+         instantiated member-template patterns, and CTAD deduction guide
+         specializations;
+      3. explicit specializations inheriting a primary template's deferred
+         default (`carry_function_spec_params`, both explicit template
+         arguments and deduced `<>`, and class-template member explicit
+         specializations on their in-class declaration) and redeclarations
+         inheriting a deferred default (`MergedDefault::Deferred`);
+      4. deferred local-class member defaults inside a function template
+         (`defer_local_default_args`), materialized eagerly at local-class
+         completion (matching clang `isInLocalScopeForInstantiation`, even
+         when every call supplies every argument);
+      5. module declaration-image import (`image_spec_defaults_and_messages`,
+         `protoparams.rs`, spec/modules.md §11.11), matching capsule replay
+         on specializations;
+      6. failed default-argument instantiation (`reset_failed_default_arg`):
+         restores `(None, true)` and always emits an error diagnostic (even
+         inside SFINAE `decltype` or `requires`, per [temp.deduct]/8), so a
+         later use omitting that argument instantiates and reports it again.
+    - *End-of-unit meaning with zero errors:* in a complete translation unit
+      with zero error diagnostics, `(None, true)` on a parameter means the
+      parameter has a deferred default argument that was never materialized:
+      no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
+      `requires`-expression, constant evaluation, constructor call,
+      inheriting-constructor call, or allocation lookup needed it; or the
+      parameter belongs to an instantiated `CXXDeductionGuide` specialization
+      (whose placeholder default is never evaluated, matching clang 19/22)
+      or an instantiated member function template pattern (`S<int>::m<U>`,
+      whose specializations materialize defaults on use).
+    - *Known gap (pinned):* checking an `enable_if` attribute on a function
+      template specialization currently skips deferred defaults in
+      `enable_if_default_arg`, leaving `(None, true)` with zero errors when
+      a fallback overload is chosen (or failing with `no matching function`
+      without a fallback), unlike clang 19/22.
+    - Cases not covered above (such as cut-short units or units with prior
+      errors) are not specified. Tests:
+      `crates/kiln_driver/tests/default_arg_pending.rs`.
 11. **`DeclRefExpr`/`MemberExpr` `aux` = `NonOdrUse`** ([basic.def.odr]/5
     classification, filled by sema).
 12. **String literals:** `AstBuilder::string_literal` takes an already

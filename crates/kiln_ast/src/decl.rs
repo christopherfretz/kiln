@@ -1660,8 +1660,10 @@ pub struct EnumeratorData {
 /// Payload of `ParmVar` (12 bytes).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub struct ParamData {
-    /// The default argument (write-once; in-class member functions'
-    /// default arguments are parsed late).
+    /// The default argument, once parsed or instantiated (write-once, except
+    /// [`DeclArena::reset_failed_default_arg`] resets it to `None` after an
+    /// instantiation error). Read together with
+    /// [`ParamData::DEFAULT_ARG_PENDING`] (spec/ast.md §16.10).
     pub default_arg: Option<ExprId>,
     /// The type before adjustment ([dcl.fct]/5: array/function → pointer),
     /// if it differs.
@@ -1679,9 +1681,20 @@ impl ParamData {
     pub const EXPLICIT_OBJECT: u16 = 1;
     /// A function parameter pack.
     pub const PACK: u16 = 2;
-    /// The parameter has a default argument whose tokens are parsed late
-    /// (in-class member functions, [class.mem]/7); `default_arg` is set
-    /// when parsing finishes.
+    /// The parameter has a default argument that was deferred past its
+    /// declaration: an in-class member function's late-parsed default
+    /// ([class.mem]/7), a template specialization's or explicit
+    /// specialization's deferred default ([temp.inst]/12), a local class
+    /// member's deferred default, or a failed default-argument instantiation
+    /// reset for retry ([`DeclArena::reset_failed_default_arg`]).
+    ///
+    /// **Reading rule (spec/ast.md §16.10):** never inspect this bit alone.
+    /// The bit is NOT cleared when `default_arg` is set; inspect the pair
+    /// `(default_arg, flags & DEFAULT_ARG_PENDING != 0)`. At the end of a
+    /// complete translation unit with zero errors, `(None, true)` means the
+    /// parameter has a default argument that was never materialized because
+    /// no use needed it (or it lives on an uncalled deduction guide
+    /// specialization or instantiated member-template pattern).
     pub const DEFAULT_ARG_PENDING: u16 = 4;
     /// C: the outermost array derivation of the declared type has
     /// `static` (`int a[static 4]`, C17 6.7.6.3p7; clang's
