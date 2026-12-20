@@ -2555,6 +2555,92 @@ as `run_front_end` does (WP-3699; `std_config_bad_working_directory_is_an_error`
 `Args::complex_promoted()` is `-fcomplex-arithmetic=promoted`
 as the parser options take it.
 
+#### Preprocessing library entry (WP-5469)
+
+`kiln_driver::front_end::run_preprocess(argv0, command_line, options, f)`
+runs one `-E` preprocessing job in process without parsing, drains the
+preprocessor to end of file, and calls `f` with a `&PreprocessUnit` while
+everything it borrows is still alive. It uses `FrontEndOptions`, returns
+`Result<FrontEndReport<R>, FrontEndError>`, and shares the driver preparation
+(`front_end::prepare`), worker thread (`own_thread`, stack guard, panic
+catching to `FrontEndError::Panicked`, `thread_cpu`), response-file
+expansion, fixed environment (`SOURCE_DATE_EPOCH`), working directory,
+overlay, and crate-internal fixed-clock injection
+(`run_preprocess_with_fixed_clock`) with `run_front_end`.
+
+The job runs through `Job::run_preprocess_hooked`, sharing `Job::pp_inputs`,
+`Job::build_preprocessor_with` (with `staged = false`, matching `-E`), and
+the EOF token drain with `Job::preprocess`: predefines (including
+`__ASSEMBLER__ 1` before `<command line>`), `$` in identifiers for assembly,
+`-std=` handling for `.S`, the header search list, `-include` / `-imacros`,
+and preprocessing-record options (`-fkiln-pp-record`, its scope,
+`-fkiln-pp-record-resolve-skipped`, `FrontEndOptions::pp_record`,
+`pp_record_scope`, `pp_record_resolve_skipped`, `pp_shadow`) match
+`kiln++ -E ... -fkiln-dump-pp-record` (spec/pp.md "Preprocessing record").
+Output options (`-o`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP`, `-MJ`,
+`-ftime-trace`) are ignored: no file is written and no `-E` text is printed
+to standard output or standard error.
+
+`PreprocessUnit<'r, 'sm>` (`#[non_exhaustive]`) exposes:
+
+- `sm: &'sm SourceManager`, `interner: &'r Arc<Interner>`,
+  `diags: &'r DiagEngine<'sm>`, `pp: &'r Preprocessor<'sm, 'r>` (whose
+  `pp.record()` yields the finished `PpRecord` when recording was enabled),
+- `target: &'r Target`, `lang: &'r LangStd`, `asm: bool`,
+  `main_file: Option<FileId>`, `tokens: u64`,
+- `macro_tokens: &'r [(Loc, String)]` (macro-expanded output tokens
+  collected while draining when a `Full`-scope preprocessing record is
+  enabled, empty otherwise; passing it to `PpRecord::dump_with` matches
+  `kiln++ -E ... -fkiln-dump-pp-record` byte for byte),
+- `consulted: &'r [Consulted]` and `lookups: Option<&'r LookupLog>` (the
+  same `Consulted` / `ConsultedKind` / `LookupLog` types and rules as
+  `FrontEnd`),
+- `unit_end: &'r UnitEnd`.
+
+Refusals before anything runs (the closure is not called and no output file
+is created):
+
+| Condition | Result |
+|---|---|
+| Action other than `-E` (`-fsyntax-only`, `-c`, `-S`, link, `--precompile`, `-E -fdump-ast`), or `-M` / `-MM`, `--help`, `-###`, `--version`, `-print-*` / `-dump*` probes | `Err(FrontEndError::NotPreprocess)` |
+| Zero inputs, two or more inputs, `-` (standard input), or plain assembly (`.s`, `-x assembler`) | `Err(FrontEndError::NotOneInput)` |
+| Invalid `options.working_directory` or unreadable `@file` | `Err(FrontEndError::WorkingDirectory { .. })` / `Err(FrontEndError::ResponseFile(..))` |
+| `-verify`, `-include-pch` (written or from PCH probe), or driver/input errors (such as a missing input file) | `Ok(report)` with `UnitEnd::NotParsed` (`into_value()` returns `Err(Withheld::NotParsed)`) |
+
+Eligible single inputs are C, C++ (including headers, `.h` / `.hpp` /
+`-x c-header` / `-x c++-header`), and assembler-with-cpp (`.S`, `.sx`,
+`-x assembler-with-cpp`).
+
+Completeness (`FrontEndReport::unit_end` and `into_value`): a
+`run_preprocess` run is `UnitEnd::Complete` (and `into_value()` yields the
+closure's value) if and only if:
+
+1. the preprocessor reached the end of the main file (and no overlay loader
+   failed),
+2. no error or fatal diagnostic was emitted (including missing `#include`,
+   `#error`, unterminated `#if`, error limit exceeded, or `-Wfatal-errors`),
+   and
+3. when a preprocessing record is enabled, it has none of its disqualifying
+   coverage-gap flags (`RecordGap`: `RecordFlags::TRUNCATED`,
+   `RecordFlags::LOC_SPACE_EXHAUSTED`, or `RecordFlags::RESTORED` with
+   `RestoredWhy`, such as a restored PCH prefix without a carried record).
+
+Any other started run is `UnitEnd::CutShort(CutShort)` (the closure is not
+called unless `options.call_on_cut_short` is set, and `into_value()` returns
+`Err(Withheld::CutShort(..))`), distinguishing `CutCause::OverlayLoad`,
+`CutCause::ErrorLimit { error }`, `CutCause::Fatal(DiagId)`,
+`CutCause::Error(Option<DiagId>)` (with the first error's physical
+position), and `CutCause::RecordGap(RecordGap)` (with `truncated`,
+`loc_space_exhausted`, `restored`, and `restored_why` by name).
+
+Shadow preprocessing on assembler-with-cpp sets
+`RecordFlags::SHADOW_INCOMPLETE` on the record's shadow tables as in
+spec/pp.md "Shadow preprocessing"; that flag alone does not disqualify the
+run from `UnitEnd::Complete` (the plain record is complete).
+
+Tests: `crates/kiln_driver/tests/run_preprocess.rs` and
+`front_end::preprocess_tests`.
+
 #### Exact-path edited re-run (WP-3994)
 
 `kiln_driver::exact_path::run_exact_path(p_ast, p_sm, p_config, argv0, command_line, options, edit, f)`

@@ -338,24 +338,7 @@ impl SyntaxJob<'_> {
     /// The target of the job's triple, or `None` once the error is
     /// reported.
     pub(crate) fn target(&self, engine: &DiagEngine<'_>) -> Option<Target> {
-        let job = &self.0;
-        let a = job.args;
-        let Ok(mut target) = Target::from_triple(job.toolchain.target.triple) else {
-            Diag::new(DiagId::drv_unsupported_target, Span::INVALID)
-                .arg(job.toolchain.target.triple)
-                .emit(engine);
-            return None;
-        };
-        target.types.char_signed = a.predef.char_signed.unwrap_or(target.types.char_signed);
-        // WP-1487: `-fnew-alignment=N` / `-faligned-new=N`.
-        target.default_new_align = a.predef.new_alignment.unwrap_or(target.default_new_align);
-        // WP-630: `cx16` makes 128-bit atomics lock-free (clang
-        // `X86TargetInfo::setMaxAtomicWidth`).
-        let feats = crate::features::resolve(a, &job.toolchain.target).0;
-        if feats.x86_cx16() {
-            target.types.max_atomic_inline_bytes = 16;
-        }
-        Some(target)
+        self.0.sema_target(engine)
     }
 
     /// The parser's options of the job.
