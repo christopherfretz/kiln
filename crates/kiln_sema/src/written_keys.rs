@@ -30,13 +30,12 @@ use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFla
 use kiln_ast::written_refs::{
     AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionParamKind,
     DeductionStep, DelegationRole, DependentLookupKind, ExtentChargeEvent, ExtentDropDeclKind,
-    ExtentDropHolder,
-    FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT,
-    REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX,
-    ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    TokenLessId, WrittenRefId, WrittenRefs,
+    ExtentDropHolder, FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
+    QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId,
+    SPEC_BUILTIN, SPEC_DEAD, SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
+    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -1447,12 +1446,8 @@ impl KeyScope {
                 return;
             }
             if self.delegations.len() >= 16 {
-                self.delegation_set = self
-                    .delegations
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &d)| (d, i as u32))
-                    .collect();
+                self.delegation_set =
+                    self.delegations.iter().enumerate().map(|(i, &d)| (d, i as u32)).collect();
                 let idx = self.delegations.len() as u32;
                 let _ = self.delegation_set.insert(deleg, idx);
             }
@@ -6854,8 +6849,7 @@ impl Sema<'_, '_> {
                             .templates
                             .instantiated_from_map(k.template)
                             .is_some_and(|pat| self.ast.first(pat) == sel)
-                })
-            {
+                }) {
                 DelegationRole::Produced
             } else {
                 DelegationRole::Attempt
@@ -12222,9 +12216,7 @@ impl Sema<'_, '_> {
             ExtentHolder::Key(id) => {
                 let s = &self.key_scopes.scopes[id.0 as usize];
                 match (s.delegations.get(since..), s.delegation_roles.get(since..)) {
-                    (Some(ds), Some(rs)) => {
-                        ds.iter().copied().zip(rs.iter().copied()).collect()
-                    }
+                    (Some(ds), Some(rs)) => ds.iter().copied().zip(rs.iter().copied()).collect(),
                     _ => Vec::new(),
                 }
             }

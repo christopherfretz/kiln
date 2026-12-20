@@ -37,9 +37,8 @@ use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
     DeductionParamKind, DelegationRole, FailReason, FoundDecl, FoundSetId, KnownDivergence,
-    KnownDivergenceKind,
-    OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
-    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink,
+    QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
     REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
     REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,

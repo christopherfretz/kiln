@@ -33,6 +33,8 @@ mod made_by;
 mod marks;
 #[path = "written_refs_ns_layout.rs"]
 mod ns_layout;
+#[path = "written_refs_outcome.rs"]
+mod outcome;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_selcov.rs"]
@@ -57,6 +59,11 @@ pub use marks::{
 };
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub(crate) use ns_layout::{MacroDestination, NsLayout};
+pub use outcome::{
+    OutcomeDecl, OutcomeFail, OutcomeFailReason, OutcomePos, OutcomeResolution, OutcomeRootSlot,
+    OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep, OutcomeRoutes, OutcomeRow, SubstKeyIdentity,
+    SubstKeyOutcome, SubstOutcomeContext,
+};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,

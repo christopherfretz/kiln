@@ -19,14 +19,14 @@ use kiln_source::{FileId, Loc, SourceManager};
 use super::{
     AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
     DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DelegationRole,
-    DiscardMarks,
-    DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
+    DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
+    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
+    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
+    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
+    dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId, ExprId};
@@ -140,24 +140,7 @@ impl WrittenRefs {
         let slots = u32::try_from(root.len()).expect("root table exhausted");
         self.subst.root_slots.extend_from_slice(root);
         self.subst.root_spans.push((slot, slots));
-        let dstart =
-            u32::try_from(self.subst.delegations.len()).expect("delegation table exhausted");
-        let dlen = u32::try_from(account.delegations.len()).expect("delegation table exhausted");
-        debug_assert!(
-            account.delegation_roles.is_empty()
-                || account.delegation_roles.len() == account.delegations.len(),
-            "delegation_roles must be empty or parallel to delegations"
-        );
-        self.subst.delegations.extend_from_slice(account.delegations);
-        if account.delegation_roles.is_empty() {
-            self.subst.delegation_roles.resize(
-                self.subst.delegations.len(),
-                DelegationRole::Produced,
-            );
-        } else {
-            self.subst.delegation_roles.extend_from_slice(account.delegation_roles);
-        }
-        self.subst.delegation_spans.push((dstart, dlen));
+        self.push_subst_delegations(account.delegations, account.delegation_roles);
         let id = SubstKeyId::from_index(self.subst.keys.len());
         self.subst.keys.push(SubstKey {
             kind,
@@ -224,6 +207,29 @@ impl WrittenRefs {
             self.mark_subst_diverged(id);
         }
         Some(id)
+    }
+
+    fn push_subst_delegations(
+        &mut self,
+        delegations: &[SubstDelegation],
+        roles: &[DelegationRole],
+    ) {
+        let dstart =
+            u32::try_from(self.subst.delegations.len()).expect("delegation table exhausted");
+        let dlen = u32::try_from(delegations.len()).expect("delegation table exhausted");
+        debug_assert!(
+            roles.is_empty() || roles.len() == delegations.len(),
+            "delegation_roles must be empty or parallel to delegations"
+        );
+        self.subst.delegations.extend_from_slice(delegations);
+        if roles.is_empty() {
+            self.subst
+                .delegation_roles
+                .resize(self.subst.delegations.len(), DelegationRole::Produced);
+        } else {
+            self.subst.delegation_roles.extend_from_slice(roles);
+        }
+        self.subst.delegation_spans.push((dstart, dlen));
     }
 
     /// Whether a recorded passed step contradicts `Deduction` key `id`
@@ -3145,7 +3151,7 @@ impl WrittenRefs {
         Self::write_key_identity((k.kind, k.template, k.args, k.extra), ast, names, pos, out);
     }
 
-    fn write_key_identity(
+    pub(super) fn write_key_identity(
         (kind, template, args, extra): (SubstKind, DeclId, ArgListId, u32),
         ast: &crate::Ast,
         names: &crate::diag_names::DiagNames<'_>,
@@ -4060,7 +4066,7 @@ impl WrittenRefs {
     /// written (not canonical), comma-separated, `<empty>` for none; `-`
     /// for `NotReached`, `failed` for `Failed`; an `Expr` or `Type` slot
     /// as written. No source position.
-    fn write_root_slot(
+    pub(super) fn write_root_slot(
         slot: &RootSlot,
         ast: &crate::Ast,
         names: &crate::diag_names::DiagNames<'_>,

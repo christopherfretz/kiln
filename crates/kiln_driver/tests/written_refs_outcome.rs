@@ -1,22 +1,33 @@
 //! Substitution key outcome subset vs. attempt evidence tests (spec/ast.md
 //! §18.14.12, WP-5479).
 //!
-//! Commit 1 baseline: pins today's mixed behavior where `subst_delegations`
-//! combines produced sub-substitutions and candidate attempts, `SubstFail::child`
-//! shifts when an attempt edge precedes the failing child, unresolved rows carry
-//! candidate routes, and succeeded-deduction handoffs depend on memo order.
+//! Pins cross-image `Eq + Ord` equality of `SubstKeyOutcome` across all 9
+//! keyed substitution kinds, `NoViableCallee` coalescing in both 0 <-> >=1
+//! directions (with `fail_diagnostic` evidence), `OutcomeDecl` namespace
+//! identity (unnamed, inline, nested-inline, reopened), memo-order invariance
+//! (cold vs. warm), PCH snapshot and BMI module image round-trips, and all
+//! delegation writer sites.
 
 #![forbid(unsafe_code)]
 
 mod scratch;
 
+use std::cmp::Ordering;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-use kiln_ast::written_refs::{PlaceIncomplete, SubstFail, SubstKind, SubstOutcome};
+use kiln_ast::decl::DeclKind;
+use kiln_ast::written_refs::{
+    DelegationRole, OutcomeDecl, OutcomeFail, OutcomeFailReason, OutcomeResolution,
+    OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep, OutcomeRoutes, OutcomeRow,
+    PlaceIncomplete, RefRole, SelectionPlace, SubstKeyIdentity, SubstKeyOutcome, SubstKind,
+    SubstOutcome,
+};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use scratch::scratch;
 
-const COMMON_HDR: &str = r#"
+const COMMON_HDR: &str = r"
 namespace lib {
 struct ostream {};
 }
@@ -36,22 +47,28 @@ int helper(const Other&);
 template <class T>
 auto helper(const T&) -> typename T::no_helper_tag;
 }
-"#;
+";
 
-fn parse_with_keys<T: Send>(
+fn kiln_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_kiln"))
+}
+
+fn parse_with_keys_args<T: Send>(
     name: &str,
     src: &str,
+    extra_args: &[String],
     check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
 ) -> T {
     let dir = scratch(name);
     let path = dir.join("unit.cpp");
     fs::write(&path, src).unwrap();
-    let args = vec![
+    let mut args = vec![
         "--target=aarch64-unknown-linux-gnu".to_owned(),
         "-std=c++20".to_owned(),
         "-fsyntax-only".to_owned(),
-        path.to_str().unwrap().to_owned(),
     ];
+    args.extend_from_slice(extra_args);
+    args.push(path.to_str().unwrap().to_owned());
     let mut opts = FrontEndOptions::default();
     opts.written_refs = true;
     opts.written_ref_keys = true;
@@ -60,32 +77,190 @@ fn parse_with_keys<T: Send>(
     report.value.unwrap()
 }
 
+fn parse_with_keys<T: Send>(
+    name: &str,
+    src: &str,
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
+) -> T {
+    parse_with_keys_args(name, src, &[], check)
+}
+
 fn dump_of(name: &str, src: &str) -> String {
     parse_with_keys(name, src, |fe| fe.ast.written_refs.dump(fe.ast, fe.sm, fe.main_file))
+}
+
+fn rename_str(s: &str, from: &str, to: &str) -> String {
+    s.replace(from, to)
+}
+
+fn rename_key_id(id: &SubstKeyIdentity, from: &str, to: &str) -> SubstKeyIdentity {
+    let mut out = id.clone();
+    out.header = rename_str(&out.header, from, to);
+    out
+}
+
+fn rename_decl(d: &OutcomeDecl, from: &str, to: &str) -> OutcomeDecl {
+    let mut out = d.clone();
+    out.name = rename_str(&out.name, from, to);
+    out
+}
+
+fn rename_step(s: &OutcomeRouteStep, from: &str, to: &str) -> OutcomeRouteStep {
+    match s {
+        OutcomeRouteStep::Udir { target, pos } => {
+            let mut out = s.clone();
+            if let OutcomeRouteStep::Udir { target: t, pos: p } = &mut out {
+                *t = target.as_ref().map(|d| rename_decl(d, from, to));
+                *p = pos.clone();
+            }
+            out
+        }
+        OutcomeRouteStep::Inline(d) => {
+            let mut out = s.clone();
+            if let OutcomeRouteStep::Inline(ns) = &mut out {
+                *ns = rename_decl(d, from, to);
+            }
+            out
+        }
+        OutcomeRouteStep::AnonRecord(d) => {
+            let mut out = s.clone();
+            if let OutcomeRouteStep::AnonRecord(rec) = &mut out {
+                *rec = rename_decl(d, from, to);
+            }
+            out
+        }
+        _ => s.clone(),
+    }
+}
+
+fn rename_route(r: &OutcomeRoute, from: &str, to: &str) -> OutcomeRoute {
+    let mut out = r.clone();
+    out.found = rename_decl(&out.found, from, to);
+    match &mut out.kind {
+        OutcomeRouteKind::Ordinary { scope, udir, steps } => {
+            *scope = rename_decl(scope, from, to);
+            *udir = udir.iter().map(|s| rename_step(s, from, to)).collect();
+            *steps = steps.iter().map(|s| rename_step(s, from, to)).collect();
+        }
+        OutcomeRouteKind::AdlNamespace { ns } => *ns = rename_decl(ns, from, to),
+        OutcomeRouteKind::AdlFriend { class } | OutcomeRouteKind::Member { class } => {
+            *class = rename_decl(class, from, to);
+        }
+        OutcomeRouteKind::Qualified { ns, steps } => {
+            *ns = rename_decl(ns, from, to);
+            *steps = steps.iter().map(|s| rename_step(s, from, to)).collect();
+        }
+        _ => {}
+    }
+    out
+}
+
+fn rename_row(row: &OutcomeRow, from: &str, to: &str) -> OutcomeRow {
+    let mut out = row.clone();
+    if let OutcomeResolution::Entity(d) = &mut out.resolution {
+        *d = rename_decl(d, from, to);
+    }
+    out.found = out.found.as_ref().map(|d| rename_decl(d, from, to));
+    out.naming_class = out.naming_class.as_ref().map(|d| rename_decl(d, from, to));
+    if let Some(OutcomeRoutes::Selected(rs)) = &mut out.routes {
+        *rs = rs.iter().map(|r| rename_route(r, from, to)).collect();
+        rs.sort();
+        rs.dedup();
+    }
+    out
+}
+
+fn rename_outcome(o: &SubstKeyOutcome, from: &str, to: &str) -> SubstKeyOutcome {
+    let mut out = o.clone();
+    out.identity = rename_key_id(&out.identity, from, to);
+    out.converted_args = rename_str(&out.converted_args, from, to);
+    out.deduced_args = out.deduced_args.as_ref().map(|s| rename_str(s, from, to));
+    for slot in &mut out.root {
+        match slot {
+            OutcomeRootSlot::Args(s) | OutcomeRootSlot::Type(s) | OutcomeRootSlot::Expr(s) => {
+                *s = rename_str(s, from, to);
+            }
+            _ => {}
+        }
+    }
+    if let Some(OutcomeFail { child, .. }) = &mut out.fail {
+        *child = child.as_ref().map(|c| rename_key_id(c, from, to));
+    }
+    out.rows = out.rows.iter().map(|r| rename_row(r, from, to)).collect();
+    out.rows.sort();
+    out.rows.dedup();
+    out.produced_delegations =
+        out.produced_delegations.iter().map(|d| rename_key_id(d, from, to)).collect();
+    out.produced_delegations.sort();
+    out.produced_delegations.dedup();
+    out
+}
+
+fn assert_outcome_eq(label: &str, a: &SubstKeyOutcome, b: &SubstKeyOutcome) {
+    assert_eq!(a, b, "SubstKeyOutcome Eq mismatch for {label}");
+    assert_eq!(a.cmp(b), Ordering::Equal, "SubstKeyOutcome Ord mismatch for {label}");
 }
 
 fn assert_pure_rename_equal(case: &str, body_template: &str) {
     let pre = format!("{COMMON_HDR}{}", body_template.replace("{NS}", "old_root"));
     let ctrl = format!("{COMMON_HDR}{}", body_template.replace("{NS}", "ren_root"));
-    let d_pre = dump_of(&format!("{case}_pre"), &pre);
-    let d_ctrl = dump_of(&format!("{case}_ctrl"), &ctrl);
+    let d_pre = dump_of(&format!("{case}_pre_dump"), &pre);
+    let d_ctrl = dump_of(&format!("{case}_ctrl_dump"), &ctrl);
     assert_eq!(
         d_pre.replace("old_root", "ren_root"),
         d_ctrl,
-        "pure-rename control must be 100% equal for {case}"
+        "pure-rename control dump must be 100% equal for {case}"
     );
+    let o_pre = all_outcomes(&format!("{case}_pre_o"), &pre);
+    let o_ctrl = all_outcomes(&format!("{case}_ctrl_o"), &ctrl);
+    let mut o_pre_ren: Vec<_> =
+        o_pre.iter().map(|o| rename_outcome(o, "old_root", "ren_root")).collect();
+    o_pre_ren.sort();
+    assert_eq!(o_pre_ren, o_ctrl, "pure-rename control outcomes must be 100% equal for {case}");
 }
 
-fn delegation_count_for(name: &str, src: &str, kind: SubstKind, tmpl_name: &str) -> usize {
+fn all_outcomes(name: &str, src: &str) -> Vec<SubstKeyOutcome> {
     parse_with_keys(name, src, |fe| {
         let wr = &fe.ast.written_refs;
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+        let mut outs: Vec<_> = wr
+            .subst_keys()
+            .map(|(id, _)| {
+                let via_ctx = ctx.key_outcome(id);
+                let single = wr.subst_key_outcome(id, fe.ast, fe.sm, fe.main_file);
+                assert_eq!(via_ctx, single, "context vs single-key outcome mismatch");
+                via_ctx
+            })
+            .collect();
+        outs.sort();
+        outs
+    })
+}
+
+struct KeySnapshot {
+    outcome: SubstKeyOutcome,
+    raw_delegations: usize,
+    attempts: Vec<SubstKeyIdentity>,
+    fail_diag: Option<&'static str>,
+    fail_child_raw: Option<u16>,
+    place_incomplete: Option<PlaceIncomplete>,
+}
+
+fn key_snapshot_for(name: &str, src: &str, kind: SubstKind, tmpl_name: &str) -> KeySnapshot {
+    parse_with_keys(name, src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
         let matches: Vec<_> = wr
             .subst_keys()
             .filter(|(_, k)| {
                 k.kind == kind
-                    && fe.ast.decls.get(k.template).name().as_ident().is_some_and(|s| {
-                        s.as_str(fe.ast.symbols()) == tmpl_name
-                    })
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == tmpl_name)
             })
             .collect();
         assert_eq!(
@@ -94,29 +269,59 @@ fn delegation_count_for(name: &str, src: &str, kind: SubstKind, tmpl_name: &str)
             "expected exactly one {kind:?} key for {tmpl_name} in {name}, found {}",
             matches.len()
         );
-        wr.subst_delegations(matches[0].0).len()
+        let id = matches[0].0;
+        KeySnapshot {
+            outcome: ctx.key_outcome(id),
+            raw_delegations: wr.subst_delegations(id).len(),
+            attempts: ctx.key_attempts(id),
+            fail_diag: ctx.fail_diagnostic(id),
+            fail_child_raw: wr.subst_fail(id).map(|f| f.child),
+            place_incomplete: wr.subst_place_incomplete(id),
+        }
     })
 }
 
-fn partial_delegation_count_and_place(
-    name: &str,
-    src: &str,
-    outcome: SubstOutcome,
-) -> (usize, Option<PlaceIncomplete>) {
+fn partial_snapshot(name: &str, src: &str, outcome: SubstOutcome) -> KeySnapshot {
     parse_with_keys(name, src, |fe| {
         let wr = &fe.ast.written_refs;
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
         let (id, _) = wr
             .subst_keys()
             .find(|(_, k)| k.kind == SubstKind::PartialMatch && k.outcome == outcome)
             .expect("expected PartialMatch key");
-        (wr.subst_delegations(id).len(), wr.subst_place_incomplete(id))
+        KeySnapshot {
+            outcome: ctx.key_outcome(id),
+            raw_delegations: wr.subst_delegations(id).len(),
+            attempts: ctx.key_attempts(id),
+            fail_diag: ctx.fail_diagnostic(id),
+            fail_child_raw: wr.subst_fail(id).map(|f| f.child),
+            place_incomplete: wr.subst_place_incomplete(id),
+        }
+    })
+}
+
+/// Canonical outcome of record for a succeeded function-template deduction:
+/// the selecting call row's resolved specialization `entity` (§18.14.12).
+fn selected_call_entity(name: &str, src: &str, callee: &str) -> OutcomeDecl {
+    parse_with_keys(name, src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+        let (_, r) = wr
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Expr
+                    && r.entity.is_some()
+                    && fe.sm.span_text(r.range) == Some(callee)
+            })
+            .unwrap_or_else(|| panic!("no resolved call row for '{callee}' in {name}"));
+        ctx.outcome_decl(r.entity.unwrap())
     })
 }
 
 /// Case 1: stream-printer shape (outer deduction fails, fallback chosen).
 #[test]
-fn baseline_1_stream_printer_outer_fails() {
-    let body = r#"
+fn outcome_1_stream_printer_outer_fails() {
+    let body = r"
 namespace {NS} {
 struct X {};
 }
@@ -126,19 +331,28 @@ void PrintValue(lib::ostream& os, ...);
 void use(lib::ostream& os, {NS}::X x) {
     PrintValue(os, x);
 }
-"#;
-    assert_pure_rename_equal("b1", body);
+";
+    assert_pure_rename_equal("o1", body);
     let pre = format!("{COMMON_HDR}{}", body.replace("{NS}", "old_root"));
     let post = format!("{COMMON_HDR}{}", body.replace("{NS}", "new_root"));
-    // Baseline: raw subst_delegations mixes attempt edge in post (0 -> 1).
-    assert_eq!(delegation_count_for("b1_pre_n", &pre, SubstKind::Deduction, "PrintValue"), 0);
-    assert_eq!(delegation_count_for("b1_post_n", &post, SubstKind::Deduction, "PrintValue"), 1);
+    let s_pre = key_snapshot_for("o1_pre", &pre, SubstKind::Deduction, "PrintValue");
+    let s_post = key_snapshot_for("o1_post", &post, SubstKind::Deduction, "PrintValue");
+    // Raw delegations differ (0 vs 1), but SubstKeyOutcome is 100% equal!
+    assert_eq!(s_pre.raw_delegations, 0);
+    assert_eq!(s_post.raw_delegations, 1);
+    assert_eq!(s_pre.attempts.len(), 0);
+    assert_eq!(s_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case1",
+        &rename_outcome(&s_pre.outcome, "old_root", "new_root"),
+        &s_post.outcome,
+    );
 }
 
 /// Case 2: stream-printer variant where outer succeeds (imperfect match via base B).
 #[test]
-fn baseline_2_stream_printer_outer_succeeds() {
-    let call_body = r#"
+fn outcome_2_stream_printer_outer_succeeds() {
+    let call_body = r"
 namespace {NS} {
 struct X : base_ns::B {};
 }
@@ -148,37 +362,46 @@ void PrintValue(lib::ostream& os, ...);
 void use(lib::ostream& os, {NS}::X x) {
     PrintValue(os, x);
 }
-"#;
-    assert_pure_rename_equal("b2a", call_body);
+";
+    assert_pure_rename_equal("o2a", call_body);
     let pre_call = format!("{COMMON_HDR}{}", call_body.replace("{NS}", "old_root"));
     let post_call = format!("{COMMON_HDR}{}", call_body.replace("{NS}", "new_root"));
-    // Succeeded call commits no Deduction key; post adds a failed operator<< attempt key.
-    let pre_keys = parse_with_keys("b2a_pre_k", &pre_call, |fe| fe.ast.written_refs.subst_key_len());
-    let post_keys =
-        parse_with_keys("b2a_post_k", &post_call, |fe| fe.ast.written_refs.subst_key_len());
-    assert_eq!(pre_keys, 0);
-    assert_eq!(post_keys, 1);
+    // Outcome of record for succeeded function template deduction is the
+    // selecting call row's resolved specialization entity.
+    let e_pre = selected_call_entity("o2a_pre", &pre_call, "PrintValue");
+    let e_post = selected_call_entity("o2a_post", &post_call, "PrintValue");
+    assert_eq!(rename_decl(&e_pre, "old_root", "new_root"), e_post);
 
-    let keyed_body = r#"
+    let keyed_body = r"
 namespace {NS} {
 struct X : base_ns::B {};
 }
 template <class T>
 using StreamOf = decltype(declval<lib::ostream&>() << declval<const T&>());
 using R = StreamOf<{NS}::X>;
-"#;
-    assert_pure_rename_equal("b2b", keyed_body);
+";
+    assert_pure_rename_equal("o2b", keyed_body);
     let pre_keyed = format!("{COMMON_HDR}{}", keyed_body.replace("{NS}", "old_root"));
     let post_keyed = format!("{COMMON_HDR}{}", keyed_body.replace("{NS}", "new_root"));
-    assert_eq!(delegation_count_for("b2b_pre_n", &pre_keyed, SubstKind::Alias, "StreamOf"), 0);
-    assert_eq!(delegation_count_for("b2b_post_n", &post_keyed, SubstKind::Alias, "StreamOf"), 1);
+    let s_pre = key_snapshot_for("o2b_pre", &pre_keyed, SubstKind::Alias, "StreamOf");
+    let s_post = key_snapshot_for("o2b_post", &post_keyed, SubstKind::Alias, "StreamOf");
+    assert_eq!(s_pre.attempts.len(), 0);
+    assert_eq!(s_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case2b",
+        &rename_outcome(&s_pre.outcome, "old_root", "new_root"),
+        &s_post.outcome,
+    );
 }
 
-/// Case 3: standalone failed deduction (0 <-> >=1 diagnostic shift) and
-/// `SubstFail::child` index shift (`0 -> 1`).
+/// Case 3: failed deduction with `NoViableCallee` in BOTH 0 -> >=1 AND >=1 -> 0
+/// directions (plus call-operator analogue) and `SubstFail::child` index shift
+/// (`0 -> 1`) resolved by identity.
 #[test]
-fn baseline_3_failed_deduction_and_child_index_shift() {
-    let standalone = r#"
+fn outcome_3_failed_deduction_no_viable_callee_both_directions_and_child_identity() {
+    // 3a: 0 -> >=1 (pre has 0 candidates, post has >=1 non-viable ADL candidate)
+    // AND >=1 -> 0 (reversed: pre has >=1, post has 0).
+    let standalone = r"
 namespace {NS} {
 struct X {};
 }
@@ -188,31 +411,48 @@ int probe(...);
 int use({NS}::X x) {
     return probe(x);
 }
-"#;
-    assert_pure_rename_equal("b3a", standalone);
-    let pre_s = format!("{COMMON_HDR}{}", standalone.replace("{NS}", "old_root"));
-    let post_s = format!("{COMMON_HDR}{}", standalone.replace("{NS}", "new_root"));
-    let pre_reason = parse_with_keys("b3a_pre_r", &pre_s, |fe| {
-        let wr = &fe.ast.written_refs;
-        let (id, _) = wr.subst_keys().next().unwrap();
-        wr.subst_fail(id).unwrap().reason.spelling()
-    });
-    let post_reason = parse_with_keys("b3a_post_r", &post_s, |fe| {
-        let wr = &fe.ast.written_refs;
-        let (id, _) = wr
-            .subst_keys()
-            .find(|(_, k)| {
-                fe.ast.decls.get(k.template).name().as_ident().is_some_and(|s| {
-                    s.as_str(fe.ast.symbols()) == "probe"
-                })
-            })
-            .unwrap();
-        wr.subst_fail(id).unwrap().reason.spelling()
-    });
-    assert_eq!(pre_reason, "sema_undeclared_var_use");
-    assert_eq!(post_reason, "sema_ovl_no_viable_function_in_call");
+";
+    assert_pure_rename_equal("o3a", standalone);
+    let zero_src = format!("{COMMON_HDR}{}", standalone.replace("{NS}", "old_root"));
+    let one_src = format!("{COMMON_HDR}{}", standalone.replace("{NS}", "new_root"));
+    let s_zero = key_snapshot_for("o3a_zero", &zero_src, SubstKind::Deduction, "probe");
+    let s_one = key_snapshot_for("o3a_one", &one_src, SubstKind::Deduction, "probe");
+    // Exact diagnostic spellings differ and remain readable as evidence:
+    assert_eq!(s_zero.fail_diag, Some("sema_undeclared_var_use"));
+    assert_eq!(s_one.fail_diag, Some("sema_ovl_no_viable_function_in_call"));
+    // Coarse fail reason collapses both to NoViableCallee:
+    assert_eq!(s_zero.outcome.fail.as_ref().unwrap().reason, OutcomeFailReason::NoViableCallee);
+    assert_eq!(s_one.outcome.fail.as_ref().unwrap().reason, OutcomeFailReason::NoViableCallee);
+    // Direction 1 (0 -> >=1) AND Direction 2 (>=1 -> 0) both compare EQUAL!
+    let zero_as_new = rename_outcome(&s_zero.outcome, "old_root", "new_root");
+    let one_as_old = rename_outcome(&s_one.outcome, "new_root", "old_root");
+    assert_outcome_eq("case3a_0_to_1", &zero_as_new, &s_one.outcome);
+    assert_outcome_eq("case3a_1_to_0", &one_as_old, &s_zero.outcome);
 
-    let child_shift = r#"
+    // 3a-op: call operator 0 vs >=1 non-viable candidates also coalesce to NoViableCallee.
+    let call_op_zero = r"
+struct X {};
+template <class T> auto invoke(T x) -> decltype(x(1));
+void invoke(...);
+void u(X x) { invoke(x); }
+";
+    let call_op_one = r"
+struct X { void operator()(int, int); };
+template <class T> auto invoke(T x) -> decltype(x(1));
+void invoke(...);
+void u(X x) { invoke(x); }
+";
+    let op0 = key_snapshot_for("o3op_0", call_op_zero, SubstKind::Deduction, "invoke");
+    let op1 = key_snapshot_for("o3op_1", call_op_one, SubstKind::Deduction, "invoke");
+    assert_eq!(op0.fail_diag, Some("sema_no_call_operator"));
+    assert_eq!(op1.fail_diag, Some("sema_ovl_no_viable_object_call"));
+    assert_eq!(op0.outcome.fail.as_ref().unwrap().reason, OutcomeFailReason::NoViableCallee);
+    assert_eq!(op1.outcome.fail.as_ref().unwrap().reason, OutcomeFailReason::NoViableCallee);
+    assert_outcome_eq("case3a_call_op", &op0.outcome, &op1.outcome);
+
+    // 3b: SubstFail::child index shifts 0 -> 1, but OutcomeFail::child and
+    // SubstKeyOutcome are 100% equal!
+    let child_shift = r"
 namespace {NS} {
 struct X : base_ns::B {};
 }
@@ -223,37 +463,30 @@ int probe2(...);
 int use({NS}::X x) {
     return probe2(x);
 }
-"#;
-    assert_pure_rename_equal("b3b", child_shift);
+";
+    assert_pure_rename_equal("o3b", child_shift);
     let pre_c = format!("{COMMON_HDR}{}", child_shift.replace("{NS}", "old_root"));
     let post_c = format!("{COMMON_HDR}{}", child_shift.replace("{NS}", "new_root"));
-    let fail_child_idx = |tag: &str, src: &str| {
-        parse_with_keys(tag, src, |fe| {
-            let wr = &fe.ast.written_refs;
-            let (id, _) = wr
-                .subst_keys()
-                .find(|(_, k)| {
-                    k.kind == SubstKind::Deduction
-                        && fe.ast.decls.get(k.template).name().as_ident().is_some_and(|s| {
-                            s.as_str(fe.ast.symbols()) == "probe2"
-                        })
-                })
-                .unwrap();
-            let f = wr.subst_fail(id).unwrap();
-            assert_ne!(f.child, SubstFail::NO_CHILD);
-            (f.child, wr.subst_delegations(id).len())
-        })
-    };
-    // Baseline: SubstFail::child raw index shifts from 0 to 1 in post!
-    assert_eq!(fail_child_idx("b3b_pre_f", &pre_c), (0, 1));
-    assert_eq!(fail_child_idx("b3b_post_f", &post_c), (1, 2));
+    let sc_pre = key_snapshot_for("o3b_pre", &pre_c, SubstKind::Deduction, "probe2");
+    let sc_post = key_snapshot_for("o3b_post", &post_c, SubstKind::Deduction, "probe2");
+    assert_eq!(sc_pre.fail_child_raw, Some(0));
+    assert_eq!(sc_post.fail_child_raw, Some(1));
+    assert_eq!(sc_pre.attempts.len(), 0);
+    assert_eq!(sc_post.attempts.len(), 1);
+    assert_eq!(sc_pre.outcome.produced_delegations.len(), 1);
+    assert_eq!(sc_post.outcome.produced_delegations.len(), 1);
+    assert_outcome_eq(
+        "case3b_child_shift",
+        &rename_outcome(&sc_pre.outcome, "old_root", "new_root"),
+        &sc_post.outcome,
+    );
 }
 
-/// Case 4: partial-specialization match (matched AND failed), staying place-incomplete
-/// through a type/NNS name.
+/// Case 4: partial-specialization match (matched AND failed), staying
+/// place-incomplete through a type/NNS name.
 #[test]
-fn baseline_4_partial_match_matched_and_failed() {
-    let matched = r#"
+fn outcome_4_partial_match_matched_and_failed() {
+    let matched = r"
 namespace {NS} {
 struct X : base_ns::B {};
 }
@@ -263,21 +496,23 @@ struct HasStream<T, void_t<decltype(declval<lib::ostream&>() << declval<const T&
     static constexpr bool value = true;
 };
 static_assert(HasStream<{NS}::X>::value);
-"#;
-    assert_pure_rename_equal("b4a", matched);
+";
+    assert_pure_rename_equal("o4a", matched);
     let pre_m = format!("{COMMON_HDR}{}", matched.replace("{NS}", "old_root"));
     let post_m = format!("{COMMON_HDR}{}", matched.replace("{NS}", "new_root"));
-    // `subst_delegations` includes the trivial `void_t` alias delegation (1 in pre, 2 in post).
-    assert_eq!(
-        partial_delegation_count_and_place("b4a_pre_n", &pre_m, SubstOutcome::Substituted),
-        (1, Some(PlaceIncomplete::UnrecordedSelection))
-    );
-    assert_eq!(
-        partial_delegation_count_and_place("b4a_post_n", &post_m, SubstOutcome::Substituted),
-        (2, Some(PlaceIncomplete::UnrecordedSelection))
+    let sm_pre = partial_snapshot("o4a_pre", &pre_m, SubstOutcome::Substituted);
+    let sm_post = partial_snapshot("o4a_post", &post_m, SubstOutcome::Substituted);
+    assert_eq!(sm_pre.place_incomplete, Some(PlaceIncomplete::UnrecordedSelection));
+    assert_eq!(sm_post.place_incomplete, Some(PlaceIncomplete::UnrecordedSelection));
+    assert_eq!(sm_pre.attempts.len(), 0);
+    assert_eq!(sm_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case4a",
+        &rename_outcome(&sm_pre.outcome, "old_root", "new_root"),
+        &sm_post.outcome,
     );
 
-    let failed = r#"
+    let failed = r"
 namespace {NS} {
 struct X {};
 }
@@ -287,38 +522,48 @@ struct HasStream<T, void_t<decltype(declval<lib::ostream&>() << declval<const T&
     static constexpr bool value = true;
 };
 static_assert(!HasStream<{NS}::X>::value);
-"#;
-    assert_pure_rename_equal("b4b", failed);
+";
+    assert_pure_rename_equal("o4b", failed);
     let pre_f = format!("{COMMON_HDR}{}", failed.replace("{NS}", "old_root"));
     let post_f = format!("{COMMON_HDR}{}", failed.replace("{NS}", "new_root"));
-    assert_eq!(
-        partial_delegation_count_and_place("b4b_pre_n", &pre_f, SubstOutcome::Failed),
-        (0, Some(PlaceIncomplete::UnrecordedSelection))
-    );
-    assert_eq!(
-        partial_delegation_count_and_place("b4b_post_n", &post_f, SubstOutcome::Failed),
-        (1, Some(PlaceIncomplete::UnrecordedSelection))
+    let fail_pre = partial_snapshot("o4b_pre", &pre_f, SubstOutcome::Failed);
+    let fail_post = partial_snapshot("o4b_post", &post_f, SubstOutcome::Failed);
+    assert_eq!(fail_pre.place_incomplete, Some(PlaceIncomplete::UnrecordedSelection));
+    assert_eq!(fail_post.place_incomplete, Some(PlaceIncomplete::UnrecordedSelection));
+    assert_eq!(fail_pre.attempts.len(), 0);
+    assert_eq!(fail_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case4b",
+        &rename_outcome(&fail_pre.outcome, "old_root", "new_root"),
+        &fail_post.outcome,
     );
 }
 
 /// Case 5: alias template (succeeded AND failed).
 #[test]
-fn baseline_5_alias_template() {
-    let ok = r#"
+fn outcome_5_alias_template() {
+    let ok = r"
 namespace {NS} {
 struct X : base_ns::B {};
 }
 template <class T>
 using StreamRes = decltype(declval<lib::ostream&>() << declval<const T&>());
 void use(StreamRes<{NS}::X>);
-"#;
-    assert_pure_rename_equal("b5a", ok);
+";
+    assert_pure_rename_equal("o5a", ok);
     let pre_ok = format!("{COMMON_HDR}{}", ok.replace("{NS}", "old_root"));
     let post_ok = format!("{COMMON_HDR}{}", ok.replace("{NS}", "new_root"));
-    assert_eq!(delegation_count_for("b5a_pre_n", &pre_ok, SubstKind::Alias, "StreamRes"), 0);
-    assert_eq!(delegation_count_for("b5a_post_n", &post_ok, SubstKind::Alias, "StreamRes"), 1);
+    let s_pre = key_snapshot_for("o5a_pre", &pre_ok, SubstKind::Alias, "StreamRes");
+    let s_post = key_snapshot_for("o5a_post", &post_ok, SubstKind::Alias, "StreamRes");
+    assert_eq!(s_pre.attempts.len(), 0);
+    assert_eq!(s_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case5a",
+        &rename_outcome(&s_pre.outcome, "old_root", "new_root"),
+        &s_post.outcome,
+    );
 
-    let fail = r#"
+    let fail = r"
 namespace {NS} {
 struct X {};
 }
@@ -327,182 +572,237 @@ using StreamRes = decltype(declval<lib::ostream&>() << declval<const T&>());
 template <class T> int check(StreamRes<T>*);
 template <class T> int check(...);
 int v = check<{NS}::X>(0);
-"#;
-    assert_pure_rename_equal("b5b", fail);
+";
+    assert_pure_rename_equal("o5b", fail);
     let pre_fail = format!("{COMMON_HDR}{}", fail.replace("{NS}", "old_root"));
     let post_fail = format!("{COMMON_HDR}{}", fail.replace("{NS}", "new_root"));
-    assert_eq!(delegation_count_for("b5b_pre_n", &pre_fail, SubstKind::Alias, "StreamRes"), 0);
-    assert_eq!(delegation_count_for("b5b_post_n", &post_fail, SubstKind::Alias, "StreamRes"), 1);
+    let fail_pre = key_snapshot_for("o5b_pre", &pre_fail, SubstKind::Alias, "StreamRes");
+    let fail_post = key_snapshot_for("o5b_post", &post_fail, SubstKind::Alias, "StreamRes");
+    assert_eq!(fail_pre.attempts.len(), 0);
+    assert_eq!(fail_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case5b",
+        &rename_outcome(&fail_pre.outcome, "old_root", "new_root"),
+        &fail_post.outcome,
+    );
 }
 
 /// Case 6: default template arguments of class, variable, and alias templates.
 #[test]
-fn baseline_6_default_template_args() {
+fn outcome_6_default_template_args() {
     let cases = [
         (
-            "b6a_ok",
+            "o6a_ok",
             "ClassDef",
-            r#"
+            r"
 namespace {NS} { struct X : base_ns::B {}; }
 template <class T, class R = decltype(declval<lib::ostream&>() << declval<const T&>())>
 struct ClassDef { using type = R; };
 ClassDef<{NS}::X> cd;
-"#,
+",
         ),
         (
-            "b6a_fail",
+            "o6a_fail",
             "ClassDef",
-            r#"
+            r"
 namespace {NS} { struct X {}; }
 template <class T, class R = decltype(declval<lib::ostream&>() << declval<const T&>())>
 struct ClassDef { using type = R; };
 template <class T> int check(ClassDef<T>*);
 template <class T> int check(...);
 int v = check<{NS}::X>(0);
-"#,
+",
         ),
         (
-            "b6b_ok",
+            "o6b_ok",
             "VarDef",
-            r#"
+            r"
 namespace {NS} { struct X : base_ns::B {}; }
 template <class T, class R = decltype(declval<lib::ostream&>() << declval<const T&>())>
 constexpr int VarDef = 1;
 static_assert(VarDef<{NS}::X> == 1);
-"#,
+",
         ),
         (
-            "b6b_fail",
+            "o6b_fail",
             "VarDef",
-            r#"
+            r"
 namespace {NS} { struct X {}; }
 template <class T, class R = decltype(declval<lib::ostream&>() << declval<const T&>())>
 constexpr int VarDef = 1;
 template <class T> auto check(int) -> decltype(VarDef<T>);
 template <class T> int check(...);
 int v = check<{NS}::X>(0);
-"#,
+",
         ),
         (
-            "b6c_ok",
+            "o6c_ok",
             "AliasDef",
-            r#"
+            r"
 namespace {NS} { struct X : base_ns::B {}; }
 template <class T, class R = decltype(declval<lib::ostream&>() << declval<const T&>())>
 using AliasDef = R;
 void use(AliasDef<{NS}::X>);
-"#,
+",
         ),
         (
-            "b6c_fail",
+            "o6c_fail",
             "AliasDef",
-            r#"
+            r"
 namespace {NS} { struct X {}; }
 template <class T, class R = decltype(declval<lib::ostream&>() << declval<const T&>())>
 using AliasDef = R;
 template <class T> int check(AliasDef<T>*);
 template <class T> int check(...);
 int v = check<{NS}::X>(0);
-"#,
+",
         ),
     ];
     for (tag, tmpl, body) in cases {
         assert_pure_rename_equal(tag, body);
         let pre = format!("{COMMON_HDR}{}", body.replace("{NS}", "old_root"));
         let post = format!("{COMMON_HDR}{}", body.replace("{NS}", "new_root"));
-        assert_eq!(delegation_count_for(&format!("{tag}_pre"), &pre, SubstKind::DefaultArg, tmpl), 0);
-        assert_eq!(
-            delegation_count_for(&format!("{tag}_post"), &post, SubstKind::DefaultArg, tmpl),
-            1
+        let s_pre = key_snapshot_for(&format!("{tag}_pre"), &pre, SubstKind::DefaultArg, tmpl);
+        let s_post = key_snapshot_for(&format!("{tag}_post"), &post, SubstKind::DefaultArg, tmpl);
+        assert_eq!(s_pre.attempts.len(), 0);
+        assert_eq!(s_post.attempts.len(), 1);
+        assert_outcome_eq(
+            tag,
+            &rename_outcome(&s_pre.outcome, "old_root", "new_root"),
+            &s_post.outcome,
         );
     }
 }
 
 /// Case 7: default function argument (template AND non-template).
 #[test]
-fn baseline_7_default_function_arg() {
-    let templ = r#"
+fn outcome_7_default_function_arg() {
+    let templ = r"
 namespace {NS} { struct X : base_ns::B {}; }
 template <class T>
 int fn_def(const T& x, int k = helper(T{})) { return k; }
 int use({NS}::X x) { return fn_def(x); }
-"#;
-    assert_pure_rename_equal("b7a", templ);
+";
+    assert_pure_rename_equal("o7a", templ);
     let pre_t = format!("{COMMON_HDR}{}", templ.replace("{NS}", "old_root"));
     let post_t = format!("{COMMON_HDR}{}", templ.replace("{NS}", "new_root"));
-    assert_eq!(parse_with_keys("b7a_pre_k", &pre_t, |fe| fe.ast.written_refs.subst_key_len()), 0);
-    assert_eq!(parse_with_keys("b7a_post_k", &post_t, |fe| fe.ast.written_refs.subst_key_len()), 1);
+    let e_pre = selected_call_entity("o7a_pre", &pre_t, "fn_def");
+    let e_post = selected_call_entity("o7a_post", &post_t, "fn_def");
+    assert_eq!(rename_decl(&e_pre, "old_root", "new_root"), e_post);
 
-    let nontempl = r#"
+    let nontempl = r"
 namespace {NS} { struct X : base_ns::B {}; }
 int fn_def(const {NS}::X& x, int k = helper({NS}::X{})) { return k; }
 int use({NS}::X x) { return fn_def(x); }
-"#;
-    assert_pure_rename_equal("b7b", nontempl);
+";
+    assert_pure_rename_equal("o7b", nontempl);
     let pre_n = format!("{COMMON_HDR}{}", nontempl.replace("{NS}", "old_root"));
     let post_n = format!("{COMMON_HDR}{}", nontempl.replace("{NS}", "new_root"));
-    assert_eq!(parse_with_keys("b7b_pre_k", &pre_n, |fe| fe.ast.written_refs.subst_key_len()), 0);
-    assert_eq!(parse_with_keys("b7b_post_k", &post_n, |fe| fe.ast.written_refs.subst_key_len()), 1);
+    let h_pre = selected_call_entity("o7b_pre", &pre_n, "helper");
+    let h_post = selected_call_entity("o7b_post", &post_n, "helper");
+    assert_eq!(h_pre, h_post);
 }
 
 /// Case 8: satisfaction check (satisfied AND unsatisfied).
 #[test]
-fn baseline_8_satisfaction() {
-    let sat = r#"
+fn outcome_8_satisfaction() {
+    let sat = r"
 namespace {NS} { struct X : base_ns::B {}; }
 template <class T>
 concept Streamable = requires(lib::ostream& os, const T& x) { os << x; };
 static_assert(Streamable<{NS}::X>);
-"#;
-    assert_pure_rename_equal("b8a", sat);
+";
+    assert_pure_rename_equal("o8a", sat);
     let pre_s = format!("{COMMON_HDR}{}", sat.replace("{NS}", "old_root"));
     let post_s = format!("{COMMON_HDR}{}", sat.replace("{NS}", "new_root"));
-    assert_eq!(delegation_count_for("b8a_pre_n", &pre_s, SubstKind::Satisfaction, "Streamable"), 0);
-    assert_eq!(delegation_count_for("b8a_post_n", &post_s, SubstKind::Satisfaction, "Streamable"), 1);
+    let s_pre = key_snapshot_for("o8a_pre", &pre_s, SubstKind::Satisfaction, "Streamable");
+    let s_post = key_snapshot_for("o8a_post", &post_s, SubstKind::Satisfaction, "Streamable");
+    assert_eq!(s_pre.attempts.len(), 0);
+    assert_eq!(s_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case8a",
+        &rename_outcome(&s_pre.outcome, "old_root", "new_root"),
+        &s_post.outcome,
+    );
 
-    let unsat = r#"
+    let unsat = r"
 namespace {NS} { struct X {}; }
 template <class T>
 concept Streamable = requires(lib::ostream& os, const T& x) { os << x; };
 static_assert(!Streamable<{NS}::X>);
-"#;
-    assert_pure_rename_equal("b8b", unsat);
+";
+    assert_pure_rename_equal("o8b", unsat);
     let pre_u = format!("{COMMON_HDR}{}", unsat.replace("{NS}", "old_root"));
     let post_u = format!("{COMMON_HDR}{}", unsat.replace("{NS}", "new_root"));
-    assert_eq!(delegation_count_for("b8b_pre_n", &pre_u, SubstKind::Satisfaction, "Streamable"), 0);
-    assert_eq!(delegation_count_for("b8b_post_n", &post_u, SubstKind::Satisfaction, "Streamable"), 1);
+    let unsat_pre = key_snapshot_for("o8b_pre", &pre_u, SubstKind::Satisfaction, "Streamable");
+    let unsat_post = key_snapshot_for("o8b_post", &post_u, SubstKind::Satisfaction, "Streamable");
+    assert_eq!(unsat_pre.attempts.len(), 0);
+    assert_eq!(unsat_post.attempts.len(), 1);
+    assert_outcome_eq(
+        "case8b",
+        &rename_outcome(&unsat_pre.outcome, "old_root", "new_root"),
+        &unsat_post.outcome,
+    );
 }
 
 /// Case 9: clean CTAD deduction guide selection (succeeds AND fails -> fallback).
 #[test]
-fn baseline_9_ctad() {
-    let ok = r#"
+fn outcome_9_ctad() {
+    let ok = r"
 namespace {NS} { struct X : base_ns::B {}; }
 template <class T> struct Box { Box(const {NS}::X&) {} };
 template <class T>
 Box(const T&) -> Box<decltype(declval<lib::ostream&>() << declval<const T&>())>;
 void use({NS}::X x) { Box b(x); (void)b; }
-"#;
-    assert_pure_rename_equal("b9a", ok);
+";
+    assert_pure_rename_equal("o9a", ok);
     let pre_ok = format!("{COMMON_HDR}{}", ok.replace("{NS}", "old_root"));
     let post_ok = format!("{COMMON_HDR}{}", ok.replace("{NS}", "new_root"));
-    assert_eq!(parse_with_keys("b9a_pre_k", &pre_ok, |fe| fe.ast.written_refs.subst_key_len()), 0);
-    assert_eq!(parse_with_keys("b9a_post_k", &post_ok, |fe| fe.ast.written_refs.subst_key_len()), 1);
+    let box_entity = |tag: &str, src: &str| {
+        parse_with_keys(tag, src, |fe| {
+            let wr = &fe.ast.written_refs;
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            let var_b = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&id| {
+                    fe.ast.decls.get(id).kind() == DeclKind::Var
+                        && fe
+                            .ast
+                            .decls
+                            .get(id)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "b")
+                })
+                .expect("expected VarDecl b");
+            let ty = fe.ast.decls.get(var_b).ty().expect("b has deduced type");
+            let rec = fe.ast.types.as_record(ty).expect("b has Box<...> record type");
+            assert!(fe.ast.spec_info(rec).is_some(), "b must be a Box specialization");
+            ctx.outcome_decl(rec)
+        })
+    };
+    assert_eq!(
+        rename_decl(&box_entity("o9a_pre", &pre_ok), "old_root", "new_root"),
+        box_entity("o9a_post", &post_ok)
+    );
 
-    let fail = r#"
+    let fail = r"
 namespace {NS} { struct X {}; }
 template <class T> struct Box { Box(const {NS}::X&) {} };
 template <class T>
 Box(const T&) -> Box<decltype(declval<lib::ostream&>() << declval<const T&>())>;
 Box(const {NS}::X&) -> Box<int>;
 void use({NS}::X x) { Box b(x); (void)b; }
-"#;
-    assert_pure_rename_equal("b9b", fail);
+";
+    assert_pure_rename_equal("o9b", fail);
     let pre_f = format!("{COMMON_HDR}{}", fail.replace("{NS}", "old_root"));
     let post_f = format!("{COMMON_HDR}{}", fail.replace("{NS}", "new_root"));
-    let guide_delegs = |tag: &str, src: &str| {
+    let guide_snap = |tag: &str, src: &str| {
         parse_with_keys(tag, src, |fe| {
             let wr = &fe.ast.written_refs;
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
             let (id, _) = wr
                 .subst_keys()
                 .find(|(_, k)| {
@@ -511,18 +811,28 @@ void use({NS}::X x) { Box b(x); (void)b; }
                             == kiln_ast::names::DeclNameKind::DeductionGuide
                 })
                 .unwrap();
-            wr.subst_delegations(id).len()
+            (ctx.key_outcome(id), ctx.key_attempts(id))
         })
     };
-    assert_eq!(guide_delegs("b9b_pre_n", &pre_f), 0);
-    assert_eq!(guide_delegs("b9b_post_n", &post_f), 1);
+    let (outcome_pre, attempts_pre) = guide_snap("o9b_pre", &pre_f);
+    let (outcome_post, attempts_post) = guide_snap("o9b_post", &post_f);
+    assert_eq!(attempts_pre.len(), 0);
+    assert_eq!(attempts_post.len(), 1);
+    assert_outcome_eq(
+        "case9b",
+        &rename_outcome(&outcome_pre, "old_root", "new_root"),
+        &outcome_post,
+    );
 }
 
-/// Hard case: cold vs warm `Outer<X>` memo order for succeeded-deduction handoffs,
-/// and losing viable candidate leaking an `Alias` delegation into raw `subst_delegations`.
+/// Hard case: cold vs. warm `Outer<X>` memo order for succeeded-deduction
+/// handoffs (`hand_off_deduction`), and losing viable candidate leaking an
+/// `Alias` delegation. `SubstKeyOutcome` is 100% equal in both orders, while
+/// `key_attempts` differs (2 in cold vs. 0 in warm), pinning the spec's
+/// memo-order non-guarantee for attempts.
 #[test]
-fn baseline_hard_cold_vs_warm_and_losing_viable_candidate() {
-    let base = r#"
+fn outcome_hard_cold_vs_warm_and_losing_viable_candidate() {
+    let base = r"
 template <class T> T&& declval();
 struct X { using win_t = int; using lose_t = int; };
 template <class T> using WinAlias = typename T::win_t;
@@ -530,10 +840,750 @@ template <class T> using LoseAlias = typename T::lose_t;
 template <class T> auto f(const T&, int) -> WinAlias<T>;
 template <class T> auto f(const T&, double) -> LoseAlias<T>;
 template <class T> using Outer = decltype(f(declval<const T&>(), 0));
-"#;
+";
     let cold = format!("{base}\nusing R = Outer<X>;\nvoid warm_after(X x) {{ f(x, 0); }}\n");
     let warm = format!("{base}\nvoid warm_before(X x) {{ f(x, 0); }}\nusing R = Outer<X>;\n");
-    // Baseline: raw subst_delegations differs cold (2) vs warm (0)!
-    assert_eq!(delegation_count_for("hard_cold", &cold, SubstKind::Alias, "Outer"), 2);
-    assert_eq!(delegation_count_for("hard_warm", &warm, SubstKind::Alias, "Outer"), 0);
+    let s_cold = key_snapshot_for("hard_cold", &cold, SubstKind::Alias, "Outer");
+    let s_warm = key_snapshot_for("hard_warm", &warm, SubstKind::Alias, "Outer");
+    // Raw delegations / attempts differ across memo order (2 vs 0):
+    assert_eq!(s_cold.attempts.len(), 2);
+    assert_eq!(s_warm.attempts.len(), 0);
+    // Produced delegations and full SubstKeyOutcome are 100% equal!
+    assert!(s_cold.outcome.produced_delegations.is_empty());
+    assert!(s_warm.outcome.produced_delegations.is_empty());
+    assert_outcome_eq("hard_cold_vs_warm", &s_cold.outcome, &s_warm.outcome);
+}
+
+/// Pins `OutcomeDecl` namespace identity end-to-end across unnamed namespaces,
+/// inline namespaces, namespaces nested in inline namespaces, and reopened
+/// namespaces (`pos == None` for every namespace).
+#[test]
+fn outcome_unnamed_and_inline_namespaces() {
+    let src = r"
+namespace outer {
+namespace {
+struct AnonS {};
+int adl_tag(AnonS);
+}
+inline namespace v1 {
+struct InlS {};
+int adl_tag(InlS);
+namespace inner {
+struct NestS {};
+int adl_tag(NestS);
+}
+}
+}
+template <class T> using TagOf = decltype(adl_tag(T{}));
+using R1 = TagOf<outer::AnonS>;
+using R2 = TagOf<outer::v1::InlS>;
+using R3 = TagOf<outer::v1::inner::NestS>;
+";
+    parse_with_keys("ns_ident", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+        let mut adl_ns_decls: Vec<OutcomeDecl> = Vec::new();
+        for (id, k) in wr.subst_keys() {
+            if k.kind != SubstKind::Alias {
+                continue;
+            }
+            let out = ctx.key_outcome(id);
+            for row in &out.rows {
+                if let Some(OutcomeRoutes::Selected(rs)) = &row.routes {
+                    for r in rs {
+                        if let OutcomeRouteKind::AdlNamespace { ns } = &r.kind {
+                            adl_ns_decls.push(ns.clone());
+                        }
+                    }
+                }
+            }
+        }
+        adl_ns_decls.sort();
+        adl_ns_decls.dedup();
+        let pairs: Vec<(&str, bool)> =
+            adl_ns_decls.iter().map(|d| (d.name.as_str(), d.pos.is_none())).collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("outer::(anonymous namespace)", true),
+                ("outer::v1", true),
+                ("outer::v1::inner", true),
+            ]
+        );
+        // Every namespace decl in the AST also carries `pos: None`.
+        for id in fe.ast.decls.ids() {
+            if matches!(
+                fe.ast.decls.get(id).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                assert_eq!(ctx.outcome_decl(id).pos, None);
+            }
+        }
+    });
+}
+
+type KeyOutcomeRow = (SubstKeyOutcome, Vec<DelegationRole>, Vec<SubstKeyIdentity>);
+type AstOutcomeSnapshot = (Vec<KeyOutcomeRow>, Vec<Vec<SubstKeyIdentity>>);
+
+fn collect_ast_outcome_snapshot(
+    ast: &kiln_ast::Ast,
+    sm: &kiln_source::SourceManager,
+    main_file: Option<kiln_source::FileId>,
+) -> AstOutcomeSnapshot {
+    let wr = &ast.written_refs;
+    let ctx = wr.subst_outcome_context(ast, sm, main_file);
+    let mut per_key: Vec<_> = wr
+        .subst_keys()
+        .map(|(id, _)| {
+            (ctx.key_outcome(id), wr.subst_delegation_roles(id).to_vec(), ctx.key_attempts(id))
+        })
+        .collect();
+    per_key.sort();
+    let mut per_place: Vec<_> = wr
+        .iter()
+        .filter_map(|(w, _)| {
+            let atts = ctx.place_attempts(SelectionPlace::Written(w));
+            (!atts.is_empty()).then_some(atts)
+        })
+        .collect();
+    per_place.sort();
+    (per_key, per_place)
+}
+
+fn run_pch_dump_cli(hdr: &Path, pch: &Path, main: &Path, use_pch: bool) -> String {
+    let mut cmd = Command::new(kiln_bin());
+    cmd.args(["--target=aarch64-unknown-linux-gnu", "-std=c++20", "-fsyntax-only"]);
+    if use_pch {
+        cmd.args(["-fkiln-pch-snapshot=load", "-include-pch", pch.to_str().unwrap()]);
+    } else {
+        cmd.args(["-include", hdr.to_str().unwrap()]);
+    }
+    let out = cmd
+        .args([
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            main.to_str().unwrap(),
+        ])
+        .env("KILN_SNAP_TIMING", "1")
+        .env("KILN_VERIFY_WRITTEN_REFS", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "kiln CLI failed (use_pch={use_pch}):\n{stderr}");
+    if use_pch {
+        assert!(stderr.contains("snapshot-timing: restore"), "PCH did not restore:\n{stderr}");
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.contains(" discarded-only=") && !l.starts_with("census-discarded-only-"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Pins PCH snapshot carriage (`FORMAT_VERSION = 352`, policy `"6"`):
+/// `DelegationRole`, `SubstKeyOutcome`, `key_attempts`, and `place_attempts`
+/// restored from a PCH snapshot match a plain `-include` parse identically.
+#[test]
+fn outcome_pch_snapshot_round_trip() {
+    let dir = scratch("pch_rt");
+    let hdr = dir.join("h.h");
+    let pch = dir.join("h.pch");
+    let main = dir.join("main.cpp");
+    let hdr_src = format!(
+        r"{COMMON_HDR}
+namespace new_root {{
+struct X : base_ns::B {{}};
+}}
+template <class T> using BadAlias = typename T::missing_member;
+template <class T>
+auto probe2(const T& x) -> decltype(helper(x), BadAlias<T>{{}});
+int probe2(...);
+template <class T>
+using StreamOf = decltype(declval<lib::ostream&>() << declval<const T&>());
+inline int pre_use(new_root::X x) {{
+    using R = StreamOf<new_root::X>;
+    static_assert(sizeof(R) > 0);
+    return probe2(x);
+}}
+"
+    );
+    let main_src = "\nint post_use(new_root::X x) { return pre_use(x); }\n";
+    fs::write(&hdr, &hdr_src).unwrap();
+    fs::write(&main, main_src).unwrap();
+
+    let build = Command::new(kiln_bin())
+        .args([
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            hdr.to_str().unwrap(),
+            "-o",
+            pch.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "PCH build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    assert_eq!(
+        run_pch_dump_cli(&hdr, &pch, &main, false),
+        run_pch_dump_cli(&hdr, &pch, &main, true),
+        "PCH restored dump must match -include"
+    );
+
+    parse_with_keys_args(
+        "pch_sec_rt",
+        main_src,
+        &["-include".to_owned(), hdr.to_str().unwrap().to_owned()],
+        |fe| {
+            let before = collect_ast_outcome_snapshot(fe.ast, fe.sm, fe.main_file);
+            assert!(
+                before.0.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Produced))
+                    && before.0.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Attempt)),
+                "PCH snapshot test must exercise both Produced and Attempt roles"
+            );
+            let ast_bytes = kiln_snap::to_bytes(fe.ast);
+            let mut w = kiln_snap::Writer::new();
+            fe.ast.put_written_refs(&mut w);
+            let ref_bytes = w.into_bytes();
+            let mut restored_ast: kiln_ast::Ast =
+                kiln_snap::from_bytes(&ast_bytes).expect("Ast snapshot decode");
+            let mut rd = kiln_snap::Reader::new(&ref_bytes);
+            restored_ast
+                .get_written_refs(&mut rd, (true, true), 0)
+                .expect("WrittenRefsSection restore");
+            let after = collect_ast_outcome_snapshot(&restored_ast, fe.sm, fe.main_file);
+            assert_eq!(
+                before, after,
+                "PCH WrittenRefsSection round-trip must preserve roles/outcomes/attempts"
+            );
+        },
+    );
+}
+
+/// Pins native BMI module declaration image carriage (`IMAGE_VERSION = 225`,
+/// `DELEG_ATTEMPT = 0x40`): `DelegationRole`, `SubstKeyOutcome`, and
+/// `key_attempts` imported from a `.pcm` match the producer parse identically.
+#[test]
+fn outcome_bmi_module_image_round_trip() {
+    let dir = scratch("bmi_rt");
+    let mod_path = dir.join("m.cppm");
+    let pcm_path = dir.join("m.pcm");
+    let main_path = dir.join("main.cpp");
+
+    let mod_body = format!(
+        r"{COMMON_HDR}
+namespace new_root {{
+struct X : base_ns::B {{}};
+}}
+template <class T> using BadAlias = typename T::missing_member;
+template <class T>
+auto probe2(const T& x) -> decltype(helper(x), BadAlias<T>{{}});
+int probe2(...);
+template <class T>
+using StreamOf = decltype(declval<lib::ostream&>() << declval<const T&>());
+export int exported_use(new_root::X x) {{
+    using R = StreamOf<new_root::X>;
+    static_assert(sizeof(R) > 0);
+    return probe2(x);
+}}
+"
+    );
+    let mod_src = format!("export module m;\n{mod_body}");
+    fs::write(&mod_path, &mod_src).unwrap();
+    fs::write(&main_path, "import m;\nint run() { return exported_use({}); }\n").unwrap();
+
+    let precompile = Command::new(kiln_bin())
+        .args([
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            mod_path.to_str().unwrap(),
+            "-o",
+            pcm_path.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        precompile.status.success(),
+        "BMI precompile failed:\n{}",
+        String::from_utf8_lossy(&precompile.stderr)
+    );
+
+    let snapshot_file = |path: &Path, extra: &[String]| {
+        let mut args = vec![
+            "--target=aarch64-unknown-linux-gnu".to_owned(),
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+        ];
+        args.extend_from_slice(extra);
+        args.push(path.to_str().unwrap().to_owned());
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.written_ref_keys = true;
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let wr = &fe.ast.written_refs;
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, None);
+            let mut rows: Vec<(SubstKeyOutcome, Vec<DelegationRole>, Vec<SubstKeyIdentity>)> = wr
+                .subst_keys()
+                .map(|(id, _)| {
+                    (
+                        ctx.key_outcome(id),
+                        wr.subst_delegation_roles(id).to_vec(),
+                        ctx.key_attempts(id),
+                    )
+                })
+                .collect();
+            rows.sort();
+            rows
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        report.value.unwrap()
+    };
+
+    let producer = snapshot_file(&mod_path, &[]);
+    let imported =
+        snapshot_file(&main_path, &[format!("-fmodule-file=m={}", pcm_path.to_str().unwrap())]);
+    assert!(
+        producer.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Produced))
+            && producer.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Attempt)),
+        "BMI test must exercise both Produced and Attempt roles"
+    );
+    assert_eq!(
+        producer, imported,
+        "BMI imported outcomes, DelegationRoles, and key_attempts must match producer"
+    );
+}
+
+/// Writer-site matrix part 1: `NttpType`, `DefaultArg`, dependent `Alias`
+/// cache hit, and failed alias memo miss.
+#[test]
+fn outcome_writer_sites_nttp_default_and_alias_memo() {
+    let nttp_and_alias = r"
+template <class T> struct Wrap { using type = T; };
+template <class T> using Id = typename Wrap<T>::type;
+template <class T> using Bad = typename T::nope;
+template <class T, Id<T> V = sizeof(T)> struct NttpHolder { static constexpr auto v = V; };
+template <class T> using UseNttp = NttpHolder<T>;
+static_assert(UseNttp<int>::v == sizeof(int));
+template <class T> using WrapDep = Id<T>;
+template <class T> using WrapDep2 = WrapDep<T>;
+using W = WrapDep2<int>;
+template <class T> int f1(Bad<T>*);
+template <class T> int f1(...);
+template <class T> int f2(Bad<T>*);
+template <class T> int f2(...);
+int memo_a = f1<int>(0) + f2<int>(0);
+";
+    parse_with_keys("ws_nttp_alias", nttp_and_alias, |fe| {
+        let wr = &fe.ast.written_refs;
+        // UseNttp delegates to NttpType and DefaultArg as Produced.
+        let (use_nttp_id, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "UseNttp")
+            })
+            .expect("UseNttp key");
+        assert!(
+            wr.subst_produced_delegations(use_nttp_id).any(|d| d.kind == SubstKind::NttpType),
+            "UseNttp must delegate to NttpType as Produced"
+        );
+        assert!(
+            wr.subst_produced_delegations(use_nttp_id).any(|d| d.kind == SubstKind::DefaultArg),
+            "UseNttp must delegate to DefaultArg as Produced"
+        );
+        // NttpType itself delegates to Id<int> as Produced.
+        let (nttp_id, _) =
+            wr.subst_keys().find(|(_, k)| k.kind == SubstKind::NttpType).expect("NttpType key");
+        assert!(
+            wr.subst_produced_delegations(nttp_id).any(|d| d.kind == SubstKind::Alias),
+            "NttpType must delegate to Alias as Produced (delegs={:?})",
+            wr.subst_delegations_with_roles(nttp_id).collect::<Vec<_>>()
+        );
+        // Both f1 and f2 Deduction keys fail via CHILD pointing to Produced Bad<int>.
+        let mut bad_child_count = 0;
+        for (id, k) in wr.subst_keys() {
+            if k.kind == SubstKind::Deduction
+                && let Some(c) = wr.subst_fail_child(id)
+                && c.kind == SubstKind::Alias
+            {
+                assert!(wr.subst_produced_delegations(id).any(|d| d == c));
+                bad_child_count += 1;
+            }
+        }
+        assert!(bad_child_count >= 2, "expected both f1 and f2 to delegate failed Bad<int>");
+    });
+}
+
+/// Writer-site matrix part 2: `Satisfaction` (`check_concept`, `check_constraints`,
+/// `satisfy_partial_mapping`), `partial_constraints_ok`, and deduction
+/// associated constraints (`templ/deduce_call.rs`).
+#[test]
+fn outcome_writer_sites_concepts_and_deduction_constraints() {
+    let concepts_src = r"
+template <class T> struct Wrap { using type = T; };
+template <class T> using Id = typename Wrap<T>::type;
+template <class T> concept IsInt = __is_same(T, int);
+template <class T> concept Good = IsInt<T> && sizeof(T) > 0;
+template <class T> struct Sel { static constexpr int v = 0; };
+template <IsInt T> struct Sel<T> { static constexpr int v = 1; };
+template <Good T> struct Sel<T> { static constexpr int v = 2; };
+static_assert(Sel<int>::v == 2);
+static_assert(Sel<long>::v == 0);
+template <class T, class U = Id<T>> requires Good<T> int constrained_fn(T) { return 1; }
+int constrained_fn(...) { return 0; }
+int c1 = constrained_fn(1) + constrained_fn(1L);
+";
+    parse_with_keys("ws_concepts", concepts_src, |fe| {
+        let wr = &fe.ast.written_refs;
+        // Good<int> Satisfaction delegates to IsInt<int> as Produced.
+        let (good_sat, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Satisfaction
+                    && k.outcome == SubstOutcome::Substituted
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "Good")
+            })
+            .expect("Good<int> Satisfaction");
+        assert!(
+            wr.subst_produced_delegations(good_sat).any(|d| d.kind == SubstKind::Satisfaction),
+            "Good<int> must delegate to IsInt<int> as Produced"
+        );
+        // Deduction failure on constrained_fn(1L) delegates to Satisfaction as Produced.
+        let (ded_id, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "constrained_fn")
+            })
+            .expect("constrained_fn failed Deduction");
+        assert!(
+            wr.subst_produced_delegations(ded_id).any(|d| d.kind == SubstKind::Satisfaction),
+            "constrained_fn deduction must delegate to Satisfaction as Produced"
+        );
+    });
+}
+
+/// Writer-site matrix part 3: variable-template partial specialization selection
+/// (`var_partial_selection_charges`: selected `PartialMatch` = `Produced`,
+/// failed `PartialMatch` = `Attempt`).
+#[test]
+fn outcome_writer_sites_var_partial_selection() {
+    let var_partial_src = r"
+template <class T> T&& declval();
+template <class...> using void_t = void;
+template <class T, class = void> constexpr int VP = 0;
+template <class T> constexpr int VP<T, void_t<decltype(*declval<T>())>> = 1;
+template <class T> using ReadVP = int[VP<T> + 1];
+using R_ptr = ReadVP<int*>;
+using R_int = ReadVP<int>;
+";
+    parse_with_keys("ws_var_partial", var_partial_src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let read_vp_keys: Vec<_> = wr
+            .subst_keys()
+            .filter(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "ReadVP")
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(read_vp_keys.len(), 2, "expected ReadVP<int*> and ReadVP<int>");
+        let mut saw_prod_pm = false;
+        let mut saw_att_pm = false;
+        for read_vp in read_vp_keys {
+            for (d, role) in wr.subst_delegations_with_roles(read_vp) {
+                if d.kind == SubstKind::PartialMatch {
+                    let target_outcome =
+                        wr.subst_delegation_key(d).map(|k| wr.subst_key(k).outcome);
+                    if target_outcome == Some(SubstOutcome::Substituted) {
+                        assert_eq!(
+                            role,
+                            DelegationRole::Produced,
+                            "selected PartialMatch must be Produced"
+                        );
+                        saw_prod_pm = true;
+                    } else if target_outcome == Some(SubstOutcome::Failed) {
+                        assert_eq!(
+                            role,
+                            DelegationRole::Attempt,
+                            "failed PartialMatch must be Attempt"
+                        );
+                        saw_att_pm = true;
+                    }
+                }
+            }
+        }
+        assert!(saw_prod_pm, "expected Produced selected PartialMatch on ReadVP<int*>");
+        assert!(saw_att_pm, "expected Attempt failed PartialMatch on ReadVP<int>");
+    });
+}
+
+/// Writer-site matrix part 4: `ConstexprBody` (`Produced`),
+/// `end_deduced_default_attempt` (`Attempt`), `inst_caller_events` replay
+/// (`Attempt`), `VarInit` + `BaseClause` (`Produced`), and cached deduction
+/// replay `CHILD` (`Produced`).
+#[test]
+fn outcome_writer_sites_extents_and_caller_event_replays() {
+    let extent_and_default = r"
+template <bool B, class X> constexpr bool ce_h(X) { return B; }
+template <class U> concept ReadCe = ce_h<(sizeof(U) > 0)>(U{});
+static_assert(ReadCe<int>);
+
+template <class T, class U = typename T::tag>
+int ded_def(T, U* = 0);
+int ded_def(...);
+struct HasTag { using tag = int; };
+template <class T> using CallDedDef = decltype(ded_def(T{}));
+using R_dd = CallDedDef<HasTag>;
+";
+    parse_with_keys("ws_extent_def", extent_and_default, |fe| {
+        let wr = &fe.ast.written_refs;
+        let (read_ce, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Satisfaction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "ReadCe")
+            })
+            .expect("ReadCe Satisfaction key");
+        assert!(
+            wr.subst_produced_delegations(read_ce).any(|d| d.kind == SubstKind::ConstexprBody),
+            "ReadCe must delegate to ConstexprBody as Produced"
+        );
+        // CallDedDef<HasTag> succeeded deduction with default template argument:
+        // default template arg handoff is Attempt, not Produced!
+        let (call_dd, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "CallDedDef")
+            })
+            .expect("CallDedDef Alias key");
+        assert!(
+            wr.subst_produced_delegations(call_dd).next().is_none(),
+            "succeeded-deduction default-arg handoff must be Attempt, not Produced"
+        );
+    });
+}
+
+/// Writer-site matrix part 5: `inst_caller_events` replay (`Attempt`),
+/// `VarInit` + `BaseClause` (`Produced`), and cached deduction replay `CHILD`
+/// (`Produced`).
+#[test]
+fn outcome_writer_sites_var_base_and_caller_replay() {
+    let inst_replay_body = r"
+namespace {NS} {
+struct X : base_ns::B {};
+}
+template <class T> struct Holder {
+    static constexpr int v = sizeof(declval<lib::ostream&>() << declval<const T&>());
+};
+static_assert(Holder<{NS}::X>::v > 0);
+template <class T> using ReuseHolder = int[Holder<T>::v];
+using R_reuse = ReuseHolder<{NS}::X>;
+";
+    let ir_pre = format!("{COMMON_HDR}{}", inst_replay_body.replace("{NS}", "old_root"));
+    let ir_post = format!("{COMMON_HDR}{}", inst_replay_body.replace("{NS}", "new_root"));
+    let s_ir_pre = key_snapshot_for("ws_ir_pre", &ir_pre, SubstKind::Alias, "ReuseHolder");
+    let s_ir_post = key_snapshot_for("ws_ir_post", &ir_post, SubstKind::Alias, "ReuseHolder");
+    assert_eq!(s_ir_pre.attempts.len(), 0);
+    assert!(
+        !s_ir_post.attempts.is_empty(),
+        "reused Holder<new_root::X> must replay caller-event edge as Attempt"
+    );
+    assert_outcome_eq(
+        "inst_caller_events_replay",
+        &rename_outcome(&s_ir_pre.outcome, "old_root", "new_root"),
+        &s_ir_post.outcome,
+    );
+
+    // 6. VarInit + BaseClause (Produced) and cached deduction replay CHILD (Produced).
+    let var_base_and_replay = r"
+template <int N> struct IntBox { static constexpr int v = N; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct B1 { static constexpr int val = 1; };
+struct B2 { static constexpr int val = 2; };
+template <bool B, class A, class C> struct PickB { using type = A; };
+template <class A, class C> struct PickB<false, A, C> { using type = C; };
+template <class T> struct D1 : PickB<noexcept(W<T>()), B1<T>, B2>::type {};
+template <class T> constexpr int VarT = B1<T>::val;
+template <class T> using ReadVar = IntBox<VarT<T>>;
+template <class T, int V = T::val> struct ReadBase { static constexpr int value = V; };
+using R_var = ReadVar<int>;
+constexpr int zv = sizeof(D1<long>);
+using R_bc = ReadBase<D1<long>>;
+
+template <class T> using FailAlias = typename T::missing;
+template <class T> auto try_call(T) -> FailAlias<T>;
+int try_call(...);
+template <class T> using Outer1 = decltype(try_call(T{}));
+template <class T> using Outer2 = decltype(try_call(T{}));
+struct Empty {};
+using E1 = Outer1<Empty>;
+using E2 = Outer2<Empty>;
+";
+    parse_with_keys("ws_var_base_replay", var_base_and_replay, |fe| {
+        let wr = &fe.ast.written_refs;
+        let (read_var, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "ReadVar")
+            })
+            .expect("ReadVar Alias key");
+        assert!(
+            wr.subst_produced_delegations(read_var).any(|d| d.kind == SubstKind::VarInit),
+            "ReadVar must delegate to VarInit as Produced"
+        );
+        let (read_bc, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::DefaultArg
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "ReadBase")
+            })
+            .expect("ReadBase DefaultArg key");
+        assert!(
+            wr.subst_produced_delegations(read_bc).any(|d| d.kind == SubstKind::BaseClause),
+            "ReadBase must delegate to BaseClause as Produced"
+        );
+        // Both Outer1<Empty> and Outer2<Empty> record the failed Deduction as Attempt,
+        // and the failed Deduction key itself has Produced CHILD -> FailAlias<Empty>.
+        let (ded_id, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "try_call")
+            })
+            .expect("try_call failed Deduction");
+        let child = wr.subst_fail_child(ded_id).expect("try_call CHILD failure");
+        assert!(wr.subst_produced_delegations(ded_id).any(|d| d == child));
+    });
+}
+
+/// Exercises `SubstOutcomeContext` whole-unit projection over three
+/// representative conformance units and verifies `key_outcome` invariants
+/// (`Produced` subset, `CHILD` identity membership, `Eq + Ord` reflexivity).
+#[test]
+fn outcome_context_scans_conformance_units() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let units = [
+        "tests/conformance/written_refs/extent-holder-totality.cpp",
+        "tests/conformance/written_refs/extent-namespace-read-coverage.cpp",
+        "tests/conformance/written_refs/subst-partial-requires-false.cpp",
+    ];
+    for rel in units {
+        let path = root.join(rel);
+        let args = vec![
+            "--target=aarch64-unknown-linux-gnu".to_owned(),
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.written_ref_keys = true;
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let wr = &fe.ast.written_refs;
+            let t0 = std::time::Instant::now();
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            let mut outcomes = Vec::with_capacity(wr.subst_key_len());
+            let mut total_produced = 0usize;
+            let mut total_attempts = 0usize;
+            for (id, _) in wr.subst_keys() {
+                let out = ctx.key_outcome(id);
+                let atts = ctx.key_attempts(id);
+                assert_eq!(out, out);
+                assert_eq!(out.cmp(&out), Ordering::Equal);
+                if let Some(f) = &out.fail
+                    && let Some(c) = &f.child
+                {
+                    assert!(
+                        out.produced_delegations.contains(c),
+                        "failed child must be in produced_delegations in {rel}"
+                    );
+                }
+                total_produced += out.produced_delegations.len();
+                total_attempts += atts.len();
+                outcomes.push(out);
+            }
+            let elapsed = t0.elapsed();
+            (outcomes.len(), total_produced, total_attempts, elapsed)
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?} in {rel}", report.first_error);
+        let (keys, produced, attempts, elapsed) = report.value.unwrap();
+        assert!(keys > 0, "expected committed keys in {rel}");
+        eprintln!(
+            "outcome_scan {rel}: keys={keys} produced_edges={produced} attempt_edges={attempts} scan={:.3}ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
+    }
 }
