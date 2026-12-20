@@ -2017,13 +2017,12 @@ using-declarators), `class/inhctor.rs` (the inheriting constructor),
   an implicit inline `CXXConstructor` of the derived class named as the base
   constructor, with its parameter types and *explicit-specifier*,
   `ast.shadow_constructed`/`shadow_base_class` naming the shadow chain;
-  declared through `Sema::declare_implicit_member` (shared with §4.1 and
-  defaulted comparison's implicit `operator==`, WP-5466) so the
-  inheriting constructor and its parameters carry
+  declared through `Sema::declare_implicit_member` (shared with §4.1,
+  WP-5466) so the inheriting constructor and its parameters carry
   `DeclFlags::DEPENDENT_CTX` if and only if the derived class does
   ([temp.dep]/1), never from an ambient template depth at the first
-  selection site, and record `fp_at_decl` when the derived class is not
-  dependent;
+  selection site, and record `fp_at_decl` from the ambient FP pragma
+  state when the derived class is not dependent;
   `constexpr` when the base constructor is and a defaulted default
   constructor of the class could be; deleted when the base constructor is
   or when a defaulted default constructor would be ([class.inhctor.init]/1,
@@ -3261,12 +3260,17 @@ Constructors, destructors, conversion functions, `= default` and
   `declare_implicit_named_in_scope` over the enclosing class scopes.
   An implicit member (and its parameters) is in a dependent context
   exactly when its class is ([temp.dep]/1): `Sema::declare_implicit_member`
-  (shared by `declare_implicit_inner`, `declare_inheriting_ctor` and
-  `declare_implicit_equality_for`, WP-335, WP-5466) sets `dependent_depth`
-  from the class's `DEPENDENT_CTX` around the declaration and its
-  parameters and records `fp_at_decl` when the class is not dependent,
-  since the first use of a non-template class or concrete specialization
-  may sit in a template definition. `declare_implicit` sets triviality from the
+  (shared by `declare_implicit_inner` and `declare_inheriting_ctor`,
+  WP-335, WP-5466) sets `dependent_depth` from the class's
+  `DEPENDENT_CTX` around the declaration and its parameters and records
+  `fp_at_decl` from the ambient FP pragma state when the class is not
+  dependent, since the first use of a non-template class or concrete
+  specialization may sit in a template definition.
+  `declare_implicit_equality_for` uses `declare_implicit_member_with_fp`
+  (member) and `with_class_dependence` (friend) so the implicit
+  `operator==` follows the class's `DEPENDENT_CTX` and copies `fp_at_decl`
+  from its defaulted `operator<=>` rather than the ambient pragma state.
+  `declare_implicit` sets triviality from the
   class bits, or for copy/move members of a class with `NEEDS_OVL_*` from
   `selected_all_trivial` (clang `SpecialMemberIsTrivial`, §4.3); `constexpr`
   follows the C++23+ rules (§4.6).
@@ -3283,7 +3287,11 @@ Constructors, destructors, conversion functions, `= default` and
   / `deleted_impl`): only special members and comparison operators may be
   defaulted; a deleted definition must be the first declaration; a
   deleted definition is a definition, so a later `= delete` or body is a
-  redefinition (also decl.rs `act_on_start_function_def`).
+  redefinition (also decl.rs `act_on_start_function_def`). Template
+  instantiation of an explicitly defaulted member or friend comparison
+  (`Subst::fn_decl`) calls `act_on_instantiated_defaulted`, copying
+  `fp_at_decl` from the pattern declaration rather than reading the
+  ambient FP pragma state at the instantiation site (WP-5466).
 - Uses (`uses.rs`): a named deleted function is queued in
   `special.pending_deleted` and reported at the end of the full
   expression (`act_on_full_expr`), declaration (`act_on_end_abbreviated`)

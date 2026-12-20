@@ -358,13 +358,17 @@ fn assert_non_pattern_ctor(ast: &Ast, d: DeclId, expect_body: bool, expect_inits
 
 /// Both directions of the `PatternMemInits` / `ctor_inits` contract
 /// (spec/ast.md §8.6, WP-5466):
-/// - A pattern constructor has a `PatternMemInits` record and an empty
-///   `ctor_inits`.
+/// - A user-written pattern constructor definition with a body has a
+///   `PatternMemInits` record and an empty `ctor_inits`; `= default` in a
+///   template/pattern has no `PatternMemInits` record.
 /// - Its instantiation, a non-template constructor, an implicit constructor,
 ///   an explicitly defaulted constructor, an inheriting constructor and a
 ///   delegating constructor never have a `PatternMemInits` record:
 ///   - A defined non-pattern constructor has the complete resolved
-///     `ctor_inits` list (implicit initializers included).
+///     `ctor_inits` list (implicit initializers included), except that a
+///     constructor definition with a failed mem-initializer or an `INVALID`
+///     constructor definition keeps an empty `ctor_inits` list even when it
+///     has a body.
 ///   - Implicit, defaulted and inheriting constructors have an empty
 ///     `ctor_inits` list until their first odr-use defines them.
 ///   - A delegating constructor's `ctor_inits` list is the single delegating
@@ -382,6 +386,13 @@ template <class T> struct Pat : Base {
   Pat(T a) : v(a) {}
 };
 Pat<int> inst_pat(7);
+
+// Explicitly defaulted constructor inside a class template pattern: no
+// PatternMemInits record.
+template <class T> struct PatDef {
+  int x;
+  PatDef() = default;
+};
 
 // Non-template user-defined constructor (written + implicit initializers).
 struct NonTmpl : Base {
@@ -432,6 +443,12 @@ struct Deleg : Base {
         assert!(ast.pattern_mem_inits(pat[0]).is_some());
         assert_eq!(ast.ctor_inits(pat[0]).count(), 0);
 
+        // 1b. Explicitly defaulted constructor in a template pattern: no
+        // PatternMemInits record, no body, empty ctor_inits.
+        let pat_def = find_ctors(ast, "PatDef", true, is_defaulted);
+        assert_eq!(pat_def.len(), 1);
+        assert_non_pattern_ctor(ast, pat_def[0], false, 0);
+
         // 2. Concrete instantiation of pattern constructor: Base + mem + v.
         let inst = find_ctors(ast, "Pat", false, is_user);
         assert_eq!(inst.len(), 1);
@@ -473,5 +490,38 @@ struct Deleg : Base {
         assert_eq!(deleg.len(), 1);
         assert_non_pattern_ctor(ast, deleg[0], true, 1);
         assert_eq!(ast.ctor_inits(deleg[0]).next().unwrap().kind, CtorInitKind::Delegating);
+    });
+
+    check_contract_exceptions();
+}
+
+/// Failed mem-initializer and `INVALID` constructor exceptions of the
+/// two-way contract (spec/ast.md §8.6, WP-5466): no `PatternMemInits` record
+/// and empty `ctor_inits` even though the constructor has a body, contrasted
+/// with a valid defined constructor.
+fn check_contract_exceptions() {
+    const EXCEPTIONS: &str = "\
+struct IV2 { int x; IV2(int) : y(1) {} };
+struct IV { int x; IV(undeclared_t) : y(1) {} };
+struct IV3 { int x; IV3(undeclared_t a) : x(1) {} };
+struct OK { int x; OK(int a) : x(a) {} };
+";
+    with_ast(EXCEPTIONS, |ast, _, errors| {
+        assert!(errors > 0, "expected diagnostics for failed/invalid constructors");
+        let is_user = |d| !ast.decls.get(d).has(DeclFlags::IMPLICIT);
+
+        for (class, expect_invalid, expect_inits) in
+            [("IV2", false, 0), ("IV", true, 0), ("IV3", true, 0), ("OK", false, 1)]
+        {
+            let cs = find_ctors(ast, class, false, is_user);
+            assert_eq!(cs.len(), 1, "{class}: expected one user constructor");
+            let c = cs[0];
+            assert_eq!(
+                ast.decls.get(c).has(DeclFlags::INVALID),
+                expect_invalid,
+                "{class}: INVALID flag mismatch"
+            );
+            assert_non_pattern_ctor(ast, c, true, expect_inits);
+        }
     });
 }

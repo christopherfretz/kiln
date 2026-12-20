@@ -666,35 +666,29 @@ impl Sema<'_, '_> {
             .with_defaulted(Defaulted::Explicit)
             .with_explicit_object(src_spec.has_explicit_object());
         let sparams = self.param_decls(s);
-        let make_params = |this: &mut Self, f: DeclId| -> Vec<DeclId> {
-            sparams
-                .iter()
-                .enumerate()
-                .map(|(i, &p)| {
-                    let pn = this.ast.decls.get(p);
-                    let (name, ploc, pty) =
-                        (pn.name(), pn.loc(), pn.ty().unwrap_or(QualType::ERROR));
-                    let i = u16::try_from(i).unwrap_or(u16::MAX);
-                    this.builder().param(f, name, ploc, pty, i, 0)
-                })
-                .collect()
-        };
+        let sfirst = self.ast.first(s);
+        let s_fp = self.special.fp_at_decl.get(&sfirst).copied();
         let f = if self.ast.decls.get(s).kind() == DeclKind::CXXMethod {
             let h = DeclHead::new(r, eq, loc).flags(DeclFlags::IMPLICIT).access(access);
-            self.declare_implicit_member(h, DeclKind::CXXMethod, fty, spec, make_params)
+            self.declare_implicit_member_with_fp(
+                h,
+                DeclKind::CXXMethod,
+                fty,
+                spec,
+                s_fp,
+                |this, f| this.clone_eq_params(f, &sparams),
+            )
         } else {
             let h = DeclHead::new(sctx, eq, loc)
                 .lexical(r)
                 .misc(DeclMisc::default().with_friend(FriendKind::Undeclared))
                 .flags(DeclFlags::IMPLICIT);
-            let dep = self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX);
             self.with_class_dependence(r, |this| {
                 let f = this.builder().function(h, DeclKind::Function, fty, spec, None);
-                if !dep {
-                    let fp = this.fp_pragma_state();
+                if let Some(fp) = s_fp {
                     let _ = this.special.fp_at_decl.insert(f, fp);
                 }
-                let ps = make_params(this, f);
+                let ps = this.clone_eq_params(f, &sparams);
                 if !ps.is_empty() {
                     let _ = this.builder().set_params(f, &ps);
                 }
@@ -708,7 +702,6 @@ impl Sema<'_, '_> {
         if place.is_placed() {
             self.note_decl_type_place(f, Some(place));
         }
-        let sfirst = self.ast.first(s);
         if let Some(&(_, dl)) = self.special.cmp.default_loc.get(&sfirst) {
             let _ = self.special.cmp.default_loc.insert(f, (f, dl));
             self.special.defaulted.push((f, dl));
@@ -747,6 +740,19 @@ impl Sema<'_, '_> {
         }
         let _ = self.special.cmp.implicit_eq.insert(s, f);
         f
+    }
+
+    fn clone_eq_params(&mut self, f: DeclId, sparams: &[DeclId]) -> Vec<DeclId> {
+        sparams
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let pn = self.ast.decls.get(p);
+                let (name, ploc, pty) = (pn.name(), pn.loc(), pn.ty().unwrap_or(QualType::ERROR));
+                let i = u16::try_from(i).unwrap_or(u16::MAX);
+                self.builder().param(f, name, ploc, pty, i, 0)
+            })
+            .collect()
     }
 
     /// Whether `m` is the `FriendDecl` of an implicit friend `operator==`

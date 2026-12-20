@@ -403,6 +403,20 @@ impl Sema<'_, '_> {
         self.defaulted_impl(f, loc);
     }
 
+    /// Instantiation of an explicitly defaulted declaration from `pattern`
+    /// (`Subst::fn_decl`, spec/sema-class.md §4.4, WP-5466): inherits
+    /// `pattern`'s [`special::SpecialState::fp_at_decl`] rather than reading
+    /// the ambient FP pragma state at the instantiation site.
+    pub(crate) fn act_on_instantiated_defaulted(&mut self, f: DeclId, pattern: DeclId, loc: Loc) {
+        self.no_builtin_defined(f, true);
+        let first = self.ast.first(f);
+        let pfirst = self.ast.first(pattern);
+        if let Some(&fp) = self.special.fp_at_decl.get(&pfirst) {
+            let _ = self.special.fp_at_decl.insert(first, fp);
+        }
+        self.defaulted_impl(f, loc);
+    }
+
     /// `= delete;` / `= delete("msg");` after the declarator of function
     /// `f` ([dcl.fct.def.delete], spec/sema-class.md §4.4; WP-067a). `msg`
     /// is the C++26 string-literal message.
@@ -1057,8 +1071,8 @@ impl Sema<'_, '_> {
     /// Declares an implicit member of class `h.ctx` following that class's
     /// [`DeclFlags::DEPENDENT_CTX`] ([temp.dep]/1, WP-335, WP-5466), builds
     /// its parameters under the same dependence via `make_params`, and
-    /// records [`special::SpecialState::fp_at_decl`] when the class is not
-    /// dependent (WP-1808).
+    /// records [`special::SpecialState::fp_at_decl`] from the ambient FP
+    /// pragma state when the class is not dependent (WP-1808).
     pub(crate) fn declare_implicit_member(
         &mut self,
         h: DeclHead,
@@ -1067,12 +1081,27 @@ impl Sema<'_, '_> {
         spec: FnSpec,
         make_params: impl FnOnce(&mut Self, DeclId) -> Vec<DeclId>,
     ) -> DeclId {
+        let fp = (!self.ast.decls.get(h.ctx).has(DeclFlags::DEPENDENT_CTX))
+            .then(|| self.fp_pragma_state());
+        self.declare_implicit_member_with_fp(h, kind, ty, spec, fp, make_params)
+    }
+
+    /// Like [`Self::declare_implicit_member`], but records an explicit
+    /// [`special::SpecialState::fp_at_decl`] value (`None` records nothing)
+    /// instead of reading the ambient FP pragma state.
+    pub(crate) fn declare_implicit_member_with_fp(
+        &mut self,
+        h: DeclHead,
+        kind: DeclKind,
+        ty: QualType,
+        spec: FnSpec,
+        fp: Option<kiln_ast::fp::FpOverride>,
+        make_params: impl FnOnce(&mut Self, DeclId) -> Vec<DeclId>,
+    ) -> DeclId {
         let class = h.ctx;
-        let dep = self.ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX);
         self.with_class_dependence(class, |s| {
             let f = s.builder().append_implicit_member(h, kind, ty, spec);
-            if !dep {
-                let fp = s.fp_pragma_state();
+            if let Some(fp) = fp {
                 let _ = s.special.fp_at_decl.insert(f, fp);
             }
             let ps = make_params(s, f);

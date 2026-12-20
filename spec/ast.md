@@ -11223,13 +11223,18 @@ definition writes no ctor-initializer without reading the source again
 
 Contract (both ways, WP-5466):
 - A constructor definition has a `PatternMemInits` record if and only if
-  it is written in a template (its mem-initializers are unresolved and
-  its resolved `Ast::ctor_inits` list is empty), with the `INVALID`
-  exception stated above (an `INVALID` pattern definition gets a record
-  only when a mem-initializer failed, and keeps no resolved list).
+  it is a user-written definition with a body written in a template (`=
+  default` in a template/pattern has no `PatternMemInits` record; its
+  mem-initializers are unresolved and its resolved `Ast::ctor_inits` list
+  is empty), with the `INVALID` exception stated above (an `INVALID`
+  pattern definition gets a record only when a mem-initializer failed,
+  and keeps no resolved list).
 - With no `PatternMemInits` record, `Ast::ctor_inits`
   (`ColdDeclData::ctor_inits`, §2.4) of a defined constructor (it has a
-  body) is the complete resolved list, implicit initializers included.
+  body) is the complete resolved list, implicit initializers included,
+  except that a constructor definition with a failed mem-initializer or
+  an `INVALID` constructor definition keeps no resolved `ctor_inits` list
+  (even when it has a body and no `PatternMemInits` record).
 - Implicit, explicitly defaulted, and inheriting constructors never have
   a `PatternMemInits` record and have an empty `Ast::ctor_inits` list
   until their first odr-use defines them (gives them a body).
