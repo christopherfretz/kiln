@@ -84,7 +84,7 @@ fn params_of_named_fn(ast: &Ast, fn_name: &str) -> Vec<ParamRow> {
         if !node.kind().is_function() {
             continue;
         }
-        if !node.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == fn_name) {
+        if node.name().as_ident().is_none_or(|s| ast.symbols().as_str(s) != fn_name) {
             continue;
         }
         push_fn_params(ast, d, &mut out);
@@ -495,7 +495,7 @@ fn contract_1e_failed_default_arg_instantiation() {
 // =========================================================================
 
 #[test]
-fn shapes_a_through_e() {
+fn shapes_a_through_d() {
     // Shape A: explicit specialization, default never used.
     let shape_ab = "template <class T> int f(T t, bool b = false) { (void)t; return b ? 1 : 0; }\n\
                     template <> int f<int>(int t, bool b) { (void)t; return b ? 2 : 3; }\n";
@@ -537,7 +537,10 @@ fn shapes_a_through_e() {
     );
     let b = spec_param(&rows, Some(SpecKind::ExplicitSpecialization), None, 1);
     assert_eq!((b.name.as_str(), b.pair), ("b", (false, true)));
+}
 
+#[test]
+fn shape_e_two_enable_if_overloads() {
     // Shape E: two enable_if-constrained primary overloads + explicit specialization.
     let shape_e_base = "\
         template <bool B, class T = void> struct my_enable_if {};\n\
@@ -896,35 +899,255 @@ fn hunt_7_8_10_11_ctad_inhctor_new_constexpr() {
 }
 
 #[test]
-fn hunt_9_enable_if_known_gap_baseline() {
-    // Known gap pinned at Commit 1: `enable_if_default_arg` declines to
-    // instantiate a deferred default argument (`lazy_defaults`), so a call
-    // omitting the defaulted parameter silently falls back to `f(...)` (`r == 2`)
-    // leaving `(None, true)` with 0 errors, or fails with `no matching function`
-    // when there is no fallback.
+fn hunt_9_enable_if_with_deferred_defaults() {
+    // 1. Candidate with fallback `f(...)`: instantiates default, selects `f<int>` (r == 1),
+    //    pair (Some, true), 0 errors (matches clang 19/22).
     let fallback = "template <class T>\n\
                     constexpr int f(T, int x = 1) __attribute__((enable_if(x == 1, \"x must be 1\"))) { return 1; }\n\
                     constexpr int f(...) { return 2; }\n\
                     constexpr int r = f(0);\n\
-                    static_assert(r == 2, \"baseline gap: fallback chosen\");\n";
+                    static_assert(r == 1, \"expected template overload\");\n";
     let (errs, msgs, rows) =
-        parse_unit("hunt9-fallback", fallback, &[], |ast| params_of_named_fn(ast, "f"));
+        parse_unit("hunt9-1-fallback", fallback, &[], |ast| params_of_named_fn(ast, "f"));
     assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // 2 & 3. Candidate without fallback + `x = sizeof(T)` (matches clang 19/22).
+    let no_fallback = "template <class T>\n\
+                       constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"x must be 4\"))) { return x; }\n\
+                       static_assert(f(0) == 4);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-23-sizeof", no_fallback, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // 4. Default naming an earlier parameter (`sizeof(a)`, unevaluated; matches clang 19/22).
+    let earlier_param = "template <class T>\n\
+                         constexpr int f(T a, int x = sizeof(a)) __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                         constexpr int f(...) { return 2; }\n\
+                         static_assert(f(0) == 1);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-4-earlier", earlier_param, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // 5. Member function of a class template specialization (matches clang 19/22).
+    let cls_member = "template <class T> struct S {\n\
+                        constexpr int m(int x = sizeof(T)) const __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                        constexpr int m(...) const { return 2; }\n\
+                      };\n\
+                      constexpr S<int> s;\n\
+                      static_assert(s.m() == 1);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-5-member", cls_member, &[], |ast| params_of_named_fn(ast, "m"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, None, Some(SpecKind::ImplicitInstantiation), 0).pair,
+        (true, true)
+    );
+
+    // 6. Explicit specialization inheriting the primary's default (matches clang 19/22).
+    let explicit_spec = "template <class T>\n\
+                         constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                         template <>\n\
+                         constexpr int f<int>(int, int x) __attribute__((enable_if(x == 4, \"cond\"))) { return 10; }\n\
+                         static_assert(f(0) == 10);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-6-explicit", explicit_spec, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ExplicitSpecialization), None, 1).pair,
+        (true, true)
+    );
+
+    // 7. `diagnose_if` with a deferred default argument (emits warning, 0 errors, pair (Some, true)).
+    let diag_if = "template <class T>\n\
+                   int f(T, int x = sizeof(T)) __attribute__((diagnose_if(x == 4, \"warn4\", \"warning\"))) { return x; }\n\
+                   int r = f(0);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-7-diagnose-if", diag_if, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("warn4")), "expected diagnose_if warning, got {msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // 8. Two calls: second call reuses already-materialized default.
+    let two_calls = "template <class T>\n\
+                     constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"cond\"))) { return x; }\n\
+                     static_assert(f(0) + f(1) == 8);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-8-two-calls", two_calls, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+}
+
+#[test]
+fn hunt_9_enable_if_losing_failing_and_sfinae() {
+    // 9. Losing-candidate cases:
+    //    9a: exact-match non-template overload wins without instantiating the template (matches clang 22).
+    let losing_exact = "template <class T>\n\
+                        constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                        constexpr int f(int) { return 2; }\n\
+                        static_assert(f(0) == 2);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-9a-losing-exact", losing_exact, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert!(rows.iter().all(|r| r.spec_kind.is_none()));
+
+    //    9b: `enable_if` evaluates false after instantiating the default, losing to `f(...)`;
+    //        default stays (Some, true) (matches clang 19/22).
+    let losing_false = "template <class T>\n\
+                        constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 8, \"cond\"))) { return 1; }\n\
+                        constexpr int f(...) { return 2; }\n\
+                        static_assert(f(0) == 2);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-9b-losing-false", losing_false, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    //    9c: `enable_if` evaluates true after instantiating the default, then candidate loses
+    //        by partial ordering to a more specialized template `f(T*)`; default stays (Some, true)
+    //        (matches clang 19/22).
+    let losing_more_spec = "template <class T>\n\
+                            constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == sizeof(void *), \"cond\"))) { return 1; }\n\
+                            template <class T>\n\
+                            constexpr int f(T *) { return 2; }\n\
+                            static_assert(f((int *)nullptr) == 2);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-9c-losing-more-spec", losing_more_spec, &[], |ast| {
+            params_of_named_fn(ast, "f")
+        });
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // 10. Failing default instantiation while checking `enable_if`: hard error and
+    //     pair restored to (None, true), matching clang 19/22 (both with and without fallback).
+    let fail_no_fb = "template <class T>\n\
+                      int f(T, int x = T::value) __attribute__((enable_if(x == 1, \"cond\"))) { return x; }\n\
+                      int r = f(0);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-10a-fail-nofb", fail_no_fb, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(
+        errs, 2,
+        "expected hard default error + no matching function (clang 19/22): {msgs:?}"
+    );
+    assert!(msgs.iter().any(|m| m.contains("type 'int' cannot be used prior to '::'")));
+    assert!(msgs.iter().any(|m| m.contains("no matching function for call to 'f'")));
     assert_eq!(
         spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
         (false, true)
     );
 
-    let no_fallback = "template <class T>\n\
-                       int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"x must be 4\"))) { return x; }\n\
-                       int r = f(0);\n";
-    let (errs, _, rows) =
-        parse_unit("hunt9-no-fallback", no_fallback, &[], |ast| params_of_named_fn(ast, "f"));
-    assert_eq!(errs, 1);
+    let fail_fb = "template <class T>\n\
+                   int f(T, int x = T::value) __attribute__((enable_if(x == 1, \"cond\"))) { return x; }\n\
+                   int f(...) { return 2; }\n\
+                   int r = f(0);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-10b-fail-fb", fail_fb, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 1, "expected 1 hard default error with fallback (clang 19/22): {msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("type 'int' cannot be used prior to '::'")));
     assert_eq!(
         spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
         (false, true)
     );
+
+    // 11. SFINAE trial around the whole call: default instantiated before later SFINAE failure,
+    //     pair (Some, true), 0 errors (matches clang 19/22).
+    let sfinae_call = "template <class T>\n\
+                       constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                       template <class T>\n\
+                       auto probe(T v) -> decltype(f(v), typename T::missing{}) { return {}; }\n\
+                       int probe(...) { return 0; }\n\
+                       int r = probe(0);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-11-sfinae", sfinae_call, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+}
+
+#[test]
+fn hunt_9_enable_if_written_refs_and_other_param() {
+    // 12. Written-refs: default argument's rows and substitution keys appear for
+    //     the specialization as they do for an ordinary call, with ZERO `spec-miss`,
+    //     both with `-fkiln-written-ref-keys` ON and OFF.
+    let dir = scratch("hunt9-12-wrefs");
+    let wref_src = "struct Tag { static constexpr int k = 7; };\n\
+                    template <class T>\n\
+                    constexpr int f(T, int x = T::k) __attribute__((enable_if(x == 7, \"cond\"))) { return x; }\n\
+                    constexpr int r = f(Tag{});\n\
+                    static_assert(r == 7);\n";
+    let plain_src = "struct Tag { static constexpr int k = 7; };\n\
+                     template <class T>\n\
+                     constexpr int f(T, int x = T::k) { return x; }\n\
+                     constexpr int r = f(Tag{});\n\
+                     static_assert(r == 7);\n";
+    let wref_path = dir.join("w.cpp");
+    let plain_path = dir.join("p.cpp");
+    std::fs::write(&wref_path, wref_src).unwrap();
+    std::fs::write(&plain_path, plain_src).unwrap();
+    for (tag, extra) in [
+        ("keys-off", &["-fkiln-dump-written-refs"][..]),
+        ("keys-on", &["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"][..]),
+    ] {
+        let run_dump = |path: &std::path::Path| {
+            let mut argv: Vec<String> = vec![
+                "-fsyntax-only".into(),
+                "--target=aarch64-unknown-linux-gnu".into(),
+                "-std=c++20".into(),
+            ];
+            argv.extend(extra.iter().map(|s| (*s).to_owned()));
+            argv.push(path.to_str().unwrap().to_owned());
+            let (code, stdout, stderr) = run_driver(&argv);
+            assert_eq!(code, 0, "{tag} {}:\n{stderr}", path.display());
+            assert!(
+                !stdout.contains("spec-miss"),
+                "{tag} {}: unexpected spec-miss:\n{stdout}",
+                path.display()
+            );
+            stdout
+        };
+        let en_out = run_dump(&wref_path);
+        let pl_out = run_dump(&plain_path);
+        let default_rows = |out: &str| -> Vec<String> {
+            out.lines()
+                .filter(|l| l.contains("spec=f<Tag>") && l.contains("Tag::k"))
+                .map(|l| l.replace("w.cpp", "F.cpp").replace("p.cpp", "F.cpp"))
+                .collect()
+        };
+        let en_rows = default_rows(&en_out);
+        let pl_rows = default_rows(&pl_out);
+        assert!(
+            !en_rows.is_empty(),
+            "{tag}: expected default argument written-ref row for f<Tag>:\n{en_out}"
+        );
+        assert_eq!(
+            en_rows, pl_rows,
+            "{tag}: enable_if default-arg rows should match ordinary call rows"
+        );
+    }
 
     // When `enable_if` inspects a non-defaulted parameter, the deferred default
     // is instantiated normally once the candidate is selected.
@@ -1171,7 +1394,10 @@ export inline int touch_mod() { S<int> s; return f(1, 2) + s.m(3); }
             );
         }
     }
+}
 
+#[test]
+fn hunt_13_module_import_carried_body() {
     // Carried body in BMI image using both implicit and explicit specialization defaults.
     let dir2 = scratch("hunt13-carried");
     let unit2 = "\

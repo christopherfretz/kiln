@@ -12249,16 +12249,12 @@ These refine or replace the text above where they differ; each says why.
       parameter has a deferred default argument that was never materialized:
       no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
       `requires`-expression, constant evaluation, constructor call,
-      inheriting-constructor call, or allocation lookup needed it; or the
-      parameter belongs to an instantiated `CXXDeductionGuide` specialization
-      (whose placeholder default is never evaluated, matching clang 19/22)
-      or an instantiated member function template pattern (`S<int>::m<U>`,
-      whose specializations materialize defaults on use).
-    - *Known gap (pinned):* checking an `enable_if` attribute on a function
-      template specialization currently skips deferred defaults in
-      `enable_if_default_arg`, leaving `(None, true)` with zero errors when
-      a fallback overload is chosen (or failing with `no matching function`
-      without a fallback), unlike clang 19/22.
+      inheriting-constructor call, allocation lookup, or `enable_if`
+      attribute check needed it; or the parameter belongs to an instantiated
+      `CXXDeductionGuide` specialization (whose placeholder default is never
+      evaluated, matching clang 19/22) or an instantiated member function
+      template pattern (`S<int>::m<U>`, whose specializations materialize
+      defaults on use).
     - Cases not covered above (such as cut-short units or units with prior
       errors) are not specified. Tests:
       `crates/kiln_driver/tests/default_arg_pending.rs`.

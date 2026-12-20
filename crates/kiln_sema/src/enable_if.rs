@@ -205,7 +205,7 @@ impl Sema<'_, '_> {
                 unbound |= r.is_none();
                 r
             } else {
-                let r = self.enable_if_default_arg(f, j);
+                let r = self.enable_if_default_arg(f, j, loc);
                 unbound |= r.is_none() && !self.nth_param_has_default(f, j);
                 r
             };
@@ -310,14 +310,15 @@ impl Sema<'_, '_> {
     }
 
     /// The default argument of parameter `j` of `f` as a call omitting
-    /// it would use it, if it has one that is instantiated.
-    fn enable_if_default_arg(&mut self, f: DeclId, j: usize) -> Option<ExprId> {
+    /// it would use it, instantiating a deferred default ([temp.inst]/12)
+    /// at `loc` if needed (as clang's `CheckEnableIf` does).
+    fn enable_if_default_arg(&mut self, f: DeclId, j: usize, loc: Loc) -> Option<ExprId> {
         let p = self
             .ast
             .decls
             .function(f)
             .and_then(|x| self.ast.lists.iter::<DeclId>(x.params).nth(j))?;
-        if self.inst.lazy_defaults.contains_key(&p) {
+        if self.inst.lazy_defaults.contains_key(&p) && !self.instantiate_lazy_default(f, p, loc) {
             return None;
         }
         let e = self.ast.decls.param(p)?.default_arg?;
