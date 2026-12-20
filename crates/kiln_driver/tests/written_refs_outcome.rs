@@ -1587,3 +1587,247 @@ fn outcome_context_scans_conformance_units() {
         );
     }
 }
+
+/// Pins partial-concept NTTP-type delegation role (`Produced`) when a concept-id
+/// with a later hole still converts an earlier dependent NTTP parameter.
+#[test]
+fn outcome_writer_site_partial_concept_nttp_type() {
+    let src = r"
+struct Base {};
+long g(...);
+template <class T> T mk();
+namespace n {
+struct A : Base {};
+int g(Base);
+}
+namespace detail {
+template <class T, decltype(g(mk<T>())) N, class U>
+concept Early = sizeof(N) == sizeof(int) || sizeof(U) == 0;
+}
+template <class T> concept BeforeHole = detail::Early<T, 0, typename T::missing>;
+static_assert(BeforeHole<n::A>);
+";
+    parse_with_keys("ws_partial_nttp", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let (sat_id, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Satisfaction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "BeforeHole")
+            })
+            .expect("BeforeHole Satisfaction key");
+        assert!(
+            wr.subst_produced_delegations(sat_id).any(|d| d.kind == SubstKind::NttpType),
+            "BeforeHole must delegate to NttpType as Produced"
+        );
+        assert!(
+            !wr.subst_attempt_delegations(sat_id).any(|d| d.kind == SubstKind::NttpType),
+            "BeforeHole NttpType delegation must not be Attempt"
+        );
+    });
+}
+
+/// Pins cached deduction-replay delegation role (`Produced` at
+/// `close_deduction_key`): a deduced call rejects at `#post/e0` (caching the
+/// specialization), and a second call with an explicit template argument and
+/// default-arg evidence hits the cached specialization with a different `extra`
+/// (`#post/e1`), delegating to the `#post/e0` key as `Produced`.
+#[test]
+fn outcome_writer_site_cached_deduction_replay_child() {
+    let src = r"
+template <class T> struct Wrap { using type = T; };
+template <class T> using Id = typename Wrap<T>::type;
+template <class T, class U = Id<T>>
+auto try_post(T) { return 0; }
+template <class T>
+double try_post(T);
+void use() {
+    double (*p1)(int) = &try_post;
+    double (*p2)(int) = &try_post<int>;
+    (void)p1;
+    (void)p2;
+}
+";
+    parse_with_keys("ws_ded_replay_child", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let ded_keys: Vec<_> = wr
+            .subst_keys()
+            .filter(|(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "try_post")
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let replay = ded_keys
+            .into_iter()
+            .find(|&id| wr.subst_delegations(id).iter().any(|d| d.kind == SubstKind::Deduction))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no replay Deduction delegation; dump:\n{}",
+                    wr.dump(fe.ast, fe.sm, fe.main_file)
+                )
+            });
+        assert!(
+            wr.subst_produced_delegations(replay).any(|d| d.kind == SubstKind::Deduction),
+            "cached deduction replay delegation must be Produced"
+        );
+        assert!(
+            !wr.subst_attempt_delegations(replay).any(|d| d.kind == SubstKind::Deduction),
+            "cached deduction replay delegation must not be Attempt"
+        );
+    });
+}
+
+/// Pins atomic-constraint memo replay (`replay_keyed_atom`) preserving BOTH
+/// `Produced` and `Attempt` delegation roles when a second `Satisfaction` key
+/// (`AtomBox<X>::Inner<long>`) replays the cached atomic constraint from
+/// `AtomBox<X>::Inner<int>`.
+#[test]
+fn outcome_writer_site_replay_keyed_atom_preserves_roles() {
+    let src = format!(
+        r"{COMMON_HDR}
+namespace new_root {{
+struct X : base_ns::B {{ using value_type = int; }};
+}}
+template <class T> struct Wrap {{ using type = T; }};
+template <class T> using Id = typename Wrap<T>::type;
+template <class T> struct AtomBox {{
+    template <class U>
+    requires (requires(lib::ostream& os, const T& x) {{
+        typename Id<T>::value_type;
+        os << x;
+    }})
+    struct Inner {{ using type = int; }};
+}};
+template <class T> using AtomA1 = typename AtomBox<T>::template Inner<int>::type;
+template <class T> using AtomA2 = typename AtomBox<T>::template Inner<long>::type;
+using ak1 = AtomA1<new_root::X>;
+using ak2 = AtomA2<new_root::X>;
+"
+    );
+    parse_with_keys("ws_replay_atom", &src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let sat_keys: Vec<_> = wr
+            .subst_keys()
+            .filter(|(_, k)| {
+                k.kind == SubstKind::Satisfaction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "Inner")
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(sat_keys.len(), 2, "expected Inner<int> and Inner<long> Satisfaction keys");
+        for id in sat_keys {
+            assert!(
+                wr.subst_produced_delegations(id).any(|d| d.kind == SubstKind::Alias),
+                "Inner Satisfaction key must preserve Produced Alias across atom_cache replay"
+            );
+            assert!(
+                wr.subst_attempt_delegations(id).any(|d| d.kind == SubstKind::Deduction),
+                "Inner Satisfaction key must preserve Attempt Deduction across atom_cache replay"
+            );
+        }
+    });
+}
+
+/// Pins charged placed-child delegation (`delegate_charged_placed_children`):
+/// an `Alias` key selecting a charged constrained partial specialization carries
+/// that accounting edge as `Attempt`, not `Produced`.
+#[test]
+fn outcome_writer_site_charged_placed_child_is_attempt() {
+    let src = r"
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> concept Cw = !noexcept(W<long>()) && sizeof(T) > 0;
+template <class T, class Tag> struct Q { static constexpr int value = 2; };
+template <class T> requires Cw<T> struct Q<T, int> { static constexpr int value = 1; };
+template <class T> using ReadQ = int[Q<T, int>::value];
+using R = ReadQ<int>;
+";
+    parse_with_keys("ws_charged_placed", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let (id, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "ReadQ")
+            })
+            .expect("ReadQ Alias key");
+        assert!(
+            wr.subst_attempt_delegations(id).any(|d| d.kind == SubstKind::PartialMatch),
+            "charged placed PartialMatch child must be Attempt"
+        );
+        assert!(
+            !wr.subst_produced_delegations(id).any(|d| d.kind == SubstKind::PartialMatch),
+            "charged placed PartialMatch child must not be Produced"
+        );
+    });
+}
+
+/// Pins withheld `ConstexprBody` forwarding inside a `Deduction` attempt:
+/// an attempt edge inside an uncommitted `ConstexprBody` is forwarded to the
+/// enclosing `Deduction` caller as `Attempt`, keeping `SubstKeyOutcome` clean.
+#[test]
+fn outcome_writer_site_withheld_constexpr_body_forwards_attempt() {
+    let src = format!(
+        r"{COMMON_HDR}
+namespace new_root {{
+struct X : base_ns::B {{}};
+}}
+template <class T> constexpr int ce_probe() {{
+    return static_cast<int>(sizeof(declval<lib::ostream&>() << declval<const T&>()));
+}}
+template <int N> struct IntC {{}};
+template <class T>
+auto call_ce(T) -> decltype(IntC<ce_probe<T>()>{{}}, typename T::missing{{}});
+int call_ce(...);
+int r = call_ce(new_root::X{{}});
+"
+    );
+    parse_with_keys("ws_withheld_ce", &src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let (ded_id, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "call_ce")
+            })
+            .expect("call_ce Deduction key");
+        assert!(
+            wr.subst_attempt_delegations(ded_id).any(|d| d.kind == SubstKind::Deduction),
+            "withheld ConstexprBody must forward nested Deduction attempt as Attempt"
+        );
+        assert!(
+            !wr.subst_produced_delegations(ded_id).any(|d| d.kind == SubstKind::Deduction),
+            "forwarded attempt must not appear as Produced"
+        );
+    });
+}

@@ -29014,4 +29014,64 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn replay_keyed_atom_preserves_delegation_roles() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{DelegationRole, RootSlot, SubstDelegation};
+
+        with_sema(|s| {
+            s.ast.written_refs.set_on(true);
+            s.ast.written_refs.set_keys_on(true);
+            let tu = s.ast.tu;
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::INT)]);
+            let a_long = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::LONG)]);
+            let a_char = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::CHAR)]);
+            let d_prod =
+                SubstDelegation { kind: SubstKind::Alias, template: tu, args: a_int, extra: 0 };
+            let d_att =
+                SubstDelegation { kind: SubstKind::Alias, template: tu, args: a_long, extra: 0 };
+
+            let outer_tmpl = dummy_fn_template(s, 1);
+            assert!(s.push_inst_frame(
+                FrameKind::ConstraintsCheck,
+                outer_tmpl,
+                outer_tmpl,
+                Loc::INVALID
+            ));
+            let id =
+                s.key_scope_open(SubstKind::Satisfaction, outer_tmpl, a_char, 0, None).unwrap();
+            let mark = s.key_scope_mark().unwrap();
+            s.key_scope_delegate_to_as(
+                id,
+                d_prod.kind,
+                d_prod.template,
+                d_prod.args,
+                0,
+                DelegationRole::Produced,
+            );
+            s.key_scope_delegate_to_as(
+                id,
+                d_att.kind,
+                d_att.template,
+                d_att.args,
+                0,
+                DelegationRole::Attempt,
+            );
+            let atom =
+                s.keyed_atom_since(mark, RootSlot::FAILED, false).expect("atom captures roles");
+            s.key_scope_truncate(Some(mark));
+            assert!(s.key_scopes.scopes[id.0 as usize].delegations.is_empty());
+
+            s.replay_keyed_atom(&atom);
+            let sc = &s.key_scopes.scopes[id.0 as usize];
+            assert_eq!(sc.delegations, vec![d_prod, d_att]);
+            assert_eq!(
+                sc.delegation_roles,
+                vec![DelegationRole::Produced, DelegationRole::Attempt]
+            );
+            let _ = s.key_scope_close(id, false);
+            s.pop_inst_frame();
+        });
+    }
 }
