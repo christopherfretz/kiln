@@ -26870,8 +26870,8 @@ This section is the promise kiln makes, and where it makes none.
     With packs (WP-5464): a lambda in the pattern of a pack expansion
     (a fold operand, `(h(ts, [](int a, int b) { return g(a, b); }) + ...)`,
     or a call argument, `k(h1(ts, [x = ts](int a) { return g(a, x); })...)`)
-    gets one closure per element, rebuilt by the rule above, whatever its
-    captures (by copy or reference, an init-capture by value or
+    gets one live closure (one with a body) per element, rebuilt by the
+    rule above, whatever its captures (by copy or reference, an init-capture by value or
     reference, an init-capture pack, `&`, `=`, `this`, `*this`, or none)
     and when it is generic. A pack expansion in a lambda body (`[ts...]`,
     `[&]` or `[...xs = ts]` with `g3(a, ts...)`) is expanded in the one
@@ -26887,23 +26887,19 @@ This section is the promise kiln makes, and where it makes none.
     expanding the generic lambda's own pack, it is rebuilt once in the
     template (still a pattern) and once per element in a specialization.
     A lambda in a discarded `if constexpr` branch of an expansion
-    pattern gets a closure only for the elements whose branch is kept.
+    pattern gets a live closure only for the elements whose branch is
+    kept.
     Abandoned rebuilds: the pack-length probe and the length sweep for
     an empty first pack (spec/sema-templates.md §7.2) substitute an
     expansion pattern without producing an element, and a substitution
-    of the pattern that they abandon after reaching a lambda leaves a
-    `LambdaData` at the written `[` with `call_op` set, `body` `None`, no
-    `LambdaExpr` and an invalid closure (`DeclFlags::INVALID`). Whether
-    and how many depends on the pattern and the pack's length; for
-    example, a lambda reached before any pack outside it
-    (`k([](int a) { if constexpr (sizeof(T) == 1) ... }(ts)...)`) leaves
-    one for a non-empty pack and two for an empty one, and for an empty
-    pack a lambda that takes the element by an init-capture
-    (`[x = ts]`, `[&x = ts]`) or by a capture default (`[&]`, `[=]`)
-    leaves one. The only guarantee is the client rule: skip the
-    `LambdaData`s whose `body` is `None`; the written lambda is the one
-    with the smallest `LambdaId` at that `[`. The counts the tests pin
-    (§21.5) hold for the shapes they list and for no others.
+    of the pattern that they abandon may leave `LambdaData`s at the
+    written `[` with `call_op` set, `body` `None`, no `LambdaExpr` and an
+    invalid closure (`DeclFlags::INVALID`). How many is unspecified: it
+    depends on where the lambda sits in the pattern and on what it
+    captures, and may change. A client skips the `LambdaData`s whose
+    `body` is `None`; the written lambda is the one with the smallest
+    `LambdaId` at that `[`, and the live closures are one per element. The counts the tests pin (§21.5) are observed values for
+    the listed shapes, not a guarantee.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written
