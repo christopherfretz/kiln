@@ -8307,7 +8307,7 @@ The `SpecKind` transitions are those of §4.5.
 | pack substituted while an inner pattern is still unexpanded | `SubstTemplateTypeParmPack`, `SubstNonTypeTemplateParmPackExpr`, the template name `SubstTemplateTemplateParmPack` |
 | using-declaration pack | a `UsingPack` decl |
 | structured binding pack (pattern, P1061) | a `Binding` in `Sema::binding_packs`, of type `PackExpansion(DEPENDENT)` |
-| structured binding pack (decomposed) | N `IMPLICIT` `Binding`s of the pack's name (`Sema::binding_pack_elems`) that replace it in the decomposition's binding list (`Decls::expand_decomp_bindings`) |
+| structured binding pack (decomposed) | N `IMPLICIT` `Binding`s of the pack's name (`Sema::binding_pack_elems`) that replace it in flat order (`written names before, elements 0..n-1, written names after`) in the decomposition's binding list (`Decls::expand_decomp_bindings`) |
 | friend pack (P2893) | a `Friend` whose `FriendTarget::Type` is `PackExpansion(T)` |
 
 **Structured binding packs** ([dcl.struct.bind]/1, [temp.variadic]/5,
