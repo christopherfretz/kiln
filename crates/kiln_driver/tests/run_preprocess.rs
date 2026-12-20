@@ -325,6 +325,8 @@ ASM_FUNC(entry_point)\n\
 .type entry_point, @function\n\
 entry_point:\n\
     // single quote in comment: can't break\n\
+    .byte 'a\n\
+    movb $'b, %al\n\
     movq $1, CMD_REG\n\
     movq $MAGIC_IMM, %rax\n\
     call helper@PLT\n\
@@ -789,4 +791,119 @@ fn fixed_clock_determinism_and_panic_catching() {
             "own_thread={own_thread}: {err:?}"
         );
     }
+}
+
+/// Ignored output and trace flags (`-MJ`, `-ftime-trace=`, `-MMD`, `-o`) write
+/// no side files at all.
+#[test]
+fn ignored_output_and_trace_flags_write_nothing() {
+    let s = Scratch::new("pp-no-side-files");
+    let main = s.write("m.c", b"#define ONE 1\nint x = ONE;\n");
+    let cdb = s.path("cdb.json");
+    let trace = format!("-ftime-trace={}", s.path("t.json"));
+    let out = s.path("m.o");
+    let cl = argv(&["-E", TARGET_X86, "-MJ", &cdb, &trace, "-MMD", "-o", &out, &main]);
+    let r = run_preprocess("kiln", &cl, FrontEndOptions::default(), |u| u.tokens).unwrap();
+    assert_eq!(r.unit_end, UnitEnd::Complete, "{:?}", r.first_error);
+    assert_eq!((r.errors, r.warnings, r.fatal), (0, 0, false));
+    assert!(r.into_value().unwrap() > 0);
+    let mut entries: Vec<String> = std::fs::read_dir(&*s.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, vec!["m.c"]);
+}
+
+/// PCH probe: `-include p.h` next to `p.h.pch` is refused by default
+/// (`pch_probe = true`) with `drv_front_end_unsupported`, and succeeds when
+/// `pch_probe = false`.
+#[test]
+fn pch_probe_refuses_by_default_and_succeeds_when_disabled() {
+    let s = Scratch::new("pp-pch-probe");
+    let header = s.write("p.h", b"#define FROM_PCH_HDR 7\n");
+    let pch = s.path("p.h.pch");
+    let main = s.write("m.c", b"int v = FROM_PCH_HDR;\n");
+
+    let built = Command::new(bin_for("kiln"))
+        .args([TARGET_X86, "-x", "c-header", &header, "-o", &pch])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let cl = argv(&["-E", TARGET_X86, "-include", &header, &main]);
+    let never = |_: &PreprocessUnit<'_, '_>| -> u8 { panic!("closure must not be called") };
+    let r = run_preprocess("kiln", &cl, FrontEndOptions::default(), never).unwrap();
+    assert_eq!(r.unit_end, UnitEnd::NotParsed);
+    assert_eq!(r.value, None);
+    assert_eq!(r.first_error.as_ref().and_then(|e| e.id), Some(DiagId::drv_front_end_unsupported));
+    assert_eq!(r.into_value(), Err(Withheld::NotParsed));
+
+    let mut no_probe = FrontEndOptions::default();
+    no_probe.pch_probe = false;
+    no_probe.pp_record = true;
+    let r2 = run_preprocess("kiln", &cl, no_probe, |u| u.tokens).unwrap();
+    assert_eq!(r2.unit_end, UnitEnd::Complete, "{:?}", r2.first_error);
+    assert_eq!((r2.errors, r2.fatal), (0, false));
+    assert!(r2.into_value().unwrap() > 0);
+}
+
+/// `options.working_directory` and GNU `@file` response-file handling.
+#[test]
+fn working_directory_and_response_files() {
+    let s = Scratch::new("pp-wd-rsp");
+    let main = s.write("m.c", b"#define R 3\nint r = R;\n");
+    let never = |_: &PreprocessUnit<'_, '_>| -> u8 { panic!("closure must not be called") };
+
+    // Nonexistent working_directory -> WorkingDirectory error.
+    let mut bad_wd = FrontEndOptions::default();
+    bad_wd.working_directory = Some(s.0.join("does_not_exist"));
+    let err = run_preprocess("kiln", &argv(&["-E", TARGET_X86, &main]), bad_wd, never).unwrap_err();
+    assert!(matches!(err, FrontEndError::WorkingDirectory { .. }), "{err:?}");
+
+    // Unreadable `@dir` (a directory) and recursive `@self.rsp` -> ResponseFile error.
+    std::fs::create_dir_all(s.0.join("dir")).unwrap();
+    s.write("self.rsp", b"-E @self.rsp\n");
+    for rsp_arg in ["@dir", "@self.rsp"] {
+        let mut wd_opts = FrontEndOptions::default();
+        wd_opts.working_directory = Some(s.0.to_path_buf());
+        let err = run_preprocess("kiln", &argv(&[rsp_arg]), wd_opts, never).unwrap_err();
+        assert!(matches!(err, FrontEndError::ResponseFile(_)), "{rsp_arg}: {err:?}");
+    }
+
+    // Readable `@args.rsp` resolved against `options.working_directory` -> Complete.
+    s.write("args.rsp", format!("-E {TARGET_X86} m.c\n").as_bytes());
+    let mut wd_opts = FrontEndOptions::default();
+    wd_opts.working_directory = Some(s.0.to_path_buf());
+    let r = run_preprocess("kiln", &argv(&["@args.rsp"]), wd_opts, |u| u.tokens).unwrap();
+    assert_eq!(r.unit_end, UnitEnd::Complete, "{:?}", r.first_error);
+    assert_eq!((r.errors, r.fatal), (0, false));
+    assert!(r.into_value().unwrap() > 0);
+}
+
+/// A `.pcm` module-file input stops before preprocessing (`UnitEnd::NotParsed`)
+/// with 0 errors and 1 `drv_preprocessed_input_unused` warning.
+#[test]
+fn module_file_input_is_not_parsed_with_unused_warning() {
+    let s = Scratch::new("pp-pcm-input");
+    let cppm = s.write("m.cppm", b"export module m;\nexport int f() { return 1; }\n");
+    let pcm = s.path("m.pcm");
+
+    let built = Command::new(bin_for("kiln++"))
+        .args([TARGET_X86, "--precompile", "-std=c++20", &cppm, "-o", &pcm])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let never = |_: &PreprocessUnit<'_, '_>| -> u8 { panic!("closure must not be called") };
+    let cl = argv(&["-E", TARGET_X86, "-std=c++20", &pcm]);
+    let r = run_preprocess("kiln++", &cl, FrontEndOptions::default(), never).unwrap();
+    assert_eq!(r.unit_end, UnitEnd::NotParsed);
+    assert_eq!((r.errors, r.warnings, r.fatal), (0, 1, false));
+    assert!(
+        r.diagnostics.iter().any(|d| d.id == Some(DiagId::drv_preprocessed_input_unused)),
+        "{:?}",
+        r.diagnostics
+    );
+    assert_eq!(r.into_value(), Err(Withheld::NotParsed));
 }
