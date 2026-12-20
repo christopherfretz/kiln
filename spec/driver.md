@@ -134,6 +134,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fkiln-written-refs` | records the written-reference table (spec/ast.md §18) without printing it, for a tooling client of the library API and for PCH and module-file producers: a snapshot or declaration image made with it carries the table to consumers that record (spec/ast.md §18.10); part of neither identity |
 | `-fkiln-written-ref-keys` | records the written-reference table's substitution keys too (spec/ast.md §18.14) and sets `-fkiln-written-refs`; a snapshot or declaration image made with it carries the keys to consumers that record them, and one made without lists the gap (§18.14.5); outside the PCH identity, part of an implicit module's cache key |
 | `-fkiln-written-ref-marks` | records the written-reference table's lookup-time marks, block-directive bits and directive index too (spec/ast.md §18.17, WP-3918) and sets `-fkiln-written-refs`; the dump prints them; a snapshot made with it carries the marks (one made without gives its rows `mark=none`), a module image carries none (its rows are `mark=imported`); outside the PCH identity and an implicit module's cache key |
+| `-fkiln-discard-marks=on\|off` | kiln: controls whether `-fkiln-written-ref-keys` records discarded-only marks on substitution keys (spec/ast.md §18.14.14; default `on` when keys are recorded, `off` skips the use graph and marks; `FrontEndOptions::discard_marks` is the library form). Without `-fkiln-written-ref-keys`, has no effect and emits no diagnostic. Any other value is `invalid value`; the last one wins. Outside the PCH identity and an implicit module's cache key (WP-5127, WP-5473) |
 | `-fkiln-decl-extents` | records the declaration-extent table (spec/ast.md §19; off otherwise) for a tooling client of the library API; part of the PCH and module-file identity, and its rows are carried in PCH snapshots and module images |
 | `-fkiln-dump-decl-extents` | implies `-fkiln-decl-extents`; with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR): prints one line per declaration with a row in the §19.7 layout; a PCH producer with it takes two passes |
 | `-fkiln-fn-names` | kiln: records the function-name span table (spec/ast.md §24; off otherwise) without printing it, for a tooling client of the library API; part of neither identity; a snapshot does not carry the table (a consumer that records marks the prefix unrecorded) and a module built in process for an importer records nothing. `KILN_FN_NAMES_VERIFY=1` in the environment implies it and self-checks every record (an error on a failure, spec/ast.md §24.7) |
@@ -179,7 +180,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fkiln-crash-for-testing=<phase>` | hidden (kiln's tests): panic on purpose in `<phase>`; see "Internal compiler errors" (WP-911) |
 | `-fkiln-host-call-test-handler` | hidden (kiln's tests only, not a supported interface): register the test host-call handler, which makes `__builtin_kiln_host_call` visible (spec/host-calls.md §7). An error with a precompiled header or module interface output (WP-1990) |
 | `-fkiln-bmi-kind=<1\|2>` | hidden (kiln's tests and measurements): the kind of module file `--precompile` / `-fmodule-output` writes. `1`: the source capsule only; `2` (the default): the capsule plus the carried constant results when at least one is carried, else kind 1. `-v` names the kind written and why (spec/modules.md §11.11). Any other value is `invalid value`; the last one wins (WP-985) |
-| `-fkiln-discard-marks=on\|off`, `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the discarded-only marks of the substitution keys (spec/ast.md §18.14.14, on by default with `-fkiln-written-ref-keys`); `off` turns them off; `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable, the two passes of the check. Outside the PCH identity; the last one wins (WP-5127) |
+| `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the two passes of the discarded-only marks' over-mark check (spec/ast.md §18.14.14); `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable. Outside the PCH identity and an implicit module's cache key; the last one (with `-fkiln-discard-marks=`) wins (WP-5127) |
 | `-fkiln-bmi-image`, `-fno-kiln-bmi-image` | hidden, **off by default** (kiln's tests and measurements): at `--precompile` / `-fmodule-output`, also write the declaration image section when the unit qualifies (the file is then kind 2 even with no constant result carried; `-v` adds ", with a declaration image of N declarations" or "(no declaration image: <reason>)"); at an import, build a module whose file has an image from the image instead of replaying its capsule. Either side alone is harmless: no section is written, or a present one is ignored. Not part of the flags fingerprint. The last one wins (spec/modules.md §11.11 "Part 2a", WP-1048) |
 | `-fkiln-bmi-image-census` | hidden (kiln's measurements): with `--precompile` / `-fmodule-output`, also print on stderr how much of the unit the declaration image carries: per fallback reason, how many top-level declarations it refuses first and the first example, and the attributes of those refused for their attributes; the module file is unchanged. `=all` also lists every refused declaration with its reason (WP-1320). See spec/modules.md §11.11 "Fallback census" (WP-1070) |
 
@@ -2245,7 +2246,13 @@ the table records its substitution keys too, spec/ast.md §18.14, and
 `written_refs` is implied), and `written_ref_marks` (default off;
 WP-3918; on, the command line's `-fkiln-written-ref-marks`: the table
 records its lookup-time marks and directive index too, spec/ast.md
-§18.17, and `written_refs` is implied). The closure reads the table
+§18.17, and `written_refs` is implied), and `discard_marks` (`Option<bool>`,
+default `None`; WP-5473; controls whether substitution keys record
+discarded-only marks, spec/ast.md §18.14.14, as
+`-fkiln-discard-marks=on|off` does: `None` follows the command line,
+`Some(false)` turns marks off even when the command line omits the flag
+or passes `=on`, and `Some(true)` turns marks on even when the command
+line passes `=off`; no effect when substitution keys are not recorded). The closure reads the table
 on the finished tree as `fe.ast.written_refs`; its content is that of
 `-fkiln-dump-written-refs` for the same input:
 `fe.ast.written_refs.dump(fe.ast, fe.sm, fe.main_file)` equals that
@@ -2579,7 +2586,9 @@ and preprocessing-record options (`-fkiln-pp-record`, its scope,
 `kiln++ -E ... -fkiln-dump-pp-record` (spec/pp.md "Preprocessing record").
 Output options (`-o`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP`, `-MJ`,
 `-ftime-trace`) are ignored: no file is written and no `-E` text is printed
-to standard output or standard error.
+to standard output or standard error. `FrontEndOptions::discard_marks`
+(like the other semantic-recording switches) has no effect in
+`run_preprocess` because preprocessing performs no semantic analysis.
 
 `PreprocessUnit<'r, 'sm>` (`#[non_exhaustive]`) exposes:
 
