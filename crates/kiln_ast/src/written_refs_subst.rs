@@ -1488,7 +1488,7 @@ impl WrittenRefs {
                     if first(d) == target {
                         return true;
                     }
-                    cur = self.prototype_param_owner(d).or_else(|| parent_ctx(d));
+                    cur = parent_ctx(d);
                 }
                 false
             }

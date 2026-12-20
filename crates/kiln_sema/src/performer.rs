@@ -398,11 +398,7 @@ impl Sema<'_, '_> {
                                 kind,
                             ));
                         }
-                        cur = self
-                            .ast
-                            .written_refs
-                            .prototype_param_owner(d)
-                            .or_else(|| self.ast.decls.get(d).ctx());
+                        cur = self.ast.decls.get(d).ctx();
                     }
                 }
                 if let Some(&sid) = self.key_scopes.spec_row_by_entry.get(&(entity, entry))

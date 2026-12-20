@@ -21298,7 +21298,6 @@ impl Sema<'_, '_> {
         let first_pat = written_pat.map(|p| self.ast.first(p));
         let matches_owner = |w: WrittenRefId| {
             let Some(enc) = self.ast.written_refs.get(w).enclosing else { return false };
-            let enc = self.ast.written_refs.text_owner(enc);
             let enc_first = self.ast.first(enc);
             if enc_first == first_ft || first_pat == Some(enc_first) {
                 return true;
@@ -21672,7 +21671,6 @@ impl Sema<'_, '_> {
         let expanded = node.is_some_and(|n| self.ast.written_refs.is_expanded_node(n))
             && !(s.kind == SubstKind::Alias
                 && self.ast.written_refs.get(w).enclosing.is_some_and(|e| {
-                    let e = self.ast.written_refs.text_owner(e);
                     let t = self.ast.described_template(e).unwrap_or(e);
                     let written = WrittenRefs::subst_written_decl(&self.ast, s.template);
                     self.ast.first(t) == self.ast.first(written)

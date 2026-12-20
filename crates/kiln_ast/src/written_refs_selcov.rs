@@ -1192,7 +1192,7 @@ fn roots_equivalent(ast: &Ast, a: PatternRoot, b: PatternRoot) -> bool {
 
 /// Whether `d` or any declaration lexically enclosing it is a `TypeAlias`
 /// pattern of a `TypeAliasTemplate`.
-fn enclosed_in_alias_template_pattern(refs: &WrittenRefs, ast: &Ast, mut d: DeclId) -> bool {
+fn enclosed_in_alias_template_pattern(ast: &Ast, mut d: DeclId) -> bool {
     for _ in 0..32 {
         if ast.decls.get(d).kind() == DeclKind::TypeAlias
             && ast
@@ -1201,11 +1201,7 @@ fn enclosed_in_alias_template_pattern(refs: &WrittenRefs, ast: &Ast, mut d: Decl
         {
             return true;
         }
-        let Some(next) = refs
-            .prototype_param_owner(d)
-            .or_else(|| ast.decls.lexical_ctx(d))
-            .or_else(|| ast.decls.get(d).ctx())
-        else {
+        let Some(next) = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx()) else {
             break;
         };
         if next == d {
@@ -1395,9 +1391,7 @@ impl WrittenRefs {
                 continue;
             }
             if !index.spliced_pattern[id.index()]
-                && entry
-                    .enclosing
-                    .is_some_and(|enc| enclosed_in_alias_template_pattern(self, ast, enc))
+                && entry.enclosing.is_some_and(|enc| enclosed_in_alias_template_pattern(ast, enc))
             {
                 index.spliced_pattern[id.index()] = true;
             }
@@ -1602,13 +1596,11 @@ impl WrittenRefs {
         let target = Self::friend_target_owner(ast, owner);
         entity_of(self, ast, part.decl) == entity_of(self, ast, owner)
             || target.is_some_and(|t| entity_of(self, ast, part.decl) == entity_of(self, ast, t))
-            || (matches!(
-                part.span.part,
-                RegionPart::DefaultArg | RegionPart::NttpType | RegionPart::TtpParams
-            ) && head_of(ast, target.unwrap_or(owner)).is_some_and(|head| {
-                let params = ast.templates.param_list(head).params;
-                ast.lists.iter::<DeclId>(params).any(|param| param == part.decl)
-            }))
+            || (part.span.part == RegionPart::DefaultArg
+                && head_of(ast, target.unwrap_or(owner)).is_some_and(|head| {
+                    let params = ast.templates.param_list(head).params;
+                    ast.lists.iter::<DeclId>(params).any(|param| param == part.decl)
+                }))
     }
 
     /// The declarations of `d`'s entity that write parts: its
