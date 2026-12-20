@@ -600,6 +600,9 @@ impl<'a> WrittenExtents<'a> {
     /// finishes at `loc`.
     fn first_step(&self, e: ExprId) -> Result<ExprId, Option<Loc>> {
         crate::expr::note_walk_step();
+        if let Some(o) = self.pack_index_origin(e) {
+            return Ok(o);
+        }
         let n = self.exprs.get(e);
         if n.kind() == ExprKind::CallExpr && self.call_is_unwritten(e) {
             // A user-defined literal (`written_node` keeps no other
@@ -634,8 +637,21 @@ impl<'a> WrittenExtents<'a> {
             | ExprKind::ExtVectorElementExpr
             | ExprKind::PackExpansionExpr => self.exprs.first_child(e, &self.lists).ok_or(None),
             // `pack...[index]`: the pack (not among the children the
-            // tree walks list).
-            ExprKind::PackIndexingExpr => ExprId::try_new(n.a()).ok_or(None),
+            // tree walks list). A pack an outer substitution kept (a
+            // partially substituted pack index) is its own location, the
+            // pattern pack's name.
+            ExprKind::PackIndexingExpr => match ExprId::try_new(n.a()) {
+                Some(p)
+                    if matches!(
+                        self.exprs.get(p).kind(),
+                        ExprKind::FunctionParmPackExpr | ExprKind::SubstNonTypeTemplateParmPackExpr
+                    ) =>
+                {
+                    Err(Some(n.loc()))
+                }
+                Some(p) => Ok(p),
+                None => Err(None),
+            },
             ExprKind::UnaryOperator if self.exprs.unary_op(e).is_postfix() => {
                 self.exprs.first_child(e, &self.lists).ok_or(None)
             }
@@ -820,6 +836,9 @@ impl<'a> WrittenExtents<'a> {
     /// finishes at `loc`.
     fn last_step(&self, e: ExprId) -> Result<ExprId, Option<Loc>> {
         crate::expr::note_walk_step();
+        if let Some(o) = self.pack_index_origin(e) {
+            return Ok(o);
+        }
         let n = self.exprs.get(e);
         if n.kind() == ExprKind::CallExpr && self.call_is_unwritten(e) {
             // A user-defined literal: its last token, the last piece
@@ -899,6 +918,11 @@ impl<'a> WrittenExtents<'a> {
             | ExprKind::CXXDependentScopeMemberExpr => Err(self.name_last(e)),
             // A concatenation stores its last piece.
             ExprKind::StringLiteral => Err(Some(self.exprs.end_loc(e).unwrap_or(n.loc()))),
+            // The literal standing for a substituted `sizeof...(P)`: the
+            // pattern's `)`, which substitution stores.
+            ExprKind::IntegerLiteral if self.templates.size_of_pack_origin.contains(e) => {
+                Err(self.exprs.end_loc(e))
+            }
             k if leaf_is_one_token(k) => Err(Some(n.loc())),
             _ => Err(None),
         }
@@ -1011,6 +1035,18 @@ impl<'a> WrittenExtents<'a> {
 }
 
 impl WrittenExtents<'_> {
+    /// For the element a substituted `pack...[index]` selected
+    /// (`TemplateTables::pack_index_origin`), the pack index it was
+    /// substituted from: the element has its written extent (spec/ast.md
+    /// §21.2). The element was built for that pack index alone, at its
+    /// pack's name.
+    fn pack_index_origin(&self, e: ExprId) -> Option<ExprId> {
+        let &o = self.templates.pack_index_origin.get(e)?;
+        (self.exprs.get(o).kind() == ExprKind::PackIndexingExpr
+            && self.exprs.get(o).loc() == self.exprs.get(e).loc())
+        .then_some(o)
+    }
+
     /// The last token of a name (a reference or a member access): its
     /// stored `>`, or the name itself when it is a plain identifier.
     fn name_last(&self, e: ExprId) -> Option<Loc> {
