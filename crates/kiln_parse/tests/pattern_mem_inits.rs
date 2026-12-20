@@ -496,23 +496,33 @@ struct Deleg : Base {
 }
 
 /// Failed mem-initializer and `INVALID` constructor exceptions of the
-/// two-way contract (spec/ast.md §8.6, WP-5466): no `PatternMemInits` record
-/// and empty `ctor_inits` even though the constructor has a body, contrasted
-/// with a valid defined constructor.
+/// two-way contract (spec/ast.md §8.6, WP-5466): a failed mem-initializer is
+/// left out of `ctor_inits` while other initializers stay resolved (not
+/// `INVALID`), whereas an `INVALID` constructor keeps no resolved list,
+/// contrasted with a valid defined constructor.
 fn check_contract_exceptions() {
     const EXCEPTIONS: &str = "\
 struct IV2 { int x; IV2(int) : y(1) {} };
 struct IV { int x; IV(undeclared_t) : y(1) {} };
 struct IV3 { int x; IV3(undeclared_t a) : x(1) {} };
+struct IV4 { int x, z; IV4(int) : y(1), z(2) {} };
+struct IV6 { int x, z; IV6(int) : z(2), y(1) {} };
 struct OK { int x; OK(int a) : x(a) {} };
+template <class T> struct PF { int x, z; PF() : y(1), z(2) {} };
+PF<int> pf;
 ";
     with_ast(EXCEPTIONS, |ast, _, errors| {
         assert!(errors > 0, "expected diagnostics for failed/invalid constructors");
         let is_user = |d| !ast.decls.get(d).has(DeclFlags::IMPLICIT);
 
-        for (class, expect_invalid, expect_inits) in
-            [("IV2", false, 0), ("IV", true, 0), ("IV3", true, 0), ("OK", false, 1)]
-        {
+        for (class, expect_invalid, expect_inits) in [
+            ("IV2", false, 0),
+            ("IV", true, 0),
+            ("IV3", true, 0),
+            ("IV4", false, 1),
+            ("IV6", false, 1),
+            ("OK", false, 1),
+        ] {
             let cs = find_ctors(ast, class, false, is_user);
             assert_eq!(cs.len(), 1, "{class}: expected one user constructor");
             let c = cs[0];
@@ -523,5 +533,24 @@ struct OK { int x; OK(int a) : x(a) {} };
             );
             assert_non_pattern_ctor(ast, c, true, expect_inits);
         }
+
+        // Pattern with a failed initializer keeps a PatternMemInits record and
+        // empty ctor_inits; its instantiation has no record and keeps the good
+        // resolved initializer (`z(2)`).
+        let pf_pat = find_ctors(ast, "PF", true, is_user);
+        assert_eq!(pf_pat.len(), 1, "PF: expected one pattern constructor");
+        assert!(
+            ast.pattern_mem_inits(pf_pat[0]).is_some(),
+            "PF pattern: expected PatternMemInits record"
+        );
+        assert_eq!(ast.ctor_inits(pf_pat[0]).count(), 0, "PF pattern: expected empty ctor_inits");
+
+        let pf_inst = find_ctors(ast, "PF", false, is_user);
+        assert_eq!(pf_inst.len(), 1, "PF<int>: expected one instantiated constructor");
+        assert!(
+            !ast.decls.get(pf_inst[0]).has(DeclFlags::INVALID),
+            "PF<int>: expected not INVALID"
+        );
+        assert_non_pattern_ctor(ast, pf_inst[0], true, 1);
     });
 }
