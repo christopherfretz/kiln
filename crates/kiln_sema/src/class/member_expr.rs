@@ -902,8 +902,9 @@ impl Sema<'_, '_> {
         if conv.by_address {
             self.discard_resolved_nttp_exprs(&written);
             let args = self.by_address_written_list(targs);
+            let base = if m.arrow { self.arrow_chain_object(m.base) } else { m.base };
             return self.builder().dependent_member(
-                Some(m.base),
+                Some(base),
                 m.arrow,
                 m.name,
                 false,
