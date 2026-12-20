@@ -1225,7 +1225,6 @@ impl Job<'_> {
                 main,
                 tokens,
                 macro_tokens: &macro_tokens,
-                reached_eof: true,
             };
             hooks.see(&done, &mut pp);
             drop(pp);

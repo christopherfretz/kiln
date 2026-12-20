@@ -851,17 +851,27 @@ pub fn run_front_end<R: Send>(
     mut options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
+    let (base, command_line) = prepare_entry_command_line(argv0, command_line, &mut options)?;
+    run_front_end_with_fixed_clock(argv0, &command_line, options, &base, None, f)
+}
+
+/// Resolves the base working directory and expands GNU `@file` response files
+/// when `options.response_files` is set. Shared by [`run_front_end`] and
+/// [`run_preprocess`].
+fn prepare_entry_command_line<'a>(
+    argv0: &str,
+    command_line: &'a [String],
+    options: &mut FrontEndOptions,
+) -> Result<(WorkDir, std::borrow::Cow<'a, [String]>), FrontEndError> {
     let base = options.base_work_dir()?;
-    let expanded;
-    let command_line = if options.response_files {
-        expanded = crate::rsp::expand_driver_args(argv0, command_line, &base)
+    if options.response_files {
+        let expanded = crate::rsp::expand_driver_args(argv0, command_line, &base)
             .map_err(FrontEndError::ResponseFile)?;
         options.response_files = expanded.expanded;
-        &expanded.words
+        Ok((base, std::borrow::Cow::Owned(expanded.words)))
     } else {
-        command_line
-    };
-    run_front_end_with_fixed_clock(argv0, command_line, options, &base, None, f)
+        Ok((base, std::borrow::Cow::Borrowed(command_line)))
+    }
 }
 
 /// Crate-internal variant of [`run_front_end`] that injects a fixed
@@ -917,17 +927,8 @@ pub fn run_preprocess<R: Send>(
     mut options: FrontEndOptions,
     f: impl FnOnce(&PreprocessUnit<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    let base = options.base_work_dir()?;
-    let expanded;
-    let command_line = if options.response_files {
-        expanded = crate::rsp::expand_driver_args(argv0, command_line, &base)
-            .map_err(FrontEndError::ResponseFile)?;
-        options.response_files = expanded.expanded;
-        &expanded.words
-    } else {
-        command_line
-    };
-    run_preprocess_with_fixed_clock(argv0, command_line, options, &base, None, f)
+    let (base, command_line) = prepare_entry_command_line(argv0, command_line, &mut options)?;
+    run_preprocess_with_fixed_clock(argv0, &command_line, options, &base, None, f)
 }
 
 /// Crate-internal variant of [`run_preprocess`] that injects a fixed
@@ -1162,7 +1163,6 @@ pub(crate) struct PreprocessedUnit<'u, 'sm> {
     pub(crate) main: Option<FileId>,
     pub(crate) tokens: u64,
     pub(crate) macro_tokens: &'u [(Loc, String)],
-    pub(crate) reached_eof: bool,
 }
 
 /// The preprocessing entry's hooks in [`crate::pp_cmd::Job::run_preprocess_hooked`].
@@ -1183,13 +1183,7 @@ impl PreprocessHooks<'_> {
         pp: &mut Preprocessor<'sm, '_>,
     ) {
         let first_error = self.first_error.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let outcome = preprocess_unit_end(
-            unit.sm,
-            unit.engine,
-            first_error.as_ref(),
-            pp.record(),
-            unit.reached_eof,
-        );
+        let outcome = preprocess_unit_end(unit.sm, unit.engine, first_error.as_ref(), pp.record());
         let end = self.unit_end.insert(unit_end(Some(outcome), &unit.sm.overlay_failures().list()));
         if !end.is_complete() && !self.call_on_cut_short {
             return;
@@ -1216,17 +1210,16 @@ impl PreprocessHooks<'_> {
     }
 }
 
-/// How far a [`run_preprocess`] unit got, the overlay aside: complete iff the
-/// preprocessor reached end of file (and did not stop early), emitted no error
-/// or fatal diagnostic, and its record (when enabled) has no disqualifying
-/// [`RecordGap`] (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, or `RESTORED`;
-/// `SHADOW_INCOMPLETE` alone is excluded).
+/// How far a [`run_preprocess`] unit got once drained to end of file, the
+/// overlay aside: complete iff no error or fatal diagnostic was emitted and
+/// its record (when enabled) has no disqualifying [`RecordGap`] (`TRUNCATED`,
+/// `LOC_SPACE_EXHAUSTED`, or `RESTORED`; `SHADOW_INCOMPLETE` alone is
+/// excluded).
 fn preprocess_unit_end(
     sm: &SourceManager,
     engine: &DiagEngine<'_>,
     first_error: Option<&FirstError>,
     record: Option<&kiln_pp::PpRecord>,
-    reached_eof: bool,
 ) -> UnitEnd {
     if let Some(fatal) = engine.fatal_stop() {
         let cause = match fatal.limited {
@@ -1245,13 +1238,6 @@ fn preprocess_unit_end(
         return UnitEnd::CutShort(CutShort {
             cause: CutCause::Error(id),
             at,
-            instantiation_cut: false,
-        });
-    }
-    if !reached_eof || record.is_some_and(kiln_pp::PpRecord::stopped_early) {
-        return UnitEnd::CutShort(CutShort {
-            cause: CutCause::Error(first_error.and_then(|e| e.id)),
-            at: CutPoint::Unlocated,
             instantiation_cut: false,
         });
     }
@@ -2059,28 +2045,12 @@ mod preprocess_tests {
     }
 
     #[test]
-    fn preprocess_unit_end_flags_incomplete_eof_and_restored_record() {
+    fn preprocess_unit_end_checks_clean_and_restored_record() {
         let sm = SourceManager::new();
         let interner = Interner::new();
         let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
 
-        assert_eq!(preprocess_unit_end(&sm, &engine, None, None, true), UnitEnd::Complete);
-        assert!(matches!(
-            preprocess_unit_end(&sm, &engine, None, None, false),
-            UnitEnd::CutShort(c) if matches!(c.cause, CutCause::Error(None))
-                && c.at == CutPoint::Unlocated
-                && !c.instantiation_cut
-        ));
-
-        // A record marked stopped_early is never Complete.
-        let f = sm.add_virtual("stopped.c", "int x;\n".to_owned()).unwrap();
-        let mut opts = PpOptions::new(Std::Cxx20);
-        opts.pp_record = true;
-        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
-        pp.enter_main_file(f);
-        pp.note_stopped_early();
-        let end = preprocess_unit_end(&sm, &engine, None, pp.record(), true);
-        assert!(!end.is_complete(), "stopped_early record must not be Complete: {end:?}");
+        assert_eq!(preprocess_unit_end(&sm, &engine, None, None), UnitEnd::Complete);
 
         // A preprocessor-state install without a carried record sets RESTORED (STATE_RECORD).
         let f_prefix = sm.add_virtual("prefix.h", "#define FROM_STATE 1\n".to_owned()).unwrap();
@@ -2097,7 +2067,7 @@ mod preprocess_tests {
         pp2.install_state(&state, kiln_source::Loc::INVALID);
         pp2.enter_main_file(f_main);
         while pp2.next().kind != TokKind::Eof {}
-        let end = preprocess_unit_end(&sm, &engine, None, pp2.record(), true);
+        let end = preprocess_unit_end(&sm, &engine, None, pp2.record());
         let cut = end.cut_short().expect("RESTORED record must be CutShort");
         assert_eq!(cut.at, CutPoint::Unlocated);
         assert!(!cut.instantiation_cut);

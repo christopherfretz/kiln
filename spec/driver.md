@@ -2606,6 +2606,7 @@ is created):
 | Zero inputs, two or more inputs, `-` (standard input), or plain assembly (`.s`, `-x assembler`) | `Err(FrontEndError::NotOneInput)` |
 | Invalid `options.working_directory` or unreadable `@file` | `Err(FrontEndError::WorkingDirectory { .. })` / `Err(FrontEndError::ResponseFile(..))` |
 | `-verify`, `-include-pch` (written or from PCH probe), or driver/input errors (such as a missing input file) | `Ok(report)` with `UnitEnd::NotParsed` (`into_value()` returns `Err(Withheld::NotParsed)`) |
+| Module-file input (`.pcm`) | `Ok(report)` with `UnitEnd::NotParsed` and `drv_preprocessed_input_unused` warning only (0 errors; `into_value()` returns `Err(Withheld::NotParsed)`) |
 
 Eligible single inputs are C, C++ (including headers, `.h` / `.hpp` /
 `-x c-header` / `-x c++-header`), and assembler-with-cpp (`.S`, `.sx`,
