@@ -2795,8 +2795,8 @@ type LambdaBodyNodes = Vec<(kiln_ast::expr::ExprKind, Option<String>, bool)>;
 struct LambdaCase {
     /// Their `LambdaId`s, in order: the written one is the first.
     ids: Vec<kiln_ast::ids::LambdaId>,
-    /// How many of them a pack-length probe abandoned: no body, no
-    /// `LambdaExpr`, an invalid closure.
+    /// How many of them the pack-length probe or the length sweep
+    /// abandoned: no body, no `LambdaExpr`, an invalid closure.
     abandoned: usize,
     /// The nodes of each instantiated call operator body: per rebuilt
     /// closure, its call operator's, then each specialization's of a
@@ -3021,9 +3021,9 @@ fn check_lambda_bodies(
         let mut abandoned = 0;
         for &l in &ls[1..] {
             let data = ast.exprs.lambdas.get(l);
-            // A closure a pack-length probe started and abandoned (the
-            // probe stops at the first pack it reaches, here inside the
-            // body): no body, no lambda-expression, an invalid closure.
+            // A closure the pack-length probe or the length sweep for an
+            // empty pack started and abandoned: no body, no
+            // lambda-expression, an invalid closure.
             if data.body.is_none() {
                 abandoned += 1;
                 assert!(!lambda_exprs.contains_key(&l), "{label}: an abandoned lambda's node");
@@ -3371,8 +3371,13 @@ fn instantiated_lambda_bodies_keep_pattern_written_extents() {
 /// lambda body (`d_*`), a generic lambda with its own pack, called with 0
 /// and 2 arguments, in a function template and in a member function of a
 /// class template, and one expanding the enclosing pack and its own (`e_*`),
-/// a lambda in an expansion pattern in a generic lambda (`f_*`), and one in
-/// a discarded `if constexpr` branch in an expansion pattern (`g_disc`).
+/// a lambda in an expansion pattern in a generic lambda (`f_*`), one in
+/// a discarded `if constexpr` branch in an expansion pattern (`g_disc`),
+/// and the capture forms of a lambda in an expansion pattern (`n_*`): an
+/// init-capture of the element by value and by reference, a capture of the
+/// element by copy and by reference, an init-capture pack, the capture
+/// defaults `&` and `=`, a generic lambda without and with an
+/// init-capture, and `this` and `*this` in a member function template.
 const PACK_LAMBDA_TEMPLATES: &str = r"
 int g(int, int);
 int g3(...);
@@ -3424,6 +3429,20 @@ template <class... T> int g_disc(T... ts) {
     }
   }(ts)...);
 }
+template <class... T> int n_init(T... ts) { return k(h1(ts, [x = ts](int a) { return g(a, x); })...); }
+template <class... T> int n_rinit(T... ts) { return k(h1(ts, [&x = ts](int a) { return g(a, x); })...); }
+template <class... T> int n_copy(T... ts) { return k(h1(ts, [ts](int a) { return g(a, ts); })...); }
+template <class... T> int n_ref(T... ts) { return k(h1(ts, [&ts](int a) { return g(a, ts); })...); }
+template <class... T> int n_pack(T... ts) { return k(h1(ts, [...xs = ts](int a) { return g3(a, xs...); })...); }
+template <class... T> int n_dref(T... ts) { return k(h1(ts, [&](int a) { return g(a, ts); })...); }
+template <class... T> int n_dcopy(T... ts) { return k(h1(ts, [=](int a) { return g(a, ts); })...); }
+template <class... T> int n_gen(T... ts) { return k(h1(ts, [](auto a) { return g(a, a); })...); }
+template <class... T> int n_ginit(T... ts) { return k(h1(ts, [x = ts](auto a) { return g(a, x); })...); }
+struct M {
+  int v;
+  template <class... T> int n_this(T... ts) { return k(h1(ts, [this](int a) { return g(a, v); })...); }
+  template <class... T> int n_sthis(T... ts) { return k(h1(ts, [*this](int a) { return g(a, v); })...); }
+};
 ";
 
 /// The uses of [`PACK_LAMBDA_TEMPLATES`] with 0, 1 and 3 pack elements
@@ -3433,7 +3452,9 @@ const PACK_LAMBDA_USES: [(usize, &str); 3] = [
         0,
         "int u() {
   return a_call() + b_call() + c_copy() + c_ref() + c_init() + d_fold() + e_fn(1)
-         + E<int>().m(1) + e_both() + f_outer() + f_own() + g_disc();
+         + E<int>().m(1) + e_both() + f_outer() + f_own() + g_disc() + n_init() + n_rinit()
+         + n_copy() + n_ref() + n_pack() + n_dref() + n_dcopy() + n_gen() + n_ginit()
+         + M{1}.n_this() + M{1}.n_sthis();
 }
 ",
     ),
@@ -3442,7 +3463,8 @@ const PACK_LAMBDA_USES: [(usize, &str); 3] = [
         "int u() {
   return a_fold(1) + a_call(1) + b_fold(1) + b_call(1) + c_copy(1) + c_ref(1) + c_init(1)
          + d_fold(1) + d_index(1) + e_fn(1) + E<int>().m(1) + e_both(1) + f_outer(1) + f_own(1)
-         + g_disc('c');
+         + g_disc('c') + n_init(1) + n_rinit(1) + n_copy(1) + n_ref(1) + n_pack(1) + n_dref(1)
+         + n_dcopy(1) + n_gen(1) + n_ginit(1) + M{1}.n_this(1) + M{1}.n_sthis(1);
 }
 ",
     ),
@@ -3452,7 +3474,10 @@ const PACK_LAMBDA_USES: [(usize, &str); 3] = [
   return a_fold(1, 2, 3) + a_call(1, 2, 3) + b_fold(1, 2, 3) + b_call(1, 2, 3)
          + c_copy(1, 2, 3) + c_ref(1, 2, 3) + c_init(1, 2, 3) + d_fold(1, 2, 3)
          + d_index(1, 2, 3) + e_fn(1) + E<int>().m(1) + e_both(1, 2, 3) + f_outer(1, 2, 3)
-         + f_own(1, 2, 3) + g_disc(1, 'c', 2);
+         + f_own(1, 2, 3) + g_disc(1, 'c', 2) + n_init(1, 2, 3) + n_rinit(1, 2, 3)
+         + n_copy(1, 2, 3) + n_ref(1, 2, 3) + n_pack(1, 2, 3) + n_dref(1, 2, 3)
+         + n_dcopy(1, 2, 3) + n_gen(1, 2, 3) + n_ginit(1, 2, 3) + M{1}.n_this(1, 2, 3)
+         + M{1}.n_sthis(1, 2, 3);
 }
 ",
     ),
@@ -3499,13 +3524,19 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
             let p = parse_src_with(&format!("{PACK_LAMBDA_TEMPLATES}{uses}"), &opts);
             let lambdas = check_lambda_bodies(&p, opts.odr_uses);
             let case = |line: u32, col: u32| &lambdas[&(line, col)];
-            // `[` -> (`LambdaData`s sharing it, abandoned by a probe, the
+            // `[` -> (`LambdaData`s sharing it, abandoned ones, the
             // `pattern_chain` length of each instantiated call operator
             // body with odr-use recording; without it, the checker holds a
             // chain to a specialization's link to its template).
             let rebuilt = |k: usize| (1 + k, 0, vec![1; k]);
             let once = |chains: Vec<usize>| (2, 0, chains);
             let probes = if n == 0 { 2 } else { 1 };
+            // A lambda in an expansion pattern: one closure per element,
+            // plus the one the length sweep abandons for an empty pack.
+            let swept = |chains: Vec<usize>| {
+                let abandoned = usize::from(n == 0);
+                (1 + n + abandoned, abandoned, chains)
+            };
             let want: Vec<((u32, u32), LambdaCounts)> = vec![
                 // a: one rebuilt closure per element, each with the written
                 // `[` (`a_fold` is used with 1 and 3 elements only).
@@ -3544,6 +3575,24 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
                 // ... the lambda in the discarded branch: only for the
                 // `char` element.
                 ((46, 14), rebuilt(usize::from(n != 0))),
+                // n: one closure per element whatever the capture. For
+                // an empty pack, the length sweep abandons one closure of
+                // the lambdas here that take the element by an
+                // init-capture (`[x = ts]`, `[&x = ts]`, a generic
+                // lambda's) or by a capture default (`[&]`, `[=]`), and
+                // none of those with `[ts]`, `[&ts]`, `[...xs = ts]`, no
+                // capture, `[this]` or `[*this]`.
+                ((52, 61), swept(vec![1; n])),
+                ((53, 62), swept(vec![1; n])),
+                ((54, 61), rebuilt(n)),
+                ((55, 60), rebuilt(n)),
+                ((56, 61), rebuilt(n)),
+                ((57, 61), swept(vec![1; n])),
+                ((58, 62), swept(vec![1; n])),
+                ((59, 60), (1 + n, 0, [1, 2].repeat(n))),
+                ((60, 62), swept([1, 2].repeat(n))),
+                ((63, 63), rebuilt(n)),
+                ((64, 64), rebuilt(n)),
             ];
             assert_eq!(lambdas.len(), want.len(), "{name}: the `[`s");
             let got: Vec<_> = lambdas
@@ -3609,6 +3658,9 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
                     .collect();
                 assert_eq!(kinds, lost, "{name}: {at:?}: lost");
             }
+            // n: an init-capture pack in an expansion pattern captures every
+            // element in each element's closure.
+            assert_eq!(c((56, 61), "xs"), vec![n; n], "{name}: `[...xs = ts]` per element");
             // e: the specialization for 0 arguments has no `as`, the one
             // for 2 has two; `e_both`'s has the enclosing pack's too.
             assert_eq!(c((21, 12), "as"), vec![1, 0, 2], "{name}: `e_fn`");
