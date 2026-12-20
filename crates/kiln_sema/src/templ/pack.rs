@@ -1141,7 +1141,7 @@ impl Substituter<'_, '_, '_> {
         };
         // Gap (spec §7.4): an `IntegerLiteral` of type `size_t` stands
         // for the substituted `SizeOfPackExpr` (its dump differs). It keeps
-        // the pattern's `)` as its closing token: its written extent is
+        // the pattern's `)` as its closing token, so its written extent is
         // the pattern's `sizeof...(P)` (spec/ast.md §21.2).
         let st = self.sema.size_type();
         let lit = self.int_literal(st, len as i128, loc);

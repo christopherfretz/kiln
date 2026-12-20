@@ -8738,7 +8738,12 @@ step adds no extra `ParenExpr` (`p3-alias-guide-constraints.cpp` prints
 ### 7.4 `sizeof...` and pack indexing
 
 **`sizeof...(P)`.** After substitution it is a `SizeOfPackExpr` with the
-length stored. It is not dependent. Its dump matches clang's. A pack
+length stored. It is not dependent. Its dump matches clang's. kiln
+builds an `IntegerLiteral` of type `size_t` holding the length instead, at
+the `sizeof` token, mapped to the pack in `TemplateTables::size_of_pack_origin` (the
+mangling, the dump and the notes read it as `sizeof...(P)`) and keeping
+the pattern's `)` as its `end_loc`, so its written extent is the
+pattern's (spec/ast.md §21.2, WP-5465). A pack
 bound to elements some of which are pack expansions (an alias
 template's `A` := `{int, Ts...}`) has no length yet: the substituted
 expression is the count of the other elements plus `sizeof...` of the

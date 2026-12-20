@@ -26791,17 +26791,35 @@ This section is the promise kiln makes, and where it makes none.
     `t + ... + xs`). An empty unary fold over `&&`, `||` or `,`
     synthesizes `true`, `false` or `void()` at the `...` token, whose
     extent is `...` (as clang).
-  - *Known gaps* (WP-5465): two rebuilt nodes do not keep their pattern
-    node's written extent yet. An instantiated `sizeof...(pack)` (the
-    `IntegerLiteral` of spec/sema-templates.md §7.4) has the extent of
-    its `sizeof` token only. An instantiated pack index `pack...[i]` (the
-    selected element: a `DeclRefExpr` to an element of a function
-    parameter pack, or the `SubstNonTypeTemplateParmExpr` of a non-type
-    template parameter pack) has the extent of the pack's name, and a
-    parent that ends with it ends there too: `a + ts...[0]` has the
-    extent `a + ts` (`xs...[0] * 2`, which does not end with it, is
-    whole). Both hold in a lambda body as anywhere else; WP-5465 gives
-    them the pattern's extents.
+  - *`sizeof...` and pack indexes* (WP-5465): the node standing for a
+    substituted `sizeof...(pack)` or `pack...[i]` has the pattern node's
+    written extent, though it is of another kind, and so has every parent
+    (a conversion, an operator, a call, the statement), in a lambda body
+    as anywhere else. An instantiated `sizeof...(pack)` is an
+    `IntegerLiteral` (spec/sema-templates.md §7.4) at the `sizeof` token:
+    `size_of_pack` stores the pattern's `)` as its `end_loc`, and the walk
+    ends a literal in `TemplateTables::size_of_pack_origin` there (it is
+    `sizeof...(ts)`, not `sizeof`; `Ast::end_loc` gives the `)` too, as
+    clang's `SizeOfPackExpr`). An instantiated pack index is the selected
+    element itself (a `DeclRefExpr` to an element of a function parameter,
+    captured, init-capture or structured binding pack, or the
+    `SubstNonTypeTemplateParmExpr` of a non-type template parameter pack):
+    the walk takes its first and last token from the pack index it maps to
+    in `TemplateTables::pack_index_origin` (`ts...[0]`, and `a + ts...[0]`
+    for its parent, not `a + ts`). The element is built for that pack
+    index alone, at the pack's name, so two uses of one element
+    (`ts...[0] + ts...[0]`) are two nodes, each with its own extent; only
+    a node at its pack index's location other than that pack index's own
+    pack follows the map, and a pattern node is never in it. What is
+    inside the element keeps its own extent (a non-type element's value is
+    at the parameter's name, `xs`, as clang's). A pack index whose index
+    stays value-dependent after an outer substitution (a member template
+    of a class template) keeps a `PackIndexingExpr` over a
+    `FunctionParmPackExpr` / `SubstNonTypeTemplateParmPackExpr`, which
+    begins at its own location, the pack's name. The map is carried by
+    the PCH snapshot; a module image holds no pack-index pattern (a unit
+    with one is replayed), and carries the literal's `end_loc` as any
+    other.
   - *Nothing-written and implicit nodes*: implicit conversions,
     temporaries, default arguments (`CXXDefaultArgExpr`), implicit
     lambda capture initializers, compiler-synthesized operator and
@@ -27023,6 +27041,7 @@ a valid file range by construction (`ExprExtents::written_range`).
 `a_rebuilt_call_keeps_the_written_extent_not_the_loc`,
 `instantiated_pack_lambda_bodies_keep_pattern_written_extents`,
 `known_gap_wp5465_sizeof_pack_and_pack_index_extents`,
+`instantiated_sizeof_and_pack_index_keep_pattern_written_extents`,
 `inherited_specialization_default_keeps_its_pattern_extent`,
 `dependent_construct_instantiations_keep_extents`,
 `rewritten_comparison_semantic_forms_cover_written_extent`,
@@ -27030,9 +27049,11 @@ a valid file range by construction (`ExprExtents::written_range`).
 macro cases: an argument, a whole invocation, a part of a body, a
 pasted token), `tests/conformance/class.compare/rewritten-extents.cpp`,
 `crates/kiln_driver/src/snap_tests.rs`
-(`dependent_construct_paren_extent_pch_round_trip`),
+(`dependent_construct_paren_extent_pch_round_trip`,
+`sizeof_pack_and_pack_index_extent_pch_round_trip`),
 `crates/kiln_driver/tests/front_end.rs`
-(`dependent_construct_paren_extent_bmi_round_trip`),
+(`dependent_construct_paren_extent_bmi_round_trip`,
+`sizeof_pack_extent_bmi_round_trip`),
 `tests/conformance/expr.type.conv/dependent-paren-list-aggregate-run.cpp`,
 `crates/kiln_parse/tests/extent_scaling.rs`
 (`left_deep_add_chain`, `right_deep_assign_chain`,
