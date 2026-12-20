@@ -2804,6 +2804,104 @@ fn dependent_construct_paren_extent_bmi_round_trip() {
     );
 }
 
+/// WP-5465: an instantiated `sizeof...(ts)` (an `IntegerLiteral`) keeps its
+/// pattern's written extent, `)` included, in an importer of a C++20 module
+/// declaration image holding the template and a use of it, for every
+/// specialization the importer has (spec/ast.md §21.2; the literal's closing
+/// token is its cold `end_loc`, which the image carries).
+#[test]
+fn sizeof_pack_extent_bmi_round_trip() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let s = Scratch::new("sizeof-pack-bmi");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let mod_src = s.write(
+        "m.cppm",
+        b"export module m;\n\
+          export template <class... T> int cnt(T... ts) { return 1 + sizeof...(ts); }\n\
+          export inline int two() { return cnt(1, 2); }\n",
+    );
+    let pcm = s.path("m.pcm");
+    let build_mod = Command::new(&kilnpp)
+        .args([
+            "-v",
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .expect("build pcm");
+    let build_mod_err = String::from_utf8_lossy(&build_mod.stderr);
+    assert!(build_mod.status.success(), "pcm build failed: {build_mod_err}");
+    assert!(
+        build_mod_err.contains("with a declaration image of "),
+        "no declaration image written: {build_mod_err}"
+    );
+    let use_mod =
+        s.write("use_mod.cpp", b"import m;\nint main() { return two() + cnt(1, 2) - 6; }\n");
+    let mod_flag = format!("-fmodule-file=m={pcm}");
+    let import_mod = Command::new(&kilnpp)
+        .args(["-v", "-std=c++20", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod])
+        .output()
+        .expect("import pcm");
+    let import_mod_err = String::from_utf8_lossy(&import_mod.stderr);
+    assert!(import_mod.status.success(), "pcm import failed: {import_mod_err}");
+    assert!(
+        import_mod_err.contains("imported 'm' from its declaration image"),
+        "did not import from declaration image: {import_mod_err}"
+    );
+    let res = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++20", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod]),
+        quiet(),
+        |fe| {
+            let tmpl = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    fe.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                        && fe
+                            .ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|sym| fe.ast.symbols().as_str(sym) == "cnt")
+                })
+                .expect("imported cnt template");
+            let specs = fe.ast.templates.specs_of(tmpl).to_vec();
+            specs.into_iter().map(|d| body_extent_texts(fe, d)).collect::<Vec<_>>()
+        },
+    )
+    .unwrap();
+    assert_eq!(res.errors, 0, "{:?}", res.first_error);
+    let specs = res.value.expect("spec nodes");
+    assert!(!specs.is_empty(), "no specialization of cnt");
+    for nodes in specs {
+        for (kind, text) in [
+            (ExprKind::IntegerLiteral, "sizeof...(ts)"),
+            (ExprKind::BinaryOperator, "1 + sizeof...(ts)"),
+            (ExprKind::ImplicitCastExpr, "1 + sizeof...(ts)"),
+        ] {
+            assert!(
+                nodes.iter().any(|(k, t)| *k == kind && t.as_deref() == Some(text)),
+                "missing {kind:?} `{text}` in {nodes:?}"
+            );
+        }
+        assert!(
+            nodes.iter().all(|(_, t)| t.as_deref() != Some("sizeof")),
+            "a cut `sizeof` in {nodes:?}"
+        );
+    }
+}
+
 /// WP-3716: concatenated string literal token locations survive PCH snapshots
 /// (`-fkiln-pch-snapshot=check` compares restored vs replayed state and
 /// `-fkiln-memory-report` confirms `cold.string_token_locs` entries survive).

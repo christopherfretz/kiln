@@ -2808,7 +2808,7 @@ struct LambdaCase {
     /// Per body (the same order), the written pattern nodes it has no
     /// node for, as `kind text` (a statement: `kind`).
     lost: Vec<Vec<String>>,
-    /// Per body (the same order), the KNOWN GAP (WP-5465) nodes
+    /// Per body (the same order), the nodes of the gap WP-5465 closed
     /// ([`known_gap_wp5465`]): each rebuilt node with a gap extent, as
     /// `kind text`, then each pattern node with no node of its extent, as
     /// `lost kind text`.
@@ -2862,48 +2862,30 @@ fn pack_rule(ast: &kiln_ast::Ast, tree: &WrittenExtents<'_>, body: kiln_ast::Stm
     (exprs, stmts, folds)
 }
 
-/// KNOWN GAP (WP-5465): what [`known_gap_wp5465`] finds today for one
-/// `int(sizeof...(ts))`: the rebuilt literal and its conversion span
-/// `sizeof`; no node spans `sizeof...(ts)`. WP-5465 empties it.
-const KNOWN_GAP_WP5465_SIZEOF: &[&str] = &[
-    "ImplicitCastExpr sizeof",
-    "IntegerLiteral sizeof",
-    "lost ImplicitCastExpr sizeof...(ts)",
-    "lost SizeOfPackExpr sizeof...(ts)",
-];
+/// What [`known_gap_wp5465`] finds for one `int(sizeof...(ts))`: nothing.
+/// Before WP-5465 the rebuilt literal and its conversion spanned `sizeof`
+/// and no node spanned `sizeof...(ts)`; they now have its extent.
+const KNOWN_GAP_WP5465_SIZEOF: &[&str] = &[];
 
-/// KNOWN GAP (WP-5465): what [`known_gap_wp5465`] finds today for one
-/// `a + ts...[0]` (`ts` a function parameter pack): the element spans `ts`
-/// and cuts its parent to `a + ts`. WP-5465 empties it.
-const KNOWN_GAP_WP5465_PACK_INDEX: &[&str] = &[
-    "BinaryOperator a + ts",
-    "ImplicitCastExpr ts",
-    "DeclRefExpr ts",
-    "lost BinaryOperator a + ts...[0]",
-    "lost PackIndexingExpr ts...[0]",
-];
+/// What [`known_gap_wp5465`] finds for one `a + ts...[0]` (`ts` a function
+/// parameter pack): nothing. Before WP-5465 the element spanned `ts` and cut
+/// its parent to `a + ts`; they now have `ts...[0]` and `a + ts...[0]`.
+const KNOWN_GAP_WP5465_PACK_INDEX: &[&str] = &[];
 
-/// KNOWN GAP (WP-5465): [`KNOWN_GAP_WP5465_PACK_INDEX`] for a pack index of
-/// a non-type template parameter pack, `a + xs...[0]`: the element is the
-/// substituted parameter, spanning `xs`. WP-5465 empties it.
-const KNOWN_GAP_WP5465_NTTP_PACK_INDEX: &[&str] = &[
-    "BinaryOperator a + xs",
-    "SubstNonTypeTemplateParmExpr xs",
-    "IntegerLiteral xs",
-    "lost BinaryOperator a + xs...[0]",
-    "lost PackIndexingExpr xs...[0]",
-];
+/// [`KNOWN_GAP_WP5465_PACK_INDEX`] for a pack index of a non-type template
+/// parameter pack, `a + xs...[0]`: nothing. Before WP-5465 the element (the
+/// substituted parameter) spanned `xs`.
+const KNOWN_GAP_WP5465_NTTP_PACK_INDEX: &[&str] = &[];
 
-/// KNOWN GAP (WP-5465), spec/ast.md §21.2: the extents of two kinds of
-/// rebuilt node differ from their pattern node's today. An instantiated
-/// `sizeof...(pack)` (an `IntegerLiteral`, with its implicit conversion)
-/// has the extent of its `sizeof` token only; an instantiated pack index
-/// (`ts...[0]`, the selected element, of a function parameter pack or of a
-/// non-type template parameter pack) has the extent of the pack's name,
-/// and so does the end of every parent that ends with it (`a + ts...[0]` is
-/// `a + ts`). For the pattern nodes
-/// `pat_nodes`: the extents those rebuilt nodes have, and the pattern nodes
-/// they stand for. WP-5465 gives them the pattern's extents.
+/// The extents of the gap WP-5465 closed (spec/ast.md §21.2): before it, an
+/// instantiated `sizeof...(pack)` (an `IntegerLiteral`, with its implicit
+/// conversion) had the extent of its `sizeof` token only, and an
+/// instantiated pack index (`ts...[0]`, the selected element, of a function
+/// parameter pack or of a non-type template parameter pack) the extent of
+/// the pack's name, as had the end of every parent ending with it
+/// (`a + ts...[0]` was `a + ts`). For the pattern nodes `pat_nodes`: those
+/// extents, and the pattern nodes they stood for; a rebuilt node with one
+/// is listed as a gap, which the callers pin as none.
 fn known_gap_wp5465(
     ast: &kiln_ast::Ast,
     tree: &WrittenExtents<'_>,
@@ -3621,8 +3603,9 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
                 .collect();
             assert_eq!(got, want, "{name}: LambdaDatas, abandoned, chains by `[`");
 
-            // KNOWN GAP (WP-5465): `d_fold`'s `sizeof...(ts)` and
-            // `d_index`'s `ts...[0]`; no other node of a lambda body.
+            // `d_fold`'s `sizeof...(ts)` and `d_index`'s `ts...[0]` have
+            // their pattern's extents (no gap since WP-5465), as every
+            // other node of a lambda body.
             for (&k, c) in &lambdas {
                 let pin = match k {
                     (15, 16) => KNOWN_GAP_WP5465_SIZEOF,
@@ -3704,10 +3687,11 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
     }
 }
 
-/// KNOWN GAP (WP-5465) without a lambda: the specializations of function
-/// templates with `sizeof...` of a function parameter pack and of a type
-/// pack, and with a pack index of a function parameter pack and of a
-/// non-type template parameter pack, have the [`known_gap_wp5465`] extents.
+/// Without a lambda: the specializations of function templates with
+/// `sizeof...` of a function parameter pack and of a type pack, and with a
+/// pack index of a function parameter pack and of a non-type template
+/// parameter pack, have none of the [`known_gap_wp5465`] extents and lose
+/// no pattern node (WP-5465 closed the gap).
 #[test]
 fn known_gap_wp5465_sizeof_pack_and_pack_index_extents() {
     use kiln_ast::decl::DeclKind;
@@ -3738,7 +3722,16 @@ int u() { return f(1, 2) + p(1, 2, 3) + q<4, 5>(1); }
         let pat = ast.template_info(t).and_then(|i| i.pattern).expect("pattern");
         let [spec] = ast.templates.specs_of(t)[..] else { panic!("one specialization") };
         let pat_nodes = body_exprs(ast, body(pat));
-        let pat_extents: Vec<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        let mut pat_extents: Vec<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        // A pack index's pack (not among its children): the value of a
+        // non-type pack's element is at the parameter's name (`xs`).
+        pat_extents.extend(
+            pat_nodes
+                .iter()
+                .filter(|&&e| ast.exprs.get(e).kind() == kiln_ast::expr::ExprKind::PackIndexingExpr)
+                .filter_map(|&e| kiln_ast::ExprId::try_new(ast.exprs.get(e).a()))
+                .filter_map(|x| tree.get(x)),
+        );
         let (gap_extents, gap_nodes) = known_gap_wp5465(ast, &tree, &pat_nodes);
         let mut gaps = Vec::new();
         let mut seen = Vec::new();
@@ -3768,7 +3761,7 @@ int u() { return f(1, 2) + p(1, 2, 3) + q<4, 5>(1); }
     got[0].sort();
     let pin = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let want = [f_want, pin(KNOWN_GAP_WP5465_PACK_INDEX), pin(KNOWN_GAP_WP5465_NTTP_PACK_INDEX)];
-    assert_eq!(got, want, "KNOWN GAP (WP-5465): `f`, `p`, `q`");
+    assert_eq!(got, want, "WP-5465: `f`, `p`, `q`");
 }
 
 /// WP-5461: spec/ast.md §21.2 *Rebuilt nodes*. A rebuilt call keeps the
@@ -3811,5 +3804,484 @@ fn a_rebuilt_call_keeps_the_written_extent_not_the_loc() {
     for e in [parsed, rebuilt] {
         let (first, last) = tree.get(e).expect("written extent");
         assert_eq!((lc(first), lc(last)), ((2, 45), (2, 51)), "the written extent `g(a, b)`");
+    }
+}
+
+/// WP-5465: `sizeof...` and pack indexes in instantiated code, one shape
+/// per template: `sizeof...` of a function parameter pack, a type pack, a
+/// non-type pack, a captured pack and an init-capture pack (`s_fp` ..
+/// `s_init`); in a member function, a default member initializer and a
+/// default argument of a class template (`SC`), in a generic lambda's
+/// specialization (`s_gl`), in a requires-clause and an `if constexpr`
+/// condition (`s_rq`), in a variable template's and an alias template's
+/// initializer (`s_vt`, `s_al`), in an expansion pattern (`s_ex`) and in a
+/// member template of a class template, substituted in two steps (`SQ`).
+/// A pack index of a function parameter pack, index 0 and last (`p_fp`), of
+/// a pack captured by copy and by reference (`p_cap`), of an init-capture
+/// pack (`p_init`), of a structured binding pack (`p_sb`), of a non-type
+/// pack (`p_nt`), with a dependent index (`p_di`), two uses of one element
+/// (`p_two`), as an lvalue (`p_lv`), as a call argument (`p_arg`), as a
+/// fold's operand (`p_fold`), in an expansion pattern (`p_ex`) and in a
+/// member template substituted in two steps (`PQ`: its pack index is over a
+/// `DeclRefExpr` at every stage). A pack index kept by an outer substitution
+/// (its index depends on a generic lambda's parameter), over a function
+/// parameter pack (`k_fp`) and over a non-type pack (`k_nt`).
+const PACK_SIZE_INDEX: &str = r"
+int g(int);
+int k(...);
+struct P { int a, b, c; };
+template <class... T> int s_fp(T... ts) { return 11 + sizeof...(ts); }
+template <class... T> int s_ty() { return 12 + sizeof...(T); }
+template <int... N> int s_nt() { return 13 + sizeof...(N); }
+template <class... T> int s_cap(T... ts) { return [ts...] { return 14 + sizeof...(ts); }(); }
+template <class... T> int s_init(T... ts) { return [... xs = ts] { return 15 + sizeof...(xs); }(); }
+template <class... T> struct SC {
+  int d = 16 + sizeof...(T);
+  int m() { return 17 + sizeof...(T); }
+  static int da(int a = 18 + sizeof...(T)) { return a; }
+};
+template <class... T> int s_gl() {
+  auto l = [](auto... as) { return 19 + sizeof...(as) + sizeof...(T); };
+  return l(1, 2);
+}
+template <class... T> requires (20 + sizeof...(T) > 0) int s_rq() {
+  if constexpr (21 + sizeof...(T) > 22) { return 1; } else { return 2; }
+}
+template <class... T> constexpr int s_vt = 23 + sizeof...(T);
+template <class... T> using s_al = int[24 + sizeof...(T)];
+template <class... T> int s_ex(T... ts) { return k((25 + sizeof...(ts) + ts)...); }
+template <class... T> struct SQ {
+  template <class... U> static int m(U...) { return 26 + sizeof...(T) + sizeof...(U); }
+};
+template <class... T> int p_fp(T... ts) { return (31 + ts...[0]) * (32 + ts...[sizeof...(T) - 1]); }
+template <class... T> int p_cap(T... ts) {
+  return [ts...](int a) { return a + 33 * ts...[0]; }(1) + [&](int a) { return a + 34 * ts...[1]; }(1);
+}
+template <class... T> int p_init(T... ts) { return [... xs = ts](int a) { return a + 35 * xs...[0]; }(1); }
+template <class T> int p_sb(T t) {
+  auto [... xs] = t;
+  return 36 + xs...[2];
+}
+template <int... N> int p_nt(int a) { return a + 37 * N...[0]; }
+template <int I, class... T> int p_di(T... ts) { return 38 + ts...[I]; }
+template <class... T> int p_two(T... ts) { return ts...[0] + ts...[0]; }
+template <class... T> void p_lv(T... ts) { ts...[0] = 39; }
+template <class... T> int p_arg(T... ts) { return g(ts...[1]); }
+template <class... T> int p_fold(T... ts) { return (ts + ... + ts...[0]); }
+template <class... T> int p_ex(T... ts) { return k((40 + ts...[0] + ts)...); }
+template <class... T> struct PQ {
+  template <int I> static int m(T... ts) { return 41 + ts...[I]; }
+};
+template <int V> struct IC { static constexpr int value = V; };
+template <class... T> int k_fp(T... ts) {
+  return [&](auto I) { return 42 + ts...[decltype(I)::value]; }(IC<1>{});
+}
+template <int... N> int k_nt() { return [](auto I) { return 43 + N...[decltype(I)::value]; }(IC<0>{}); }
+int u() {
+  SC<int, int> sc;
+  s_al<int> arr;
+  p_lv(1);
+  return s_fp(1, 2) + s_ty<int>() + s_nt<1, 2, 3>() + s_cap(1, 2) + s_init(1) + sc.d + sc.m()
+         + SC<int>::da() + s_gl<int>() + s_rq<int>() + s_vt<int, long> + int(sizeof(arr))
+         + s_ex(1, 2) + SQ<int, int>::m(1) + p_fp(1, 2, 3) + p_cap(1, 2) + p_init(1)
+         + p_sb(P{1, 2, 3}) + p_nt<4, 5>(1) + p_di<1>(1, 2) + p_two(1) + p_arg(1, 2)
+         + p_fold(1, 2) + p_ex(1, 2) + PQ<int, int>::m<1>(1, 2) + k_fp(1, 2) + k_nt<4, 5>();
+}
+";
+
+/// One parse of [`PACK_SIZE_INDEX`]: the substituted nodes (a pack
+/// index's selected element, a `sizeof...`'s literal) and every expression
+/// above one, as `(id, kind, text)`; every other expression; the
+/// statements as `(kind, text)`.
+struct PackSizeIndexNodes {
+    made: Vec<(kiln_ast::ExprId, String, Option<String>)>,
+    others: Vec<(kiln_ast::ExprId, String, Option<String>)>,
+    stmts: Vec<(String, Option<String>)>,
+    /// Each pack index an outer substitution kept (its index still
+    /// dependent): its pack's kind, its text, and its parents' texts.
+    kept: Vec<(String, Option<String>, Vec<Option<String>>)>,
+}
+
+/// Parses [`PACK_SIZE_INDEX`] with `opts` and checks spec/ast.md §21.2 for
+/// the substituted nodes, through `WrittenExtents::get` and
+/// `ExprExtents::written_extent` alike (which agree on every node): the
+/// element a pack index selected has its pack index's extent, the literal a
+/// `sizeof...` became has its `SizeOfPackExpr`'s; every expression above
+/// one has an extent, and it is the extent of an expression above none (a
+/// pattern node's; a fold's combination: the fold's first operand .. last
+/// operand); and no node of a body still holding a `sizeof...` or a pack
+/// index (a pattern) is a substituted one (none is shared).
+#[allow(clippy::too_many_lines, reason = "one check per clause of the rule")]
+fn check_pack_size_index(name: &str, opts: &ParseOptions) -> PackSizeIndexNodes {
+    use kiln_ast::expr::ExprKind;
+    use kiln_source::fx::{FxHashMap, FxHashSet};
+    let p = parse_src_with(PACK_SIZE_INDEX, opts);
+    let ast = &p.tu.ast;
+    let tree = WrittenExtents::new(ast);
+    let client = ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(opts.std));
+    let stmt_client =
+        kiln_parse::StmtExtents::new(ast, &p.sm, &p.interner, LexOptions::new(opts.std));
+    let text = |e: kiln_ast::ExprId| -> Option<String> {
+        let (f, b, end) = client.written_range(e)?;
+        Some(p.sm.text(f)[b as usize..end as usize].to_owned())
+    };
+    let all: Vec<_> =
+        (1..=ast.exprs.len()).map(|i| kiln_ast::ExprId::new(u32::try_from(i).unwrap())).collect();
+    let written: FxHashSet<_> = written_exprs(ast).into_iter().collect();
+    let mut problems = Vec::new();
+    let mut parents: FxHashMap<kiln_ast::ExprId, Vec<kiln_ast::ExprId>> = FxHashMap::default();
+    let mut kids = Vec::new();
+    for &e in &all {
+        if client.written_extent(e) != tree.get(e) {
+            problems.push(format!(
+                "{:?} {:?}: the two views differ",
+                ast.exprs.get(e).kind(),
+                text(e)
+            ));
+        }
+        kids.clear();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+        for &c in &kids {
+            parents.entry(c).or_default().push(e);
+        }
+    }
+    // The substituted nodes, and every expression above one.
+    let keys: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|&e| {
+            ast.templates.pack_index_origin.contains(e)
+                || (ast.exprs.get(e).kind() == ExprKind::IntegerLiteral
+                    && ast.templates.size_of_pack_origin.contains(e))
+        })
+        .collect();
+    let mut made: FxHashSet<_> = FxHashSet::default();
+    let mut stack = keys.clone();
+    while let Some(e) = stack.pop() {
+        if made.insert(e) {
+            stack.extend(parents.get(&e).into_iter().flatten().copied());
+        }
+    }
+    // The extents of the expressions above none, and of each fold's
+    // combinations.
+    let mut allowed = FxHashSet::default();
+    for &e in all.iter().filter(|e| !made.contains(e)) {
+        allowed.extend(tree.get(e));
+        if ast.exprs.get(e).kind() == ExprKind::CXXFoldExpr {
+            let ext: Vec<_> =
+                ast.exprs.children(e, &ast.lists).iter().filter_map(|&c| tree.get(c)).collect();
+            if let (Some(b), Some(l)) =
+                (ext.iter().map(|x| x.0).min(), ext.iter().map(|x| x.1).max())
+            {
+                allowed.insert((b, l));
+            }
+        }
+    }
+    for &e in &made {
+        let n = ast.exprs.get(e);
+        match tree.get(e) {
+            Some(x) if !allowed.contains(&x) => {
+                problems.push(format!("{:?} {:?}: not a pattern node's extent", n.kind(), text(e)));
+            }
+            // A default argument or member initializer at its use: nothing
+            // written there.
+            None if !matches!(
+                n.kind(),
+                ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr
+            ) =>
+            {
+                problems.push(format!("{:?} at {:?}: no extent", n.kind(), p.sm.line_col(n.loc())));
+            }
+            _ => {}
+        }
+    }
+    for &e in &keys {
+        let ext = tree.get(e);
+        if let Some(&o) = ast.templates.pack_index_origin.get(e) {
+            // The element: its pack index's extent.
+            if ext.is_none() || ext != tree.get(o) {
+                problems.push(format!("element {:?}: its pack index is {:?}", text(e), text(o)));
+            }
+        } else {
+            // The literal: its `SizeOfPackExpr`'s (each at its `sizeof`).
+            let at = ast.exprs.get(e).loc();
+            let pattern: Vec<_> = all
+                .iter()
+                .filter(|&&w| {
+                    let n = ast.exprs.get(w);
+                    n.kind() == ExprKind::SizeOfPackExpr && n.loc() == at
+                })
+                .map(|&w| tree.get(w))
+                .collect();
+            if ext.is_none() || pattern.is_empty() || pattern.iter().any(|&x| x != ext) {
+                problems.push(format!("literal {:?}: its `sizeof...` is {pattern:?}", text(e)));
+            }
+        }
+    }
+    // Not shared: a body holding a written `sizeof...` or pack index (a
+    // pattern, not one an instantiation made) holds no substituted node.
+    for i in 1..=ast.decls.len() {
+        let d = kiln_ast::DeclId::new(u32::try_from(i).unwrap());
+        let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
+        let mut nodes = body_exprs(ast, body);
+        // A pack index's pack is not among its children.
+        let packs: Vec<_> = nodes
+            .iter()
+            .filter(|&&e| ast.exprs.get(e).kind() == ExprKind::PackIndexingExpr)
+            .filter_map(|&e| kiln_ast::ExprId::try_new(ast.exprs.get(e).a()))
+            .collect();
+        nodes.extend(packs);
+        let pattern = nodes.iter().any(|&e| {
+            matches!(ast.exprs.get(e).kind(), ExprKind::SizeOfPackExpr | ExprKind::PackIndexingExpr)
+                && written.contains(&e)
+        });
+        for &e in nodes.iter().filter(|_| pattern) {
+            if keys.contains(&e) {
+                problems.push(format!(
+                    "{:?} {:?} of a pattern is substituted",
+                    ast.exprs.get(e).kind(),
+                    text(e)
+                ));
+            }
+        }
+    }
+    let row = |e: kiln_ast::ExprId| (e, format!("{:?}", ast.exprs.get(e).kind()), text(e));
+    // A kept pack index: over a `FunctionParmPackExpr` or a
+    // `SubstNonTypeTemplateParmPackExpr` (spec/ast.md §21.2).
+    let kept = all
+        .iter()
+        .filter(|&&e| ast.exprs.get(e).kind() == ExprKind::PackIndexingExpr)
+        .filter_map(|&e| {
+            let pack = ast.exprs.get(kiln_ast::ExprId::try_new(ast.exprs.get(e).a())?).kind();
+            matches!(
+                pack,
+                ExprKind::FunctionParmPackExpr | ExprKind::SubstNonTypeTemplateParmPackExpr
+            )
+            .then(|| {
+                let ps = parents.get(&e).into_iter().flatten().map(|&x| text(x)).collect();
+                (format!("{pack:?}"), text(e), ps)
+            })
+        })
+        .collect();
+    let mut out = PackSizeIndexNodes {
+        made: made.iter().map(|&e| row(e)).collect(),
+        others: all.iter().filter(|e| !made.contains(e)).map(|&e| row(e)).collect(),
+        stmts: Vec::new(),
+        kept,
+    };
+    for i in 1..=ast.stmts.len() {
+        let s = kiln_ast::StmtId::new(u32::try_from(i).unwrap());
+        let t = stmt_client
+            .written_range(s)
+            .map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned());
+        out.stmts.push((format!("{:?}", ast.stmts.get(s).kind()), t));
+    }
+    assert!(problems.is_empty(), "{name}:\n{}", problems.join("\n"));
+    out
+}
+
+/// WP-5465: spec/ast.md §21.2 *Rebuilt nodes* for a substituted
+/// `sizeof...` (an `IntegerLiteral`) and pack index (the selected element),
+/// in every shape of [`PACK_SIZE_INDEX`] and in the default, odr-use and
+/// written-reference configurations: the node has its pattern node's
+/// written extent (`sizeof...(ts)`, `ts...[0]`), and so has every parent
+/// (conversions, operators, calls, statements); two uses of one element are
+/// two nodes, each with its own extent; the pattern's own nodes keep theirs.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one block of pins per shape")]
+fn instantiated_sizeof_and_pack_index_keep_pattern_written_extents() {
+    let std = kiln_lex::Std::Cxx26;
+    let configs = [
+        ("default", ParseOptions { std, ..ParseOptions::default() }),
+        ("odr-uses", ParseOptions { std, odr_uses: true, ..ParseOptions::default() }),
+        (
+            "written-refs",
+            ParseOptions { std, written_refs: true, odr_uses: true, ..ParseOptions::default() },
+        ),
+    ];
+    for (name, opts) in configs {
+        let n = check_pack_size_index(name, &opts);
+        let made = |kind: &str, t: &str| {
+            n.made.iter().filter(|(_, k, x)| k == kind && x.as_deref() == Some(t)).count()
+        };
+        let has = |kind: &str, t: &str| {
+            assert!(
+                made(kind, t) > 0,
+                "{name}: no instantiated {kind} `{t}`: {:?}",
+                n.made.iter().filter(|(_, k, _)| k == kind).map(|(_, _, x)| x).collect::<Vec<_>>()
+            );
+        };
+        // `sizeof...`: the literal and every parent, per shape.
+        for (pack, c) in [
+            ("ts", 11),
+            ("T", 12),
+            ("N", 13),
+            ("ts", 14),
+            ("xs", 15),
+            ("T", 16),
+            ("T", 17),
+            ("T", 18),
+            ("T", 23),
+            ("T", 24),
+        ] {
+            let lit = format!("sizeof...({pack})");
+            has("IntegerLiteral", &lit);
+            has("BinaryOperator", &format!("{c} + {lit}"));
+        }
+        // ... with an implicit conversion of the sum to `int` (a lambda's
+        // returns the `size_t` sum).
+        for t in [
+            "11 + sizeof...(ts)",
+            "12 + sizeof...(T)",
+            "13 + sizeof...(N)",
+            "16 + sizeof...(T)",
+            "17 + sizeof...(T)",
+            "18 + sizeof...(T)",
+            "23 + sizeof...(T)",
+        ] {
+            has("ImplicitCastExpr", t);
+        }
+        // ... in a generic lambda's specialization, a requires-clause and an
+        // `if constexpr` condition, an expansion pattern (once per element)
+        // and a member template substituted in two steps.
+        has("BinaryOperator", "19 + sizeof...(as)");
+        has("BinaryOperator", "19 + sizeof...(as) + sizeof...(T)");
+        has("IntegerLiteral", "sizeof...(as)");
+        has("BinaryOperator", "21 + sizeof...(T) > 22");
+        has("BinaryOperator", "20 + sizeof...(T) > 0");
+        // (One per element, and one more the pack-length probe may build.)
+        assert!(made("BinaryOperator", "25 + sizeof...(ts)") >= 2, "{name}: `s_ex`");
+        assert!(made("BinaryOperator", "25 + sizeof...(ts) + ts") >= 2, "{name}: `s_ex`");
+        has("BinaryOperator", "26 + sizeof...(T) + sizeof...(U)");
+        has("IntegerLiteral", "sizeof...(U)");
+        // Pack index: the element and every parent, per shape.
+        for (t, parent) in [
+            ("ts...[0]", "31 + ts...[0]"),
+            ("ts...[sizeof...(T) - 1]", "32 + ts...[sizeof...(T) - 1]"),
+            ("ts...[0]", "33 * ts...[0]"),
+            ("ts...[1]", "34 * ts...[1]"),
+            ("xs...[0]", "35 * xs...[0]"),
+            ("xs...[2]", "36 + xs...[2]"),
+            ("N...[0]", "37 * N...[0]"),
+            ("ts...[I]", "38 + ts...[I]"),
+            ("ts...[0]", "ts...[0] + ts...[0]"),
+            ("ts...[0]", "ts...[0] = 39"),
+            ("ts...[1]", "g(ts...[1])"),
+            ("ts...[I]", "41 + ts...[I]"),
+        ] {
+            assert!(
+                n.made.iter().any(|(_, _, x)| x.as_deref() == Some(t)),
+                "{name}: no instantiated `{t}`"
+            );
+            let kinds = ["BinaryOperator", "CallExpr"];
+            assert!(
+                kinds.iter().any(|k| made(k, parent) > 0),
+                "{name}: no instantiated `{parent}`"
+            );
+        }
+        has("BinaryOperator", "(31 + ts...[0]) * (32 + ts...[sizeof...(T) - 1])");
+        has("BinaryOperator", "a + 33 * ts...[0]");
+        has("BinaryOperator", "a + 34 * ts...[1]");
+        has("BinaryOperator", "a + 35 * xs...[0]");
+        has("BinaryOperator", "a + 37 * N...[0]");
+        // ... as a fold's operand (the fold's combination: the fold rule),
+        // and in an expansion pattern, once per element.
+        has("BinaryOperator", "ts + ... + ts...[0]");
+        assert!(made("BinaryOperator", "40 + ts...[0]") >= 2, "{name}: `p_ex`");
+        assert!(made("BinaryOperator", "40 + ts...[0] + ts") >= 2, "{name}: `p_ex`");
+        // ... and every statement around them.
+        for t in [
+            "return 11 + sizeof...(ts);",
+            "return (31 + ts...[0]) * (32 + ts...[sizeof...(T) - 1]);",
+            "return a + 33 * ts...[0];",
+            "return 36 + xs...[2];",
+            "return a + 37 * N...[0];",
+            "return 38 + ts...[I];",
+            "return ts...[0] + ts...[0];",
+            "ts...[0] = 39;",
+            "return 41 + ts...[I];",
+        ] {
+            let count = n.stmts.iter().filter(|(_, x)| x.as_deref() == Some(t)).count();
+            assert!(count >= 2, "{name}: `{t}`: the pattern's and the instantiated");
+        }
+        // A kept pack index (`k_fp`, `k_nt`): in the rebuilt call operator
+        // template of the generic lambda, over a `FunctionParmPackExpr` /
+        // `SubstNonTypeTemplateParmPackExpr`, it begins at its own location,
+        // the pack's name, and so does its parent; in the specialization (`I`
+        // known), the element and its parent have the same extents; and the
+        // `return` of the pattern, the template and the specialization.
+        for (pack, t, parent) in [
+            ("FunctionParmPackExpr", "ts...[decltype(I)::value]", "42 + ts...[decltype(I)::value]"),
+            (
+                "SubstNonTypeTemplateParmPackExpr",
+                "N...[decltype(I)::value]",
+                "43 + N...[decltype(I)::value]",
+            ),
+        ] {
+            let kept: Vec<_> = n.kept.iter().filter(|k| k.0 == pack).collect();
+            assert!(!kept.is_empty(), "{name}: no pack index kept over a {pack}");
+            for k in &kept {
+                assert_eq!(k.1.as_deref(), Some(t), "{name}: the kept pack index over a {pack}");
+                assert_eq!(k.2, vec![Some(parent.to_owned())], "{name}: its parent");
+            }
+            assert!(made("BinaryOperator", parent) > 0, "{name}: no specialization's `{parent}`");
+            assert!(
+                n.made.iter().any(|(_, k, x)| k != "PackIndexingExpr" && x.as_deref() == Some(t)),
+                "{name}: no specialization's element `{t}`"
+            );
+            let ret = format!("return {parent};");
+            let count = n.stmts.iter().filter(|(_, x)| x.as_deref() == Some(ret.as_str())).count();
+            assert!(
+                count >= 3,
+                "{name}: `{ret}`: the pattern's, the template's, the specialization's"
+            );
+        }
+        assert!(
+            n.kept.iter().all(|k| k.1.as_deref().is_some_and(|t| t.contains("decltype(I)::value"))),
+            "{name}: only `k_fp` and `k_nt` keep a pack index: {:?}",
+            n.kept
+        );
+        // Two uses of one element: two nodes, each with its own extent (the
+        // first and the second `ts...[0]` of `p_two`).
+        let p = parse_src_with(PACK_SIZE_INDEX, &opts);
+        let ast = &p.tu.ast;
+        let tree = WrittenExtents::new(ast);
+        let two_line = PACK_SIZE_INDEX.lines().position(|l| l.contains("p_two(T")).unwrap() + 1;
+        let lc = |l| {
+            let x = p.sm.line_col(l).expect("location");
+            (x.line, x.col)
+        };
+        let mut elems: Vec<_> = ast
+            .templates
+            .pack_index_origin
+            .iter()
+            .filter(|&(e, _)| lc(ast.exprs.get(e).loc()).0 as usize == two_line)
+            .map(|(e, _)| {
+                let (b, l) = tree.get(e).expect("an extent");
+                (lc(b), lc(l), e)
+            })
+            .collect();
+        elems.sort_unstable();
+        let at: Vec<_> = elems.iter().map(|&(b, l, _)| (b, l)).collect();
+        let line = u32::try_from(two_line).unwrap();
+        assert_eq!(at, [((line, 51), (line, 58)), ((line, 62), (line, 69))], "{name}: `p_two`");
+        assert_ne!(elems[0].2, elems[1].2, "{name}: two element nodes");
+        // The pattern's own nodes keep their extents: a pack index, its
+        // pack's name, a `sizeof...`.
+        let others = |kind: &str, t: &str| {
+            n.others.iter().filter(|(_, k, x)| k == kind && x.as_deref() == Some(t)).count()
+        };
+        assert!(others("PackIndexingExpr", "ts...[0]") >= 6, "{name}: patterns `ts...[0]`");
+        assert!(others("SizeOfPackExpr", "sizeof...(ts)") >= 3, "{name}: patterns");
+        for (_, k, x) in &n.others {
+            let x = x.as_deref().unwrap_or_default();
+            let ok = match k.as_str() {
+                "PackIndexingExpr" => x.contains("...[") && x.ends_with(']'),
+                "SizeOfPackExpr" => x.starts_with("sizeof...(") && x.ends_with(')'),
+                "DeclRefExpr" => !x.contains("..."),
+                _ => true,
+            };
+            assert!(ok, "{name}: {k} `{x}`");
+        }
     }
 }

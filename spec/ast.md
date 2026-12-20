@@ -26791,17 +26791,42 @@ This section is the promise kiln makes, and where it makes none.
     `t + ... + xs`). An empty unary fold over `&&`, `||` or `,`
     synthesizes `true`, `false` or `void()` at the `...` token, whose
     extent is `...` (as clang).
-  - *Known gaps* (WP-5465): two rebuilt nodes do not keep their pattern
-    node's written extent yet. An instantiated `sizeof...(pack)` (the
-    `IntegerLiteral` of spec/sema-templates.md §7.4) has the extent of
-    its `sizeof` token only. An instantiated pack index `pack...[i]` (the
-    selected element: a `DeclRefExpr` to an element of a function
-    parameter pack, or the `SubstNonTypeTemplateParmExpr` of a non-type
-    template parameter pack) has the extent of the pack's name, and a
-    parent that ends with it ends there too: `a + ts...[0]` has the
-    extent `a + ts` (`xs...[0] * 2`, which does not end with it, is
-    whole). Both hold in a lambda body as anywhere else; WP-5465 gives
-    them the pattern's extents.
+  - *`sizeof...` and pack indexes* (WP-5465): the node standing for a
+    substituted `sizeof...(pack)` or `pack...[i]` has the pattern node's
+    written extent, though it is of another kind, and so has every parent
+    (a conversion, an operator, a call, the statement), in a lambda body
+    as anywhere else. An instantiated `sizeof...(pack)` is an
+    `IntegerLiteral` (spec/sema-templates.md §7.4) at the `sizeof` token:
+    `size_of_pack` stores the pattern's `)` as its `end_loc`, and the walk
+    ends a literal in `TemplateTables::size_of_pack_origin` there (it is
+    `sizeof...(ts)`, not `sizeof`; `Ast::end_loc` gives the `)` too, as
+    clang's `SizeOfPackExpr`). An instantiated pack index is the selected
+    element itself (a `DeclRefExpr` to an element of a function parameter,
+    captured, init-capture or structured binding pack, or the
+    `SubstNonTypeTemplateParmExpr` of a non-type template parameter pack):
+    the walk takes its first and last token from the pack index it maps to
+    in `TemplateTables::pack_index_origin` (`ts...[0]`, and `a + ts...[0]`
+    for its parent, not `a + ts`). The element is built for that pack
+    index alone, at the pack's name, so two uses of one element
+    (`ts...[0] + ts...[0]`) are two nodes, each with its own extent, and
+    a pattern node is never in the map. The walk follows the map only
+    for a node at its pack index's location that is not that pack index's
+    own pack: a safety check, which no current substitution reaches. What
+    is inside the element keeps its own extent (a non-type element's
+    value is at the parameter's name, `xs`, as clang's). A pack index
+    whose index depends on a generic lambda's own parameter
+    (`[&](auto I) { return 1 + ts...[decltype(I)::value]; }` in a function
+    template, or `N...[decltype(I)::value]` of a non-type pack) is kept by
+    the outer substitution: the rebuilt call operator template has a
+    `PackIndexingExpr` over a `FunctionParmPackExpr` /
+    `SubstNonTypeTemplateParmPackExpr`, which begins at its own location,
+    the pack's name (`ts...[decltype(I)::value]`), and each specialization
+    has the element with that extent. In a member template of a class
+    template (`template <int I> static int m(T... ts)` returning
+    `1 + ts...[I]`) the pack index is over a `DeclRefExpr` at every
+    stage. The map is carried by the PCH snapshot; a module image holds
+    no pack-index pattern (a unit with one is replayed), and carries the
+    literal's `end_loc` as any other.
   - *Nothing-written and implicit nodes*: implicit conversions,
     temporaries, default arguments (`CXXDefaultArgExpr`), implicit
     lambda capture initializers, compiler-synthesized operator and
@@ -26853,8 +26878,9 @@ This section is the promise kiln makes, and where it makes none.
     (a fold operand, `(h(ts, [](int a, int b) { return g(a, b); }) + ...)`,
     or a call argument, `k(h1(ts, [x = ts](int a) { return g(a, x); })...)`)
     gets one live closure (one with a body) per element, rebuilt by the
-    rule above, whatever its captures (by copy or reference, an init-capture by value or
-    reference, an init-capture pack, `&`, `=`, `this`, `*this`, or none)
+    rule above, whatever its captures (by copy or reference, an
+    init-capture by value or reference, an init-capture pack, `&`, `=`,
+    `this`, `*this`, or none)
     and when it is generic. A pack expansion in a lambda body (`[ts...]`,
     `[&]` or `[...xs = ts]` with `g3(a, ts...)`) is expanded in the one
     rebuilt closure, each element with the pattern operand's written
@@ -26880,8 +26906,10 @@ This section is the promise kiln makes, and where it makes none.
     depends on where the lambda sits in the pattern and on what it
     captures, and may change. A client skips the `LambdaData`s whose
     `body` is `None`; the written lambda is the one with the smallest
-    `LambdaId` at that `[`, and the live closures are one per element. The counts the tests pin (§21.5) are observed values for
-    the listed shapes, not a guarantee.
+    `LambdaId` at that `[`, and the live closures are the ones the rules
+    above give (one per element of each rebuild that keeps the lambda).
+    The counts the tests pin (§21.5) are observed values for the listed
+    shapes, not a guarantee.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written
@@ -27024,6 +27052,7 @@ a valid file range by construction (`ExprExtents::written_range`).
 `a_rebuilt_call_keeps_the_written_extent_not_the_loc`,
 `instantiated_pack_lambda_bodies_keep_pattern_written_extents`,
 `known_gap_wp5465_sizeof_pack_and_pack_index_extents`,
+`instantiated_sizeof_and_pack_index_keep_pattern_written_extents`,
 `inherited_specialization_default_keeps_its_pattern_extent`,
 `dependent_construct_instantiations_keep_extents`,
 `rewritten_comparison_semantic_forms_cover_written_extent`,
@@ -27031,9 +27060,11 @@ a valid file range by construction (`ExprExtents::written_range`).
 macro cases: an argument, a whole invocation, a part of a body, a
 pasted token), `tests/conformance/class.compare/rewritten-extents.cpp`,
 `crates/kiln_driver/src/snap_tests.rs`
-(`dependent_construct_paren_extent_pch_round_trip`),
+(`dependent_construct_paren_extent_pch_round_trip`,
+`sizeof_pack_and_pack_index_extent_pch_round_trip`),
 `crates/kiln_driver/tests/front_end.rs`
-(`dependent_construct_paren_extent_bmi_round_trip`),
+(`dependent_construct_paren_extent_bmi_round_trip`,
+`sizeof_pack_extent_bmi_round_trip`),
 `tests/conformance/expr.type.conv/dependent-paren-list-aggregate-run.cpp`,
 `crates/kiln_parse/tests/extent_scaling.rs`
 (`left_deep_add_chain`, `right_deep_assign_chain`,
