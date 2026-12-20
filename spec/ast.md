@@ -11220,12 +11220,22 @@ costs nothing for the constructors that are no patterns. The empty
 list is a record too because a tooling client must see that the
 definition writes no ctor-initializer without reading the source again
 (the client request), and an absent record already means "no pattern".
-A constructor
-that is no pattern (a non-template class's non-template constructor, or
-any instantiation) does not get a record: its resolved initializers,
-implicit ones included, are `ColdDeclData::ctor_inits` (§2.4,
-`Ast::ctor_inits`), as before. A failed constructor whose definition is
-`INVALID` keeps no list.
+
+Contract (both ways, WP-5466):
+- A constructor definition has a `PatternMemInits` record if and only if
+  it is written in a template (its mem-initializers are unresolved and
+  its resolved `Ast::ctor_inits` list is empty), with the `INVALID`
+  exception stated above (an `INVALID` pattern definition gets a record
+  only when a mem-initializer failed, and keeps no resolved list).
+- With no `PatternMemInits` record, `Ast::ctor_inits`
+  (`ColdDeclData::ctor_inits`, §2.4) of a defined constructor (it has a
+  body) is the complete resolved list, implicit initializers included.
+- Implicit, explicitly defaulted, and inheriting constructors never have
+  a `PatternMemInits` record and have an empty `Ast::ctor_inits` list
+  until their first odr-use defines them (gives them a body).
+- A delegating constructor's resolved `Ast::ctor_inits` list is its
+  single `CtorInitKind::Delegating` initializer (no base or member
+  initializers alongside it).
 
 Carriage: PCH snapshots carry the map with the `Ast` (§17; snapshot
 format 166, 171 since `colon` is an `Option`). Module images carry the
@@ -11247,7 +11257,10 @@ resolved list per pattern constructor.
 
 Tests: `crates/kiln_parse/tests/pattern_mem_inits.rs` (every kind, a
 failed and an unresolved one, the empty list of every kind of pattern
-constructor, the record after a prefix snapshot round trip), `crates/kiln_driver/tests/front_end.rs`
+constructor, the two-way `PatternMemInits` / `ctor_inits` contract
+across pattern, instantiation, non-template, implicit, defaulted,
+inheriting and delegating constructors, and the record after a prefix
+snapshot round trip), `crates/kiln_driver/tests/front_end.rs`
 (`pattern_mem_inits_through_a_module_image`).
 
 ### 8.7 Pattern syntax and the AST (WP-3027)

@@ -30,11 +30,11 @@ mod temporary;
 mod r#virtual;
 pub(crate) use r#virtual::VtableUse;
 
-use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, TagKind};
+use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FnSpec, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::written_refs::RefRole;
-use kiln_ast::{AttrId, DeclId, ExprId, QualType};
+use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
@@ -1029,6 +1029,58 @@ impl Sema<'_, '_> {
         };
         // [expr.prim.this]/2: a pointer to const in a contract predicate.
         if self.contract_ctx.is_empty() { t } else { t.map(|t| self.contract_this(t)) }
+    }
+
+    /// Runs `build` with `ast.templates.dependent_depth` set to match
+    /// whether `class` carries [`DeclFlags::DEPENDENT_CTX`], then restores
+    /// the ambient depth.
+    ///
+    /// An implicit member of `class` (and its parameters) is in a
+    /// dependent context exactly when `class` is ([temp.dep]/1, WP-335,
+    /// WP-5466): the first use of a non-template class or concrete
+    /// specialization may sit inside a template definition
+    /// (`dependent_depth > 0`), and must not stamp `DEPENDENT_CTX` onto
+    /// the member or its parameters.
+    pub(crate) fn with_class_dependence<R>(
+        &mut self,
+        class: DeclId,
+        build: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let dep = self.ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX);
+        let saved = self.ast.templates.dependent_depth;
+        self.ast.templates.dependent_depth = if dep { saved.max(1) } else { 0 };
+        let r = build(self);
+        self.ast.templates.dependent_depth = saved;
+        r
+    }
+
+    /// Declares an implicit member of class `h.ctx` following that class's
+    /// [`DeclFlags::DEPENDENT_CTX`] ([temp.dep]/1, WP-335, WP-5466), builds
+    /// its parameters under the same dependence via `make_params`, and
+    /// records [`special::SpecialState::fp_at_decl`] when the class is not
+    /// dependent (WP-1808).
+    pub(crate) fn declare_implicit_member(
+        &mut self,
+        h: DeclHead,
+        kind: DeclKind,
+        ty: QualType,
+        spec: FnSpec,
+        make_params: impl FnOnce(&mut Self, DeclId) -> Vec<DeclId>,
+    ) -> DeclId {
+        let class = h.ctx;
+        let dep = self.ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX);
+        self.with_class_dependence(class, |s| {
+            let f = s.builder().append_implicit_member(h, kind, ty, spec);
+            if !dep {
+                let fp = s.fp_pragma_state();
+                let _ = s.special.fp_at_decl.insert(f, fp);
+            }
+            let ps = make_params(s, f);
+            if !ps.is_empty() {
+                let _ = s.builder().set_params(f, &ps);
+            }
+            f
+        })
     }
 }
 

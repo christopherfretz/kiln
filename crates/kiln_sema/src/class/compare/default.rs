@@ -631,7 +631,9 @@ impl Sema<'_, '_> {
             let eq_fn = self.declare_implicit_equality_for(r, s);
             if self.ast.decls.get(eq_fn).misc().friend() != FriendKind::None {
                 let loc = self.ast.decls.get(s).loc();
-                let fd = self.builder().friend(r, loc, kiln_ast::decl::FriendTarget::Decl(eq_fn));
+                let fd = self.with_class_dependence(r, |this| {
+                    this.builder().friend(r, loc, kiln_ast::decl::FriendTarget::Decl(eq_fn))
+                });
                 self.record_friend_binding(fd, FriendBindingRule::Implicit, Some(eq_fn), false);
                 friends.push(eq_fn);
             }
@@ -663,30 +665,42 @@ impl Sema<'_, '_> {
             .with_constexpr_kind(src_spec.constexpr_kind())
             .with_defaulted(Defaulted::Explicit)
             .with_explicit_object(src_spec.has_explicit_object());
+        let sparams = self.param_decls(s);
+        let make_params = |this: &mut Self, f: DeclId| -> Vec<DeclId> {
+            sparams
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| {
+                    let pn = this.ast.decls.get(p);
+                    let (name, ploc, pty) =
+                        (pn.name(), pn.loc(), pn.ty().unwrap_or(QualType::ERROR));
+                    let i = u16::try_from(i).unwrap_or(u16::MAX);
+                    this.builder().param(f, name, ploc, pty, i, 0)
+                })
+                .collect()
+        };
         let f = if self.ast.decls.get(s).kind() == DeclKind::CXXMethod {
             let h = DeclHead::new(r, eq, loc).flags(DeclFlags::IMPLICIT).access(access);
-            self.builder().append_implicit_member(h, DeclKind::CXXMethod, fty, spec)
+            self.declare_implicit_member(h, DeclKind::CXXMethod, fty, spec, make_params)
         } else {
             let h = DeclHead::new(sctx, eq, loc)
                 .lexical(r)
                 .misc(DeclMisc::default().with_friend(FriendKind::Undeclared))
                 .flags(DeclFlags::IMPLICIT);
-            self.builder().function(h, DeclKind::Function, fty, spec, None)
-        };
-        let sparams = self.param_decls(s);
-        let ps: Vec<DeclId> = sparams
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| {
-                let pn = self.ast.decls.get(p);
-                let (name, ploc, pty) = (pn.name(), pn.loc(), pn.ty().unwrap_or(QualType::ERROR));
-                let i = u16::try_from(i).unwrap_or(u16::MAX);
-                self.builder().param(f, name, ploc, pty, i, 0)
+            let dep = self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX);
+            self.with_class_dependence(r, |this| {
+                let f = this.builder().function(h, DeclKind::Function, fty, spec, None);
+                if !dep {
+                    let fp = this.fp_pragma_state();
+                    let _ = this.special.fp_at_decl.insert(f, fp);
+                }
+                let ps = make_params(this, f);
+                if !ps.is_empty() {
+                    let _ = this.builder().set_params(f, &ps);
+                }
+                f
             })
-            .collect();
-        if !ps.is_empty() {
-            let _ = self.builder().set_params(f, &ps);
-        }
+        };
         if let Some(&l) = self.constexpr_begin_locs.get(&s) {
             let _ = self.constexpr_begin_locs.insert(f, l);
         }
