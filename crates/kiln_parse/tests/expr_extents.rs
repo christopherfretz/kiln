@@ -989,6 +989,20 @@ int use_all() {
 /// Every expression node reachable from `body` (statements, local variable
 /// initializers, expression children, lambda capture initializers and bodies).
 fn body_exprs(ast: &kiln_ast::Ast, body: kiln_ast::StmtId) -> Vec<kiln_ast::ExprId> {
+    reachable_exprs(ast, Some(body), None)
+}
+
+/// `e` and every expression node reachable from it, as [`body_exprs`].
+fn expr_subtree(ast: &kiln_ast::Ast, e: kiln_ast::ExprId) -> Vec<kiln_ast::ExprId> {
+    reachable_exprs(ast, None, Some(e))
+}
+
+/// The expressions reachable from `body` and from `expr` ([`body_exprs`]).
+fn reachable_exprs(
+    ast: &kiln_ast::Ast,
+    body: Option<kiln_ast::StmtId>,
+    expr: Option<kiln_ast::ExprId>,
+) -> Vec<kiln_ast::ExprId> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::expr::ExprKind;
     use kiln_ast::stmt::StmtKind;
@@ -1002,7 +1016,7 @@ fn body_exprs(ast: &kiln_ast::Ast, body: kiln_ast::StmtId) -> Vec<kiln_ast::Expr
 
     let mut out = Vec::new();
     let mut seen = FxHashSet::default();
-    let mut stack = vec![Item::Stmt(body)];
+    let mut stack: Vec<_> = body.map(Item::Stmt).into_iter().chain(expr.map(Item::Expr)).collect();
     let mut kids = Vec::new();
     while let Some(item) = stack.pop() {
         match item {
@@ -2776,10 +2790,14 @@ fn call_op_bodies(
 /// operator body (and of the bodies of the lambdas written in it).
 type LambdaBodyNodes = Vec<(kiln_ast::expr::ExprKind, Option<String>, bool)>;
 
-/// The lambdas of one parse of [`LAMBDA_BODIES`] that share a `[`.
+/// The lambdas of one parse of [`LAMBDA_BODIES`] (or of
+/// [`PACK_LAMBDA_TEMPLATES`]) that share a `[`.
 struct LambdaCase {
     /// Their `LambdaId`s, in order: the written one is the first.
     ids: Vec<kiln_ast::ids::LambdaId>,
+    /// How many of them a pack-length probe abandoned: no body, no
+    /// `LambdaExpr`, an invalid closure.
+    abandoned: usize,
     /// The nodes of each instantiated call operator body: per rebuilt
     /// closure, its call operator's, then each specialization's of a
     /// generic lambda's call operator template.
@@ -2787,14 +2805,73 @@ struct LambdaCase {
     /// The length of `kiln_ast::odr_uses::pattern_chain` of each body's
     /// call operator (the same order).
     chains: Vec<usize>,
+    /// Per body (the same order), the written pattern nodes it has no
+    /// node for, as `kind text` (a statement: `kind`).
+    lost: Vec<Vec<String>>,
 }
 
-/// Checks the lambdas of one parse of [`LAMBDA_BODIES`]: each instantiated
-/// closure's call operator body (every specialization of a generic lambda's
-/// too) has, for every expression and statement, the written extent of its
-/// pattern node, and (with `odr_uses`) `pattern_end` of its call operator is
-/// the written closure's. Returns the lambdas by the line and column of
-/// their `[`.
+/// What an instantiated lambda body may lose of its pattern `body`, and
+/// the extra extents it may have (spec/ast.md §21.2): the expressions of an
+/// expansion (a `PackExpansionExpr`'s `...`, and for an empty pack its
+/// pattern operand; a fold's, `sizeof...`'s and a pack index's operands)
+/// and the expressions and statements of an `if` branch (discarded); and
+/// the extent of each fold's combinations (§21.2 *Fold expressions*:
+/// first operand .. last operand).
+type PackRule = (
+    kiln_source::fx::FxHashSet<kiln_ast::ExprId>,
+    kiln_source::fx::FxHashSet<kiln_ast::StmtId>,
+    Vec<(kiln_source::Loc, kiln_source::Loc)>,
+);
+
+/// The [`PackRule`] of a pattern lambda's `body`.
+fn pack_rule(ast: &kiln_ast::Ast, tree: &WrittenExtents<'_>, body: kiln_ast::StmtId) -> PackRule {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::stmt::StmtKind;
+    let mut exprs = kiln_source::fx::FxHashSet::default();
+    let mut stmts = kiln_source::fx::FxHashSet::default();
+    let mut folds = Vec::new();
+    for e in body_exprs(ast, body) {
+        let kind = ast.exprs.get(e).kind();
+        if matches!(
+            kind,
+            ExprKind::PackExpansionExpr
+                | ExprKind::CXXFoldExpr
+                | ExprKind::SizeOfPackExpr
+                | ExprKind::PackIndexingExpr
+        ) {
+            exprs.extend(expr_subtree(ast, e));
+        }
+        if kind == ExprKind::CXXFoldExpr {
+            let ext: Vec<_> =
+                ast.exprs.children(e, &ast.lists).iter().filter_map(|&c| tree.get(c)).collect();
+            if let (Some(b), Some(l)) =
+                (ext.iter().map(|x| x.0).min(), ext.iter().map(|x| x.1).max())
+            {
+                folds.push((b, l));
+            }
+        }
+    }
+    for s in body_stmts(ast, body) {
+        if ast.stmts.get(s).kind() == StmtKind::IfStmt {
+            let i = *ast.stmts.if_data(s);
+            for branch in i.then.into_iter().chain(i.els) {
+                stmts.extend(body_stmts(ast, branch).into_iter().skip(1));
+                exprs.extend(body_exprs(ast, branch));
+            }
+        }
+    }
+    (exprs, stmts, folds)
+}
+
+/// Checks the lambdas of one parse of [`LAMBDA_BODIES`] (or of
+/// [`PACK_LAMBDA_TEMPLATES`]): each instantiated closure's call operator
+/// body (every specialization of a generic lambda's too) has, for every
+/// expression and statement, the written extent of its pattern node (of an
+/// expanded element, its pattern operand's; of a fold's combination, the
+/// §21.2 fold extent), and (with `odr_uses`) `pattern_end` of its call
+/// operator is the written closure's. A pattern node with no instantiated
+/// node is one [`PackRule`] allows, listed in [`LambdaCase::lost`].
+/// Returns the lambdas by the line and column of their `[`.
 #[allow(clippy::too_many_lines, reason = "one check per clause of the contract")]
 fn check_lambda_bodies(
     p: &Parsed,
@@ -2841,15 +2918,19 @@ fn check_lambda_bodies(
         let [pat_lambda] = lambda_exprs[&pat][..] else { panic!("{label}: one pattern node") };
         let pat_nodes = body_exprs(ast, pat_body);
         let pat_ids: FxHashSet<_> = pat_nodes.iter().copied().collect();
-        let pat_extents: FxHashSet<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
-        let pat_stmt_ids: FxHashSet<_> = body_stmts(ast, pat_body).into_iter().collect();
-        let pat_stmts: Vec<_> = body_stmts(ast, pat_body)
-            .into_iter()
-            .map(|s| (ast.stmts.get(s).kind(), stmt_client.written_extent(s)))
+        let (may_lose, may_lose_stmts, folds) = pack_rule(ast, &tree, pat_body);
+        let mut pat_extents: FxHashSet<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        pat_extents.extend(folds);
+        let pat_stmt_list = body_stmts(ast, pat_body);
+        let pat_stmt_ids: FxHashSet<_> = pat_stmt_list.iter().copied().collect();
+        let pat_stmts: Vec<_> = pat_stmt_list
+            .iter()
+            .map(|&s| (ast.stmts.get(s).kind(), stmt_client.written_extent(s)))
             .collect();
         let group_ops: Vec<_> = ls
             .iter()
-            .map(|&l| ast.first(ast.exprs.lambdas.get(l).call_op.expect("call operator")))
+            .filter_map(|&l| ast.exprs.lambdas.get(l).call_op)
+            .map(|op| ast.first(op))
             .collect();
         // The written closure's call operator ends every chain: its own is
         // empty.
@@ -2857,8 +2938,20 @@ fn check_lambda_bodies(
         assert_eq!(pat_chain, vec![], "{label}: the written call operator's chain");
         let mut bodies = Vec::new();
         let mut chains = Vec::new();
+        let mut lost = Vec::new();
+        let mut abandoned = 0;
         for &l in &ls[1..] {
             let data = ast.exprs.lambdas.get(l);
+            // A closure a pack-length probe started and abandoned (the
+            // probe stops at the first pack it reaches, here inside the
+            // body): no body, no lambda-expression, an invalid closure.
+            if data.body.is_none() {
+                abandoned += 1;
+                assert!(!lambda_exprs.contains_key(&l), "{label}: an abandoned lambda's node");
+                let closure = ast.decls.get(data.closure);
+                assert!(closure.has(kiln_ast::decl::DeclFlags::INVALID), "{label}: abandoned");
+                continue;
+            }
             let op = data.call_op.expect("call operator");
             // The rebuilt lambda-expression has the pattern's written extent.
             let [lambda] = lambda_exprs[&l][..] else { panic!("{label}: one node per lambda") };
@@ -2894,15 +2987,37 @@ fn check_lambda_bodies(
                         "{at}: chain {chain:?} leaves the call operators {group_ops:?}"
                     ));
                 }
+                // Without odr-use recording, a chain is a specialization's
+                // link to its call operator template only.
+                if !odr_uses && chain.len() != usize::from(f != op) {
+                    problems.push(format!("{at}: chain {chain:?} without odr-use recording"));
+                }
                 chains.push(chain.len());
-                // Statements: rebuilt, each with its pattern statement's extent.
+                let mut body_lost = Vec::new();
+                // Statements: rebuilt, each with its pattern statement's
+                // extent, in the pattern's order; a pattern statement with
+                // none is one of a discarded branch.
                 let stmt_ids = body_stmts(ast, body);
                 assert!(stmt_ids.iter().all(|s| !pat_stmt_ids.contains(s)), "{at}: rebuilt");
-                let stmts: Vec<_> = stmt_ids
-                    .into_iter()
-                    .map(|s| (ast.stmts.get(s).kind(), stmt_client.written_extent(s)))
-                    .collect();
-                assert_eq!(stmts, pat_stmts, "{at}: statements");
+                let mut skipped = Vec::new();
+                let mut next = 0;
+                for s in stmt_ids {
+                    let got = (ast.stmts.get(s).kind(), stmt_client.written_extent(s));
+                    let Some(i) = pat_stmts[next..].iter().position(|x| *x == got) else {
+                        problems.push(format!("{at}: statement {got:?} not a pattern's"));
+                        continue;
+                    };
+                    skipped.extend(next..next + i);
+                    next += i + 1;
+                }
+                skipped.extend(next..pat_stmts.len());
+                for i in skipped {
+                    let kind = pat_stmts[i].0;
+                    if !may_lose_stmts.contains(&pat_stmt_list[i]) {
+                        problems.push(format!("{at}: pattern statement {kind:?} lost"));
+                    }
+                    body_lost.push(format!("{kind:?}"));
+                }
                 // Expressions: shared, or rebuilt with a pattern node's extent.
                 let mut nodes = LambdaBodyNodes::new();
                 let mut seen_extents = FxHashSet::default();
@@ -2930,22 +3045,28 @@ fn check_lambda_bodies(
                         None => {}
                     }
                 }
-                // ... and no written pattern node is lost.
+                // ... and no written pattern node is lost but one the
+                // pack rule allows.
                 for &pe in &pat_nodes {
                     if let Some(ext) = tree.get(pe)
                         && !seen_extents.contains(&ext)
                     {
-                        problems.push(format!(
-                            "{at}: pattern {:?} {:?} has no instantiated node",
+                        let what = format!(
+                            "{:?} {}",
                             ast.exprs.get(pe).kind(),
-                            text_of(pe)
-                        ));
+                            text_of(pe).unwrap_or_default()
+                        );
+                        if !may_lose.contains(&pe) {
+                            problems.push(format!("{at}: pattern {what} has no instantiated node"));
+                        }
+                        body_lost.push(what);
                     }
                 }
                 bodies.push(nodes);
+                lost.push(body_lost);
             }
         }
-        out.insert((line, col), LambdaCase { ids: ls.clone(), bodies, chains });
+        out.insert((line, col), LambdaCase { ids: ls.clone(), abandoned, bodies, chains, lost });
     }
     assert!(problems.is_empty(), "lambda body extent discrepancies:\n{}", problems.join("\n"));
     out
@@ -3041,6 +3162,12 @@ fn instantiated_lambda_bodies_keep_pattern_written_extents() {
         assert_lambda_chains(name, opts.odr_uses, &lambdas);
         // The lambdas of a `[` are allocated in the same order whatever
         // the options: the written one (the end of every chain) first.
+        // Nothing of a lambda body without packs or branches is lost, and
+        // no probe abandons a closure.
+        for (k, c) in &lambdas {
+            assert!(c.lost.iter().all(Vec::is_empty), "{name}: {k:?} lost {:?}", c.lost);
+            assert_eq!(c.abandoned, 0, "{name}: {k:?} abandoned");
+        }
         let ids: Vec<_> = lambdas.values().map(|c| c.ids.clone()).collect();
         assert_eq!(first_ids.get_or_insert_with(|| ids.clone()), &ids, "{name}: LambdaIds");
         // The repro: in `f<int (&)[6]>`'s closure, `g(a, b)` and its
@@ -3140,6 +3267,267 @@ fn instantiated_lambda_bodies_keep_pattern_written_extents() {
                 .filter(|d| ast.decls.get(*d).kind() == kiln_ast::decl::DeclKind::ParmVar)
                 .collect();
             assert_eq!(refs, params, "{name}: `a`, `b` name the call operator's parameters");
+        }
+    }
+}
+
+/// WP-5464: lambdas combined with packs in instantiated bodies. The
+/// function templates of [`PACK_LAMBDA_TEMPLATES`], instantiated by one of
+/// [`PACK_LAMBDA_USES`] with 0, 1 or 3 pack elements where the shape allows
+/// it: a lambda in a fold operand and in a call-argument expansion (`a_*`),
+/// the same naming the element through a by-copy capture (`b_*`), a pack
+/// expansion in a lambda body with a pack capture, a default capture and an
+/// init-capture pack (`c_*`), a fold, `sizeof...` and a pack index in a
+/// lambda body (`d_*`), a generic lambda with its own pack, called with 0
+/// and 2 arguments, in a function template and in a member function of a
+/// class template, and one expanding the enclosing pack and its own (`e_*`),
+/// a lambda in an expansion pattern in a generic lambda (`f_*`), and one in
+/// a discarded `if constexpr` branch in an expansion pattern (`g_disc`).
+const PACK_LAMBDA_TEMPLATES: &str = r"
+int g(int, int);
+int g3(...);
+int k(...);
+template <class F> int h(int t, F fn) { return fn(t, t); }
+template <class F> int h1(int t, F fn) { return fn(t); }
+template <class... T> int a_fold(T... ts) { return (h(ts, [](int a, int b) { return g(a, b); }) + ...); }
+template <class... T> int a_call(T... ts) { return k(h(ts, [](int a, int b) { return g(a, b); })...); }
+template <class... T> int b_fold(T... ts) { return (h1(ts, [ts](int a) { return g(a, ts); }) + ...); }
+template <class... T> int b_call(T... ts) { return k(h1(ts, [ts](int a) { return g(a, ts); })...); }
+template <class... T> int c_copy(T... ts) { return h1(1, [ts...](int a) { return g3(a, ts...); }); }
+template <class... T> int c_ref(T... ts) { return h1(1, [&](int a) { return g3(a, ts...); }); }
+template <class... T> int c_init(T... ts) { return h1(1, [...xs = ts](int a) { return g3(a, xs...); }); }
+template <class... T> int d_fold(T... ts) {
+  return h1(1, [&](int a) { return (a + ... + ts) + int(sizeof...(ts)); });
+}
+template <class... T> int d_index(T... ts) {
+  return h1(1, [&](int a) { return g(a, ts...[0]) + (ts + ...); });
+}
+template <class T> int e_fn(T t) {
+  auto l = [](auto... as) { return g3(as...); };
+  return l() + l(t, t);
+}
+template <class T> struct E {
+  int m(T t) {
+    auto l = [](auto... as) { return g3(as...); };
+    return l() + l(t, t);
+  }
+};
+template <class... T> int e_both(T... ts) {
+  auto l = [ts...](auto... as) { return g3(ts..., as...); };
+  return l() + l(1, 2);
+}
+template <class... T> int f_outer(T... ts) {
+  return h(1, [ts...](auto a, auto b) {
+    return k(h(ts, [](int x, int y) { return g(x, y); })...) + g(a, b);
+  });
+}
+template <class... T> int f_own(T... ts) {
+  auto l = [](auto... as) { return k(h(as, [](int x, int y) { return g(x, y); })...); };
+  return l(ts...);
+}
+template <class... T> int g_disc(T... ts) {
+  return k([](int a) {
+    if constexpr (sizeof(T) == 1) {
+      return [](int x) { return x; }(a);
+    } else {
+      return a;
+    }
+  }(ts)...);
+}
+";
+
+/// The uses of [`PACK_LAMBDA_TEMPLATES`] with 0, 1 and 3 pack elements
+/// (`g_disc`'s elements: 0, one `char`, and `char` between two `int`s).
+const PACK_LAMBDA_USES: [(usize, &str); 3] = [
+    (
+        0,
+        "int u() {
+  return a_call() + b_call() + c_copy() + c_ref() + c_init() + d_fold() + e_fn(1)
+         + E<int>().m(1) + e_both() + f_outer() + f_own() + g_disc();
+}
+",
+    ),
+    (
+        1,
+        "int u() {
+  return a_fold(1) + a_call(1) + b_fold(1) + b_call(1) + c_copy(1) + c_ref(1) + c_init(1)
+         + d_fold(1) + d_index(1) + e_fn(1) + E<int>().m(1) + e_both(1) + f_outer(1) + f_own(1)
+         + g_disc('c');
+}
+",
+    ),
+    (
+        3,
+        "int u() {
+  return a_fold(1, 2, 3) + a_call(1, 2, 3) + b_fold(1, 2, 3) + b_call(1, 2, 3)
+         + c_copy(1, 2, 3) + c_ref(1, 2, 3) + c_init(1, 2, 3) + d_fold(1, 2, 3)
+         + d_index(1, 2, 3) + e_fn(1) + E<int>().m(1) + e_both(1, 2, 3) + f_outer(1, 2, 3)
+         + f_own(1, 2, 3) + g_disc(1, 'c', 2);
+}
+",
+    ),
+];
+
+/// How many nodes `kind` `text` each body of `bodies` holds.
+fn lambda_node_counts(
+    bodies: &[LambdaBodyNodes],
+    kind: kiln_ast::expr::ExprKind,
+    text: &str,
+) -> Vec<usize> {
+    bodies
+        .iter()
+        .map(|b| b.iter().filter(|(k, t, _)| *k == kind && t.as_deref() == Some(text)).count())
+        .collect()
+}
+
+/// WP-5464: spec/ast.md §21.2 *Lambdas* with packs. Every expression and
+/// statement of every instantiated closure's call operator body in
+/// [`PACK_LAMBDA_TEMPLATES`] has its pattern node's written extent (an
+/// expanded element its pattern operand's, a fold's combination the fold
+/// rule's), `pattern_end` of every rebuilt call operator is the written
+/// one, and a lambda in an expansion pattern is rebuilt once per element.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one block of pins per shape")]
+fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
+    use kiln_ast::expr::ExprKind::{CallExpr, DeclRefExpr};
+
+    let configs = [
+        ("default", ParseOptions::default()),
+        ("odr-uses", ParseOptions { odr_uses: true, ..ParseOptions::default() }),
+        (
+            "written-refs",
+            ParseOptions { written_refs: true, odr_uses: true, ..ParseOptions::default() },
+        ),
+    ];
+    for (name, opts) in configs {
+        for (n, uses) in PACK_LAMBDA_USES {
+            let name = format!("{name} n={n}");
+            let p = parse_src_with(&format!("{PACK_LAMBDA_TEMPLATES}{uses}"), &opts);
+            let lambdas = check_lambda_bodies(&p, opts.odr_uses);
+            let case = |line: u32, col: u32| &lambdas[&(line, col)];
+            // `[` -> (`LambdaData`s sharing it, abandoned by a probe, the
+            // `pattern_chain` length of each instantiated call operator
+            // body with odr-use recording; without it, the checker holds a
+            // chain to a specialization's link to its template).
+            let rebuilt = |k: usize| (1 + k, 0, vec![1; k]);
+            let once = |chains: Vec<usize>| (2, 0, chains);
+            let probes = if n == 0 { 2 } else { 1 };
+            let want: Vec<((u32, u32), (usize, usize, Vec<usize>))> = vec![
+                // a: one rebuilt closure per element, each with the written
+                // `[` (`a_fold` is used with 1 and 3 elements only).
+                ((7, 59), rebuilt(n)),
+                ((8, 60), rebuilt(n)),
+                // b: the same, capturing the element by copy.
+                ((9, 60), rebuilt(n)),
+                ((10, 61), rebuilt(n)),
+                // c: one closure; its body's expansion is expanded.
+                ((11, 58), once(vec![1])),
+                ((12, 57), once(vec![1])),
+                ((13, 58), once(vec![1])),
+                // d: a fold and `sizeof...`; a pack index and a unary fold
+                // (`d_index` is used with 1 and 3 elements only).
+                ((15, 16), once(vec![1])),
+                ((18, 16), rebuilt(n.min(1))),
+                // e: the rebuilt call operator template and its
+                // specializations for 0 and 2 arguments.
+                ((21, 12), once(vec![1, 2, 2])),
+                ((26, 14), once(vec![1, 2, 2])),
+                ((31, 12), once(vec![1, 2, 2])),
+                // f: the generic lambda's template and its specialization;
+                // the lambda in the expansion pattern in it, expanding the
+                // enclosing pack: rebuilt once per element in the template,
+                // then again in the specialization (chain 2).
+                ((35, 15), once(vec![1, 2])),
+                ((36, 20), (1 + 2 * n, 0, [vec![1; n], vec![2; n]].concat())),
+                // ... expanding the generic lambda's own pack: rebuilt once
+                // in the template (still a pattern), then once per element.
+                ((40, 12), once(vec![1, 2])),
+                ((40, 44), (2 + n, 0, [vec![1], vec![2; n]].concat())),
+                // g: one closure per element; the pack-length probe
+                // abandons one more (two for an empty pack: the probe and
+                // the length sweep).
+                ((44, 12), (1 + probes + n, probes, vec![1; n])),
+                // ... the lambda in the discarded branch: only for the
+                // `char` element.
+                ((46, 14), rebuilt(usize::from(n != 0))),
+            ];
+            assert_eq!(lambdas.len(), want.len(), "{name}: the `[`s");
+            let got: Vec<_> = lambdas
+                .iter()
+                .zip(&want)
+                .map(|((&k, c), w)| {
+                    let chains = if opts.odr_uses { c.chains.clone() } else { w.1.2.clone() };
+                    (k, (c.ids.len(), c.abandoned, chains))
+                })
+                .collect();
+            assert_eq!(got, want, "{name}: LambdaDatas, abandoned, chains by `[`");
+
+            // a: `g(a, b)` rebuilt, `g` shared, in every element's closure.
+            for at in [(7, 59), (8, 60)] {
+                let bodies = &case(at.0, at.1).bodies;
+                if bodies.is_empty() {
+                    continue;
+                }
+                assert_lambda_node(bodies, &name, CallExpr, "g(a, b)", false);
+                assert_lambda_node(bodies, &name, DeclRefExpr, "g", true);
+            }
+            // b: each closure's capture initializer and its use name the
+            // element, each with its written extent `ts`.
+            for at in [(9, 60), (10, 61)] {
+                let bodies = &case(at.0, at.1).bodies;
+                if bodies.is_empty() {
+                    continue;
+                }
+                assert_lambda_node(bodies, &name, CallExpr, "g(a, ts)", false);
+                assert_eq!(
+                    lambda_node_counts(bodies, DeclRefExpr, "ts"),
+                    vec![1; bodies.len()],
+                    "{name}: {at:?}: the use of the captured element: {bodies:?}"
+                );
+            }
+            // c: the body's `ts...` (`xs...`) becomes one `ts` (`xs`) per
+            // element, each with the written extent `ts` (`xs`).
+            let c = |at: (u32, u32), text: &str| {
+                lambda_node_counts(&case(at.0, at.1).bodies, DeclRefExpr, text)
+            };
+            assert_eq!(c((11, 58), "ts"), vec![n], "{name}: `[ts...]`");
+            assert_eq!(c((12, 57), "ts"), vec![n], "{name}: `[&]`");
+            assert_eq!(c((13, 58), "xs"), vec![n], "{name}: `[...xs = ts]`");
+            for at in [(11, 58), (12, 57), (13, 58)] {
+                let lost: &[&str] = if n == 0 {
+                    &["PackExpansionExpr", "DeclRefExpr"]
+                } else {
+                    &["PackExpansionExpr"]
+                };
+                let kinds: Vec<_> = case(at.0, at.1).lost[0]
+                    .iter()
+                    .map(|s| s.split(' ').next().unwrap_or_default())
+                    .collect();
+                assert_eq!(kinds, lost, "{name}: {at:?}: lost");
+            }
+            // e: the specialization for 0 arguments has no `as`, the one
+            // for 2 has two; `e_both`'s has the enclosing pack's too.
+            assert_eq!(c((21, 12), "as"), vec![1, 0, 2], "{name}: `e_fn`");
+            assert_eq!(c((26, 14), "as"), vec![1, 0, 2], "{name}: `E<int>::m`");
+            assert_eq!(c((31, 12), "as"), vec![1, 0, 2], "{name}: `e_both`'s own pack");
+            assert_eq!(c((31, 12), "ts"), vec![n; 3], "{name}: `e_both`'s enclosing pack");
+            // f: `g(x, y)` in every rebuild.
+            if n != 0 {
+                assert_lambda_node(&case(36, 20).bodies, &name, CallExpr, "g(x, y)", false);
+            }
+            assert_lambda_node(&case(40, 44).bodies, &name, CallExpr, "g(x, y)", false);
+            // g: an `int` element's closure loses the discarded branch's
+            // `return` (with the lambda in it), the `char` one the other.
+            let g_lost: Vec<_> = case(44, 12).lost.iter().map(|l| l[..2].to_vec()).collect();
+            let then_lost =
+                vec!["ReturnStmt".to_owned(), "CallExpr [](int x) { return x; }(a)".to_owned()];
+            let else_lost = vec!["ReturnStmt".to_owned(), "ImplicitCastExpr a".to_owned()];
+            let want_g = match n {
+                0 => vec![],
+                1 => vec![else_lost],
+                _ => vec![then_lost.clone(), else_lost, then_lost],
+            };
+            assert_eq!(g_lost, want_g, "{name}: `g_disc`'s discarded branches");
         }
     }
 }
