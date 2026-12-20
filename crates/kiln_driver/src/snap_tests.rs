@@ -652,3 +652,82 @@ fn dependent_construct_paren_extent_pch_round_trip() {
         "missing CXXParenListInitExpr `(a, b)` in {nodes:?}"
     );
 }
+
+/// WP-5465: an instantiated `sizeof...(ts)` (an `IntegerLiteral`) and pack
+/// index `ts...[1]` (the selected element) restored from a PCH snapshot keep
+/// their pattern's written extents, and so do their parents (spec/ast.md
+/// §21.2): the literal's cold `end_loc` and `pack_index_origin` are carried.
+#[test]
+fn sizeof_pack_and_pack_index_extent_pch_round_trip() {
+    use kiln_ast::expr::ExprKind;
+
+    let dir = std::env::temp_dir().join(format!("kiln-snap-wp5465-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let hdr = dir.join("h.h");
+    let pch = dir.join("h.pch");
+    let src = dir.join("use.cpp");
+    std::fs::write(
+        &hdr,
+        b"template <class... T> int cnt(T... ts) { return 1 + sizeof...(ts); }\n\
+          template <class... T> int pick(T... ts) { return 2 + ts...[1]; }\n\
+          inline int both = cnt(1, 2) + pick(1, 2);\n",
+    )
+    .expect("write header");
+    std::fs::write(&src, b"int main() { return both - 7; }\n").expect("write source");
+
+    let build_argv: Vec<String> = vec![
+        "-std=c++26".into(),
+        "-x".into(),
+        "c++-header".into(),
+        hdr.to_string_lossy().into_owned(),
+        "-o".into(),
+        pch.to_string_lossy().into_owned(),
+    ];
+    let build_io = crate::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: crate::SharedWriter::new(Vec::new()),
+        stdin: Box::new(std::io::empty()),
+    };
+    assert_eq!(crate::run_as("kiln++", &build_argv, build_io), 0, "pch build failed");
+
+    let use_argv: Vec<String> = vec![
+        "-std=c++26".into(),
+        "-fkiln-pch-snapshot=load".into(),
+        "-include-pch".into(),
+        pch.to_string_lossy().into_owned(),
+        "-fsyntax-only".into(),
+        src.to_string_lossy().into_owned(),
+    ];
+    let observed = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let observed_c = observed.clone();
+    OBSERVER.with(|o| {
+        *o.borrow_mut() = Some(Box::new(move |ast: &mut Ast, sm: &SourceManager, _| {
+            let both =
+                [first_spec_extent_texts(ast, sm, "cnt"), first_spec_extent_texts(ast, sm, "pick")];
+            *observed_c.lock().unwrap() = Some(both);
+        }));
+    });
+    let use_io = crate::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: crate::SharedWriter::new(Vec::new()),
+        stdin: Box::new(std::io::empty()),
+    };
+    let rc = crate::run_as("kiln++", &use_argv, use_io);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(rc, 0, "pch load failed");
+    let [cnt, pick] = observed.lock().unwrap().take().expect("observer ran");
+    for (nodes, kind, text) in [
+        (&cnt, ExprKind::IntegerLiteral, "sizeof...(ts)"),
+        (&cnt, ExprKind::BinaryOperator, "1 + sizeof...(ts)"),
+        (&cnt, ExprKind::ImplicitCastExpr, "1 + sizeof...(ts)"),
+        (&pick, ExprKind::DeclRefExpr, "ts...[1]"),
+        (&pick, ExprKind::ImplicitCastExpr, "ts...[1]"),
+        (&pick, ExprKind::BinaryOperator, "2 + ts...[1]"),
+    ] {
+        assert!(
+            nodes.iter().any(|(k, t)| *k == kind && t.as_deref() == Some(text)),
+            "missing {kind:?} `{text}` in {nodes:?}"
+        );
+    }
+}

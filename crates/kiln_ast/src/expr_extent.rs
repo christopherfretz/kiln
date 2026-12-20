@@ -1039,11 +1039,14 @@ impl WrittenExtents<'_> {
     /// (`TemplateTables::pack_index_origin`), the pack index it was
     /// substituted from: the element has its written extent (spec/ast.md
     /// §21.2). The element was built for that pack index alone, at its
-    /// pack's name.
+    /// pack's name; a node at another location, or the pack index's own
+    /// pack, is never one.
     fn pack_index_origin(&self, e: ExprId) -> Option<ExprId> {
         let &o = self.templates.pack_index_origin.get(e)?;
-        (self.exprs.get(o).kind() == ExprKind::PackIndexingExpr
-            && self.exprs.get(o).loc() == self.exprs.get(e).loc())
+        let on = self.exprs.get(o);
+        (on.kind() == ExprKind::PackIndexingExpr
+            && on.loc() == self.exprs.get(e).loc()
+            && ExprId::try_new(on.a()) != Some(e))
         .then_some(o)
     }
 

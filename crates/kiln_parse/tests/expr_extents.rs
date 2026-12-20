@@ -3780,7 +3780,14 @@ fn check_pack_size_index(name: &str, opts: &ParseOptions) -> PackSizeIndexNodes 
     for i in 1..=ast.decls.len() {
         let d = kiln_ast::DeclId::new(u32::try_from(i).unwrap());
         let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
-        let nodes = body_exprs(ast, body);
+        let mut nodes = body_exprs(ast, body);
+        // A pack index's pack is not among its children.
+        let packs: Vec<_> = nodes
+            .iter()
+            .filter(|&&e| ast.exprs.get(e).kind() == ExprKind::PackIndexingExpr)
+            .filter_map(|&e| kiln_ast::ExprId::try_new(ast.exprs.get(e).a()))
+            .collect();
+        nodes.extend(packs);
         let pattern = nodes.iter().any(|&e| {
             matches!(ast.exprs.get(e).kind(), ExprKind::SizeOfPackExpr | ExprKind::PackIndexingExpr)
                 && written.contains(&e)
