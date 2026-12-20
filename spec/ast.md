@@ -26808,18 +26808,25 @@ This section is the promise kiln makes, and where it makes none.
     in `TemplateTables::pack_index_origin` (`ts...[0]`, and `a + ts...[0]`
     for its parent, not `a + ts`). The element is built for that pack
     index alone, at the pack's name, so two uses of one element
-    (`ts...[0] + ts...[0]`) are two nodes, each with its own extent; only
-    a node at its pack index's location other than that pack index's own
-    pack follows the map, and a pattern node is never in it. What is
-    inside the element keeps its own extent (a non-type element's value is
-    at the parameter's name, `xs`, as clang's). A pack index whose index
-    stays value-dependent after an outer substitution (a member template
-    of a class template) keeps a `PackIndexingExpr` over a
-    `FunctionParmPackExpr` / `SubstNonTypeTemplateParmPackExpr`, which
-    begins at its own location, the pack's name. The map is carried by
-    the PCH snapshot; a module image holds no pack-index pattern (a unit
-    with one is replayed), and carries the literal's `end_loc` as any
-    other.
+    (`ts...[0] + ts...[0]`) are two nodes, each with its own extent, and
+    a pattern node is never in the map. The walk follows the map only
+    for a node at its pack index's location that is not that pack index's
+    own pack: a safety check, which no current substitution reaches. What
+    is inside the element keeps its own extent (a non-type element's
+    value is at the parameter's name, `xs`, as clang's). A pack index
+    whose index depends on a generic lambda's own parameter
+    (`[&](auto I) { return 1 + ts...[decltype(I)::value]; }` in a function
+    template, or `N...[decltype(I)::value]` of a non-type pack) is kept by
+    the outer substitution: the rebuilt call operator template has a
+    `PackIndexingExpr` over a `FunctionParmPackExpr` /
+    `SubstNonTypeTemplateParmPackExpr`, which begins at its own location,
+    the pack's name (`ts...[decltype(I)::value]`), and each specialization
+    has the element with that extent. In a member template of a class
+    template (`template <int I> static int m(T... ts)` returning
+    `1 + ts...[I]`) the pack index is over a `DeclRefExpr` at every
+    stage. The map is carried by the PCH snapshot; a module image holds
+    no pack-index pattern (a unit with one is replayed), and carries the
+    literal's `end_loc` as any other.
   - *Nothing-written and implicit nodes*: implicit conversions,
     temporaries, default arguments (`CXXDefaultArgExpr`), implicit
     lambda capture initializers, compiler-synthesized operator and
@@ -26871,8 +26878,9 @@ This section is the promise kiln makes, and where it makes none.
     (a fold operand, `(h(ts, [](int a, int b) { return g(a, b); }) + ...)`,
     or a call argument, `k(h1(ts, [x = ts](int a) { return g(a, x); })...)`)
     gets one live closure (one with a body) per element, rebuilt by the
-    rule above, whatever its captures (by copy or reference, an init-capture by value or
-    reference, an init-capture pack, `&`, `=`, `this`, `*this`, or none)
+    rule above, whatever its captures (by copy or reference, an
+    init-capture by value or reference, an init-capture pack, `&`, `=`,
+    `this`, `*this`, or none)
     and when it is generic. A pack expansion in a lambda body (`[ts...]`,
     `[&]` or `[...xs = ts]` with `g3(a, ts...)`) is expanded in the one
     rebuilt closure, each element with the pattern operand's written
@@ -26898,8 +26906,10 @@ This section is the promise kiln makes, and where it makes none.
     depends on where the lambda sits in the pattern and on what it
     captures, and may change. A client skips the `LambdaData`s whose
     `body` is `None`; the written lambda is the one with the smallest
-    `LambdaId` at that `[`, and the live closures are one per element. The counts the tests pin (§21.5) are observed values for
-    the listed shapes, not a guarantee.
+    `LambdaId` at that `[`, and the live closures are the ones the rules
+    above give (one per element of each rebuild that keeps the lambda).
+    The counts the tests pin (§21.5) are observed values for the listed
+    shapes, not a guarantee.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written

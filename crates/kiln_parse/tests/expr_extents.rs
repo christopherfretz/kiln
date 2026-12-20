@@ -3822,7 +3822,10 @@ fn a_rebuilt_call_keeps_the_written_extent_not_the_loc() {
 /// pack (`p_nt`), with a dependent index (`p_di`), two uses of one element
 /// (`p_two`), as an lvalue (`p_lv`), as a call argument (`p_arg`), as a
 /// fold's operand (`p_fold`), in an expansion pattern (`p_ex`) and in a
-/// member template substituted in two steps (`PQ`).
+/// member template substituted in two steps (`PQ`: its pack index is over a
+/// `DeclRefExpr` at every stage). A pack index kept by an outer substitution
+/// (its index depends on a generic lambda's parameter), over a function
+/// parameter pack (`k_fp`) and over a non-type pack (`k_nt`).
 const PACK_SIZE_INDEX: &str = r"
 int g(int);
 int k(...);
@@ -3869,6 +3872,11 @@ template <class... T> int p_ex(T... ts) { return k((40 + ts...[0] + ts)...); }
 template <class... T> struct PQ {
   template <int I> static int m(T... ts) { return 41 + ts...[I]; }
 };
+template <int V> struct IC { static constexpr int value = V; };
+template <class... T> int k_fp(T... ts) {
+  return [&](auto I) { return 42 + ts...[decltype(I)::value]; }(IC<1>{});
+}
+template <int... N> int k_nt() { return [](auto I) { return 43 + N...[decltype(I)::value]; }(IC<0>{}); }
 int u() {
   SC<int, int> sc;
   s_al<int> arr;
@@ -3877,7 +3885,7 @@ int u() {
          + SC<int>::da() + s_gl<int>() + s_rq<int>() + s_vt<int, long> + int(sizeof(arr))
          + s_ex(1, 2) + SQ<int, int>::m(1) + p_fp(1, 2, 3) + p_cap(1, 2) + p_init(1)
          + p_sb(P{1, 2, 3}) + p_nt<4, 5>(1) + p_di<1>(1, 2) + p_two(1) + p_arg(1, 2)
-         + p_fold(1, 2) + p_ex(1, 2) + PQ<int, int>::m<1>(1, 2);
+         + p_fold(1, 2) + p_ex(1, 2) + PQ<int, int>::m<1>(1, 2) + k_fp(1, 2) + k_nt<4, 5>();
 }
 ";
 
@@ -3889,6 +3897,9 @@ struct PackSizeIndexNodes {
     made: Vec<(kiln_ast::ExprId, String, Option<String>)>,
     others: Vec<(kiln_ast::ExprId, String, Option<String>)>,
     stmts: Vec<(String, Option<String>)>,
+    /// Each pack index an outer substitution kept (its index still
+    /// dependent): its pack's kind, its text, and its parents' texts.
+    kept: Vec<(String, Option<String>, Vec<Option<String>>)>,
 }
 
 /// Parses [`PACK_SIZE_INDEX`] with `opts` and checks spec/ast.md §21.2 for
@@ -4035,10 +4046,28 @@ fn check_pack_size_index(name: &str, opts: &ParseOptions) -> PackSizeIndexNodes 
         }
     }
     let row = |e: kiln_ast::ExprId| (e, format!("{:?}", ast.exprs.get(e).kind()), text(e));
+    // A kept pack index: over a `FunctionParmPackExpr` or a
+    // `SubstNonTypeTemplateParmPackExpr` (spec/ast.md §21.2).
+    let kept = all
+        .iter()
+        .filter(|&&e| ast.exprs.get(e).kind() == ExprKind::PackIndexingExpr)
+        .filter_map(|&e| {
+            let pack = ast.exprs.get(kiln_ast::ExprId::try_new(ast.exprs.get(e).a())?).kind();
+            matches!(
+                pack,
+                ExprKind::FunctionParmPackExpr | ExprKind::SubstNonTypeTemplateParmPackExpr
+            )
+            .then(|| {
+                let ps = parents.get(&e).into_iter().flatten().map(|&x| text(x)).collect();
+                (format!("{pack:?}"), text(e), ps)
+            })
+        })
+        .collect();
     let mut out = PackSizeIndexNodes {
         made: made.iter().map(|&e| row(e)).collect(),
         others: all.iter().filter(|e| !made.contains(e)).map(|&e| row(e)).collect(),
         stmts: Vec::new(),
+        kept,
     };
     for i in 1..=ast.stmts.len() {
         let s = kiln_ast::StmtId::new(u32::try_from(i).unwrap());
@@ -4175,6 +4204,43 @@ fn instantiated_sizeof_and_pack_index_keep_pattern_written_extents() {
             let count = n.stmts.iter().filter(|(_, x)| x.as_deref() == Some(t)).count();
             assert!(count >= 2, "{name}: `{t}`: the pattern's and the instantiated");
         }
+        // A kept pack index (`k_fp`, `k_nt`): in the rebuilt call operator
+        // template of the generic lambda, over a `FunctionParmPackExpr` /
+        // `SubstNonTypeTemplateParmPackExpr`, it begins at its own location,
+        // the pack's name, and so does its parent; in the specialization (`I`
+        // known), the element and its parent have the same extents; and the
+        // `return` of the pattern, the template and the specialization.
+        for (pack, t, parent) in [
+            ("FunctionParmPackExpr", "ts...[decltype(I)::value]", "42 + ts...[decltype(I)::value]"),
+            (
+                "SubstNonTypeTemplateParmPackExpr",
+                "N...[decltype(I)::value]",
+                "43 + N...[decltype(I)::value]",
+            ),
+        ] {
+            let kept: Vec<_> = n.kept.iter().filter(|k| k.0 == pack).collect();
+            assert!(!kept.is_empty(), "{name}: no pack index kept over a {pack}");
+            for k in &kept {
+                assert_eq!(k.1.as_deref(), Some(t), "{name}: the kept pack index over a {pack}");
+                assert_eq!(k.2, vec![Some(parent.to_owned())], "{name}: its parent");
+            }
+            assert!(made("BinaryOperator", parent) > 0, "{name}: no specialization's `{parent}`");
+            assert!(
+                n.made.iter().any(|(_, k, x)| k != "PackIndexingExpr" && x.as_deref() == Some(t)),
+                "{name}: no specialization's element `{t}`"
+            );
+            let ret = format!("return {parent};");
+            let count = n.stmts.iter().filter(|(_, x)| x.as_deref() == Some(ret.as_str())).count();
+            assert!(
+                count >= 3,
+                "{name}: `{ret}`: the pattern's, the template's, the specialization's"
+            );
+        }
+        assert!(
+            n.kept.iter().all(|k| k.1.as_deref().is_some_and(|t| t.contains("decltype(I)::value"))),
+            "{name}: only `k_fp` and `k_nt` keep a pack index: {:?}",
+            n.kept
+        );
         // Two uses of one element: two nodes, each with its own extent (the
         // first and the second `ts...[0]` of `p_two`).
         let p = parse_src_with(PACK_SIZE_INDEX, &opts);
