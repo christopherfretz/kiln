@@ -10115,12 +10115,11 @@ struct ExprNode {        // 20 bytes
        `RecoveryExpr`) in `ast.exprs` is unreachable from
        `Ast::reachable_exprs()` (i.e. lies in `Ast::unreachable_exprs()`). No
        written-reference row, token-less selection, pending reference map,
-       substitution key/root/deduction-input record (with
-       `-fkiln-written-ref-keys` on or off), odr-use record, or constant value
-       references an `ExprDeps::ERROR` expression. *(Known gap with
-       `-fkiln-written-ref-keys` on: a partially substituted nested generic
-       lambda's `requires`-expression can register a `PatternNode::ExprRow`
-       pointing to an unreachable `RecoveryExpr`.)*
+       pattern node (`WrittenRefs::pattern_nodes`, including
+       `PatternNode::ExprRow` / `ExprType` when `-fkiln-written-ref-keys` is on
+       and `Substituter::expr` guards `!is_err_expr(r)`), substitution
+       key/root/deduction-input record, odr-use record, or constant value
+       references an `ExprDeps::ERROR` expression.
     2. **Types:** an error type (`QualType::ERROR` / `BuiltinType::Error` /
        `TypeView::Invalid`) is reachable *only* through a declaration of a
        failed silent substitution (`Ast::in_failed_substitution(d)`, §4.1);

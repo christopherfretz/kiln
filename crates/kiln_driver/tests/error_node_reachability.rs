@@ -314,14 +314,14 @@ impl<'a> AuditWalk<'a> {
         match self.ast.types.exc_spec(p) {
             ExcSpec::NoexceptExpr { expr, value } => {
                 self.mark_expr_new(expr, prov.clone());
-                if let NoexceptValue::Dependent(prof) = value
-                    && let Some(e) = self.ast.types.profile_expr(prof)
+                if let NoexceptValue::Dependent(exc_prof) = value
+                    && let Some(e) = self.ast.types.profile_expr(exc_prof)
                 {
                     self.mark_expr_new(e, prov.clone());
                 }
             }
-            ExcSpec::DependentNoexcept(prof) => {
-                if let Some(e) = self.ast.types.profile_expr(prof) {
+            ExcSpec::DependentNoexcept(exc_prof) => {
+                if let Some(e) = self.ast.types.profile_expr(exc_prof) {
                     self.mark_expr_new(e, prov.clone());
                 }
             }
@@ -1297,6 +1297,7 @@ struct AuditReport {
     pattern_node_error_hits: Vec<String>,
 }
 
+#[allow(clippy::too_many_lines, reason = "checks reachability and every side table in one pass")]
 fn audit_ast(ast: &Ast, sm: &SourceManager) -> AuditReport {
     let mut rep = AuditReport::default();
 
@@ -1548,7 +1549,7 @@ fn audit_ast(ast: &Ast, sm: &SourceManager) -> AuditReport {
 }
 
 #[track_caller]
-fn assert_contract_clean(label: &str, rep: &AuditReport, allow_pattern_node_err: bool) {
+fn assert_contract_clean(label: &str, rep: &AuditReport) {
     assert!(
         rep.reachable_error_exprs.is_empty(),
         "{label}: reachable ExprDeps::ERROR expression(s) in error-free unit: {:?}",
@@ -1569,13 +1570,11 @@ fn assert_contract_clean(label: &str, rep: &AuditReport, allow_pattern_node_err:
         "{label}: side table(s) reference error expr/type: {:?}",
         rep.side_table_hits
     );
-    if !allow_pattern_node_err {
-        assert!(
-            rep.pattern_node_error_hits.is_empty(),
-            "{label}: pattern_nodes() references error expr/type: {:?}",
-            rep.pattern_node_error_hits
-        );
-    }
+    assert!(
+        rep.pattern_node_error_hits.is_empty(),
+        "{label}: pattern_nodes() references error expr/type: {:?}",
+        rep.pattern_node_error_hits
+    );
 }
 
 fn compile_and_audit(
@@ -1622,7 +1621,7 @@ fn check_clean_both_key_modes(
             "{tag}: expected at least {min_recovery_exprs} RecoveryExpr(s) in raw arena, got {}",
             rep.total_recovery_exprs
         );
-        assert_contract_clean(&tag, &rep, false);
+        assert_contract_clean(&tag, &rep);
         last = rep;
     }
     last
@@ -1730,6 +1729,7 @@ fn real_libstdcxx_iterator_and_type_traits() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "table of root-set trial cases plus membership check")]
 fn root_set_abandoned_trial_declarations() {
     let cases: &[(&str, &str, usize)] = &[
         (
@@ -1863,6 +1863,7 @@ fn root_set_abandoned_trial_declarations() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "covers positives, negatives, PCH, and module carry")]
 fn in_failed_substitution_positives_negatives_and_carry() {
     // Exercise positives and negatives on one pattern that has BOTH a failing
     // specialization (`probe(int)`) and a succeeding sibling specialization
@@ -2124,7 +2125,7 @@ int use_def() { return with_def_lam(1); }
                 }
             }
             let rep = audit_ast(ast, fe.sm);
-            assert_contract_clean("def_lam_failed_sig", &rep, false);
+            assert_contract_clean("def_lam_failed_sig", &rep);
         })
         .unwrap();
         assert_eq!(r2.errors, 0, "{:?}", r2.first_error);
@@ -2246,6 +2247,7 @@ int internal_sfinae_trigger() { return mod_probe(0); }
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "table of all non-error source candidates")]
 fn hunt_non_error_sources_all_candidates() {
     let cases: &[(&str, &str, &[&str], &str, usize)] = &[
         // 1. RequiresExpr / ConceptSpecializationExpr evaluating false and staying reachable.
@@ -2444,6 +2446,7 @@ fn hunt_non_error_sources_all_candidates() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "tests PCH snapshot, real PCH consumer, and module image")]
 fn hunt_pch_snapshot_and_module_image() {
     // 12a. PCH snapshot: in-memory Ast snapshot round-trip + real .pch producer/consumer.
     {
@@ -2493,7 +2496,7 @@ int *use_pch(int (&a)[2]) { return end(a); }
             assert_eq!(r.unit_end, UnitEnd::Complete);
             let rep = r.value.unwrap();
             assert!(rep.total_recovery_exprs >= 2);
-            assert_contract_clean(&format!("pch_snap[keys={keys}]"), &rep, keys);
+            assert_contract_clean(&format!("pch_snap[keys={keys}]"), &rep);
         }
 
         let (code, _, err) = kiln(
@@ -2596,7 +2599,7 @@ int *use_mod(int (&a)[2]) { Host<int> h; (void)h.m(1); return end(a); }
             assert_eq!(r.unit_end, UnitEnd::Complete);
             let rep = r.value.unwrap();
             assert!(rep.total_recovery_exprs >= 2);
-            assert_contract_clean(&format!("module[keys={keys}]"), &rep, keys);
+            assert_contract_clean(&format!("module[keys={keys}]"), &rep);
         }
     }
 }
@@ -2604,11 +2607,17 @@ int *use_mod(int (&a)[2]) { Host<int> h; (void)h.m(1); return end(a); }
 /// Repro and variants for `PatternNode::ExprRow` / `ExprType` during partial
 /// substitution of a `requires`-expression in templates and generic lambdas.
 ///
-/// Baseline (before fix): a partially substituted nested generic lambda's
-/// `requires`-expression with `-fkiln-written-ref-keys` enabled records a
-/// `PatternNode::ExprRow(RecoveryExpr)` entry in `pattern_nodes()`; all other
-/// variants and `-fkiln-written-ref-keys` off have zero error pattern nodes.
+/// With `-fkiln-written-ref-keys` on (`subst_keys_on()`), `Substituter::expr`
+/// propagates `PatternNode::ExprRow` / `ExprType` on rebuilt dependent nodes
+/// inside templates; error-marked expressions (`is_err_expr(r)`) from failed
+/// SFINAE/constraint trials must not be registered while satisfied
+/// instantiations continue to receive their further pattern nodes and
+/// unchanged substitution-key accounting.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers requirement kinds and template/lambda/concept forms"
+)]
 fn pattern_node_error_expr_repro_and_variants() {
     let src = "\
 template<typename T> struct S { using type = typename T::type; };
@@ -2711,9 +2720,7 @@ static_assert(HasSmallX<Good>);
         let (rep, misses, key_summary, non_err_expr_rows) = r.value.unwrap();
         assert!(rep.total_recovery_exprs >= 4, "keys={keys}: expected RecoveryExprs");
         assert_eq!(misses, 0, "keys={keys}: unexpected spec_misses");
-        // Baseline pin (Commit 1): keys=false has 0 error pattern nodes; keys=true
-        // exhibits the known ExprRow(RecoveryExpr) gap on nested generic lambdas.
-        assert_contract_clean(&format!("pattern_node_variants[keys={keys}]"), &rep, keys);
+        assert_contract_clean(&format!("pattern_node_variants[keys={keys}]"), &rep);
         if keys {
             use kiln_ast::written_refs::{SubstKind, SubstOutcome};
             assert_eq!(
@@ -2728,13 +2735,8 @@ static_assert(HasSmallX<Good>);
                 non_err_expr_rows > 0,
                 "keys=true: satisfied instantiations must still get further pattern nodes"
             );
-            assert!(
-                !rep.pattern_node_error_hits.is_empty(),
-                "baseline pin: expected known ExprRow(RecoveryExpr) entry with keys=true before fix"
-            );
         } else {
             assert!(key_summary.is_empty());
-            assert!(rep.pattern_node_error_hits.is_empty());
         }
     }
 }
@@ -2764,6 +2766,7 @@ fn fnv1a_128(bytes: &[u8]) -> u128 {
 /// optionally writing or comparing a per-unit written-reference dump manifest.
 #[test]
 #[ignore = "full conformance corpus error-node reachability sweep; run with RUST_MIN_STACK=33554432"]
+#[allow(clippy::too_many_lines, reason = "standalone conformance corpus sweep and manifest diff")]
 fn sweep_conformance_error_reachability() {
     use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
     use kiln_lex::Std;
@@ -2807,10 +2810,12 @@ fn sweep_conformance_error_reachability() {
         for path in &files {
             let Ok(src) = std::fs::read_to_string(path) else { continue };
             let mut skip = false;
-            let mut opts = ParseOptions::default();
-            opts.written_refs = true;
-            opts.written_ref_keys = keys;
-            opts.odr_uses = true;
+            let mut opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: keys,
+                odr_uses: true,
+                ..ParseOptions::default()
+            };
             for line in src.lines().take(60) {
                 let t = line.trim();
                 if let Some(rest) = t.strip_prefix("//@") {
@@ -2930,6 +2935,10 @@ fn sweep_conformance_error_reachability() {
         assert_eq!(with_reach_err, 0, "keys={keys}: reachable error exprs found");
         assert_eq!(with_reach_ty_non_failed, 0, "keys={keys}: non-failed error types found");
         assert_eq!(with_side_hits, 0, "keys={keys}: side-table hits found");
+        assert_eq!(
+            total_pn_err_entries, 0,
+            "keys={keys}: error-expr pattern_nodes() entries found"
+        );
         assert!(dump_diffs.is_empty(), "keys={keys}: written_refs dump changed!");
     }
 
