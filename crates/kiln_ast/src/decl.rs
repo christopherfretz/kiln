@@ -1690,11 +1690,15 @@ impl ParamData {
     ///
     /// **Reading rule (spec/ast.md §16.10):** never inspect this bit alone.
     /// The bit is NOT cleared when `default_arg` is set; inspect the pair
-    /// `(default_arg, flags & DEFAULT_ARG_PENDING != 0)`. At the end of a
-    /// complete translation unit with zero errors, `(None, true)` means the
-    /// parameter has a default argument that was never materialized because
-    /// no use needed it (or it lives on an uncalled deduction guide
-    /// specialization or instantiated member-template pattern).
+    /// `(default_arg, flags & DEFAULT_ARG_PENDING != 0)`:
+    /// - `(None, true)`: pending (deferred and not yet materialized, or reset
+    ///   after a failed instantiation that reported an error diagnostic);
+    /// - `(Some(_), true)`: was deferred, since materialized;
+    /// - `(Some(_), false)`: never deferred on that declaration (parsed in
+    ///   place, imported materialized, carried already materialized, or
+    ///   eagerly instantiated on a function-scoped generic lambda);
+    /// - `(None, false)`: no default on this declaration (including later
+    ///   redeclarations of an explicit specialization).
     pub const DEFAULT_ARG_PENDING: u16 = 4;
     /// C: the outermost array derivation of the declared type has
     /// `static` (`int a[static 4]`, C17 6.7.6.3p7; clang's

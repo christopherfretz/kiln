@@ -12210,42 +12210,70 @@ These refine or replace the text above where they differ; each says why.
 
     **`DEFAULT_ARG_PENDING` and `default_arg` contract (WP-5474).** Readers
     must inspect the **pair** `(param.default_arg, param.flags &
-    ParamData::DEFAULT_ARG_PENDING != 0)`, never the flag bit alone:
-    - *Flag persistence:* setting `default_arg` (`set_default_arg`) does
-      **not** clear `DEFAULT_ARG_PENDING`. After late class replay
-      ([class.mem]/7) or on-demand instantiation ([temp.inst]/12), a
-      materialized parameter reads `(Some(expr), true)`. A parameter whose
-      default was parsed in place (or imported already materialized on a
-      pattern from a module declaration image) reads `(Some(expr), false)`.
-      A parameter with no default on that declaration reads `(None, false)`.
-    - *All setters of `DEFAULT_ARG_PENDING`:*
+    ParamData::DEFAULT_ARG_PENDING != 0)`, never the flag bit alone. Setting
+    `default_arg` (`set_default_arg`) does **not** clear
+    `DEFAULT_ARG_PENDING`.
+
+    | `default_arg` | `DEFAULT_ARG_PENDING` | Meaning (at the end of a complete unit) |
+    |---|---|---|
+    | `None` | set | **Pending**: deferred and not yet materialized, or reset after a failed default-argument instantiation (which always emits an error diagnostic). |
+    | `Some(expr)` | set | **Was deferred, since materialized**: late-parsed in-class default after class replay ([class.mem]/7), local-class member default materialized at local-class completion, or deferred template / explicit-specialization default materialized on demand (the bit persists once set). |
+    | `Some(expr)` | clear | **Never deferred on that declaration**: parsed in place (e.g. primary function template pattern), imported already materialized on a pattern from a module declaration image, copied already materialized onto a written explicit specialization after an earlier unevaluated use materialized the implicit match, or eagerly instantiated on a function-scoped generic lambda's call-operator specialization (block scope or function template body). |
+    | `None` | clear | **No default on this declaration**: parameter with no default written or inherited, or a later redeclaration (including a separate out-of-line definition) of a function or member explicit specialization whose first declaration carries the inherited default. |
+
+    - *Pinned setters of `DEFAULT_ARG_PENDING`:*
       1. late-parsed in-class member defaults (`DefaultArg::Unparsed`,
          [class.mem]/7, spec/sema-class.md §2.7), materialized at class
-         replay;
+         replay (`(Some, set)`);
       2. deferred template defaults (`defer_default_args`, [temp.inst]/12)
          on implicit instantiations, explicit instantiation declarations and
          definitions, class-template member functions, member function
          templates (including parameters shifted after an expanded pack),
-         instantiated member-template patterns, and CTAD deduction guide
-         specializations;
+         instantiated member-template patterns (`S<int>::m<U>`), CTAD
+         deduction-guide specializations, and non-function-scoped generic
+         lambda call-operator specializations (closures at namespace scope,
+         in an in-class default member initializer, or in a variable
+         template initializer; matching clang 19/22);
       3. explicit specializations inheriting a primary template's deferred
          default (`carry_function_spec_params`, both explicit template
          arguments and deduced `<>`, and class-template member explicit
-         specializations on their in-class declaration) and redeclarations
-         inheriting a deferred default (`MergedDefault::Deferred`);
+         specializations on their in-class declaration): **only the first
+         declaration** of a function or member explicit specialization
+         carries the inherited `(None, set)` / `(Some, set)` pair;
+         subsequent redeclarations (including a separate out-of-line
+         definition) read `(None, clear)` both when called and when uncalled
+         (differs from clang 19/22, which merges/instantiates the inherited
+         default onto later redeclarations / the latest declaration). If an
+         earlier unevaluated use already materialized the default on the
+         implicit match before the explicit specialization is written,
+         `carry_function_spec_params` copies `default_arg` without setting
+         `DEFAULT_ARG_PENDING`, so the written explicit specialization reads
+         `(Some, clear)`;
       4. deferred local-class member defaults inside a function template
          (`defer_local_default_args`), materialized eagerly at local-class
-         completion (matching clang `isInLocalScopeForInstantiation`, even
-         when every call supplies every argument);
+         completion (`(Some, set)` even when every call supplies every
+         argument, matching clang `isInLocalScopeForInstantiation`);
       5. module declaration-image import (`image_spec_defaults_and_messages`,
          `protoparams.rs`, spec/modules.md §11.11), matching capsule replay
-         on specializations;
+         on specializations while imported patterns with materialized
+         defaults read `(Some, clear)`;
       6. failed default-argument instantiation (`reset_failed_default_arg`):
-         restores `(None, true)` and always emits an error diagnostic (even
-         inside SFINAE `decltype` or `requires`, per [temp.deduct]/8), so a
-         later use omitting that argument instantiates and reports it again.
+         restores `(None, set)` and always emits an error diagnostic (even
+         inside SFINAE `decltype` or `requires` per [temp.deduct]/8, and
+         during `enable_if` checks), so a later use omitting that argument
+         instantiates and reports it again.
+    - *Generic-lambda split by closure scope:* a generic lambda's
+      call-operator specialization is deferred (`(None, set)` unused,
+      `(Some, set)` used, matching clang 19/22) when the closure is written
+      at namespace scope, in an in-class default member initializer, or in a
+      variable template's initializer; when the closure is written in a
+      function scope (block scope of a non-template function or inside a
+      function template body), `decl_in_local_scope` instantiates the
+      default eagerly and the specialization reads `(Some, clear)` both
+      unused and used (differs from clang 19/22, which defers generic lambda
+      call-operator defaults in all five closure scopes).
     - *End-of-unit meaning with zero errors:* in a complete translation unit
-      with zero error diagnostics, `(None, true)` on a parameter means the
+      with zero error diagnostics, `(None, set)` on a parameter means the
       parameter has a deferred default argument that was never materialized:
       no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
       `requires`-expression, constant evaluation, constructor call,
@@ -12255,8 +12283,8 @@ These refine or replace the text above where they differ; each says why.
       evaluated, matching clang 19/22) or an instantiated member function
       template pattern (`S<int>::m<U>`, whose specializations materialize
       defaults on use).
-    - Cases not covered above (such as cut-short units or units with prior
-      errors) are not specified. Tests:
+    - *Not specified:* cut-short units, units with prior unrelated errors,
+      and any other redeclaration/inheritance path not pinned above. Tests:
       `crates/kiln_driver/tests/default_arg_pending.rs`.
 11. **`DeclRefExpr`/`MemberExpr` `aux` = `NonOdrUse`** ([basic.def.odr]/5
     classification, filled by sema).

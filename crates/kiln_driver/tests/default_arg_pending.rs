@@ -189,12 +189,15 @@ fn spec_param(
 fn contract_1a_function_template_specializations() {
     let tmpl = "template <class T> int f(T a, int x = sizeof(T)) { return (int)a + x; }\n";
 
-    // Unused default: all arguments supplied.
+    // Unused default: all arguments supplied. Primary pattern carries (Some, false)
+    // (parsed in place); specialization defers with (None, true).
     let (errs, _, rows) =
         parse_unit("1a-fn-unused", &format!("{tmpl}int u() {{ return f(1, 2); }}\n"), &[], |ast| {
             params_of_named_fn(ast, "f")
         });
     assert_eq!(errs, 0);
+    let pat_x = rows.iter().find(|r| r.is_pattern && r.idx == 1).expect("pattern param x");
+    assert_eq!(pat_x.pair, (true, false));
     assert_eq!(
         spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 0).pair,
         (false, false)
@@ -1397,6 +1400,10 @@ export inline int touch_mod() { S<int> s; return f(1, 2) + s.m(3); }
                 (want, true),
                 "{mode} {file} S<int>::m"
             );
+            if mode == "bmi-image" {
+                let pat_m = m_rows.iter().find(|r| r.is_pattern && r.idx == 0).expect("pattern m");
+                assert_eq!(pat_m.pair, (true, false), "{mode} {file} BMI pattern S<T>::m");
+            }
         }
     }
 }
@@ -1630,4 +1637,139 @@ int r = f(0);
         "diags={:?}",
         rep.diagnostics
     );
+}
+
+#[test]
+fn generic_lambda_closure_scopes() {
+    // Generic lambda call-operator default instantiation splits by whether the
+    // closure is enclosed in a function (`decl_in_local_scope`):
+    // - Non-function-scoped closures (namespace scope, in-class default member
+    //   initializer, variable template initializer) defer lazily: (None, true)
+    //   when unused and (Some, true) when used (matching clang 19/22).
+    // - Function-scoped closures (block scope in a non-template function, or
+    //   inside a function template body) instantiate eagerly: (Some, false)
+    //   both unused and used (differs from clang 19/22, which is lazy in all 5).
+    for (tag, src, expect) in [
+        (
+            "lam-ns-unused",
+            "auto lam = [](auto a, int x = sizeof(a)) { return x; };\nint u() { return lam(1, 2); }\n",
+            (false, true),
+        ),
+        (
+            "lam-ns-used",
+            "auto lam = [](auto a, int x = sizeof(a)) { return x; };\nint u() { return lam(1); }\n",
+            (true, true),
+        ),
+        (
+            "lam-block-unused",
+            "int u() { auto lam = [](auto a, int x = sizeof(a)) { return x; }; return lam(1, 2); }\n",
+            (true, false),
+        ),
+        (
+            "lam-block-used",
+            "int u() { auto lam = [](auto a, int x = sizeof(a)) { return x; }; return lam(1); }\n",
+            (true, false),
+        ),
+        (
+            "lam-dmi-type-unused",
+            "struct S { decltype([](auto a, int x = sizeof(a)) { return x; }) lam = {}; };\nint u() { S s; return s.lam(1, 2); }\n",
+            (false, true),
+        ),
+        (
+            "lam-dmi-type-used",
+            "struct S { decltype([](auto a, int x = sizeof(a)) { return x; }) lam = {}; };\nint u() { S s; return s.lam(1); }\n",
+            (true, true),
+        ),
+        (
+            "lam-dmi-call-unused",
+            "struct S { int v = [](auto a, int x = sizeof(a)) { return x; }(1, 2); };\nint u() { S s; return s.v; }\n",
+            (false, true),
+        ),
+        (
+            "lam-dmi-call-used",
+            "struct S { int v = [](auto a, int x = sizeof(a)) { return x; }(1); };\nint u() { S s; return s.v; }\n",
+            (true, true),
+        ),
+        (
+            "lam-vartmpl-unused",
+            "template <class T> auto vlam = [](auto a, int x = sizeof(a) + sizeof(T)) { return x; };\nint u() { return vlam<int>(1, 2); }\n",
+            (false, true),
+        ),
+        (
+            "lam-vartmpl-used",
+            "template <class T> auto vlam = [](auto a, int x = sizeof(a) + sizeof(T)) { return x; };\nint u() { return vlam<int>(1); }\n",
+            (true, true),
+        ),
+        (
+            "lam-fntmpl-unused",
+            "template <class T> int f(T t) { auto lam = [](auto a, int x = sizeof(a) + sizeof(T)) { return x; }; return lam(t, 2); }\nint u() { return f(1); }\n",
+            (true, false),
+        ),
+        (
+            "lam-fntmpl-used",
+            "template <class T> int f(T t) { auto lam = [](auto a, int x = sizeof(a) + sizeof(T)) { return x; }; return lam(t); }\nint u() { return f(1); }\n",
+            (true, false),
+        ),
+    ] {
+        let (errs, msgs, rows) =
+            parse_unit(tag, src, &[], |ast| params_of_kind(ast, DeclKind::CXXMethod));
+        assert_eq!(errs, 0, "{tag}: msgs={msgs:?}");
+        assert_eq!(
+            spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+            expect,
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn explicit_spec_after_unevaluated_use_and_later_redecls() {
+    // Explicit specialization written after an unevaluated use materialized the
+    // default on the implicit match: `carry_function_spec_params` copies
+    // `default_arg` without setting `DEFAULT_ARG_PENDING` -> (Some, false).
+    let after_uneval = "template <class T> int f(T, int x = sizeof(T));\n\
+                        using R = decltype(f(1));\n\
+                        template <> int f<int>(int, int x) { return x; }\n";
+    let (errs, msgs, rows) =
+        parse_unit("exp-after-uneval", after_uneval, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ExplicitSpecialization), None, 1).pair,
+        (true, false)
+    );
+
+    // Function explicit specialization with a later redeclaration (separate definition):
+    // only the first declaration carries the inherited default; the later redeclaration
+    // reads (None, false) both when uncalled and when called (differs from clang 19/22).
+    let redecl_base = "template <class T> int f(T, int x = sizeof(T));\n\
+                       template <> int f<int>(int, int x);\n\
+                       template <> int f<int>(int, int x) { return x; }\n";
+
+    let (errs, msgs, rows) =
+        parse_unit("exp-redecl-uncalled", redecl_base, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    let specs: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            !r.is_pattern && r.spec_kind == Some(SpecKind::ExplicitSpecialization) && r.idx == 1
+        })
+        .collect();
+    assert_eq!(specs.len(), 2);
+    assert_eq!(specs[0].pair, (false, true));
+    assert_eq!(specs[1].pair, (false, false));
+
+    let (errs, msgs, rows) =
+        parse_unit("exp-redecl-called", &format!("{redecl_base}int a = f(1);\n"), &[], |ast| {
+            params_of_named_fn(ast, "f")
+        });
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    let specs: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            !r.is_pattern && r.spec_kind == Some(SpecKind::ExplicitSpecialization) && r.idx == 1
+        })
+        .collect();
+    assert_eq!(specs.len(), 2);
+    assert_eq!(specs[0].pair, (true, true));
+    assert_eq!(specs[1].pair, (false, false));
 }

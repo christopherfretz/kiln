@@ -7492,8 +7492,12 @@ immediate context: errors are hard.
   `(None, DEFAULT_ARG_PENDING)` and re-inserts the `lazy_defaults` entry so a
   later use reports it again. Local class members inside a function template
   instantiate their defaults eagerly at local-class completion (matching clang
-  `isInLocalScopeForInstantiation`). See spec/ast.md §16.10 for the full
-  `(default_arg, DEFAULT_ARG_PENDING)` reading contract (WP-5474).
+  `isInLocalScopeForInstantiation`), and function-scoped generic lambda
+  call-operator specializations (block scope or function template body)
+  likewise instantiate defaults eagerly (`(Some, clear)`), whereas closures at
+  namespace scope, in an in-class default member initializer, or in a variable
+  template initializer defer defaults lazily. See spec/ast.md §16.10 for the
+  full `(default_arg, DEFAULT_ARG_PENDING)` reading contract (WP-5474).
 - A braced default argument (`C<sizeof(T)> c = {}`, `int y = {sizeof(T)}`)
   is stored in the pattern as its `InitListExpr`. When it needs a rebuild,
   substitution rebuilds the list's elements and hands them to

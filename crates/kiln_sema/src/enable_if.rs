@@ -205,17 +205,12 @@ impl Sema<'_, '_> {
                 });
                 unbound |= r.is_none();
                 r
+            } else if let Ok(r) = self.enable_if_default_arg(f, j, loc) {
+                unbound |= r.is_none() && !self.nth_param_has_default(f, j);
+                r
             } else {
-                match self.enable_if_default_arg(f, j, loc) {
-                    Ok(r) => {
-                        unbound |= r.is_none() && !self.nth_param_has_default(f, j);
-                        r
-                    }
-                    Err(()) => {
-                        default_failed = true;
-                        break;
-                    }
-                }
+                default_failed = true;
+                break;
             };
             conv_args.push(arg);
         }
