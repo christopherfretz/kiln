@@ -2808,7 +2808,7 @@ struct LambdaCase {
     /// Per body (the same order), the written pattern nodes it has no
     /// node for, as `kind text` (a statement: `kind`).
     lost: Vec<Vec<String>>,
-    /// Per body (the same order), the KNOWN GAP (WP-5465) nodes
+    /// Per body (the same order), the nodes of the gap WP-5465 closed
     /// ([`known_gap_wp5465`]): each rebuilt node with a gap extent, as
     /// `kind text`, then each pattern node with no node of its extent, as
     /// `lost kind text`.
@@ -2862,48 +2862,30 @@ fn pack_rule(ast: &kiln_ast::Ast, tree: &WrittenExtents<'_>, body: kiln_ast::Stm
     (exprs, stmts, folds)
 }
 
-/// KNOWN GAP (WP-5465): what [`known_gap_wp5465`] finds today for one
-/// `int(sizeof...(ts))`: the rebuilt literal and its conversion span
-/// `sizeof`; no node spans `sizeof...(ts)`. WP-5465 empties it.
-const KNOWN_GAP_WP5465_SIZEOF: &[&str] = &[
-    "ImplicitCastExpr sizeof",
-    "IntegerLiteral sizeof",
-    "lost ImplicitCastExpr sizeof...(ts)",
-    "lost SizeOfPackExpr sizeof...(ts)",
-];
+/// What [`known_gap_wp5465`] finds for one `int(sizeof...(ts))`: nothing.
+/// Before WP-5465 the rebuilt literal and its conversion spanned `sizeof`
+/// and no node spanned `sizeof...(ts)`; they now have its extent.
+const KNOWN_GAP_WP5465_SIZEOF: &[&str] = &[];
 
-/// KNOWN GAP (WP-5465): what [`known_gap_wp5465`] finds today for one
-/// `a + ts...[0]` (`ts` a function parameter pack): the element spans `ts`
-/// and cuts its parent to `a + ts`. WP-5465 empties it.
-const KNOWN_GAP_WP5465_PACK_INDEX: &[&str] = &[
-    "BinaryOperator a + ts",
-    "ImplicitCastExpr ts",
-    "DeclRefExpr ts",
-    "lost BinaryOperator a + ts...[0]",
-    "lost PackIndexingExpr ts...[0]",
-];
+/// What [`known_gap_wp5465`] finds for one `a + ts...[0]` (`ts` a function
+/// parameter pack): nothing. Before WP-5465 the element spanned `ts` and cut
+/// its parent to `a + ts`; they now have `ts...[0]` and `a + ts...[0]`.
+const KNOWN_GAP_WP5465_PACK_INDEX: &[&str] = &[];
 
-/// KNOWN GAP (WP-5465): [`KNOWN_GAP_WP5465_PACK_INDEX`] for a pack index of
-/// a non-type template parameter pack, `a + xs...[0]`: the element is the
-/// substituted parameter, spanning `xs`. WP-5465 empties it.
-const KNOWN_GAP_WP5465_NTTP_PACK_INDEX: &[&str] = &[
-    "BinaryOperator a + xs",
-    "SubstNonTypeTemplateParmExpr xs",
-    "IntegerLiteral xs",
-    "lost BinaryOperator a + xs...[0]",
-    "lost PackIndexingExpr xs...[0]",
-];
+/// [`KNOWN_GAP_WP5465_PACK_INDEX`] for a pack index of a non-type template
+/// parameter pack, `a + xs...[0]`: nothing. Before WP-5465 the element (the
+/// substituted parameter) spanned `xs`.
+const KNOWN_GAP_WP5465_NTTP_PACK_INDEX: &[&str] = &[];
 
-/// KNOWN GAP (WP-5465), spec/ast.md §21.2: the extents of two kinds of
-/// rebuilt node differ from their pattern node's today. An instantiated
-/// `sizeof...(pack)` (an `IntegerLiteral`, with its implicit conversion)
-/// has the extent of its `sizeof` token only; an instantiated pack index
-/// (`ts...[0]`, the selected element, of a function parameter pack or of a
-/// non-type template parameter pack) has the extent of the pack's name,
-/// and so does the end of every parent that ends with it (`a + ts...[0]` is
-/// `a + ts`). For the pattern nodes
-/// `pat_nodes`: the extents those rebuilt nodes have, and the pattern nodes
-/// they stand for. WP-5465 gives them the pattern's extents.
+/// The extents of the gap WP-5465 closed (spec/ast.md §21.2): before it, an
+/// instantiated `sizeof...(pack)` (an `IntegerLiteral`, with its implicit
+/// conversion) had the extent of its `sizeof` token only, and an
+/// instantiated pack index (`ts...[0]`, the selected element, of a function
+/// parameter pack or of a non-type template parameter pack) the extent of
+/// the pack's name, as had the end of every parent ending with it
+/// (`a + ts...[0]` was `a + ts`). For the pattern nodes `pat_nodes`: those
+/// extents, and the pattern nodes they stood for; a rebuilt node with one
+/// is listed as a gap, which the callers pin as none.
 fn known_gap_wp5465(
     ast: &kiln_ast::Ast,
     tree: &WrittenExtents<'_>,
@@ -3556,8 +3538,9 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
                 .collect();
             assert_eq!(got, want, "{name}: LambdaDatas, abandoned, chains by `[`");
 
-            // KNOWN GAP (WP-5465): `d_fold`'s `sizeof...(ts)` and
-            // `d_index`'s `ts...[0]`; no other node of a lambda body.
+            // `d_fold`'s `sizeof...(ts)` and `d_index`'s `ts...[0]` have
+            // their pattern's extents (no gap since WP-5465), as every
+            // other node of a lambda body.
             for (&k, c) in &lambdas {
                 let pin = match k {
                     (15, 16) => KNOWN_GAP_WP5465_SIZEOF,
@@ -3636,10 +3619,11 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
     }
 }
 
-/// KNOWN GAP (WP-5465) without a lambda: the specializations of function
-/// templates with `sizeof...` of a function parameter pack and of a type
-/// pack, and with a pack index of a function parameter pack and of a
-/// non-type template parameter pack, have the [`known_gap_wp5465`] extents.
+/// Without a lambda: the specializations of function templates with
+/// `sizeof...` of a function parameter pack and of a type pack, and with a
+/// pack index of a function parameter pack and of a non-type template
+/// parameter pack, have none of the [`known_gap_wp5465`] extents and lose
+/// no pattern node (WP-5465 closed the gap).
 #[test]
 fn known_gap_wp5465_sizeof_pack_and_pack_index_extents() {
     use kiln_ast::decl::DeclKind;
@@ -3670,7 +3654,16 @@ int u() { return f(1, 2) + p(1, 2, 3) + q<4, 5>(1); }
         let pat = ast.template_info(t).and_then(|i| i.pattern).expect("pattern");
         let [spec] = ast.templates.specs_of(t)[..] else { panic!("one specialization") };
         let pat_nodes = body_exprs(ast, body(pat));
-        let pat_extents: Vec<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        let mut pat_extents: Vec<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        // A pack index's pack (not among its children): the value of a
+        // non-type pack's element is at the parameter's name (`xs`).
+        pat_extents.extend(
+            pat_nodes
+                .iter()
+                .filter(|&&e| ast.exprs.get(e).kind() == kiln_ast::expr::ExprKind::PackIndexingExpr)
+                .filter_map(|&e| kiln_ast::ExprId::try_new(ast.exprs.get(e).a()))
+                .filter_map(|x| tree.get(x)),
+        );
         let (gap_extents, gap_nodes) = known_gap_wp5465(ast, &tree, &pat_nodes);
         let mut gaps = Vec::new();
         let mut seen = Vec::new();
@@ -3700,7 +3693,7 @@ int u() { return f(1, 2) + p(1, 2, 3) + q<4, 5>(1); }
     got[0].sort();
     let pin = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let want = [f_want, pin(KNOWN_GAP_WP5465_PACK_INDEX), pin(KNOWN_GAP_WP5465_NTTP_PACK_INDEX)];
-    assert_eq!(got, want, "KNOWN GAP (WP-5465): `f`, `p`, `q`");
+    assert_eq!(got, want, "WP-5465: `f`, `p`, `q`");
 }
 
 /// WP-5461: spec/ast.md §21.2 *Rebuilt nodes*. A rebuilt call keeps the
