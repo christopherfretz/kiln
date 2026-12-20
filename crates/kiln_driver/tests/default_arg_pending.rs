@@ -1049,16 +1049,13 @@ fn hunt_9_enable_if_losing_failing_and_sfinae() {
     );
 
     // 10. Failing default instantiation while checking `enable_if`: hard error and
-    //     pair restored to (None, true), matching clang 19/22 (both with and without fallback).
+    //     pair restored to (None, true); candidate disabled with its first attribute.
     let fail_no_fb = "template <class T>\n\
                       int f(T, int x = T::value) __attribute__((enable_if(x == 1, \"cond\"))) { return x; }\n\
                       int r = f(0);\n";
     let (errs, msgs, rows) =
         parse_unit("hunt9-10a-fail-nofb", fail_no_fb, &[], |ast| params_of_named_fn(ast, "f"));
-    assert_eq!(
-        errs, 2,
-        "expected hard default error + no matching function (clang 19/22): {msgs:?}"
-    );
+    assert_eq!(errs, 2, "expected hard default error + no matching function: {msgs:?}");
     assert!(msgs.iter().any(|m| m.contains("type 'int' cannot be used prior to '::'")));
     assert!(msgs.iter().any(|m| m.contains("no matching function for call to 'f'")));
     assert_eq!(
@@ -1072,7 +1069,7 @@ fn hunt_9_enable_if_losing_failing_and_sfinae() {
                    int r = f(0);\n";
     let (errs, msgs, rows) =
         parse_unit("hunt9-10b-fail-fb", fail_fb, &[], |ast| params_of_named_fn(ast, "f"));
-    assert_eq!(errs, 1, "expected 1 hard default error with fallback (clang 19/22): {msgs:?}");
+    assert_eq!(errs, 1, "expected 1 hard default error with fallback: {msgs:?}");
     assert!(msgs.iter().any(|m| m.contains("type 'int' cannot be used prior to '::'")));
     assert_eq!(
         spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
@@ -1511,8 +1508,7 @@ A a;
     );
 
     // 3. Invalid implicit conversion with failing default argument:
-    //    every instantiation note points at the converted argument `1` (line 4, col 22).
-    //    (Count drops from 2 to 1 once failed default disables the candidate in `check_enable_if`.)
+    //    exactly 1 error (not duplicated) with instantiation note at `1` (line 4, col 22).
     let invalid_conv = "\
 template <class T> struct S { S(int a, int x = T::nope) __attribute__((enable_if(a == 1, \"\"))) {} };
 int g(S<int>) __attribute__((enable_if(true, \"\")));
@@ -1522,13 +1518,8 @@ using R = decltype(g(1));
     let rep = parse_unit_report("poi-invalid-conv", invalid_conv, &[], |ast| {
         params_of_kind(ast, DeclKind::CXXConstructor)
     });
-    assert!(rep.errors >= 1, "diags={:?}", rep.diagnostics);
-    let locs = inst_note_locs(&rep);
-    assert!(
-        !locs.is_empty() && locs.iter().all(|&l| l == (4, 22)),
-        "locs={locs:?} diags={:?}",
-        rep.diagnostics
-    );
+    assert_eq!(rep.errors, 1, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(4, 22)], "diags={:?}", rep.diagnostics);
     let ctors = rep.value.unwrap();
     assert_eq!(
         spec_param(&ctors, None, Some(SpecKind::ImplicitInstantiation), 1).pair,
@@ -1551,5 +1542,92 @@ constexpr bool b = __is_constructible(A);
     assert_eq!(
         spec_param(&ctors, None, Some(SpecKind::ImplicitInstantiation), 0).pair,
         (false, true)
+    );
+}
+
+#[test]
+fn enable_if_failed_default_disables_candidate() {
+    // Single candidate whose `enable_if` condition does NOT read the failing
+    // defaulted parameter: still disables the candidate with its first `enable_if`
+    // attribute, reporting 2 errors (hard default error + no matching function).
+    let single = "\
+template <class T>
+int f(T a, int x = T::value) __attribute__((enable_if(a == 0, \"a must be 0\"))) { return x; }
+int r = f(0);
+";
+    let rep =
+        parse_unit_report("fail-disables-single", single, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(rep.errors, 2, "diags={:?}", rep.diagnostics);
+    assert!(
+        rep.diagnostics
+            .iter()
+            .any(|d| d.message.contains("type 'int' cannot be used prior to '::'")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    assert!(
+        rep.diagnostics.iter().any(|d| d.message.contains("no matching function for call to 'f'")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    assert!(
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .any(|n| n.message.contains("candidate disabled: a must be 0")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    let rows = rep.value.unwrap();
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (false, true)
+    );
+
+    // Candidate with fallback `long f(...)`: disabling the failed template candidate
+    // lets `f(...)` win cleanly with only the 1 default-instantiation error (no cascade).
+    let with_fallback = "\
+template <class T>
+int f(T a, int x = T::value) __attribute__((enable_if(a == 0, \"a\"))) { return x; }
+long f(...);
+using R = decltype(f(0));
+static_assert(sizeof(R) == sizeof(long));
+";
+    let rep = parse_unit_report("fail-disables-fallback", with_fallback, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep.errors, 1, "diags={:?}", rep.diagnostics);
+    assert!(
+        rep.diagnostics
+            .iter()
+            .any(|d| d.message.contains("type 'int' cannot be used prior to '::'")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    let rows = rep.value.unwrap();
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (false, true)
+    );
+
+    // Candidate with two `enable_if` attributes: failure disables using the FIRST attribute.
+    let two_attrs = "\
+template <class T>
+int f(T a, int x = T::value)
+  __attribute__((enable_if(a == 0, \"first attr\")))
+  __attribute__((enable_if(a == 1, \"second attr\"))) { return x; }
+int r = f(0);
+";
+    let rep = parse_unit_report("fail-disables-first-attr", two_attrs, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep.errors, 2, "diags={:?}", rep.diagnostics);
+    assert!(
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .any(|n| n.message.contains("candidate disabled: first attr")),
+        "diags={:?}",
+        rep.diagnostics
     );
 }
