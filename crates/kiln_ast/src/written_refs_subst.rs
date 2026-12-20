@@ -1301,6 +1301,23 @@ impl WrittenRefs {
         &self.subst.rows[lo..lo + len as usize]
     }
 
+    /// The keyed substitution row at handle `id` (§18.14.12, WP-5479).
+    #[inline]
+    pub fn subst_row(&self, id: super::SubstRefId) -> &SubstRef {
+        &self.subst.rows[id.index()]
+    }
+
+    /// Handles to the recorded [`SubstRef`] rows of committed key `id`, in
+    /// recorded push order (§18.14.12, WP-5479).
+    pub fn subst_row_ids(
+        &self,
+        id: SubstKeyId,
+    ) -> impl ExactSizeIterator<Item = super::SubstRefId> + DoubleEndedIterator + '_ {
+        let (start, len) = self.subst.keys[id.index()].rows;
+        let lo = start as usize;
+        (lo..lo + len as usize).map(super::SubstRefId::from_index)
+    }
+
     /// The root of key `id` (§18.14.10): its slots, in the order of the
     /// key's pattern (one per written argument for a `PartialMatch`).
     pub fn subst_root(&self, id: SubstKeyId) -> &[RootSlot] {

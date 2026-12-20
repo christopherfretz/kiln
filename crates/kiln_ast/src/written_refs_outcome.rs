@@ -21,14 +21,14 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use crate::decl::DeclKind;
 use crate::diag_names::{DiagNames, SubstKeyNames};
-use crate::ids::DeclId;
+use crate::ids::{ArgListId, DeclId};
 use crate::types::{TypeFlags, TypeNames as _};
 
 use super::{
     DelegationRole, FailReason, PlaceIncomplete, QualStep, REF_DEPENDENT_CALL, ROUTES_COMPLETE,
     RefLookup, RefRole, RootSlot, RootTag, Route, RouteKind, SPEC_BUILTIN, SUBST_DEPENDENT,
     SelectionPlace, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    WrittenRefs, dump_names, dump_position,
+    SubstRefId, WrittenRefId, WrittenRefs, dump_names, dump_position,
 };
 
 /// A source position independent of `FileId` and raw `Loc` offsets
@@ -87,7 +87,7 @@ pub struct OutcomeDecl {
 /// [`Self::NoViableCallee`]. The exact underlying diagnostic id remains
 /// readable as evidence via [`SubstOutcomeContext::fail_diagnostic`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OutcomeFailReason {
     /// Partial-specialization or deduction mismatch ([`FailReason::MISMATCH`]).
     Mismatch,
@@ -262,13 +262,104 @@ pub struct OutcomeRow {
     pub routes: Option<OutcomeRoutes>,
 }
 
+/// One recorded row handle in [`SubstKeyOutcomeHandles::rows`] (spec/ast.md
+/// §18.14.12, WP-5479).
+///
+/// `row` is directly valid for [`WrittenRefs::subst_row`], and its underlying
+/// [`SubstRef`] handles (`entry`, `entity`, `found`, `naming_class`, `udir`,
+/// `routes`) are valid for all existing `WrittenRefs` / `Ast` views.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OutcomeRowRef {
+    /// Handle into [`WrittenRefs::subst_row`].
+    pub row: SubstRefId,
+    /// `true` when the row's selected routes are part of the outcome (resolved,
+    /// dependent, or builtin rows); `false` when the row is unresolved and its
+    /// routes are candidate-list evidence only.
+    pub routes_in_outcome: bool,
+}
+
+/// Handle-level failure summary of a [`SubstOutcome::Failed`] key
+/// (spec/ast.md §18.14.12, WP-5479).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OutcomeFailHandles {
+    /// Coarse failure class (same classification as [`OutcomeFail::reason`]).
+    pub reason: OutcomeFailReason,
+    /// Failing pattern entry handle, when recorded.
+    pub entry: Option<WrittenRefId>,
+    /// Start location (`range.lo`) of [`Self::entry`], when recorded.
+    pub entry_loc: Option<Loc>,
+    /// Failed child delegation identity, when [`Self::reason`] is
+    /// [`OutcomeFailReason::Child`].
+    pub child: Option<SubstDelegation>,
+    /// Committed [`SubstKeyId`] of [`Self::child`], when committed in this
+    /// table.
+    pub child_key: Option<SubstKeyId>,
+    /// Exact underlying failure reason (evidence alongside [`Self::reason`]).
+    pub diag: FailReason,
+}
+
+/// Handle-level outcome selection view of one committed substitution key
+/// (spec/ast.md §18.14.12, WP-5479).
+///
+/// Reuses the existing raw handles (`SubstKeyId`, `DeclId`, `Loc`,
+/// `ArgListId`, `SubstRefId`, `SubstDelegation`) verbatim without formatting
+/// or stringifying; every handle is directly valid for the existing
+/// `WrittenRefs`, `Ast`, `TypeContext`, and `SourceManager` views.
+///
+/// For the pre-formatted Display / single-image `Eq + Ord + Hash` form, see
+/// [`SubstKeyOutcome`].
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SubstKeyOutcomeHandles {
+    /// Handle of this committed substitution key.
+    pub key: SubstKeyId,
+    /// Substitution kind.
+    pub kind: SubstKind,
+    /// Canonical first declaration of the template or pattern.
+    pub template: DeclId,
+    /// The specialization entity produced or defined by this key (`Some(decl)`,
+    /// matching the selecting row's `entity`, for specialization-producing
+    /// kinds when `outcome == SubstOutcome::Substituted`: selected
+    /// `PartialMatch`, `BaseClause`, `VarInit`, `ConstexprBody`), or `None`
+    /// when the key failed, was an unselected partial, or produces no entity.
+    pub specialization: Option<DeclId>,
+    /// Outcome status (`Substituted`, `Unsatisfied`, `Failed`, `Rejected`).
+    pub outcome: SubstOutcome,
+    /// Canonical converted argument list (`TypeContext::args`).
+    pub converted_args: ArgListId,
+    /// Canonical deduced argument list (`TypeContext::args`), when present
+    /// (`PartialMatch`).
+    pub deduced_args: Option<ArgListId>,
+    /// Handle-level failure summary, present iff `outcome == SubstOutcome::Failed`.
+    pub fail: Option<OutcomeFailHandles>,
+    /// Outcome rows ordered by spelling `(FileId, byte_offset)` of
+    /// `wr.get(sr.entry).range.lo` (`None` before `Some`, `None` only for
+    /// [`Loc::INVALID`]), breaking ties by recorded push order within
+    /// `wr.subst_rows(key)`.
+    pub rows: Vec<OutcomeRowRef>,
+    /// [`DelegationRole::Produced`] delegations of `key`, in recorded order.
+    pub produced_delegations: Vec<SubstDelegation>,
+}
+
+impl SubstKeyOutcomeHandles {
+    /// Substituted root slots of this key (`wr.subst_root(self.key)`).
+    #[inline]
+    #[must_use]
+    pub fn root<'a>(&self, wr: &'a WrittenRefs) -> &'a [RootSlot] {
+        wr.subst_root(self.key)
+    }
+}
+
 /// Composed, cross-image outcome subset of one committed substitution key
 /// (spec/ast.md §18.14.12, WP-5479).
 ///
+/// This is the pre-formatted Display / single-image `Eq + Ord + Hash` form.
 /// Excludes evidence (`DelegationRole::Attempt` delegations, unresolved-row
 /// candidate routes, `spec_search` found sets, selection places, and exact
-/// diagnostic spelling on `NoViableCallee`). Directly comparable across two
-/// independent AST / source-manager images via `Eq`, `Ord`, and `Hash`.
+/// diagnostic spelling on `NoViableCallee`). For raw AST handles without
+/// formatting, see [`SubstKeyOutcomeHandles`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SubstKeyOutcome {
@@ -613,6 +704,13 @@ impl<'a> SubstOutcomeContext<'a> {
         f.reason.diag().map(DiagId::name)
     }
 
+    /// Handle-level outcome selection view of committed key `id`
+    /// (spec/ast.md §18.14.12, WP-5479).
+    #[must_use]
+    pub fn key_outcome_handles(&self, id: SubstKeyId) -> SubstKeyOutcomeHandles {
+        self.ast.written_refs.subst_key_outcome_handles(id, self.ast, self.sm)
+    }
+
     /// Cross-image [`SubstKeyOutcome`] of committed key `id`.
     #[must_use]
     pub fn key_outcome(&self, id: SubstKeyId) -> SubstKeyOutcome {
@@ -686,6 +784,19 @@ impl WrittenRefs {
         SubstOutcomeIndex::build(self)
     }
 
+    /// Handle-level outcome selection view of committed key `id` reusing raw
+    /// AST/source handles verbatim (spec/ast.md §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_key_outcome_handles(
+        &self,
+        id: SubstKeyId,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+    ) -> SubstKeyOutcomeHandles {
+        debug_assert!(std::ptr::eq(self, &raw const ast.written_refs));
+        build_key_outcome_handles(ast, sm, id)
+    }
+
     /// Builds a [`SubstOutcomeContext`] for projecting this table's committed
     /// substitution keys to cross-image [`SubstKeyOutcome`]s and attempt views
     /// (spec/ast.md §18.14.12, WP-5479).
@@ -753,6 +864,97 @@ impl WrittenRefs {
     /// [`SelectionPlace`]).
     pub fn subst_key_attempts(&self, id: SubstKeyId) -> impl Iterator<Item = SubstDelegation> + '_ {
         self.subst_attempt_delegations(id)
+    }
+}
+
+fn build_key_outcome_handles(
+    ast: &crate::Ast,
+    sm: &SourceManager,
+    id: SubstKeyId,
+) -> SubstKeyOutcomeHandles {
+    let refs = &ast.written_refs;
+    let k = refs.subst_key(id);
+    let specialization = key_specialization(ast, k);
+
+    let fail = refs.subst_fail(id).map(|f| OutcomeFailHandles {
+        reason: classify_fail_reason(refs, id, f),
+        entry: f.entry,
+        entry_loc: f.entry.map(|e| refs.get(e).range.lo),
+        child: refs.subst_fail_child(id),
+        child_key: refs.subst_fail_child_key(id),
+        diag: f.reason,
+    });
+
+    let mut rows: Vec<OutcomeRowRef> = refs
+        .subst_row_ids(id)
+        .map(|row| {
+            let sr = refs.subst_row(row);
+            let routes_in_outcome =
+                sr.entity.is_some() || sr.flags & (SUBST_DEPENDENT | SPEC_BUILTIN) != 0;
+            OutcomeRowRef { row, routes_in_outcome }
+        })
+        .collect();
+    // Deterministic within one image: spelling (FileId, byte_offset) with
+    // None (Loc::INVALID) before Some; stable sort preserves recorded push
+    // order for ties at the same spelling offset.
+    rows.sort_by_key(|r| {
+        let lo = refs.get(refs.subst_row(r.row).entry).range.lo;
+        sm.file_and_offset(sm.spelling_loc(lo))
+    });
+
+    let produced_delegations: Vec<SubstDelegation> = refs.subst_produced_delegations(id).collect();
+
+    SubstKeyOutcomeHandles {
+        key: id,
+        kind: k.kind,
+        template: k.template,
+        specialization,
+        outcome: k.outcome,
+        converted_args: k.args,
+        deduced_args: k.deduced(),
+        fail,
+        rows,
+        produced_delegations,
+    }
+}
+
+/// Resolves the specialization declaration produced or defined by `k` from
+/// `ast`'s template tables without extra storage (spec/ast.md §18.14.12).
+fn key_specialization(ast: &crate::Ast, k: &super::SubstKey) -> Option<DeclId> {
+    if k.outcome != SubstOutcome::Substituted {
+        return None;
+    }
+    match k.kind {
+        SubstKind::PartialMatch => {
+            let primary = ast
+                .partial_spec_info(k.template)
+                .map_or(k.template, |(_, p)| ast.first(p.template));
+            let spec = ast.templates.find_spec(primary, k.args)?;
+            let (_, info) = ast.spec_info(spec)?;
+            info.from_args?;
+            let sel = ast.first(info.from);
+            let matches_selected = k.template == sel
+                || ast
+                    .templates
+                    .instantiated_from_map(k.template)
+                    .is_some_and(|pat| ast.first(pat) == sel);
+            matches_selected.then(|| ast.first(spec))
+        }
+        SubstKind::BaseClause | SubstKind::VarInit | SubstKind::ConstexprBody => {
+            if let Some(spec) = ast.templates.find_spec(k.template, k.args) {
+                return Some(ast.first(spec));
+            }
+            let parent = ast.decls.get(k.template).ctx()?;
+            let parent_tmpl = ast.described_template(parent)?;
+            let parent_spec = ast.templates.find_spec(ast.first(parent_tmpl), k.args)?;
+            let member = ast.templates.find_member(parent_spec, k.template)?;
+            Some(ast.first(member))
+        }
+        SubstKind::Alias
+        | SubstKind::DefaultArg
+        | SubstKind::NttpType
+        | SubstKind::Satisfaction
+        | SubstKind::Deduction => None,
     }
 }
 
@@ -1303,5 +1505,249 @@ mod tests {
         assert_eq!(out.fail.as_ref().unwrap().child, Some(ctx.delegation_identity(d_prod)));
         assert_eq!(ctx.key_attempts(k), vec![ctx.delegation_identity(d_att)]);
         assert_eq!(out, ast.written_refs.subst_key_outcome(k, &ast, &sm, Some(file)));
+    }
+
+    #[test]
+    fn outcome_index_memo_cycles_and_unplaced_classes() {
+        use super::super::{PlaceIncomplete, RefQualifier, RefRole, WrittenRef};
+        use kiln_source::Span;
+
+        let (mut ast, sm, file) = make_ast_and_sm();
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let tu = ast.tu;
+        let a_int = ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+        let a_long = ast.types.arg_list(&[TemplateArg::ty(QualType::LONG)]);
+        let a_char = ast.types.arg_list(&[TemplateArg::ty(QualType::CHAR)]);
+        let a_short = ast.types.arg_list(&[TemplateArg::ty(QualType::SHORT)]);
+        let a_bool = ast.types.arg_list(&[TemplateArg::ty(QualType::BOOL)]);
+        let a_float = ast.types.arg_list(&[TemplateArg::ty(QualType::FLOAT)]);
+        let a_double = ast.types.arg_list(&[TemplateArg::ty(QualType::DOUBLE)]);
+
+        let lo = sm.unique_file_loc(file, 0).unwrap();
+        let w = ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(lo, lo),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .unwrap();
+
+        let d1 = SubstDelegation { kind: SubstKind::Alias, template: tu, args: a_int, extra: 0 };
+        let d2 = SubstDelegation { kind: SubstKind::Alias, template: tu, args: a_long, extra: 0 };
+        // Unreachable 2-cycle: k1 -> k2 -> k1 via Produced delegations, no root place.
+        let k1 = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_int,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[d2],
+                    delegation_roles: &[DelegationRole::Produced],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let k2 = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_long,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[d1],
+                    delegation_roles: &[DelegationRole::Produced],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        // Reachable 2-cycle: k3 <-> k4, with k3 seeded by a Produced Written place.
+        let d3 = SubstDelegation { kind: SubstKind::Alias, template: tu, args: a_char, extra: 0 };
+        let d4 = SubstDelegation { kind: SubstKind::Alias, template: tu, args: a_short, extra: 0 };
+        let k3 = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_char,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[d4],
+                    delegation_roles: &[DelegationRole::Produced],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let k4 = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_short,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[d3],
+                    delegation_roles: &[DelegationRole::Produced],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        ast.written_refs.restore_selection_attempt_link_as(
+            SelectionPlace::Written(w),
+            k3,
+            DelegationRole::Produced,
+        );
+
+        // Unattached keys carrying distinct PlaceIncomplete reasons stay Unplaced(pi).
+        let unplaced_specs = [
+            (a_bool, PlaceIncomplete::ClassDefinition),
+            (a_float, PlaceIncomplete::UnsweptSpecReplay),
+            (a_double, PlaceIncomplete::ConstEval),
+        ];
+        let mut unplaced_keys = Vec::new();
+        for (args, pi) in unplaced_specs {
+            let k = ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::BaseClause,
+                    SubstOutcome::Substituted,
+                    tu,
+                    args,
+                    0,
+                    &[],
+                    &[],
+                    SubstAccountCommit::default(),
+                )
+                .unwrap();
+            ast.written_refs.note_place_incomplete(k, pi);
+            unplaced_keys.push((k, pi));
+        }
+
+        let idx = ast.written_refs.subst_outcome_index();
+        // Unreachable cycle: local role is Produced, but least-fixed-point membership is EvidenceOnly.
+        assert_eq!(idx.key_role(k1), DelegationRole::Produced);
+        assert_eq!(idx.key_role(k2), DelegationRole::Produced);
+        assert_eq!(idx.key_membership(k1), KeyOutcomeMembership::EvidenceOnly);
+        assert_eq!(idx.key_membership(k2), KeyOutcomeMembership::EvidenceOnly);
+        assert!(!idx.key_in_outcome(k1));
+        assert!(!idx.key_in_outcome(k2));
+
+        // Reachable cycle: both members are InOutcome.
+        assert_eq!(idx.key_membership(k3), KeyOutcomeMembership::InOutcome);
+        assert_eq!(idx.key_membership(k4), KeyOutcomeMembership::InOutcome);
+        assert!(idx.key_in_outcome(k3));
+        assert!(idx.key_in_outcome(k4));
+        assert_eq!(
+            idx.key_owners(k3),
+            &[
+                (SubstKeyOwner::Key(k4), DelegationRole::Produced),
+                (SubstKeyOwner::Place(SelectionPlace::Written(w)), DelegationRole::Produced),
+            ]
+        );
+
+        // Unattached keys with PlaceIncomplete stay Unplaced(pi) (unknown, not EvidenceOnly).
+        for (k, pi) in unplaced_keys {
+            assert!(idx.key_owners(k).is_empty());
+            assert_eq!(idx.key_membership(k), KeyOutcomeMembership::Unplaced(pi));
+            assert!(!idx.key_in_outcome(k));
+        }
+    }
+
+    #[test]
+    fn outcome_handles_row_order_loc_invalid_first_and_stable_ties() {
+        use super::super::{REF_UNRESOLVED, RefQualifier, RefRole, WrittenRef};
+        use kiln_source::Span;
+
+        let (mut ast, sm, file) = make_ast_and_sm();
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let tu = ast.tu;
+        let a_int = ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+
+        let l0 = sm.unique_file_loc(file, 0).unwrap();
+        let l1 = sm.unique_file_loc(file, 1).unwrap();
+        let push_ref = |wr: &mut WrittenRefs, loc: Loc| {
+            wr.push(WrittenRef {
+                range: Span::new(loc, loc),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .unwrap()
+        };
+        let w_late = push_ref(&mut ast.written_refs, l1);
+        let w_early = push_ref(&mut ast.written_refs, l0);
+        let w_invalid = push_ref(&mut ast.written_refs, Loc::INVALID);
+
+        let mk_row = |entry, entity, flags| SubstRef {
+            entry,
+            entity,
+            found: None,
+            naming_class: None,
+            udir: None,
+            adl: None,
+            routes: None,
+            how: RefLookup::Unqualified,
+            flags,
+        };
+        // Recorded order: late, tie-1 at l0, invalid, tie-2 at l0 (unresolved).
+        let rows = [
+            mk_row(w_late, Some(tu), 0),
+            mk_row(w_early, Some(tu), 0),
+            mk_row(w_invalid, Some(tu), 0),
+            mk_row(w_early, None, REF_UNRESOLVED),
+        ];
+        let k = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_int,
+                0,
+                &rows,
+                &[],
+                SubstAccountCommit::default(),
+            )
+            .unwrap();
+
+        let h = ast.subst_key_outcome_handles(k, &sm);
+        assert_eq!(h.key, k);
+        assert_eq!(h.specialization, None);
+        let ordered: Vec<(WrittenRefId, bool)> =
+            h.rows.iter().map(|r| (ast.subst_row(r.row).entry, r.routes_in_outcome)).collect();
+        // Loc::INVALID (None) sorts first, then l0 tie-1 before tie-2 (stable push order), then l1.
+        assert_eq!(
+            ordered,
+            vec![(w_invalid, true), (w_early, true), (w_early, false), (w_late, true)]
+        );
     }
 }

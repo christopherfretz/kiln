@@ -19,10 +19,10 @@ use std::process::{Command, Stdio};
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
-    DelegationRole, OutcomeDecl, OutcomeFail, OutcomeFailReason, OutcomeResolution,
-    OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep, OutcomeRoutes, OutcomeRow,
-    PlaceIncomplete, RefRole, SelectionPlace, SubstKeyIdentity, SubstKeyOutcome, SubstKind,
-    SubstOutcome,
+    DelegationRole, KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailReason,
+    OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep,
+    OutcomeRoutes, OutcomeRow, PlaceIncomplete, RefRole, SelectionPlace, SubstKeyIdentity,
+    SubstKeyOutcome, SubstKeyOwner, SubstKind, SubstOutcome,
 };
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use scratch::scratch;
@@ -922,8 +922,62 @@ using R3 = TagOf<outer::v1::inner::NestS>;
     });
 }
 
-type KeyOutcomeRow = (SubstKeyOutcome, Vec<DelegationRole>, Vec<SubstKeyIdentity>);
+type HandlesSummary = (
+    SubstKind,
+    SubstOutcome,
+    bool,                              // specialization.is_some()
+    usize,                             // rows.len()
+    Vec<bool>,                         // routes_in_outcome
+    usize,                             // produced_delegations.len()
+    Option<(OutcomeFailReason, bool)>, // (reason, child.is_some())
+);
+type KeyOutcomeRow = (
+    SubstKeyOutcome,
+    Vec<DelegationRole>,
+    Vec<SubstKeyIdentity>,
+    KeyOutcomeMembership,
+    DelegationRole,
+    Vec<(u8, DelegationRole)>,
+    HandlesSummary,
+);
 type AstOutcomeSnapshot = (Vec<KeyOutcomeRow>, Vec<Vec<SubstKeyIdentity>>);
+
+fn owner_summary(owners: &[(SubstKeyOwner, DelegationRole)]) -> Vec<(u8, DelegationRole)> {
+    let mut v: Vec<(u8, DelegationRole)> = owners
+        .iter()
+        .map(|&(o, r)| {
+            let tag = match o {
+                SubstKeyOwner::Key(_) => 0,
+                SubstKeyOwner::Place(SelectionPlace::Written(_)) => 1,
+                SubstKeyOwner::Place(SelectionPlace::Spec(_)) => 2,
+                SubstKeyOwner::Place(SelectionPlace::TokenLess(_)) => 3,
+                SubstKeyOwner::Place(SelectionPlace::Subst(_)) => 4,
+                SubstKeyOwner::Place(SelectionPlace::SpecEntry { .. }) => 5,
+                _ => 6,
+            };
+            (tag, r)
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn handles_summary(
+    ast: &kiln_ast::Ast,
+    sm: &kiln_source::SourceManager,
+    id: kiln_ast::written_refs::SubstKeyId,
+) -> HandlesSummary {
+    let h = ast.subst_key_outcome_handles(id, sm);
+    (
+        h.kind,
+        h.outcome,
+        h.specialization.is_some(),
+        h.rows.len(),
+        h.rows.iter().map(|r| r.routes_in_outcome).collect(),
+        h.produced_delegations.len(),
+        h.fail.map(|f| (f.reason, f.child.is_some())),
+    )
+}
 
 fn collect_ast_outcome_snapshot(
     ast: &kiln_ast::Ast,
@@ -935,7 +989,15 @@ fn collect_ast_outcome_snapshot(
     let mut per_key: Vec<_> = wr
         .subst_keys()
         .map(|(id, _)| {
-            (ctx.key_outcome(id), wr.subst_delegation_roles(id).to_vec(), ctx.key_attempts(id))
+            (
+                ctx.key_outcome(id),
+                wr.subst_delegation_roles(id).to_vec(),
+                ctx.key_attempts(id),
+                ctx.key_membership(id),
+                ctx.key_role(id),
+                owner_summary(ctx.key_owners(id)),
+                handles_summary(ast, sm, id),
+            )
         })
         .collect();
     per_key.sort();
@@ -1047,9 +1109,14 @@ inline int pre_use(new_root::X x) {{
         |fe| {
             let before = collect_ast_outcome_snapshot(fe.ast, fe.sm, fe.main_file);
             assert!(
-                before.0.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Produced))
-                    && before.0.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Attempt)),
+                before.0.iter().any(|r| r.1.contains(&DelegationRole::Produced))
+                    && before.0.iter().any(|r| r.1.contains(&DelegationRole::Attempt)),
                 "PCH snapshot test must exercise both Produced and Attempt roles"
+            );
+            assert!(
+                before.0.iter().any(|r| r.3 == KeyOutcomeMembership::InOutcome)
+                    && before.0.iter().any(|r| r.3 == KeyOutcomeMembership::EvidenceOnly),
+                "PCH snapshot test must exercise both InOutcome and EvidenceOnly memberships"
             );
             let ast_bytes = kiln_snap::to_bytes(fe.ast);
             let mut w = kiln_snap::Writer::new();
@@ -1136,13 +1203,17 @@ export int exported_use(new_root::X x) {{
         let report = run_front_end("kiln++", &args, opts, |fe| {
             let wr = &fe.ast.written_refs;
             let ctx = wr.subst_outcome_context(fe.ast, fe.sm, None);
-            let mut rows: Vec<(SubstKeyOutcome, Vec<DelegationRole>, Vec<SubstKeyIdentity>)> = wr
+            let mut rows: Vec<KeyOutcomeRow> = wr
                 .subst_keys()
                 .map(|(id, _)| {
                     (
                         ctx.key_outcome(id),
                         wr.subst_delegation_roles(id).to_vec(),
                         ctx.key_attempts(id),
+                        ctx.key_membership(id),
+                        ctx.key_role(id),
+                        owner_summary(ctx.key_owners(id)),
+                        handles_summary(fe.ast, fe.sm, id),
                     )
                 })
                 .collect();
@@ -1158,13 +1229,18 @@ export int exported_use(new_root::X x) {{
     let imported =
         snapshot_file(&main_path, &[format!("-fmodule-file=m={}", pcm_path.to_str().unwrap())]);
     assert!(
-        producer.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Produced))
-            && producer.iter().any(|(_, rs, _)| rs.contains(&DelegationRole::Attempt)),
+        producer.iter().any(|r| r.1.contains(&DelegationRole::Produced))
+            && producer.iter().any(|r| r.1.contains(&DelegationRole::Attempt)),
         "BMI test must exercise both Produced and Attempt roles"
+    );
+    assert!(
+        producer.iter().any(|r| r.3 == KeyOutcomeMembership::InOutcome)
+            && producer.iter().any(|r| r.3 == KeyOutcomeMembership::EvidenceOnly),
+        "BMI test must exercise both InOutcome and EvidenceOnly memberships"
     );
     assert_eq!(
         producer, imported,
-        "BMI imported outcomes, DelegationRoles, and key_attempts must match producer"
+        "BMI imported outcomes, handles, DelegationRoles, memberships, and owners must match producer"
     );
 }
 
@@ -1829,5 +1905,497 @@ int r = call_ce(new_root::X{{}});
             !wr.subst_produced_delegations(ded_id).any(|d| d.kind == SubstKind::Deduction),
             "forwarded attempt must not appear as Produced"
         );
+    });
+}
+
+/// Pins `SubstKeyOutcomeHandles::specialization == Some(selecting_row.entity)`
+/// for specialization-producing kinds (selected `PartialMatch`, `BaseClause`,
+/// `VarInit`, `ConstexprBody`) and `None` for unselected/failed `PartialMatch`
+/// and non-entity-producing kinds (`Alias`, `DefaultArg`, `Satisfaction`,
+/// `Deduction`).
+#[test]
+fn outcome_handles_specialization_equals_selecting_row_entity() {
+    let src = r"
+template <class T> struct B1 { static constexpr int val = 1; };
+template <class T, bool V> struct IC { static constexpr bool value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) > 0); };
+template <class T> struct Der : IC<bool, noexcept(W<T>())> {};
+template <class T> struct Box { static constexpr int tag = 0; };
+template <class T> struct Box<T*> { static constexpr int tag = 1; };
+template <class T> struct Box<T**> { static constexpr int tag = 2; };
+template <class T> requires __is_same(T, double) struct Box<T*> { static constexpr int tag = 3; };
+template <class T> using Id = T;
+template <class T, class U = Id<T>> struct DefWrap { using type = U; };
+template <class T> concept IsInt = __is_same(T, int);
+template <class T> constexpr int v_init = B1<T>::val;
+template <bool B, class X> constexpr bool ce_fn(X) { return B; }
+template <class T> auto fail_ded(T) -> typename T::nope;
+int fail_ded(...);
+
+Der<int> der_use;
+Box<int**> box_use;
+DefWrap<int> def_use;
+static_assert(Box<int**>::tag == 2);
+static_assert(IsInt<int>);
+static_assert(v_init<int> == 1);
+static_assert(ce_fn<true>(0));
+int fd = fail_ded(0);
+";
+    parse_with_keys("handles_spec", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+
+        // Selecting row entities:
+        // - For `ce_fn(4)`, the call WrittenRef's `entity` is the function specialization `ce_fn<int>`.
+        // - For `v_init<int>`, the variable-template WrittenRef's `entity` is `v_init<int>` (or its specialization via `find_spec`).
+        // - For `Box<int**>` and `Der<int>`, the formed record type of `box_use` / `der_use` is the class specialization.
+        let find_var_record_spec = |var_name: &str| {
+            let var_decl = (1..=fe.ast.decls.len())
+                .map(|i| kiln_ast::DeclId::new(i as u32))
+                .find(|&d| {
+                    fe.ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == var_name)
+                })
+                .unwrap_or_else(|| panic!("expected var `{var_name}`"));
+            let ty = fe.ast.decls.get(var_decl).ty().expect("var type");
+            let rec = match fe.ast.types.canonical_view(ty) {
+                kiln_ast::types::TypeView::Record(d) => d,
+                other => panic!("expected record type for `{var_name}`, got {other:?}"),
+            };
+            fe.ast.first(rec)
+        };
+        let box_spec = find_var_record_spec("box_use");
+        let der_spec = find_var_record_spec("der_use");
+
+        let find_selecting_row_spec = |name: &str| {
+            wr.iter()
+                .find_map(|(_, r)| {
+                    let e = r.entity?;
+                    let first = fe.ast.first(e);
+                    (fe.ast.spec_info(first).is_some()
+                        && fe
+                            .ast
+                            .decls
+                            .get(first)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == name))
+                    .then_some(first)
+                })
+                .unwrap_or_else(|| panic!("expected selecting row specialization `{name}`"))
+        };
+        let ce_fn_spec = find_selecting_row_spec("ce_fn");
+        let v_init_spec = find_selecting_row_spec("v_init");
+
+        let mut saw_selected_pm = false;
+        let mut saw_unselected_pm = false;
+        let mut saw_failed_pm = false;
+        let mut saw_base_clause = false;
+        let mut saw_var_init = false;
+        let mut saw_constexpr = false;
+        let mut saw_non_entity_kind = false;
+
+        for (id, k) in wr.subst_keys() {
+            let h = ctx.key_outcome_handles(id);
+            assert_eq!(h, fe.ast.subst_key_outcome_handles(id, fe.sm));
+            assert_eq!(h.key, id);
+            assert_eq!(h.kind, k.kind);
+            assert_eq!(h.template, k.template);
+            assert_eq!(h.outcome, k.outcome);
+            assert_eq!(h.converted_args, k.args);
+            assert_eq!(h.deduced_args, k.deduced());
+            assert_eq!(h.root(wr), wr.subst_root(id));
+
+            match k.kind {
+                SubstKind::PartialMatch => {
+                    if ctx.key_membership(id) == KeyOutcomeMembership::InOutcome {
+                        assert_eq!(
+                            h.specialization,
+                            Some(box_spec),
+                            "selected PartialMatch must equal selecting row's entity"
+                        );
+                        saw_selected_pm = true;
+                    } else if k.outcome == SubstOutcome::Substituted {
+                        assert_eq!(
+                            h.specialization, None,
+                            "unselected matching PartialMatch must have specialization == None"
+                        );
+                        saw_unselected_pm = true;
+                    } else {
+                        assert_eq!(h.specialization, None);
+                        saw_failed_pm = true;
+                    }
+                }
+                SubstKind::BaseClause => {
+                    assert_eq!(
+                        h.specialization,
+                        Some(der_spec),
+                        "BaseClause specialization must equal Der<int> entity"
+                    );
+                    saw_base_clause = true;
+                }
+                SubstKind::VarInit => {
+                    assert_eq!(
+                        h.specialization,
+                        Some(v_init_spec),
+                        "VarInit specialization must equal v_init<int> entity"
+                    );
+                    saw_var_init = true;
+                }
+                SubstKind::ConstexprBody => {
+                    assert_eq!(
+                        h.specialization,
+                        Some(ce_fn_spec),
+                        "ConstexprBody specialization must equal ce_fn<int> entity"
+                    );
+                    saw_constexpr = true;
+                }
+                SubstKind::Alias
+                | SubstKind::DefaultArg
+                | SubstKind::NttpType
+                | SubstKind::Satisfaction
+                | SubstKind::Deduction => {
+                    assert_eq!(h.specialization, None);
+                    saw_non_entity_kind = true;
+                }
+            }
+        }
+        assert!(saw_selected_pm, "expected selected PartialMatch");
+        assert!(saw_unselected_pm, "expected unselected Substituted PartialMatch");
+        assert!(saw_failed_pm, "expected failed PartialMatch");
+        assert!(saw_base_clause, "expected BaseClause");
+        assert!(saw_var_init, "expected VarInit");
+        assert!(saw_constexpr, "expected ConstexprBody");
+        assert!(saw_non_entity_kind, "expected non-entity SubstKind");
+    });
+}
+
+/// Pins the two non-derivable place-role counterexamples and recursive
+/// `KeyOutcomeMembership`:
+/// 1. Two matching `Substituted` `PartialMatch` keys at one `Written` place
+///    (winner = `Produced`/`InOutcome`, less-specialized loser = `Attempt`/`EvidenceOnly`,
+///    failed partial = `Attempt`/`EvidenceOnly`).
+/// 2. `Unsatisfied` `Satisfaction` at a `Written` place:
+///    - `static_assert(!OnlyInt<long>)` -> `Produced` / `InOutcome`
+///    - non-template constrained member overload losing at `s.pick(1L)` ->
+///      `Attempt` / `EvidenceOnly` (when checked only as a losing candidate).
+#[test]
+fn outcome_membership_non_derivable_place_role_counterexamples() {
+    let src = r"
+template <class T> struct Pick { static constexpr int v = 0; };
+template <class T> struct Pick<T*> { static constexpr int v = 1; };
+template <class T> struct Pick<T**> { static constexpr int v = 2; };
+template <class T> requires __is_same(T, double) struct Pick<T*> { static constexpr int v = 3; };
+static_assert(Pick<int**>::v == 2);
+
+struct OnlyIntTag {};
+int tag_of(OnlyIntTag);
+template <class T> concept DirectConcept = requires(T x) { tag_of(x); };
+template <class T> concept CandConcept = requires(T x) { tag_of(x); };
+static_assert(!DirectConcept<long>);
+
+template <class T> struct Holder {
+    int pick(T) requires CandConcept<T> { return 1; }
+    int pick(long) { return 2; }
+};
+int call_holder(Holder<long> h) { return h.pick(1L); }
+";
+    parse_with_keys("place_roles_ce", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+
+        // Counterexample 1: Pick<int*> has 2 Substituted partials + 1 Failed partial at the same place.
+        let mut prod_pm = 0;
+        let mut att_sub_pm = 0;
+        let mut att_fail_pm = 0;
+        for (id, k) in wr.subst_keys() {
+            if k.kind != SubstKind::PartialMatch {
+                continue;
+            }
+            let places: Vec<_> = wr.subst_attempt_places_with_roles(id).collect();
+            assert!(!places.is_empty(), "PartialMatch should have a place attachment");
+            if k.outcome == SubstOutcome::Substituted
+                && places.iter().any(|&(_, r)| r == DelegationRole::Produced)
+            {
+                assert_eq!(idx.key_membership(id), KeyOutcomeMembership::InOutcome);
+                assert!(idx.key_in_outcome(id));
+                prod_pm += 1;
+            } else if k.outcome == SubstOutcome::Substituted {
+                assert!(places.iter().all(|&(_, r)| r == DelegationRole::Attempt));
+                assert_eq!(idx.key_membership(id), KeyOutcomeMembership::EvidenceOnly);
+                assert!(!idx.key_in_outcome(id));
+                att_sub_pm += 1;
+            } else {
+                assert!(places.iter().all(|&(_, r)| r == DelegationRole::Attempt));
+                assert_eq!(idx.key_membership(id), KeyOutcomeMembership::EvidenceOnly);
+                att_fail_pm += 1;
+            }
+        }
+        assert_eq!(prod_pm, 1, "exactly one winning PartialMatch is Produced/InOutcome");
+        assert_eq!(att_sub_pm, 1, "less-specialized matching PartialMatch is Attempt/EvidenceOnly");
+        assert_eq!(att_fail_pm, 1, "non-matching PartialMatch is Attempt/EvidenceOnly");
+
+        // Counterexample 2: both DirectConcept<long> and CandConcept<long> are Unsatisfied
+        // Satisfaction keys attached to Written places, with opposite roles and memberships.
+        let find_sat = |name: &str| {
+            wr.subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Satisfaction
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
+                })
+                .map(|(id, _)| id)
+                .unwrap_or_else(|| panic!("expected Satisfaction key `{name}`"))
+        };
+        let direct_sat = find_sat("DirectConcept");
+        assert_eq!(wr.subst_key(direct_sat).outcome, SubstOutcome::Unsatisfied);
+        assert_eq!(idx.key_role(direct_sat), DelegationRole::Produced);
+        assert_eq!(idx.key_membership(direct_sat), KeyOutcomeMembership::InOutcome);
+
+        // `Holder<long>::pick`'s trailing requires-clause Satisfaction key is
+        // Unsatisfied and attached directly to `Written(h.pick)` as Attempt
+        // (non-viable overload candidate) -> EvidenceOnly!
+        let pick_sat = find_sat("pick");
+        assert_eq!(wr.subst_key(pick_sat).outcome, SubstOutcome::Unsatisfied);
+        assert!(
+            idx.key_owners(pick_sat)
+                .iter()
+                .any(|&(o, r)| matches!(o, SubstKeyOwner::Place(SelectionPlace::Written(_)))
+                    && r == DelegationRole::Attempt),
+            "losing overload's Unsatisfied Satisfaction must attach at Written as Attempt"
+        );
+        assert_eq!(idx.key_role(pick_sat), DelegationRole::Attempt);
+        assert_eq!(idx.key_membership(pick_sat), KeyOutcomeMembership::EvidenceOnly);
+
+        // Its delegated child `CandConcept<long>` has local role Produced (from
+        // `pick_sat`) yet recursive membership EvidenceOnly!
+        let cand_sat = find_sat("CandConcept");
+        assert_eq!(wr.subst_key(cand_sat).outcome, SubstOutcome::Unsatisfied);
+        assert_eq!(idx.key_role(cand_sat), DelegationRole::Produced);
+        assert_eq!(idx.key_membership(cand_sat), KeyOutcomeMembership::EvidenceOnly);
+    });
+}
+
+/// Pins the concrete lost-ADL `Printer::PrintValue` pair:
+/// - In `pre`, `old_root::operator<<` is a failing `Deduction` attempt whose
+///   `Produced` child `my_enable_if_t<false, ...>` has local `key_role == Produced`
+///   yet recursive `KeyOutcomeMembership::EvidenceOnly`.
+/// - When the SAME `my_enable_if_t` key is also reached for real at a `Written`
+///   place, its membership becomes `KeyOutcomeMembership::InOutcome`.
+/// - Moving `X` and `operator<<(ostream&, const Base&)`'s caller from `old_root`
+///   to `new_root` leaves the set of `InOutcome` keys equal pre vs. post
+///   (at both handle-level summary and printed `SubstKeyOutcome` level).
+#[test]
+fn outcome_membership_printer_pair_and_attempt_subkey_promotion() {
+    let make_printer = |in_old_root: bool, reach_enable_if_for_real: bool| {
+        let x_decl = if in_old_root {
+            r"namespace old_root {
+struct Base {};
+struct X : Base {};
+inline lib::ostream& operator<<(lib::ostream& o, const Base&) { return o; }
+}"
+        } else {
+            r"namespace new_root {
+struct Base {};
+struct X : Base {};
+inline lib::ostream& operator<<(lib::ostream& o, const Base&) { return o; }
+}"
+        };
+        let x_ty = if in_old_root { "old_root::X" } else { "new_root::X" };
+        let real_use = if reach_enable_if_for_real {
+            "using RealHit = my_enable_if_t<false, lib::ostream&>;\n"
+        } else {
+            ""
+        };
+        format!(
+            r"
+namespace lib {{ struct ostream {{}}; }}
+template <class T> T&& declval();
+template <bool B, class T = void> struct my_enable_if {{}};
+template <class T> struct my_enable_if<true, T> {{ using type = T; }};
+template <bool B, class T = void> using my_enable_if_t = typename my_enable_if<B, T>::type;
+template <class T> struct is_ref {{ static constexpr bool value = false; }};
+template <class T> struct is_ref<T&> {{ static constexpr bool value = true; }};
+template <class B, class D> struct is_base {{ static constexpr bool value = __is_base_of(B, D); }};
+
+namespace old_root {{
+struct stream {{}};
+template <class OStream, class T>
+my_enable_if_t<!is_ref<OStream>::value && is_base<stream, OStream>::value, OStream&&>
+operator<<(OStream&& os, const T&);
+}}
+{x_decl}
+struct Printer {{
+    template <class T, class = decltype((void)(declval<lib::ostream&>() << declval<const T&>()))>
+    static void PrintValue(const T& v, lib::ostream* os) {{ *os << v; }}
+}};
+void use(lib::ostream& o) {{ Printer::PrintValue({x_ty}{{}}, &o); }}
+{real_use}
+"
+        )
+    };
+
+    let collect_in_outcome = |tag: &str, src: &str, norm_from: &str| {
+        let mut out_printed = Vec::new();
+        let mut out_handles_kinds = Vec::new();
+        let mut enable_if_info: Option<(DelegationRole, KeyOutcomeMembership)> = None;
+        let mut ded_info: Option<KeyOutcomeMembership> = None;
+        parse_with_keys(tag, src, |fe| {
+            let wr = &fe.ast.written_refs;
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            for (id, k) in wr.subst_keys() {
+                let name = fe
+                    .ast
+                    .decls
+                    .get(k.template)
+                    .name()
+                    .as_ident()
+                    .map(|s| s.as_str(fe.ast.symbols()));
+                if name == Some("my_enable_if_t") {
+                    enable_if_info = Some((ctx.key_role(id), ctx.key_membership(id)));
+                }
+                if k.kind == SubstKind::Deduction {
+                    ded_info = Some(ctx.key_membership(id));
+                }
+                if ctx.key_in_outcome(id) {
+                    let mut o = ctx.key_outcome(id);
+                    if !norm_from.is_empty() {
+                        o = rename_outcome(&o, norm_from, "new_root");
+                    }
+                    out_printed.push(o);
+                    let h = ctx.key_outcome_handles(id);
+                    out_handles_kinds.push((
+                        h.kind,
+                        h.outcome,
+                        h.specialization.is_some(),
+                        h.rows.len(),
+                        h.produced_delegations.len(),
+                    ));
+                }
+            }
+        });
+        out_printed.sort();
+        out_handles_kinds.sort();
+        (out_printed, out_handles_kinds, enable_if_info, ded_info)
+    };
+
+    let (pre_out, pre_h, pre_en, pre_ded) =
+        collect_in_outcome("printer_pre", &make_printer(true, false), "old_root");
+    let (post_out, post_h, post_en, post_ded) =
+        collect_in_outcome("printer_post", &make_printer(false, false), "");
+
+    assert_eq!(pre_ded, Some(KeyOutcomeMembership::EvidenceOnly));
+    assert_eq!(post_ded, None, "post loses the old_root::operator<< ADL attempt");
+    assert_eq!(
+        pre_en,
+        Some((DelegationRole::Produced, KeyOutcomeMembership::EvidenceOnly)),
+        "my_enable_if_t produced ONLY under an Attempt holder has local role Produced but membership EvidenceOnly"
+    );
+    assert_eq!(post_en, None);
+    assert_eq!(pre_out, post_out, "InOutcome SubstKeyOutcome sets must be identical pre vs post");
+    assert_eq!(pre_h, post_h, "InOutcome handle-level summaries must be identical pre vs post");
+
+    // Same my_enable_if_t key ALSO reached for real from a Written place -> InOutcome!
+    // (Use a well-formed instantiation `my_enable_if_t<true, int>` shared with a failed deduction.)
+    let promo_src = r"
+template <bool B, class T> struct my_en { using type = T; };
+template <bool B, class T> using my_en_t = typename my_en<B, T>::type;
+template <class T> auto try_f(T, my_en_t<true, T>*) -> typename T::nope;
+int try_f(...);
+int a = try_f(0, (int*)0);
+using Real = my_en_t<true, int>;
+";
+    parse_with_keys("printer_promo", promo_src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let (en_id, _) = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "my_en_t")
+            })
+            .expect("my_en_t Alias key");
+        assert_eq!(idx.key_membership(en_id), KeyOutcomeMembership::InOutcome);
+        assert!(idx.key_in_outcome(en_id));
+        assert!(
+            idx.key_owners(en_id)
+                .iter()
+                .any(|&(o, r)| matches!(o, SubstKeyOwner::Place(SelectionPlace::Written(_)))
+                    && r == DelegationRole::Produced),
+            "promoted key must have a Produced Written place owner"
+        );
+    });
+}
+
+/// Pins `KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition)` for
+/// unattached `BaseClause` keys — including a `discarded-only` `base-clause`
+/// instantiated inside a discarded overload trial (proving it stays
+/// `Unplaced(ClassDefinition)`, NOT `EvidenceOnly`).
+#[test]
+fn outcome_membership_unplaced_class_definition_including_discarded_only() {
+    let src = r"
+template <class T, bool V> struct IC { static constexpr bool value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) > 0); };
+template <class T> struct LiveDer : IC<bool, noexcept(W<T>())> {};
+template <class T> struct DiscardedDer : IC<bool, noexcept(W<T>())> {};
+
+template <class T>
+auto try_only(T) -> typename DiscardedDer<T>::missing;
+int try_only(...);
+
+LiveDer<int> live_obj;
+int r = try_only(0);
+";
+    parse_with_keys("unplaced_class_def", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+
+        let find_base_clause = |name: &str| {
+            wr.subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::BaseClause
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
+                })
+                .map(|(id, _)| id)
+                .unwrap_or_else(|| panic!("expected BaseClause key `{name}`"))
+        };
+
+        let live_bc = find_base_clause("LiveDer");
+        assert!(idx.key_owners(live_bc).is_empty());
+        assert_eq!(
+            idx.key_membership(live_bc),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition)
+        );
+        assert!(!idx.key_in_outcome(live_bc));
+
+        let disc_bc = find_base_clause("DiscardedDer");
+        assert!(idx.key_owners(disc_bc).is_empty());
+        assert_eq!(
+            idx.key_membership(disc_bc),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition),
+            "discarded-only ClassDefinition base-clause must read Unplaced(ClassDefinition), not EvidenceOnly"
+        );
+        assert!(!idx.key_in_outcome(disc_bc));
     });
 }

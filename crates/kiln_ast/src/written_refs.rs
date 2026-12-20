@@ -60,10 +60,10 @@ pub use marks::{
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub(crate) use ns_layout::{MacroDestination, NsLayout};
 pub use outcome::{
-    KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailReason, OutcomePos,
-    OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep,
-    OutcomeRoutes, OutcomeRow, SubstKeyIdentity, SubstKeyOutcome, SubstKeyOwner,
-    SubstOutcomeContext, SubstOutcomeIndex,
+    KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailHandles, OutcomeFailReason,
+    OutcomePos, OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind,
+    OutcomeRouteStep, OutcomeRoutes, OutcomeRow, OutcomeRowRef, SubstKeyIdentity, SubstKeyOutcome,
+    SubstKeyOutcomeHandles, SubstKeyOwner, SubstOutcomeContext, SubstOutcomeIndex,
 };
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
@@ -2716,6 +2716,24 @@ impl SubstKeyId {
     pub(crate) fn from_index(i: usize) -> Self {
         let n = u32::try_from(i + 1).expect("substitution key table exhausted");
         SubstKeyId(NonZeroU32::new(n).expect("index + 1 is never 0"))
+    }
+}
+
+/// Handle to one recorded [`SubstRef`] row inside a committed substitution key
+/// (`WrittenRefs::subst_row`, spec/ast.md §18.14.12, WP-5479).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, kiln_snap::Snap)]
+pub struct SubstRefId(NonZeroU32);
+
+impl SubstRefId {
+    /// The row's index in the keyed row pool.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("keyed row table exhausted");
+        SubstRefId(NonZeroU32::new(n).expect("index + 1 is never 0"))
     }
 }
 
@@ -8625,6 +8643,33 @@ impl crate::Ast {
     #[must_use]
     pub fn subst_outcome_index(&self) -> SubstOutcomeIndex {
         self.written_refs.subst_outcome_index()
+    }
+
+    /// The keyed substitution row at handle `id` (spec/ast.md §18.14.12,
+    /// WP-5479).
+    #[inline]
+    pub fn subst_row(&self, id: SubstRefId) -> &SubstRef {
+        self.written_refs.subst_row(id)
+    }
+
+    /// Handles to the recorded [`SubstRef`] rows of committed key `id`, in
+    /// recorded push order (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_row_ids(
+        &self,
+        id: SubstKeyId,
+    ) -> impl ExactSizeIterator<Item = SubstRefId> + DoubleEndedIterator + '_ {
+        self.written_refs.subst_row_ids(id)
+    }
+
+    /// Handle-level outcome selection view of committed key `id` (spec/ast.md
+    /// §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_key_outcome_handles(
+        &self,
+        id: SubstKeyId,
+        sm: &SourceManager,
+    ) -> SubstKeyOutcomeHandles {
+        self.written_refs.subst_key_outcome_handles(id, self, sm)
     }
 
     /// The `PLACE_INCOMPLETE` reason recorded for `key`, if any

@@ -22590,45 +22590,132 @@ special-member, type-trait, and partial-specialization match attempts:
     prints one deterministic line per live `DeductionInput` record (with place,
     template, optional key/spec, completeness bit, and per-parameter operand
     `ExprId`s) without altering `-fkiln-dump-written-refs` output.
-- **Outcome subset vs. evidence and delegation roles (WP-5479):** a substitution
-  key's raw record mixes two distinct layers: the key's semantic **outcome**
-  and the **evidence** collected while reaching it (candidate attempts, lookup
-  candidate lists, and search sets). A client comparing two independent AST
-  images compares the **outcome subset** via `SubstKeyOutcome` rather than raw
-  delegation slices or `SubstFail::child` indices.
+- **Outcome subset vs. evidence, delegation/place roles, and handle-level views (WP-5479):**
+  a substitution key's raw record mixes two distinct layers: the key's semantic
+  **outcome** and the **evidence** collected while reaching it (candidate
+  attempts, lookup candidate lists, and search sets). A consumer mapping
+  entities across two images by handle correspondence reads the **handle-level
+  outcome selection view** (`SubstKeyOutcomeHandles`) and three-valued
+  **recursive outcome membership** (`KeyOutcomeMembership` via
+  `SubstOutcomeIndex` / `SubstOutcomeContext`); the pre-formatted
+  `SubstKeyOutcome` types remain the Display / single-image `Eq`/`Ord`/`Hash`
+  form (useful for dump-free tests, triples, and same-image comparison).
 
   | Layer | Contents |
   | --- | --- |
-  | **Outcome subset** (`SubstKeyOutcome`) | Cross-image identity (`SubstKeyIdentity`: `kind` + canonical header); `outcome` (`SubstOutcome`); canonical `converted_args` and optional `deduced_args`; substituted `root` slots (`OutcomeRootSlot`); `fail` summary (`OutcomeFail`: coarse `OutcomeFailReason`, optional `entry: OutcomePos`, and failed child by `SubstKeyIdentity` rather than index into `subst_delegations`); recorded `rows` (`OutcomeRow`, sorted and deduplicated, with unresolved-row routes omitted and resolved-row routes filtered to selected winner routes only); and `DelegationRole::Produced` delegations only (`produced_delegations`, sorted and deduplicated). |
-  | **Evidence** | `DelegationRole::Attempt` delegations (`subst_key_attempts` / `SubstOutcomeContext::key_attempts`); attempt keys attached to a selection place (`subst_attempts_at` / `SubstOutcomeContext::place_attempts`); candidate routes on `Unresolved` rows; `spec_search` found sets (kept as a side table); selection places; and the exact diagnostic spelling behind `OutcomeFailReason::NoViableCallee` (`SubstOutcomeContext::fail_diagnostic`). |
+  | **Outcome subset** (`SubstKeyOutcomeHandles` / Display form `SubstKeyOutcome`) | Key identity (`SubstKeyId` / `SubstKind` / `template: DeclId` / `specialization: Option<DeclId>`, or printed `SubstKeyIdentity`); `outcome` (`SubstOutcome`); canonical `converted_args` (`ArgListId`) and optional `deduced_args` (`Option<ArgListId>`); substituted `root` slots (`wr.subst_root(key)`); `fail` summary (`OutcomeFailHandles` / `OutcomeFail`: coarse `OutcomeFailReason`, optional `entry` / `entry_loc`, and failed child by `SubstDelegation` / `SubstKeyId` rather than raw index into `subst_delegations`); recorded `rows` (`OutcomeRowRef { row: SubstRefId, routes_in_outcome }` / `OutcomeRow`, with unresolved-row routes excluded as evidence and resolved-row routes filtered to selected winner routes only); and `DelegationRole::Produced` delegations only (`produced_delegations`). |
+  | **Evidence** | `DelegationRole::Attempt` delegations (`subst_key_attempts` / `SubstOutcomeContext::key_attempts`); `DelegationRole::Attempt` place attachments and keys with `KeyOutcomeMembership::EvidenceOnly`; candidate routes on `Unresolved` rows (`OutcomeRowRef::routes_in_outcome == false`); `spec_search` found sets (kept as a side table); selection places; and the exact diagnostic spelling behind `OutcomeFailReason::NoViableCallee` (`OutcomeFailHandles::diag` / `SubstOutcomeContext::fail_diagnostic`). |
 
-  - *Delegation role (`DelegationRole`):* stored parallel to `subst_delegations`
-    (`Produced = 0`, `Attempt = 1`, 1 byte per edge, zero allocation when keys
-    are off). Role is a property of the edge's meaning, not of the child key's
-    content:
-    - A `Produced` edge records a sub-substitution that was actually needed to
-      compute or fail the key (alias evaluation, NTTP type, default argument,
-      concept/constraint satisfaction, selected partial specialization, base
-      clause / constexpr / variable-initializer extent read, or a delegated
-      `CHILD` failure).
-    - An `Attempt` edge records candidate or trial work carried for
-      completeness accounting (discarded overload/deduction candidates,
-      unselected or failed partial specializations, caller-event replays,
-      withheld extent forwards, and succeeded-deduction handoffs
-      `hand_off_deduction` / `end_deduced_default_attempt` /
-      `note_accepted_default_miss`).
-    - *Partial-match rule:* a selected `PartialMatch` edge is always
-      `Produced`; an unselected or failed `PartialMatch` edge is always
-      `Attempt`.
-    - *Lattice join:* if the same delegation edge is recorded more than once
-      in one key scope, roles join by `Produced | Attempt = Produced`.
+  - *Handle-level selection view (`SubstKeyOutcomeHandles`, `OutcomeRowRef`,
+    `OutcomeFailHandles`, `SubstRefId`):* every handle handed out by
+    `WrittenRefs::subst_key_outcome_handles(id, ast, sm)` and
+    `SubstOutcomeContext::key_outcome_handles(id)` (`SubstKeyId`, `DeclId`,
+    `Loc`, `ArgListId`, `SubstRefId`, `WrittenRefId`, `SubstDelegation`) is
+    reused verbatim without inventing a new argument or type encoding, and is
+    directly valid for the existing views (`WrittenRefs::subst_root`,
+    `WrittenRefs::subst_row`, `WrittenRefs::get`, `TypeContext::args` /
+    `ArgView`, `WrittenRefs::subst_routes` / `subst_route_selected`, and
+    `SourceManager`).
+    - *`specialization: Option<DeclId>`:* `Some(decl)` (equal to the selecting
+      row's canonical first-declaration `entity`) when
+      `outcome == SubstOutcome::Substituted` and the key produces or defines a
+      specialization entity (a selected `PartialMatch`, `BaseClause`, `VarInit`,
+      or `ConstexprBody`), and `None` when the key failed, was an unselected
+      partial specialization, or produces no specialization entity (`Alias`,
+      `DefaultArg`, `NttpType`, `Satisfaction`, `Deduction`).
+    - *Row order rule (`SubstKeyOutcomeHandles::rows`):* rows are ordered by
+      spelling `(FileId, byte_offset)` computed via
+      `SourceManager::file_and_offset(sm.spelling_loc(wr.get(wr.subst_row(r.row).entry).range.lo))`
+      with `None` sorting before `Some`:
+      1. The order is deterministic **within one image** from source and options
+         and is **not** promised to agree across two independent images
+         (`FileId`s and byte offsets are image-local).
+      2. Ties at one `(FileId, byte_offset)` form a **sequence** in recorded
+         push order within `subst_rows(id)` (no `WrittenRefId` or hash-order
+         tie-break). The three sources of ties at one spelling offset are pack
+         expansion (`0..N`), chained `operator->`, and repeated substitution of
+         a shared pattern expression; none of them depends on memo or
+         instantiation order.
+      3. Each row's full `Loc` (including macro expansion chains) remains
+         readable through the existing row view
+         (`wr.get(wr.subst_row(r.row).entry).range`).
+      4. `SourceManager::file_and_offset(loc)` returns `None` only for
+         `Loc::INVALID` (or an unmapped macro location when `spelling_loc` was
+         not applied first); scratch and built-in buffers have a `FileId` and
+         return `Some`.
+    - *Printed Display form (`SubstKeyOutcome` et al.):* `SubstKeyOutcome`,
+      `OutcomeRow`, `OutcomeDecl`, `OutcomePos`, `OutcomeFail`,
+      `OutcomeRootSlot`, and `SubstKeyIdentity` are the pre-formatted Display /
+      single-image `Eq`/`Ord`/`Hash` form (and cross-image string projection
+      when entity names are identical).
+  - *Delegation and place-attachment roles (`DelegationRole`):* stored parallel
+    to `subst_delegations` (`Produced = 0`, `Attempt = 1`, 1 byte per edge) and
+    parallel to selection-place attachments (`subst_place_attempt_role`,
+    `subst_attempts_at_with_roles`, `subst_attempt_places_with_roles`; zero
+    allocation when keys are off). Role is a property of the edge's meaning,
+    not of the child key's content:
+    - A `Produced` delegation or place attachment records a substitution whose
+      result was actually used by that holder or row (alias evaluation, NTTP
+      type, default argument, selected partial specialization, satisfaction
+      check used for its own result such as `static_assert` / `if constexpr` /
+      concept-id or winning constrained overload, base clause / constexpr /
+      variable-initializer extent read, or a delegated `CHILD` failure).
+    - An `Attempt` delegation or place attachment records candidate or trial
+      work carried for completeness accounting (discarded `Deduction`
+      candidates, unselected or failed `PartialMatch` candidates, `Satisfaction`
+      or other keys evaluated only inside a non-viable or losing overload
+      candidate, caller-event replays, withheld extent forwards, and
+      succeeded-deduction handoffs `hand_off_deduction` /
+      `end_deduced_default_attempt` / `note_accepted_default_miss`).
+    - *Partial-match rule:* a selected `PartialMatch` edge (delegation or
+      place attachment) is always `Produced`; an unselected or failed
+      `PartialMatch` edge is always `Attempt`.
+    - *Lattice join:* if the same delegation edge or `(place, key)` pair is
+      recorded more than once, roles join by `Produced | Attempt = Produced`.
     - *Verifier invariant (`KILN_VERIFY_WRITTEN_REFS=1`):*
       `subst_delegation_roles(id).len() == subst_delegations(id).len()`, and
       every `FailReason::CHILD` failure's `SubstFail::child` points to a
       `DelegationRole::Produced` delegation.
+  - *Three-valued recursive outcome membership (`KeyOutcomeMembership`,
+    `SubstKeyOwner`, `SubstOutcomeIndex`):* computed on demand in O(V + E) via
+    `WrittenRefs::subst_outcome_index()` (and exposed on `SubstOutcomeContext`)
+    without persisted reverse tables:
+    - `key_owners(id) -> &[(SubstKeyOwner, DelegationRole)]` lists every direct
+      owner (`SubstKeyOwner::Key(holder)` from `subst_delegations` and
+      `SubstKeyOwner::Place(place)` from `subst_attempt_places`), sorted by
+      owner with `Produced | Attempt = Produced` lattice join.
+    - `key_role(id) -> DelegationRole` is the local attachment role
+      (`Produced` if any direct owner attaches `id` as `Produced`, else
+      `Attempt`).
+    - `key_membership(id) -> KeyOutcomeMembership` is the **least fixed point**
+      over `DelegationRole::Produced` attachments:
+      - *Seeds:* every key with a `Produced` attachment at a non-`Subst`
+        `SelectionPlace` (`Written`, `Spec`, `TokenLess`, `SpecEntry`).
+      - *Propagation:* if holder key `h` is in the outcome, every key `k`
+        attached to `h` via a `Produced` delegation (`Key(h)`) or a `Produced`
+        `SelectionPlace::Subst(h)` attachment enters the outcome.
+      - *Classification:*
+        - Reached from a seed: `KeyOutcomeMembership::InOutcome`.
+        - Not reached, `key_owners(id).is_empty()`, and
+          `subst_place_incomplete(id) == Some(pi)`:
+          `KeyOutcomeMembership::Unplaced(pi)`. Unknown stays unknown — an
+          unattached incomplete key is **never** misclassified as
+          `EvidenceOnly`, and a consumer comparing two images compares
+          `Unplaced` keys as part of the outcome. The unattached
+          `PlaceIncomplete` classes observed in practice are `ClassDefinition`
+          (including `discarded-only` `base-clause` keys), `UnsweptSpecReplay`,
+          `UnsweptHook`, and `ConstEval`.
+        - Otherwise (attempt-only attachments, keys reachable only through
+          `Attempt` edges or `Attempt` holders such as `enable_if_t` inside a
+          failed `Deduction` attempt, and unreachable memo cycles):
+          `KeyOutcomeMembership::EvidenceOnly`. A cycle that *is* reachable
+          from a seed via `Produced` attachments is `InOutcome`.
+    - `key_in_outcome(id) -> bool` returns `true` **only** for
+      `KeyOutcomeMembership::InOutcome`; `Unplaced(_)` returns `false` because
+      membership is unknown, not because the key is known to be evidence only.
   - *Coarse `OutcomeFailReason` and exact diagnostic evidence:*
-    `OutcomeFailReason` classifies `FailReason` for cross-image `Eq`/`Ord`/`Hash`
-    into `Mismatch`, `Constraint`, `Child`, `Memo`, `NoViableCallee`, and
+    `OutcomeFailReason` classifies `FailReason` for `Eq`/`Ord`/`Hash` into
+    `Mismatch`, `Constraint`, `Child`, `Memo`, `NoViableCallee`, and
     `Diagnostic(&'static str)`. Failures of the same call or call-operator
     expression that differ only in finding `0` candidates versus `>= 1`
     non-viable candidates (`sema_ovl_no_viable_function_in_call`,
@@ -22641,21 +22728,23 @@ special-member, type-trait, and partial-specialization match attempts:
     `OutcomeFailReason::Diagnostic("sema_undeclared_var_use")` (or
     `"sema_undeclared_use"`). Every other diagnostic remains distinct by its
     stable diagnostic id, and the exact underlying diagnostic id remains
-    readable as evidence via `SubstOutcomeContext::fail_diagnostic(id)`.
-  - *Cross-image positions and namespace identity (`OutcomePos`, `OutcomeDecl`):*
-    every field of `SubstKeyOutcome` is free of arena ids (`DeclId`, `ExprId`,
-    `TypeId`, `FileId`, `SubstKeyId`, `WrittenRefId`, raw `Loc` offsets) and
-    recording-order indices. `OutcomePos` records `(file, line, col)` with
-    `file: None` for the main translation-unit file and `Some(basename)` for
-    included headers. For `DeclKind::Namespace` (and `DeclKind::TranslationUnit`),
-    `OutcomeDecl::pos` is `None` and `OutcomeDecl::name` is the full canonical
-    qualified namespace name without eliding enclosing inline namespaces: the
-    global namespace reads `"::"`, an unnamed namespace reads
-    `"(anonymous namespace)"` (e.g. `"outer::(anonymous namespace)"`), an
-    inline namespace reads its own qualified name (e.g. `"outer::v1"`), and a
-    namespace nested inside an inline namespace preserves the inline segment
-    (e.g. `"outer::v1::inner"`). Reopened namespaces resolve to their primary
-    context and compare equal regardless of declaration position.
+    readable as evidence via `OutcomeFailHandles::diag` and
+    `SubstOutcomeContext::fail_diagnostic(id)`.
+  - *Printed positions and namespace identity (`OutcomePos`, `OutcomeDecl`):*
+    every field of the printed `SubstKeyOutcome` is free of arena ids (`DeclId`,
+    `ExprId`, `TypeId`, `FileId`, `SubstKeyId`, `WrittenRefId`, raw `Loc`
+    offsets) and recording-order indices. `OutcomePos` records `(file, line,
+    col)` with `file: None` for the main translation-unit file and
+    `Some(basename)` for included headers. For `DeclKind::Namespace` (and
+    `DeclKind::TranslationUnit`), `OutcomeDecl::pos` is `None` and
+    `OutcomeDecl::name` is the full canonical qualified namespace name without
+    eliding enclosing inline namespaces: the global namespace reads `"::"`, an
+    unnamed namespace reads `"(anonymous namespace)"` (e.g.
+    `"outer::(anonymous namespace)"`), an inline namespace reads its own
+    qualified name (e.g. `"outer::v1"`), and a namespace nested inside an inline
+    namespace preserves the inline segment (e.g. `"outer::v1::inner"`). Reopened
+    namespaces resolve to their primary context and compare equal regardless of
+    declaration position.
   - *Succeeded function template deduction (no key) — outcome of record:*
     a function template deduction that succeeds commits no `Deduction` key.
     When comparing two images for a succeeded function template deduction, the
@@ -22669,14 +22758,20 @@ special-member, type-trait, and partial-specialization match attempts:
     check the selecting row's resolved specialization `entity` as the single
     canonical outcome of record.
   - *Queries, whole-record stability, dump invariance, and carriage:*
-    low-level additive accessors on `WrittenRefs` are
+    low-level additive accessors on `WrittenRefs` (forwarded on `Ast`) are
     `subst_delegation_roles(id)`, `subst_delegations_with_roles(id)`,
     `subst_produced_delegations(id)`, `subst_attempt_delegations(id)`,
-    `subst_key_attempts(id)`, `subst_fail_child(id)`, and
-    `subst_fail_child_key(id)`. Composed cross-image accessors are
+    `subst_key_attempts(id)`, `subst_fail_child(id)`, `subst_fail_child_key(id)`,
+    `subst_place_attempt_role(place, key)`, `subst_attempts_at_with_roles(place)`,
+    `subst_attempt_places_with_roles(key)`, `selection_attempt_links_with_roles()`,
+    `sorted_selection_attempt_links_with_roles()`, `subst_row(id)`,
+    `subst_row_ids(id)`, `subst_outcome_index()`, and
+    `subst_key_outcome_handles(id, ast, sm)`. Composed printed accessors are
     `WrittenRefs::subst_outcome_context(ast, sm, main) -> SubstOutcomeContext`,
     `WrittenRefs::subst_key_outcome(id, ast, sm, main) -> SubstKeyOutcome`,
-    `SubstOutcomeContext::key_outcome(id)`, `key_identity(id)`,
+    `SubstOutcomeContext::key_outcome_handles(id)`, `key_outcome(id)`,
+    `key_owners(id)`, `key_role(id)`, `key_membership(id)`,
+    `key_in_outcome(id)`, `index()`, `key_identity(id)`,
     `delegation_identity(d)`, `fail_diagnostic(id)`, `key_attempts(id)`,
     `place_attempts(place)`, and `outcome_decl(d)`. Whole-record queries
     (`unaccounted`, `subst_certified`, `subst_delegations`) are unchanged;
@@ -22684,17 +22779,22 @@ special-member, type-trait, and partial-specialization match attempts:
     `PlaceIncomplete::UnrecordedSelection`; `-fkiln-dump-written-refs` is
     unchanged (byte-identical, no role token). Carried in PCH snapshots
     (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
-    `subst_delegation_roles`) and native module declaration images
-    (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed into the existing
-    delegation tag byte).
+    `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
+    declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed
+    into the existing delegation tag byte and `PLACE_PRODUCED = 0x80` packed
+    into the existing place-attempt tag byte).
   - *Explicitly not specified:*
     - Equality of `subst_key_attempts` / `key_attempts` / `place_attempts`
       across memo or instantiation order (cold vs. warm reuse of a cached
       specialization may elide or change handoff attempt edges; `SubstKeyOutcome`
-      is invariant across memo order).
+      and `SubstKeyOutcomeHandles` are invariant across memo order).
+    - Cross-image agreement of `SubstKeyOutcomeHandles::rows` order (order is
+      deterministic within one image from source and options, not across two
+      images with different `FileId`s or byte offsets).
     - Stability of raw `SubstFail::child` indices or raw `subst_delegations`
       order when unrelated candidate attempts are added or removed (clients
-      use `OutcomeFail::child` and `SubstKeyOutcome::produced_delegations`).
+      use `OutcomeFailHandles::child` / `child_key` or `OutcomeFail::child` and
+      `produced_delegations`).
     - Equality of the exact diagnostic id inside `OutcomeFailReason::NoViableCallee`
       when candidate counts shift between `0` and `>= 1`.
     - Edit-stable declaration identity hashes across source line-number shifts
