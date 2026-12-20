@@ -2808,13 +2808,18 @@ struct LambdaCase {
     /// Per body (the same order), the written pattern nodes it has no
     /// node for, as `kind text` (a statement: `kind`).
     lost: Vec<Vec<String>>,
+    /// Per body (the same order), the KNOWN GAP (WP-5465) nodes
+    /// ([`known_gap_wp5465`]): each rebuilt node with a gap extent, as
+    /// `kind text`, then each pattern node with no node of its extent, as
+    /// `lost kind text`.
+    gaps: Vec<Vec<String>>,
 }
 
 /// What an instantiated lambda body may lose of its pattern `body`, and
 /// the extra extents it may have (spec/ast.md §21.2): the expressions of an
 /// expansion (a `PackExpansionExpr`'s `...`, and for an empty pack its
-/// pattern operand; a fold's, `sizeof...`'s and a pack index's operands)
-/// and the expressions and statements of an `if` branch (discarded); and
+/// pattern operand; a fold's operands) and the expressions and statements
+/// of an `if` branch (discarded); and
 /// the extent of each fold's combinations (§21.2 *Fold expressions*:
 /// first operand .. last operand).
 type PackRule = (
@@ -2832,13 +2837,7 @@ fn pack_rule(ast: &kiln_ast::Ast, tree: &WrittenExtents<'_>, body: kiln_ast::Stm
     let mut folds = Vec::new();
     for e in body_exprs(ast, body) {
         let kind = ast.exprs.get(e).kind();
-        if matches!(
-            kind,
-            ExprKind::PackExpansionExpr
-                | ExprKind::CXXFoldExpr
-                | ExprKind::SizeOfPackExpr
-                | ExprKind::PackIndexingExpr
-        ) {
+        if matches!(kind, ExprKind::PackExpansionExpr | ExprKind::CXXFoldExpr) {
             exprs.extend(expr_subtree(ast, e));
         }
         if kind == ExprKind::CXXFoldExpr {
@@ -2861,6 +2860,84 @@ fn pack_rule(ast: &kiln_ast::Ast, tree: &WrittenExtents<'_>, body: kiln_ast::Stm
         }
     }
     (exprs, stmts, folds)
+}
+
+/// KNOWN GAP (WP-5465): what [`known_gap_wp5465`] finds today for one
+/// `int(sizeof...(ts))`: the rebuilt literal and its conversion span
+/// `sizeof`; no node spans `sizeof...(ts)`. WP-5465 empties it.
+const KNOWN_GAP_WP5465_SIZEOF: &[&str] = &[
+    "ImplicitCastExpr sizeof",
+    "IntegerLiteral sizeof",
+    "lost ImplicitCastExpr sizeof...(ts)",
+    "lost SizeOfPackExpr sizeof...(ts)",
+];
+
+/// KNOWN GAP (WP-5465): what [`known_gap_wp5465`] finds today for one
+/// `a + ts...[0]` (`ts` a function parameter pack): the element spans `ts`
+/// and cuts its parent to `a + ts`. WP-5465 empties it.
+const KNOWN_GAP_WP5465_PACK_INDEX: &[&str] = &[
+    "BinaryOperator a + ts",
+    "ImplicitCastExpr ts",
+    "DeclRefExpr ts",
+    "lost BinaryOperator a + ts...[0]",
+    "lost PackIndexingExpr ts...[0]",
+];
+
+/// KNOWN GAP (WP-5465): [`KNOWN_GAP_WP5465_PACK_INDEX`] for a pack index of
+/// a non-type template parameter pack, `a + xs...[0]`: the element is the
+/// substituted parameter, spanning `xs`. WP-5465 empties it.
+const KNOWN_GAP_WP5465_NTTP_PACK_INDEX: &[&str] = &[
+    "BinaryOperator a + xs",
+    "SubstNonTypeTemplateParmExpr xs",
+    "IntegerLiteral xs",
+    "lost BinaryOperator a + xs...[0]",
+    "lost PackIndexingExpr xs...[0]",
+];
+
+/// KNOWN GAP (WP-5465), spec/ast.md §21.2: the extents of two kinds of
+/// rebuilt node differ from their pattern node's today. An instantiated
+/// `sizeof...(pack)` (an `IntegerLiteral`, with its implicit conversion)
+/// has the extent of its `sizeof` token only; an instantiated pack index
+/// (`ts...[0]`, the selected element, of a function parameter pack or of a
+/// non-type template parameter pack) has the extent of the pack's name,
+/// and so does the end of every parent that ends with it (`a + ts...[0]` is
+/// `a + ts`). For the pattern nodes
+/// `pat_nodes`: the extents those rebuilt nodes have, and the pattern nodes
+/// they stand for. WP-5465 gives them the pattern's extents.
+fn known_gap_wp5465(
+    ast: &kiln_ast::Ast,
+    tree: &WrittenExtents<'_>,
+    pat_nodes: &[kiln_ast::ExprId],
+) -> (
+    kiln_source::fx::FxHashSet<(kiln_source::Loc, kiln_source::Loc)>,
+    kiln_source::fx::FxHashSet<kiln_ast::ExprId>,
+) {
+    use kiln_ast::expr::ExprKind;
+    let mut extents = kiln_source::fx::FxHashSet::default();
+    let mut nodes = kiln_source::fx::FxHashSet::default();
+    for &e in pat_nodes {
+        let Some((first, last)) = tree.get(e) else { continue };
+        match ast.exprs.get(e).kind() {
+            ExprKind::SizeOfPackExpr => {
+                extents.insert((first, first));
+                nodes.extend(pat_nodes.iter().filter(|&&x| tree.get(x) == Some((first, last))));
+            }
+            ExprKind::PackIndexingExpr => {
+                let pack = kiln_ast::ExprId::try_new(ast.exprs.get(e).a()).expect("pack");
+                let (_, name_last) = tree.get(pack).expect("the pack's extent");
+                for &x in pat_nodes {
+                    if let Some((b, l)) = tree.get(x)
+                        && l == last
+                    {
+                        extents.insert((b, name_last));
+                        nodes.insert(x);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (extents, nodes)
 }
 
 /// Checks the lambdas of one parse of [`LAMBDA_BODIES`] (or of
@@ -2919,6 +2996,7 @@ fn check_lambda_bodies(
         let pat_nodes = body_exprs(ast, pat_body);
         let pat_ids: FxHashSet<_> = pat_nodes.iter().copied().collect();
         let (may_lose, may_lose_stmts, folds) = pack_rule(ast, &tree, pat_body);
+        let (gap_extents, gap_nodes) = known_gap_wp5465(ast, &tree, &pat_nodes);
         let mut pat_extents: FxHashSet<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
         pat_extents.extend(folds);
         let pat_stmt_list = body_stmts(ast, pat_body);
@@ -2939,6 +3017,7 @@ fn check_lambda_bodies(
         let mut bodies = Vec::new();
         let mut chains = Vec::new();
         let mut lost = Vec::new();
+        let mut gaps = Vec::new();
         let mut abandoned = 0;
         for &l in &ls[1..] {
             let data = ast.exprs.lambdas.get(l);
@@ -2994,6 +3073,7 @@ fn check_lambda_bodies(
                 }
                 chains.push(chain.len());
                 let mut body_lost = Vec::new();
+                let mut body_gaps = Vec::new();
                 // Statements: rebuilt, each with its pattern statement's
                 // extent, in the pattern's order; a pattern statement with
                 // none is one of a discarded branch.
@@ -3030,7 +3110,9 @@ fn check_lambda_bodies(
                     match ext {
                         Some(ext) => {
                             seen_extents.insert(ext);
-                            if !pat_extents.contains(&ext) {
+                            if !pat_extents.contains(&ext) && gap_extents.contains(&ext) {
+                                body_gaps.push(format!("{kind:?} {}", text_of(e).unwrap()));
+                            } else if !pat_extents.contains(&ext) {
                                 let lc = p.sm.line_col(ext.0);
                                 problems.push(format!(
                                     "{at}: {kind:?} {:?} at {lc:?}: extent not a pattern node's",
@@ -3056,17 +3138,24 @@ fn check_lambda_bodies(
                             ast.exprs.get(pe).kind(),
                             text_of(pe).unwrap_or_default()
                         );
-                        if !may_lose.contains(&pe) {
+                        if may_lose.contains(&pe) {
+                            body_lost.push(what);
+                        } else if gap_nodes.contains(&pe) {
+                            body_gaps.push(format!("lost {what}"));
+                        } else {
                             problems.push(format!("{at}: pattern {what} has no instantiated node"));
                         }
-                        body_lost.push(what);
                     }
                 }
                 bodies.push(nodes);
                 lost.push(body_lost);
+                gaps.push(body_gaps);
             }
         }
-        out.insert((line, col), LambdaCase { ids: ls.clone(), abandoned, bodies, chains, lost });
+        out.insert(
+            (line, col),
+            LambdaCase { ids: ls.clone(), abandoned, bodies, chains, lost, gaps },
+        );
     }
     assert!(problems.is_empty(), "lambda body extent discrepancies:\n{}", problems.join("\n"));
     out
@@ -3166,6 +3255,7 @@ fn instantiated_lambda_bodies_keep_pattern_written_extents() {
         // no probe abandons a closure.
         for (k, c) in &lambdas {
             assert!(c.lost.iter().all(Vec::is_empty), "{name}: {k:?} lost {:?}", c.lost);
+            assert!(c.gaps.iter().all(Vec::is_empty), "{name}: {k:?} gaps {:?}", c.gaps);
             assert_eq!(c.abandoned, 0, "{name}: {k:?} abandoned");
         }
         let ids: Vec<_> = lambdas.values().map(|c| c.ids.clone()).collect();
@@ -3300,7 +3390,7 @@ template <class... T> int d_fold(T... ts) {
   return h1(1, [&](int a) { return (a + ... + ts) + int(sizeof...(ts)); });
 }
 template <class... T> int d_index(T... ts) {
-  return h1(1, [&](int a) { return g(a, ts...[0]) + (ts + ...); });
+  return h1(1, [&](int a) { return a + ts...[0] + (ts + ...); });
 }
 template <class T> int e_fn(T t) {
   auto l = [](auto... as) { return g3(as...); };
@@ -3368,6 +3458,10 @@ const PACK_LAMBDA_USES: [(usize, &str); 3] = [
     ),
 ];
 
+/// Of the lambdas of one `[`: how many `LambdaData`s, how many of them
+/// abandoned, and each instantiated body's `pattern_chain` length.
+type LambdaCounts = (usize, usize, Vec<usize>);
+
 /// How many nodes `kind` `text` each body of `bodies` holds.
 fn lambda_node_counts(
     bodies: &[LambdaBodyNodes],
@@ -3412,7 +3506,7 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
             let rebuilt = |k: usize| (1 + k, 0, vec![1; k]);
             let once = |chains: Vec<usize>| (2, 0, chains);
             let probes = if n == 0 { 2 } else { 1 };
-            let want: Vec<((u32, u32), (usize, usize, Vec<usize>))> = vec![
+            let want: Vec<((u32, u32), LambdaCounts)> = vec![
                 // a: one rebuilt closure per element, each with the written
                 // `[` (`a_fold` is used with 1 and 3 elements only).
                 ((7, 59), rebuilt(n)),
@@ -3462,6 +3556,16 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
                 .collect();
             assert_eq!(got, want, "{name}: LambdaDatas, abandoned, chains by `[`");
 
+            // KNOWN GAP (WP-5465): `d_fold`'s `sizeof...(ts)` and
+            // `d_index`'s `ts...[0]`; no other node of a lambda body.
+            for (&k, c) in &lambdas {
+                let pin = match k {
+                    (15, 16) => KNOWN_GAP_WP5465_SIZEOF,
+                    (18, 16) => KNOWN_GAP_WP5465_PACK_INDEX,
+                    _ => &[],
+                };
+                assert!(c.gaps.iter().all(|g| *g == pin), "{name}: {k:?}: gaps {:?}", c.gaps);
+            }
             // a: `g(a, b)` rebuilt, `g` shared, in every element's closure.
             for at in [(7, 59), (8, 60)] {
                 let bodies = &case(at.0, at.1).bodies;
@@ -3530,6 +3634,73 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
             assert_eq!(g_lost, want_g, "{name}: `g_disc`'s discarded branches");
         }
     }
+}
+
+/// KNOWN GAP (WP-5465) without a lambda: the specializations of function
+/// templates with `sizeof...` of a function parameter pack and of a type
+/// pack, and with a pack index of a function parameter pack and of a
+/// non-type template parameter pack, have the [`known_gap_wp5465`] extents.
+#[test]
+fn known_gap_wp5465_sizeof_pack_and_pack_index_extents() {
+    use kiln_ast::decl::DeclKind;
+
+    let p = parse_src(
+        "template <class... T> int f(T... ts) { return int(sizeof...(ts)) + int(sizeof...(T)); }
+template <class... T> int p(int a, T... ts) { return a + ts...[0]; }
+template <int... xs> int q(int a) { return a + xs...[0]; }
+int u() { return f(1, 2) + p(1, 2, 3) + q<4, 5>(1); }
+",
+    );
+    let ast = &p.tu.ast;
+    let tree = WrittenExtents::new(ast);
+    let client =
+        ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(ParseOptions::default().std));
+    let text_of = |e: kiln_ast::ExprId| -> String {
+        client
+            .written_range(e)
+            .map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned())
+            .unwrap_or_default()
+    };
+    let body = |f: kiln_ast::DeclId| ast.decls.function(f).and_then(|f| f.body).expect("body");
+    let mut got = Vec::new();
+    for t in (1..=ast.decls.len())
+        .map(|i| kiln_ast::DeclId::new(u32::try_from(i).unwrap()))
+        .filter(|&d| ast.decls.get(d).kind() == DeclKind::FunctionTemplate)
+    {
+        let pat = ast.template_info(t).and_then(|i| i.pattern).expect("pattern");
+        let [spec] = ast.templates.specs_of(t)[..] else { panic!("one specialization") };
+        let pat_nodes = body_exprs(ast, body(pat));
+        let pat_extents: Vec<_> = pat_nodes.iter().filter_map(|&e| tree.get(e)).collect();
+        let (gap_extents, gap_nodes) = known_gap_wp5465(ast, &tree, &pat_nodes);
+        let mut gaps = Vec::new();
+        let mut seen = Vec::new();
+        for e in body_exprs(ast, body(spec)) {
+            let Some(ext) = tree.get(e) else { continue };
+            seen.push(ext);
+            let what = format!("{:?} {}", ast.exprs.get(e).kind(), text_of(e));
+            if !pat_extents.contains(&ext) {
+                assert!(gap_extents.contains(&ext), "{what}: neither a pattern nor a gap extent");
+                gaps.push(what);
+            }
+        }
+        for &e in &pat_nodes {
+            if tree.get(e).is_some_and(|x| !seen.contains(&x)) {
+                assert!(gap_nodes.contains(&e), "{}: lost", text_of(e));
+                gaps.push(format!("lost {:?} {}", ast.exprs.get(e).kind(), text_of(e)));
+            }
+        }
+        got.push(gaps);
+    }
+    // `f`: two `sizeof...`, of `ts` and of `T` (compared sorted).
+    let mut f_want: Vec<String> = KNOWN_GAP_WP5465_SIZEOF
+        .iter()
+        .flat_map(|s| [(*s).to_owned(), s.replace("(ts)", "(T)")])
+        .collect();
+    f_want.sort();
+    got[0].sort();
+    let pin = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let want = [f_want, pin(KNOWN_GAP_WP5465_PACK_INDEX), pin(KNOWN_GAP_WP5465_NTTP_PACK_INDEX)];
+    assert_eq!(got, want, "KNOWN GAP (WP-5465): `f`, `p`, `q`");
 }
 
 /// WP-5461: spec/ast.md §21.2 *Rebuilt nodes*. A rebuilt call keeps the
