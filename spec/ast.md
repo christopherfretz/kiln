@@ -299,16 +299,22 @@ The checker tests the stronger form: every `INVALID` declaration in the
 arena, reachable or not.
 
 **Ownership predicate (`Ast::in_failed_substitution`, WP-5476).**
-`Ast::in_failed_substitution(&self, d: DeclId) -> bool` returns `true` iff
-`d` itself (or `self.first(d)`) carries `DeclArena::subst_failed`, or
-walking `closure_owner` (falling back to lexical `ctx`) reaches a
-declaration that does. It covers failed specializations, their abandoned
-parameters, closure classes, call operators, captures, and nested local
-classes/members created inside a failed signature or default argument, and
-returns `false` for the template pattern and successful sibling
-specializations. PCH snapshots carry `subst_failed` and `closure_owner` so
-`in_failed_substitution` answers identically after restore; C++20 module
-images do not carry interface-internal failed-substitution declarations.
+`Ast::in_failed_substitution(&self, d: DeclId) -> bool` tests whether `d`
+belongs to one of the no-entity kinds (1, 2, 3, 5: `FunctionSignature`,
+`ExplicitSpecifier`, `VariablePartialAmbiguity`, `LocalOfFailedSignature`):
+it returns `true` iff `d` itself (or `self.first(d)`) carries one of those
+kinds, or walking `closure_owner` (falling back to lexical `ctx`) reaches a
+declaration that does, walking past kinds 4 (`ClassPartialAmbiguity`) and 6
+(`OtherTrapped`). A caller checking a self-mark of kind 4 or 6 reads
+`DeclArena::subst_failed(d)` directly. It covers failed specializations of
+kinds 1–3, their abandoned parameters, closure classes, call operators,
+captures, and nested local classes/members created inside a failed signature
+or default argument, and returns `false` for the template pattern, successful
+sibling specializations, kind 4/6 declarations themselves, and unmarked
+descendants hanging solely under kind 4 or 6. PCH snapshots carry
+`subst_failed` and `closure_owner` so `in_failed_substitution` answers
+identically after restore; C++20 module images do not carry
+interface-internal failed-substitution declarations.
 
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and
@@ -10121,10 +10127,23 @@ struct ExprNode {        // 20 bytes
        key/root/deduction-input record, odr-use record, or constant value
        references an `ExprDeps::ERROR` expression.
     2. **Types:** an error type (`QualType::ERROR` / `BuiltinType::Error` /
-       `TypeView::Invalid`) is reachable *only* through a declaration of a
-       failed silent substitution (`Ast::in_failed_substitution(d)`, §4.1);
-       skipping declarations where `ast.in_failed_substitution(d)` is `true`
-       sees zero error types.
+       `TypeView::Invalid`) is reachable *only* through a declaration `d`
+       with `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+       (§4.1); skipping those declarations sees zero error types. In
+       particular:
+       - a kind 4 (`ClassPartialAmbiguity`) declaration carries no error type
+         (its type is `Record(d)`, with no definition, members, or bases,
+         remaining listed in `TemplateTables::specs_of`);
+       - nothing unmarked under a kind 6 (`OtherTrapped`) declaration carries
+         an error type (any declaration given an error type inside a trap is
+         itself invalidated and self-marked `OtherTrapped`), and unmarked
+         descendants hanging solely under kind 6 (such as the call operator,
+         call-operator template, and parameters of a discarded pack-expansion
+         probe closure) are valid and not covered by `in_failed_substitution`.
+    3. **Discarded-probe odr-use edges:** `OdrUses::decl_edges` may name a
+       declaration of a discarded probe (one self-marked kind 6 or owned by
+       one); `Ast::odr_use` `Used` records, written-reference rows, and
+       substitution keys name none.
 
     Non-error sources of unreachable `ExprDeps::ERROR` / `RecoveryExpr` nodes
     in clean units include: (a) SFINAE deduction and substitution trials
@@ -10140,8 +10159,9 @@ struct ExprNode {        // 20 bytes
     `__is_invocable`). PCH snapshots and C++20 module images preserve both
     rules on their consumers. A tooling client reads this contract from the
     unit result's error count (`errors == 0`, `UnitEnd::Complete`) plus a
-    root-reachable walk (skipping `ast.in_failed_substitution(d)` when
-    inspecting declaration types) — never by scanning `ast.exprs` raw.
+    root-reachable walk (skipping declarations where
+    `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+    when inspecting declaration types) — never by scanning `ast.exprs` raw.
     Behavior on units requiring frontend flags or language extensions not
     exercised by the tests and standalone conformance corpus sweep is not
     specified.
@@ -10151,6 +10171,7 @@ struct ExprNode {        // 20 bytes
     `real_libstdcxx_iterator_and_type_traits`,
     `root_set_abandoned_trial_declarations`,
     `in_failed_substitution_positives_negatives_and_carry`,
+    `narrowed_in_failed_substitution_and_kinds_4_and_6`,
     `hunt_non_error_sources_all_candidates`,
     `hunt_pch_snapshot_and_module_image`,
     `pattern_node_error_expr_repro_and_variants`,

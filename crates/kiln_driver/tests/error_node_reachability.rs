@@ -36,6 +36,14 @@ use kiln_driver::front_end::{FrontEndOptions, UnitEnd, run_front_end};
 use kiln_source::SourceManager;
 use scratch::scratch;
 
+/// Exact Rule 2 predicate (spec/ast.md §5.1): a declaration that belongs to a
+/// no-entity failed substitution (`Ast::in_failed_substitution`, kinds 1/2/3/5)
+/// or is itself self-marked `OtherTrapped` (kind 6).
+fn is_rule2_error_type_root(ast: &Ast, d: DeclId) -> bool {
+    ast.in_failed_substitution(d)
+        || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)
+}
+
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
 }
@@ -352,7 +360,7 @@ impl<'a> AuditWalk<'a> {
             self.mark_const_new(site.comment, p);
         }
         for d in ast.decls.ids() {
-            if self.skip_failed_subst && ast.in_failed_substitution(d) {
+            if self.skip_failed_subst && is_rule2_error_type_root(ast, d) {
                 continue;
             }
             let p = |slot: &str| Provenance { root_decl: Some(d), via: slot.to_owned() };
@@ -1345,10 +1353,11 @@ fn audit_ast(ast: &Ast, sm: &SourceManager) -> AuditReport {
         }
     }
 
-    // Rule (ii): Error types reachable ONLY through `Ast::in_failed_substitution`.
+    // Rule (ii): Error types reachable ONLY through `is_rule2_error_type_root`
+    // (`ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(OtherTrapped)`).
     for (&t, prov) in &walk_all.type_prov {
         if is_error_type(ast, t) {
-            let via_failed = prov.root_decl.is_some_and(|d| ast.in_failed_substitution(d));
+            let via_failed = prov.root_decl.is_some_and(|d| is_rule2_error_type_root(ast, d));
             if via_failed {
                 rep.reachable_error_types_via_failed += 1;
             } else {
@@ -2244,6 +2253,329 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         .unwrap();
         assert_eq!(rf.errors, 0, "{:?}", rf.first_error);
     }
+}
+
+/// Pins narrowed `Ast::in_failed_substitution` (no-entity kinds 1, 2, 3, 5;
+/// walking past kinds 4 and 6), Rule 2's exact form
+/// `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(OtherTrapped)`,
+/// kind 4 (`ClassPartialAmbiguity`), kind 6 (`OtherTrapped`) self-marks and
+/// discarded pack-expansion probe closures, `OdrUses::decl_edges` vs zero
+/// `odr_use(Used)` / written-ref / substitution-key references, and chaining
+/// through a discarded probe inside a failed signature.
+#[test]
+#[allow(clippy::too_many_lines, reason = "pins kinds 4/6, Rule 2, odr_uses, and chaining")]
+fn narrowed_in_failed_substitution_and_kinds_4_and_6() {
+    let run_both = |label: &str, src: &str, check: &(dyn Fn(&Ast, &SourceManager, bool) + Sync)| {
+        for keys in [false, true] {
+            let dir = scratch(label);
+            let file = dir.join("t.cpp");
+            std::fs::write(&file, src).unwrap();
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                file.to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                let rep = audit_ast(fe.ast, fe.sm);
+                assert_contract_clean(&format!("{label}[keys={keys}]"), &rep);
+                check(fe.ast, fe.sm, keys);
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{label}[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
+    };
+
+    // 1. Self-marked kind 6 (`OtherTrapped`) carrying `Builtin(Error)`:
+    //    structured binding and range-for inside a `requires` statement-expression.
+    run_both(
+        "kind6_sbind_requires",
+        "template<class T> constexpr bool p_sbind() {\n\
+           return requires(T x) { ({ auto [a, b] = x; a; }); };\n\
+         }\n\
+         static_assert(!p_sbind<int>());\n",
+        &|ast, _sm, _keys| {
+            let bindings: Vec<DeclId> = ast
+                .decls
+                .subst_failed_decls()
+                .into_iter()
+                .filter(|&(d, k)| {
+                    k == SubstFailedKind::OtherTrapped
+                        && ast.decls.get(d).kind() == DeclKind::Binding
+                })
+                .map(|(d, _)| d)
+                .collect();
+            assert_eq!(bindings.len(), 2, "expected 2 OtherTrapped Binding decls");
+            for &b in &bindings {
+                assert!(
+                    !ast.in_failed_substitution(b),
+                    "self-mark kind 6 is outside in_failed_substitution"
+                );
+                assert_eq!(ast.decls.subst_failed(b), Some(SubstFailedKind::OtherTrapped));
+                assert!(
+                    ast.decls.get(b).ty().is_some_and(|q| is_error_type(ast, q.ty())),
+                    "expected Builtin(Error) on failed structured binding"
+                );
+            }
+        },
+    );
+
+    run_both(
+        "kind6_range_for_requires",
+        "template<class T> constexpr bool p_range() {\n\
+           return requires(T x) { ({ for (auto e : x) {} 0; }); };\n\
+         }\n\
+         static_assert(!p_range<int>());\n",
+        &|ast, _sm, _keys| {
+            let vars: Vec<DeclId> = ast
+                .decls
+                .subst_failed_decls()
+                .into_iter()
+                .filter(|&(d, k)| {
+                    k == SubstFailedKind::OtherTrapped && ast.decls.get(d).kind() == DeclKind::Var
+                })
+                .map(|(d, _)| d)
+                .collect();
+            assert_eq!(vars.len(), 1, "expected 1 OtherTrapped range-for Var");
+            let v = vars[0];
+            assert!(!ast.in_failed_substitution(v));
+            assert_eq!(ast.decls.subst_failed(v), Some(SubstFailedKind::OtherTrapped));
+            assert!(
+                ast.decls.get(v).ty().is_some_and(|q| is_error_type(ast, q.ty())),
+                "expected Builtin(Error) on failed range-for loop variable"
+            );
+        },
+    );
+
+    // 2. Dependent CTAD inside a `requires` statement-expression.
+    run_both(
+        "kind6_dependent_ctad_requires",
+        "template<class T> struct Box { Box(T*); };\n\
+         template<class T> constexpr bool p_ctad() {\n\
+           return requires(T x) { ({ Box b(x); b; }); };\n\
+         }\n\
+         static_assert(!p_ctad<int>());\n",
+        &|ast, _sm, _keys| {
+            let ctad_vars: Vec<DeclId> = ast
+                .decls
+                .subst_failed_decls()
+                .into_iter()
+                .filter(|&(d, k)| {
+                    k == SubstFailedKind::OtherTrapped && ast.decls.get(d).kind() == DeclKind::Var
+                })
+                .map(|(d, _)| d)
+                .collect();
+            assert!(!ctad_vars.is_empty(), "expected OtherTrapped CTAD Var in requires");
+            for &v in &ctad_vars {
+                assert!(!ast.in_failed_substitution(v));
+            }
+        },
+    );
+
+    // 3. Kind 4 (`ClassPartialAmbiguity`): nameable incomplete type `Record(d)`,
+    //    no definition/members/bases, in `specs_of`, 0 error types, 0 descendants,
+    //    `in_failed_substitution == false`.
+    run_both(
+        "kind4_class_partial_ambiguity",
+        "template<class T, class U> struct X { using t = int; };\n\
+         template<class T> struct X<T, int> { using t = int; };\n\
+         template<class U> struct X<int, U> { using t = int; };\n\
+         template<class T> auto f(T) -> typename X<T, int>::t;\n\
+         long f(...);\n\
+         long y = f(1);\n\
+         template<class T> concept HasX = requires { sizeof(X<T, int>); };\n\
+         static_assert(!HasX<int>);\n\
+         X<int, int>* ptr = nullptr;\n",
+        &|ast, _sm, _keys| {
+            let k4s: Vec<DeclId> = ast
+                .decls
+                .subst_failed_decls()
+                .into_iter()
+                .filter(|&(_, k)| k == SubstFailedKind::ClassPartialAmbiguity)
+                .map(|(d, _)| d)
+                .collect();
+            assert_eq!(k4s.len(), 1, "expected 1 ClassPartialAmbiguity spec");
+            let x = k4s[0];
+            assert!(!ast.in_failed_substitution(x), "kind 4 is outside in_failed_substitution");
+            let ty = ast.decls.get(x).ty().expect("kind 4 record type");
+            assert!(
+                matches!(ast.types.view(ty.ty()), TypeView::Record(decl) if decl == x),
+                "expected Record(x), got {:?}",
+                ast.types.view(ty.ty())
+            );
+            assert!(!is_error_type(ast, ty.ty()));
+            assert_eq!(ast.definition(x), None);
+            assert_eq!(ast.decls.members(x).count(), 0);
+            assert_eq!(ast.decls.bases(x, &ast.lists).count(), 0);
+            let (_, si) = ast.spec_info(x).expect("spec_info");
+            assert!(ast.templates.specs_of(si.template).contains(&x));
+            let has_desc = ast.decls.ids().any(|d| d != x && ast.decls.get(d).ctx() == Some(x));
+            assert!(!has_desc, "kind 4 must have 0 descendants");
+        },
+    );
+
+    // 4. Discarded pack-expansion probe shape (kind 6 closure `CXXRecord`, unmarked
+    //    valid `operator()`, `FunctionTemplate`, and `ParmVar` descendants) +
+    //    `OdrUses::decl_edges` vs zero `odr_use(Used)` / written-ref / subst-key refs.
+    run_both(
+        "kind6_pack_expansion_probe_and_odr_edges",
+        "template<class... Ts> int pack_probe(Ts... xs) {\n\
+           return ([&](auto a) { return a + xs; }(0) + ...);\n\
+         }\n\
+         int use_pack() { return pack_probe(1, 2); }\n",
+        &|ast, _sm, _keys| {
+            let k6_closures: Vec<DeclId> = ast
+                .decls
+                .subst_failed_decls()
+                .into_iter()
+                .filter(|&(d, k)| {
+                    k == SubstFailedKind::OtherTrapped
+                        && ast.decls.get(d).kind() == DeclKind::CXXRecord
+                })
+                .map(|(d, _)| d)
+                .collect();
+            assert!(!k6_closures.is_empty(), "expected discarded pack-probe OtherTrapped closure");
+
+            let mut probe_decls: Vec<DeclId> = k6_closures.clone();
+            let mut saw_method = false;
+            let mut saw_fn_tmpl = false;
+            let mut saw_param = false;
+            for &c in &k6_closures {
+                assert!(!ast.in_failed_substitution(c));
+                assert!(ast.decls.get(c).ty().is_none_or(|q| !is_error_type(ast, q.ty())));
+                for d in ast.decls.ids() {
+                    let ctx = ast.decls.get(d).ctx();
+                    if ctx == Some(c) {
+                        probe_decls.push(d);
+                        assert!(!ast.decls.get(d).has(DeclFlags::INVALID));
+                        assert_eq!(ast.decls.subst_failed(d), None);
+                        assert!(!ast.in_failed_substitution(d));
+                        assert!(ast.decls.get(d).ty().is_none_or(|q| !is_error_type(ast, q.ty())));
+                        match ast.decls.get(d).kind() {
+                            DeclKind::CXXMethod => {
+                                saw_method = true;
+                                for p in ast.decls.ids() {
+                                    if ast.decls.get(p).kind() == DeclKind::ParmVar
+                                        && ast.decls.get(p).ctx() == Some(d)
+                                    {
+                                        saw_param = true;
+                                        probe_decls.push(p);
+                                        assert!(!ast.decls.get(p).has(DeclFlags::INVALID));
+                                        assert_eq!(ast.decls.subst_failed(p), None);
+                                        assert!(!ast.in_failed_substitution(p));
+                                        assert!(
+                                            ast.decls
+                                                .get(p)
+                                                .ty()
+                                                .is_none_or(|q| !is_error_type(ast, q.ty()))
+                                        );
+                                    }
+                                }
+                            }
+                            DeclKind::FunctionTemplate => saw_fn_tmpl = true,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            assert!(saw_method, "expected unmarked operator() under kind-6 probe closure");
+            assert!(
+                saw_fn_tmpl,
+                "expected unmarked operator() FunctionTemplate under kind-6 probe closure"
+            );
+            assert!(saw_param, "expected unmarked ParmVar under kind-6 probe closure");
+
+            // `OdrUses::decl_edges` may name a discarded probe declaration, while
+            // `odr_use(Used)`, written-reference rows, and substitution keys name none.
+            let probe_set: HashSet<DeclId> = probe_decls.iter().copied().collect();
+            let in_decl_edges = ast
+                .odr_uses
+                .decl_edges()
+                .iter()
+                .any(|&(a, b)| probe_set.contains(&a) || probe_set.contains(&b));
+            assert!(in_decl_edges, "expected discarded probe operator() in OdrUses::decl_edges");
+            for &pd in &probe_decls {
+                assert!(
+                    !ast.odr_use(pd).is_some_and(|u| u.state == OdrUseState::Used),
+                    "odr_use(Used) must not name discarded probe decl {pd:?}"
+                );
+            }
+            let wr = &ast.written_refs;
+            for (_, r) in wr.iter() {
+                assert!(
+                    r.entity.is_none_or(|d| !probe_set.contains(&d))
+                        && r.found.is_none_or(|d| !probe_set.contains(&d))
+                        && r.enclosing.is_none_or(|d| !probe_set.contains(&d)),
+                    "written_ref must not name discarded probe decl: {r:?}"
+                );
+            }
+            for sel in wr.token_less_selections() {
+                assert!(
+                    sel.entity.is_none_or(|d| !probe_set.contains(&d))
+                        && sel.found.is_none_or(|d| !probe_set.contains(&d))
+                        && sel.holder.is_none_or(|d| !probe_set.contains(&d))
+                        && sel.spec.is_none_or(|d| !probe_set.contains(&d)),
+                    "token_less_selection must not name discarded probe decl: {sel:?}"
+                );
+            }
+            for (kid, k) in wr.subst_keys() {
+                assert!(
+                    !probe_set.contains(&k.template),
+                    "subst_key {kid:?} template must not name discarded probe decl"
+                );
+                for r in wr.subst_rows(kid) {
+                    assert!(
+                        r.entity.is_none_or(|d| !probe_set.contains(&d))
+                            && r.found.is_none_or(|d| !probe_set.contains(&d)),
+                        "subst_row must not name discarded probe decl: {r:?}"
+                    );
+                }
+            }
+        },
+    );
+
+    // 5. Discarded pack-expansion probe inside a failed signature: its closure
+    //    and descendants reach the failed kind-1 specialization on the chain,
+    //    so `in_failed_substitution == true` for all of them.
+    run_both(
+        "pack_probe_inside_failed_signature",
+        "template<class... Ts>\n\
+         auto fail_pack(Ts... xs) -> decltype(([](Ts a) { return a; }(xs) + ...), (xs.nope(), ...));\n\
+         int fail_pack(...) { return 0; }\n\
+         int use_fail_pack() { return fail_pack(1, 2); }\n",
+        &|ast, _sm, _keys| {
+            let fn_spec = ast
+                .decls
+                .subst_failed_decls()
+                .into_iter()
+                .find(|&(_, k)| k == SubstFailedKind::FunctionSignature)
+                .map(|(d, _)| d)
+                .expect("expected failed FunctionSignature spec");
+            let closures: Vec<DeclId> = ast
+                .decls
+                .ids()
+                .filter(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast.closure_owner(d) == Some(fn_spec)
+                })
+                .collect();
+            assert!(!closures.is_empty(), "expected closure(s) owned by failed signature");
+            for &c in &closures {
+                assert!(ast.in_failed_substitution(c));
+                for m in ast.decls.members(c) {
+                    assert!(ast.in_failed_substitution(m));
+                }
+            }
+        },
+    );
 }
 
 #[test]
