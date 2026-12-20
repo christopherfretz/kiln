@@ -26869,36 +26869,41 @@ This section is the promise kiln makes, and where it makes none.
     any instantiation can rebuild it.
     With packs (WP-5464): a lambda in the pattern of a pack expansion
     (a fold operand, `(h(ts, [](int a, int b) { return g(a, b); }) + ...)`,
-    or a call argument, `k(h(ts, [ts](int a) { return g(a, ts); })...)`)
-    is rebuilt once per element, by the rule above (a by-copy capture of
-    the element too): N elements give N closures and N + 1 `LambdaData`s
-    at the written `[`, and an empty pack none and one. A pack expansion
-    in a lambda body (`[ts...]`, `[&]` or `[...xs = ts]` with
-    `g3(a, ts...)`) is expanded in the one rebuilt closure, each element
-    with the pattern operand's written extent (*Pack expansions*) and a
-    fold's combinations with the fold's (*Fold expressions*). A generic
-    lambda's own pack (`[](auto... as) { return g3(as...); }`) stays
-    unexpanded in the rebuilt call operator template and is expanded in
-    each specialization. A lambda in an expansion pattern in a generic
-    lambda in a function template is rebuilt per element of the
-    enclosing function's pack in the rebuilt call operator template
-    (`pattern_chain` one) and again in its specialization (two): 2N + 1
-    `LambdaData`s; expanding the generic lambda's own pack, it is rebuilt
-    once in the template (still a pattern) and once per element in a
-    specialization: N + 2. A lambda in a discarded `if constexpr` branch
-    of an expansion pattern gets a closure only for the elements whose
-    branch is kept. When the pattern of an expansion reaches a lambda
-    before any pack outside it
-    (`k([](int a) { if constexpr (sizeof(T) == 1) ... }(ts)...)`), the
-    pack-length probe (spec/sema-templates.md §7.2) starts rebuilding the
-    closure, stops at the first pack in its body and abandons it: a
+    or a call argument, `k(h1(ts, [x = ts](int a) { return g(a, x); })...)`)
+    gets one closure per element, rebuilt by the rule above, whatever its
+    captures (by copy or reference, an init-capture by value or
+    reference, an init-capture pack, `&`, `=`, `this`, `*this`, or none)
+    and when it is generic. A pack expansion in a lambda body (`[ts...]`,
+    `[&]` or `[...xs = ts]` with `g3(a, ts...)`) is expanded in the one
+    rebuilt closure, each element with the pattern operand's written
+    extent (*Pack expansions*) and a fold's combinations with the fold's
+    (*Fold expressions*). A generic lambda's own pack
+    (`[](auto... as) { return g3(as...); }`) stays unexpanded in the
+    rebuilt call operator template and is expanded in each
+    specialization. A lambda in an expansion pattern in a generic lambda
+    in a function template is rebuilt per element of the enclosing
+    function's pack in the rebuilt call operator template
+    (`pattern_chain` one) and again in its specialization (two);
+    expanding the generic lambda's own pack, it is rebuilt once in the
+    template (still a pattern) and once per element in a specialization.
+    A lambda in a discarded `if constexpr` branch of an expansion
+    pattern gets a closure only for the elements whose branch is kept.
+    Abandoned rebuilds: the pack-length probe and the length sweep for
+    an empty first pack (spec/sema-templates.md §7.2) substitute an
+    expansion pattern without producing an element, and a substitution
+    of the pattern that they abandon after reaching a lambda leaves a
     `LambdaData` at the written `[` with `call_op` set, `body` `None`, no
-    `LambdaExpr` and an invalid closure (`DeclFlags::INVALID`). There is
-    one for a non-empty pack and two for an empty one, since an empty
-    first pack makes the length sweep substitute the pattern once more
-    (spec/sema-templates.md §7.2, "An empty first pack"). A client that
-    counts rebuilds skips the `LambdaData`s whose `body` is `None`; the
-    written one is still the smallest `LambdaId`.
+    `LambdaExpr` and an invalid closure (`DeclFlags::INVALID`). Whether
+    and how many depends on the pattern and the pack's length; for
+    example, a lambda reached before any pack outside it
+    (`k([](int a) { if constexpr (sizeof(T) == 1) ... }(ts)...)`) leaves
+    one for a non-empty pack and two for an empty one, and for an empty
+    pack a lambda that takes the element by an init-capture
+    (`[x = ts]`, `[&x = ts]`) or by a capture default (`[&]`, `[=]`)
+    leaves one. The only guarantee is the client rule: skip the
+    `LambdaData`s whose `body` is `None`; the written lambda is the one
+    with the smallest `LambdaId` at that `[`. The counts the tests pin
+    (§21.5) hold for the shapes they list and for no others.
 - **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
   `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
   `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written
