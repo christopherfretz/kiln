@@ -25,7 +25,7 @@ use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind, ParamData};
 use kiln_ast::ids::DeclId;
 use kiln_ast::templates::SpecKind;
-use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{FrontEndOptions, FrontEndReport, run_front_end};
 
 use scratch::scratch;
 
@@ -130,7 +130,7 @@ fn push_fn_params(ast: &Ast, d: DeclId, out: &mut Vec<ParamRow>) {
     }
 }
 
-fn parse_unit<F, R>(tag: &str, src: &str, extra: &[&str], inspect: F) -> (u32, Vec<String>, R)
+fn parse_unit_report<F, R>(tag: &str, src: &str, extra: &[&str], inspect: F) -> FrontEndReport<R>
 where
     F: FnOnce(&Ast) -> R + Send,
     R: Send,
@@ -145,8 +145,16 @@ where
     ];
     cl.extend(extra.iter().map(|s| (*s).to_owned()));
     cl.push(path.to_str().unwrap().to_owned());
-    let rep = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| inspect(fe.ast))
-        .expect("run_front_end");
+    run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| inspect(fe.ast))
+        .expect("run_front_end")
+}
+
+fn parse_unit<F, R>(tag: &str, src: &str, extra: &[&str], inspect: F) -> (u32, Vec<String>, R)
+where
+    F: FnOnce(&Ast) -> R + Send,
+    R: Send,
+{
+    let rep = parse_unit_report(tag, src, extra, inspect);
     let msgs = rep.diagnostics.iter().map(|d| d.message.clone()).collect();
     (rep.errors, msgs, rep.value.expect("complete unit"))
 }
@@ -1447,5 +1455,101 @@ export inline int call_in_mod() { return f(1) + f(1L); }
     assert_eq!(
         spec_param(&f_rows, Some(SpecKind::ExplicitSpecialization), None, 1).pair,
         (true, true)
+    );
+}
+
+#[test]
+fn enable_if_default_arg_point_of_instantiation() {
+    let inst_note_locs = |rep: &FrontEndReport<Vec<ParamRow>>| -> Vec<(u32, u32)> {
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .filter(|n| n.message.contains("in instantiation of default function argument"))
+            .map(|n| {
+                let loc = n.location.as_ref().expect("instantiation note must carry a location");
+                (loc.line, loc.column)
+            })
+            .collect()
+    };
+
+    // 1. Valid implicit conversion with deprecated default argument:
+    //    instantiation note points at the converted argument `1` (line 4, col 17), 0 errors.
+    let valid_conv = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> struct S { constexpr S(int a, int x = T::old) __attribute__((enable_if(a == 1, \"\"))) {} };
+constexpr int g(S<D>) { return 1; }
+static_assert(g(1) == 1);
+";
+    let rep = parse_unit_report("poi-valid-conv", valid_conv, &[], |ast| {
+        params_of_kind(ast, DeclKind::CXXConstructor)
+    });
+    assert_eq!(rep.errors, 0, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(4, 17)], "diags={:?}", rep.diagnostics);
+    let ctors = rep.value.unwrap();
+    assert_eq!(
+        spec_param(&ctors, None, Some(SpecKind::ImplicitInstantiation), 1).pair,
+        (true, true)
+    );
+
+    // 2. Valid special-member / deleted-member check on `A a;`:
+    //    0 errors (no spurious implicitly-deleted error), note points at `S` (line 2, col 27).
+    let valid_special = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> struct S { constexpr S(int x = T::old) __attribute__((enable_if(x == 1, \"\"))) {} };
+struct A { S<D> s; };
+A a;
+";
+    let rep = parse_unit_report("poi-valid-special", valid_special, &[], |ast| {
+        params_of_kind(ast, DeclKind::CXXConstructor)
+    });
+    assert_eq!(rep.errors, 0, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(2, 27)], "diags={:?}", rep.diagnostics);
+    let ctors = rep.value.unwrap();
+    assert_eq!(
+        spec_param(&ctors, None, Some(SpecKind::ImplicitInstantiation), 0).pair,
+        (true, true)
+    );
+
+    // 3. Invalid implicit conversion with failing default argument:
+    //    every instantiation note points at the converted argument `1` (line 4, col 22).
+    //    (Count drops from 2 to 1 once failed default disables the candidate in `check_enable_if`.)
+    let invalid_conv = "\
+template <class T> struct S { S(int a, int x = T::nope) __attribute__((enable_if(a == 1, \"\"))) {} };
+int g(S<int>) __attribute__((enable_if(true, \"\")));
+long g(...);
+using R = decltype(g(1));
+";
+    let rep = parse_unit_report("poi-invalid-conv", invalid_conv, &[], |ast| {
+        params_of_kind(ast, DeclKind::CXXConstructor)
+    });
+    assert!(rep.errors >= 1, "diags={:?}", rep.diagnostics);
+    let locs = inst_note_locs(&rep);
+    assert!(
+        !locs.is_empty() && locs.iter().all(|&l| l == (4, 22)),
+        "locs={locs:?} diags={:?}",
+        rep.diagnostics
+    );
+    let ctors = rep.value.unwrap();
+    assert_eq!(
+        spec_param(&ctors, None, Some(SpecKind::ImplicitInstantiation), 1).pair,
+        (false, true)
+    );
+
+    // 4. `__is_constructible(A)` with a failing default on `S<T>`'s `enable_if` ctor:
+    //    1 hard error matching clang 19/22, note points at `S` (line 1, col 27).
+    let is_ctor = "\
+template <class T> struct S { S(int x = T::nope) __attribute__((enable_if(x == 1, \"\"))) {} };
+struct A { S<int> s; };
+constexpr bool b = __is_constructible(A);
+";
+    let rep = parse_unit_report("poi-is-constructible", is_ctor, &[], |ast| {
+        params_of_kind(ast, DeclKind::CXXConstructor)
+    });
+    assert_eq!(rep.errors, 1, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(1, 27)], "diags={:?}", rep.diagnostics);
+    let ctors = rep.value.unwrap();
+    assert_eq!(
+        spec_param(&ctors, None, Some(SpecKind::ImplicitInstantiation), 0).pair,
+        (false, true)
     );
 }

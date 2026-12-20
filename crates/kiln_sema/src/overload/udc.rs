@@ -447,7 +447,8 @@ impl Sema<'_, '_> {
                     if (lvalue && !lref) || (!lvalue && plain) {
                         continue;
                     }
-                    let mut set = self.begin_set(SetKind::ConvToRef { lvalue }, Loc::INVALID);
+                    let loc = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
+                    let mut set = self.begin_set(SetKind::ConvToRef { lvalue }, loc);
                     set.target = to;
                     set.args.push(*a);
                     for (found, f) in self.conversion_functions_all(a.ty) {
@@ -476,7 +477,8 @@ impl Sema<'_, '_> {
         }
         let kind = if class_dst { SetKind::CopyInit } else { SetKind::ConvToNonClass };
         let opts = if class_dst { opts } else { ref_opts };
-        let mut set = self.begin_set(kind, Loc::INVALID);
+        let loc = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
+        let mut set = self.begin_set(kind, loc);
         set.target = target;
         self.build_conversion_set(&mut set, a, target, opts);
         self.order_template_candidates(&mut set);

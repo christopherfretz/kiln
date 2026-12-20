@@ -318,7 +318,8 @@ impl Sema<'_, '_> {
             .decls
             .function(f)
             .and_then(|x| self.ast.lists.iter::<DeclId>(x.params).nth(j))?;
-        if self.inst.lazy_defaults.contains_key(&p) && !self.instantiate_lazy_default(f, p, loc) {
+        let poi = if loc.is_valid() { loc } else { self.decl_loc(f) };
+        if self.inst.lazy_defaults.contains_key(&p) && !self.instantiate_lazy_default(f, p, poi) {
             return None;
         }
         let e = self.ast.decls.param(p)?.default_arg?;
