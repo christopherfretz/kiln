@@ -1422,6 +1422,21 @@ impl WrittenRefs {
         first: impl Fn(DeclId) -> DeclId,
         parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
     ) -> bool {
+        self.link_attempt_as(place, key, owner, DelegationRole::Attempt, first, parent_ctx)
+    }
+
+    /// Checked sink recording `(place, key)` with edge role `role` (§18.14.12,
+    /// WP-5479). Repeated links of the same `(place, key)` join roles by
+    /// `Produced | Attempt = Produced`.
+    pub fn link_attempt_as(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        owner: AttemptOwner,
+        role: DelegationRole,
+        first: impl Fn(DeclId) -> DeclId,
+        parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    ) -> bool {
         if !self.subst_keys_on() {
             return false;
         }
@@ -1436,7 +1451,7 @@ impl WrittenRefs {
             self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
             return false;
         }
-        self.insert_selection_attempt_unchecked(place, key);
+        self.insert_selection_attempt_unchecked(place, key, role);
         true
     }
 
@@ -1493,6 +1508,17 @@ impl WrittenRefs {
     /// Loader-only helper used by BMI image import to restore a validated
     /// `(place, key)` link (§18.14.12). Producers MUST use [`Self::link_attempt`].
     pub fn restore_selection_attempt_link(&mut self, place: SelectionPlace, key: SubstKeyId) {
+        self.restore_selection_attempt_link_as(place, key, DelegationRole::Attempt);
+    }
+
+    /// Loader-only helper restoring a validated `(place, key)` link with its
+    /// [`DelegationRole`] (§18.14.12, WP-5479).
+    pub fn restore_selection_attempt_link_as(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        role: DelegationRole,
+    ) {
         if !self.subst_keys_on() {
             return;
         }
@@ -1502,7 +1528,7 @@ impl WrittenRefs {
         {
             return;
         }
-        self.insert_selection_attempt_unchecked(place, key);
+        self.insert_selection_attempt_unchecked(place, key, role);
     }
 
     fn place_matches_owner(
@@ -1896,14 +1922,18 @@ impl WrittenRefs {
 
     /// Inserts `(place, key)` into both forward and reverse indices if not
     /// already present (deduplicating against the shorter side in O(1)
-    /// amortized time).
+    /// amortized time), joining roles by `Produced | Attempt = Produced`.
     pub(super) fn insert_selection_attempt_unchecked(
         &mut self,
         place: SelectionPlace,
         key: SubstKeyId,
+        role: DelegationRole,
     ) {
         if matches!(place, SelectionPlace::Subst(_)) {
             self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        }
+        if role == DelegationRole::Produced {
+            self.subst.produced_place_links.insert((place, key));
         }
         let already = match (
             self.subst.attempts_by_place.get(&place),
@@ -1943,6 +1973,7 @@ impl WrittenRefs {
     pub(super) fn drop_selection_place(&mut self, place: SelectionPlace) {
         if let Some(keys) = self.subst.attempts_by_place.remove(&place) {
             for &key in keys.as_slice() {
+                self.subst.produced_place_links.remove(&(place, key));
                 if let std::collections::hash_map::Entry::Occupied(mut e) =
                     self.subst.places_by_attempt.entry(key)
                     && e.get_mut().remove_item(place)
@@ -1974,13 +2005,18 @@ impl WrittenRefs {
         }
         if let Some(keys) = self.subst.attempts_by_place.remove(&from) {
             for &key in keys.as_slice() {
+                let role = if self.subst.produced_place_links.remove(&(from, key)) {
+                    DelegationRole::Produced
+                } else {
+                    DelegationRole::Attempt
+                };
                 if let std::collections::hash_map::Entry::Occupied(mut e) =
                     self.subst.places_by_attempt.entry(key)
                     && e.get_mut().remove_item(from)
                 {
                     e.remove();
                 }
-                self.insert_selection_attempt_unchecked(to, key);
+                self.insert_selection_attempt_unchecked(to, key, role);
             }
         }
         if let Some(dids) = self.subst.deduction_inputs_by_place.remove(&from) {
@@ -2204,6 +2240,55 @@ impl WrittenRefs {
         self.subst.places_by_attempt.get(&key).map_or(&[], SmallIds::as_slice)
     }
 
+    /// The [`DelegationRole`] of the `(place, key)` attachment, or `None` if
+    /// `key` is not linked to `place` (§18.14.12, WP-5479).
+    #[inline]
+    #[must_use]
+    pub fn subst_place_attempt_role(
+        &self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) -> Option<DelegationRole> {
+        if !self.subst_attempts_at(place).contains(&key) {
+            return None;
+        }
+        Some(if self.subst.produced_place_links.contains(&(place, key)) {
+            DelegationRole::Produced
+        } else {
+            DelegationRole::Attempt
+        })
+    }
+
+    /// The `(key, role)` attachments recorded at `place` (§18.14.12, WP-5479).
+    pub fn subst_attempts_at_with_roles(
+        &self,
+        place: SelectionPlace,
+    ) -> impl Iterator<Item = (SubstKeyId, DelegationRole)> + '_ {
+        self.subst_attempts_at(place).iter().map(move |&key| {
+            let role = if self.subst.produced_place_links.contains(&(place, key)) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            (key, role)
+        })
+    }
+
+    /// The `(place, role)` attachments recorded for `key` (§18.14.12, WP-5479).
+    pub fn subst_attempt_places_with_roles(
+        &self,
+        key: SubstKeyId,
+    ) -> impl Iterator<Item = (SelectionPlace, DelegationRole)> + '_ {
+        self.subst_attempt_places(key).iter().map(move |&place| {
+            let role = if self.subst.produced_place_links.contains(&(place, key)) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            (place, role)
+        })
+    }
+
     /// Every `(SelectionPlace, SubstKeyId)` link in the table (unordered;
     /// §18.14.12, WP-4790).
     pub fn selection_attempt_links(
@@ -2213,6 +2298,31 @@ impl WrittenRefs {
             .attempts_by_place
             .iter()
             .flat_map(|(&place, keys)| keys.as_slice().iter().map(move |&key| (place, key)))
+    }
+
+    /// Every `(SelectionPlace, SubstKeyId, DelegationRole)` link in the table
+    /// (unordered; §18.14.12, WP-5479).
+    pub fn selection_attempt_links_with_roles(
+        &self,
+    ) -> impl Iterator<Item = (SelectionPlace, SubstKeyId, DelegationRole)> + '_ {
+        self.selection_attempt_links().map(|(place, key)| {
+            let role = if self.subst.produced_place_links.contains(&(place, key)) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            (place, key, role)
+        })
+    }
+
+    /// All `(SelectionPlace, SubstKeyId, DelegationRole)` links, sorted by
+    /// `(place, key)` for deterministic serialization (§18.14.12, WP-5479).
+    pub fn sorted_selection_attempt_links_with_roles(
+        &self,
+    ) -> Vec<(SelectionPlace, SubstKeyId, DelegationRole)> {
+        let mut links: Vec<_> = self.selection_attempt_links_with_roles().collect();
+        links.sort_unstable_by_key(|&(place, key, _)| (place, key));
+        links
     }
 
     /// True when `place` is in bounds and refers to a live entry/row/key.
@@ -2550,6 +2660,7 @@ impl WrittenRefs {
             && (key_remap.is_some() || entries_truncated || tl_truncated)
         {
             let old_by_place = std::mem::take(&mut self.subst.attempts_by_place);
+            let old_produced = std::mem::take(&mut self.subst.produced_place_links);
             self.subst.places_by_attempt.clear();
             for (old_place, old_keys) in old_by_place {
                 let new_place = match old_place {
@@ -2583,7 +2694,12 @@ impl WrittenRefs {
                     if let Some(key) = new_key
                         && place != SelectionPlace::Subst(key)
                     {
-                        self.insert_selection_attempt_unchecked(place, key);
+                        let role = if old_produced.contains(&(old_place, old_key)) {
+                            DelegationRole::Produced
+                        } else {
+                            DelegationRole::Attempt
+                        };
+                        self.insert_selection_attempt_unchecked(place, key, role);
                     }
                 }
             }
@@ -2728,6 +2844,7 @@ impl WrittenRefs {
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
         let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
         let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
+        let prod_place_slot = (size_of::<(SelectionPlace, SubstKeyId)>() as u64) * 2;
         let kpi_slot = (size_of::<(SubstKeyId, PlaceIncomplete)>() as u64) * 2;
         let decl_node_slot = (size_of::<(DeclId, WrittenRefId)>() as u64) * 2;
         let expr_node_slot = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
@@ -2783,6 +2900,7 @@ impl WrittenRefs {
             + t.deduction_failed_regions.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
             + t.places_by_attempt.len() as u64 * by_attempt_slot
+            + t.produced_place_links.len() as u64 * prod_place_slot
             + t.key_place_incomplete.len() as u64 * kpi_slot
             + t.decl_type_nodes.len() as u64 * decl_node_slot
             + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
@@ -2818,6 +2936,7 @@ impl WrittenRefs {
             + t.deduction_failed_regions.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
             + t.places_by_attempt.capacity() as u64 * by_attempt_slot
+            + t.produced_place_links.capacity() as u64 * prod_place_slot
             + t.key_place_incomplete.capacity() as u64 * kpi_slot
             + t.decl_type_nodes.capacity() as u64 * decl_node_slot
             + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot

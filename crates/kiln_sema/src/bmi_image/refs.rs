@@ -1647,6 +1647,10 @@ impl Writer<'_, '_, '_> {
         out.deduction_inputs = recs;
     }
 
+    /// Bit 7 of `place_attempts`'s tag byte: link carries
+    /// [`DelegationRole::Produced`] (bit clear = `Attempt`; §18.14.12, WP-5479).
+    const PLACE_PRODUCED: u8 = 0x80;
+
     fn ref_place_attempts(
         &self,
         map: &[u32],
@@ -1659,9 +1663,9 @@ impl Writer<'_, '_, '_> {
             return;
         }
         let t = &self.s.ast.written_refs;
-        let mut links = Vec::new();
+        let mut links: Vec<(u8, u32, u32, u32)> = Vec::new();
         let mut parent_omitted = Vec::new();
-        for (place, key) in t.sorted_selection_attempt_links() {
+        for (place, key, role) in t.sorted_selection_attempt_links_with_roles() {
             let Some(&kidx) = key_map.get(&key) else { continue };
             let mapped = match place {
                 SelectionPlace::Written(id) => {
@@ -1687,16 +1691,28 @@ impl Writer<'_, '_, '_> {
             if let Some((tag, pidx, extra)) = mapped
                 && !(tag == 3 && pidx == kidx)
             {
-                links.push((tag, pidx, extra, kidx));
+                let tag_bits =
+                    if role == DelegationRole::Produced { tag | Self::PLACE_PRODUCED } else { tag };
+                links.push((tag_bits, pidx, extra, kidx));
             } else if mapped.is_none() && matches!(place, SelectionPlace::Subst(_)) {
                 // The enclosing attempt is left out of the image: the key
                 // fails closed (§18.14.12).
                 parent_omitted.push(kidx);
             }
         }
-        links.sort_unstable();
-        links.dedup();
-        out.place_attempts = links;
+        links.sort_unstable_by_key(|&(tag, p, e, k)| (tag & !Self::PLACE_PRODUCED, p, e, k));
+        let mut deduped: Vec<(u8, u32, u32, u32)> = Vec::with_capacity(links.len());
+        for (tag, p, e, k) in links {
+            if let Some(last) = deduped.last_mut()
+                && (last.0 & !Self::PLACE_PRODUCED, last.1, last.2, last.3)
+                    == (tag & !Self::PLACE_PRODUCED, p, e, k)
+            {
+                last.0 |= tag & Self::PLACE_PRODUCED;
+            } else {
+                deduped.push((tag, p, e, k));
+            }
+        }
+        out.place_attempts = deduped;
         self.ref_deduction_inputs(map, spec_map, tl_map, key_map, out);
         let mut incomplete: FxHashMap<u32, u8> = FxHashMap::default();
         for (key, reason) in t.sorted_place_incomplete() {
@@ -4133,9 +4149,14 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && has_tilde(companion)
                     && has_tilde(primary)
             });
+    const PLACE_PRODUCED: u8 = 0x80;
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
-        && t.place_attempts.windows(2).all(|w| w[0] < w[1])
-        && t.place_attempts.iter().all(|&(tag, place, extra, key)| {
+        && t.place_attempts.windows(2).all(|w| {
+            (w[0].0 & !PLACE_PRODUCED, w[0].1, w[0].2, w[0].3)
+                < (w[1].0 & !PLACE_PRODUCED, w[1].1, w[1].2, w[1].3)
+        })
+        && t.place_attempts.iter().all(|&(raw_tag, place, extra, key)| {
+            let tag = raw_tag & !PLACE_PRODUCED;
             let kind_ok = (key as usize) < t.keys.len();
             let place_ok = match tag {
                 0 => place < ne && extra == 0,
@@ -4951,9 +4972,15 @@ impl Sema<'_, '_> {
         self.image_groups(t, &dec);
         let key_ids = self.image_keys(img, tys, cx, t, &pushed, (&dec, &set, &route_ids));
         let tl_ids = self.image_token_less(cx, t, &loc, (&dec, &set, &route_ids));
-        for &(tag, place, extra, key) in &t.place_attempts {
+        for &(raw_tag, place, extra, key) in &t.place_attempts {
             let Some(kid) = key_ids.get(key as usize).copied().flatten() else {
                 continue;
+            };
+            let tag = raw_tag & !0x80;
+            let role = if raw_tag & 0x80 != 0 {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
             };
             let mapped = match tag {
                 0 => pushed.get(place as usize).copied().map(SelectionPlace::Written),
@@ -4966,7 +4993,7 @@ impl Sema<'_, '_> {
                 _ => None,
             };
             if let Some(p) = mapped {
-                self.ast.written_refs.restore_selection_attempt_link(p, kid);
+                self.ast.written_refs.restore_selection_attempt_link_as(p, kid, role);
             } else if tag == 3 {
                 // The enclosing attempt did not import (§18.14.12).
                 self.ast.written_refs.note_place_incomplete(kid, PlaceIncomplete::ParentOmitted);
@@ -7983,11 +8010,17 @@ mod tests {
         check_bad("key out of range", bad);
 
         // Every key kind has a place list (WP-4981): a link to the
-        // `DefaultArg` key and a flag on the `Alias` key round-trip.
+        // `DefaultArg` key (with `Produced` role bit 0x80) and a flag on the
+        // `Alias` key round-trip; a duplicate `(place, key)` differing only in
+        // role bit is rejected.
         let mut other = img.clone();
-        table(&mut other).place_attempts.insert(0, (0, 0, 0, 1));
+        table(&mut other).place_attempts.insert(0, (0x80, 0, 0, 1));
         table(&mut other).place_incomplete.insert(0, (0, PlaceIncomplete::UnsweptSpecReplay as u8));
         assert_eq!(decode(&encode(&other)), Ok(other.clone()));
+
+        let mut bad_role_dup = other.clone();
+        table(&mut bad_role_dup).place_attempts.insert(1, (0, 0, 0, 1));
+        check_bad("duplicate link with differing role bit", bad_role_dup);
 
         let mut bad = img.clone();
         table(&mut bad).place_attempts = vec![(3, 3, 0, 3)];

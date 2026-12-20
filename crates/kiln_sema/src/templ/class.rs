@@ -2096,7 +2096,7 @@ impl Sema<'_, '_> {
             self.link_completion(spec, None);
             return false;
         };
-        self.link_completion(spec, None);
+        self.link_completion_with_selected(spec, None, matched.map(|m| m.partial));
         let pattern = match matched {
             Some(m) => {
                 args = self.partial_levels(tmpl, m.partial, m.args);

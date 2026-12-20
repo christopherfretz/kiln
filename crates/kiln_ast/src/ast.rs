@@ -1893,10 +1893,22 @@ impl Ast {
         key: crate::written_refs::SubstKeyId,
         owner: crate::written_refs::AttemptOwner,
     ) -> bool {
+        self.link_attempt_as(place, key, owner, crate::written_refs::DelegationRole::Attempt)
+    }
+
+    /// Checked sink wrapper for [`WrittenRefs::link_attempt_as`] recording
+    /// `(place, key)` with `role` (§18.14.12, WP-5479).
+    pub fn link_attempt_as(
+        &mut self,
+        place: crate::written_refs::SelectionPlace,
+        key: crate::written_refs::SubstKeyId,
+        owner: crate::written_refs::AttemptOwner,
+        role: crate::written_refs::DelegationRole,
+    ) -> bool {
         let (decls, redecls, templates) = (&self.decls, &self.redecls, &self.templates);
         let first = |d: DeclId| Self::attempt_owner_first(decls, redecls, templates, d);
         let parent_ctx = |d: DeclId| decls.get(d).ctx();
-        self.written_refs.link_attempt(place, key, owner, first, parent_ctx)
+        self.written_refs.link_attempt_as(place, key, owner, role, first, parent_ctx)
     }
 
     /// Whether [`Self::link_attempt`] accepts `place` for an attempt owned by

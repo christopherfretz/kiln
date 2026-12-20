@@ -14,6 +14,8 @@
 //! values from two independent AST / source-manager images compare directly
 //! with `Eq`, `Ord`, and `Hash`.
 
+use std::collections::VecDeque;
+
 use kiln_diag::DiagId;
 use kiln_source::{FileId, Loc, SourceManager};
 
@@ -23,10 +25,10 @@ use crate::ids::DeclId;
 use crate::types::{TypeFlags, TypeNames as _};
 
 use super::{
-    FailReason, QualStep, REF_DEPENDENT_CALL, ROUTES_COMPLETE, RefLookup, RefRole, RootSlot,
-    RootTag, Route, RouteKind, SPEC_BUILTIN, SUBST_DEPENDENT, SelectionPlace, SubstDelegation,
-    SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefs, dump_names,
-    dump_position,
+    DelegationRole, FailReason, PlaceIncomplete, QualStep, REF_DEPENDENT_CALL, ROUTES_COMPLETE,
+    RefLookup, RefRole, RootSlot, RootTag, Route, RouteKind, SPEC_BUILTIN, SUBST_DEPENDENT,
+    SelectionPlace, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    WrittenRefs, dump_names, dump_position,
 };
 
 /// A source position independent of `FileId` and raw `Loc` offsets
@@ -288,6 +290,201 @@ pub struct SubstKeyOutcome {
     pub produced_delegations: Vec<SubstKeyIdentity>,
 }
 
+/// Three-valued recursive outcome membership of a committed substitution key
+/// (spec/ast.md §18.14.12, WP-5479).
+///
+/// Computed as the least fixed point over [`DelegationRole::Produced`]
+/// attachments: a key is [`Self::InOutcome`] iff it is reachable via
+/// `Produced` attachments from at least one non-[`SelectionPlace::Subst`]
+/// `Produced` place attachment. An unreached key with no attachments and a
+/// recorded [`PlaceIncomplete`] reason stays [`Self::Unplaced`] (unknown),
+/// rather than being misclassified as [`Self::EvidenceOnly`]. Everything else
+/// — including attempt-only attachments and unreachable memo cycles — is
+/// [`Self::EvidenceOnly`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum KeyOutcomeMembership {
+    /// Reachable from a non-`Subst` `Produced` place attachment via `Produced`
+    /// edges.
+    InOutcome,
+    /// Not part of the unit's outcome (attempt-only, reachable only through
+    /// `Attempt` edges/holders, or an unreachable cycle).
+    EvidenceOnly,
+    /// Placement is incomplete with no attachments recorded; whether the key
+    /// belongs to the outcome is unknown, so a consumer comparing two images
+    /// treats it as part of the outcome rather than discarding it as evidence.
+    Unplaced(PlaceIncomplete),
+}
+
+/// One direct owner (attachment holder) of a committed substitution key
+/// (spec/ast.md §18.14.12, WP-5479).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SubstKeyOwner {
+    /// Another committed substitution key that delegates to this key.
+    Key(SubstKeyId),
+    /// A selection place linked to this key.
+    Place(SelectionPlace),
+}
+
+/// On-demand O(V + E) index of every committed substitution key's owners,
+/// local attachment role, and recursive [`KeyOutcomeMembership`]
+/// (spec/ast.md §18.14.12, WP-5479).
+///
+/// Built from [`WrittenRefs::subst_outcome_index`] without adding persisted
+/// reverse tables.
+#[derive(Clone, Debug)]
+pub struct SubstOutcomeIndex {
+    owners_pool: Vec<(SubstKeyOwner, DelegationRole)>,
+    owners_spans: Vec<(u32, u32)>,
+    roles: Vec<DelegationRole>,
+    membership: Vec<KeyOutcomeMembership>,
+}
+
+impl SubstOutcomeIndex {
+    /// Builds the owner, role, and recursive outcome-membership index for all
+    /// committed substitution keys in `wr`.
+    #[must_use]
+    pub fn build(wr: &WrittenRefs) -> Self {
+        let n = wr.subst_key_len();
+        if n == 0 {
+            return Self {
+                owners_pool: Vec::new(),
+                owners_spans: Vec::new(),
+                roles: Vec::new(),
+                membership: Vec::new(),
+            };
+        }
+
+        let mut raw_owners: Vec<Vec<(SubstKeyOwner, DelegationRole)>> = vec![Vec::new(); n];
+        let mut prod_out: Vec<Vec<SubstKeyId>> = vec![Vec::new(); n];
+        let mut in_outcome = vec![false; n];
+        let mut queue = VecDeque::new();
+
+        for i in 0..n {
+            let id = SubstKeyId::from_index(i);
+            for (d, role) in wr.subst_delegations_with_roles(id) {
+                let Some(child) = wr.subst_delegation_key(d) else { continue };
+                if child == id || child.index() >= n {
+                    continue;
+                }
+                raw_owners[child.index()].push((SubstKeyOwner::Key(id), role));
+                if role == DelegationRole::Produced {
+                    prod_out[i].push(child);
+                }
+            }
+            for (place, role) in wr.subst_attempt_places_with_roles(id) {
+                raw_owners[i].push((SubstKeyOwner::Place(place), role));
+                if role == DelegationRole::Produced {
+                    match place {
+                        SelectionPlace::Subst(parent) => {
+                            if parent != id && parent.index() < n {
+                                prod_out[parent.index()].push(id);
+                            }
+                        }
+                        SelectionPlace::Written(_)
+                        | SelectionPlace::Spec(_)
+                        | SelectionPlace::TokenLess(_)
+                        | SelectionPlace::SpecEntry { .. } => {
+                            if !in_outcome[i] {
+                                in_outcome[i] = true;
+                                queue.push_back(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        while let Some(holder) = queue.pop_front() {
+            for &child in &prod_out[holder.index()] {
+                if !in_outcome[child.index()] {
+                    in_outcome[child.index()] = true;
+                    queue.push_back(child);
+                }
+            }
+        }
+
+        let mut owners_pool = Vec::new();
+        let mut owners_spans = Vec::with_capacity(n);
+        let mut roles = Vec::with_capacity(n);
+        let mut membership = Vec::with_capacity(n);
+
+        for (i, mut list) in raw_owners.into_iter().enumerate() {
+            list.sort_unstable_by_key(|&(owner, _)| owner);
+            let mut deduped: Vec<(SubstKeyOwner, DelegationRole)> = Vec::with_capacity(list.len());
+            for (owner, role) in list {
+                if let Some(last) = deduped.last_mut()
+                    && last.0 == owner
+                {
+                    last.1 = last.1.join(role);
+                } else {
+                    deduped.push((owner, role));
+                }
+            }
+            let lo = u32::try_from(owners_pool.len()).unwrap_or(u32::MAX);
+            let len = u32::try_from(deduped.len()).unwrap_or(u32::MAX);
+            let role = if deduped.iter().any(|&(_, r)| r == DelegationRole::Produced) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            let id = SubstKeyId::from_index(i);
+            let mem = if in_outcome[i] {
+                KeyOutcomeMembership::InOutcome
+            } else if deduped.is_empty()
+                && let Some(pi) = wr.subst_place_incomplete(id)
+            {
+                KeyOutcomeMembership::Unplaced(pi)
+            } else {
+                KeyOutcomeMembership::EvidenceOnly
+            };
+            owners_pool.extend(deduped);
+            owners_spans.push((lo, len));
+            roles.push(role);
+            membership.push(mem);
+        }
+
+        Self { owners_pool, owners_spans, roles, membership }
+    }
+
+    /// Direct owners (delegating keys and linked selection places) of `id`,
+    /// sorted by [`SubstKeyOwner`], each paired with its [`DelegationRole`].
+    #[must_use]
+    pub fn key_owners(&self, id: SubstKeyId) -> &[(SubstKeyOwner, DelegationRole)] {
+        let Some(&(lo, len)) = self.owners_spans.get(id.index()) else { return &[] };
+        let lo = lo as usize;
+        &self.owners_pool[lo..lo + len as usize]
+    }
+
+    /// Local attachment role of `id`: [`DelegationRole::Produced`] if any
+    /// direct owner attaches `id` as `Produced`, else
+    /// [`DelegationRole::Attempt`].
+    #[must_use]
+    pub fn key_role(&self, id: SubstKeyId) -> DelegationRole {
+        self.roles.get(id.index()).copied().unwrap_or(DelegationRole::Attempt)
+    }
+
+    /// Three-valued recursive outcome membership of `id`
+    /// (spec/ast.md §18.14.12).
+    #[must_use]
+    pub fn key_membership(&self, id: SubstKeyId) -> KeyOutcomeMembership {
+        self.membership.get(id.index()).copied().unwrap_or(KeyOutcomeMembership::EvidenceOnly)
+    }
+
+    /// Returns `true` ONLY when `self.key_membership(id)` is
+    /// [`KeyOutcomeMembership::InOutcome`].
+    ///
+    /// Note: [`KeyOutcomeMembership::Unplaced`] returns `false` here because
+    /// membership is **unknown**, NOT because the key is known to be evidence
+    /// only. Consumers that must keep unplaced keys as outcome should match on
+    /// [`Self::key_membership`] directly.
+    #[must_use]
+    pub fn key_in_outcome(&self, id: SubstKeyId) -> bool {
+        self.key_membership(id) == KeyOutcomeMembership::InOutcome
+    }
+}
+
 /// Cached per-unit projector for building cross-image [`SubstKeyOutcome`]s
 /// and attempt views (spec/ast.md §18.14.12, WP-5479).
 ///
@@ -300,6 +497,7 @@ pub struct SubstOutcomeContext<'a> {
     main: Option<FileId>,
     subst_names: Option<SubstKeyNames>,
     key_headers: Vec<String>,
+    index: SubstOutcomeIndex,
 }
 
 impl std::fmt::Debug for SubstOutcomeContext<'_> {
@@ -324,7 +522,47 @@ impl<'a> SubstOutcomeContext<'a> {
             f + &lc
         };
         let key_headers = refs.subst_headers(ast, &canon, &pos);
-        Self { ast, sm, main, subst_names, key_headers }
+        let index = refs.subst_outcome_index();
+        Self { ast, sm, main, subst_names, key_headers, index }
+    }
+
+    /// Borrowed reference to the precomputed [`SubstOutcomeIndex`].
+    #[must_use]
+    pub fn index(&self) -> &SubstOutcomeIndex {
+        &self.index
+    }
+
+    /// Direct owners (delegating keys and linked selection places) of `id`,
+    /// sorted by [`SubstKeyOwner`], each paired with its [`DelegationRole`].
+    #[must_use]
+    pub fn key_owners(&self, id: SubstKeyId) -> &[(SubstKeyOwner, DelegationRole)] {
+        self.index.key_owners(id)
+    }
+
+    /// Local attachment role of `id` (`Produced` if any direct owner attaches
+    /// `id` as `Produced`, else `Attempt`).
+    #[must_use]
+    pub fn key_role(&self, id: SubstKeyId) -> DelegationRole {
+        self.index.key_role(id)
+    }
+
+    /// Three-valued recursive outcome membership of `id`
+    /// (spec/ast.md §18.14.12).
+    #[must_use]
+    pub fn key_membership(&self, id: SubstKeyId) -> KeyOutcomeMembership {
+        self.index.key_membership(id)
+    }
+
+    /// Returns `true` ONLY when `self.key_membership(id)` is
+    /// [`KeyOutcomeMembership::InOutcome`].
+    ///
+    /// Note: [`KeyOutcomeMembership::Unplaced`] returns `false` here because
+    /// membership is **unknown**, NOT because the key is known to be evidence
+    /// only. Consumers that must keep unplaced keys as outcome should match on
+    /// [`Self::key_membership`] directly.
+    #[must_use]
+    pub fn key_in_outcome(&self, id: SubstKeyId) -> bool {
+        self.index.key_in_outcome(id)
     }
 
     fn written_names(&self) -> DiagNames<'_> {
@@ -440,6 +678,14 @@ impl<'a> SubstOutcomeContext<'a> {
 }
 
 impl WrittenRefs {
+    /// Builds an on-demand [`SubstOutcomeIndex`] computing every committed
+    /// key's owners, local role, and recursive [`KeyOutcomeMembership`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_outcome_index(&self) -> SubstOutcomeIndex {
+        SubstOutcomeIndex::build(self)
+    }
+
     /// Builds a [`SubstOutcomeContext`] for projecting this table's committed
     /// substitution keys to cross-image [`SubstKeyOutcome`]s and attempt views
     /// (spec/ast.md §18.14.12, WP-5479).

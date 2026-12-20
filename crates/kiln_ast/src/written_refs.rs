@@ -60,9 +60,10 @@ pub use marks::{
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub(crate) use ns_layout::{MacroDestination, NsLayout};
 pub use outcome::{
-    OutcomeDecl, OutcomeFail, OutcomeFailReason, OutcomePos, OutcomeResolution, OutcomeRootSlot,
-    OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep, OutcomeRoutes, OutcomeRow, SubstKeyIdentity,
-    SubstKeyOutcome, SubstOutcomeContext,
+    KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailReason, OutcomePos,
+    OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep,
+    OutcomeRoutes, OutcomeRow, SubstKeyIdentity, SubstKeyOutcome, SubstKeyOwner,
+    SubstOutcomeContext, SubstOutcomeIndex,
 };
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
@@ -2244,6 +2245,11 @@ struct SubstTable {
     /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// Sparse set of `(place, key)` links whose edge role is
+    /// [`DelegationRole::Produced`] (§18.14.12, WP-5479). Links present in
+    /// `attempts_by_place` and absent here have [`DelegationRole::Attempt`].
+    /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
+    produced_place_links: FxHashSet<(SelectionPlace, SubstKeyId)>,
     /// Recorded function-template deduction-input provenance entries
     /// (§18.14.12, WP-5232). Empty (0 bytes allocated) when
     /// `-fkiln-written-ref-keys` is off.
@@ -3821,6 +3827,15 @@ impl DelegationRole {
         match self {
             Self::Produced => "produced",
             Self::Attempt => "attempt",
+        }
+    }
+
+    /// Lattice join of two roles (`Produced | Attempt = Produced`).
+    #[must_use]
+    pub const fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Produced, _) | (_, Self::Produced) => Self::Produced,
+            (Self::Attempt, Self::Attempt) => Self::Attempt,
         }
     }
 }
@@ -8573,6 +8588,43 @@ impl crate::Ast {
     /// in O(1) (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.written_refs.subst_attempt_places(key)
+    }
+
+    /// The [`DelegationRole`] of the `(place, key)` link, or `None` if `key`
+    /// is not linked to `place` (spec/ast.md §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_place_attempt_role(
+        &self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) -> Option<DelegationRole> {
+        self.written_refs.subst_place_attempt_role(place, key)
+    }
+
+    /// The `(key, role)` attachments recorded at `place` (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_attempts_at_with_roles(
+        &self,
+        place: SelectionPlace,
+    ) -> impl Iterator<Item = (SubstKeyId, DelegationRole)> + '_ {
+        self.written_refs.subst_attempts_at_with_roles(place)
+    }
+
+    /// The `(place, role)` attachments recorded for `key` (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_attempt_places_with_roles(
+        &self,
+        key: SubstKeyId,
+    ) -> impl Iterator<Item = (SelectionPlace, DelegationRole)> + '_ {
+        self.written_refs.subst_attempt_places_with_roles(key)
+    }
+
+    /// Builds an on-demand [`SubstOutcomeIndex`] computing each committed
+    /// key's owners, local role, and recursive [`KeyOutcomeMembership`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_outcome_index(&self) -> SubstOutcomeIndex {
+        self.written_refs.subst_outcome_index()
     }
 
     /// The `PLACE_INCOMPLETE` reason recorded for `key`, if any

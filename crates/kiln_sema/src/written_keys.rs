@@ -1270,6 +1270,7 @@ pub(crate) enum NotedHome {
 pub struct NotedAttempt {
     key: SubstKeyId,
     home: NotedHome,
+    role: DelegationRole,
 }
 
 impl NotedAttempt {
@@ -1391,9 +1392,21 @@ impl FromIterator<NotedAttempt> for AttemptBuf {
 
 #[inline]
 fn push_attempt(dst: &mut AttemptBuf, a: NotedAttempt) {
-    if !dst.contains(&a) {
-        dst.push(a);
+    if let Some(existing) = dst.iter_mut().find(|x| x.key == a.key && x.home == a.home) {
+        existing.role = existing.role.join(a.role);
+        return;
     }
+    dst.push(a);
+}
+
+#[inline]
+fn push_attempt_in_collector(c: &mut AttemptCollector, a: NotedAttempt) {
+    let start = if c.cand_depth > 0 { c.cand_start.min(c.buf.len()) } else { 0 };
+    if let Some(existing) = c.buf[start..].iter_mut().find(|x| x.key == a.key && x.home == a.home) {
+        existing.role = existing.role.join(a.role);
+        return;
+    }
+    c.buf.push(a);
 }
 
 #[inline]
@@ -1415,7 +1428,22 @@ fn push_deduction(dst: &mut AttemptBuf, d: NotedDeduction) {
 pub(crate) struct AttemptCollector {
     stamp: HomeStamp,
     home: Option<NotedHome>,
+    serial: u32,
+    cand_depth: u32,
+    cand_start: usize,
     buf: AttemptBuf,
+}
+
+/// Bracket saved around one overload candidate so losing or non-viable
+/// candidates demote their collected place attachments to
+/// [`DelegationRole::Attempt`] (WP-5479).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CandAttemptMark {
+    collector_idx: usize,
+    collector_serial: u32,
+    buf_start: usize,
+    prev_cand_start: usize,
+    cand_start: usize,
 }
 
 /// One active declared selection performer pushed by `with_selection_place`
@@ -2002,6 +2030,9 @@ pub(crate) struct KeyScopes {
     attempt_pool: Vec<AttemptBuf>,
     /// Active selection-place attempt collectors, boundary-stamped (WP-4790 R1–R2).
     pub(crate) attempt_collectors: Vec<AttemptCollector>,
+    /// Monotonic serial assigned to each pushed [`AttemptCollector`] so
+    /// candidate-bracket ranges never target a reused slot (WP-5479).
+    next_collector_serial: u32,
     /// Boundary-stamped declared selection places pushed by `with_selection_place`
     /// (WP-4790 R3, R5). Never leaks across an entity, synth, lambda, key-scope,
     /// deduction-guide, or const-eval boundary.
@@ -3377,7 +3408,7 @@ impl Sema<'_, '_> {
         if !s.kind.is_selection_attempt()
             && let Some(k) = owner_key
         {
-            self.note_selection_attempt_key(k);
+            self.note_selection_attempt_key_as(k, DelegationRole::Produced);
         }
         let identity =
             SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
@@ -3955,22 +3986,28 @@ impl Sema<'_, '_> {
     }
 
     /// Constructor 1 of [`NotedAttempt`] (WP-4790 D6): stamps `key` with the
-    /// current `selection_home()`, or flags `PLACE_INCOMPLETE(reason)` and
-    /// returns `None` in an exempt home.
+    /// current `selection_home()` and [`DelegationRole::Attempt`], or flags
+    /// `PLACE_INCOMPLETE(reason)` and returns `None` in an exempt home.
     fn stamp_attempt(&mut self, key: SubstKeyId) -> Option<NotedAttempt> {
+        self.stamp_attempt_as(key, DelegationRole::Attempt)
+    }
+
+    /// Stamps `key` with the current `selection_home()` and explicit edge role
+    /// `role` (WP-5479).
+    fn stamp_attempt_as(&mut self, key: SubstKeyId, role: DelegationRole) -> Option<NotedAttempt> {
         self.dm_use_key(key);
         match self.selection_home() {
             SelectionHome::Exempt(reason) => {
                 self.note_unplaced_key(key, reason);
                 None
             }
-            SelectionHome::Unit => Some(NotedAttempt { key, home: NotedHome::Unit }),
+            SelectionHome::Unit => Some(NotedAttempt { key, home: NotedHome::Unit, role }),
             SelectionHome::Entity { entity, synth_class } => {
-                Some(NotedAttempt { key, home: NotedHome::Entity { entity, synth_class } })
+                Some(NotedAttempt { key, home: NotedHome::Entity { entity, synth_class }, role })
             }
             SelectionHome::Key(scope) => {
                 let serial = self.key_scopes.scopes[scope.0 as usize].serial;
-                Some(NotedAttempt { key, home: NotedHome::Key { scope, serial } })
+                Some(NotedAttempt { key, home: NotedHome::Key { scope, serial }, role })
             }
         }
     }
@@ -3990,7 +4027,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_rejected_attempt(None, a.key, owner);
             return None;
         }
-        self.stamp_attempt(a.key)
+        self.stamp_attempt_as(a.key, a.role)
     }
 
     #[inline]
@@ -4011,11 +4048,17 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The single `Ast::link_attempt` call in `kiln_sema` outside tests
-    /// (WP-4790 D6).
+    /// The single `Ast::link_attempt_as` call in `kiln_sema` outside tests
+    /// (WP-4790 D6, WP-5479).
     #[inline]
-    fn sink_link(&mut self, place: SelectionPlace, key: SubstKeyId, owner: AttemptOwner) {
-        let _ = self.ast.link_attempt(place, key, owner);
+    fn sink_link(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        owner: AttemptOwner,
+        role: DelegationRole,
+    ) {
+        let _ = self.ast.link_attempt_as(place, key, owner, role);
     }
 
     /// The checked sink in `kiln_sema` (WP-4790): routes solely by `a.home`,
@@ -4093,7 +4136,7 @@ impl Sema<'_, '_> {
             self.note_unplaced_key(a.key, performer.unswept_reason());
             return;
         }
-        self.sink_link(place, a.key, owner);
+        self.sink_link(place, a.key, owner, a.role);
     }
 
     /// The use graph's sink for a discarded trial (spec/ast.md §18.14.14):
@@ -4645,8 +4688,154 @@ impl Sema<'_, '_> {
         let buf = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let stamp = self.home_stamp();
         let home = self.current_noted_home();
-        self.key_scopes.attempt_collectors.push(AttemptCollector { stamp, home, buf });
+        self.key_scopes.next_collector_serial =
+            self.key_scopes.next_collector_serial.wrapping_add(1);
+        let serial = self.key_scopes.next_collector_serial;
+        self.key_scopes.attempt_collectors.push(AttemptCollector {
+            stamp,
+            home,
+            serial,
+            cand_depth: 0,
+            cand_start: 0,
+            buf,
+        });
         true
+    }
+
+    /// Begins a candidate attempt bracket on the active [`AttemptCollector`]
+    /// so attempts noted while checking one overload candidate stay isolated
+    /// from earlier candidates and can be demoted to `Attempt` if the
+    /// candidate is non-viable or loses selection (WP-5479).
+    #[inline]
+    pub(crate) fn begin_cand_attempt_bracket(
+        &mut self,
+        set: &crate::overload::OverloadCandidateSet,
+    ) -> Option<CandAttemptMark> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let collector_idx = self.key_scopes.attempt_collectors.len().checked_sub(1)?;
+        let c = &mut self.key_scopes.attempt_collectors[collector_idx];
+        let buf_start = c.buf.len();
+        let prev_cand_start = c.cand_start;
+        c.cand_depth = c.cand_depth.saturating_add(1);
+        c.cand_start = buf_start;
+        Some(CandAttemptMark {
+            collector_idx,
+            collector_serial: c.serial,
+            buf_start,
+            prev_cand_start,
+            cand_start: set.cands.len(),
+        })
+    }
+
+    /// Closes a candidate attempt bracket opened by
+    /// [`Self::begin_cand_attempt_bracket`]: demotes its attempts immediately
+    /// when no candidate pushed during the bracket is viable, else records
+    /// the range on `set` for [`Self::finish_ovl_cand_attempts`].
+    #[inline]
+    pub(crate) fn end_cand_attempt_bracket(
+        &mut self,
+        mark: Option<CandAttemptMark>,
+        set: &mut crate::overload::OverloadCandidateSet,
+    ) {
+        let Some(m) = mark else { return };
+        let Some(c) = self.key_scopes.attempt_collectors.get_mut(m.collector_idx) else { return };
+        if c.serial != m.collector_serial {
+            return;
+        }
+        c.cand_depth = c.cand_depth.saturating_sub(1);
+        c.cand_start = m.prev_cand_start;
+        let buf_end = c.buf.len();
+        if buf_end <= m.buf_start {
+            return;
+        }
+        let pushed = set.cands.get(m.cand_start..).unwrap_or(&[]);
+        let any_viable = pushed.iter().any(|cand| cand.viable);
+        if !any_viable {
+            for a in &mut c.buf[m.buf_start..buf_end] {
+                a.role = DelegationRole::Attempt;
+            }
+        } else {
+            let cand_lo = u32::try_from(m.cand_start).unwrap_or(u32::MAX);
+            let cand_hi = u32::try_from(set.cands.len()).unwrap_or(u32::MAX);
+            let buf_lo = u32::try_from(m.buf_start).unwrap_or(u32::MAX);
+            let buf_hi = u32::try_from(buf_end).unwrap_or(u32::MAX);
+            set.cand_attempts.push((
+                cand_lo..cand_hi,
+                m.collector_idx,
+                m.collector_serial,
+                buf_lo..buf_hi,
+            ));
+        }
+    }
+
+    /// After overload resolution chooses `winner` (or `None` for
+    /// `NoViable`/`Ambiguous`), demotes collected attempts of every non-winning
+    /// candidate bracket in `set` to [`DelegationRole::Attempt`] (WP-5479).
+    #[inline]
+    pub(crate) fn finish_ovl_cand_attempts(
+        &mut self,
+        set: &crate::overload::OverloadCandidateSet,
+        winner: Option<u32>,
+    ) {
+        if set.cand_attempts.is_empty() {
+            return;
+        }
+        for (cands, col_idx, col_serial, buf_range) in &set.cand_attempts {
+            if winner.is_some_and(|w| cands.contains(&w)) {
+                continue;
+            }
+            if let Some(c) = self.key_scopes.attempt_collectors.get_mut(*col_idx)
+                && c.serial == *col_serial
+            {
+                let lo = (buf_range.start as usize).min(c.buf.len());
+                let hi = (buf_range.end as usize).min(c.buf.len());
+                for a in &mut c.buf[lo..hi] {
+                    a.role = DelegationRole::Attempt;
+                }
+            }
+        }
+    }
+
+    /// Captures the current position in the innermost [`AttemptCollector`] so
+    /// a non-`OverloadCandidateSet` candidate check (e.g. `[over.over]`) can
+    /// demote failed-candidate attempts via [`Self::demote_collector_attempts`].
+    #[inline]
+    pub(crate) fn collector_attempt_mark(&mut self) -> Option<(usize, u32, usize, usize)> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let idx = self.key_scopes.attempt_collectors.len().checked_sub(1)?;
+        let c = &mut self.key_scopes.attempt_collectors[idx];
+        let start = c.buf.len();
+        let prev = c.cand_start;
+        c.cand_depth = c.cand_depth.saturating_add(1);
+        c.cand_start = start;
+        Some((idx, c.serial, start, prev))
+    }
+
+    /// Ends a [`Self::collector_attempt_mark`] bracket, demoting its collected
+    /// attempts to [`DelegationRole::Attempt`] when `keep_produced` is false.
+    #[inline]
+    pub(crate) fn end_collector_attempt_mark(
+        &mut self,
+        mark: Option<(usize, u32, usize, usize)>,
+        keep_produced: bool,
+    ) {
+        let Some((idx, serial, start, prev)) = mark else { return };
+        let Some(c) = self.key_scopes.attempt_collectors.get_mut(idx) else { return };
+        if c.serial != serial {
+            return;
+        }
+        c.cand_depth = c.cand_depth.saturating_sub(1);
+        c.cand_start = prev;
+        if !keep_produced {
+            let lo = start.min(c.buf.len());
+            for a in &mut c.buf[lo..] {
+                a.role = DelegationRole::Attempt;
+            }
+        }
     }
 
     /// Pops the innermost selection-place attempt collector frame (R2).
@@ -4701,8 +4890,8 @@ impl Sema<'_, '_> {
                             "I5: collector home changed without a home boundary"
                         );
                     }
-                    push_attempt(
-                        &mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf,
+                    push_attempt_in_collector(
+                        self.key_scopes.attempt_collectors.last_mut().unwrap(),
                         a,
                     );
                     return;
@@ -4735,8 +4924,8 @@ impl Sema<'_, '_> {
                             "I5: collector home changed without a home boundary"
                         );
                     }
-                    push_attempt(
-                        &mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf,
+                    push_attempt_in_collector(
+                        self.key_scopes.attempt_collectors.last_mut().unwrap(),
                         a,
                     );
                     return;
@@ -4901,10 +5090,16 @@ impl Sema<'_, '_> {
     /// `Unplaced` (see `route_attempt`), and never makes a site create an
     /// on-demand row (`shed_non_attempt_keys`).
     pub(crate) fn note_selection_attempt_key(&mut self, key: SubstKeyId) {
+        self.note_selection_attempt_key_as(key, DelegationRole::Attempt);
+    }
+
+    /// Like [`Self::note_selection_attempt_key`], stamping `key` with explicit
+    /// edge role `role` (WP-5479).
+    pub(crate) fn note_selection_attempt_key_as(&mut self, key: SubstKeyId, role: DelegationRole) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
-        let Some(a) = self.stamp_attempt(key) else {
+        let Some(a) = self.stamp_attempt_as(key, role) else {
             return;
         };
         self.route_attempt(a);
@@ -4923,7 +5118,7 @@ impl Sema<'_, '_> {
             return;
         }
         if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
-            self.note_selection_attempt_key(k);
+            self.note_selection_attempt_key_as(k, DelegationRole::Produced);
         }
     }
 
@@ -5355,7 +5550,7 @@ impl Sema<'_, '_> {
             let owner_info = AttemptOwner::Key { key: Some(owner), spec_mark, tl_mark };
             for &a in &attempt_keys {
                 if a.home == expected_home {
-                    self.sink_link(place, a.key, owner_info);
+                    self.sink_link(place, a.key, owner_info, a.role);
                 } else {
                     let bad_owner = self.attempt_owner_for_noted(a.home);
                     self.ast.written_refs.note_rejected_attempt(Some(place), a.key, bad_owner);
@@ -5366,7 +5561,7 @@ impl Sema<'_, '_> {
                     let bad_owner = self.attempt_owner_for_noted(a.home);
                     self.ast.written_refs.note_rejected_attempt(Some(place), a.key, bad_owner);
                 } else if self.ast.written_refs.subst_attempt_places(a.key).is_empty() {
-                    self.sink_link(place, a.key, owner_info);
+                    self.sink_link(place, a.key, owner_info, a.role);
                 }
             }
             self.recycle_attempt_vec(attempt_keys);
@@ -5386,7 +5581,10 @@ impl Sema<'_, '_> {
             for &a in &attempt_keys {
                 if let Some(restamped) = self.rehome(a, closing_scope, closing_serial) {
                     if let Some(idx) = target_collector {
-                        push_attempt(&mut self.key_scopes.attempt_collectors[idx].buf, restamped);
+                        push_attempt_in_collector(
+                            &mut self.key_scopes.attempt_collectors[idx],
+                            restamped,
+                        );
                     } else {
                         self.route_attempt(restamped);
                     }
@@ -5400,7 +5598,10 @@ impl Sema<'_, '_> {
                     && let Some(restamped) = self.rehome(a, closing_scope, closing_serial)
                 {
                     if let Some(idx) = target_collector {
-                        push_attempt(&mut self.key_scopes.attempt_collectors[idx].buf, restamped);
+                        push_attempt_in_collector(
+                            &mut self.key_scopes.attempt_collectors[idx],
+                            restamped,
+                        );
                     } else {
                         self.route_attempt(restamped);
                     }
@@ -5774,7 +5975,19 @@ impl Sema<'_, '_> {
     /// The reader also reads the class's base-specifier choice (rule B,
     /// [`Self::note_completion_base_read`]).
     pub(crate) fn link_completion(&mut self, spec: DeclId, site: Option<Performer>) {
-        self.link_completion_as(spec, site, true);
+        self.link_completion_as(spec, site, true, None);
+    }
+
+    /// [`Self::link_completion`] during first completion, when the chosen
+    /// partial specialization `selected_partial` is known before `spec_info`'s
+    /// `from` / `from_args` fields are populated (WP-5479).
+    pub(crate) fn link_completion_with_selected(
+        &mut self,
+        spec: DeclId,
+        site: Option<Performer>,
+        selected_partial: Option<DeclId>,
+    ) {
+        self.link_completion_as(spec, site, true, selected_partial);
     }
 
     /// [`Self::link_completion`] for a completion requested only to look a
@@ -5786,10 +5999,16 @@ impl Sema<'_, '_> {
     /// (rule B), so a member found in the derived class or in a base that
     /// hides the chosen one stays complete. The exemptions of rule B.
     pub(crate) fn link_completion_no_base_read(&mut self, spec: DeclId) {
-        self.link_completion_as(spec, None, false);
+        self.link_completion_as(spec, None, false, None);
     }
 
-    fn link_completion_as(&mut self, spec: DeclId, site: Option<Performer>, reads_bases: bool) {
+    fn link_completion_as(
+        &mut self,
+        spec: DeclId,
+        site: Option<Performer>,
+        reads_bases: bool,
+        selected_override: Option<DeclId>,
+    ) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -5878,9 +6097,28 @@ impl Sema<'_, '_> {
         if keys.is_empty() {
             return;
         }
+        let selected_partial = selected_override.map(|d| self.ast.first(d)).or_else(|| {
+            self.ast
+                .spec_info(spec)
+                .and_then(|(_, info)| info.from_args.map(|_| self.ast.first(info.from)))
+        });
         let mut stamped = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         for k in keys {
-            if let Some(a) = self.stamp_attempt(k) {
+            let kv = *self.ast.written_refs.subst_key(k);
+            let role = if kv.outcome == SubstOutcome::Substituted
+                && selected_partial.is_some_and(|sel| {
+                    kv.template == sel
+                        || self
+                            .ast
+                            .templates
+                            .instantiated_from_map(kv.template)
+                            .is_some_and(|pat| self.ast.first(pat) == sel)
+                }) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            if let Some(a) = self.stamp_attempt_as(k, role) {
                 push_attempt(&mut stamped, a);
             }
         }
@@ -12237,7 +12475,7 @@ impl Sema<'_, '_> {
         let mut out = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         for &a in &attempts {
             if Some(a.home) == home {
-                if let Some(restamped) = self.stamp_attempt(a.key) {
+                if let Some(restamped) = self.stamp_attempt_as(a.key, a.role) {
                     push_attempt(&mut out, restamped);
                 }
             } else {

@@ -285,7 +285,11 @@ impl Sema<'_, '_> {
                 self.record_spec_partial_attempt(spec, a.key());
             }
             self.recycle_attempt_vec(partial_attempts);
-            self.link_completion(spec, None);
+            self.link_completion_with_selected(
+                spec,
+                None,
+                matched.as_ref().ok().and_then(|o| o.map(|m| m.partial)),
+            );
         }
         let (print, defaulted) = self.suppress_default_args(tmpl, args, written, poi);
         let i = self.ast.spec_info(spec).map(|(i, _)| i);

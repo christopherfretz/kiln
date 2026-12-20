@@ -168,9 +168,12 @@ pub struct WrittenRefsSection {
     /// Sparse per-key reach-short runs (sorted by `SubstKeyId`, WP-4245 D8).
     subst_key_reach_short_spans: Vec<(SubstKeyId, (u32, u32))>,
     subst_key_reach_short: Vec<WrittenRefId>,
-    /// Selection-place to `Deduction`/`PartialMatch` key links, strictly sorted
-    /// by `(place, key)` (§18.14.12, WP-4790).
+    /// Selection-place to key links, strictly sorted by `(place, key)`
+    /// (§18.14.12, WP-4790, WP-4981).
     subst_place_attempts: Vec<(SelectionPlace, SubstKeyId)>,
+    /// Per-link [`DelegationRole`] parallel to `subst_place_attempts`
+    /// (§18.14.12, WP-5479).
+    subst_place_attempt_roles: Vec<DelegationRole>,
     /// Function-template deduction-input provenance records, live records only,
     /// compacted (§18.14.12, WP-5232).
     subst_deduction_inputs: Vec<DeductionInput>,
@@ -309,8 +312,10 @@ impl WrittenRefs {
             }
         }
         let mut subst_place_attempts = Vec::new();
+        let mut subst_place_attempt_roles: Vec<DelegationRole> = Vec::new();
         if !self.subst.attempts_by_place.is_empty() {
-            for (place, key) in self.selection_attempt_links() {
+            let mut pairs: Vec<(SelectionPlace, SubstKeyId, DelegationRole)> = Vec::new();
+            for (place, key, role) in self.selection_attempt_links_with_roles() {
                 let mapped = match place {
                     SelectionPlace::TokenLess(id) => {
                         let Some(new_id) = tl_remap.get(id.index()).copied().flatten() else {
@@ -320,10 +325,19 @@ impl WrittenRefs {
                     }
                     other => other,
                 };
-                subst_place_attempts.push((mapped, key));
+                pairs.push((mapped, key, role));
             }
-            subst_place_attempts.sort_unstable();
-            subst_place_attempts.dedup();
+            pairs.sort_unstable_by_key(|&(place, key, _)| (place, key));
+            for (place, key, role) in pairs {
+                if subst_place_attempts.last() == Some(&(place, key)) {
+                    if let Some(last_role) = subst_place_attempt_roles.last_mut() {
+                        *last_role = last_role.join(role);
+                    }
+                } else {
+                    subst_place_attempts.push((place, key));
+                    subst_place_attempt_roles.push(role);
+                }
+            }
         }
         let mut subst_deduction_inputs = Vec::new();
         let mut subst_deduction_input_params = Vec::new();
@@ -437,6 +451,7 @@ impl WrittenRefs {
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
             subst_key_reach_short: self.subst.key_reach_short.clone(),
             subst_place_attempts,
+            subst_place_attempt_roles,
             subst_deduction_inputs,
             subst_deduction_input_params,
             subst_deduction_input_operands,
@@ -672,6 +687,9 @@ impl WrittenRefs {
         if !s.keys_on && !s.subst_place_attempts.is_empty() {
             return Err("selection attempt links present while substitution keys are off");
         }
+        if s.subst_place_attempt_roles.len() != s.subst_place_attempts.len() {
+            return Err("selection attempt role count disagrees with selection attempt link count");
+        }
         if !s.subst_place_attempts.windows(2).all(|w| w[0] < w[1]) {
             return Err("selection attempt links out of order or duplicate");
         }
@@ -679,7 +697,11 @@ impl WrittenRefs {
             FxHashMap::default();
         let mut places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>> =
             FxHashMap::default();
-        for &(place, key) in &s.subst_place_attempts {
+        let mut produced_place_links: FxHashSet<(SelectionPlace, SubstKeyId)> =
+            FxHashSet::default();
+        for (&(place, key), &role) in
+            s.subst_place_attempts.iter().zip(s.subst_place_attempt_roles.iter())
+        {
             if key.index() >= s.subst_keys.len() {
                 return Err("a selection attempt link names a key out of range");
             }
@@ -706,6 +728,9 @@ impl WrittenRefs {
                 .entry(key)
                 .and_modify(|list| list.push_unchecked(place))
                 .or_insert(SmallIds::One(place));
+            if role == DelegationRole::Produced {
+                produced_place_links.insert((place, key));
+            }
         }
         if !s.keys_on
             && (!s.subst_deduction_inputs.is_empty()
@@ -903,6 +928,7 @@ impl WrittenRefs {
             expr_row_nodes: FxHashMap::default(),
             attempts_by_place,
             places_by_attempt,
+            produced_place_links,
             deduction_inputs: std::mem::take(&mut s.subst_deduction_inputs),
             deduction_input_params: std::mem::take(&mut s.subst_deduction_input_params),
             deduction_input_operands: std::mem::take(&mut s.subst_deduction_input_operands),
@@ -4440,26 +4466,34 @@ mod tests {
             let dup = s.subst_place_attempts[0];
             s.subst_place_attempts.insert(0, dup);
         });
+        check_bad("role count mismatch", &|s| {
+            let _ = s.subst_place_attempt_roles.pop();
+        });
         check_bad("self-link", &|s| {
             s.subst_place_attempts = vec![(SelectionPlace::Subst(ded_key), ded_key)];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range written place", &|s| {
             s.subst_place_attempts =
                 vec![(SelectionPlace::Written(WrittenRefId::from_index(99)), ded_key)];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range spec-entry place", &|s| {
             s.subst_place_attempts = vec![(
                 SelectionPlace::SpecEntry { spec: spec_decl, entry: WrittenRefId::from_index(99) },
                 ded_key,
             )];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range token_less place", &|s| {
             s.subst_place_attempts =
                 vec![(SelectionPlace::TokenLess(TokenLessId::from_index(99)), ded_key)];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range key", &|s| {
             s.subst_place_attempts =
                 vec![(SelectionPlace::Written(w0), SubstKeyId::from_index(99))];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("place-incomplete out of order", &|s| s.subst_place_incomplete.swap(0, 1));
         check_bad("place-incomplete out-of-range key", &|s| {
@@ -4469,12 +4503,20 @@ mod tests {
         // A key of another kind than an attempt carries its places and
         // reason too (WP-4981), including `ClassDefinition` (tag 8).
         let mut other_kind = section.clone();
-        other_kind.subst_place_attempts.push((SelectionPlace::Written(w1), alias_key));
-        other_kind.subst_place_attempts.sort_unstable();
+        let insert_at = other_kind
+            .subst_place_attempts
+            .binary_search(&(SelectionPlace::Written(w1), alias_key))
+            .unwrap_or_else(|i| i);
+        other_kind.subst_place_attempts.insert(insert_at, (SelectionPlace::Written(w1), alias_key));
+        other_kind.subst_place_attempt_roles.insert(insert_at, DelegationRole::Produced);
         other_kind.subst_place_incomplete.push((alias_key, PlaceIncomplete::ClassDefinition as u8));
         other_kind.subst_place_incomplete.sort_unstable();
         let decoded = WrittenRefs::from_section(other_kind, true).unwrap();
         assert_eq!(decoded.subst_attempt_places(alias_key), &[SelectionPlace::Written(w1)]);
+        assert_eq!(
+            decoded.subst_place_attempt_role(SelectionPlace::Written(w1), alias_key),
+            Some(DelegationRole::Produced)
+        );
         assert_eq!(
             decoded.subst_place_incomplete(alias_key),
             Some(PlaceIncomplete::ClassDefinition)

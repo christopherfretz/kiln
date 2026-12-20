@@ -169,10 +169,13 @@ impl Sema<'_, '_> {
     /// Whether the constraints of non-template function `f` are
     /// satisfied (none counts as satisfied).
     pub(crate) fn function_constraints_satisfied(&mut self, f: DeclId, loc: Loc) -> bool {
-        match self.check_function_constraints(f, loc) {
+        let mark = self.collector_attempt_mark();
+        let ok = match self.check_function_constraints(f, loc) {
             Some(sat) => self.sat_ok(sat),
             None => true,
-        }
+        };
+        self.end_collector_attempt_mark(mark, ok);
+        ok
     }
 
     /// [temp.constr.order]/7 (CWG2918): non-template `f1` is more
