@@ -4440,6 +4440,7 @@ double (*p)(int) = &g;
 ///    under `__is_constructible`), closing the scope promotes that key into
 ///    `subst_delegations(caller)` with `DelegationRole::Attempt`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "pins both replay and shed promoted delegation paths")]
 fn outcome_promoted_charged_child_adds_attempt_delegation_edge() {
     // Part 1: receiving key has unaccounted == 0, reuses memoized `sigf<int>`
     // whose signature key `TA<int>` is charged by a failed deduction child.
