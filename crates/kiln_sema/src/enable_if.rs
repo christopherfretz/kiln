@@ -193,6 +193,7 @@ impl Sema<'_, '_> {
         // instantiation) before instantiating any subsequent deferred default,
         // suppress speculative conversion diagnostics, and disable the
         // candidate by its first `enable_if` attribute.
+        let variadic = self.fn_params(f).is_some_and(|(_, v)| v);
         let mut conv_args: Vec<Option<ExprId>> = Vec::with_capacity(params.len());
         let mut failed = false;
         for (j, &p) in params.iter().enumerate().skip(skip) {
@@ -227,6 +228,10 @@ impl Sema<'_, '_> {
                     failed = true;
                     break;
                 }
+                None
+            } else if variadic {
+                // Clang's `convertArgsForAvailabilityChecks` skips default
+                // arguments for C-variadic functions (`!Function->isVariadic()`).
                 None
             } else if let Ok(r) = self.enable_if_default_arg(f, j, loc) {
                 r

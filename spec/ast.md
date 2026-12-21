@@ -12292,8 +12292,12 @@ These refine or replace the text above where they differ; each says why.
       checking stops immediately before instantiating any subsequent deferred
       default, suppresses speculative conversion diagnostics, and disables the
       candidate by its first `enable_if` attribute (leaving any later omitted
-      deferred default unmaterialized as `(None, set)`). Otherwise, **every**
-      omitted parameter with a deferred default on an `enable_if` candidate is
+      deferred default unmaterialized as `(None, set)`). For a C-variadic
+      `enable_if` candidate, no default argument is pushed during the check
+      (matching clang's `!Function->isVariadic()` gate), leaving omitted
+      deferred defaults unmaterialized as `(None, set)`. Otherwise, for a
+      non-C-variadic `enable_if` candidate, **every**
+      omitted parameter with a deferred default is
       instantiated at the call or initialization point of instantiation
       (recorded separately from `OverloadCandidateSet::loc` where needed) —
       whether or not any `enable_if` condition reads that parameter, whether
@@ -12318,12 +12322,16 @@ These refine or replace the text above where they differ; each says why.
       no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
       `requires`-expression, constant evaluation, constructor call,
       inheriting-constructor call, allocation lookup, or `enable_if`
-      attribute check reached it (for an `enable_if` candidate whose earlier
-      argument conversions succeed, every omitted deferred default is
-      materialized even when unread, when the condition is `false`, or when
-      the candidate loses, leaving `(Some, set)` in a zero-error unit;
-      `(None, set)` remains only when the argument was explicitly supplied or
-      an earlier argument conversion failed before reaching that parameter);
+      attribute check reached it (for a non-C-variadic `enable_if` candidate
+      whose earlier argument conversions succeed, every omitted deferred
+      default is materialized even when unread, when the condition is `false`,
+      or when the candidate loses, leaving `(Some, set)` in a zero-error unit;
+      `(None, set)` on an `enable_if` candidate's parameter remains when the
+      argument was explicitly supplied, when an earlier argument conversion
+      failed before reaching that parameter, when the candidate was dropped
+      before the check — arity mismatch, unsatisfied `requires`-clause,
+      deduction failure, or a non-viable conversion — or when the candidate is
+      C-variadic so no default is pushed);
       or the parameter belongs to an instantiated
       `CXXDeductionGuide` specialization (whose placeholder default is never
       evaluated, matching clang 19/22) or an instantiated member function

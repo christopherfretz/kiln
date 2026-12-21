@@ -2992,3 +2992,128 @@ fn enable_if_adl_default_arg_selection_and_ir_parity() {
         }
     }
 }
+
+/// WP-5494: C-variadic `enable_if` candidates push no default arguments during
+/// the check (matching clang's `!Function->isVariadic()` gate), leaving omitted
+/// deferred defaults unmaterialized as `(None, set)`; candidates dropped before
+/// the `enable_if` check (unsatisfied `requires`-clause, arity mismatch) also
+/// keep `(None, set)` in zero-error units (spec/ast.md §16.10).
+#[test]
+fn enable_if_c_variadic_skips_defaults_and_pre_check_dropped_candidates_keep_pending() {
+    let var_a = "\
+template <class T> constexpr int f(T, int x = sizeof(T), ...) __attribute__((enable_if(x == 4, \"\"))) { return 1; }
+constexpr long f(...) { return 2; }
+static_assert(sizeof(f(0)) == sizeof(long));
+";
+    let var_b = "\
+template <class T> int f(T, int x = T::nope, ...) __attribute__((enable_if(true, \"\")));
+long f(int);
+long r = f(0);
+";
+    let var_c = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> constexpr int f(T, int x = T::old, ...) __attribute__((enable_if(x == 1, \"\"))) { return 1; }
+constexpr long f(...) { return 2; }
+static_assert(sizeof(f(D{})) == sizeof(long));
+";
+    let var_non_tmpl = "\
+constexpr int g(int, int x = 4, ...) __attribute__((enable_if(x == 4, \"\"))) { return 1; }
+constexpr long g(...) { return 2; }
+static_assert(sizeof(g(0)) == sizeof(long));
+";
+    let pre_drop_req = "\
+template <class T> struct S {
+  int f(int a, int x = T::nope) requires (sizeof(T) == 1) __attribute__((enable_if(true, \"\"))) { return 1; }
+  long f(long) { return 2; }
+};
+long r = S<int>().f(0);
+";
+    let pre_drop_arity = "\
+template <class T> struct S {
+  int f(int a, int x = T::nope) __attribute__((enable_if(true, \"\"))) { return 1; }
+  long f(int, int, int) { return 2; }
+};
+long r = S<int>().f(0, 1, 2);
+";
+
+    for compat in [19, 22] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        for (tag, src) in [("var-a", var_a), ("var-b", var_b), ("var-c", var_c)] {
+            let rep = parse_unit_report(
+                &format!("wp5494-{tag}-c{compat}"),
+                src,
+                &["-std=c++26", &compat_flag],
+                |ast| params_of_named_fn(ast, "f"),
+            );
+            assert_eq!(rep.errors, 0, "{tag} compat {compat}: diags={:?}", rep.diagnostics);
+            assert!(
+                rep.diagnostics.is_empty(),
+                "{tag} compat {compat}: expected 0 diagnostics, got {:?}",
+                rep.diagnostics
+            );
+            let rows = rep.value.unwrap();
+            let specs: Vec<_> = rows
+                .iter()
+                .filter(|r| r.spec_kind == Some(SpecKind::ImplicitInstantiation) && r.idx == 1)
+                .collect();
+            if tag == "var-b" && compat == 22 {
+                // Compat 22 skips the template by perfect match (so 0 or 1 spec);
+                // if instantiated, its deferred default must stay (None, set).
+                for s in &specs {
+                    assert_eq!(s.pair, (false, true), "{tag} compat {compat}");
+                }
+            } else {
+                assert_eq!(specs.len(), 1, "{tag} compat {compat}: rows={rows:?}");
+                assert_eq!(
+                    specs[0].pair,
+                    (false, true),
+                    "{tag} compat {compat}: C-variadic deferred default must stay (None, set)"
+                );
+            }
+        }
+
+        let rep_g = parse_unit_report(
+            &format!("wp5494-var-nontmpl-c{compat}"),
+            var_non_tmpl,
+            &["-std=c++26", &compat_flag],
+            |_| (),
+        );
+        assert_eq!(rep_g.errors, 0, "var-nontmpl compat {compat}: diags={:?}", rep_g.diagnostics);
+        assert!(
+            rep_g.diagnostics.is_empty(),
+            "var-nontmpl compat {compat}: expected 0 diagnostics, got {:?}",
+            rep_g.diagnostics
+        );
+
+        for (tag, src) in [("pre-drop-req", pre_drop_req), ("pre-drop-arity", pre_drop_arity)] {
+            let rep = parse_unit_report(
+                &format!("wp5494-{tag}-c{compat}"),
+                src,
+                &["-std=c++26", &compat_flag],
+                |ast| params_of_named_fn(ast, "f"),
+            );
+            assert_eq!(rep.errors, 0, "{tag} compat {compat}: diags={:?}", rep.diagnostics);
+            assert!(
+                rep.diagnostics.is_empty(),
+                "{tag} compat {compat}: expected 0 diagnostics, got {:?}",
+                rep.diagnostics
+            );
+            let rows = rep.value.unwrap();
+            let matching: Vec<_> = rows
+                .iter()
+                .filter(|r| {
+                    r.spec_kind.is_none()
+                        && r.member_spec_kind == Some(SpecKind::ImplicitInstantiation)
+                        && r.idx == 1
+                        && r.name == "x"
+                })
+                .collect();
+            assert_eq!(matching.len(), 1, "{tag} compat {compat}: rows={rows:?}");
+            assert_eq!(
+                matching[0].pair,
+                (false, true),
+                "{tag} compat {compat}: pre-check dropped candidate must keep (None, set)"
+            );
+        }
+    }
+}
