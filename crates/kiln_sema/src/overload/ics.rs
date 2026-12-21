@@ -1227,7 +1227,6 @@ impl Sema<'_, '_> {
         opts: IcsOptions,
     ) -> Ics {
         let mut set = self.begin_set(SetKind::ListCtor { phase: 1 }, Loc::INVALID);
-        set.enable_if_loc = l.lbrace;
         // Phase 1: the list as the only argument of an initializer-list
         // constructor.
         if !l.items.is_empty() || !self.has_default_ctor_cheap(c) {
@@ -1237,7 +1236,9 @@ impl Sema<'_, '_> {
                 list: Some(idx),
                 ..ArgInfo::of_type(QualType::VOID, ValueCategory::PRValue)
             });
-            self.add_ctor_candidates(&mut set, c, IcsOptions::NONE, true);
+            self.with_enable_if_loc(l.lbrace, |s| {
+                s.add_ctor_candidates(&mut set, c, IcsOptions::NONE, true);
+            });
             self.ovl.lists.pop();
             self.drop_explicit_ctors(&mut set, opts);
             if set.viable().next().is_some() {
@@ -1246,7 +1247,6 @@ impl Sema<'_, '_> {
                 return r;
             }
             set.clear();
-            set.enable_if_loc = l.lbrace;
         }
         // Phase 2: the elements.
         set.kind = SetKind::ListCtor { phase: 2 };
@@ -1275,7 +1275,9 @@ impl Sema<'_, '_> {
             [InitItem { value: InitValue::List(_), .. }] => IcsOptions::LIST_COPY_CTOR,
             _ => IcsOptions::NONE,
         };
-        self.add_ctor_candidates(&mut set, c, suppress, false);
+        self.with_enable_if_loc(l.lbrace, |s| {
+            s.add_ctor_candidates(&mut set, c, suppress, false);
+        });
         for _ in 0..pushed {
             self.ovl.lists.pop();
         }
@@ -1402,18 +1404,24 @@ impl Sema<'_, '_> {
         list_only: bool,
         copy_init: bool,
     ) {
-        let c = self.class_def(c);
-        self.ensure_implicit(c, crate::class::SpecialKind::DefaultCtor);
-        self.ensure_implicit(c, crate::class::SpecialKind::CopyCtor);
-        self.ensure_implicit(c, crate::class::SpecialKind::MoveCtor);
-        let mut found = std::mem::take(&mut set.found);
-        found.clear();
-        found.extend(self.usable_ctors(c));
-        found.extend(self.ctor_shadows(c));
-        if copy_init {
-            self.drop_explicit_ctor_templates(set, &mut found);
-        }
-        self.add_found_candidates(set, &found, CandidateKind::Ctor, first_opts, list_only);
+        let enable_if_loc = self.cand_scratch.enable_if_loc;
+        let found = self.with_enable_if_loc(Loc::INVALID, |s| {
+            let c = s.class_def(c);
+            s.ensure_implicit(c, crate::class::SpecialKind::DefaultCtor);
+            s.ensure_implicit(c, crate::class::SpecialKind::CopyCtor);
+            s.ensure_implicit(c, crate::class::SpecialKind::MoveCtor);
+            let mut found = std::mem::take(&mut set.found);
+            found.clear();
+            found.extend(s.usable_ctors(c));
+            found.extend(s.ctor_shadows(c));
+            if copy_init {
+                s.drop_explicit_ctor_templates(set, &mut found);
+            }
+            found
+        });
+        self.with_enable_if_loc(enable_if_loc, |s| {
+            s.add_found_candidates(set, &found, CandidateKind::Ctor, first_opts, list_only);
+        });
         set.found = found;
     }
 
@@ -1686,9 +1694,11 @@ impl Sema<'_, '_> {
         opts: IcsOptions,
     ) -> Ics {
         let mut set = self.begin_set(kind, Loc::INVALID);
-        set.enable_if_loc = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
+        let enable_if_loc = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
         set.target = to;
-        self.build_conversion_set(&mut set, a, to, opts);
+        self.with_enable_if_loc(enable_if_loc, |s| {
+            s.build_conversion_set(&mut set, a, to, opts);
+        });
         let r = self.udc_outcome(&mut set, a.ty, to, false);
         self.end_set(set);
         r
@@ -1704,48 +1714,53 @@ impl Sema<'_, '_> {
         to: QualType,
         opts: IcsOptions,
     ) {
-        set.args.push(*a);
-        set.target = to;
-        // G1 (spec/ast.md §18.14.11, WP-5055 addendum N2): both types of a
-        // conversion whose user-defined conversions are enumerated (the
-        // converting constructors of the target, the conversion functions
-        // of the source) are read.
-        self.note_type_read(a.ty);
-        self.note_type_read(to);
-        if let Some(t) = self.ast.types.as_record(to)
-            && self.require_complete_silent(to, Loc::INVALID)
-        {
-            let first = opts.with(IcsOptions::SUPPRESS_UDC);
-            let n = set.cands.len();
-            // [over.match.copy]/1.1: converting constructors only (clang
-            // `isConvertingConstructor`; an explicit one is noted).
-            // Inherited constructors convert too ([namespace.udecl]/13).
-            let mut found = std::mem::take(&mut set.found);
-            found.clear();
-            found.extend(self.converting_ctors(t, a.list.is_none()));
-            if !opts.contains(IcsOptions::ALLOW_EXPLICIT) {
-                self.drop_explicit_ctor_templates(set, &mut found);
-            }
-            self.add_found_candidates(set, &found, CandidateKind::Ctor, first, false);
-            set.found = found;
-            for c in &mut set.cands[n..] {
-                if self.fn_spec(c.func()).is_explicit()
-                    && !opts.contains(IcsOptions::ALLOW_EXPLICIT)
-                {
-                    c.viable = false;
-                    c.failure = CandidateFailure::Explicit;
+        let enable_if_loc = self.cand_scratch.enable_if_loc;
+        self.with_enable_if_loc(Loc::INVALID, |s| {
+            set.args.push(*a);
+            set.target = to;
+            // G1 (spec/ast.md §18.14.11, WP-5055 addendum N2): both types of a
+            // conversion whose user-defined conversions are enumerated (the
+            // converting constructors of the target, the conversion functions
+            // of the source) are read.
+            s.note_type_read(a.ty);
+            s.note_type_read(to);
+            if let Some(t) = s.ast.types.as_record(to)
+                && s.require_complete_silent(to, Loc::INVALID)
+            {
+                let first = opts.with(IcsOptions::SUPPRESS_UDC);
+                let n = set.cands.len();
+                // [over.match.copy]/1.1: converting constructors only (clang
+                // `isConvertingConstructor`; an explicit one is noted).
+                // Inherited constructors convert too ([namespace.udecl]/13).
+                let mut found = std::mem::take(&mut set.found);
+                found.clear();
+                found.extend(s.converting_ctors(t, a.list.is_none()));
+                if !opts.contains(IcsOptions::ALLOW_EXPLICIT) {
+                    s.drop_explicit_ctor_templates(set, &mut found);
+                }
+                s.with_enable_if_loc(enable_if_loc, |s| {
+                    s.add_found_candidates(set, &found, CandidateKind::Ctor, first, false);
+                });
+                set.found = found;
+                for c in &mut set.cands[n..] {
+                    if s.fn_spec(c.func()).is_explicit()
+                        && !opts.contains(IcsOptions::ALLOW_EXPLICIT)
+                    {
+                        c.viable = false;
+                        c.failure = CandidateFailure::Explicit;
+                    }
                 }
             }
-        }
-        if self.ast.types.as_record(a.ty).is_some()
-            && self.require_complete_silent(a.ty, Loc::INVALID)
-        {
-            let fns = self.conversion_functions_all(a.ty);
-            for (found, f) in fns {
-                self.add_conversion_candidate(set, f, found, to, opts);
+            if s.ast.types.as_record(a.ty).is_some()
+                && s.require_complete_silent(a.ty, Loc::INVALID)
+            {
+                let fns = s.conversion_functions_all(a.ty);
+                for (found, f) in fns {
+                    s.add_conversion_candidate(set, f, found, to, opts);
+                }
             }
-        }
-        self.order_conversion_templates(set);
+            s.order_conversion_templates(set);
+        });
     }
 
     /// Records in `set.tmpl_order` which viable conversion function
@@ -2334,7 +2349,6 @@ impl Sema<'_, '_> {
             return None;
         }
         let mut set = self.begin_set(SetKind::ConvToRef { lvalue }, Loc::INVALID);
-        set.enable_if_loc = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
         set.target = to;
         set.args.push(*a);
         for (found, f) in fns {

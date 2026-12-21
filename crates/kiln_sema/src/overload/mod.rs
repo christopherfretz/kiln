@@ -300,9 +300,6 @@ pub(crate) struct OverloadCandidateSet {
     pub kind: SetKind,
     /// Where (the primary diagnostic's location).
     pub loc: Loc,
-    /// Point of instantiation for `enable_if` deferred-default checks when
-    /// distinct from [`Self::loc`] (`Loc::INVALID` falls back to `loc`).
-    pub enable_if_loc: Loc,
     /// The arguments, once.
     pub args: Vec<ArgInfo>,
     /// The object argument of a member call or conversion.
@@ -364,7 +361,6 @@ impl Default for OverloadCandidateSet {
         OverloadCandidateSet {
             kind: SetKind::Normal,
             loc: Loc::INVALID,
-            enable_if_loc: Loc::INVALID,
             args: Vec::new(),
             object: None,
             cands: Vec::new(),
@@ -390,7 +386,6 @@ impl OverloadCandidateSet {
     pub(crate) fn clear(&mut self) {
         self.kind = SetKind::Normal;
         self.loc = Loc::INVALID;
-        self.enable_if_loc = Loc::INVALID;
         self.args.clear();
         self.object = None;
         self.cands.clear();

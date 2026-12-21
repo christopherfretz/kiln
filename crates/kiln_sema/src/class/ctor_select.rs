@@ -141,7 +141,7 @@ impl Sema<'_, '_> {
             (SetKind::Normal, IcsOptions::NONE, true)
         };
         let mut set = self.begin_set(kind, loc);
-        set.enable_if_loc =
+        let enable_if_loc =
             if enable_if_loc.is_valid() { enable_if_loc } else { self.ast.decls.get(c).loc() };
         // An initialization by constructor (clang `CSK_InitByConstructor`;
         // not one by user-defined conversion) defers its constructor
@@ -161,7 +161,9 @@ impl Sema<'_, '_> {
             && style == InitStyle::Copy
             && self.ast.types.as_record(self.ety(*arg)).is_none()
         {
-            self.add_converting_ctor_candidates(&mut set, c, opts);
+            self.with_enable_if_loc(enable_if_loc, |s| {
+                s.add_converting_ctor_candidates(&mut set, c, opts);
+            });
         } else {
             // [over.match.copy]/1.2, [over.match.ref]/1.1: one argument
             // of a direct-initialization may reach a copy or move
@@ -186,7 +188,9 @@ impl Sema<'_, '_> {
             // class deduces no non-dependently explicit constructor
             // template ([over.match.ctor]/1: converting constructors only;
             // clang `AddTemplateOverloadCandidate` without `AllowExplicit`).
-            self.add_ctor_candidates_ex(&mut set, c, opts, false, style == InitStyle::Copy);
+            self.with_enable_if_loc(enable_if_loc, |s| {
+                s.add_ctor_candidates_ex(&mut set, c, opts, false, style == InitStyle::Copy);
+            });
         }
         // C++17 only, as clang (`ResolveConstructorOverload`'s
         // `CPlusPlus17`): before it, the copy or move constructor is
@@ -197,7 +201,7 @@ impl Sema<'_, '_> {
         {
             self.add_elision_candidates(&mut set, c, *arg, style);
         }
-        let out = self.resolve_set(&mut set);
+        let out = self.with_enable_if_loc(enable_if_loc, |s| s.resolve_set(&mut set));
         let out = self.elision_against_ctors(&mut set, out, c);
         (set, out)
     }
@@ -397,9 +401,15 @@ impl Sema<'_, '_> {
         c: DeclId,
         opts: IcsOptions,
     ) {
-        let mut found = self.converting_ctors(c, true);
-        self.drop_explicit_ctor_templates(set, &mut found);
-        self.add_found_candidates(set, &found, crate::overload::CandidateKind::Ctor, opts, false);
+        let enable_if_loc = self.cand_scratch.enable_if_loc;
+        let found = self.with_enable_if_loc(Loc::INVALID, |s| {
+            let mut found = s.converting_ctors(c, true);
+            s.drop_explicit_ctor_templates(set, &mut found);
+            found
+        });
+        self.with_enable_if_loc(enable_if_loc, |s| {
+            s.add_found_candidates(set, &found, crate::overload::CandidateKind::Ctor, opts, false);
+        });
     }
 
     /// The constructors of class `c` with the `ConstructorUsingShadow`s
