@@ -12280,9 +12280,8 @@ These refine or replace the text above where they differ; each says why.
          defaults read `(Some, clear)`;
       6. failed default-argument instantiation (`reset_failed_default_arg`):
          restores `(None, set)` and always emits an error diagnostic (even
-         inside SFINAE `decltype` or `requires` per [temp.deduct]/8, and
-         during `enable_if` checks), so a later use omitting that argument
-         instantiates and reports it again.
+         inside SFINAE `decltype` or `requires` per [temp.deduct]/8), so a
+         later use omitting that argument instantiates and reports it again.
     - *Generic-lambda split by closure scope:* a generic lambda's
       call-operator specialization is deferred (`(None, set)` unused,
       `(Some, set)` used, matching clang 19/22) when the closure is written
@@ -12298,12 +12297,16 @@ These refine or replace the text above where they differ; each says why.
       parameter has a deferred default argument that was never materialized:
       no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
       `requires`-expression, constant evaluation, constructor call,
-      inheriting-constructor call, allocation lookup, or `enable_if`
-      attribute check needed it; or the parameter belongs to an instantiated
-      `CXXDeductionGuide` specialization (whose placeholder default is never
-      evaluated, matching clang 19/22) or an instantiated member function
-      template pattern (`S<int>::m<U>`, whose specializations materialize
-      defaults on use).
+      inheriting-constructor call, or allocation lookup needed it; or the
+      parameter belongs to an instantiated `CXXDeductionGuide`
+      specialization (whose placeholder default is never evaluated, matching
+      clang 19/22) or an instantiated member function template pattern
+      (`S<int>::m<U>`, whose specializations materialize defaults on use).
+      *Exception (known defect, WP-5494):* an `__attribute__((enable_if(...)))`
+      condition that reads a deferred default does not instantiate it, so the
+      pair stays `(None, set)` with zero errors even though the check needed
+      the value (differs from clang 19/22, which instantiates the deferred
+      default during the `enable_if` check).
     - *Not specified:* cut-short units, units with prior unrelated errors,
       and any other redeclaration/inheritance path not pinned above. Tests:
       `crates/kiln_driver/tests/default_arg_pending.rs`.
