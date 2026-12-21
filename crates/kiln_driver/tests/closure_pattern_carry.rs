@@ -360,3 +360,101 @@ int u() { return use_local() + use_lam(); }
     .unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
 }
+
+/// Pins the `decl_identity_key` closure-member guard (`bmi_ast/inst/identity.rs`)
+/// and `kiln_abi::emission::Emit` answers on instantiated closures:
+/// - An instantiated closure's call operator (including under an alias template
+///   in another namespace whose pattern closure is unnumbered, and a generic
+///   closure's `operator()` template + specialization) encodes under its own
+///   instantiated closure (`ENT_IDENTITY` / `ENT_SPEC`) rather than walking
+///   `instantiated_from` (`ENT_PATTERN`) into the unnumbered pattern closure,
+///   both with and without namespace rename normalization.
+/// - `Emit::is_implicit_instantiation` and `Emit::class_is_templated_or_instantiated`
+///   answer `true` for the instantiated closure record (uniform with instantiated
+///   local classes) while `is_implicit_instantiation` stays `false` for a
+///   non-generic closure's call operator.
+#[test]
+fn decl_identity_key_and_emission_for_instantiated_closure_members() {
+    use kiln_abi::emission::{EmissionOpts, Emit};
+    use kiln_driver::{NamespaceRename, decl_identity_key};
+
+    let dir = scratch("wp5495_identity_emission");
+    let src = "\
+namespace n {
+template <class T> using AliasNg = decltype([](T x) { return x; });
+template <class T> using AliasGen = decltype([](T x, auto y) { return x + y; });
+}
+inline int u() {
+  return n::AliasNg<int>{}(1) + n::AliasGen<int>{}(2, 3);
+}
+int use() { return u(); }
+";
+    let path = dir.join("u.cpp");
+    std::fs::write(&path, src).unwrap();
+    let cl: Vec<String> = [TARGET, "-fsyntax-only", "-std=c++20", path.to_str().unwrap()]
+        .iter()
+        .map(|&s| s.to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let sm = fe.sm;
+        let rename = Some(NamespaceRename { from: &["n"], to: &["moved_n"] });
+        let closures: Vec<(LambdaId, DeclId)> = (1..=ast.exprs.lambdas.len())
+            .map(|i| {
+                let l = LambdaId::new(u32::try_from(i).unwrap());
+                (l, ast.exprs.lambdas.get(l).closure)
+            })
+            .collect();
+        let inst_ng = closures
+            .iter()
+            .copied()
+            .find(|&(_, c)| lc(sm, ast, c) == (2, 45) && ast.instantiated_from(c).is_some())
+            .expect("instantiated non-generic alias closure");
+        let inst_gen = closures
+            .iter()
+            .copied()
+            .find(|&(_, c)| lc(sm, ast, c) == (3, 46) && ast.instantiated_from(c).is_some())
+            .expect("instantiated generic alias closure");
+
+        let ng_op = ast.exprs.lambdas.get(inst_ng.0).call_op.unwrap();
+        let ng_key = decl_identity_key(ast, sm, ng_op, None)
+            .expect("instantiated alias closure operator() must remain keyable");
+        assert_eq!(
+            ng_key[0], b'I',
+            "closure operator() must encode via ENT_IDENTITY, not ENT_PATTERN"
+        );
+        let ng_key_renamed = decl_identity_key(ast, sm, ng_op, rename)
+            .expect("instantiated alias closure operator() must remain keyable under rename");
+        assert_eq!(ng_key_renamed[0], b'I');
+
+        let gen_op = ast.exprs.lambdas.get(inst_gen.0).call_op.unwrap();
+        let gen_tmpl = ast.described_template(gen_op).unwrap();
+        let gen_spec = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::CXXMethod
+                    && ast.spec_info(d).is_some_and(|(_, s)| s.template == gen_tmpl)
+            })
+            .expect("generic alias closure operator()<int> specialization");
+        let gen_tmpl_key = decl_identity_key(ast, sm, gen_tmpl, None)
+            .expect("instantiated generic closure operator() template must remain keyable");
+        assert_eq!(gen_tmpl_key[0], b'I');
+        let gen_tmpl_key_renamed = decl_identity_key(ast, sm, gen_tmpl, rename)
+            .expect("generic alias closure template must remain keyable under rename");
+        assert_eq!(gen_tmpl_key_renamed[0], b'I');
+        let gen_spec_key = decl_identity_key(ast, sm, gen_spec, None)
+            .expect("instantiated generic closure operator()<int> must remain keyable");
+        assert_eq!(gen_spec_key[0], b'S');
+        let gen_spec_key_renamed = decl_identity_key(ast, sm, gen_spec, rename)
+            .expect("generic alias closure specialization must remain keyable under rename");
+        assert_eq!(gen_spec_key_renamed[0], b'S');
+
+        let emit = Emit::new(ast, EmissionOpts::default());
+        assert!(emit.is_implicit_instantiation(inst_ng.1));
+        assert!(emit.class_is_templated_or_instantiated(inst_ng.1));
+        assert!(!emit.is_implicit_instantiation(ng_op));
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}

@@ -91,7 +91,19 @@ pub fn pretty_function(names: &AstNames<'_>, f: DeclId, virtual_static: bool) ->
             out.push_str("static ");
         }
     }
-    let pattern = ast.function_pattern(f);
+    // For a specialization of a generic closure's call operator, clang's
+    // `getTemplateInstantiationPattern` stops at the instantiated closure's
+    // call operator template pattern (`(int, auto)` rather than `(T, auto)`),
+    // while a non-generic closure's call operator walks to its pattern (`(T)`).
+    let pattern = if ast.spec_info(f).is_some()
+        && ast.decls.get(f).ctx().is_some_and(|c| ast.closure_lambda(c).is_some())
+    {
+        ast.instantiated_from(f)
+            .filter(|&p| p != f && ast.decls.get(p).kind().is_function())
+            .unwrap_or(f)
+    } else {
+        ast.function_pattern(f)
+    };
     let fp = sugared_proto(ast, pattern);
     let mut proto = String::new();
     role(FnNameRole::Scope);

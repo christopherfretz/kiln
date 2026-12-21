@@ -691,3 +691,101 @@ int u() {
     assert_eq!(ast.instantiated_from(i_dmi), Some(p_dmi));
     assert!(ast.decls.get(i_dmi).has(DeclFlags::IMPLICIT));
 }
+
+/// Pins `Ast::function_pattern`, `pretty_function` (`__PRETTY_FUNCTION__`), and
+/// `Ast::spec_origin` on instantiated non-generic and generic closures:
+/// - `pretty_function` prints `(T) const` for a non-generic closure in a
+///   template (matching clang 19 / 22) and `(int, auto) const [y:auto = double]`
+///   for a generic closure's call operator specialization (stopping at the
+///   instantiated closure's template pattern, matching clang 19 / 22).
+/// - `Ast::spec_origin` on a `SpecRef` targeting an instantiated closure's call
+///   operator walks through `instantiated_from` to the written pattern's call
+///   operator (or its `FunctionTemplate` when generic).
+#[test]
+fn pretty_function_and_spec_origin_for_instantiated_closures() {
+    use kiln_ast::dump::{AstNames, pretty_function};
+    let src = "\
+template <class T> const char *f_ng() {
+  auto lam = [](T x) { return __PRETTY_FUNCTION__; };
+  return lam(T{});
+}
+template <class T> const char *f_gen() {
+  auto lam = [](T x, auto y) { return __PRETTY_FUNCTION__; };
+  return lam(T{}, 1.0);
+}
+const char *use_both() {
+  return f_ng<int>() ? f_gen<int>() : nullptr;
+}
+";
+    let (sm, ast) = parse_with(src, Std::Cxx20, |opts| {
+        opts.written_refs = true;
+        opts.written_ref_keys = true;
+    });
+    let closures = all_closures(&ast);
+    let p_ng = closures
+        .iter()
+        .copied()
+        .find(|&(_, c)| lc(&sm, &ast, c) == (2, 14) && is_written_pattern(&ast, c))
+        .unwrap();
+    let i_ng = closures
+        .iter()
+        .copied()
+        .find(|&(_, c)| lc(&sm, &ast, c) == (2, 14) && !is_written_pattern(&ast, c))
+        .unwrap();
+    let p_gen = closures
+        .iter()
+        .copied()
+        .find(|&(_, c)| lc(&sm, &ast, c) == (6, 14) && is_written_pattern(&ast, c))
+        .unwrap();
+    let i_gen = closures
+        .iter()
+        .copied()
+        .find(|&(_, c)| lc(&sm, &ast, c) == (6, 14) && !is_written_pattern(&ast, c))
+        .unwrap();
+
+    let p_ng_op = ast.exprs.lambdas.get(p_ng.0).call_op.unwrap();
+    let i_ng_op = ast.exprs.lambdas.get(i_ng.0).call_op.unwrap();
+    let p_gen_op = ast.exprs.lambdas.get(p_gen.0).call_op.unwrap();
+    let p_gen_tmpl = ast.described_template(p_gen_op).unwrap();
+    let i_gen_op = ast.exprs.lambdas.get(i_gen.0).call_op.unwrap();
+    let i_gen_tmpl = ast.described_template(i_gen_op).unwrap();
+    let i_gen_spec = ast
+        .decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::CXXMethod
+                && ast.spec_info(d).is_some_and(|(_, s)| s.template == i_gen_tmpl)
+        })
+        .expect("generic closure operator()<double> specialization");
+
+    // `Ast::function_pattern` walks all the way to the written pattern.
+    assert_eq!(ast.function_pattern(i_ng_op), p_ng_op);
+    assert_eq!(ast.function_pattern(i_gen_spec), p_gen_op);
+
+    // `pretty_function` matches clang 19 / 22 on both non-generic and generic.
+    let names = AstNames::new(&ast);
+    let ng_pf = pretty_function(&names, i_ng_op, true);
+    assert!(ng_pf.ends_with("operator()(T) const"), "got: {ng_pf}");
+    let gen_pf = pretty_function(&names, i_gen_spec, true);
+    assert!(gen_pf.ends_with("operator()(int, auto) const [y:auto = double]"), "got: {gen_pf}");
+
+    // `Ast::spec_origin` reaches the written pattern call operator / template.
+    let ng_rows: Vec<_> = ast
+        .written_refs
+        .specs()
+        .filter_map(|(_, r)| (r.entity == Some(i_ng_op)).then_some(r))
+        .collect();
+    assert!(!ng_rows.is_empty(), "expected SpecRef targeting non-generic instantiated call_op");
+    for row in ng_rows {
+        assert_eq!(ast.spec_origin(row), Some(ast.first(p_ng_op)));
+    }
+    let gen_rows: Vec<_> = ast
+        .written_refs
+        .specs()
+        .filter_map(|(_, r)| (r.entity == Some(i_gen_spec)).then_some(r))
+        .collect();
+    assert!(!gen_rows.is_empty(), "expected SpecRef targeting generic instantiated call_op spec");
+    for row in gen_rows {
+        assert_eq!(ast.spec_origin(row), Some(ast.first(p_gen_tmpl)));
+    }
+}
