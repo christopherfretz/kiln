@@ -113,6 +113,26 @@ pub struct SkippedProbeEntry {
     pub outcome: SkippedProbeOutcome,
 }
 
+/// Independent dependency facet recorded in [`SkippedProbeLog`] so mixed
+/// outcomes on the same path never overwrite an incomparable dependency fact
+/// (WP-5477):
+/// - `File`: existence / text-read probe (`Missing < Found(false) < Found(true)`).
+/// - `FileOpaque`: opaque file-probe failure (`Opaque(_)`), kept alongside any
+///   existence-only `Found { text_read: false, identity }` so retargeting a
+///   symlink to another opaque file still invalidates `identity`.
+/// - `DroppedDir`: dropped search directory (`DroppedSearchDir(_)`), kept
+///   alongside any file candidate probe at the same path so `Missing`, `Found`,
+///   or `Opaque` never erases `Duplicate { kept, canonical }` or `Nonexistent` /
+///   `NotADirectory`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ProbeFacet {
+    File,
+    FileOpaque,
+    DroppedDir,
+}
+
+type ProbeLogMap = BTreeMap<(String, ProbeFacet), (SkippedProbeOrigin, SkippedProbeOutcome)>;
+
 /// Lazy, thread-safe, monotone per-unit log of post-parse skipped-header
 /// probes (WP-5477).
 ///
@@ -121,7 +141,7 @@ pub struct SkippedProbeEntry {
 /// recorded entries.
 #[derive(Debug, Default)]
 pub(crate) struct SkippedProbeLog {
-    entries: OnceLock<Mutex<BTreeMap<String, (SkippedProbeOrigin, SkippedProbeOutcome)>>>,
+    entries: OnceLock<Mutex<ProbeLogMap>>,
 }
 
 impl SkippedProbeLog {
@@ -135,15 +155,21 @@ impl SkippedProbeLog {
         origin: SkippedProbeOrigin,
         outcome: SkippedProbeOutcome,
     ) {
+        let facet = match &outcome {
+            SkippedProbeOutcome::Missing | SkippedProbeOutcome::Found { .. } => ProbeFacet::File,
+            SkippedProbeOutcome::Opaque(_) => ProbeFacet::FileOpaque,
+            SkippedProbeOutcome::DroppedSearchDir(_) => ProbeFacet::DroppedDir,
+        };
         let map = self.entries.get_or_init(|| Mutex::new(BTreeMap::new()));
         let mut guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((cur_origin, cur_outcome)) = guard.get_mut(path) {
-            if outcome_rank(&outcome) > outcome_rank(cur_outcome) {
+        let key = (path.to_owned(), facet);
+        if let Some((cur_origin, cur_outcome)) = guard.get_mut(&key) {
+            if file_outcome_rank(&outcome) > file_outcome_rank(cur_outcome) {
                 *cur_origin = origin;
                 *cur_outcome = outcome;
             }
         } else {
-            guard.insert(path.to_owned(), (origin, outcome));
+            guard.insert(key, (origin, outcome));
         }
     }
 
@@ -152,26 +178,28 @@ impl SkippedProbeLog {
             return Vec::new();
         };
         let guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
+        let mut out: Vec<SkippedProbeEntry> = guard
             .iter()
-            .map(|(path, (origin, outcome))| SkippedProbeEntry {
+            .map(|((path, _), (origin, outcome))| SkippedProbeEntry {
                 path: path.clone(),
                 origin: *origin,
                 outcome: outcome.clone(),
             })
-            .collect()
+            .collect();
+        out.sort();
+        out
     }
 }
 
-/// Monotone lattice rank for repeated probes of the same `path`:
-/// `Missing < DroppedSearchDir < Found { text_read: false } < Found { text_read: true } < Opaque`.
-fn outcome_rank(outcome: &SkippedProbeOutcome) -> u8 {
+/// Monotone rank within [`ProbeFacet::File`]:
+/// `Missing < Found { text_read: false, .. } < Found { text_read: true, .. }`.
+fn file_outcome_rank(outcome: &SkippedProbeOutcome) -> u8 {
     match outcome {
-        SkippedProbeOutcome::Missing => 0,
-        SkippedProbeOutcome::DroppedSearchDir(_) => 1,
-        SkippedProbeOutcome::Found { text_read: false, .. } => 2,
-        SkippedProbeOutcome::Found { text_read: true, .. } => 3,
-        SkippedProbeOutcome::Opaque(_) => 4,
+        SkippedProbeOutcome::Found { text_read: false, .. } => 1,
+        SkippedProbeOutcome::Found { text_read: true, .. } => 2,
+        SkippedProbeOutcome::Missing
+        | SkippedProbeOutcome::Opaque(_)
+        | SkippedProbeOutcome::DroppedSearchDir(_) => 0,
     }
 }
 
@@ -804,7 +832,7 @@ mod tests {
         assert!(log.snapshot().is_empty());
         assert!(log.entries.get().is_none(), "snapshot on empty log allocates nothing");
 
-        // Record out of order and exercise the full monotone merge lattice.
+        // Record out of order and exercise the file-facet monotone merge lattice.
         log.record("z.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
         log.record(
             "a.h",
@@ -812,12 +840,6 @@ mod tests {
             SkippedProbeOutcome::Found { text_read: false, identity: "/id/a.h".to_owned() },
         );
         log.record("a.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
-        log.record("d_dir", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
-        log.record(
-            "d_dir",
-            SkippedProbeOrigin::Disk,
-            SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Nonexistent),
-        );
         log.record(
             "m.h",
             SkippedProbeOrigin::Overlay,
@@ -833,21 +855,6 @@ mod tests {
             SkippedProbeOrigin::Disk,
             SkippedProbeOutcome::Found { text_read: false, identity: "/disk/m.h".to_owned() },
         );
-        log.record(
-            "b.h",
-            SkippedProbeOrigin::Disk,
-            SkippedProbeOutcome::Found { text_read: false, identity: "/id/b.h".to_owned() },
-        );
-        log.record(
-            "b.h",
-            SkippedProbeOrigin::Disk,
-            SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
-        );
-        log.record(
-            "b.h",
-            SkippedProbeOrigin::Disk,
-            SkippedProbeOutcome::Found { text_read: true, identity: "/id/b.h".to_owned() },
-        );
 
         // Poison the mutex and verify snapshot and record both recover without panicking.
         let lock = log.entries.get().expect("initialized");
@@ -861,9 +868,8 @@ mod tests {
             SkippedProbeOutcome::Found { text_read: true, identity: "/id/z.h".to_owned() },
         );
 
-        let snap = log.snapshot();
         assert_eq!(
-            snap,
+            log.snapshot(),
             vec![
                 SkippedProbeEntry {
                     path: "a.h".to_owned(),
@@ -872,18 +878,6 @@ mod tests {
                         text_read: false,
                         identity: "/id/a.h".to_owned(),
                     },
-                },
-                SkippedProbeEntry {
-                    path: "b.h".to_owned(),
-                    origin: SkippedProbeOrigin::Disk,
-                    outcome: SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
-                },
-                SkippedProbeEntry {
-                    path: "d_dir".to_owned(),
-                    origin: SkippedProbeOrigin::Disk,
-                    outcome: SkippedProbeOutcome::DroppedSearchDir(
-                        SkippedDroppedDirReason::Nonexistent,
-                    ),
                 },
                 SkippedProbeEntry {
                     path: "m.h".to_owned(),
@@ -900,6 +894,89 @@ mod tests {
                         text_read: true,
                         identity: "/id/z.h".to_owned(),
                     },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn probe_log_preserves_incomparable_mixed_facets_on_same_path() {
+        let log = SkippedProbeLog::new();
+        // Found(false, identity) + Opaque(TooLarge) on the same path keep BOTH.
+        log.record(
+            "b.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: false, identity: "/id/b.h".to_owned() },
+        );
+        log.record(
+            "b.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
+        );
+        // DroppedSearchDir(Nonexistent) + Missing on the same path keep BOTH.
+        log.record("d_dir", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
+        log.record(
+            "d_dir",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Nonexistent),
+        );
+        // DroppedSearchDir(Duplicate) + Opaque(NotRegularFile) keep BOTH regardless of order.
+        log.record(
+            "dup_dir",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Opaque(SkippedOpaqueReason::NotRegularFile),
+        );
+        log.record(
+            "dup_dir",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Duplicate {
+                kept: "d1".to_owned(),
+                canonical: "/abs/d1".to_owned(),
+            }),
+        );
+
+        assert_eq!(
+            log.snapshot(),
+            vec![
+                SkippedProbeEntry {
+                    path: "b.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Found {
+                        text_read: false,
+                        identity: "/id/b.h".to_owned(),
+                    },
+                },
+                SkippedProbeEntry {
+                    path: "b.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
+                },
+                SkippedProbeEntry {
+                    path: "d_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Missing,
+                },
+                SkippedProbeEntry {
+                    path: "d_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::DroppedSearchDir(
+                        SkippedDroppedDirReason::Nonexistent,
+                    ),
+                },
+                SkippedProbeEntry {
+                    path: "dup_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Opaque(SkippedOpaqueReason::NotRegularFile),
+                },
+                SkippedProbeEntry {
+                    path: "dup_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::DroppedSearchDir(
+                        SkippedDroppedDirReason::Duplicate {
+                            kept: "d1".to_owned(),
+                            canonical: "/abs/d1".to_owned(),
+                        },
+                    ),
                 },
             ]
         );

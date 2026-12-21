@@ -101,12 +101,19 @@ fn canon_str(p: &Path) -> String {
 fn assert_sorted_unique(entries: &[SkippedProbeEntry]) {
     for w in entries.windows(2) {
         assert!(
-            w[0].path.as_bytes() < w[1].path.as_bytes(),
-            "probe log must be strictly sorted by path bytes with one entry per path: {:?} >= {:?}",
+            w[0] < w[1],
+            "probe log must be strictly sorted and deduplicated by (path, origin, outcome): {:?} >= {:?}",
             w[0],
             w[1]
         );
     }
+}
+
+fn entries_for_path<'a>(
+    entries: &'a [SkippedProbeEntry],
+    path: &str,
+) -> Vec<&'a SkippedProbeEntry> {
+    entries.iter().filter(|e| e.path == path).collect()
 }
 
 fn find_entry<'a>(entries: &'a [SkippedProbeEntry], path: &str) -> &'a SkippedProbeEntry {
@@ -1766,4 +1773,255 @@ fn probe_log_cost_overhead_report() {
     .unwrap()
     .into_value()
     .unwrap();
+}
+
+/// Same path probed once for existence only (`Found { text_read: false, identity }`,
+/// angled `#include <plat.h>` under `-isystem sys`) and once for text
+/// (`Opaque(TooLarge)`, quoted `#include "plat.h"` hitting the exact same
+/// `sys/plat.h`): BOTH entries are retained so retargeting `sys/plat.h` to a
+/// different >4 MiB file still invalidates `Found.identity` even though
+/// `Opaque(TooLarge)` still holds.
+#[cfg(unix)]
+#[test]
+fn same_path_existence_only_and_opaque_preserves_identity() {
+    let dir = ScratchDir::new("mixed_found_opaque");
+    let big = vec![b' '; 4 * 1024 * 1024 + 16];
+    let target1 = dir.write("target1.h", &big);
+    let target2 = dir.write("target2.h", &big);
+    dir.mkdir("sys");
+    let link = dir.path().join("sys/plat.h");
+    std::os::unix::fs::symlink(&target1, &link).expect("symlink sys/plat.h -> target1.h");
+
+    let first_src = "#pragma once\nnamespace first {\nint stay1();\n}\n";
+    dir.write("first.h", first_src);
+    let main_src = "\
+#ifdef ALT1
+#include <plat.h>
+#endif
+#include \"first.h\"
+#ifdef ALT2
+#include \"plat.h\"
+#endif
+namespace second {
+int stay2();
+}
+";
+    dir.write("main.cpp", main_src);
+    let off1 = u32::try_from(first_src.find("int stay1();").unwrap()).unwrap();
+    let off2 = u32::try_from(main_src.find("int stay2();").unwrap()).unwrap();
+    let argv = argv_cpp(&["-UALT1", "-UALT2", "-isystem", "sys", "main.cpp"]);
+
+    let run_once = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            let first_f = fe
+                .sm
+                .file_ids()
+                .find(|&f| fe.sm.file_name(f).ends_with("first.h"))
+                .expect("first.h entered");
+            let v1 = fe.placement_admissible(first_f, off1);
+            let v2 = fe.placement_admissible(mf, off2);
+            ((v1, v2), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (ans1, p1) = run_once();
+    assert!(ans1.0.is_ok(), "A2' existence-only probe admits stay1: {:?}", ans1.0);
+    assert!(ans1.1.is_err(), "quoted read of >4 MiB header refuses stay2: {:?}", ans1.1);
+    assert_sorted_unique(&p1);
+    let plat1 = entries_for_path(&p1, "sys/plat.h");
+    assert_eq!(plat1.len(), 2, "must retain BOTH Found(false, identity) and Opaque: {plat1:#?}");
+    assert_found(plat1[0], SkippedProbeOrigin::Disk, false, &canon_str(&target1));
+    assert_eq!(plat1[1].outcome, SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge));
+    assert_unlogged_mutations_keep_answers(&dir, &ans1, &p1, &[], run_once);
+
+    // Retarget symlink to a different >4 MiB file: Opaque(TooLarge) still holds,
+    // while the preserved Found.identity entry changes from target1 to target2.
+    std::fs::remove_file(&link).expect("remove sys/plat.h");
+    std::os::unix::fs::symlink(&target2, &link).expect("symlink sys/plat.h -> target2.h");
+    let (ans2, p2) = run_once();
+    assert_sorted_unique(&p2);
+    let plat2 = entries_for_path(&p2, "sys/plat.h");
+    assert_eq!(plat2.len(), 2);
+    assert_found(plat2[0], SkippedProbeOrigin::Disk, false, &canon_str(&target2));
+    assert_eq!(plat2[1].outcome, SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge));
+    assert_ne!(plat1[0].outcome, plat2[0].outcome, "identity change must be visible");
+    assert_unlogged_mutations_keep_answers(&dir, &ans2, &p2, &[], run_once);
+}
+
+/// Same path as dropped `-I <early>` (`Nonexistent`) AND `#include "<early>"`
+/// (`Missing`): BOTH entries are preserved; creating directory `<early>` with
+/// `<early>/dep.h` flips placement while `<early>` remains `Missing` as a file
+/// candidate, explained by the preserved `DroppedSearchDir(Nonexistent)` entry.
+#[test]
+fn same_path_dropped_nonexistent_dir_and_missing_file_preserves_both() {
+    let dir = ScratchDir::new("mixed_nonexistent_missing");
+    let early_str = dir.path().join("early").to_string_lossy().into_owned();
+    let late_dep = dir.write("late/dep.h", "int ok();\n");
+    let main_src = format!(
+        "#ifdef ALT1\n#include <dep.h>\n#endif\n#ifdef ALT2\n#include \"{early_str}\"\n#endif\n\
+         namespace n {{\nint stay();\n}}\n"
+    );
+    dir.write("main.cpp", &main_src);
+    let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+    let argv = argv_cpp(&["-UALT1", "-UALT2", "-I", &early_str, "-I", "late", "main.cpp"]);
+
+    let run_once = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (v1, p1) = run_once();
+    assert!(v1.is_ok(), "inert late/dep.h + missing absolute path admits under A1: {v1:?}");
+    assert_sorted_unique(&p1);
+    let both = entries_for_path(&p1, &early_str);
+    assert_eq!(both.len(), 2, "must retain BOTH Missing and DroppedSearchDir: {both:#?}");
+    assert_eq!(both[0].outcome, SkippedProbeOutcome::Missing);
+    assert_eq!(
+        both[1].outcome,
+        SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Nonexistent)
+    );
+    assert_found(
+        find_entry(&p1, "late/dep.h"),
+        SkippedProbeOrigin::Disk,
+        true,
+        &canon_str(&late_dep),
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v1, &p1, &[], run_once);
+
+    // Create directory `early` holding `early/dep.h`: `early` is STILL Missing
+    // as a file candidate (it is a directory), yet placement flips via `dep.h`.
+    dir.write("early/dep.h", "namespace hijack {\n");
+    let (v2, p2) = run_once();
+    assert!(matches!(v2, Err(PlacementReason::ConditionalArmChangesScope { .. })));
+    assert!(
+        !entries_for_path(&p2, &early_str)
+            .iter()
+            .any(|e| matches!(e.outcome, SkippedProbeOutcome::DroppedSearchDir(_))),
+        "DroppedSearchDir(Nonexistent) entry no longer holds"
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v2, &p2, &["late/dep.h"], run_once);
+}
+
+/// Same path as dropped `-I <f>` (`NotADirectory`, regular file) AND
+/// `#include "<f>"` (`Found { text_read: true, identity }`): BOTH entries are
+/// preserved; replacing `<f>` with a directory holding `<f>/dep.h` flips
+/// placement.
+#[test]
+fn same_path_dropped_not_a_dir_and_found_file_preserves_both() {
+    let dir = ScratchDir::new("mixed_not_a_dir_found");
+    let f_path = dir.write("f", "int ok_f();\n");
+    let f_str = f_path.to_string_lossy().into_owned();
+    dir.write("late/dep.h", "int ok();\n");
+    let main_src = format!(
+        "#ifdef ALT1\n#include <dep.h>\n#endif\n#ifdef ALT2\n#include \"{f_str}\"\n#endif\n\
+         namespace n {{\nint stay();\n}}\n"
+    );
+    dir.write("main.cpp", &main_src);
+    let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+    let argv = argv_cpp(&["-UALT1", "-UALT2", "-I", &f_str, "-I", "late", "main.cpp"]);
+
+    let run_once = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (v1, p1) = run_once();
+    assert!(v1.is_ok(), "inert file f and late/dep.h admit: {v1:?}");
+    assert_sorted_unique(&p1);
+    let both = entries_for_path(&p1, &f_str);
+    assert_eq!(both.len(), 2, "must retain BOTH Found and DroppedSearchDir: {both:#?}");
+    assert_found(both[0], SkippedProbeOrigin::Disk, true, &canon_str(&f_path));
+    assert_eq!(
+        both[1].outcome,
+        SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::NotADirectory)
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v1, &p1, &[], run_once);
+
+    std::fs::remove_file(&f_path).expect("remove regular file f");
+    dir.write("f/dep.h", "namespace hijack {\n");
+    let (v2, p2) = run_once();
+    assert!(matches!(v2, Err(PlacementReason::ConditionalArmChangesScope { .. })));
+    assert_unlogged_mutations_keep_answers(&dir, &v2, &p2, &["late/dep.h"], run_once);
+}
+
+/// Same path as dropped `-I <d2>` (`Duplicate { kept, canonical }`, where
+/// `d2 -> d1`) AND `#include "<d2>"` (`Missing`): BOTH entries are preserved;
+/// replacing symlink `d2` with a real directory holding `d2/dep.h` keeps `<d2>`
+/// as `Missing` for the file probe while flipping placement via `dep.h`,
+/// explained by the preserved `DroppedSearchDir(Duplicate)` entry.
+#[cfg(unix)]
+#[test]
+fn same_path_dropped_duplicate_dir_and_file_probe_preserves_both() {
+    let dir = ScratchDir::new("mixed_dup_dir_file");
+    let d1 = dir.mkdir("d1");
+    let d2 = dir.path().join("d2");
+    std::os::unix::fs::symlink(&d1, &d2).expect("d2 -> d1");
+    dir.write("d3/dep.h", "int ok();\n");
+    let d1_str = d1.to_string_lossy().into_owned();
+    let d2_str = d2.to_string_lossy().into_owned();
+    let main_src = format!(
+        "#ifdef ALT1\n#include <dep.h>\n#endif\n#ifdef ALT2\n#include \"{d2_str}\"\n#endif\n\
+         namespace n {{\nint stay();\n}}\n"
+    );
+    dir.write("main.cpp", &main_src);
+    let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+    let argv =
+        argv_cpp(&["-UALT1", "-UALT2", "-I", &d1_str, "-I", &d2_str, "-I", "d3", "main.cpp"]);
+
+    let run_once = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (v1, p1) = run_once();
+    assert!(v1.is_ok(), "d3/dep.h inert and directory #include missing under A1: {v1:?}");
+    assert_sorted_unique(&p1);
+    let both = entries_for_path(&p1, &d2_str);
+    assert_eq!(
+        both.len(),
+        2,
+        "must retain BOTH Missing and DroppedSearchDir(Duplicate): {both:#?}"
+    );
+    assert_eq!(both[0].outcome, SkippedProbeOutcome::Missing);
+    assert_eq!(
+        both[1].outcome,
+        SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Duplicate {
+            kept: d1_str.clone(),
+            canonical: canon_str(&d1),
+        })
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v1, &p1, &[], run_once);
+
+    // Replace symlink d2 with a real directory holding hostile d2/dep.h:
+    // file probe on d2 stays Missing (still a dir), yet placement flips!
+    std::fs::remove_file(&d2).expect("remove d2 symlink");
+    dir.write("d2/dep.h", "namespace hijack {\n");
+    let (v2, p2) = run_once();
+    assert!(matches!(v2, Err(PlacementReason::ConditionalArmChangesScope { .. })));
+    assert!(
+        !entries_for_path(&p2, &d2_str)
+            .iter()
+            .any(|e| matches!(e.outcome, SkippedProbeOutcome::DroppedSearchDir(_))),
+        "DroppedSearchDir(Duplicate) entry no longer holds"
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v2, &p2, &["d3/dep.h"], run_once);
 }

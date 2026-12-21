@@ -5181,23 +5181,35 @@ The position must satisfy each step in order.
          continue resolving to the same `canonical` directory identity
          (replacing `path` with a distinct directory, or repointing `kept`
          away from `canonical`, invalidates the entry).
-   - *Laziness, cumulative semantics, and per-unit caches.* The log is lazy:
-     when no post-parse query runs (or when no skipped include is probed),
-     it performs zero allocations, takes no lock, and issues zero system
-     calls (`skipped_probes()` returns `Some(Vec::new())`). It is
-     cumulative across all queries on the unit, merges repeat probes of the
-     same `path` monotonically (`Missing < DroppedSearchDir(_) < Found {
-     text_read: false, .. } < Found { text_read: true, .. } < Opaque(_)`),
+   - *Laziness, cumulative semantics, mixed-outcome merging, and per-unit
+     caches.* The log is lazy: when no post-parse query runs (or when no
+     skipped include is probed), it performs zero allocations, takes no
+     lock, and issues zero system calls (`skipped_probes()` returns
+     `Some(Vec::new())`). It is cumulative across all queries on the unit,
      recovers from mutex poisoning without panicking or dropping entries,
-     and returns entries sorted ascending by `path` bytes (one entry per
-     `path`). Per-unit caches — specifically `PlacementIndex`,
-     `SkippedHeaderCache`, and `StdintClosureCache` — cannot hide a probe
-     from `skipped_probes()`: every underlying filesystem probe is recorded
-     in the lookup's cumulative log on first execution **before** any of
-     those caches stores its file summary or verdict, and later queries
-     (or queries at other positions on the same unit) that hit a cached
-     summary or verdict still observe every probe that populated the cache
-     in the unit's cumulative snapshot. When no `PpRecord` or
+     and returns entries sorted in ascending `SkippedProbeEntry` order
+     (`path` bytes, then `origin`, then `outcome`). Repeat probes of the
+     same `path` merge monotonically only when one dependency strictly
+     implies the other (`Missing < Found { text_read: false, .. } < Found
+     { text_read: true, .. }`); incomparable dependency facets on the same
+     `path` are preserved as distinct entries rather than overwriting one
+     another:
+     - an existence-only `Found { text_read: false, identity }` (for
+       example under A2') and a later text-read `Opaque(_)` on the same
+       `path` are both retained so retargeting a symlink to another opaque
+       file still invalidates `identity`;
+     - a `DroppedSearchDir(_)` entry (for example `Duplicate { kept,
+       canonical }` or `Nonexistent`) and a candidate file probe
+       (`Missing`, `Found`, or `Opaque`) at the same `path` are both
+       retained so neither overwrites the other's dependency.
+     Per-unit caches — specifically `PlacementIndex`, `SkippedHeaderCache`,
+     and `StdintClosureCache` — cannot hide a probe from
+     `skipped_probes()`: every underlying filesystem probe is recorded in
+     the lookup's cumulative log on first execution **before** any of those
+     caches stores its file summary or verdict, and later queries (or
+     queries at other positions on the same unit) that hit a cached summary
+     or verdict still observe every probe that populated the cache in the
+     unit's cumulative snapshot. When no `PpRecord` or
      `SkippedIncludeLookup` is attached (in which case queries fail closed
      without reading any non-entered file), `skipped_probes()` returns
      `Some(Vec::new())`. A custom `SkippedIncludeLookup` that does not
@@ -5227,13 +5239,18 @@ The position must satisfy each step in order.
      `absent_query_path_and_vanished_buffers`).
    - *Not specified.* The following are intentionally left unspecified:
      - the temporal order in which probes execute within or across queries
-       (only the final snapshot's ascending `path`-byte order is specified);
+       (only the final snapshot's ascending `(path, origin, outcome)` order
+       is specified);
      - per-query attribution (which individual query triggered which probe);
      - collapsing distinct path spellings that resolve to the same target
        (two spellings such as `"./a.h"` and `"./sub/a.h"` appear as
        separate entries carrying the same `Found.identity`);
      - which specific `SkippedOpaqueReason` is reported when multiple
-       opaque failure conditions hold simultaneously on an OS/filesystem.
+       opaque failure conditions hold simultaneously on an OS/filesystem;
+     - behavior when the filesystem is mutated concurrently during a single
+       unit's parse and post-parse queries (for example, the same path
+       observed as `Found` and `Missing` within one run; kiln assumes a
+       stable filesystem snapshot for the duration of one unit).
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every

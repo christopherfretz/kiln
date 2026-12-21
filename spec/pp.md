@@ -1740,9 +1740,12 @@ end of the list without a hit), it lazily records any active dropped search
 directories at that position as `SkippedProbeOutcome::DroppedSearchDir`
 (skipping `DirGroup::Quoted` drops on angled `<...>` searches).
 `MemoryResolver`'s `MemorySkippedLookup` logs its `InMemory` probes into
-the same structure. Repeat probes of the same path merge monotonically in
-rank order `Missing < DroppedSearchDir(_) < Found { text_read: false, .. }
-< Found { text_read: true, .. } < Opaque(_)`.
+the same structure. Repeat probes of the same path merge monotonically
+within the file facet (`Missing < Found { text_read: false, .. } < Found {
+text_read: true, .. }`), while incomparable dependency facets on the same
+path (`Found { text_read: false, identity }` vs `Opaque(_)`, and
+`DroppedSearchDir(_)` vs file probes) are retained as separate entries so
+no dependency fact is overwritten.
 `SkippedIncludeLookup::skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>>`
 defaults to `None` (untracked custom lookup); `PpRecord::skipped_probes()`
 delegates to the attached lookup and returns `Some(Vec::new())` when no
