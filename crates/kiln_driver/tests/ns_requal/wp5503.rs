@@ -1705,6 +1705,7 @@ fn is_holder_pattern(ast: &Ast, d: DeclId) -> bool {
     false
 }
 
+#[allow(clippy::too_many_lines)]
 #[test]
 fn non_pattern_holders_never_answer_deferred_and_bounds_and_exclusions() {
     // 1. Last declaration in the unit is a valid holder (1-based id == decls.len()).
