@@ -4403,10 +4403,14 @@ impl Parser<'_, '_> {
             Chunk::MemberPointer { qual, class_loc, class_ref, quals, loc, star: star_loc },
             nulls,
         );
-        if written_start < written_end
-            && matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
-        {
-            d.returned_type_refs.push(written_start..written_end);
+        if written_start < written_end {
+            if matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. })) {
+                d.returned_type_refs.push(written_start..written_end);
+            } else if !matches!(d.chunks.first(), Some(Chunk::Function { .. }))
+                && self.s.ast.written_refs.subst_keys_on()
+            {
+                d.declarator_type_refs.push(written_start..written_end);
+            }
         }
     }
 
@@ -4934,8 +4938,10 @@ impl Parser<'_, '_> {
     /// or parenthesized declarator ([dcl.array], [dcl.fct]).
     fn parse_declarator_suffixes(&mut self, d: &mut Declarator, abstract_ok: bool) {
         loop {
-            let start = matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
-                .then(|| self.s.ast.written_refs.len());
+            let fn_ret = matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }));
+            let decl_ty = !matches!(d.chunks.first(), Some(Chunk::Function { .. }))
+                && self.s.ast.written_refs.subst_keys_on();
+            let start = (fn_ret || decl_ty).then(|| self.s.ast.written_refs.len());
             if self.at(Punct::LSquare) && !self.at_cxx11_attr() {
                 let open = self.bump().span.lo;
                 self.parse_bracket_quals(d, open);
@@ -4953,7 +4959,11 @@ impl Parser<'_, '_> {
                 if let Some(start) = start {
                     let end = self.s.ast.written_refs.len();
                     if start < end {
-                        d.returned_type_refs.push(start..end);
+                        if fn_ret {
+                            d.returned_type_refs.push(start..end);
+                        } else if decl_ty {
+                            d.declarator_type_refs.push(start..end);
+                        }
                     }
                 }
                 self.expect_closing(Punct::RSquare, Punct::LSquare, open);
@@ -4999,7 +5009,13 @@ impl Parser<'_, '_> {
                 if let Some(start) = start {
                     let end = self.s.ast.written_refs.len();
                     if start < end {
-                        d.returned_type_refs.push(start..end);
+                        if fn_ret {
+                            d.returned_type_refs.push(start..end);
+                        } else if decl_ty
+                            && !matches!(d.chunks.first(), Some(Chunk::Function { .. }))
+                        {
+                            d.declarator_type_refs.push(start..end);
+                        }
                     }
                 }
                 // [dcl.fct]/1: an attribute-specifier-seq after the

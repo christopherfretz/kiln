@@ -25291,9 +25291,9 @@ keys read, keys on records (on the declaration itself, never read by a key:
 - `FunctionDefault`, a written function default argument on its parameter,
   including one parsed after the enclosing class definition. A default
   template argument stays on its writing template parameter.
-- `DeclType`, the decl-specifier-seq's type entries of a templated
-  variable at namespace or class scope (a static data member, a variable
-  template);
+- `DeclType`, the decl-specifier-seq's and declarator chunks' type entries
+  of a templated variable at namespace or class scope (a static data member,
+  a variable template);
 - `EnumBase`, the enum-base of a templated enumeration;
 - `Contract(i)`, the predicate of the `i`th function contract specifier of
   a templated function, on the function template it describes;
@@ -25418,6 +25418,10 @@ the entity pairs or does not write the part, and open when one has no
 region table (`NoRegion`) or fails a leg (`NotEquivalent`, `Shape`,
 `Found{at}`). A site in a unique part, or whose owner (its `enclosing`,
 lifted from a parameter) has one declaration, is a closed group of one.
+For a parameter of a nested function type that does not declare a function
+or lambda (whose AST `ctx` remains the surrounding lexical scope, §18.3.2),
+the lift follows `WrittenRefs::prototype_param_owner` to its canonical
+text-owning declaration before walking `Decl::ctx`.
 Kiln substitutes one copy of a part per specialization or key and does not
 say which (the first declaration's head and trailing requires-clause, the
 named declaration's class template head, the definition's partial
