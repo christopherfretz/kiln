@@ -5132,7 +5132,14 @@ impl Sema<'_, '_> {
             return false;
         }
         for a in attempts.drain(..) {
-            self.note_unplaced_key(a.key, PlaceIncomplete::UnsweptHook);
+            if let NotedHome::Key { scope, serial } = a.home
+                && let Some(s) = self.key_scopes.scopes.get_mut(scope.0 as usize)
+                && s.serial == serial
+            {
+                push_attempt(&mut s.attempt_keys, a);
+            } else {
+                self.note_unplaced_key(a.key, PlaceIncomplete::UnsweptHook);
+            }
         }
         true
     }
@@ -5740,11 +5747,17 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.note_rejected_attempt(Some(place), a.key, bad_owner);
                 }
             }
+            let owner_failed = matches!(
+                self.ast.written_refs.subst_key(owner).outcome,
+                SubstOutcome::Failed | SubstOutcome::Rejected
+            );
             for &a in &sfinae_attempt_keys {
                 if a.home != expected_home {
                     let bad_owner = self.attempt_owner_for_noted(a.home);
                     self.ast.written_refs.note_rejected_attempt(Some(place), a.key, bad_owner);
-                } else if self.ast.written_refs.subst_attempt_places(a.key).is_empty() {
+                } else if owner_failed
+                    || self.ast.written_refs.subst_attempt_places(a.key).is_empty()
+                {
                     self.sink_link(place, a.key, owner_info, a.role);
                 }
             }

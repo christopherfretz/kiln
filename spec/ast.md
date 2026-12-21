@@ -22690,6 +22690,29 @@ special-member, type-trait, and partial-specialization match attempts:
     - `key_membership(id) -> KeyOutcomeMembership` is the **three-valued least
       fixed point** (`InOutcome > Unplaced > EvidenceOnly`) over
       `DelegationRole::Produced` attachments:
+      - *Use-site placement and entity-part keys:* every use of a committed key
+        records an attachment in the user's current home. Entity-part keys
+        (`VarInit`, `ConstexprBody`, and class-template-specialization
+        `BaseClause`) are **not** stamped `PlaceIncomplete` when their key scope
+        closes in the entity's own instantiation frame (`StaticDataMember`,
+        `VarTemplateInit`, `FunctionSpec`, `MemberFunction`, or
+        `ClassInstantiation`): instead, `VarInit` and `ConstexprBody` keys are
+        placed with role `DelegationRole::Produced` at variable references,
+        instantiation/explicit-instantiation triggers, function-use
+        instantiations, and constant-evaluation triggers (stamping
+        `PlaceIncomplete::ConstEval` inside constant evaluation), and
+        class-template-specialization `BaseClause` keys are placed with role
+        `DelegationRole::Produced` at class completion requests (regardless of
+        whether the caller reads bases, without promoting placement-only
+        `BaseClause` links into accounting reliance under §18.14.11 Rule B) and
+        at ADL base walks. For a function template specialization `S`, the
+        table records `L(S)` — the `Produced` substitution keys handed on by
+        `S`'s signature (and deferred explicit-specifier) substitution — and
+        replays `L(S)` with role `DelegationRole::Produced` into the caller's
+        home on every specialization memo hit (carried in PCH snapshots and BMI
+        module declaration images), where overload candidate-bracket demotion
+        demotes losing candidates to `Attempt` while winning calls retain
+        `Produced`.
       - *`InOutcome` seeds & propagation:* every key with a `Produced`
         attachment at a non-`Subst` `SelectionPlace` (`Written`, `Spec`,
         `TokenLess`, `SpecEntry`) is an `InOutcome` seed; if holder key `h` is
@@ -22697,30 +22720,40 @@ special-member, type-trait, and partial-specialization match attempts:
         (`Key(h)`) or a `Produced` `SelectionPlace::Subst(h)` attachment is
         `InOutcome`.
       - *`Unplaced` (unknown) seeds & propagation:* every non-`InOutcome` key
-        with `subst_place_incomplete(id).is_some()` (regardless of any `Attempt`
-        or key attachments it may also have, since a place of it was not
-        recorded) — and, fail-closed, any non-`InOutcome` key with zero owners —
-        is an `Unplaced` seed. `Unplaced` propagates along the same `Produced`
-        attachments (`Key(h)` and `SelectionPlace::Subst(h)`). A non-`InOutcome`
-        key reached by `Unplaced` reads `KeyOutcomeMembership::Unplaced(pi)`,
-        where `pi` is its own `subst_place_incomplete(id)` when present, or else
-        the minimum `PlaceIncomplete` discriminant (`as u8`) among all
-        `Unplaced` seeds that reach it. Unknown stays unknown — a key with
-        incomplete placement or produced under an unplaced holder is **never**
-        misclassified as `EvidenceOnly`, and a consumer comparing two images
-        compares `Unplaced` keys as part of the outcome. The unattached
-        `PlaceIncomplete` classes observed in practice are `ClassDefinition`
-        (including `discarded-only` `base-clause` keys), `UnsweptSpecReplay`,
-        `UnsweptHook`, and `ConstEval`.
+        with a use-site `PlaceIncomplete` reason (`subst_place_incomplete(id).is_some()`,
+        regardless of any `Attempt` or key attachments it may also have, since a
+        place of it was not recorded) — and, fail-closed, any non-`InOutcome`
+        key with zero owners — is an `Unplaced` seed. `Unplaced` propagates
+        along the same `Produced` attachments (`Key(h)` and
+        `SelectionPlace::Subst(h)`). A non-`InOutcome` key reached by `Unplaced`
+        reads `KeyOutcomeMembership::Unplaced(pi)`, where `pi` is its own
+        `subst_place_incomplete(id)` when present, or else the minimum
+        `PlaceIncomplete` discriminant (`as u8`) among all `Unplaced` seeds that
+        reach it. Unknown stays unknown — a key with incomplete placement or
+        produced under an unplaced holder is **never** misclassified as
+        `EvidenceOnly`, and a consumer comparing two images compares `Unplaced`
+        keys as part of the outcome. Keys that remain `Unplaced` are:
+        - class-definition sub-keys evaluated directly inside a class definition
+          replay (`Alias`, `DefaultArg`, `NttpType`, in-class `VarInit` closed
+          in a class frame, and member-class `BaseClause`, carrying
+          `PlaceIncomplete::ClassDefinition`),
+        - uses with no written row to attach to (`UnsweptHook`,
+          `UnsweptSpecReplay`, `UnsweptAmbient`),
+        - constant-evaluation triggers (`ConstEval`), and
+        - non-call selection attempts whose row records no selection
+          (`Deduction` or `PartialMatch` with `UnrecordedSelection`).
       - *`EvidenceOnly`:* everything else (attempt-only attachments without
         `PlaceIncomplete`, keys reachable only through `Attempt` edges or
-        `Attempt` holders such as `enable_if_t` inside a failed `Deduction`
-        attempt, and unreachable memo cycles without `PlaceIncomplete`). A cycle
-        that *is* reachable from an `InOutcome` seed via `Produced` attachments
-        is `InOutcome`.
+        `Attempt` holders such as `enable_if_t`, `VarInit`, `ConstexprBody`,
+        `BaseClause`, or memoized function-signature keys reached only inside
+        failed `Deduction` attempts, and unreachable memo cycles without
+        `PlaceIncomplete`). A cycle that *is* reachable from an `InOutcome`
+        seed via `Produced` attachments is `InOutcome`.
       - *Verifier invariant (`KILN_VERIFY_WRITTEN_REFS=1`):* every committed key
         with zero owners (zero incoming delegations and zero place attachments)
-        carries `subst_place_incomplete(id).is_some()`.
+        carries `subst_place_incomplete(id).is_some()` (strictly enforced by
+        the verifier's completeness check that every key with no selection
+        place carries `PlaceIncomplete`).
     - `key_in_outcome(id) -> bool` returns `true` **only** for
       `KeyOutcomeMembership::InOutcome`; `Unplaced(_)` returns `false` because
       membership is unknown, not because the key is known to be evidence only.

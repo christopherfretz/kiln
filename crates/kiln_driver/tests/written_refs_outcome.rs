@@ -2304,8 +2304,10 @@ void use(lib::ostream& o) {{ Printer::PrintValue({x_ty}{{}}, &o); }}
 
     let collect_in_outcome = |tag: &str, src: &str, norm_from: &str| {
         let mut out_printed = Vec::new();
+        let mut non_ev_printed = Vec::new();
         let mut out_handles_kinds = Vec::new();
         let mut enable_if_info: Option<(DelegationRole, KeyOutcomeMembership)> = None;
+        let mut var_init_info: Option<KeyOutcomeMembership> = None;
         let mut ded_info: Option<KeyOutcomeMembership> = None;
         parse_with_keys(tag, src, |fe| {
             let wr = &fe.ast.written_refs;
@@ -2321,34 +2323,42 @@ void use(lib::ostream& o) {{ Printer::PrintValue({x_ty}{{}}, &o); }}
                 if name == Some("my_enable_if_t") {
                     enable_if_info = Some((ctx.key_role(id), ctx.key_membership(id)));
                 }
+                if k.kind == SubstKind::VarInit {
+                    var_init_info = Some(ctx.key_membership(id));
+                }
                 if k.kind == SubstKind::Deduction {
                     ded_info = Some(ctx.key_membership(id));
                 }
-                if ctx.key_in_outcome(id) {
+                let mem = ctx.key_membership(id);
+                if mem != KeyOutcomeMembership::EvidenceOnly {
                     let mut o = ctx.key_outcome(id);
                     if !norm_from.is_empty() {
                         o = rename_outcome(&o, norm_from, "new_root");
                     }
-                    out_printed.push(o);
-                    let h = ctx.key_outcome_handles(id);
-                    out_handles_kinds.push((
-                        h.kind,
-                        h.outcome,
-                        h.specialization.is_some(),
-                        h.rows.len(),
-                        h.produced_delegations.len(),
-                    ));
+                    non_ev_printed.push(o.clone());
+                    if mem == KeyOutcomeMembership::InOutcome {
+                        out_printed.push(o);
+                        let h = ctx.key_outcome_handles(id);
+                        out_handles_kinds.push((
+                            h.kind,
+                            h.outcome,
+                            h.specialization.is_some(),
+                            h.rows.len(),
+                            h.produced_delegations.len(),
+                        ));
+                    }
                 }
             }
         });
         out_printed.sort();
+        non_ev_printed.sort();
         out_handles_kinds.sort();
-        (out_printed, out_handles_kinds, enable_if_info, ded_info)
+        (out_printed, non_ev_printed, out_handles_kinds, enable_if_info, var_init_info, ded_info)
     };
 
-    let (pre_out, pre_h, pre_en, pre_ded) =
+    let (pre_out, pre_non_ev, pre_h, pre_en, pre_vi, pre_ded) =
         collect_in_outcome("printer_pre", &make_printer(true, false), "old_root");
-    let (post_out, post_h, post_en, post_ded) =
+    let (post_out, post_non_ev, post_h, post_en, post_vi, post_ded) =
         collect_in_outcome("printer_post", &make_printer(false, false), "");
 
     assert_eq!(pre_ded, Some(KeyOutcomeMembership::EvidenceOnly));
@@ -2359,7 +2369,17 @@ void use(lib::ostream& o) {{ Printer::PrintValue({x_ty}{{}}, &o); }}
         "my_enable_if_t produced ONLY under an Attempt holder has local role Produced but membership EvidenceOnly"
     );
     assert_eq!(post_en, None);
+    assert_eq!(
+        pre_vi,
+        Some(KeyOutcomeMembership::EvidenceOnly),
+        "VarInit used only under the failed ADL operator<< attempt must read EvidenceOnly"
+    );
+    assert_eq!(post_vi, None);
     assert_eq!(pre_out, post_out, "InOutcome SubstKeyOutcome sets must be identical pre vs post");
+    assert_eq!(
+        pre_non_ev, post_non_ev,
+        "InOutcome union Unplaced (!= EvidenceOnly) SubstKeyOutcome sets must be identical pre vs post"
+    );
     assert_eq!(pre_h, post_h, "InOutcome handle-level summaries must be identical pre vs post");
 
     // Same my_enable_if_t key ALSO reached for real from a Written place -> InOutcome!
@@ -2538,4 +2558,594 @@ using RealUse = SharedWithReal<int>;
         );
         assert!(idx.key_in_outcome(shared));
     });
+}
+
+/// Pins the convertible-function-ref overload pair: moving the unused overload
+/// `int begin(ref<Meta()>);` out of `namespace a` into `namespace b` removes a
+/// failed constructor-template conversion attempt whose `base-clause` key
+/// (`is_convertible<Str, Meta>`) must read `EvidenceOnly` in pre (owned by the
+/// failed constructor deduction's `Subst` place), leaving the non-evidence
+/// (`InOutcome` union `Unplaced`) outcome sets identical pre vs. post.
+#[test]
+fn outcome_membership_convertible_ref_overload_pair() {
+    let common = r"
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+template <class F, class T> struct is_convertible : bool_constant<__is_convertible(F, T)> {};
+template <class A, class B> struct is_same : bool_constant<false> {};
+template <class A> struct is_same<A, A> : bool_constant<true> {};
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> T &&declval();
+template <class T> struct remove_ref { using type = T; };
+template <class T> struct remove_ref<T &> { using type = T; };
+struct Str { Str(const char *); };
+struct Meta { Str d; };
+template <class F> struct ref;
+template <class R> struct ref<R()> {
+  template <class C>
+  ref(C &&c,
+      typename enable_if<!is_same<typename remove_ref<C>::type, ref>::value>::type * = nullptr,
+      typename enable_if<is_convertible<decltype(declval<C>()()), R>::value>::type * = nullptr) {}
+  Str operator()() const;
+};
+";
+    let pre = format!(
+        "{common}\nnamespace a {{ int begin(ref<Str()>); int begin(ref<Meta()>); }}\nint use(ref<Str()> d) {{ return a::begin(d); }}\n"
+    );
+    let post = format!(
+        "{common}\nnamespace a {{ int begin(ref<Str()>); }}\nnamespace b {{ int begin(ref<Meta()>); }}\nint use(ref<Str()> d) {{ return a::begin(d); }}\n"
+    );
+
+    let collect = |tag: &str, src: &str| {
+        let mut non_ev = Vec::new();
+        let mut bc_info: Option<(
+            KeyOutcomeMembership,
+            Vec<(SubstKeyOwner, DelegationRole)>,
+            Vec<SubstKind>,
+        )> = None;
+        parse_with_keys(tag, src, |fe| {
+            let wr = &fe.ast.written_refs;
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            for (id, k) in wr.subst_keys() {
+                if k.kind == SubstKind::BaseClause
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "is_convertible")
+                {
+                    let owners = ctx.key_owners(id).to_vec();
+                    let holder_kinds: Vec<SubstKind> = owners
+                        .iter()
+                        .filter_map(|&(o, _)| match o {
+                            SubstKeyOwner::Place(SelectionPlace::Subst(h)) => {
+                                Some(wr.subst_key(h).kind)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    bc_info = Some((ctx.key_membership(id), owners, holder_kinds));
+                }
+                if ctx.key_membership(id) != KeyOutcomeMembership::EvidenceOnly {
+                    non_ev.push(ctx.key_outcome(id));
+                }
+            }
+        });
+        non_ev.sort();
+        (non_ev, bc_info)
+    };
+
+    let (pre_non_ev, pre_bc) = collect("conv_ref_pre", &pre);
+    let (post_non_ev, post_bc) = collect("conv_ref_post", &post);
+
+    let (mem, _owners, holder_kinds) =
+        pre_bc.expect("pre must record base-clause:is_convertible<Str, Meta>");
+    assert_eq!(
+        mem,
+        KeyOutcomeMembership::EvidenceOnly,
+        "base-clause:is_convertible<Str, Meta> must read EvidenceOnly in pre"
+    );
+    assert!(
+        holder_kinds.contains(&SubstKind::Deduction),
+        "base-clause:is_convertible<Str, Meta> must be owned by Subst of the failed constructor deduction, got {holder_kinds:?}"
+    );
+    assert!(post_bc.is_none(), "post must not instantiate is_convertible<Str, Meta>");
+    assert_eq!(
+        pre_non_ev, post_non_ev,
+        "InOutcome union Unplaced (!= EvidenceOnly) sets must be identical pre vs post"
+    );
+}
+
+const USE_SITE_PRELUDE: &str = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template<class T> struct Wrap { using type = T; };
+template<class T> using Id = typename Wrap<T>::type;
+template<class A, class B> struct is_base {
+  static constexpr bool value = __is_base_of(A, B);
+};
+template<class A, class B> inline constexpr bool is_base_v = __is_base_of(A, B);
+struct A {};
+struct B {};
+template<class T, class = enable_if_t<is_base<A, T>::value>> int f(T);
+int f(...);
+template<class T, bool V> struct Tag {};
+template<class T> struct D : Tag<Id<T>, __is_base_of(A, T)> {};
+template<class T, class = enable_if_t<sizeof(D<T>) == 0>> int q(T);
+int q(...);
+";
+
+fn collect_key_memberships_by_header(
+    tag: &str,
+    src: &str,
+) -> Vec<(SubstKind, String, KeyOutcomeMembership)> {
+    parse_with_keys(tag, src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+        let mut out: Vec<(SubstKind, String, KeyOutcomeMembership)> = wr
+            .subst_keys()
+            .map(|(id, k)| {
+                let o = ctx.key_outcome(id);
+                (k.kind, o.identity.header, ctx.key_membership(id))
+            })
+            .collect();
+        out.sort();
+        out
+    })
+}
+
+/// Pins `VarInit` use-site placement and order independence across static data
+/// members, variable templates, alias templates, function template bodies, and
+/// explicit instantiation triggers with no reference.
+#[test]
+fn outcome_membership_var_init_use_site_order_independence() {
+    // Attempt-only static data member VarInit: EvidenceOnly, and deleting template f
+    // gives the exact same non-evidence outcome set.
+    let attempt_only = format!("{USE_SITE_PRELUDE}\nint r = f(B{{}});\n");
+    let no_tmpl = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template<class T> struct Wrap { using type = T; };
+template<class T> using Id = typename Wrap<T>::type;
+template<class A, class B> struct is_base {
+  static constexpr bool value = __is_base_of(A, B);
+};
+template<class A, class B> inline constexpr bool is_base_v = __is_base_of(A, B);
+struct A {};
+struct B {};
+int f(...);
+int r = f(B{});
+";
+    let only_m = collect_key_memberships_by_header("vi_attempt_only", &attempt_only);
+    let vi_only = only_m
+        .iter()
+        .find(|(k, _, _)| *k == SubstKind::VarInit)
+        .expect("expected VarInit key for is_base::value");
+    assert_eq!(vi_only.2, KeyOutcomeMembership::EvidenceOnly);
+
+    let non_ev_of = |tag: &str, src: &str| {
+        let mut v = Vec::new();
+        parse_with_keys(tag, src, |fe| {
+            let wr = &fe.ast.written_refs;
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            for (id, _) in wr.subst_keys() {
+                if ctx.key_membership(id) != KeyOutcomeMembership::EvidenceOnly {
+                    v.push(ctx.key_outcome(id));
+                }
+            }
+        });
+        v.sort();
+        v
+    };
+    assert_eq!(
+        non_ev_of("vi_only_nonev", &attempt_only),
+        non_ev_of("vi_notmpl_nonev", no_tmpl),
+        "deleting the failing SFINAE template must leave InOutcome union Unplaced identical"
+    );
+
+    // Static data member VarInit + plain static_assert in both orders.
+    let order_a =
+        format!("{USE_SITE_PRELUDE}\nint r = f(B{{}});\nstatic_assert(!is_base<A, B>::value);\n");
+    let order_b =
+        format!("{USE_SITE_PRELUDE}\nstatic_assert(!is_base<A, B>::value);\nint r = f(B{{}});\n");
+    let ma = collect_key_memberships_by_header("vi_order_a", &order_a);
+    let mb = collect_key_memberships_by_header("vi_order_b", &order_b);
+    assert_eq!(ma, mb, "VarInit memberships must match key-by-key in both orders");
+    let vi_a = ma.iter().find(|(k, _, _)| *k == SubstKind::VarInit).expect("VarInit key");
+    assert_ne!(vi_a.2, KeyOutcomeMembership::EvidenceOnly);
+
+    // Variable template VarInit + plain static_assert in both orders.
+    let vt_prelude = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template<class A, class B> inline constexpr bool is_base_v = __is_base_of(A, B);
+struct A {};
+struct B {};
+template<class T, class = enable_if_t<is_base_v<A, T>>> int fv(T);
+int fv(...);
+";
+    let vt_a = format!("{vt_prelude}\nint r = fv(B{{}});\nstatic_assert(!is_base_v<A, B>);\n");
+    let vt_b = format!("{vt_prelude}\nstatic_assert(!is_base_v<A, B>);\nint r = fv(B{{}});\n");
+    let vma = collect_key_memberships_by_header("vt_order_a", &vt_a);
+    let vmb = collect_key_memberships_by_header("vt_order_b", &vt_b);
+    assert_eq!(vma, vmb, "variable-template VarInit memberships must match in both orders");
+    let v_vi = vma.iter().find(|(k, _, _)| *k == SubstKind::VarInit).expect("VarInit key");
+    assert_ne!(v_vi.2, KeyOutcomeMembership::EvidenceOnly);
+
+    // Alias template reading VarInit after failed SFINAE attempt -> InOutcome.
+    let alias_use = format!(
+        "{USE_SITE_PRELUDE}\nint r = f(B{{}});\ntemplate<class T> using Sel = enable_if_t<!is_base<A, T>::value, int>;\nSel<B> x;\n"
+    );
+    let am = collect_key_memberships_by_header("vi_alias_use", &alias_use);
+    let vi_alias = am.iter().find(|(k, _, _)| *k == SubstKind::VarInit).expect("VarInit key");
+    assert_eq!(vi_alias.2, KeyOutcomeMembership::InOutcome);
+
+    // Function template body reading VarInit after failed SFINAE attempt -> never EvidenceOnly.
+    let fn_use = format!(
+        "{USE_SITE_PRELUDE}\ntemplate<class T> int g(T) {{ return is_base<A, T>::value ? 1 : 2; }}\nint r1 = f(B{{}});\nint r2 = g(B{{}});\n"
+    );
+    let fm = collect_key_memberships_by_header("vi_fn_use", &fn_use);
+    let vi_fn = fm.iter().find(|(k, _, _)| *k == SubstKind::VarInit).expect("VarInit key");
+    assert_ne!(vi_fn.2, KeyOutcomeMembership::EvidenceOnly);
+
+    // Explicit instantiation trigger with no reference after failed SFINAE attempt -> never EvidenceOnly.
+    let expl_src = format!(
+        "{USE_SITE_PRELUDE}\ntemplate<class T> struct S {{ static const bool v; }};\ntemplate<class T> const bool S<T>::v = __is_base_of(A, T);\ntemplate<class T, class = enable_if_t<S<T>::v>> int s(T);\nint s(...);\nint r = s(B{{}});\ntemplate struct S<B>;\n"
+    );
+    let em = collect_key_memberships_by_header("vi_expl_inst", &expl_src);
+    let vi_s = em
+        .iter()
+        .find(|(k, h, _)| *k == SubstKind::VarInit && h.contains("S::v"))
+        .expect("VarInit key for S::v");
+    assert_ne!(
+        vi_s.2,
+        KeyOutcomeMembership::EvidenceOnly,
+        "explicit instantiation trigger with no reference must never leave S<B>::v EvidenceOnly"
+    );
+}
+
+/// Pins `ConstexprBody` use-site placement: attempt-only reads `EvidenceOnly`,
+/// and attempt + real `static_assert` matches in both orders and never reads
+/// `EvidenceOnly`.
+#[test]
+fn outcome_membership_constexpr_body_use_site_order_independence() {
+    let hdr = format!(
+        "{USE_SITE_PRELUDE}\nstruct HasT {{ using type = int; }};\ntemplate<class T> constexpr int cf() {{ return __is_same(T, int) ? 0 : 4; }}\ntemplate<class T, int N = cf<T>(), class = enable_if_t<N == 0>> int k(T);\nint k(...);\n"
+    );
+    let only = format!("{hdr}\nint r = k(HasT{{}});\n");
+    let order_a = format!("{hdr}\nint r = k(HasT{{}});\nstatic_assert(cf<HasT>() == 4);\n");
+    let order_b = format!("{hdr}\nstatic_assert(cf<HasT>() == 4);\nint r = k(HasT{{}});\n");
+
+    let m_only = collect_key_memberships_by_header("ce_only", &only);
+    let ce_only =
+        m_only.iter().find(|(k, _, _)| *k == SubstKind::ConstexprBody).expect("ConstexprBody key");
+    assert_eq!(ce_only.2, KeyOutcomeMembership::EvidenceOnly);
+
+    let ma = collect_key_memberships_by_header("ce_a", &order_a);
+    let mb = collect_key_memberships_by_header("ce_b", &order_b);
+    assert_eq!(ma, mb, "ConstexprBody memberships must match in both orders");
+    let ce_a = ma.iter().find(|(k, _, _)| *k == SubstKind::ConstexprBody).expect("ConstexprBody");
+    assert_ne!(ce_a.2, KeyOutcomeMembership::EvidenceOnly);
+}
+
+/// Pins `BaseClause` completion and ADL-only base-read placement: attempt-only
+/// reads `EvidenceOnly`, real completion matches in both orders and never reads
+/// `EvidenceOnly`, and ADL walking bases of a warmed complete class never
+/// leaves its `BaseClause` `EvidenceOnly`.
+#[test]
+fn outcome_membership_base_clause_completion_and_adl_order_independence() {
+    let only = format!("{USE_SITE_PRELUDE}\nint r = q(1);\n");
+    let order_a = format!("{USE_SITE_PRELUDE}\nint r = q(1);\nD<int> d;\n");
+    let order_b = format!("{USE_SITE_PRELUDE}\nD<int> d;\nint r = q(1);\n");
+
+    let m_only = collect_key_memberships_by_header("bc_only", &only);
+    let bc_only = m_only
+        .iter()
+        .find(|(k, h, _)| *k == SubstKind::BaseClause && h.contains(":D@"))
+        .expect("BaseClause key for D<int>");
+    assert_eq!(bc_only.2, KeyOutcomeMembership::EvidenceOnly);
+
+    let ma = collect_key_memberships_by_header("bc_a", &order_a);
+    let mb = collect_key_memberships_by_header("bc_b", &order_b);
+    assert_eq!(ma, mb, "BaseClause memberships must match in both orders");
+    let bc_a = ma
+        .iter()
+        .find(|(k, h, _)| *k == SubstKind::BaseClause && h.contains(":D@"))
+        .expect("BaseClause key for D<int>");
+    assert_ne!(bc_a.2, KeyOutcomeMembership::EvidenceOnly);
+
+    // ADL-only base read of a class warmed inside a failed SFINAE attempt.
+    let adl_src = format!(
+        "{USE_SITE_PRELUDE}\nnamespace n {{ template<class T, bool V> struct Tg {{ friend int adl(Tg*) {{ return 0; }} }}; }}\ntemplate<class T> struct E : n::Tg<Id<T>, __is_base_of(A, T)> {{}};\ntemplate<class T, class = enable_if_t<sizeof(E<T>) == 0>> int w(T);\nint w(...);\nint r = w(1);\nE<int>* p = nullptr;\nint s = adl(p);\n"
+    );
+    let madl = collect_key_memberships_by_header("bc_adl", &adl_src);
+    let bc_e = madl
+        .iter()
+        .find(|(k, h, _)| *k == SubstKind::BaseClause && h.contains(":E@"))
+        .expect("BaseClause key for E<int>");
+    assert_ne!(
+        bc_e.2,
+        KeyOutcomeMembership::EvidenceOnly,
+        "ADL walking bases of E<int> must never leave base-clause:E<int> EvidenceOnly"
+    );
+}
+
+/// Pins function-specialization signature key replay on memo hits across:
+/// - warmed inside a failed SFINAE attempt then called for real (order A == order B,
+///   `InOutcome` with a `Produced` `Written` owner),
+/// - attempt-only (`EvidenceOnly`),
+/// - losing overload candidate first then winning explicit-arg call (`InOutcome`,
+///   and `EvidenceOnly` without the winning call),
+/// - second reach only inside another failed SFINAE attempt (`EvidenceOnly`).
+#[test]
+fn outcome_membership_fn_spec_memo_replay_order_independence() {
+    let prelude = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template<class T> struct Wrap { using type = T; };
+template<class T> using Id = typename Wrap<T>::type;
+template<class T> Id<T> h(T);
+template<class T> auto g(T t) -> decltype(h(t), enable_if_t<sizeof(T) == 1, int>());
+int g(...);
+";
+    let order_a = format!("{prelude}\nint r1 = g(1);\nint r2 = h(2);\n");
+    let order_b = format!("{prelude}\nint r2 = h(2);\nint r1 = g(1);\n");
+    let only = format!("{prelude}\nint r1 = g(1);\n");
+
+    let check_id_alias = |tag: &str, src: &str| {
+        parse_with_keys(tag, src, |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let (id, _) = wr
+                .subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Alias
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "Id")
+                })
+                .expect("expected Alias key Id<int>");
+            let has_written_prod = idx.key_owners(id).iter().any(|&(o, r)| {
+                matches!(o, SubstKeyOwner::Place(SelectionPlace::Written(_)))
+                    && r == DelegationRole::Produced
+            });
+            (idx.key_membership(id), has_written_prod)
+        })
+    };
+
+    let (mem_a, wp_a) = check_id_alias("fn_memo_a", &order_a);
+    let (mem_b, wp_b) = check_id_alias("fn_memo_b", &order_b);
+    assert_eq!(mem_a, KeyOutcomeMembership::InOutcome);
+    assert_eq!(mem_b, KeyOutcomeMembership::InOutcome);
+    assert!(wp_a, "order A must attach alias:Id<int> to a Produced Written place from h(2)");
+    assert!(wp_b, "order B must attach alias:Id<int> to a Produced Written place from h(2)");
+
+    let (mem_only, _) = check_id_alias("fn_memo_only", &only);
+    assert_eq!(
+        mem_only,
+        KeyOutcomeMembership::EvidenceOnly,
+        "without h(2), alias:Id<int> warmed only inside failing g(1) must be EvidenceOnly"
+    );
+
+    // First deduced for a candidate that loses a plain call, then wins a real call.
+    let lose_hdr = r"
+template<class T> struct Wrap { using type = T; };
+template<class T> using Id = typename Wrap<T>::type;
+template<class T> Id<T> pick(T, long);
+int pick(int, long);
+";
+    let lose_only = format!("{lose_hdr}\nint a = pick(1, 1);\n");
+    let lose_then_win = format!("{lose_hdr}\nint a = pick(1, 1);\nint b = pick<int>(2, 2L);\n");
+    assert_eq!(
+        check_id_alias("fn_memo_lose_only", &lose_only).0,
+        KeyOutcomeMembership::EvidenceOnly
+    );
+    let (mem_win, wp_win) = check_id_alias("fn_memo_lose_win", &lose_then_win);
+    assert_eq!(mem_win, KeyOutcomeMembership::InOutcome);
+    assert!(wp_win, "winning call hitting memoized pick<int> must attach a Produced Written place");
+
+    // Second reach of h<int> only inside another failed SFINAE attempt -> stays EvidenceOnly.
+    let two_failed = format!(
+        "{prelude}\ntemplate<class T> auto g2(T t) -> decltype(h(t), enable_if_t<sizeof(T) == 2, int>());\nint g2(...);\nint r1 = g(1);\nint r2 = g2(1);\n"
+    );
+    assert_eq!(
+        check_id_alias("fn_memo_two_failed", &two_failed).0,
+        KeyOutcomeMembership::EvidenceOnly,
+        "second reach inside another failed attempt must leave alias:Id<int> EvidenceOnly"
+    );
+}
+
+/// Pins cross-TU PCH snapshot (`-include-pch`) and C++20 module image
+/// (`-fkiln-bmi-image` / `-fmodule-file`) parity when a failed SFINAE attempt
+/// warms `VarInit`, `BaseClause`, and a memoized function specialization
+/// signature (`alias:Id<int>`) in the PCH/module and the real use runs in the
+/// main translation unit.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "exercises PCH and BMI cross-TU promotion for VarInit, BaseClause, and fn_sig_keys"
+)]
+fn outcome_membership_pch_and_bmi_cross_tu_use_site_promotion() {
+    let dir = scratch("pch_bmi_cross_tu_promo");
+    let hdr = dir.join("pre.h");
+    let pch = dir.join("pre.pch");
+    let main_pch = dir.join("main_pch.cpp");
+    let mod_path = dir.join("m.cppm");
+    let pcm = dir.join("m.pcm");
+
+    let shared_decls = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template<class T> struct Wrap { using type = T; };
+template<class T> using Id = typename Wrap<T>::type;
+template<class A, class B> struct is_base {
+  static constexpr bool value = __is_base_of(A, B);
+};
+struct A {};
+struct B {};
+template<class T, class = enable_if_t<is_base<A, T>::value>> int f(T);
+int f(...);
+template<class T, bool V> struct Tag {};
+template<class T> struct D : Tag<Id<T>, __is_base_of(A, T)> {};
+template<class T, class = enable_if_t<sizeof(D<T>) == 0>> int q(T);
+int q(...);
+template<class T> Id<T> h(T);
+template<class T> auto g(T t) -> decltype(h(t), enable_if_t<sizeof(T) == 1, int>());
+int g(...);
+inline int warmed_f = f(B{});
+inline int warmed_q = q(1);
+inline int warmed_g = g(1);
+";
+    let main_body = r"
+static_assert(!is_base<A, B>::value);
+D<int> real_d;
+int real_h = h(2);
+";
+
+    fs::write(&hdr, shared_decls).unwrap();
+    fs::write(&main_pch, main_body).unwrap();
+    let mod_src = format!("export module m;\nexport {{\n{shared_decls}\n}}\n");
+    fs::write(&mod_path, &mod_src).unwrap();
+
+    // Build PCH snapshot.
+    let build_pch = Command::new(kiln_bin())
+        .args([
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            hdr.to_str().unwrap(),
+            "-o",
+            pch.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        build_pch.status.success(),
+        "PCH build failed:\n{}",
+        String::from_utf8_lossy(&build_pch.stderr)
+    );
+
+    // Precompile C++20 module interface BMI image.
+    let build_bmi = Command::new(kiln_bin())
+        .args([
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            mod_path.to_str().unwrap(),
+            "-o",
+            pcm.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        build_bmi.status.success(),
+        "BMI precompile failed:\n{}",
+        String::from_utf8_lossy(&build_bmi.stderr)
+    );
+
+    let assert_promoted = |ast: &kiln_ast::Ast, label: &str| {
+        let wr = &ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let find_key = |kind: SubstKind, name: &str| {
+            wr.subst_keys()
+                .find(|(_, k)| {
+                    k.kind == kind
+                        && ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(ast.symbols()) == name)
+                })
+                .map_or_else(|| panic!("{label}: missing {kind:?} key `{name}`"), |(id, _)| id)
+        };
+        let vi = find_key(SubstKind::VarInit, "value");
+        let bc = find_key(SubstKind::BaseClause, "D");
+        let id_alias = find_key(SubstKind::Alias, "Id");
+        assert_ne!(
+            idx.key_membership(vi),
+            KeyOutcomeMembership::EvidenceOnly,
+            "{label}: VarInit must never read EvidenceOnly after real static_assert use"
+        );
+        assert_eq!(
+            idx.key_membership(bc),
+            KeyOutcomeMembership::InOutcome,
+            "{label}: BaseClause must promote to InOutcome"
+        );
+        assert_eq!(
+            idx.key_membership(id_alias),
+            KeyOutcomeMembership::InOutcome,
+            "{label}: fn-spec memo alias:Id<int> must promote to InOutcome"
+        );
+        idx.key_membership(vi)
+    };
+
+    // 1. PCH consumer: `-include-pch` dump matches `-include` byte-for-byte
+    //    (proving all three keys link to the main-file Written places after
+    //    snapshot restore), and WrittenRefsSection round-trip preserves
+    //    `fn_sig_keys` and all three memberships identically.
+    let inc_dump = run_pch_dump_cli(&hdr, &pch, &main_pch, false);
+    let pch_dump = run_pch_dump_cli(&hdr, &pch, &main_pch, true);
+    assert_eq!(inc_dump, pch_dump, "PCH consumer dump must match -include byte-for-byte");
+    let textual_vi_mem = parse_with_keys_args(
+        "cross_tu_pch_rt",
+        main_body,
+        &["-include".to_owned(), hdr.to_str().unwrap().to_owned()],
+        |fe| {
+            let m = assert_promoted(fe.ast, "textual -include");
+            assert!(
+                !fe.ast.written_refs.sorted_fn_sig_keys().is_empty(),
+                "h<int> must record fn_sig_keys"
+            );
+            let ast_bytes = kiln_snap::to_bytes(fe.ast);
+            let mut w = kiln_snap::Writer::new();
+            fe.ast.put_written_refs(&mut w);
+            let ref_bytes = w.into_bytes();
+            let mut restored: kiln_ast::Ast =
+                kiln_snap::from_bytes(&ast_bytes).expect("Ast snapshot decode");
+            let mut rd = kiln_snap::Reader::new(&ref_bytes);
+            restored
+                .get_written_refs(&mut rd, (true, true), 0)
+                .expect("WrittenRefsSection restore");
+            assert_eq!(
+                fe.ast.written_refs.sorted_fn_sig_keys(),
+                restored.written_refs.sorted_fn_sig_keys(),
+                "PCH WrittenRefsSection must preserve fn_sig_keys"
+            );
+            let m_rt = assert_promoted(&restored, "PCH WrittenRefsSection");
+            assert_eq!(m, m_rt, "PCH WrittenRefsSection must preserve VarInit membership");
+            m
+        },
+    );
+
+    // 2. C++20 module BMI consumer.
+    let bmi_main = format!("import m;\n{main_body}");
+    parse_with_keys_args(
+        "cross_tu_bmi",
+        &bmi_main,
+        &["-fkiln-bmi-image".to_owned(), format!("-fmodule-file=m={}", pcm.to_str().unwrap())],
+        |fe| {
+            let m_bmi = assert_promoted(fe.ast, "BMI");
+            assert_eq!(m_bmi, textual_vi_mem, "BMI consumer must match textual VarInit membership");
+        },
+    );
 }

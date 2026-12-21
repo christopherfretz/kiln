@@ -181,6 +181,9 @@ keys  key=partial:ref@28:27<Meta3 ()> place=written:expr@62:36
 keys  key=partial:ref@28:27<Meta3 ()> discarded-only=candidate:e::begin(ref<Meta3 ()>)@60:5 for=written:expr@62:36@62:33
 keys  key=partial:ref@28:27<Meta3 ()> root[0]=Meta3 ()
 keys  key=partial:ref@28:27<Str ()> rows=0 unaccounted=0 cert=1
+keys  key=partial:ref@28:27<Str ()> place=subst:deduce:ref<Meta ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Meta ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Meta>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
+keys  key=partial:ref@28:27<Str ()> place=subst:deduce:ref<Meta2 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Meta2 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Meta2>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
+keys  key=partial:ref@28:27<Str ()> place=subst:deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
 keys  key=partial:ref@28:27<Str ()> place=written:expr@42:35
 keys  key=partial:ref@28:27<Str ()> place=written:expr@53:36
 keys  key=partial:ref@28:27<Str ()> place=written:expr@62:36

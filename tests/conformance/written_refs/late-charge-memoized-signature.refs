@@ -289,7 +289,8 @@ keys  key=base-clause:and_@22:27<o::Tag> place=written:expr@34:22
 keys  key=base-clause:and_@22:27<o::Tag> root[0]=decltype(and_fn<o::Tag>(0))
 keys  key=base-clause:and_@22:27<t::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<t::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><t::Tag>#signature/e1
-keys  key=base-clause:and_@22:27<t::Tag> place=unplaced reason=unswept:hook
+keys  key=base-clause:and_@22:27<t::Tag> place=spec:expr@68:41 in=U_t@68:26
+keys  key=base-clause:and_@22:27<t::Tag> place=written:expr@65:22
 keys  key=base-clause:and_@22:27<t::Tag> root[0]=decltype(and_fn<t::Tag>(0))
 keys  key=base-clause:and_@22:27<v::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<v::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><v::Tag>#signature/e1
