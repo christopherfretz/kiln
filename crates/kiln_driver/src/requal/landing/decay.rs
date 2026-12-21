@@ -3,8 +3,9 @@
 //! a different overload, or a constant-expression observer.
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D};
-use kiln_ast::expr::{CastKind, ExprKind as E, StringKind, TraitKind};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D, TemplLinkKind};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprKind as E, StringKind, TraitKind};
+use kiln_ast::ids::{LambdaId, ListId};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
 use kiln_ast::types::{BuiltinType, TypeView};
 use kiln_ast::{Ast, DeclId, ExprId, StmtId};
@@ -14,13 +15,21 @@ use super::RequalSession;
 mod stream;
 
 /// What the receiving expression proves about a stringized token.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StringizedKind {
     /// Direct runtime pointer decay under WP-5379 D1, D2 or D3.
     Decays,
     /// The expression observes the array type or bound.
     LengthObserved,
-    /// No proof, including a missing or ambiguous expression.
+    /// In a template pattern (a holder that is itself a template pattern), the
+    /// literal is only a direct argument of a call whose resolution is deferred
+    /// to instantiation. Proves only that the pattern holds no observer; every
+    /// instantiation must be judged on its own. Never answered for a
+    /// non-pattern holder.
+    Deferred,
+    /// No proof, including a literal not in the queried holder, a missing or
+    /// ambiguous expression, or an unproved call shape.
     Unknown,
 }
 
@@ -34,24 +43,617 @@ pub fn stringized_literal_kind(session: &RequalSession<'_, '_>, at: Loc) -> Stri
     let Some(Some(site)) = index.sites.get(&at) else { return StringizedKind::Unknown };
     match *site {
         Use::Bound => StringizedKind::LengthObserved,
-        Use::Argument(call, i) => {
-            let ok = match ast.exprs.get(call).kind() {
-                E::CXXOperatorCallExpr => i == 1 && stream::accepts(ast, session.sm, call),
-                E::CallExpr => free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true)),
-                E::CXXTemporaryObjectExpr | E::CXXConstructExpr => {
-                    constructor(ast, call).is_some_and(|d| parameter(ast, d, i, false))
-                }
-                _ => false,
-            };
-            if ok { StringizedKind::Decays } else { StringizedKind::Unknown }
-        }
+        Use::Argument(call, i) => classify_argument(ast, session.sm, call, i),
     }
+}
+
+/// Classify `literal` within a single enclosing function-like `holder`
+/// (WP-5503): an ordinary function, a template pattern, a concrete
+/// specialization, an explicit specialization, or a lambda call operator
+/// (or an enclosing function lexically containing that lambda).
+///
+/// Unlike [`stringized_literal_kind`], this judges pattern and each
+/// instantiation apart even when they share one `StringLiteral` `ExprId`.
+/// [`StringizedKind::Deferred`] is answered only when `holder` itself is a
+/// template pattern and proves only that the pattern holds no observer; a
+/// non-pattern holder that reaches `literal` only through a generic lambda's
+/// call-operator pattern answers [`StringizedKind::Unknown`].
+/// [`StringizedKind::Unknown`] covers both a literal absent from `holder` and
+/// one present with no proof; this query does not enumerate holders, so a
+/// caller must judge the pattern and every instantiation or lambda
+/// specialization it finds on its own.
+pub fn stringized_literal_kind_in(
+    session: &RequalSession<'_, '_>,
+    holder: DeclId,
+    literal: ExprId,
+) -> StringizedKind {
+    let ast = session.ast;
+    if u32::try_from(ast.decls.len()).is_ok_and(|n| holder.index() > n)
+        || u32::try_from(ast.exprs.len()).is_ok_and(|n| literal.index() > n)
+    {
+        return StringizedKind::Unknown;
+    }
+    if ast.exprs.get(literal).kind() != E::StringLiteral {
+        return StringizedKind::Unknown;
+    }
+    let Some(def) = normalize_function_holder(ast, holder) else {
+        return StringizedKind::Unknown;
+    };
+    let Some(root_mode) = ensure_holder_index(session, def) else {
+        return StringizedKind::Unknown;
+    };
+    let root_is_pattern =
+        matches!(root_mode, HolderMode::PatternRuntime | HolderMode::PatternLambda);
+    let mut visited_holders = HashSet::new();
+    let mut hits = Vec::new();
+    collect_holder_hits(session, def, literal, &mut visited_holders, &mut hits);
+    if hits.contains(&StringizedKind::LengthObserved) {
+        return StringizedKind::LengthObserved;
+    }
+    match hits.as_slice() {
+        [StringizedKind::Deferred] if !root_is_pattern => StringizedKind::Unknown,
+        [only] => *only,
+        _ => StringizedKind::Unknown,
+    }
+}
+
+fn classify_argument(
+    ast: &Ast,
+    sm: &kiln_source::SourceManager,
+    call: ExprId,
+    i: usize,
+) -> StringizedKind {
+    let ok = match ast.exprs.get(call).kind() {
+        E::CXXOperatorCallExpr => i == 1 && stream::accepts(ast, sm, call),
+        E::CallExpr => free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true)),
+        E::CXXTemporaryObjectExpr | E::CXXConstructExpr => {
+            constructor(ast, call).is_some_and(|d| parameter(ast, d, i, false))
+        }
+        _ => false,
+    };
+    if ok { StringizedKind::Decays } else { StringizedKind::Unknown }
 }
 
 #[derive(Clone, Copy)]
 enum Use {
     Bound,
     Argument(ExprId, usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HolderMode {
+    ConcreteRuntime,
+    PatternRuntime,
+    ConcreteLambda,
+    PatternLambda,
+}
+
+#[derive(Clone, Copy)]
+enum HolderUse {
+    Bound,
+    Argument(ExprId, usize),
+    Deferred,
+    Ambiguous,
+}
+
+pub(super) struct HolderIndex {
+    mode: HolderMode,
+    own_uses: HashMap<ExprId, HolderUse>,
+    child_lambdas: Vec<DeclId>,
+}
+
+fn is_function_holder_kind(k: D) -> bool {
+    matches!(
+        k,
+        D::Function | D::CXXMethod | D::CXXConstructor | D::CXXDestructor | D::CXXConversion
+    )
+}
+
+fn normalize_function_holder(ast: &Ast, holder: DeclId) -> Option<DeclId> {
+    if !is_function_holder_kind(ast.decls.get(holder).kind()) {
+        return None;
+    }
+    ast.redecls_of(holder).find(|&r| ast.decls.function(r).is_some_and(|f| f.body.is_some()))
+}
+
+fn is_disallowed_non_lambda_fn(ast: &Ast, d: DeclId) -> bool {
+    ast.redecls_of(d).any(|r| {
+        ast.decls.get(r).has(DeclFlags::INVALID)
+            || ast.decls.function(r).is_some_and(|f| {
+                f.spec.constexpr_kind() != ConstexprKind::None
+                    || f.spec.is_immediate()
+                    // Defensive: sema does not currently set FnSpec's immediate-escalating bit,
+                    // though module image restore preserves it.
+                    || f.spec.immediate_escalating()
+            })
+    })
+}
+
+fn classify_holder(session: &RequalSession<'_, '_>, def: DeclId) -> Option<HolderMode> {
+    let ast = session.ast;
+    let f = ast.decls.function(def)?;
+    f.body?;
+    let is_own_pattern = matches!(
+        f.templ.get(),
+        Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
+    );
+
+    if let Some(lam_id) = ast.call_op_lambda(def) {
+        if ast.decls.get(def).has(DeclFlags::INVALID)
+            || f.spec.constexpr_kind() == ConstexprKind::Consteval
+            || f.spec.is_immediate()
+        {
+            return None;
+        }
+        let closure = ast.decls.get(def).ctx()?;
+        // Defensive: lambdas inside a requires-expression are already excluded from
+        // `child_lambdas` because neither `inspect` nor `find_lambdas_in_expr` enters
+        // `RequiresExpr`.
+        if ast
+            .decls
+            .get(closure)
+            .ctx()
+            .is_some_and(|c| ast.decls.get(c).kind() == D::RequiresExprBody)
+        {
+            return None;
+        }
+        let lexical_op = ast.exprs.lambdas.get(lam_id).call_op?;
+        let owner = ast.closure_owner(closure)?;
+        let owner_kind = ast.decls.get(owner).kind();
+        let owner_is_pattern = if is_function_holder_kind(owner_kind) {
+            let owner_def = normalize_function_holder(ast, owner)?;
+            let owner_mode = ensure_holder_index(session, owner_def)?;
+            let found = {
+                let map = session.landing.per_holder.borrow();
+                map.get(&owner_def)
+                    .is_some_and(|idx| idx.child_lambdas.contains(&ast.first(lexical_op)))
+            };
+            if !found {
+                return None;
+            }
+            matches!(owner_mode, HolderMode::PatternRuntime | HolderMode::PatternLambda)
+        } else if owner_kind == D::Var {
+            let v = ast.decls.var(owner)?;
+            if v.spec.is_constexpr() || ast.decls.get(owner).has(DeclFlags::INVALID) {
+                return None;
+            }
+            if !matches!(
+                ast.decls.get(owner).ctx().map(|c| ast.decls.get(c).kind()),
+                Some(D::TranslationUnit | D::Namespace | D::LinkageSpec | D::Export)
+            ) {
+                return None;
+            }
+            false
+        } else {
+            return None;
+        };
+        let is_pattern = is_own_pattern || owner_is_pattern;
+        return Some(if is_pattern {
+            HolderMode::PatternLambda
+        } else {
+            HolderMode::ConcreteLambda
+        });
+    }
+
+    if is_disallowed_non_lambda_fn(ast, def) {
+        return None;
+    }
+    let mut is_pattern = is_own_pattern;
+    let mut ctx = ast.decls.get(def).ctx();
+    while let Some(c) = ctx {
+        match ast.decls.get(c).kind() {
+            D::TranslationUnit => {
+                return Some(if is_pattern {
+                    HolderMode::PatternRuntime
+                } else {
+                    HolderMode::ConcreteRuntime
+                });
+            }
+            D::Namespace | D::LinkageSpec | D::Export => {}
+            D::CXXRecord
+            | D::ClassTemplateSpecialization
+            | D::ClassTemplatePartialSpecialization => {
+                let r = ast.decls.record(c)?;
+                if r.lambda.is_some() {
+                    return None;
+                }
+                if ast.decls.get(c).kind() == D::ClassTemplatePartialSpecialization
+                    || matches!(
+                        r.templ.get(),
+                        Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
+                    )
+                {
+                    is_pattern = true;
+                }
+            }
+            _ => return None,
+        }
+        ctx = ast.decls.get(c).ctx();
+    }
+    None
+}
+
+fn ensure_holder_index(session: &RequalSession<'_, '_>, def: DeclId) -> Option<HolderMode> {
+    if let Some(existing) = session.landing.per_holder.borrow().get(&def) {
+        return Some(existing.mode);
+    }
+    let mode = classify_holder(session, def)?;
+    let built = build_holder_index(session.ast, def, mode);
+    session.landing.per_holder.borrow_mut().insert(def, built);
+    Some(mode)
+}
+
+fn collect_holder_hits(
+    session: &RequalSession<'_, '_>,
+    def: DeclId,
+    literal: ExprId,
+    visited: &mut HashSet<DeclId>,
+    hits: &mut Vec<StringizedKind>,
+) {
+    if !visited.insert(def) {
+        return;
+    }
+    let Some(mode) = ensure_holder_index(session, def) else {
+        return;
+    };
+    let (own, children) = {
+        let map = session.landing.per_holder.borrow();
+        let idx = &map[&def];
+        (idx.own_uses.get(&literal).copied(), idx.child_lambdas.clone())
+    };
+    if let Some(u) = own {
+        let kind = match u {
+            HolderUse::Bound => StringizedKind::LengthObserved,
+            HolderUse::Deferred => {
+                if matches!(mode, HolderMode::PatternRuntime | HolderMode::PatternLambda) {
+                    StringizedKind::Deferred
+                } else {
+                    StringizedKind::Unknown
+                }
+            }
+            HolderUse::Argument(call, i) => {
+                if matches!(mode, HolderMode::ConcreteLambda | HolderMode::PatternLambda) {
+                    StringizedKind::Unknown
+                } else {
+                    classify_argument(session.ast, session.sm, call, i)
+                }
+            }
+            HolderUse::Ambiguous => StringizedKind::Unknown,
+        };
+        hits.push(kind);
+    }
+    for child in children {
+        if let Some(child_def) = normalize_function_holder(session.ast, child) {
+            collect_holder_hits(session, child_def, literal, visited, hits);
+        }
+    }
+}
+
+struct HolderWalker<'a> {
+    ast: &'a Ast,
+    in_pattern: bool,
+    own_uses: HashMap<ExprId, HolderUse>,
+    work: Vec<ExprId>,
+    lambda_roots: Vec<ExprId>,
+    child_lambdas: Vec<DeclId>,
+    seen_lambdas: HashSet<DeclId>,
+}
+
+impl<'a> HolderWalker<'a> {
+    fn new(ast: &'a Ast, in_pattern: bool) -> Self {
+        Self {
+            ast,
+            in_pattern,
+            own_uses: HashMap::new(),
+            work: Vec::new(),
+            lambda_roots: Vec::new(),
+            child_lambdas: Vec::new(),
+            seen_lambdas: HashSet::new(),
+        }
+    }
+
+    fn record_resolved_args(&mut self, call: ExprId, args: ListId) {
+        for (i, a) in self.ast.lists.iter::<ExprId>(args).enumerate() {
+            if let Some(lit) = decayed_literal(self.ast, a) {
+                record_holder_use(&mut self.own_uses, lit, HolderUse::Argument(call, i));
+            } else if let Some(lit) = literal(self.ast, a) {
+                record_holder_use(&mut self.own_uses, lit, HolderUse::Bound);
+            }
+        }
+    }
+
+    fn record_deferred_args(&mut self, args: ListId) {
+        for a in self.ast.lists.iter::<ExprId>(args) {
+            if let Some(lit) = ordinary_literal(self.ast, a) {
+                record_holder_use(&mut self.own_uses, lit, HolderUse::Deferred);
+            }
+        }
+    }
+
+    fn inspect(&mut self, e: ExprId) {
+        let ast = self.ast;
+        let x = &ast.exprs;
+        let explicit = x.get(e).kind() == E::CXXFunctionalCastExpr
+            && x.get(x.operand(e)).kind() == E::CXXConstructExpr
+            && !x.construct_info(x.operand(e)).list
+            && !x.construct_info(x.operand(e)).std_init_list;
+        let e = if explicit { x.operand(e) } else { e };
+        match x.get(e).kind() {
+            E::LambdaExpr => {
+                push_lambda_call_op(
+                    ast,
+                    e,
+                    &mut self.lambda_roots,
+                    &mut self.child_lambdas,
+                    &mut self.seen_lambdas,
+                );
+                return;
+            }
+            E::CallExpr if self.in_pattern && is_deferred_call(ast, e) => {
+                self.record_deferred_args(x.call_args(e));
+            }
+            E::CallExpr if direct_function(ast, e).is_some() => {
+                self.record_resolved_args(e, x.call_args(e));
+            }
+            E::CallExpr if is_lambda_callee(ast, e) => {
+                self.lambda_roots.push(x.callee(e));
+                return;
+            }
+            E::CXXMemberCallExpr => {
+                for a in ast.lists.iter::<ExprId>(x.call_args(e)) {
+                    if decayed_literal(ast, a).is_none()
+                        && let Some(lit) = literal(ast, a)
+                    {
+                        record_holder_use(&mut self.own_uses, lit, HolderUse::Bound);
+                    }
+                }
+            }
+            E::CXXOperatorCallExpr => self.record_resolved_args(e, x.call_args(e)),
+            E::CXXConstructExpr if explicit => self.record_resolved_args(e, x.construct_args(e)),
+            E::CXXTemporaryObjectExpr
+                if !x.construct_info(e).list && !x.construct_info(e).std_init_list =>
+            {
+                self.record_resolved_args(e, x.construct_args(e));
+            }
+            E::CXXUnresolvedConstructExpr if self.in_pattern && x.get(e).aux() == 0 => {
+                self.record_deferred_args(ListId::new(x.get(e).a()));
+            }
+            E::BinaryOperator if self.in_pattern && x.binary_op(e) == BinaryOp::Shl => {
+                let [lhs, rhs] = x.operands(e);
+                if x.get(lhs).is_type_dependent()
+                    && x.get(rhs).kind() == E::StringLiteral
+                    && x.string_kind(rhs) == StringKind::Ordinary
+                {
+                    record_holder_use(&mut self.own_uses, rhs, HolderUse::Deferred);
+                }
+            }
+            E::UnaryExprOrTypeTraitExpr if x.trait_kind(e) == TraitKind::SizeOf => {
+                if let Some(child) = x.first_child(e, &ast.lists)
+                    && let Some(lit) = literal(ast, child)
+                {
+                    record_holder_use(&mut self.own_uses, lit, HolderUse::Bound);
+                }
+                return;
+            }
+            E::ParenExpr
+            | E::ImplicitCastExpr
+            | E::ExprWithCleanups
+            | E::CXXBindTemporaryExpr
+            | E::MaterializeTemporaryExpr
+            | E::UnaryOperator
+            | E::BinaryOperator
+            | E::ConditionalOperator
+            | E::CStyleCastExpr
+            | E::CXXStaticCastExpr
+            | E::CXXFunctionalCastExpr
+            | E::MemberExpr => {}
+            E::CXXDependentScopeMemberExpr if self.in_pattern => {}
+            _ => return,
+        }
+        x.children_into(e, &ast.lists, &mut self.work);
+    }
+}
+
+fn build_holder_index(ast: &Ast, def: DeclId, mode: HolderMode) -> HolderIndex {
+    let body = ast.decls.function(def).and_then(|f| f.body).expect("holder has body");
+    let in_pattern = matches!(mode, HolderMode::PatternRuntime | HolderMode::PatternLambda);
+    let mut w = HolderWalker::new(ast, in_pattern);
+    statements_for_holder(ast, body, &mut w.work, &mut w.lambda_roots);
+
+    let mut visited = HashSet::new();
+    while let Some(e) = w.work.pop() {
+        if visited.insert(e) {
+            w.inspect(e);
+        }
+    }
+    let mut seen_lam_exprs = HashSet::new();
+    while let Some(e) = w.lambda_roots.pop() {
+        if seen_lam_exprs.insert(e) {
+            find_lambdas_in_expr(
+                ast,
+                e,
+                &mut w.lambda_roots,
+                &mut w.child_lambdas,
+                &mut w.seen_lambdas,
+            );
+        }
+    }
+    HolderIndex { mode, own_uses: w.own_uses, child_lambdas: w.child_lambdas }
+}
+
+fn record_holder_use(uses: &mut HashMap<ExprId, HolderUse>, lit: ExprId, u: HolderUse) {
+    uses.entry(lit)
+        .and_modify(|prev| {
+            *prev = if matches!(*prev, HolderUse::Bound) || matches!(u, HolderUse::Bound) {
+                HolderUse::Bound
+            } else {
+                HolderUse::Ambiguous
+            };
+        })
+        .or_insert(u);
+}
+
+fn statements_for_holder(
+    ast: &Ast,
+    body: StmtId,
+    roots: &mut Vec<ExprId>,
+    lambda_roots: &mut Vec<ExprId>,
+) {
+    let mut stack = vec![body];
+    let stmts = &ast.stmts;
+    while let Some(s) = stack.pop() {
+        match stmts.get(s).kind() {
+            S::CompoundStmt => stack.extend(ast.lists.iter::<StmtId>(stmts.compound_body(s))),
+            S::ExprStmt => roots.push(stmts.expr_stmt_expr(s)),
+            S::ReturnStmt => roots.extend(stmts.return_value(s)),
+            S::IfStmt if stmts.if_kind(s) == IfKind::Ordinary => {
+                let x = stmts.if_data(s);
+                roots.extend(x.cond);
+                stack.extend(x.then);
+                stack.extend(x.els);
+            }
+            S::SwitchStmt => stack.push(stmts.switch_data(s).body),
+            S::CaseStmt => stack.push(stmts.case_data(s).sub),
+            S::DefaultStmt => stack.push(stmts.default_sub(s)),
+            S::WhileStmt | S::ForStmt | S::DoStmt => {
+                let x = stmts.loop_data(s);
+                roots.extend(x.cond);
+                roots.extend(x.inc);
+                stack.extend(x.body);
+            }
+            // Do not walk DeclStmt as an expression root (T v(#x), auto& r = #x,
+            // char a[] = #x stay excluded), but discover runtime non-constexpr
+            // local lambdas such as `auto g = [](auto x) { ... };`.
+            S::DeclStmt => {
+                for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
+                    if let Some(v) = ast.decls.var(d)
+                        && !v.spec.is_constexpr()
+                        && let Some(init) = v.init
+                    {
+                        lambda_roots.push(init);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_lambda_call_op(
+    ast: &Ast,
+    e: ExprId,
+    lambda_roots: &mut Vec<ExprId>,
+    child_lambdas: &mut Vec<DeclId>,
+    seen_lambdas: &mut HashSet<DeclId>,
+) {
+    let lam = ast.exprs.lambdas.get(LambdaId::new(ast.exprs.get(e).a()));
+    if let Some(op) = lam.call_op {
+        let first = ast.first(op);
+        if seen_lambdas.insert(first) {
+            child_lambdas.push(first);
+        }
+    }
+    if let Some(inits) = lam.inits {
+        lambda_roots.extend(ast.lists.iter::<ExprId>(inits));
+    }
+}
+
+fn is_builtin_call(ast: &Ast, call: ExprId) -> bool {
+    let x = &ast.exprs;
+    let mut c = x.callee(call);
+    while matches!(x.get(c).kind(), E::ParenExpr | E::ImplicitCastExpr) {
+        c = x.operand(c);
+    }
+    if x.get(c).kind() == E::DeclRefExpr {
+        let d = x.decl(c);
+        return ast.decls.builtin_id(d).is_some() || ast.builtin_alias(d).is_some();
+    }
+    false
+}
+
+fn is_lambda_callee(ast: &Ast, call: ExprId) -> bool {
+    let x = &ast.exprs;
+    let mut c = x.callee(call);
+    while x.get(c).kind() == E::ParenExpr {
+        c = x.operand(c);
+    }
+    x.get(c).kind() == E::LambdaExpr
+}
+
+fn find_lambdas_in_expr(
+    ast: &Ast,
+    e: ExprId,
+    work: &mut Vec<ExprId>,
+    child_lambdas: &mut Vec<DeclId>,
+    seen_lambdas: &mut HashSet<DeclId>,
+) {
+    let x = &ast.exprs;
+    match x.get(e).kind() {
+        E::LambdaExpr => {
+            push_lambda_call_op(ast, e, work, child_lambdas, seen_lambdas);
+        }
+        E::CallExpr if is_builtin_call(ast, e) => {}
+        // Only descend through evaluated expression forms, never unevaluated
+        // operands, requirements, default args/inits, or constant expressions.
+        E::ParenExpr
+        | E::ImplicitCastExpr
+        | E::ExprWithCleanups
+        | E::CXXBindTemporaryExpr
+        | E::MaterializeTemporaryExpr
+        | E::UnaryOperator
+        | E::BinaryOperator
+        | E::ConditionalOperator
+        | E::CStyleCastExpr
+        | E::CXXStaticCastExpr
+        | E::CXXFunctionalCastExpr
+        | E::CallExpr
+        | E::CXXOperatorCallExpr
+        | E::CXXMemberCallExpr
+        | E::CXXConstructExpr
+        | E::CXXTemporaryObjectExpr
+        | E::CXXUnresolvedConstructExpr
+        | E::MemberExpr
+        | E::CXXDependentScopeMemberExpr
+        | E::InitListExpr => {
+            x.children_into(e, &ast.lists, work);
+        }
+        _ => {}
+    }
+}
+
+fn ordinary_literal(ast: &Ast, e: ExprId) -> Option<ExprId> {
+    let lit = literal(ast, e)?;
+    (ast.exprs.string_kind(lit) == StringKind::Ordinary).then_some(lit)
+}
+
+fn is_deferred_call(ast: &Ast, call: ExprId) -> bool {
+    let x = &ast.exprs;
+    let mut c = x.callee(call);
+    while x.get(c).kind() == E::ParenExpr {
+        c = x.operand(c);
+    }
+    let cn = x.get(c);
+    if cn.kind() == E::LambdaExpr {
+        return false;
+    }
+    if cn.kind() == E::DeclRefExpr {
+        let d = x.decl(c);
+        if ast.decls.builtin_id(d).is_some() || ast.builtin_alias(d).is_some() {
+            return false;
+        }
+    }
+    if x.get(call).is_type_dependent() || cn.is_type_dependent() {
+        return true;
+    }
+    if matches!(
+        cn.kind(),
+        E::UnresolvedLookupExpr | E::DependentScopeDeclRefExpr | E::CXXDependentScopeMemberExpr
+    ) {
+        return true;
+    }
+    // Defensive: sema already builds calls with a type-dependent argument as
+    // `QualType::DEPENDENT`, so `is_type_dependent()` above already holds today.
+    ast.lists.iter::<ExprId>(x.call_args(call)).any(|a| x.get(a).is_type_dependent())
 }
 
 pub(super) struct Index {
@@ -394,4 +996,29 @@ fn duplicate_delivery_never_inherits_the_first_literals_proof() {
     assert!(index.sites[&at].is_none());
     index.record(at, arg);
     assert!(index.sites[&at].is_none());
+}
+
+#[test]
+fn duplicate_holder_use_preserves_bound_and_otherwise_ambiguates() {
+    let lit = ExprId::new(7);
+    let mut uses = HashMap::new();
+    record_holder_use(&mut uses, lit, HolderUse::Deferred);
+    assert!(matches!(uses[&lit], HolderUse::Deferred));
+    record_holder_use(&mut uses, lit, HolderUse::Deferred);
+    assert!(matches!(uses[&lit], HolderUse::Ambiguous));
+
+    let mut bound_second = HashMap::new();
+    record_holder_use(&mut bound_second, lit, HolderUse::Deferred);
+    record_holder_use(&mut bound_second, lit, HolderUse::Bound);
+    assert!(matches!(bound_second[&lit], HolderUse::Bound));
+
+    let mut bound_first = HashMap::new();
+    record_holder_use(&mut bound_first, lit, HolderUse::Bound);
+    record_holder_use(&mut bound_first, lit, HolderUse::Deferred);
+    assert!(matches!(bound_first[&lit], HolderUse::Bound));
+
+    let mut dup_arg = HashMap::new();
+    record_holder_use(&mut dup_arg, lit, HolderUse::Argument(ExprId::new(1), 0));
+    record_holder_use(&mut dup_arg, lit, HolderUse::Argument(ExprId::new(2), 0));
+    assert!(matches!(dup_arg[&lit], HolderUse::Ambiguous));
 }

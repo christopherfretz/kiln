@@ -78,9 +78,10 @@ impl Sema<'_, '_> {
     /// the candidates added so far when templates were deferred, else
     /// every candidate after deducing the deferred templates.
     pub(crate) fn resolve_set(&mut self, set: &mut OverloadCandidateSet) -> OvlOutcome {
+        let enable_if_loc = self.cand_scratch.enable_if_loc;
         if !set.deferred.is_empty()
             && !set.no_perfect
-            && let Some(b) = self.perfect_viable(set)
+            && let Some(b) = self.with_enable_if_loc(Loc::INVALID, |s| s.perfect_viable(set))
         {
             let c = set.cand(b);
             if c.decl.is_some() && c.kind != CandidateKind::Surrogate && self.ovl_deleted(c.func())
@@ -88,14 +89,16 @@ impl Sema<'_, '_> {
                 // The deleted call's notes list every candidate, the
                 // deferred templates deduced for them (clang
                 // `CompleteCandidates` injects them).
-                self.inject_deferred(set);
+                self.with_enable_if_loc(enable_if_loc, |s| s.inject_deferred(set));
                 return OvlOutcome::Deleted(b);
             }
             return OvlOutcome::Success(b);
         }
-        self.inject_deferred(set);
-        self.order_template_candidates(set);
-        self.best_viable(set)
+        self.with_enable_if_loc(enable_if_loc, |s| s.inject_deferred(set));
+        self.with_enable_if_loc(Loc::INVALID, |s| {
+            s.order_template_candidates(set);
+            s.best_viable(set)
+        })
     }
 
     /// Deduces the deferred template candidates of `set`, appending them
