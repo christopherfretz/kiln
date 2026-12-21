@@ -2301,3 +2301,542 @@ int stay();
     );
     assert_unlogged_mutations_keep_answers(&dir, &v2, &p2, &[], run_once);
 }
+
+/// Hard-link aliases to a file the unit only IDENTIFIED without entering via
+/// active `__has_include` or `__has_include_next` receive that identified
+/// file's canonical path as `Found.identity` (spec/ast.md §4.3.1, WP-5509).
+#[test]
+fn hard_link_to_has_include_and_has_include_next_identified_header() {
+    // 1. Active `__has_include("q.h")` identifies q.h without entering it;
+    //    skipped `#include "p.h"` (hard link to q.h) records q.h's canonical path.
+    {
+        let dir = ScratchDir::new("has_include_alias");
+        let q_path = dir.write("q.h", "}\nnamespace inner {\n");
+        let p_path = dir.path().join("p.h");
+        std::fs::hard_link(&q_path, &p_path).expect("hard link p.h -> q.h");
+
+        let main_src = "\
+#if __has_include(\"q.h\")
+#endif
+#ifdef ALT
+#include \"p.h\"
+#endif
+int before_legacy();
+namespace legacy {
+int move();
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+        let argv = argv_cpp(&["-UALT", "main.cpp"]);
+
+        let run_once = || {
+            run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+                let q_fid = fe
+                    .sm
+                    .lookup_regular_file_id(Path::new("q.h"))
+                    .expect("q.h held by SourceManager after __has_include");
+                assert!(!fe.pp.was_entered(q_fid), "q.h must never be entered by __has_include");
+                let mf = fe.main_file.unwrap();
+                (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+            })
+            .unwrap()
+            .into_value()
+            .unwrap()
+        };
+
+        let (v, probes) = run_once();
+        assert!(
+            matches!(v, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+            "scope-changing body refuses placement: {v:?}"
+        );
+        assert_sorted_unique(&probes);
+        let q_canon = canon_str(&q_path);
+        let p_canon = canon_str(&p_path);
+        assert_ne!(q_canon, p_canon);
+        assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, &q_canon);
+        assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_once);
+    }
+
+    // 2. Active `__has_include_next("q.h")` from `-I dir1 -I dir2` identifies
+    //    `dir2/q.h` without entering it; skipped `#include "p.h"` (hard link)
+    //    records `dir2/q.h`'s canonical path.
+    {
+        let dir = ScratchDir::new("has_include_next_alias");
+        dir.write("dir1/q.h", "#if __has_include_next(\"q.h\")\n#endif\nint from_dir1();\n");
+        let q2_path = dir.write("dir2/q.h", "}\nnamespace inner {\n");
+        let p_path = dir.path().join("p.h");
+        std::fs::hard_link(&q2_path, &p_path).expect("hard link p.h -> dir2/q.h");
+
+        let main_src = "\
+#include <q.h>
+#ifdef ALT
+#include \"p.h\"
+#endif
+namespace legacy {
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+        let argv = argv_cpp(&["-UALT", "-I", "dir1", "-I", "dir2", "main.cpp"]);
+
+        let run_once = || {
+            run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+                let mf = fe.main_file.unwrap();
+                (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+            })
+            .unwrap()
+            .into_value()
+            .unwrap()
+        };
+
+        let (v, probes) = run_once();
+        assert!(
+            matches!(v, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+            "scope-changing body refuses placement: {v:?}"
+        );
+        assert_sorted_unique(&probes);
+        let q2_canon = canon_str(&q2_path);
+        assert_ne!(q2_canon, canon_str(&p_path));
+        assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, &q2_canon);
+        assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_once);
+    }
+}
+
+/// Hard-link aliases to files identified by `#embed`, by parse-time skipped-include
+/// resolution (`pp_record_resolve_skipped = true`), and files named only in a
+/// skipped arm (not identified when `pp_record_resolve_skipped = false`, nor
+/// inside `#if 0` `__has_include` under either setting; WP-5509).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins embed, resolve_skipped on/off, and skipped-arm #if 0 controls together"
+)]
+fn hard_link_to_embed_parse_time_skipped_resolution_and_skipped_arm_controls() {
+    // 1. Active `#embed "q.h"` with `pp_record = true` identifies `q.h` without
+    //    entering it; skipped `#include "p.h"` (hard link) records `q.h`'s canonical path.
+    {
+        let dir = ScratchDir::new("embed_alias");
+        let q_path = dir.write("q.h", "}\nnamespace inner {\n");
+        let p_path = dir.path().join("p.h");
+        std::fs::hard_link(&q_path, &p_path).expect("hard link p.h -> q.h");
+
+        let main_src = "\
+constexpr unsigned char emb[] = {
+#embed \"q.h\"
+};
+#ifdef ALT
+#include \"p.h\"
+#endif
+namespace legacy {
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+        let argv = argv_cpp(&["-UALT", "main.cpp"]);
+
+        let run_once = || {
+            run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+                let q_fid = fe
+                    .sm
+                    .lookup_regular_file_id(Path::new("q.h"))
+                    .expect("q.h identified by #embed");
+                assert!(!fe.sm.is_loaded(q_fid), "#embed must keep q.h identify-only (unloaded)");
+                assert!(!fe.pp.was_entered(q_fid), "#embed must not enter q.h");
+                let mf = fe.main_file.unwrap();
+                (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+            })
+            .unwrap()
+            .into_value()
+            .unwrap()
+        };
+
+        let (v, probes) = run_once();
+        assert!(
+            matches!(v, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+            "scope-changing body refuses placement: {v:?}"
+        );
+        assert_sorted_unique(&probes);
+        let q_canon = canon_str(&q_path);
+        assert_ne!(q_canon, canon_str(&p_path));
+        assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, &q_canon);
+        assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_once);
+    }
+
+    // 2. Parse-time skipped-include resolution (`pp_record_resolve_skipped = true` vs `false`):
+    //    `#ifdef ALT1` `#include "q.h"` precedes `#ifdef ALT2` `#include "p.h"` (hard link).
+    //    With `resolve_skipped = true`, `q.h` is identified during preprocessing, so probing
+    //    `p.h` records `canon(q.h)`. With `resolve_skipped = false`, `q.h` is never identified,
+    //    so probing `p.h` records `canon(p.h)`.
+    {
+        let dir = ScratchDir::new("resolve_skipped_alias");
+        let q_path = dir.write("q.h", "int inert();\n");
+        let p_path = dir.path().join("p.h");
+        std::fs::hard_link(&q_path, &p_path).expect("hard link p.h -> q.h");
+
+        let main_src = "\
+#ifdef ALT1
+#include \"q.h\"
+#endif
+namespace first_ns {
+int stay1();
+}
+#ifdef ALT2
+#include \"p.h\"
+#endif
+namespace second_ns {
+int stay2();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset2 = u32::try_from(main_src.find("int stay2();").unwrap()).unwrap();
+        let argv = argv_cpp(&["-UALT1", "-UALT2", "main.cpp"]);
+        let q_canon = canon_str(&q_path);
+        let p_canon = canon_str(&p_path);
+        assert_ne!(q_canon, p_canon);
+
+        for (resolve_skipped, expected_id) in [(true, q_canon.as_str()), (false, p_canon.as_str())]
+        {
+            let run_once = || {
+                let mut opts = base_options(dir.path(), resolve_skipped);
+                opts.record_lookups = false;
+                run_front_end("kiln++", &argv, opts, |fe| {
+                    let mf = fe.main_file.unwrap();
+                    (fe.placement_admissible(mf, offset2), fe.skipped_probes().unwrap())
+                })
+                .unwrap()
+                .into_value()
+                .unwrap()
+            };
+
+            let (v, probes) = run_once();
+            assert!(
+                v.is_ok(),
+                "inert header keeps placement admissible (resolve_skipped={resolve_skipped}): {v:?}"
+            );
+            assert_sorted_unique(&probes);
+            assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, expected_id);
+            assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_once);
+        }
+    }
+
+    // 3. `__has_include("q.h")` inside a skipped `#if 0` arm is never evaluated
+    //    and never identifies `q.h`, whether `pp_record_resolve_skipped` is false or true:
+    //    probing hard-link alias `p.h` records `canon(p.h)`.
+    {
+        let dir = ScratchDir::new("skipped_has_include_not_identified");
+        let q_path = dir.write("q.h", "}\nnamespace inner {\n");
+        let p_path = dir.path().join("p.h");
+        std::fs::hard_link(&q_path, &p_path).expect("hard link p.h -> q.h");
+
+        let main_src = "\
+#if 0
+#if __has_include(\"q.h\")
+#endif
+#endif
+#ifdef ALT
+#include \"p.h\"
+#endif
+namespace legacy {
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+        let argv = argv_cpp(&["-UALT", "main.cpp"]);
+        let p_canon = canon_str(&p_path);
+
+        for resolve_skipped in [false, true] {
+            let run_once = || {
+                let mut opts = base_options(dir.path(), resolve_skipped);
+                opts.record_lookups = false;
+                run_front_end("kiln++", &argv, opts, |fe| {
+                    let mf = fe.main_file.unwrap();
+                    (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+                })
+                .unwrap()
+                .into_value()
+                .unwrap()
+            };
+
+            let (v, probes) = run_once();
+            assert!(
+                matches!(v, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+                "scope-changing body refuses placement: {v:?}"
+            );
+            assert_sorted_unique(&probes);
+            assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, &p_canon);
+            assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_once);
+        }
+    }
+}
+
+/// Under an active `Overlay`, `OverlaySkippedFs::probe_file` matches
+/// `RealSkippedFs::probe_file`: a hard link to an on-disk header identified by
+/// `__has_include` records the identified header's canonical path (WP-5509).
+#[test]
+fn hard_link_to_identified_header_under_overlay() {
+    let dir = ScratchDir::new("overlay_identified_alias");
+    let q_path = dir.write("q.h", "}\nnamespace inner {\n");
+    let p_path = dir.path().join("p.h");
+    std::fs::hard_link(&q_path, &p_path).expect("hard link p.h -> q.h");
+    let unrelated = dir.write("unrelated.h", "int orig();\n");
+
+    let main_src = "\
+#if __has_include(\"q.h\")
+#endif
+#ifdef ALT
+#include \"p.h\"
+#endif
+namespace legacy {
+int stay();
+}
+";
+    dir.write("main.cpp", main_src);
+    let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+
+    let mut overlay = Overlay::new();
+    overlay
+        .replace(&unrelated, Arc::from(b"int overlaid();\n".as_slice()))
+        .expect("overlay replace");
+    let overlay = Arc::new(overlay);
+    let argv = argv_cpp(&["-UALT", "main.cpp"]);
+
+    let run_once = || {
+        let mut opts = no_lookups_options(dir.path());
+        opts.overlay = Some(Arc::clone(&overlay));
+        run_front_end("kiln++", &argv, opts, |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (v, probes) = run_once();
+    assert!(
+        matches!(v, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+        "scope-changing body refuses placement under overlay: {v:?}"
+    );
+    assert_sorted_unique(&probes);
+    let q_canon = canon_str(&q_path);
+    assert_ne!(q_canon, canon_str(&p_path));
+    assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, &q_canon);
+    assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_once);
+}
+
+/// Hard-link aliases to a file entered via `-include` or carried as an
+/// identify-only entry in a restored PCH `SourceManager` snapshot both record
+/// the `SourceManager` entry's canonical path (WP-5509).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins -include and PCH snapshot identify-only alias cases"
+)]
+fn hard_link_to_forced_include_and_pch_identified_header() {
+    // 1. `-include q.h` enters `q.h` before `main.cpp`; skipped `#include "p.h"`
+    //    (hard link to `q.h`) records `canon(q.h)`.
+    {
+        let dir = ScratchDir::new("forced_include_alias");
+        let q_path = dir.write("q.h", "int forced_decl();\n");
+        let p_path = dir.path().join("p.h");
+        std::fs::hard_link(&q_path, &p_path).expect("hard link p.h -> q.h");
+
+        let main_src = "\
+#ifdef ALT
+#include \"p.h\"
+#endif
+namespace legacy {
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+        let argv = argv_cpp(&["-UALT", "-include", "q.h", "main.cpp"]);
+
+        let run_once = || {
+            run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+                let mf = fe.main_file.unwrap();
+                (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+            })
+            .unwrap()
+            .into_value()
+            .unwrap()
+        };
+
+        let (v, probes) = run_once();
+        assert!(v.is_ok(), "inert forced-include target stays admissible: {v:?}");
+        assert_sorted_unique(&probes);
+        let q_canon = canon_str(&q_path);
+        assert_ne!(q_canon, canon_str(&p_path));
+        assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, &q_canon);
+        assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_once);
+    }
+
+    // 2. PCH snapshot whose prefix only identified `q.h` via `__has_include("q.h")`:
+    //    restored consumer probing skipped `#include "p.h"` (hard link to `q.h`)
+    //    sees `canon(q.h)` from the restored `SourceManager`.
+    {
+        let dir = ScratchDir::new("pch_identified_alias");
+        let wd = WorkDir::at(dir.path()).expect("work dir");
+        let q_path = dir.write("q.h", "}\nnamespace inner {\n");
+        let p_path = dir.path().join("p.h");
+        std::fs::hard_link(&q_path, &p_path).expect("hard link p.h -> q.h");
+        dir.write("prefix.h", "#if __has_include(\"q.h\")\n#endif\nint from_prefix();\n");
+        let main_src = "\
+#ifdef ALT
+#include \"p.h\"
+#endif
+namespace legacy {
+int stay();
+}
+";
+        dir.write("main.cpp", main_src);
+        let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+
+        let sm1 = SourceManager::new();
+        sm1.set_work_dir(wd.clone());
+        let interner1 = Arc::new(Interner::new());
+        let engine1 = DiagEngine::new(&sm1, &DiagOptions::default(), MemorySink::new());
+        let mut po1 = PpOptions::new(Std::Cxx20);
+        po1.pp_record = true;
+        po1.pp_record_scope = PpRecordScope::Full;
+        let mut pp1 = Preprocessor::new(&sm1, &engine1, &interner1, po1);
+        pp1.set_include_resolver(Box::new(HeaderSearch::new(
+            RealFs::in_dir(wd.clone()),
+            SearchList::default(),
+        )));
+        let pre_f = sm1.load_regular_file(Path::new("prefix.h")).expect("load prefix");
+        pp1.enter_main_file(pre_f);
+        while !pp1.next().is_eof() {}
+        pp1.end_main_file().expect("end prefix");
+
+        let mut w = kiln_snap::Writer::new();
+        w.put(&sm1);
+        w.put(&interner1);
+        pp1.snap_put(&mut w).expect("snap_put");
+        pp1.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let run_consumer = || {
+            let mut r = kiln_snap::Reader::new(&bytes);
+            let sm2: SourceManager = r.get().expect("sm2");
+            sm2.set_work_dir(wd.clone());
+            let interner2: Arc<Interner> = r.get().expect("interner2");
+            let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+            let mut po2 = PpOptions::new(Std::Cxx20);
+            po2.pp_record = true;
+            po2.pp_record_scope = PpRecordScope::Full;
+            let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, po2);
+            pp2.set_include_resolver(Box::new(HeaderSearch::new(
+                RealFs::in_dir(wd.clone()),
+                SearchList::default(),
+            )));
+            pp2.snap_restore(&mut r).expect("snap_restore");
+            assert_eq!(
+                pp2.snap_restore_record(&mut r).expect("restore record"),
+                RecordCarry::Restored
+            );
+            r.finish().expect("finish reader");
+            let main_f = sm2.load_regular_file(Path::new("main.cpp")).expect("load main");
+            pp2.enter_next_main_file(main_f).expect("enter main");
+            let popts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..Default::default() };
+            let target = Target::from_triple("aarch64-unknown-linux-gnu").expect("target");
+            let (tu, pp2) = parse_preprocessed(
+                pp2,
+                Arc::clone(&interner2),
+                &engine2,
+                target,
+                &popts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine2.error_count(), 0);
+            let rec = pp2.record().expect("record");
+            let verdict = placement_admissible(&tu.ast, &sm2, rec, main_f, offset);
+            (verdict, rec.skipped_probes().unwrap())
+        };
+
+        let (v, probes) = run_consumer();
+        assert!(
+            matches!(v, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+            "scope-changing body refuses placement after PCH restore: {v:?}"
+        );
+        assert_sorted_unique(&probes);
+        let q_canon = canon_str(&q_path);
+        assert_ne!(q_canon, canon_str(&p_path));
+        assert_found(find_entry(&probes, "./p.h"), SkippedProbeOrigin::Disk, true, &q_canon);
+        assert_unlogged_mutations_keep_answers(&dir, &v, &probes, &[], run_consumer);
+    }
+}
+
+/// Stability: post-parse query order and separate earlier units never change
+/// `Found.identity` because `probe_file` only performs read-only lookups on
+/// `SourceManager` (spec/ast.md §4.3.1, WP-5509).
+#[test]
+fn probe_identity_stable_across_query_order_and_separate_units() {
+    let dir = ScratchDir::new("probe_identity_stability");
+    let q_path = dir.write("q.h", "int inert();\n");
+    let p1_path = dir.path().join("p1.h");
+    let p2_path = dir.path().join("p2.h");
+    std::fs::hard_link(&q_path, &p1_path).expect("hard link p1.h -> q.h");
+    std::fs::hard_link(&q_path, &p2_path).expect("hard link p2.h -> q.h");
+
+    // Unit 1 identifies `q.h` via `__has_include`.
+    dir.write("unit1.cpp", "#if __has_include(\"q.h\")\n#endif\nint u1();\n");
+    let argv1 = argv_cpp(&["unit1.cpp"]);
+    let r1 = run_front_end("kiln++", &argv1, no_lookups_options(dir.path()), |_| ()).unwrap();
+    assert_eq!(r1.errors, 0);
+
+    // Unit 2 has two skipped arms naming hard-link aliases `p1.h` and `p2.h`
+    // without identifying `q.h`. Both query orders must yield identical identities
+    // (`canon(p1.h)` for `./p1.h` and `canon(p2.h)` for `./p2.h`), unaffected by
+    // query order or by Unit 1.
+    let u2_src = "\
+#ifdef ALT1
+#include \"p1.h\"
+#endif
+namespace n1 {
+int stay1();
+}
+#ifdef ALT2
+#include \"p2.h\"
+#endif
+namespace n2 {
+int stay2();
+}
+";
+    dir.write("unit2.cpp", u2_src);
+    let off1 = u32::try_from(u2_src.find("int stay1();").unwrap()).unwrap();
+    let off2 = u32::try_from(u2_src.find("int stay2();").unwrap()).unwrap();
+    let argv2 = argv_cpp(&["-UALT1", "-UALT2", "unit2.cpp"]);
+
+    let run_order = |first_off: u32, second_off: u32| {
+        run_front_end("kiln++", &argv2, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            let v1 = fe.placement_admissible(mf, first_off);
+            let v2 = fe.placement_admissible(mf, second_off);
+            ((v1, v2), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let ((va1, va2), probes_a) = run_order(off1, off2);
+    let ((vb2, vb1), probes_b) = run_order(off2, off1);
+    assert!(va1.is_ok() && va2.is_ok() && vb1.is_ok() && vb2.is_ok());
+    assert_eq!(probes_a, probes_b, "query order must not change skipped_probes");
+    assert_sorted_unique(&probes_a);
+    let p1_canon = canon_str(&p1_path);
+    let p2_canon = canon_str(&p2_path);
+    assert_ne!(p1_canon, p2_canon);
+    assert_found(find_entry(&probes_a, "./p1.h"), SkippedProbeOrigin::Disk, true, &p1_canon);
+    assert_found(find_entry(&probes_a, "./p2.h"), SkippedProbeOrigin::Disk, true, &p2_canon);
+    assert_unlogged_mutations_keep_answers(&dir, &(va1, va2), &probes_a, &[], || {
+        run_order(off1, off2)
+    });
+}

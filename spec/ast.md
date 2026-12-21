@@ -5187,13 +5187,29 @@ The position must satisfy each step in order.
        on disk, `"overlay:<id>"` for an overlay-created file, or
        `"memory:<key>"` for an in-memory file), **and** its file bytes. For
        on-disk files, `Found.identity` is the probed path's canonical real
-       path on disk, except when the probed path aliases an already-entered
-       file by device and inode (for example, a hard link), in which case it
-       is the entered file's canonical path. A client must key on `(path,
-       outcome, identity, bytes)`: a path whose resolved `identity` changes
-       with equal bytes (for example, replacing a symlink cycle with a real
-       directory holding a byte-identical header, or retargeting a symlink
-       to a different file with equal bytes) invalidates the entry.
+       path on disk, except when the probed path aliases by device and inode
+       any file the unit's `SourceManager` already holds — whether entered
+       (main file, `-include`, `#include`, `#include_next`, `#import`, or
+       restored from a PCH/module input) or held without entering (loaded by
+       active `__has_include` / `__has_include_next`, identified without
+       loading by `#embed` when preprocessing records are enabled or by
+       parse-time skipped-include resolution when `pp_record_resolve_skipped`
+       is enabled, or carried in a restored PCH snapshot) — in which case
+       `Found.identity` is that existing `SourceManager` entry's canonical
+       path (the path under which the unit first saw the inode; a file named
+       only inside an inactive/skipped arm without
+       `pp_record_resolve_skipped`, or inside an unevaluated `#if 0`
+       `__has_include`, is not identified and does not alias). Because
+       post-parse probes are read-only on `SourceManager`, which alias wins
+       depends solely on the unit's own text and inputs, never on post-parse
+       query order, earlier queries at other positions, or an earlier unit.
+       A client must key on `(path, outcome, identity, bytes)`: a path whose
+       resolved `identity` changes with equal bytes (for example, replacing
+       a symlink cycle with a real directory holding a byte-identical header,
+       or retargeting a symlink to a different file with equal bytes), or an
+       `identity` the client cannot reproduce by `canonicalize(path)` alone,
+       invalidates the entry and causes the client to re-run (fail closed;
+       WP-5509).
      - `Found { text_read: false, identity }`: depends on existence as a
        regular file at `path` **and** its resolved `identity`, **not** its
        file bytes (used when A2' probes an angled platform/system header for
