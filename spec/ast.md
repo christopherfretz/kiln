@@ -22700,12 +22700,69 @@ special-member, type-trait, and partial-specialization match attempts:
         placed with role `DelegationRole::Produced` at variable references,
         instantiation/explicit-instantiation triggers, function-use
         instantiations, and constant-evaluation triggers (stamping
-        `PlaceIncomplete::ConstEval` inside constant evaluation), and
-        class-template-specialization `BaseClause` keys are placed with role
-        `DelegationRole::Produced` at class completion requests (regardless of
-        whether the caller reads bases, without promoting placement-only
-        `BaseClause` links into accounting reliance under §18.14.11 Rule B) and
-        at ADL base walks. For a function template specialization `S`, the
+        `PlaceIncomplete::ConstEval` inside constant evaluation). A bare
+        id-expression reference to a variable template or static data member
+        outside a row-bearing construct (for example `static_assert(v<A, B>)` or
+        a plain initializer expression with no enclosing call/operator
+        performer) has no selection row of its own and reads
+        `Unplaced(UnsweptHook)`; uses inside row-bearing expression forms
+        (unary/binary/overloaded operator expressions such as `!v<A, B>`,
+        function calls, and member/template-id expressions with an open
+        performer) attach directly to that row and read `InOutcome`.
+        Class-template-specialization `BaseClause` keys are placed with role
+        `DelegationRole::Produced` at every class completion request
+        (`link_completion` / `link_completion_no_base_read`, regardless of
+        whether the caller reads bases and without promoting placement-only
+        `BaseClause` links into accounting reliance under §18.14.11 Rule B), at
+        ADL base walks (`overload/adl.rs` -> `note_adl_bases_read`), and during
+        template argument deduction from bases
+        (`templ/deduce.rs:deduce_from_bases` -> `link_spec_base_clause_key`).
+        Every other reader of an already-complete class template
+        specialization's base list passes one of those completion forms first or
+        needs no separate sema linker:
+        1. `dynamic_cast` (`class/virtual/cast.rs:act_on_dynamic_cast` ->
+           `require_complete`), `static_cast` reference/pointer upcasts and
+           downcasts (`expr/ref_cast.rs:class_relation`, `is_static_downcast`,
+           `static_downcast` -> `require_complete_silent`;
+           `conv/scs.rs:pointer_conversion`, `member_pointer_conversion` ->
+           `derived_from_at` -> `require_complete_silent`), and `static_cast` /
+           C-style member-pointer upcasts (`expr/ref_cast.rs:static_mp_upcast`
+           -> `require_complete_silent`).
+        2. Exception handler matching (`try_stmt.rs:act_on_exception_decl` ->
+           `require_complete`; `act_on_try`, `throw_caught`, and
+           `except.rs:is_public_unambiguous_base` compare handler, thrown, and
+           exception-specification types already completed when checked).
+        3. Base-relation and layout type traits
+           (`templ/builtins/traits.rs:eval_binary_trait` for `__is_base_of`,
+           `traits/cxx26.rs:is_virtual_base_of`,
+           `traits/special.rs:eval_pointer_interconvertible_base` and
+           `eval_layout_compatible` -> `trait_complete` ->
+           `require_complete` / `require_complete_silent`; `__is_convertible`
+           and `__is_constructible` -> `derived_from_at` / `complete_derived` /
+           `instantiate_for_init`; `__is_invocable` in `traits/invocable.rs` ->
+           `require_complete_silent`).
+        4. Aggregate initialization with base elements
+           (`init.rs:init_from_list`, `init_paren_aggregate`,
+           `overload/ics.rs:aggregate_elements` -> `require_complete` /
+           `require_complete_silent` on the aggregate; base-element derived
+           conversions -> `derived_from_at` / `complete_derived`).
+        5. Implicit special-member generation
+           (`class/special/{declare,define,deletion,excspec}.rs`) — entered only
+           after the caller required the class complete via
+           `instantiate_for_init` or `require_complete*`.
+        6. Layout and codegen — every semantic layout query (`sizeof`,
+           `alignof`, `__datasizeof`, layout traits) calls `require_complete*`
+           before entering `layout.rs` / `kiln_abi::layout`; post-sema
+           `kiln_codegen` and ABI lowering run after sema on already-completed
+           types and do not mutate `WrittenRefs`.
+        7. Member lookup into bases (`lookup.rs:lookup_in_class_with`) —
+           preceded by `require_complete_no_base_read`, `require_complete_nns`,
+           or `instantiation_fails_no_base_read` (`link_completion_no_base_read`
+           links `BaseClause` as `Produced`).
+        8. Access checks along a base path (`class/access.rs`) — entered only
+           after a lookup, conversion, cast, or derived-class query that already
+           called `require_complete*`.
+        For a function template specialization `S`, the
         table records `L(S)` — the `Produced` substitution keys handed on by
         `S`'s signature (and deferred explicit-specifier) substitution — and
         replays `L(S)` with role `DelegationRole::Produced` into the caller's

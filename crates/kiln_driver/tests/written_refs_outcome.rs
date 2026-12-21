@@ -3147,3 +3147,342 @@ int real_h = h(2);
         },
     );
 }
+
+const DERIVED_TO_BASE_PRELUDE: &str = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+struct A {};
+template<class T> struct Tag { int x = 0; virtual ~Tag() {} };
+template<class T, bool> struct SelTag { using type = Tag<T>; };
+template<class T> struct D : SelTag<T, __is_base_of(A, T)>::type {};
+template<class T, class = enable_if_t<sizeof(D<T>) == 0>> int q(T);
+int q(...);
+";
+
+/// Pins `BaseClause` outcome membership and order independence when an
+/// already-complete class template specialization's bases are read through
+/// derived-to-base pointer conversions, reference bindings, slicing, casts
+/// (including `static_cast` member-pointer upcasts), conditional/comparison
+/// conversions, exception handlers, and base-relation traits.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "exercises derived-to-base conversions, casts, catch, and traits in both orders"
+)]
+fn outcome_membership_base_clause_derived_to_base_conversions() {
+    let assert_pair = |label: &str, decls: &str, stmt_attempt: &str, stmt_real: &str| {
+        let src_a = format!(
+            "{DERIVED_TO_BASE_PRELUDE}\n{decls}\nvoid use_case(bool c) {{\n  (void)c;\n  {stmt_attempt}\n  {stmt_real}\n}}\n"
+        );
+        let src_b = format!(
+            "{DERIVED_TO_BASE_PRELUDE}\n{decls}\nvoid use_case(bool c) {{\n  (void)c;\n  {stmt_real}\n  {stmt_attempt}\n}}\n"
+        );
+        let ma = collect_key_memberships_by_header(&format!("{label}_a"), &src_a);
+        let mb = collect_key_memberships_by_header(&format!("{label}_b"), &src_b);
+        assert_eq!(ma, mb, "{label}: memberships must match key-by-key in both orders");
+        let bc = ma
+            .iter()
+            .find(|(k, _, _)| *k == SubstKind::BaseClause)
+            .unwrap_or_else(|| panic!("{label}: expected BaseClause key"));
+        assert_ne!(
+            bc.2,
+            KeyOutcomeMembership::EvidenceOnly,
+            "{label}: BaseClause must never read EvidenceOnly when real code reads bases"
+        );
+    };
+
+    // Derived-to-base pointer conversion.
+    assert_pair("ptr_conv", "", "int r = q(1);", "D<int>* dp = nullptr; Tag<int>* tp = dp;");
+
+    // Reference binding (variable initialization and qualified function call).
+    assert_pair(
+        "ref_bind_var",
+        "",
+        "int r = q(1);",
+        "D<int>* dp = nullptr; const Tag<int>& tr = *dp;",
+    );
+    assert_pair(
+        "ref_bind_call",
+        "namespace ns { void take(const Tag<int>&); }",
+        "int r = q(1);",
+        "D<int>* dp = nullptr; D<int>& dr = *dp; ns::take(dr);",
+    );
+
+    // Slicing copy-initialization of a base object from a derived object.
+    assert_pair("slicing_copy", "", "int r = q(1);", "D<int>* dp = nullptr; Tag<int> b = *dp;");
+
+    // Explicit casts: static_cast ref upcast, ptr downcast, member-pointer
+    // upcast (direct and via typedef), and dynamic_cast upcast.
+    assert_pair(
+        "static_cast_ref_up",
+        "",
+        "int r = q(1);",
+        "D<int>* dp = nullptr; Tag<int>& tr = static_cast<Tag<int>&>(*dp);",
+    );
+    assert_pair(
+        "static_cast_ptr_down",
+        "",
+        "int r = q(1);",
+        "Tag<int>* tp = nullptr; D<int>* dp = static_cast<D<int>*>(tp);",
+    );
+    assert_pair(
+        "static_cast_mp_up",
+        "",
+        "int r = q(1);",
+        "int D<int>::* pm = nullptr; int Tag<int>::* bm = static_cast<int Tag<int>::*>(pm);",
+    );
+    assert_pair(
+        "static_cast_mp_up_typedef",
+        "using BaseMP = int Tag<int>::*;",
+        "int r = q(1);",
+        "int D<int>::* pm = nullptr; BaseMP bm = static_cast<BaseMP>(pm);",
+    );
+    assert_pair(
+        "dynamic_cast_up",
+        "",
+        "int r = q(1);",
+        "D<int>* dp = nullptr; Tag<int>* tp = dynamic_cast<Tag<int>*>(dp);",
+    );
+
+    // Conditional operator, pointer comparison, and base-to-derived
+    // pointer-to-member conversion.
+    assert_pair(
+        "cond_op",
+        "",
+        "int r = q(1);",
+        "D<int>* dp = nullptr; Tag<int>* tp = nullptr; auto* res = c ? dp : tp; (void)res;",
+    );
+    assert_pair(
+        "ptr_cmp",
+        "",
+        "int r = q(1);",
+        "D<int>* dp = nullptr; Tag<int>* tp = nullptr; bool eq = (dp == tp); (void)eq;",
+    );
+    assert_pair(
+        "mp_base_to_derived",
+        "",
+        "int r = q(1);",
+        "int Tag<int>::* bm = &Tag<int>::x; int D<int>::* dm = bm; (void)dm;",
+    );
+
+    // Exception handler matching.
+    assert_pair("catch_ref", "", "int r = q(1);", "try { throw D<int>{}; } catch (Tag<int>&) {}");
+
+    // Base-relation type traits.
+    assert_pair(
+        "trait_is_base_of",
+        "",
+        "int r = q(1);",
+        "static_assert(__is_base_of(Tag<int>, D<int>));",
+    );
+    assert_pair(
+        "trait_is_convertible",
+        "",
+        "int r = q(1);",
+        "static_assert(__is_convertible(D<int>*, Tag<int>*));",
+    );
+}
+
+/// Pins `BaseClause` placement for template argument deduction from a base
+/// (both orders, including a deduction-only path where no subsequent
+/// derived-to-base conversion runs) and confirms a failed SFINAE attempt
+/// performing the derived-to-base conversion keeps `BaseClause` `EvidenceOnly`.
+#[test]
+fn outcome_membership_base_clause_deduction_from_base_and_failed_attempt() {
+    // 1. Template argument deduction from a base in a real call (both orders).
+    let call_a = format!(
+        "{DERIVED_TO_BASE_PRELUDE}\nnamespace ns {{ template<class U> int tb(Tag<U>*); }}\nvoid f() {{ int r = q(1); D<int>* dp = nullptr; int s = ns::tb(dp); (void)r; (void)s; }}\n"
+    );
+    let call_b = format!(
+        "{DERIVED_TO_BASE_PRELUDE}\nnamespace ns {{ template<class U> int tb(Tag<U>*); }}\nvoid f() {{ D<int>* dp = nullptr; int s = ns::tb(dp); int r = q(1); (void)r; (void)s; }}\n"
+    );
+    let ma = collect_key_memberships_by_header("deduce_base_call_a", &call_a);
+    let mb = collect_key_memberships_by_header("deduce_base_call_b", &call_b);
+    assert_eq!(ma, mb, "deduction-from-base call memberships must match in both orders");
+    let bc = ma.iter().find(|(k, _, _)| *k == SubstKind::BaseClause).expect("BaseClause key");
+    assert_eq!(bc.2, KeyOutcomeMembership::InOutcome);
+
+    // 2. Deduction from a base where an earlier parameter fails ICS so only
+    //    `deduce_from_bases` reads `D<int>`'s base list: both orders must
+    //    record the exact same `Subst(CanTb<D<int>>)` owner on `BaseClause`.
+    let concept_owners = |tag: &str, src: &str| {
+        parse_with_keys(tag, src, |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let bc = wr
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::BaseClause)
+                .expect("BaseClause key")
+                .0;
+            let mut owner_kinds: Vec<(SubstKind, DelegationRole)> = idx
+                .key_owners(bc)
+                .iter()
+                .filter_map(|&(o, role)| match o {
+                    SubstKeyOwner::Place(SelectionPlace::Subst(h)) => {
+                        Some((wr.subst_key(h).kind, role))
+                    }
+                    _ => None,
+                })
+                .collect();
+            owner_kinds.sort();
+            owner_kinds
+        })
+    };
+    let conc_a = format!(
+        "{DERIVED_TO_BASE_PRELUDE}\nnamespace ns {{ template<class U> int tb(int, Tag<U>*); }}\ntemplate<class T> concept CanTb = requires (T* dp) {{ ns::tb(\"bad\", dp); }};\nint r = q(1);\nstatic_assert(!CanTb<D<int>>);\n"
+    );
+    let conc_b = format!(
+        "{DERIVED_TO_BASE_PRELUDE}\nnamespace ns {{ template<class U> int tb(int, Tag<U>*); }}\ntemplate<class T> concept CanTb = requires (T* dp) {{ ns::tb(\"bad\", dp); }};\nstatic_assert(!CanTb<D<int>>);\nint r = q(1);\n"
+    );
+    let oa = concept_owners("deduce_base_concept_a", &conc_a);
+    let ob = concept_owners("deduce_base_concept_b", &conc_b);
+    assert_eq!(
+        oa, ob,
+        "deduce_from_bases must record the same BaseClause owners whether D<int> was warmed first or not"
+    );
+    assert!(
+        oa.iter().any(|&(k, _)| k == SubstKind::Satisfaction),
+        "deduce_from_bases must attach BaseClause to the Satisfaction key, got {oa:?}"
+    );
+
+    // 3. A failed SFINAE attempt performing the D<int>* -> Tag<int>* conversion
+    //    (qualified call so ADL does not walk D<int>'s bases): BaseClause stays
+    //    EvidenceOnly.
+    for (label, sig) in [
+        (
+            "failed_conv_static_cast",
+            "template<class T> auto try_conv(D<T>* p) -> decltype((void)static_cast<Tag<T>*>(p), enable_if_t<sizeof(T) == 99, int>());",
+        ),
+        (
+            "failed_conv_implicit",
+            "void sink_tag(Tag<int>*);\ntemplate<class T> auto try_conv(D<T>* p) -> decltype(sink_tag(p), enable_if_t<sizeof(T) == 99, int>());",
+        ),
+    ] {
+        let src = format!(
+            "{DERIVED_TO_BASE_PRELUDE}\nnamespace ns {{\n  {sig}\n  int try_conv(...);\n}}\nvoid f() {{ D<int>* dp = nullptr; int r = ns::try_conv(dp); (void)r; }}\n"
+        );
+        let m = collect_key_memberships_by_header(label, &src);
+        let bc = m.iter().find(|(k, _, _)| *k == SubstKind::BaseClause).expect("BaseClause key");
+        assert_eq!(
+            bc.2,
+            KeyOutcomeMembership::EvidenceOnly,
+            "{label}: BaseClause used only inside a failing SFINAE conversion must stay EvidenceOnly"
+        );
+    }
+}
+
+/// Cross-TU PCH and C++20 module BMI pin: when a failed attempt in a PCH prefix
+/// or module interface completes `D<int>`, a derived-to-base pointer conversion
+/// and `static_cast` member-pointer upcast in the main TU promote `BaseClause`
+/// out of `EvidenceOnly`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "exercises PCH and BMI cross-TU promotion for derived-to-base conversions"
+)]
+fn outcome_membership_base_clause_derived_to_base_cross_tu_pch_and_bmi() {
+    let dir = scratch("derived_base_cross_tu");
+    let hdr = dir.join("shared.hpp");
+    let pch = dir.join("shared.pch");
+    let main_ptr = dir.join("main_ptr.cpp");
+    let main_mp = dir.join("main_mp.cpp");
+    let mod_path = dir.join("mb.cppm");
+    let pcm = dir.join("mb.pcm");
+
+    let shared_decls = format!("{DERIVED_TO_BASE_PRELUDE}\ninline int warmed_q = q(1);\n");
+    let ptr_body = "void use_ptr() { D<int>* dp = nullptr; Tag<int>* tp = dp; (void)tp; }\n";
+    let mp_body = "void use_mp() { int D<int>::* pm = nullptr; int Tag<int>::* bm = static_cast<int Tag<int>::*>(pm); (void)bm; }\n";
+
+    fs::write(&hdr, &shared_decls).unwrap();
+    fs::write(&main_ptr, ptr_body).unwrap();
+    fs::write(&main_mp, mp_body).unwrap();
+    let mod_src = format!("export module mb;\nexport {{\n{shared_decls}\n}}\n");
+    fs::write(&mod_path, &mod_src).unwrap();
+
+    let build_pch = Command::new(kiln_bin())
+        .args([
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            hdr.to_str().unwrap(),
+            "-o",
+            pch.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        build_pch.status.success(),
+        "PCH build failed:\n{}",
+        String::from_utf8_lossy(&build_pch.stderr)
+    );
+
+    let build_bmi = Command::new(kiln_bin())
+        .args([
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            mod_path.to_str().unwrap(),
+            "-o",
+            pcm.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        build_bmi.status.success(),
+        "BMI precompile failed:\n{}",
+        String::from_utf8_lossy(&build_bmi.stderr)
+    );
+
+    for (tag, main_file, body) in
+        [("cross_tu_ptr_conv", &main_ptr, ptr_body), ("cross_tu_mp_upcast", &main_mp, mp_body)]
+    {
+        // PCH consumer dump matches textual -include byte-for-byte.
+        let inc_dump = run_pch_dump_cli(&hdr, &pch, main_file, false);
+        let pch_dump = run_pch_dump_cli(&hdr, &pch, main_file, true);
+        assert_eq!(inc_dump, pch_dump, "{tag}: PCH dump must match -include byte-for-byte");
+
+        let assert_not_ev = |ast: &kiln_ast::Ast, label: &str| {
+            let wr = &ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let bc = wr
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::BaseClause)
+                .unwrap_or_else(|| panic!("{label}: missing BaseClause key"))
+                .0;
+            let mem = idx.key_membership(bc);
+            assert_ne!(
+                mem,
+                KeyOutcomeMembership::EvidenceOnly,
+                "{label}: BaseClause must not read EvidenceOnly"
+            );
+            mem
+        };
+
+        let textual_mem = parse_with_keys_args(
+            &format!("{tag}_pch"),
+            body,
+            &["-include".to_owned(), hdr.to_str().unwrap().to_owned()],
+            |fe| assert_not_ev(fe.ast, &format!("{tag} textual")),
+        );
+
+        let bmi_src = format!("import mb;\n{body}");
+        parse_with_keys_args(
+            &format!("{tag}_bmi"),
+            &bmi_src,
+            &["-fkiln-bmi-image".to_owned(), format!("-fmodule-file=mb={}", pcm.to_str().unwrap())],
+            |fe| {
+                let bmi_mem = assert_not_ev(fe.ast, &format!("{tag} BMI"));
+                assert_eq!(bmi_mem, textual_mem, "{tag}: BMI must match textual membership");
+            },
+        );
+    }
+}
