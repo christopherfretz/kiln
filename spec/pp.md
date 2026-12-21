@@ -1789,8 +1789,25 @@ replacement list), and what made it:
 - a `#__VA_OPT__( )` (`Stringize`, `va_opt`): `operands`, the tokens
   stringized, in order (made tokens of its own pastes included); none
   when the variadic argument was empty.
-- `Builtin`, `PragmaText`, `HeaderName`, `InvalidPaste`: no operands;
-  the origin says all there is.
+- `Builtin`, `PragmaText`, `HeaderName`: no operands; the origin says
+  all there is.
+- `InvalidPaste` (WP-5496): carries no operands of its own; instead,
+  `invalid_paste_row(sm, loc) -> Option<Made<'_>>` links the diagnostic's
+  location (`DiagId::pp_paste_invalid_token`, or any location in its
+  two-byte `InvalidPaste` entry) to the paired invalid `Paste` row
+  (`kind == MadeKind::Paste`, `invalid == true`). Route:
+  diagnostic location -> `InvalidPaste` entry ->
+  `invalid_paste_row(sm, loc)` -> invalid `Paste` row -> `operands`
+  (followed through `origin` / `made` exactly as for a valid `Paste` row:
+  macro-argument tokens reach the call's argument range via `Origin::Arg`,
+  body tokens via `Origin::Body`, and earlier-paste tokens via `Origin::Made`).
+  The link is derived in O(log n) from entry order (no extra stored fields,
+  no cost per valid or failed paste) and survives PCH snapshot carry
+  wherever the preprocessing record is carried. `invalid_paste_row` returns
+  `None` for any non-`InvalidPaste` location, on a `Structure` record, or
+  when the paired invalid `Paste` row is absent or truncated. Valid `Paste`
+  rows and invalid-paste diagnostic text and locations are unchanged; named
+  module images do not carry the preprocessing record.
 
 `mades()` lists every made entry's base in order, `mades_of(e)` those of
 expansion `e`, `made_text(sm, loc)` the spelling of the whole entry, and
