@@ -74,8 +74,8 @@ fn parse_pinned<T: Send>(
 fn find_macro_literal_containing(ast: &Ast, needle: &str) -> ExprId {
     let reachable = ast.reachable_exprs();
     let mut found = Vec::new();
-    for idx in 1..=ast.exprs.len() {
-        if !reachable[idx] {
+    for (idx, &is_reach) in reachable.iter().enumerate().take(ast.exprs.len() + 1).skip(1) {
+        if !is_reach {
             continue;
         }
         let lit = ExprId::new(u32::try_from(idx).unwrap());
@@ -215,9 +215,10 @@ int use() { return P<int>().run() + PTwin<int>().run_twin(); }
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[test]
 fn ordinary_uninstantiated_explicit_spec_and_multi_instantiations() {
-    let src = r#"
+    let src = r"
 int rep(const char *, int x) { return x; }
 int rep_ovl(const char *, int x) { return x; }
 template <unsigned long N> int rep_ovl(const char (&)[N], long x) { return int(N) + int(x); }
@@ -259,7 +260,7 @@ int driver() {
         + bi.mem(1) + bl.mem(2L)
         + bi.mfn(1, 2) + bi.mfn(1, 2L);
 }
-"#;
+";
     for compat in [19u8, 22u8] {
         parse_pinned(src, compat, false, false, |fe, session| {
             // Ordinary function.
@@ -354,7 +355,7 @@ int driver() {
 
 #[test]
 fn generic_and_nested_lambdas_list_only_direct_call_operators() {
-    let src = r#"
+    let src = r"
 int rep(const char *, int x) { return x; }
 template <unsigned long N> int rep_arr(const char (&)[N], int x) { return int(N) + x; }
 #define ONE(x) rep(#x, x)
@@ -385,7 +386,7 @@ int nested_glam() {
 int run_lambdas() {
     return ord_with_glam() + tmpl_with_glam(1) + nested_glam();
 }
-"#;
+";
     for compat in [19u8, 22u8] {
         parse_pinned(src, compat, false, false, |fe, session| {
             let ord_fn = find_fn_decls(fe.ast, "ord_with_glam")[0];
@@ -438,6 +439,7 @@ int run_lambdas() {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[test]
 fn inexact_causes_non_body_disallowed_and_invalid_inputs() {
     let src = r#"
@@ -608,7 +610,7 @@ int use_lb() { return lb_fn(1) + lb_obs_fn(1); }
     // mixed lower-bound preservation: when one specialization is valid and
     // another fails instantiation (INVALID -> DisallowedHolder), the valid
     // classified holders stay listed and `LengthObserved` still wins the verdict.
-    let bad_src = r#"
+    let bad_src = r"
 int rep(const char *, int x) { return x; }
 template <unsigned long N> int rep_arr(const char (&)[N], int x) { return int(N) + x; }
 #define ONE(x) rep(#x, x)
@@ -618,7 +620,7 @@ struct NoInt {};
 template <class T> int mix_ok_and_bad(T mix_v) { int mix_k1 = mix_v; return ONE(mix_k1); }
 template <class T> int mix_obs_and_bad(T mix_obs_v) { int mix_k2 = mix_obs_v; return ARR(mix_k2); }
 int call_mix() { return mix_ok_and_bad(1) + mix_ok_and_bad(NoInt{}) + mix_obs_and_bad(1) + mix_obs_and_bad(NoInt{}); }
-"#;
+";
     parse_pinned(bad_src, 22, false, true, |fe, session| {
         let lit = find_macro_literal_containing(fe.ast, "dh_invalid_fn");
         let r = stringized_literal_holders(session, lit);
@@ -647,7 +649,7 @@ fn tentative_parse_ambiguities_stay_exact() {
     // Two distinct tentative-parse constructs holding stringized literals:
     // (1) declaration/expression ambiguity `T(ONE(x));` and `if`/`for` init;
     // (2) template-argument / less-than ambiguity `cmp_fn<1>(ONE(x))`.
-    let src1 = r#"
+    let src1 = r"
 struct Wrap { int v; Wrap(int x) : v(x) {} };
 int rep(const char *, int x) { return x; }
 #define ONE(x) rep(#x, x)
@@ -661,15 +663,15 @@ int ambig_decl_expr(int tent_decl_expr, int tent_if_body, int tent_for_body) {
     }
     return tent_decl_expr;
 }
-"#;
-    let src2 = r#"
+";
+    let src2 = r"
 int rep(const char *, int x) { return x; }
 #define ONE(x) rep(#x, x)
 template <int N> int cmp_fn(int x) { return N + x; }
 int ambig_template_lt(int x, int tent_tmpl_lt, int tent_cond_lt) {
     return cmp_fn<1>(ONE(tent_tmpl_lt)) + (x < 2 ? ONE(tent_cond_lt) : 0);
 }
-"#;
+";
     for compat in [19u8, 22u8] {
         parse_pinned(src1, compat, false, false, |fe, session| {
             for needle in ["tent_decl_expr", "tent_if_body", "tent_for_body"] {
@@ -727,7 +729,7 @@ int use_pch() {
          export template<class HE> int hw(lib::S s) { return s.p[0]; }\n\
          export template<class T> struct PDep { int run_dep() { return ONE(hw<T>(lib::S(\"mod_123\"))); } };\n\
          export template<class T> struct PTwin { int run_twin(T mod_twin_arg) { return TWIN(mod_twin_arg); } };\n";
-    let mod_consumer = r#"
+    let mod_consumer = r"
 import wp5518_mod;
 namespace wp5518_consumer_ns {}
 #define LOCAL_ONE(x) rep_dep(#x, x)
@@ -735,7 +737,7 @@ int consumer_own(int local_arg) { return LOCAL_ONE(local_arg); }
 int use_mod() {
     return PDep<int>().run_dep() + PTwin<int>().run_twin(1) + consumer_own(2);
 }
-"#;
+";
 
     for compat in [19u8, 22u8] {
         // 1. PCH snapshot restore: exact answers identical to direct parse.
@@ -949,12 +951,12 @@ int use_mod() {
         let scratch = Scratch::new();
         let hu_hdr = scratch.write(
             "wp5518_hu.h",
-            r#"
+            r"
 namespace wp5518_dummy {}
 int rep_hu(const char *, int x);
 #define HU_ONE(x) rep_hu(#x, x)
 template <class T> int hu_fn(T hu_arg) { return HU_ONE(hu_arg); }
-"#,
+",
         );
         let hu_pcm = scratch.0.join("wp5518_hu.pcm");
         let hu_use = scratch.write(
@@ -1067,8 +1069,8 @@ int wp5518_probe(int a) { return WP5518_ONE(a); }
 
         let reachable = fe.ast.reachable_exprs();
         let mut macro_lits = Vec::new();
-        for idx in 1..=fe.ast.exprs.len() {
-            if !reachable[idx] {
+        for (idx, &is_reach) in reachable.iter().enumerate().take(fe.ast.exprs.len() + 1).skip(1) {
+            if !is_reach {
                 continue;
             }
             let lit = ExprId::new(u32::try_from(idx).unwrap());
