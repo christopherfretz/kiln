@@ -4,10 +4,10 @@
 16:8-16:12  type  'Node' -> Node@10:8 in=head@16:14
 18:12-18:16  redecl  'Mode' -> Mode@17:12 in=Mode@18:12
 19:12-19:16  elaborated  'Mode' -> Mode@17:12 in=Mode@19:12
-23:12-23:18  type  'Socket' -> net::Socket@22:8 in=(anonymous)@23:20
-28:14-28:18  type  'Peer' -> Peer@27:7 in=(anonymous)@28:20
+23:12-23:18  type  'Socket' -> net::Socket@22:8 in=(anonymous)@23:20 routes=ord(net@21:11->net::Socket@22:8)
+28:14-28:18  type  'Peer' -> Peer@27:7 in=(anonymous)@28:20 routes=ord(::->Peer@27:7)
 30:16-30:20  elaborated  'Peer' -> Peer@27:7 in=Registry@29:7
-32:23-32:27  type  'Peer' -> Peer@27:7 in=(anonymous)@32:29
+32:23-32:27  type  'Peer' -> Peer@27:7 in=(anonymous)@32:29 routes=ord(::->Peer@27:7)
 32:15-32:22  elaborated  'connect' -> connect@28:6 in=Registry::@32:15
 33:17-33:20  nns  'net' -> net@21:11 in=Registry@29:7 routes=ord(::->net@21:11)
 33:22-33:28  elaborated  'Socket' -> net::Socket@22:8 q=33:17 in=Registry@29:7 routes=qual(net@21:11->net::Socket@22:8)

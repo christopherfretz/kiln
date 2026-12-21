@@ -11,7 +11,7 @@
 //! |---|---|
 //! | `entries`, `pending`, `extra`, `adl_sets`, `udir_cache`, `designators` | state: the main table, its pending patches and provenance |
 //! | `route_sets`, `route_names`, `route_items`, `udir_chains`, `udir_chain_items`, `qual_paths` | state: interned lookup routes and their directive and namespace paths (§18.16.4) |
-//! | `route_index`, `udir_chain_index`, `qual_path_index` | rebuilt from the route and path pools |
+//! | `single_route_index`, `empty_route_index`, `route_index`, `udir_chain_index`, `qual_path_index` | rebuilt from the route and path pools |
 //! | `route_selection_keys` | rebuilt from the declaration arena when the translation unit is finished |
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
@@ -1217,7 +1217,7 @@ impl WrittenRefs {
         let adl_index = Self::validate_adl_sets(&s.adl_sets)?;
         let udir_chain_index = Self::validate_udir_chains(&s)?;
         let qual_path_index = Self::validate_qual_paths(&s)?;
-        let route_index = Self::validate_routes(&s)?;
+        let (single_route_index, empty_route_index, route_index) = Self::validate_routes(&s)?;
         let found_index = Self::validate_found(&s, entry_ok)?;
         if !groups_ok(&s) {
             return Err(
@@ -1258,6 +1258,8 @@ impl WrittenRefs {
             route_sets: s.route_sets,
             route_names: s.route_names,
             route_items: s.route_items,
+            single_route_index,
+            empty_route_index,
             route_index,
             route_selection_keys: FxHashMap::default(),
             udir_chains: s.udir_chains,
@@ -1371,8 +1373,9 @@ impl WrittenRefs {
 
     fn validate_qual_paths(
         s: &WrittenRefsSection,
-    ) -> Result<HashMap<Box<[QualStep]>, QualPath>, &'static str> {
-        let mut index = HashMap::with_capacity(s.qual_paths.len());
+    ) -> Result<FxHashMap<Box<[QualStep]>, QualPath>, &'static str> {
+        let mut index = FxHashMap::default();
+        index.reserve(s.qual_paths.len());
         for (i, steps) in s.qual_paths.iter().enumerate() {
             let mut seen = FxHashSet::default();
             if steps.is_empty() || !steps.iter().all(|&step| seen.insert(step)) {
@@ -1385,9 +1388,17 @@ impl WrittenRefs {
         Ok(index)
     }
 
+    #[allow(clippy::type_complexity, reason = "returns the three route intern indices together")]
     fn validate_routes(
         s: &WrittenRefsSection,
-    ) -> Result<HashMap<RouteSetKey, RouteSetId>, &'static str> {
+    ) -> Result<
+        (
+            FxHashMap<(u8, DeclName, Route), RouteSetId>,
+            FxHashMap<(u8, DeclName), RouteSetId>,
+            HashMap<RouteSetKey, RouteSetId>,
+        ),
+        &'static str,
+    > {
         let chain_ok = |r: &Route| match r.kind {
             RouteKind::Ordinary { udir: Some(UdirPath::Chain(c)), .. } => {
                 c.index() < s.udir_chains.len()
@@ -1414,7 +1425,9 @@ impl WrittenRefs {
                 return Err("a lookup route operator name out of range");
             }
         }
-        let mut route_index = HashMap::with_capacity(s.route_sets.len());
+        let mut single_index = FxHashMap::default();
+        let mut empty_index = FxHashMap::default();
+        let mut route_index = HashMap::new();
         for (i, r) in s.route_sets.iter().enumerate() {
             if r.flags & !(ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != 0 {
                 return Err("a route set with unknown flags");
@@ -1430,11 +1443,16 @@ impl WrittenRefs {
                 return Err("a route set past its routes");
             };
             let id = RouteSetId(std::num::NonZeroU32::new(i as u32 + 1).expect("i + 1 is never 0"));
-            if route_index.insert((r.flags, names.into(), routes.into()), id).is_some() {
+            let dup = match (names, routes) {
+                ([name], [route]) => single_index.insert((r.flags, *name, *route), id).is_some(),
+                ([name], []) => empty_index.insert((r.flags, *name), id).is_some(),
+                _ => route_index.insert((r.flags, names.into(), routes.into()), id).is_some(),
+            };
+            if dup {
                 return Err("a route set interned twice");
             }
         }
-        Ok(route_index)
+        Ok((single_index, empty_index, route_index))
     }
 
     /// The search records of a section (§18.13.10): each well formed and

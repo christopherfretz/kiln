@@ -1,4 +1,4 @@
-9:8-9:9  type  'A' -> lib::A@8:8 in=(anonymous)@9:9
+9:8-9:9  type  'A' -> lib::A@8:8 in=(anonymous)@9:9 routes=ord(lib@7:11->lib::A@8:8)
 11:30-11:31  type  'T' -> T@11:17 in=t@11:32
 11:37-11:38  expr  'g' -> (dependent) in=none@11:25 def=0+adl
 11:37-11:38  expr  'g' -> lib::g@9:6 spec=none<lib::A>@11:25 how=adl adl-ns=lib@7:11 adl-cls=lib::A@8:8 adl-bring=lib@7:11<-lib::A@8:8 routes=adl-ns(lib@7:11->lib::g@9:6)

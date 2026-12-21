@@ -19,7 +19,7 @@
 20:49-20:57  expr  'first_fn' -> (unresolved) key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><v::Tag>#signature/e1 how=adl adl-ns=v@74:11 adl-cls=v::Tag@74:22 adl-bring=v@74:11<-v::Tag@74:22 routes=none failed
 20:49-20:57  expr  'first_fn' -> (unresolved) key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><x::Tag>#signature/e1 how=adl adl-ns=x@81:11 adl-cls=x::Tag@81:22 adl-bring=x@81:11<-x::Tag@81:22 routes=none failed
 20:58-20:59  type  'B' -> B@20:17 in=and_fn@20:25
-20:64-20:66  template  'IC' -> IC@19:32 in=and_fn@20:25
+20:64-20:66  template  'IC' -> IC@19:32 in=and_fn@20:25 routes=ord(::->IC@19:32)
 20:62-20:63  operator  ',' -> (dependent) in=and_fn@20:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 20:62-20:63  operator  ',' -> (builtin) spec=and_fn<e::Tag>@20:25 how=builtin adl-ns=:: adl-cls=IC@19:32 adl-bring=::<-IC@19:32 routes=none search=operator,:unqualified+adl()
 20:62-20:63  operator  ',' -> (builtin) spec=and_fn<f::Tag>@20:25 how=builtin adl-ns=:: adl-cls=IC@19:32 adl-bring=::<-IC@19:32 routes=none search=operator,:unqualified+adl()
@@ -29,7 +29,7 @@
 20:62-20:63  operator  ',' -> (builtin) spec=and_fn<t::Tag>@20:25 how=builtin adl-ns=:: adl-cls=IC@19:32 adl-bring=::<-IC@19:32 routes=none search=operator,:unqualified+adl()
 20:62-20:63  operator  ',' -> (builtin) spec=and_fn<v::Tag>@20:25 how=builtin adl-ns=:: adl-cls=IC@19:32 adl-bring=::<-IC@19:32 routes=none search=operator,:unqualified+adl()
 20:62-20:63  operator  ',' -> (builtin) spec=and_fn<x::Tag>@20:25 how=builtin adl-ns=:: adl-cls=IC@19:32 adl-bring=::<-IC@19:32 routes=none search=operator,:unqualified+adl()
-21:20-21:22  template  'IC' -> IC@19:32 in=and_fn@21:36
+21:20-21:22  template  'IC' -> IC@19:32 in=and_fn@21:36 routes=ord(::->IC@19:32)
 22:50-22:51  type  'B' -> B@22:17 in=and_@22:27
 22:43-22:49  expr  'and_fn' -> (dependent) in=and_@22:27 held def=2+adl
 22:43-22:49  expr  'and_fn' def=and_fn@20:25
@@ -54,14 +54,14 @@
 22:43-22:49  expr  'and_fn' -> and_fn<x::Tag>@21:36 found=and_fn@21:36 key=base-clause:and_@22:27<x::Tag> adl-ns= routes=ord(::->and_fn@21:36)
 24:27-24:28  type  'T' -> T@24:17 in=(anonymous)@24:28
 24:42-24:43  type  'T' -> T@24:17 in=h@24:25
-24:37-24:41  nns  'and_' -> and_@22:27 in=h@24:25
+24:37-24:41  nns  'and_' -> and_@22:27 in=h@24:25 routes=ord(::->and_@22:27)
 24:46-24:51  expr  'value' -> (dependent) q=24:37 in=h@24:25 dep-lookup=type-member
 24:46-24:51  expr  'value' -> IC<bool, false>::value@19:56 spec=h<c::Tag>@24:25 naming=and_<c::Tag>@22:27
 24:46-24:51  expr  'value' -> IC<bool, false>::value@19:56 spec=h<k::Tag>@24:25 naming=and_<k::Tag>@22:27
 24:46-24:51  expr  'value' -> IC<bool, false>::value@19:56 spec=h<ns::Tag>@24:25 naming=and_<ns::Tag>@22:27
 24:46-24:51  expr  'value' -> IC<bool, false>::value@19:56 spec=h<o::Tag>@24:25 naming=and_<o::Tag>@22:27
 24:46-24:51  expr  'value' -> IC<bool, true>::value@19:56 spec=h<e::Tag>@24:25 naming=and_<e::Tag>@22:27
-24:33-24:36  template  'Sel' -> Sel@23:24 in=h@24:25
+24:33-24:36  template  'Sel' -> Sel@23:24 in=h@24:25 routes=ord(::->Sel@23:24)
 25:39-25:40  expr  'h' -> (dependent) in=U@25:26 held def=1+adl
 25:39-25:40  expr  'h' def=h@24:25
 25:39-25:40  expr  'h' -> h<c::Tag>@24:25 found=h@24:25 spec=U@25:26 adl-ns=c@45:11 adl-cls=c::Tag@45:22 adl-bring=c@45:11<-c::Tag@45:22 routes=ord(::->h@24:25)
@@ -76,24 +76,24 @@
 28:23-28:24  expr  'h' -> h<ns::Tag>@24:25 found=h@24:25 in=H_ns@28:7 adl-ns=ns@27:11 adl-cls=ns::Tag@27:23 adl-bring=ns@27:11<-ns::Tag@27:23 routes=ord(::->h@24:25)
 28:25-28:27  nns  'ns' -> ns@27:11 in=H_ns@28:7 routes=ord(::->ns@27:11)
 28:29-28:32  type  'Tag' -> ns::Tag@27:23 q=28:25 in=H_ns@28:7 routes=qual(ns@27:11->ns::Tag@27:23)
-29:29-29:32  type  'Tag' -> ns::Tag@27:23 in=(anonymous)@29:32
+29:29-29:32  type  'Tag' -> ns::Tag@27:23 in=(anonymous)@29:32 routes=ord(ns@27:11->ns::Tag@27:23)
 30:20-30:22  nns  'ns' -> ns@27:11 in=r_ns@30:6 routes=ord(::->ns@29:11)
 30:24-30:27  type  'Tag' -> ns::Tag@27:23 q=30:20 in=r_ns@30:6 routes=qual(ns@27:11->ns::Tag@27:23)
 30:13-30:19  expr  'and_fn' -> and_fn<ns::Tag>@20:25 found=and_fn@20:25 in=r_ns@30:6 adl-ns= routes=ord(::->and_fn@20:25)
 31:3-31:5  nns  'ns' -> ns@27:11 in=u_ns@31:13 routes=ord(::->ns@29:11)
 31:7-31:10  type  'Tag' -> ns::Tag@27:23 q=31:3 in=u_ns@31:13 routes=qual(ns@27:11->ns::Tag@27:23)
-31:1-31:2  template  'U' -> U@25:26 in=u_ns@31:13
+31:1-31:2  template  'U' -> U@25:26 in=u_ns@31:13 routes=ord(::->U@25:26)
 34:22-34:23  expr  'h' -> h<o::Tag>@24:25 found=h@24:25 in=H_o@34:7 adl-ns=o@33:11 adl-cls=o::Tag@33:22 adl-bring=o@33:11<-o::Tag@33:22 routes=ord(::->h@24:25)
 34:24-34:25  nns  'o' -> o@33:11 in=H_o@34:7 routes=ord(::->o@33:11)
 34:27-34:30  type  'Tag' -> o::Tag@33:22 q=34:24 in=H_o@34:7 routes=qual(o@33:11->o::Tag@33:22)
 35:3-35:4  nns  'o' -> o@33:11 in=u_o@35:12 routes=ord(::->o@33:11)
 35:6-35:9  type  'Tag' -> o::Tag@33:22 q=35:3 in=u_o@35:12 routes=qual(o@33:11->o::Tag@33:22)
-35:1-35:2  template  'U' -> U@25:26 in=u_o@35:12
-36:28-36:31  type  'Tag' -> o::Tag@33:22 in=(anonymous)@36:31
+35:1-35:2  template  'U' -> U@25:26 in=u_o@35:12 routes=ord(::->U@25:26)
+36:28-36:31  type  'Tag' -> o::Tag@33:22 in=(anonymous)@36:31 routes=ord(o@33:11->o::Tag@33:22)
 37:19-37:20  nns  'o' -> o@33:11 in=r_o@37:6 routes=ord(::->o@36:11)
 37:22-37:25  type  'Tag' -> o::Tag@33:22 q=37:19 in=r_o@37:6 routes=qual(o@33:11->o::Tag@33:22)
 37:12-37:18  expr  'and_fn' -> and_fn<o::Tag>@20:25 found=and_fn@20:25 in=r_o@37:6 adl-ns= routes=ord(::->and_fn@20:25)
-40:28-40:31  type  'Tag' -> e::Tag@39:22 in=(anonymous)@40:31
+40:28-40:31  type  'Tag' -> e::Tag@39:22 in=(anonymous)@40:31 routes=ord(e@39:11->e::Tag@39:22)
 41:22-41:23  expr  'h' -> h<e::Tag>@24:25 found=h@24:25 in=H_e@41:7 adl-ns=e@39:11 adl-cls=e::Tag@39:22 adl-bring=e@39:11<-e::Tag@39:22 routes=ord(::->h@24:25)
 41:24-41:25  nns  'e' -> e@39:11 in=H_e@41:7 routes=ord(::->e@40:11)
 41:27-41:30  type  'Tag' -> e::Tag@39:22 q=41:24 in=H_e@41:7 routes=qual(e@39:11->e::Tag@39:22)
@@ -102,7 +102,7 @@
 42:12-42:18  expr  'and_fn' -> and_fn<e::Tag>@20:25 found=and_fn@20:25 in=r_e@42:6 adl-ns= routes=ord(::->and_fn@20:25)
 43:3-43:4  nns  'e' -> e@39:11 in=u_e@43:12 routes=ord(::->e@40:11)
 43:6-43:9  type  'Tag' -> e::Tag@39:22 q=43:3 in=u_e@43:12 routes=qual(e@39:11->e::Tag@39:22)
-43:1-43:2  template  'U' -> U@25:26 in=u_e@43:12
+43:1-43:2  template  'U' -> U@25:26 in=u_e@43:12 routes=ord(::->U@25:26)
 46:22-46:23  expr  'h' -> h<c::Tag>@24:25 found=h@24:25 in=H_c@46:7 adl-ns=c@45:11 adl-cls=c::Tag@45:22 adl-bring=c@45:11<-c::Tag@45:22 routes=ord(::->h@24:25)
 46:24-46:25  nns  'c' -> c@45:11 in=H_c@46:7 routes=ord(::->c@45:11)
 46:27-46:30  type  'Tag' -> c::Tag@45:22 q=46:24 in=H_c@46:7 routes=qual(c@45:11->c::Tag@45:22)
@@ -111,18 +111,18 @@
 47:12-47:18  expr  'and_fn' -> and_fn<c::Tag>@21:36 found=and_fn@21:36 in=r_c@47:6 adl-ns= routes=ord(::->and_fn@21:36)
 48:3-48:4  nns  'c' -> c@45:11 in=u_c@48:12 routes=ord(::->c@45:11)
 48:6-48:9  type  'Tag' -> c::Tag@45:22 q=48:3 in=u_c@48:12 routes=qual(c@45:11->c::Tag@45:22)
-48:1-48:2  template  'U' -> U@25:26 in=u_c@48:12
+48:1-48:2  template  'U' -> U@25:26 in=u_c@48:12 routes=ord(::->U@25:26)
 56:34-56:35  nns  'f' -> f@55:11 in=A_f@56:7 routes=ord(::->f@55:11)
 56:37-56:40  type  'Tag' -> f::Tag@55:22 q=56:34 in=A_f@56:7 routes=qual(f@55:11->f::Tag@55:22)
-56:29-56:33  template  'and_' -> and_@22:27 in=A_f@56:7
+56:29-56:33  template  'and_' -> and_@22:27 in=A_f@56:7 routes=ord(::->and_@22:27)
 57:11-57:12  nns  'f' -> f@55:11 in=(anonymous)@57:17 routes=ord(::->f@55:11)
 57:14-57:17  type  'Tag' -> f::Tag@55:22 q=57:11 in=(anonymous)@57:17 routes=qual(f@55:11->f::Tag@55:22)
 57:31-57:32  nns  'f' -> f@55:11 in=fn_f@57:6 routes=ord(::->f@55:11)
 57:34-57:37  type  'Tag' -> f::Tag@55:22 q=57:31 in=fn_f@57:6 routes=qual(f@55:11->f::Tag@55:22)
-57:26-57:30  nns  'and_' -> and_@22:27 in=fn_f@57:6
+57:26-57:30  nns  'and_' -> and_@22:27 in=fn_f@57:6 routes=ord(::->and_@22:27)
 57:40-57:45  expr  'value' -> IC<bool, false>::value@19:56 q=57:26 in=fn_f@57:6
-57:22-57:25  template  'Sel' -> Sel@23:24 in=fn_f@57:6
-58:28-58:31  type  'Tag' -> f::Tag@55:22 in=(anonymous)@58:31
+57:22-57:25  template  'Sel' -> Sel@23:24 in=fn_f@57:6 routes=ord(::->Sel@23:24)
+58:28-58:31  type  'Tag' -> f::Tag@55:22 in=(anonymous)@58:31 routes=ord(f@55:11->f::Tag@55:22)
 59:19-59:20  nns  'f' -> f@55:11 in=r_f@59:6 routes=ord(::->f@58:11)
 59:22-59:25  type  'Tag' -> f::Tag@55:22 q=59:19 in=r_f@59:6 routes=qual(f@55:11->f::Tag@55:22)
 59:12-59:18  expr  'and_fn' -> and_fn<f::Tag>@20:25 found=and_fn@20:25 in=r_f@59:6 adl-ns= routes=ord(::->and_fn@20:25)
@@ -133,16 +133,16 @@
 60:46-60:47  type  'T' -> T@60:17 in=U_f@60:26
 61:5-61:6  nns  'f' -> f@55:11 in=u_f@61:14 routes=ord(::->f@58:11)
 61:8-61:11  type  'Tag' -> f::Tag@55:22 q=61:5 in=u_f@61:14 routes=qual(f@55:11->f::Tag@55:22)
-61:1-61:4  template  'U_f' -> U_f@60:26 in=u_f@61:14
+61:1-61:4  template  'U_f' -> U_f@60:26 in=u_f@61:14 routes=ord(::->U_f@60:26)
 63:29-63:30  type  'T' -> T@63:17 in=(anonymous)@63:30
-63:52-63:54  template  'IC' -> IC@19:32 in=h_t@63:25
+63:52-63:54  template  'IC' -> IC@19:32 in=h_t@63:25 routes=ord(::->IC@19:32)
 63:73-63:74  type  'T' -> T@63:17 in=h_t@63:25
-63:68-63:72  template  'and_' -> and_@22:27 in=h_t@63:25
-63:35-63:38  template  'Sel' -> Sel@23:24 in=h_t@63:25
+63:68-63:72  template  'and_' -> and_@22:27 in=h_t@63:25 routes=ord(::->and_@22:27)
+63:35-63:38  template  'Sel' -> Sel@23:24 in=h_t@63:25 routes=ord(::->Sel@23:24)
 65:22-65:25  expr  'h_t' -> h_t<t::Tag>@63:25 found=h_t@63:25 in=H_t@65:7 adl-ns=t@64:11 adl-cls=t::Tag@64:22 adl-bring=t@64:11<-t::Tag@64:22 routes=ord(::->h_t@63:25)
 65:26-65:27  nns  't' -> t@64:11 in=H_t@65:7 routes=ord(::->t@64:11)
 65:29-65:32  type  'Tag' -> t::Tag@64:22 q=65:26 in=H_t@65:7 routes=qual(t@64:11->t::Tag@64:22)
-66:28-66:31  type  'Tag' -> t::Tag@64:22 in=(anonymous)@66:31
+66:28-66:31  type  'Tag' -> t::Tag@64:22 in=(anonymous)@66:31 routes=ord(t@64:11->t::Tag@64:22)
 67:19-67:20  nns  't' -> t@64:11 in=r_t@67:6 routes=ord(::->t@66:11)
 67:22-67:25  type  'Tag' -> t::Tag@64:22 q=67:19 in=r_t@67:6 routes=qual(t@64:11->t::Tag@64:22)
 67:12-67:18  expr  'and_fn' -> and_fn<t::Tag>@20:25 found=and_fn@20:25 in=r_t@67:6 adl-ns= routes=ord(::->and_fn@20:25)
@@ -153,21 +153,21 @@
 68:45-68:46  type  'T' -> T@68:17 in=U_t@68:26
 69:5-69:6  nns  't' -> t@64:11 in=u_t@69:14 routes=ord(::->t@66:11)
 69:8-69:11  type  'Tag' -> t::Tag@64:22 q=69:5 in=u_t@69:14 routes=qual(t@64:11->t::Tag@64:22)
-69:1-69:4  template  'U_t' -> U_t@68:26 in=u_t@69:14
-71:11-71:13  template  'IC' -> IC@19:32 in=(anonymous)@71:25
-72:11-72:13  template  'IC' -> IC@19:32 in=(anonymous)@72:26
+69:1-69:4  template  'U_t' -> U_t@68:26 in=u_t@69:14 routes=ord(::->U_t@68:26)
+71:11-71:13  template  'IC' -> IC@19:32 in=(anonymous)@71:25 routes=ord(::->IC@19:32)
+72:11-72:13  template  'IC' -> IC@19:32 in=(anonymous)@72:26 routes=ord(::->IC@19:32)
 73:29-73:30  type  'T' -> T@73:17 in=(anonymous)@73:30
 73:46-73:50  expr  'conv' -> (dependent) in=h_v@73:25 held def=2+adl
 73:46-73:50  expr  'conv' def=conv@71:6
 73:46-73:50  expr  'conv' def=conv@72:6
 73:46-73:50  expr  'conv' -> conv@72:6 spec=h_v<v::Tag>@73:25 how=both adl-ns=::,v@74:11 adl-cls=and_@22:27,v::Tag@74:22,IC@19:32 adl-bring=::<-and_@22:27,IC@19:32;v@74:11<-v::Tag@74:22 routes=ord(::->conv@72:6),adl-ns(::->conv@72:6)
 73:56-73:57  type  'T' -> T@73:17 in=h_v@73:25
-73:51-73:55  template  'and_' -> and_@22:27 in=h_v@73:25
-73:35-73:38  template  'Sel' -> Sel@23:24 in=h_v@73:25
+73:51-73:55  template  'and_' -> and_@22:27 in=h_v@73:25 routes=ord(::->and_@22:27)
+73:35-73:38  template  'Sel' -> Sel@23:24 in=h_v@73:25 routes=ord(::->Sel@23:24)
 75:22-75:25  expr  'h_v' -> h_v<v::Tag>@73:25 found=h_v@73:25 in=H_v@75:7 adl-ns=v@74:11 adl-cls=v::Tag@74:22 adl-bring=v@74:11<-v::Tag@74:22 routes=ord(::->h_v@73:25)
 75:26-75:27  nns  'v' -> v@74:11 in=H_v@75:7 routes=ord(::->v@74:11)
 75:29-75:32  type  'Tag' -> v::Tag@74:22 q=75:26 in=H_v@75:7 routes=qual(v@74:11->v::Tag@74:22)
-76:28-76:31  type  'Tag' -> v::Tag@74:22 in=(anonymous)@76:31
+76:28-76:31  type  'Tag' -> v::Tag@74:22 in=(anonymous)@76:31 routes=ord(v@74:11->v::Tag@74:22)
 77:19-77:20  nns  'v' -> v@74:11 in=r_v@77:6 routes=ord(::->v@76:11)
 77:22-77:25  type  'Tag' -> v::Tag@74:22 q=77:19 in=r_v@77:6 routes=qual(v@74:11->v::Tag@74:22)
 77:12-77:18  expr  'and_fn' -> and_fn<v::Tag>@20:25 found=and_fn@20:25 in=r_v@77:6 adl-ns= routes=ord(::->and_fn@20:25)
@@ -178,24 +178,24 @@
 78:45-78:46  type  'T' -> T@78:17 in=U_v@78:26
 79:5-79:6  nns  'v' -> v@74:11 in=u_v@79:14 routes=ord(::->v@76:11)
 79:8-79:11  type  'Tag' -> v::Tag@74:22 q=79:5 in=u_v@79:14 routes=qual(v@74:11->v::Tag@74:22)
-79:1-79:4  template  'U_v' -> U_v@78:26 in=u_v@79:14
+79:1-79:4  template  'U_v' -> U_v@78:26 in=u_v@79:14 routes=ord(::->U_v@78:26)
 82:34-82:35  nns  'x' -> x@81:11 in=A_x@82:7 routes=ord(::->x@81:11)
 82:37-82:40  type  'Tag' -> x::Tag@81:22 q=82:34 in=A_x@82:7 routes=qual(x@81:11->x::Tag@81:22)
-82:29-82:33  template  'and_' -> and_@22:27 in=A_x@82:7
+82:29-82:33  template  'and_' -> and_@22:27 in=A_x@82:7 routes=ord(::->and_@22:27)
 83:27-83:28  nns  'x' -> x@81:11 in=b_x@83:16 routes=ord(::->x@81:11)
 83:30-83:33  type  'Tag' -> x::Tag@81:22 q=83:27 in=b_x@83:16 routes=qual(x@81:11->x::Tag@81:22)
-83:22-83:26  nns  'and_' -> and_@22:27 in=b_x@83:16
+83:22-83:26  nns  'and_' -> and_@22:27 in=b_x@83:16 routes=ord(::->and_@22:27)
 83:36-83:41  expr  'value' -> IC<bool, false>::value@19:56 q=83:22 in=b_x@83:16
-84:28-84:31  type  'Tag' -> x::Tag@81:22 in=(anonymous)@84:31
+84:28-84:31  type  'Tag' -> x::Tag@81:22 in=(anonymous)@84:31 routes=ord(x@81:11->x::Tag@81:22)
 85:19-85:20  nns  'x' -> x@81:11 in=r_x@85:6 routes=ord(::->x@84:11)
 85:22-85:25  type  'Tag' -> x::Tag@81:22 q=85:19 in=r_x@85:6 routes=qual(x@81:11->x::Tag@81:22)
 85:12-85:18  expr  'and_fn' -> and_fn<x::Tag>@20:25 found=and_fn@20:25 in=r_x@85:6 adl-ns= routes=ord(::->and_fn@20:25)
-86:37-86:40  expr  'b_x' -> b_x@83:16 in=U_x@86:26
+86:37-86:40  expr  'b_x' -> b_x@83:16 in=U_x@86:26 routes=ord(::->b_x@83:16)
 86:51-86:52  type  'T' -> T@86:17 in=U_x@86:26
-86:32-86:35  template  'Sel' -> Sel@23:24 in=U_x@86:26
+86:32-86:35  template  'Sel' -> Sel@23:24 in=U_x@86:26 routes=ord(::->Sel@23:24)
 87:5-87:6  nns  'x' -> x@81:11 in=u_x@87:14 routes=ord(::->x@84:11)
 87:8-87:11  type  'Tag' -> x::Tag@81:22 q=87:5 in=u_x@87:14 routes=qual(x@81:11->x::Tag@81:22)
-87:1-87:4  template  'U_x' -> U_x@86:26 in=u_x@87:14
+87:1-87:4  template  'U_x' -> U_x@86:26 in=u_x@87:14 routes=ord(::->U_x@86:26)
 89:29-89:30  type  'T' -> T@89:17 in=t@89:31
 89:46-89:47  expr  'h' -> (dependent) in=h_k@89:25 held def=1+adl
 89:46-89:47  expr  'h' def=h@24:25
@@ -204,7 +204,7 @@
 91:22-91:23  expr  'h' -> h<k::Tag>@24:25 found=h@24:25 in=H_k@91:7 adl-ns=k@90:11 adl-cls=k::Tag@90:22 adl-bring=k@90:11<-k::Tag@90:22 routes=ord(::->h@24:25)
 91:24-91:25  nns  'k' -> k@90:11 in=H_k@91:7 routes=ord(::->k@90:11)
 91:27-91:30  type  'Tag' -> k::Tag@90:22 q=91:24 in=H_k@91:7 routes=qual(k@90:11->k::Tag@90:22)
-92:28-92:31  type  'Tag' -> k::Tag@90:22 in=(anonymous)@92:31
+92:28-92:31  type  'Tag' -> k::Tag@90:22 in=(anonymous)@92:31 routes=ord(k@90:11->k::Tag@90:22)
 93:19-93:20  nns  'k' -> k@90:11 in=r_k@93:6 routes=ord(::->k@92:11)
 93:22-93:25  type  'Tag' -> k::Tag@90:22 q=93:19 in=r_k@93:6 routes=qual(k@90:11->k::Tag@90:22)
 93:12-93:18  expr  'and_fn' -> and_fn<k::Tag>@20:25 found=and_fn@20:25 in=r_k@93:6 adl-ns= routes=ord(::->and_fn@20:25)
@@ -215,7 +215,7 @@
 94:45-94:46  type  'T' -> T@94:17 in=U_k@94:26
 95:5-95:6  nns  'k' -> k@90:11 in=u_k@95:14 routes=ord(::->k@92:11)
 95:8-95:11  type  'Tag' -> k::Tag@90:22 q=95:5 in=u_k@95:14 routes=qual(k@90:11->k::Tag@90:22)
-95:1-95:4  template  'U_k' -> U_k@94:26 in=u_k@95:14
+95:1-95:4  template  'U_k' -> U_k@94:26 in=u_k@95:14 routes=ord(::->U_k@94:26)
 keys  key=alias:U@25:26<c::Tag> rows=1 unaccounted=0 cert=1
 keys  key=alias:U@25:26<c::Tag> place=written:template@48:1
 keys  key=alias:U@25:26<c::Tag> made=spec:25:39-25:40 expr 'h' -> h<c::Tag>@24:25 found=h@24:25 spec=U@25:26 adl-ns=c@45:11 adl-cls=c::Tag@45:22 adl-bring=c@45:11<-c::Tag@45:22 routes=ord(::->h@24:25)

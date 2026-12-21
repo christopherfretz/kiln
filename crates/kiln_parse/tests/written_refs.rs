@@ -66,7 +66,7 @@ fn off_records_nothing() {
 fn on_records_each_name_once() {
     let (n, dump, row) = run(true);
     assert!(row);
-    let want = "3:7-3:8  type  'S' -> S@2:8 in=s@3:9\n\
+    let want = "3:7-3:8  type  'S' -> S@2:8 in=s@3:9 routes=ord(::->S@2:8)\n\
                 3:21-3:22  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
                 3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31)\n\
                 3:26-3:27  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\

@@ -1,8 +1,8 @@
-24:1-24:2  type  'U' -> ns::U@11:8 in=ns::u@24:3
+24:1-24:2  type  'U' -> ns::U@11:8 in=ns::u@24:3 routes=ord(ns@10:11->ns::U@11:8)
 24:10-24:11  designator  'x' -> ns::U::(anonymous union at anonymous-member-designators.cpp:12:3)::(anonymous struct at anonymous-member-designators.cpp:13:5)::x@14:11 in=ns::u@24:3
-25:1-25:2  type  'U' -> ns::U@11:8 in=ns::v@25:3
+25:1-25:2  type  'U' -> ns::U@11:8 in=ns::v@25:3 routes=ord(ns@10:11->ns::U@11:8)
 25:10-25:11  designator  'y' -> ns::U::(anonymous union at anonymous-member-designators.cpp:12:3)::y@16:11 in=ns::v@25:3
-26:1-26:2  type  'S' -> ns::S@19:8 in=ns::s@26:3
+26:1-26:2  type  'S' -> ns::S@19:8 in=ns::s@26:3 routes=ord(ns@10:11->ns::S@19:8)
 26:10-26:11  designator  'a' -> ns::S::(anonymous struct at anonymous-member-designators.cpp:20:3)::a@21:9 in=ns::s@26:3
 29:1-29:7  nns  'hdr_ns' -> hdr_ns@anonymous-member-designators.h:1:11 in=hu@29:14 routes=ord(::->hdr_ns@anonymous-member-designators.h:1:11)
 29:9-29:13  type  'HdrU' -> hdr_ns::HdrU@anonymous-member-designators.h:2:8 q=29:1 in=hu@29:14 routes=qual(hdr_ns@anonymous-member-designators.h:1:11->hdr_ns::HdrU@anonymous-member-designators.h:2:8)

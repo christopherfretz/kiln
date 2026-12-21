@@ -1,23 +1,23 @@
-10:11-10:12  type  'S' -> n1::S@9:8 in=(anonymous)@10:12
-11:1-11:2  type  'S' -> n1::S@9:8 in=n1::operator+@11:3
-11:13-11:14  type  'S' -> n1::S@9:8 in=(anonymous)@11:14
-11:16-11:17  type  'S' -> n1::S@9:8 in=(anonymous)@11:17
-13:10-13:11  type  'E' -> n1::E@12:6 in=(anonymous)@13:11
-17:12-17:17  nns  'Outer' -> n1::Outer@14:8 in=(anonymous)@17:21
+10:11-10:12  type  'S' -> n1::S@9:8 in=(anonymous)@10:12 routes=ord(n1@8:11->n1::S@9:8)
+11:1-11:2  type  'S' -> n1::S@9:8 in=n1::operator+@11:3 routes=ord(n1@8:11->n1::S@9:8)
+11:13-11:14  type  'S' -> n1::S@9:8 in=(anonymous)@11:14 routes=ord(n1@8:11->n1::S@9:8)
+11:16-11:17  type  'S' -> n1::S@9:8 in=(anonymous)@11:17 routes=ord(n1@8:11->n1::S@9:8)
+13:10-13:11  type  'E' -> n1::E@12:6 in=(anonymous)@13:11 routes=ord(n1@8:11->n1::E@12:6)
+17:12-17:17  nns  'Outer' -> n1::Outer@14:8 in=(anonymous)@17:21 routes=ord(n1@8:11->n1::Outer@14:8)
 17:19-17:21  type  'In' -> n1::Outer::In@15:8 q=17:12 in=(anonymous)@17:21
-21:21-21:22  type  'P' -> n2::P@20:8 in=(anonymous)@21:22
+21:21-21:22  type  'P' -> n2::P@20:8 in=(anonymous)@21:22 routes=ord(n2@19:11->n2::P@20:8)
 23:14-23:16  nns  'n2' -> n2@19:11 in=(anonymous)@23:19 routes=ord(::->n2@19:11)
 23:18-23:19  type  'P' -> n2::P@20:8 q=23:14 in=(anonymous)@23:19 routes=qual(n2@19:11->n2::P@20:8)
 29:30-29:32  nns  'n3' -> n3@24:11 in=(anonymous)@29:40 routes=ord(::->n3@24:11)
 29:38-29:39  type  'T' -> T@29:17 in=(anonymous)@29:40
 29:34-29:37  template  'Box' -> n3::Box@25:27 q=29:30 in=(anonymous)@29:40 routes=qual(n3@24:11->n3::Box@25:27)
 33:20-33:21  type  'H' -> n5::H@32:8 in=(anonymous)@33:21 how=injected
-38:11-38:12  type  'T' -> n6::T@37:8 in=(anonymous)@38:12
+38:11-38:12  type  'T' -> n6::T@37:8 in=(anonymous)@38:12 routes=ord(n6@36:11->n6::T@37:8)
 40:7-40:9  nns  'n6' -> n6@36:11 in=both@40:11 routes=ord(::->n6@36:11)
 40:11-40:15  using-decl  'both' -> n6::both@38:6 q=40:7 in=both@40:11 routes=qual(n6@36:11->n6::both@38:6)
-43:13-43:14  type  'U' -> n7::U@42:8 in=(anonymous)@43:14
+43:13-43:14  type  'U' -> n7::U@42:8 in=(anonymous)@43:14 routes=ord(n7@41:11->n7::U@42:8)
 45:17-45:19  using-directive  'n7' -> n7@41:11 in=using-directive@45:1 routes=ord(::->n7@41:11)
-50:9-50:10  type  'I' -> n8::I@48:8 in=(anonymous)@50:10
+50:9-50:10  type  'I' -> n8::I@48:8 in=(anonymous)@50:10 routes=ord(n8@46:11,steps=inline:n8::v@47:18->n8::I@48:8)
 55:13-55:15  nns  'n1' -> n1@8:11 in=(anonymous)@55:18 routes=ord(::->n1@8:11)
 55:17-55:18  type  'S' -> n1::S@9:8 q=55:13 in=(anonymous)@55:18 routes=qual(n1@8:11->n1::S@9:8)
 58:10-58:12  nns  'n1' -> n1@8:11 in=s@58:16 routes=ord(::->n1@8:11)

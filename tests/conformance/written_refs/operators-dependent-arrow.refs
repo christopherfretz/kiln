@@ -1,5 +1,5 @@
-15:3-15:4  type  'S' -> S@11:8 in=P::operator->@15:6
-18:3-18:4  type  'P' -> P@14:8 in=Q::operator->@18:5
+15:3-15:4  type  'S' -> S@11:8 in=P::operator->@15:6 routes=ord(::->S@11:8)
+18:3-18:4  type  'P' -> P@14:8 in=Q::operator->@18:5 routes=ord(::->P@14:8)
 21:28-21:29  type  'T' -> T@21:17 in=t@21:30
 21:42-21:43  expr  't' -> t@21:30 in=get@21:24
 21:45-21:46  member  'v' -> (dependent) in=get@21:24
@@ -28,11 +28,11 @@
 29:59-29:60  member  'v' -> S::v@12:7 spec=call<Q>@29:24
 29:57-29:59  operator  '->' -> (dependent) in=call@29:24 search=operator->:per-instantiation(member)
 29:57-29:59  operator  '->' -> P::operator->@15:6 spec=call<Q>@29:24 how=member routes=none search=operator->:member
-32:3-32:4  type  'S' -> S@11:8 in=s@32:5
+32:3-32:4  type  'S' -> S@11:8 in=s@32:5 routes=ord(::->S@11:8)
 33:10-33:13  expr  'get' -> get<Q>@21:24 found=get@21:24 in=run@31:5 how=both adl-ns=:: adl-cls=Q@17:8 adl-bring=::<-Q@17:8 routes=ord(::->get@21:24),adl-ns(::->get@21:24)
-33:14-33:15  type  'Q' -> Q@17:8 in=run@31:5
+33:14-33:15  type  'Q' -> Q@17:8 in=run@31:5 routes=ord(::->Q@17:8)
 33:21-33:24  expr  'get' -> get<P>@21:24 found=get@21:24 in=run@31:5 how=both adl-ns=:: adl-cls=P@14:8 adl-bring=::<-P@14:8 routes=ord(::->get@21:24),adl-ns(::->get@21:24)
-33:25-33:26  type  'P' -> P@14:8 in=run@31:5
+33:25-33:26  type  'P' -> P@14:8 in=run@31:5 routes=ord(::->P@14:8)
 33:32-33:35  expr  'get' -> get<S *>@21:24 found=get@21:24 in=run@31:5 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->get@21:24),adl-ns(::->get@21:24)
 33:37-33:38  expr  's' -> s@32:5 in=run@31:5
 33:36-33:37  operator  '&' -> (builtin) in=run@31:5 how=builtin adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=none search=operator&:member+unqualified+adl()
@@ -40,5 +40,5 @@
 33:51-33:52  expr  's' -> s@32:5 in=run@31:5
 33:50-33:51  operator  '&' -> (builtin) in=run@31:5 how=builtin adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=none search=operator&:member+unqualified+adl()
 33:56-33:60  expr  'call' -> call<Q>@29:24 found=call@29:24 in=run@31:5 how=both adl-ns=:: adl-cls=Q@17:8 adl-bring=::<-Q@17:8 routes=ord(::->call@29:24),adl-ns(::->call@29:24)
-33:61-33:62  type  'Q' -> Q@17:8 in=run@31:5
+33:61-33:62  type  'Q' -> Q@17:8 in=run@31:5 routes=ord(::->Q@17:8)
 token-less  24:29  builtin-conversion -> (builtin) in=discard@23:24 how=builtin

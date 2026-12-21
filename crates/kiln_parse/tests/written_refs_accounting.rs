@@ -2542,12 +2542,112 @@ fn verify_routes_and_bringers_with(
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
             && (is_nonmember_fn(entity) || is_ns_anon_member(entity));
+        let is_plain_ns_nonfn = |r: &kiln_ast::written_refs::WrittenRef, e: kiln_ast::DeclId| {
+            if !label.starts_with("entry#")
+                || how != RefLookup::Unqualified
+                || r.qualifier.link() != QualLink::None
+                || r.flags & (REF_MEMBER | REF_BUILTIN | REF_DEPENDENT) != 0
+                || ast.decls.builtin_id(e).is_some()
+            {
+                return false;
+            }
+            let target = r.found.unwrap_or(e);
+            let key = ast.first(ast.strip_shadow(target));
+            if ast.decls.get(target).name() == kiln_ast::names::DeclName::EMPTY
+                || enclosing_ns(target).is_none()
+                || enclosing_ns(key).is_none()
+            {
+                return false;
+            }
+            let key_kind = ast.decls.get(key).kind();
+            if key_kind == DeclKind::ClassTemplate {
+                for lexical in [false, true] {
+                    let mut enc = r.enclosing;
+                    for _ in 0..64 {
+                        let Some(c) = enc else { break };
+                        if ast
+                            .partial_spec_info(c)
+                            .is_some_and(|(_, info)| ast.first(info.template) == key)
+                            || ast
+                                .spec_info(c)
+                                .is_some_and(|(_, info)| ast.first(info.template) == key)
+                        {
+                            return false;
+                        }
+                        enc =
+                            if lexical { ast.decls.lexical_ctx(c) } else { ast.decls.get(c).ctx() };
+                    }
+                }
+            }
+            let covered = match r.role {
+                RefRole::Type
+                | RefRole::Nns
+                | RefRole::Template
+                | RefRole::Base
+                | RefRole::Concept
+                | RefRole::MemInit => matches!(
+                    key_kind,
+                    DeclKind::CXXRecord
+                        | DeclKind::Enum
+                        | DeclKind::Typedef
+                        | DeclKind::TypeAlias
+                        | DeclKind::ClassTemplate
+                        | DeclKind::ClassTemplateSpecialization
+                        | DeclKind::ClassTemplatePartialSpecialization
+                        | DeclKind::TypeAliasTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::Concept
+                ),
+                RefRole::Expr => matches!(
+                    key_kind,
+                    DeclKind::Var
+                        | DeclKind::Binding
+                        | DeclKind::VarTemplate
+                        | DeclKind::VarTemplateSpecialization
+                        | DeclKind::VarTemplatePartialSpecialization
+                        | DeclKind::EnumConstant
+                ),
+                _ => false,
+            };
+            if !covered {
+                return false;
+            }
+            if r.role == RefRole::Type && matches!(key_kind, DeclKind::CXXRecord | DeclKind::Enum) {
+                let sp = sm.spelling_loc(r.range.lo);
+                if let Some((fid, off)) = sm.offset_of(sp)
+                    && let Some(prefix) = sm.text(fid).get(..off as usize)
+                {
+                    let trimmed = prefix.trim_end();
+                    let kw = trimmed
+                        .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .next()
+                        .unwrap_or("");
+                    if matches!(kw, "struct" | "class" | "union" | "enum") {
+                        return false;
+                    }
+                }
+            }
+            if r.role == RefRole::Nns {
+                let sp = sm.spelling_loc(r.range.lo);
+                if let Some((fid, off)) = sm.offset_of(sp)
+                    && let Some(prefix) = sm.text(fid).get(..off as usize)
+                {
+                    let trimmed = prefix.trim_end();
+                    if trimmed.ends_with('.') || trimmed.ends_with("->") {
+                        return false;
+                    }
+                }
+            }
+            true
+        };
+        let plain_ns_nonfn = is_plain_ns_nonfn(r, e);
         if !oper
             && !name
             && !unqual_member_call
             && !qualified
             && !ordinary_namespace
             && !ordinary_udir
+            && !plain_ns_nonfn
         {
             return;
         }
@@ -2565,6 +2665,8 @@ fn verify_routes_and_bringers_with(
                 "unqualified function reference"
             } else if ordinary_udir {
                 "unqualified reference through a using-directive"
+            } else if plain_ns_nonfn {
+                "unqualified namespace-scope non-function reference"
             } else {
                 "operator"
             };
@@ -2738,6 +2840,29 @@ fn verify_routes_and_bringers_with(
                     matches!(r.kind, RouteKind::Ordinary { udir: Some(_), .. })
                         || ast.shadow_using(r.found).is_some()
                 });
+            let ordinary_plain_ns_nonfn = how == RefLookup::Unqualified
+                && entity.and_then(enclosing_ns).is_some()
+                && routes.iter().all(|rt| matches!(rt.kind, RouteKind::Ordinary { .. }))
+                && entity.is_some_and(|e| {
+                    matches!(
+                        ast.decls.get(ast.first(ast.strip_shadow(e))).kind(),
+                        DeclKind::CXXRecord
+                            | DeclKind::Enum
+                            | DeclKind::Typedef
+                            | DeclKind::TypeAlias
+                            | DeclKind::ClassTemplate
+                            | DeclKind::ClassTemplateSpecialization
+                            | DeclKind::ClassTemplatePartialSpecialization
+                            | DeclKind::TypeAliasTemplate
+                            | DeclKind::VarTemplate
+                            | DeclKind::VarTemplateSpecialization
+                            | DeclKind::VarTemplatePartialSpecialization
+                            | DeclKind::Concept
+                            | DeclKind::Var
+                            | DeclKind::Binding
+                            | DeclKind::EnumConstant
+                    )
+                });
             if (nonmember || namespace || anon_member) && routes.is_empty() {
                 bad.push(format!(
                     "{label}: C1 violated: non-member function, namespace, or anonymous-union member {entity:?} has empty complete routes"
@@ -2748,6 +2873,7 @@ fn verify_routes_and_bringers_with(
                 && !anon_member
                 && !qualified
                 && !ordinary_using
+                && !ordinary_plain_ns_nonfn
                 && !failed
                 && !routes.is_empty()
             {
@@ -3278,7 +3404,7 @@ fn route_presence_checks_reflected_namespace_specifiers() {
     let src = include_str!("../../../tests/conformance/basic.splice/qualified-route-splice.cpp");
     let c = verify_routes_and_bringers_in(Path::new("qualified-route-splice.cpp"), src, None)
         .expect("the reflection fixture compiles");
-    assert_eq!(c.presence, 3);
+    assert_eq!(c.presence, 5);
     assert!(c.incomplete_namespace.is_empty(), "{}", c.incomplete_namespace.join("\n"));
     assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
 }

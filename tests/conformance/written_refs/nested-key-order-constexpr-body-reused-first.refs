@@ -12,18 +12,18 @@
 18:49-18:50  expr  'h' def=h@17:24
 18:49-18:50  expr  'h' def=h@17:75
 18:49-18:50  expr  'h' -> h<int>@17:75 found=h@17:75 spec=X<int>@18:26 adl-ns= routes=ord(::->h@17:75)
-19:1-19:2  template  'X' -> X@18:26 in=x0@19:8
+19:1-19:2  template  'X' -> X@18:26 in=x0@19:8 routes=ord(::->X@18:26)
 20:19-20:20  type  'T' -> T@20:16 in=IC@20:31
 20:53-20:54  type  'T' -> T@20:16 in=IC::value@20:55
 20:63-20:64  expr  'v' -> v@20:21 in=IC::value@20:55
-22:37-22:40  type  'Tag' -> Tag@21:8 in=(anonymous)@22:40
+22:37-22:40  type  'Tag' -> Tag@21:8 in=(anonymous)@22:40 routes=ord(::->Tag@21:8)
 23:20-23:21  type  'T' -> T@22:16 in=cf@22:34
 23:18-23:19  expr  'f' -> (dependent) in=cf@22:34 def=2+adl
 23:18-23:19  expr  'f' def=f@15:24
 23:18-23:19  expr  'f' def=f@15:75
 23:18-23:19  expr  'f' -> f<int>@15:75 found=f@15:75 spec=cf<int>@22:34 adl-ns= routes=ord(::->f@15:75)
 23:38-23:39  type  'T' -> T@22:16 in=cf@22:34
-23:36-23:37  template  'X' -> X@18:26 in=cf@22:34
+23:36-23:37  template  'X' -> X@18:26 in=cf@22:34 routes=ord(::->X@18:26)
 23:53-23:54  type  'T' -> T@22:16 in=cf@22:34
 23:51-23:52  expr  'g' -> (dependent) in=cf@22:34 def=2+adl
 23:51-23:52  expr  'g' def=g@16:24
@@ -34,9 +34,9 @@
 25:39-25:41  expr  'cf' def=cf@22:34
 25:39-25:41  expr  'cf' -> cf<int>@22:34 found=cf@22:34 spec=W<int>@25:26 how=both adl-ns=:: adl-cls=Tag@21:8 adl-bring=::<-Tag@21:8 routes=ord(::->cf@22:34),adl-ns(::->cf@22:34)
 25:39-25:41  expr  'cf' -> cf<int>@22:34 found=cf@22:34 key=base-clause:W@25:26<int> how=both adl-ns=:: adl-cls=Tag@21:8 adl-bring=::<-Tag@21:8 routes=ord(::->cf@22:34),adl-ns(::->cf@22:34)
-25:45-25:48  type  'Tag' -> Tag@21:8 in=W@25:26
-25:30-25:32  base  'IC' -> IC@20:31 in=W@25:26
-26:16-26:17  nns  'W' -> W@25:26 in=static_assert@26:1
+25:45-25:48  type  'Tag' -> Tag@21:8 in=W@25:26 routes=ord(::->Tag@21:8)
+25:30-25:32  base  'IC' -> IC@20:31 in=W@25:26 routes=ord(::->IC@20:31)
+26:16-26:17  nns  'W' -> W@25:26 in=static_assert@26:1 routes=ord(::->W@25:26)
 26:24-26:29  expr  'value' -> IC<bool, false>::value@20:55 q=26:16 in=static_assert@26:1
 keys  key=base-clause:W@25:26<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:W@25:26<int> delegation=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1

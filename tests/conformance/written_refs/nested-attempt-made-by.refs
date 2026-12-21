@@ -6,7 +6,7 @@
 27:61-27:62  type  'T' -> T@27:17 in=s::enable_if::type@27:54
 28:74-28:75  expr  'B' -> B@28:16 in=s::enable_if_t@28:41
 28:77-28:78  type  'T' -> T@28:25 in=s::enable_if_t@28:41
-28:64-28:73  nns  'enable_if' -> s::enable_if@26:40 in=s::enable_if_t@28:41
+28:64-28:73  nns  'enable_if' -> s::enable_if@26:40 in=s::enable_if_t@28:41 routes=ord(s@23:11->s::enable_if@26:40)
 28:81-28:85  type  'type' -> (dependent) q=28:64 in=s::enable_if_t@28:41 dep-lookup=type-member
 28:81-28:85  type  'type' -> s::enable_if<true, int>::type@27:54 spec=s::enable_if_t@28:41
 28:81-28:85  type  'type' -> (unresolved) key=alias:s::enable_if_t@28:41<false, int> naming=s::enable_if<false, int>@26:40 failed
@@ -25,7 +25,7 @@
 38:22-38:30  template  'constant' -> s::constant@24:32 q=38:19 in=lib::detector::value_t@38:9 routes=qual(s@23:11->s::constant@24:32)
 41:45-41:47  template  'Op' -> Op@40:37 in=lib::is_detected@41:7
 41:49-41:53  type  'Args' -> Args@40:50 in=lib::is_detected@41:7
-41:30-41:38  nns  'detector' -> lib::detector@33:70 in=lib::is_detected@41:7
+41:30-41:38  nns  'detector' -> lib::detector@33:70 in=lib::is_detected@41:7 routes=ord(lib@32:11->lib::detector@33:70)
 41:59-41:66  type  'value_t' -> (dependent) q=41:30 in=lib::is_detected@41:7 dep-lookup=type-member
 41:59-41:66  type  'value_t' -> lib::detector<void, lib::has_f_t, long>::value_t@34:9 spec=lib::is_detected@41:7
 41:59-41:66  type  'value_t' -> lib::detector<void, lib::has_f_t, long>::value_t@34:9 key=alias:lib::is_detected@41:7<lib::has_f_t, pack<long>...>
@@ -38,17 +38,17 @@
 42:61-42:62  member  'f' -> (dependent) in=lib::has_f_t@42:26 held
 42:61-42:62  member  'f' -> (unresolved) key=alias:lib::has_f_t@42:26<long> failed
 44:20-44:21  nns  's' -> s@23:11 in=lib::h@44:72 routes=ord(::->s@23:11)
-44:47-44:54  template  'has_f_t' -> lib::has_f_t@42:26 in=lib::h@44:72
+44:47-44:54  template  'has_f_t' -> lib::has_f_t@42:26 in=lib::h@44:72 routes=ord(lib@32:11->lib::has_f_t@42:26)
 44:56-44:57  type  'T' -> T@44:17 in=lib::h@44:72
-44:35-44:46  nns  'is_detected' -> lib::is_detected@41:7 in=lib::h@44:72
+44:35-44:46  nns  'is_detected' -> lib::is_detected@41:7 in=lib::h@44:72 routes=ord(lib@32:11->lib::is_detected@41:7)
 44:60-44:65  expr  'value' -> (dependent) q=44:35 in=lib::h@44:72 dep-lookup=type-member
 44:60-44:65  expr  'value' -> s::constant<bool, false>::value@24:62 key=deduce:lib::h(const type-parameter-0-0 &) -> typename s::enable_if<(<dependent type>)lib::detector<void, lib::has_f_t, type-parameter-0-0>::value_t::value, int>::type template<type-parameter-0-0><long>#signature/e0 failed
 44:23-44:34  template  'enable_if_t' -> s::enable_if_t@28:41 q=44:20 in=lib::h@44:72 routes=qual(s@23:11->s::enable_if_t@28:41)
 44:80-44:81  type  'T' -> T@44:17 in=(anonymous)@44:83
 45:20-45:21  nns  's' -> s@23:11 in=lib::k@45:73 routes=ord(::->s@23:11)
-45:48-45:55  template  'has_f_t' -> lib::has_f_t@42:26 in=lib::k@45:73
+45:48-45:55  template  'has_f_t' -> lib::has_f_t@42:26 in=lib::k@45:73 routes=ord(lib@32:11->lib::has_f_t@42:26)
 45:57-45:58  type  'T' -> T@45:17 in=lib::k@45:73
-45:36-45:47  nns  'is_detected' -> lib::is_detected@41:7 in=lib::k@45:73
+45:36-45:47  nns  'is_detected' -> lib::is_detected@41:7 in=lib::k@45:73 routes=ord(lib@32:11->lib::is_detected@41:7)
 45:61-45:66  expr  'value' -> (dependent) q=45:36 in=lib::k@45:73 dep-lookup=type-member
 45:61-45:66  expr  'value' -> s::constant<bool, false>::value@24:62 spec=lib::k<long>@45:73
 45:35-45:36  operator  '!' -> (dependent) in=lib::k@45:73 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl

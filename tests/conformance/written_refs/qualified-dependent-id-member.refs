@@ -1,6 +1,6 @@
 12:47-12:48  type  'T' -> T@12:19 in=lib::O::In::type@12:40
 15:27-15:28  type  'C' -> C@15:17 in=(anonymous)@15:31
-15:42-15:43  nns  'O' -> lib::O@11:8 in=(anonymous)@15:78
+15:42-15:43  nns  'O' -> lib::O@11:8 in=(anonymous)@15:78 routes=ord(lib@10:11->lib::O@11:8)
 15:57-15:58  nns  'C' -> C@15:17 in=(anonymous)@15:78
 15:60-15:68  type  'iterator' -> (dependent) q=15:57 in=(anonymous)@15:78 dep-lookup=type-member
 15:60-15:68  type  'iterator' -> (unresolved) key=deduce:lib::mu(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
@@ -40,16 +40,16 @@
 30:79-30:87  type  'iterator' -> (unresolved) key=deduce:lib::Q<int>::cg(type-parameter-0-0 &&, typename lib::Q<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
 30:64-30:66  nns  'In' -> lib::Q::In@25:29 q=30:58 in=(anonymous)@30:97
 30:90-30:94  type  'type' -> (dependent) q=30:64 in=(anonymous)@30:97 dep-lookup=type-member
-33:22-33:23  nns  'Q' -> lib::Q@24:27 in=lib::use_c@33:5
+33:22-33:23  nns  'Q' -> lib::Q@24:27 in=lib::use_c@33:5 routes=ord(lib@10:11->lib::Q@24:27)
 33:30-33:32  expr  'cu' -> lib::Q<int>::cu@27:14 q=33:22 in=lib::use_c@33:5
-33:38-33:39  nns  'Q' -> lib::Q@24:27 in=lib::use_c@33:5
+33:38-33:39  nns  'Q' -> lib::Q@24:27 in=lib::use_c@33:5 routes=ord(lib@10:11->lib::Q@24:27)
 33:46-33:48  expr  'cq' -> lib::Q<int>::cq@29:14 q=33:38 in=lib::use_c@33:5
-33:54-33:55  nns  'Q' -> lib::Q@24:27 in=lib::use_c@33:5
+33:54-33:55  nns  'Q' -> lib::Q@24:27 in=lib::use_c@33:5 routes=ord(lib@10:11->lib::Q@24:27)
 33:62-33:64  expr  'cg' -> lib::Q<int>::cg@31:14 q=33:54 in=lib::use_c@33:5
 36:47-36:48  type  'T' -> T@36:19 in=lib::P::In::type@36:40
 38:36-38:37  type  'C' -> C@38:26 in=(anonymous)@38:40
 38:53-38:54  type  'U' -> U@38:17 in=(anonymous)@38:99
-38:51-38:52  nns  'P' -> lib::P@35:27 in=(anonymous)@38:99
+38:51-38:52  nns  'P' -> lib::P@35:27 in=(anonymous)@38:99 routes=ord(lib@10:11->lib::P@35:27)
 38:78-38:79  nns  'C' -> C@38:26 in=(anonymous)@38:99
 38:81-38:89  type  'iterator' -> (dependent) q=38:78 in=(anonymous)@38:99 dep-lookup=type-member
 38:81-38:89  type  'iterator' -> (dependent) key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed

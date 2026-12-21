@@ -12,7 +12,7 @@
 18:49-18:50  expr  'h' def=h@17:24
 18:49-18:50  expr  'h' def=h@17:75
 18:49-18:50  expr  'h' -> h<int>@17:75 found=h@17:75 spec=X<int>@18:26 adl-ns= routes=ord(::->h@17:75)
-19:1-19:2  template  'X' -> X@18:26 in=x0@19:8
+19:1-19:2  template  'X' -> X@18:26 in=x0@19:8 routes=ord(::->X@18:26)
 21:46-21:47  type  'T' -> T@21:16 in=D@21:26
 21:44-21:45  expr  'f' -> (dependent) in=D@21:26 held def=2+adl
 21:44-21:45  expr  'f' def=f@15:24
@@ -20,7 +20,7 @@
 21:44-21:45  expr  'f' -> f<int>@15:75 found=f@15:75 spec=D<int>@21:26 adl-ns= routes=ord(::->f@15:75)
 21:44-21:45  expr  'f' -> f<int>@15:75 found=f@15:75 key=base-clause:D@21:26<int> adl-ns= routes=ord(::->f@15:75)
 21:65-21:66  type  'T' -> T@21:16 in=D@21:26
-21:63-21:64  nns  'X' -> X@18:26 in=D@21:26
+21:63-21:64  nns  'X' -> X@18:26 in=D@21:26 routes=ord(::->X@18:26)
 21:69-21:70  type  't' -> (dependent) q=21:63 in=D@21:26 dep-lookup=type-member
 21:69-21:70  type  't' -> X<int>::t@18:36 spec=D<int>@21:26
 21:69-21:70  type  't' -> X<int>::t@18:36 key=base-clause:D@21:26<int>
@@ -30,8 +30,8 @@
 21:81-21:82  expr  'g' def=g@16:75
 21:81-21:82  expr  'g' -> g<int>@16:75 found=g@16:75 spec=D<int>@21:26 adl-ns= routes=ord(::->g@16:75)
 21:81-21:82  expr  'g' -> g<int>@16:75 found=g@16:75 key=base-clause:D@21:26<int> adl-ns= routes=ord(::->g@16:75)
-21:30-21:34  base  'Base' -> Base@20:44 in=D@21:26
-22:1-22:2  template  'D' -> D@21:26 in=d@22:8
+21:30-21:34  base  'Base' -> Base@20:44 in=D@21:26 routes=ord(::->Base@20:44)
+22:1-22:2  template  'D' -> D@21:26 in=d@22:8 routes=ord(::->D@21:26)
 keys  key=base-clause:D@21:26<int> rows=3 unaccounted=0 cert=1
 keys  key=base-clause:D@21:26<int> delegation=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
 keys  key=base-clause:D@21:26<int> delegation=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1

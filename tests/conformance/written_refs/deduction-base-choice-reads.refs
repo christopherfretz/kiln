@@ -5,17 +5,17 @@
 17:37-17:41  spec-target  'Pick' -> Pick@16:45 in=Pick@17:37
 17:71-17:73  type  'B2' -> B2@17:26 in=Pick::type@17:64
 20:48-20:49  type  'T' -> T@20:17 in=SN@20:27
-20:46-20:47  template  'W' -> W@15:27 in=SN@20:27
-20:55-20:59  type  'Meta' -> Meta@18:8 in=SN@20:27
-20:61-20:66  type  'Other' -> Other@19:8 in=SN@20:27
-20:32-20:36  nns  'Pick' -> Pick@16:45 in=SN@20:27
+20:46-20:47  template  'W' -> W@15:27 in=SN@20:27 routes=ord(::->W@15:27)
+20:55-20:59  type  'Meta' -> Meta@18:8 in=SN@20:27 routes=ord(::->Meta@18:8)
+20:61-20:66  type  'Other' -> Other@19:8 in=SN@20:27 routes=ord(::->Other@19:8)
+20:32-20:36  nns  'Pick' -> Pick@16:45 in=SN@20:27 routes=ord(::->Pick@16:45)
 20:69-20:73  base  'type' -> (dependent) q=20:32 in=SN@20:27 dep-lookup=type-member
 20:69-20:73  base  'type' -> Pick<false, Meta, Other>::type@17:64 spec=SN<long>@20:27
 20:69-20:73  base  'type' -> Pick<false, Meta, Other>::type@17:64 key=base-clause:SN@20:27<long>
 21:47-21:48  type  'T' -> T@21:17 in=SC@21:27
-21:58-21:62  type  'Meta' -> Meta@18:8 in=SC@21:27
-21:64-21:69  type  'Other' -> Other@19:8 in=SC@21:27
-21:32-21:36  nns  'Pick' -> Pick@16:45 in=SC@21:27
+21:58-21:62  type  'Meta' -> Meta@18:8 in=SC@21:27 routes=ord(::->Meta@18:8)
+21:64-21:69  type  'Other' -> Other@19:8 in=SC@21:27 routes=ord(::->Other@19:8)
+21:32-21:36  nns  'Pick' -> Pick@16:45 in=SC@21:27 routes=ord(::->Pick@16:45)
 21:72-21:76  base  'type' -> (dependent) q=21:32 in=SC@21:27 dep-lookup=type-member
 21:72-21:76  base  'type' -> Pick<false, Meta, Other>::type@17:64 spec=SC<long>@21:27
 21:72-21:76  base  'type' -> Pick<false, Meta, Other>::type@17:64 key=base-clause:SC@21:27<long>
@@ -24,22 +24,22 @@
 23:54-23:55  type  'T' -> T@23:17 in=EI::type@23:47
 26:28-26:29  type  'T' -> T@26:17 in=(anonymous)@26:29
 26:49-26:50  type  'T' -> T@26:17 in=fq@26:25
-26:46-26:48  nns  'SN' -> SN@20:27 in=fq@26:25
+26:46-26:48  nns  'SN' -> SN@20:27 in=fq@26:25 routes=ord(::->SN@20:27)
 26:53-26:55  expr  'mv' -> (dependent) q=26:46 in=fq@26:25 dep-lookup=type-member
 26:53-26:55  expr  'mv' -> Other::mv@19:37 key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=SN<long>@20:27 failed
 26:56-26:58  operator  '==' -> (dependent) in=fq@26:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 26:56-26:58  operator  '==' -> (builtin) key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
-26:43-26:45  nns  'EI' -> EI@22:35 in=fq@26:25
+26:43-26:45  nns  'EI' -> EI@22:35 in=fq@26:25 routes=ord(::->EI@22:35)
 26:68-26:72  type  'type' -> (dependent) q=26:43 in=fq@26:25 dep-lookup=type-member
 26:68-26:72  type  'type' -> (unresolved) key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@22:35 failed
 28:21-28:23  expr  'fq' -> fq@27:6 in=Q1@28:7 adl-ns= routes=ord(::->fq@27:6)
 31:43-31:44  type  'T' -> T@31:17 in=gq@31:72
-31:40-31:42  nns  'SN' -> SN@20:27 in=gq@31:72
+31:40-31:42  nns  'SN' -> SN@20:27 in=gq@31:72 routes=ord(::->SN@20:27)
 31:47-31:49  expr  'mv' -> (dependent) q=31:40 in=gq@31:72 dep-lookup=type-member
 31:47-31:49  expr  'mv' -> Other::mv@19:37 key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 naming=SN<long>@20:27 failed
 31:50-31:52  operator  '==' -> (dependent) in=gq@31:72 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 31:50-31:52  operator  '==' -> (builtin) key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 how=builtin routes=none failed
-31:37-31:39  nns  'EI' -> EI@22:35 in=gq@31:72
+31:37-31:39  nns  'EI' -> EI@22:35 in=gq@31:72 routes=ord(::->EI@22:35)
 31:62-31:66  type  'type' -> (dependent) q=31:37 in=gq@31:72 dep-lookup=type-member
 31:62-31:66  type  'type' -> (unresolved) key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 naming=EI<false, int>@22:35 failed
 31:75-31:76  type  'T' -> T@31:17 in=(anonymous)@31:76
@@ -50,19 +50,19 @@
 36:40-36:42  expr  'fq' -> fq@27:6 spec=RQ@36:26 adl-ns= routes=ord(::->fq@27:6)
 36:40-36:42  expr  'fq' -> fq@27:6 key=alias:RQ@36:26<long> adl-ns= routes=ord(::->fq@27:6)
 36:43-36:44  type  'T' -> T@36:17 in=RQ@36:26
-37:12-37:14  template  'RQ' -> RQ@36:26 in=Q3@37:7
+37:12-37:14  template  'RQ' -> RQ@36:26 in=Q3@37:7 routes=ord(::->RQ@36:26)
 40:28-40:29  type  'T' -> T@40:17 in=(anonymous)@40:29
 40:49-40:50  type  'T' -> T@40:17 in=fc@40:25
-40:46-40:48  nns  'SC' -> SC@21:27 in=fc@40:25
+40:46-40:48  nns  'SC' -> SC@21:27 in=fc@40:25 routes=ord(::->SC@21:27)
 40:53-40:55  expr  'mv' -> (dependent) q=40:46 in=fc@40:25 dep-lookup=type-member
 40:53-40:55  expr  'mv' -> Other::mv@19:37 key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=SC<long>@21:27 failed
 40:56-40:58  operator  '==' -> (dependent) in=fc@40:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 40:56-40:58  operator  '==' -> (builtin) key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
-40:43-40:45  nns  'EI' -> EI@22:35 in=fc@40:25
+40:43-40:45  nns  'EI' -> EI@22:35 in=fc@40:25 routes=ord(::->EI@22:35)
 40:68-40:72  type  'type' -> (dependent) q=40:43 in=fc@40:25 dep-lookup=type-member
 40:68-40:72  type  'type' -> (unresolved) key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@22:35 failed
 42:21-42:23  expr  'fc' -> fc@41:6 in=C1@42:7 adl-ns= routes=ord(::->fc@41:6)
-43:25-43:27  type  'C1' -> C1@42:7 in=static_assert@43:1
+43:25-43:27  type  'C1' -> C1@42:7 in=static_assert@43:1 routes=ord(::->C1@42:7)
 keys  key=alias:RQ@36:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:RQ@36:26<long> delegation=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0
 keys  key=alias:RQ@36:26<long> place=written:template@37:12

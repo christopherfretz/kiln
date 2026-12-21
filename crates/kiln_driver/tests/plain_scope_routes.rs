@@ -1,0 +1,1721 @@
+//! Lookup routes for unqualified non-function names found by the plain scope
+//! walk at namespace or translation-unit scope, and using-shadow retention on
+//! nested-name-specifier (`Nns`) rows (spec/ast.md §18.16.1, WP-5497).
+
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::path::Path;
+use std::process::Command;
+
+use kiln_ast::decl::DeclKind;
+use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
+use kiln_ast::written_refs::{
+    QualStep, RefLookup, RefRole, RouteKind, RouteState, UdirPath, WrittenRefId,
+};
+use kiln_ast::{Ast, DeclId};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::{RequalSession, UsingDeclarationRoutes, using_declaration_routes};
+use kiln_source::SourceManager;
+use scratch::scratch;
+
+const TARGET_AARCH64: &str = "--target=aarch64-unknown-linux-gnu";
+
+fn parse_unit(
+    label: &str,
+    src: &str,
+    std_flag: &str,
+    keys: bool,
+    extra_files: &[(&str, &str)],
+    check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+) {
+    let dir = scratch(label);
+    for (rel, body) in extra_files {
+        let p = dir.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(p, body).unwrap();
+    }
+    let main = dir.join("t.cpp");
+    std::fs::write(&main, src).unwrap();
+    let args = [
+        std_flag.to_owned(),
+        TARGET_AARCH64.to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-I{}", dir.display()),
+        main.to_str().unwrap().to_owned(),
+    ];
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.written_ref_keys = keys;
+    let report = run_front_end("kiln++", &args, opts, check).unwrap();
+    assert_eq!(report.errors, 0, "{label}[keys={keys}]: {:?}", report.first_error);
+}
+
+fn line_col(sm: &SourceManager, loc: kiln_source::Loc) -> (u32, u32) {
+    let lc = sm.line_col(sm.spelling_loc(loc)).expect("line_col");
+    (lc.line, lc.col)
+}
+
+fn decl_name(ast: &Ast, d: DeclId) -> String {
+    let mut out = String::new();
+    kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut out);
+    out
+}
+
+fn scope_name(ast: &Ast, d: DeclId) -> String {
+    if d == ast.tu { "::".to_owned() } else { decl_name(ast, d) }
+}
+
+fn find_row(
+    ast: &Ast,
+    sm: &SourceManager,
+    line: u32,
+    role: RefRole,
+    spelling: &str,
+) -> WrittenRefId {
+    let matches: Vec<WrittenRefId> = ast
+        .written_refs
+        .iter()
+        .filter(|(_, r)| {
+            r.role == role
+                && sm.line_col(sm.spelling_loc(r.range.lo)).is_some_and(|lc| lc.line == line)
+                && sm.span_text(r.range) == Some(spelling)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "expected exactly 1 row at line {line} role={role:?} spelling={spelling:?}, got {matches:?}"
+    );
+    matches[0]
+}
+
+fn find_rows(
+    ast: &Ast,
+    sm: &SourceManager,
+    line: u32,
+    role: RefRole,
+    spelling: &str,
+) -> Vec<WrittenRefId> {
+    ast.written_refs
+        .iter()
+        .filter(|(_, r)| {
+            r.role == role
+                && sm.line_col(sm.spelling_loc(r.range.lo)).is_some_and(|lc| lc.line == line)
+                && sm.span_text(r.range) == Some(spelling)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[track_caller]
+fn assert_single_ord_route(
+    ast: &Ast,
+    id: WrittenRefId,
+    want_scope: &str,
+    want_found: &str,
+    want_udir: bool,
+    want_steps: &[&str],
+) {
+    let refs = &ast.written_refs;
+    assert_eq!(refs.route_state(id), RouteState::Complete, "id={id:?} must be Complete");
+    let routes = refs.routes(id);
+    assert_eq!(routes.len(), 1, "id={id:?}: expected 1 route, got {routes:?}");
+    let rt = routes[0];
+    let RouteKind::Ordinary { scope, udir, .. } = rt.kind else {
+        panic!("id={id:?}: expected Ordinary route, got {:?}", rt.kind);
+    };
+    assert_eq!(scope_name(ast, scope), want_scope, "id={id:?}: supplying scope mismatch");
+    assert_eq!(decl_name(ast, rt.found), want_found, "id={id:?}: route.found mismatch");
+    assert_eq!(udir.is_some(), want_udir, "id={id:?}: udir presence mismatch ({udir:?})");
+    let got_steps: Vec<String> = refs
+        .qual_steps(&rt)
+        .iter()
+        .map(|s| match *s {
+            QualStep::Inline(ns) => format!("inline:{}", decl_name(ast, ns)),
+            QualStep::Udir(d) => {
+                let (_, nom) = ast.using_directive_scopes(d).expect("using-directive edge");
+                format!("udir:{}", decl_name(ast, nom))
+            }
+            QualStep::AnonRecord(_) => "anon".to_owned(),
+        })
+        .collect();
+    assert_eq!(got_steps, want_steps, "id={id:?}: qual steps mismatch");
+}
+
+fn kiln_bin() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_kiln"))
+}
+
+fn run_kiln(dir: &Path, args: &[&str]) {
+    let out = Command::new(kiln_bin()).current_dir(dir).args(args).output().expect("spawn kiln");
+    assert!(
+        out.status.success(),
+        "kiln {:?} failed:\nstdout:\n{}\nstderr:\n{}",
+        args,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins all Group 1 roles across enclosing, nested, global, and included scopes"
+)]
+fn shape_a_enclosing_nested_global_and_included_all_group1_roles() {
+    let inc_body = "AttributeSet from_inc;\nint inc_v = AttributeSet::get();\n";
+    let src = "\
+struct GlobalS { static int gget(); };
+namespace legacy {
+  struct AttributeSet { static int get(); };
+  template<class T> struct Box { static int val(); Box(T); };
+  template<class T> Box(T) -> Box<T>;
+  template<template<class> class TT> struct Take {};
+  template<class T> concept IsInt = __is_same(T, int);
+  using AliasBase = AttributeSet;
+  struct RealBase { RealBase(int) {} };
+  using BaseAlias = RealBase;
+
+  AttributeSet thing;
+  int v = AttributeSet::get();
+  Box<int> b(1);
+  Box ctad(1);
+  Take<Box> tk;
+  static_assert(IsInt<int>);
+  struct Derived : BaseAlias { Derived() : BaseAlias(1) {} };
+  struct DerivedReal : RealBase { DerivedReal() : RealBase(1) {} };
+  int fn_body() {
+    AttributeSet local_t;
+    return AttributeSet::get() + GlobalS::gget();
+  }
+  struct InsideClass {
+    AttributeSet m;
+    int cm() { return AttributeSet::get() + GlobalS::gget(); }
+  };
+  namespace inner {
+    AttributeSet nested_t;
+    int nested_v = AttributeSet::get();
+    GlobalS g;
+    int gv = GlobalS::gget();
+  }
+  #include \"in_ns.inc\"
+}
+";
+    for keys in [false, true] {
+        parse_unit("wp5497_shape_a", src, "-std=c++20", keys, &[("in_ns.inc", inc_body)], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            // Direct enclosing namespace: Type, Nns, Template (id, CTAD, TTA), Concept, Base, MemInit
+            let t_id = find_row(ast, sm, 12, RefRole::Type, "AttributeSet");
+            assert_single_ord_route(ast, t_id, "legacy", "legacy::AttributeSet", false, &[]);
+            let n_id = find_row(ast, sm, 13, RefRole::Nns, "AttributeSet");
+            assert_single_ord_route(ast, n_id, "legacy", "legacy::AttributeSet", false, &[]);
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 14, RefRole::Template, "Box"),
+                "legacy",
+                "legacy::Box",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 15, RefRole::Template, "Box"),
+                "legacy",
+                "legacy::Box",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 16, RefRole::Template, "Take"),
+                "legacy",
+                "legacy::Take",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 16, RefRole::Template, "Box"),
+                "legacy",
+                "legacy::Box",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 17, RefRole::Concept, "IsInt"),
+                "legacy",
+                "legacy::IsInt",
+                false,
+                &[],
+            );
+            // Base & MemInit naming a namespace-scope typedef/alias (no injected-class-name)
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 18, RefRole::Base, "BaseAlias"),
+                "legacy",
+                "legacy::BaseAlias",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 18, RefRole::MemInit, "BaseAlias"),
+                "legacy",
+                "legacy::BaseAlias",
+                false,
+                &[],
+            );
+            // Base naming RealBase gets namespace route; MemInit naming base's injected-class-name stays NotInScope
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 19, RefRole::Base, "RealBase"),
+                "legacy",
+                "legacy::RealBase",
+                false,
+                &[],
+            );
+            let inj_mi = find_row(ast, sm, 19, RefRole::MemInit, "RealBase");
+            assert_eq!(ast.written_refs.get(inj_mi).how, RefLookup::Injected);
+            assert_eq!(ast.written_refs.route_state(inj_mi), RouteState::NotInScope);
+
+            // From inside function body, class body, nested namespace, and global scope
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 21, RefRole::Type, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 22, RefRole::Nns, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 22, RefRole::Nns, "GlobalS"),
+                "::",
+                "GlobalS",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 25, RefRole::Type, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 26, RefRole::Nns, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 26, RefRole::Nns, "GlobalS"),
+                "::",
+                "GlobalS",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 29, RefRole::Type, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 30, RefRole::Nns, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 31, RefRole::Type, "GlobalS"),
+                "::",
+                "GlobalS",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 32, RefRole::Nns, "GlobalS"),
+                "::",
+                "GlobalS",
+                false,
+                &[],
+            );
+
+            // Rows from `#include "in_ns.inc"` inside namespace legacy
+            let inc_rows: Vec<(RefRole, WrittenRefId)> = ast
+                .written_refs
+                .iter()
+                .filter(|(_, r)| {
+                    let lc = sm.line_col(sm.spelling_loc(r.range.lo)).unwrap();
+                    sm.file_name(lc.file).ends_with("in_ns.inc")
+                        && sm.span_text(r.range) == Some("AttributeSet")
+                })
+                .map(|(id, r)| (r.role, id))
+                .collect();
+            assert_eq!(inc_rows.len(), 2, "expected Type + Nns in in_ns.inc");
+            for (_, rid) in inc_rows {
+                assert_single_ord_route(ast, rid, "legacy", "legacy::AttributeSet", false, &[]);
+            }
+
+            // Accessor check: using_declaration_routes now answers Selected (empty chain)
+            // on both Type and Nns rows of Shape A (was Unknown(MissingOrigin)).
+            for rid in [t_id, n_id] {
+                match using_declaration_routes(ast, sm, rid, None) {
+                    UsingDeclarationRoutes::Selected { binding, .. } => {
+                        assert!(binding.chain.is_empty(), "direct find has empty chain");
+                        assert_eq!(decl_name(ast, binding.entity), "legacy::AttributeSet");
+                        assert_eq!(decl_name(ast, binding.found), "legacy::AttributeSet");
+                    }
+                    other => panic!("expected Selected for Shape A, got {other:?}"),
+                }
+            }
+        });
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins Shape B using-shadow retention across all NNS entries"
+)]
+fn shape_b_nns_using_shadow_at_every_entry_and_accessor_parity() {
+    let src = "\
+namespace legacy {
+  struct AttributeSet {
+    struct Inner {};
+    template<class T> struct InnerTmpl {};
+    static int get();
+    int mem() const;
+    int field;
+  };
+  template<class T> struct Box {
+    static int val();
+    struct Nested {};
+  };
+  using Alias = AttributeSet;
+}
+namespace helper {
+  using legacy::AttributeSet;
+  using legacy::Box;
+  using legacy::Alias;
+  AttributeSet t;
+  int v1 = AttributeSet::get();
+  int v2 = Box<int>::val();
+  int v3 = Alias::get();
+  template<class T> using Ty = typename AttributeSet::Inner;
+  struct D1 : AttributeSet::Inner {};
+  template<template<class> class> struct Holder {};
+  Holder<AttributeSet::InnerTmpl> scanned;
+  struct UseMem : AttributeSet {
+    using AttributeSet::field;
+  };
+  int access_via_ns_shadow(UseMem &x) { return x.Alias::mem(); }
+  int access_via_injected(UseMem &x) { return x.AttributeSet::mem(); }
+  struct WithClassShadow : legacy::AttributeSet {
+    using legacy::AttributeSet::Inner;
+  };
+  struct DerivedClassShadow : WithClassShadow {
+    using WithClassShadow::Inner;
+    int f(DerivedClassShadow &d) {
+      Inner::Inner_unused;
+      return 0;
+    }
+  };
+}
+int legacy::AttributeSet::mem() const { return 1; }
+namespace outer_use {
+  using legacy::AttributeSet;
+  namespace nested {
+    AttributeSet x;
+    int y = AttributeSet::get();
+  }
+}
+int qual_use = helper::AttributeSet::get();
+int qual_tmpl = helper::Box<int>::val();
+";
+    // Trim the unused-name line so the unit is completely error-free; test class shadow cleanly.
+    let src = src.replace(
+        "  struct DerivedClassShadow : WithClassShadow {\n    using WithClassShadow::Inner;\n    int f(DerivedClassShadow &d) {\n      Inner::Inner_unused;\n      return 0;\n    }\n  };",
+        "  struct BaseForMem { static int k() { return 1; } };\n  struct DerivedClassShadow : BaseForMem {\n    using BaseAlias = BaseForMem;\n  };\n  struct SubClassShadow : DerivedClassShadow {\n    using DerivedClassShadow::BaseAlias;\n    int f(SubClassShadow &d) { return d.BaseAlias::k() + BaseAlias::k(); }\n  };",
+    );
+    for keys in [false, true] {
+        parse_unit("wp5497_shape_b", &src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            let refs = &ast.written_refs;
+
+            // Type row + identifier NNS + template-id NNS + alias NNS + typename NNS + base NNS + scanned NNS
+            let type_row = find_row(ast, sm, 19, RefRole::Type, "AttributeSet");
+            let id_nns = find_row(ast, sm, 20, RefRole::Nns, "AttributeSet");
+            let tmpl_nns = find_row(ast, sm, 21, RefRole::Nns, "Box");
+            let alias_nns = find_row(ast, sm, 22, RefRole::Nns, "Alias");
+            let typename_nns = find_row(ast, sm, 23, RefRole::Nns, "AttributeSet");
+            let base_nns = find_row(ast, sm, 24, RefRole::Nns, "AttributeSet");
+            let scanned_nns = find_row(ast, sm, 26, RefRole::Nns, "AttributeSet");
+            let mem_ns_shadow = find_row(ast, sm, 30, RefRole::Nns, "Alias");
+            let mem_injected = find_row(ast, sm, 31, RefRole::Nns, "AttributeSet");
+
+            for (label, rid) in [
+                ("type_row", type_row),
+                ("id_nns", id_nns),
+                ("typename_nns", typename_nns),
+                ("base_nns", base_nns),
+                ("scanned_nns", scanned_nns),
+            ] {
+                let found = refs
+                    .get(rid)
+                    .found
+                    .unwrap_or_else(|| panic!("{label} ({rid:?}): expected UsingShadow in found"));
+                assert_eq!(ast.decls.get(found).kind(), DeclKind::UsingShadow, "{label}");
+                assert_eq!(decl_name(ast, found), "helper::AttributeSet", "{label}");
+                assert_single_ord_route(ast, rid, "helper", "helper::AttributeSet", false, &[]);
+                match using_declaration_routes(ast, sm, rid, None) {
+                    UsingDeclarationRoutes::Selected { binding, .. } => {
+                        assert_eq!(binding.chain.len(), 1, "{label}: expected 1 using-decl step");
+                        assert_eq!(
+                            decl_name(ast, binding.found),
+                            "helper::AttributeSet",
+                            "{label}"
+                        );
+                        assert_eq!(
+                            decl_name(ast, binding.entity),
+                            "legacy::AttributeSet",
+                            "{label}"
+                        );
+                    }
+                    other => {
+                        panic!("expected Selected for Shape B {label} ({rid:?}), got {other:?}")
+                    }
+                }
+            }
+            // `x.Alias::mem()`: `Alias` is NOT in `UseMem`, so lookup falls through to namespace
+            // `helper` and records `helper::Alias` (`UsingShadow`) + `ord(helper->helper::Alias)`.
+            let mem_alias_found =
+                refs.get(mem_ns_shadow).found.expect("Alias shadow on x.Alias::mem()");
+            assert_eq!(ast.decls.get(mem_alias_found).kind(), DeclKind::UsingShadow);
+            assert_single_ord_route(ast, mem_ns_shadow, "helper", "helper::Alias", false, &[]);
+            // `x.AttributeSet::mem()`: `AttributeSet` IS resolved in `UseMem` (base injected-class-name)
+            // by `member_qualifier_first`, so it must NOT receive a namespace route!
+            assert_eq!(refs.route_state(mem_injected), RouteState::NotInScope);
+
+            // Template-id NNS `Box<int>::val()`
+            let box_found = refs.get(tmpl_nns).found.expect("Box NNS shadow");
+            assert_eq!(ast.decls.get(box_found).kind(), DeclKind::UsingShadow);
+            assert_single_ord_route(ast, tmpl_nns, "helper", "helper::Box", false, &[]);
+            assert!(matches!(
+                using_declaration_routes(ast, sm, tmpl_nns, None),
+                UsingDeclarationRoutes::Selected { ref binding, .. } if binding.chain.len() == 1
+            ));
+
+            // Alias NNS `Alias::get()`
+            let alias_found = refs.get(alias_nns).found.expect("Alias NNS shadow");
+            assert_eq!(ast.decls.get(alias_found).kind(), DeclKind::UsingShadow);
+            assert_single_ord_route(ast, alias_nns, "helper", "helper::Alias", false, &[]);
+
+            // Class-scope using-shadow in `d.BaseAlias::k()` and `BaseAlias::k()` keeps found=shadow
+            // and stays NotInScope (never a namespace route!).
+            let cls_nns_rows: Vec<WrittenRefId> = ast
+                .written_refs
+                .iter()
+                .filter(|(_, r)| {
+                    r.role == RefRole::Nns && sm.span_text(r.range) == Some("BaseAlias")
+                })
+                .map(|(id, _)| id)
+                .collect();
+            assert_eq!(cls_nns_rows.len(), 2);
+            for rid in cls_nns_rows {
+                let f = refs.get(rid).found.expect("class shadow in found");
+                assert_eq!(ast.decls.get(f).kind(), DeclKind::UsingShadow);
+                assert_eq!(refs.route_state(rid), RouteState::NotInScope);
+            }
+
+            let line_of = |needle: &str| -> u32 {
+                src.lines()
+                    .enumerate()
+                    .find_map(|(i, l)| l.contains(needle).then_some(i as u32 + 1))
+                    .unwrap_or_else(|| panic!("missing {needle:?}"))
+            };
+            // Outer-level using-declaration visible in nested namespace
+            let outer_t =
+                find_row(ast, sm, line_of("AttributeSet x;"), RefRole::Type, "AttributeSet");
+            let outer_n = find_row(
+                ast,
+                sm,
+                line_of("int y = AttributeSet::get();"),
+                RefRole::Nns,
+                "AttributeSet",
+            );
+            for rid in [outer_t, outer_n] {
+                assert_single_ord_route(
+                    ast,
+                    rid,
+                    "outer_use",
+                    "outer_use::AttributeSet",
+                    false,
+                    &[],
+                );
+            }
+
+            // Qualified NNS through a namespace using-declaration keeps `found=` shadow + qual route
+            let q_attr = find_row(ast, sm, line_of("int qual_use ="), RefRole::Nns, "AttributeSet");
+            assert_eq!(
+                refs.get(q_attr).found.map(|d| decl_name(ast, d)),
+                Some("helper::AttributeSet".to_owned())
+            );
+            assert_eq!(refs.route_state(q_attr), RouteState::Complete);
+            let q_box = find_row(ast, sm, line_of("int qual_tmpl ="), RefRole::Nns, "Box");
+            assert_eq!(
+                refs.get(q_box).found.map(|d| decl_name(ast, d)),
+                Some("helper::Box".to_owned())
+            );
+            assert_eq!(refs.route_state(q_box), RouteState::Complete);
+        });
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins lookup filters, hiding, transparent contexts, inline/anon namespaces, redecls, and predeclared entities"
+)]
+fn lookup_filters_hiding_transparent_inline_anon_and_redecls() {
+    let src = "\
+namespace N {
+  struct S { static int x; };
+  struct B {};
+}
+namespace M {
+  using namespace N;
+  int S;
+  int B;
+  int f() { return S::x; }
+  struct D : B {};
+}
+namespace MB {
+  using N::B;
+  int B();
+  struct D : B {};
+}
+struct stat { static int x; };
+int stat(int);
+int use_stat() {
+  struct stat *p = nullptr;
+  (void)p;
+  return stat(1) + stat::x;
+}
+struct DerStat : stat {};
+
+namespace Outer {
+  struct HideMe { int a; };
+  namespace Inner {
+    struct HideMe { int b; };
+    HideMe h;
+  }
+}
+namespace AfterUse {
+  struct Late { int a; };
+  namespace Inner {
+    Late before_inner;
+    struct Late { int b; };
+    Late after_inner;
+  }
+}
+namespace Transparent {
+  extern \"C\" {
+    struct CRec { int v; };
+    extern int cvar;
+    enum CEnum { CEVal = 7 };
+  }
+  extern \"C++\" {
+    struct CppRec { int v; };
+    int cppvar = 3;
+  }
+  enum Unscoped { UVal = 5 };
+  CRec cr;
+  CppRec cppr;
+  int use_t() { return cvar + cppvar + CEVal + UVal; }
+}
+namespace Inl {
+  inline namespace v1 {
+    struct InlOne { static int f(); };
+    inline namespace v2 {
+      struct InlTwo { static int g(); };
+    }
+  }
+  inline namespace v1 {
+    struct InlReopen {};
+  }
+  InlOne a;
+  int b = InlOne::f();
+  InlTwo c;
+  int d = InlTwo::g();
+  InlReopen e;
+}
+namespace AnonHost {
+  namespace {
+    struct AnonS { static int k(); };
+    int anon_v = 4;
+  }
+  AnonS a;
+  int b = AnonS::k() + anon_v;
+}
+namespace Redecl {
+  struct Fwd;
+  Fwd *p1;
+  struct Fwd {};
+  Fwd *p2;
+  typedef int Td;
+  typedef int Td;
+  Td tv;
+  extern int ev;
+  int use_ev1() { return ev; }
+  int ev = 9;
+  int use_ev2() { return ev; }
+}
+namespace TParamHide {
+  struct T { int x; };
+  template<class T> T id(T v) { return v; }
+}
+namespace TypedefHide {
+  struct Tag { int x; };
+  namespace Inner {
+    typedef int Tag;
+    Tag tv;
+  }
+}
+__builtin_va_list g_va;
+namespace std {
+  enum class align_val_t : unsigned long {};
+  class type_info {};
+  align_val_t av = static_cast<align_val_t>(8);
+  type_info *ti = nullptr;
+}
+";
+    parse_unit("wp5497_filters_transparent_inline", src, "-std=c++20", true, &[], |fe| {
+        let (ast, sm) = (fe.ast, fe.sm);
+        let refs = &ast.written_refs;
+
+        // Nns & Base ignore non-types `int S;` / `int B;` and take the udir route to N::S / N::B
+        // ([namespace.udir]/2: nearest common enclosing namespace of M and N is `::`).
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 9, RefRole::Nns, "S"),
+            "::",
+            "N::S",
+            true,
+            &["udir:N"],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 10, RefRole::Base, "B"),
+            "::",
+            "N::B",
+            true,
+            &["udir:N"],
+        );
+        // Base with using-declaration + hiding function `int B();` recovers shadow
+        let mb_base = find_row(ast, sm, 15, RefRole::Base, "B");
+        assert_eq!(refs.get(mb_base).found.map(|d| decl_name(ast, d)), Some("MB::B".to_owned()));
+        assert_single_ord_route(ast, mb_base, "MB", "MB::B", false, &[]);
+
+        // `struct stat` + `int stat(int)`:
+        // - elaborated `struct stat *p` stays NotInScope
+        assert_eq!(
+            refs.route_state(find_row(ast, sm, 20, RefRole::Type, "stat")),
+            RouteState::NotInScope
+        );
+        // - `stat(1)` names function
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 22, RefRole::Expr, "stat"),
+            "::",
+            "stat",
+            false,
+            &[],
+        );
+        // - `stat::x` (Nns) and `struct DerStat : stat` (Base) ignore `int stat(int)`
+        let stat_nns = find_row(ast, sm, 22, RefRole::Nns, "stat");
+        assert_eq!(ast.decls.get(refs.get(stat_nns).entity.unwrap()).kind(), DeclKind::CXXRecord);
+        assert_single_ord_route(ast, stat_nns, "::", "stat", false, &[]);
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 24, RefRole::Base, "stat"),
+            "::",
+            "stat",
+            false,
+            &[],
+        );
+
+        // Inner hiding outer & declared-after-use
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 30, RefRole::Type, "HideMe"),
+            "Outer::Inner",
+            "Outer::Inner::HideMe",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 36, RefRole::Type, "Late"),
+            "AfterUse",
+            "AfterUse::Late",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 38, RefRole::Type, "Late"),
+            "AfterUse::Inner",
+            "AfterUse::Inner::Late",
+            false,
+            &[],
+        );
+
+        // Transparent contexts: extern "C", extern "C++", unscoped enum -> supplying scope = Transparent
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 52, RefRole::Type, "CRec"),
+            "Transparent",
+            "Transparent::CRec",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 53, RefRole::Type, "CppRec"),
+            "Transparent",
+            "Transparent::CppRec",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 54, RefRole::Expr, "cvar"),
+            "Transparent",
+            "Transparent::cvar",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 54, RefRole::Expr, "cppvar"),
+            "Transparent",
+            "Transparent::cppvar",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 54, RefRole::Expr, "CEVal"),
+            "Transparent",
+            "Transparent::CEnum::CEVal",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 54, RefRole::Expr, "UVal"),
+            "Transparent",
+            "Transparent::Unscoped::UVal",
+            false,
+            &[],
+        );
+
+        // Inline namespaces (1 level, 2 levels, reopened) record QualStep::Inline hops
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 66, RefRole::Type, "InlOne"),
+            "Inl",
+            "Inl::InlOne",
+            false,
+            &["inline:Inl::v1"],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 67, RefRole::Nns, "InlOne"),
+            "Inl",
+            "Inl::InlOne",
+            false,
+            &["inline:Inl::v1"],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 68, RefRole::Type, "InlTwo"),
+            "Inl",
+            "Inl::InlTwo",
+            false,
+            &["inline:Inl::v1", "inline:Inl::v2"],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 69, RefRole::Nns, "InlTwo"),
+            "Inl",
+            "Inl::InlTwo",
+            false,
+            &["inline:Inl::v1", "inline:Inl::v2"],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 70, RefRole::Type, "InlReopen"),
+            "Inl",
+            "Inl::InlReopen",
+            false,
+            &["inline:Inl::v1"],
+        );
+
+        // Anonymous namespace records implicit using-directive hop (never hidden!)
+        for rid in [
+            find_row(ast, sm, 77, RefRole::Type, "AnonS"),
+            find_row(ast, sm, 78, RefRole::Nns, "AnonS"),
+            find_row(ast, sm, 78, RefRole::Expr, "anon_v"),
+        ] {
+            assert_eq!(refs.route_state(rid), RouteState::Complete);
+            let [rt] = refs.routes(rid) else { panic!("expected 1 route") };
+            let RouteKind::Ordinary { scope, udir: Some(UdirPath::One(_)), .. } = rt.kind else {
+                panic!(
+                    "anonymous namespace route must record implicit udir hop, got {:?}",
+                    rt.kind
+                );
+            };
+            assert_eq!(scope_name(ast, scope), "AnonHost");
+            assert!(
+                refs.qual_steps(rt).iter().any(|s| matches!(s, QualStep::Udir(_))),
+                "anonymous namespace must keep udir step"
+            );
+        }
+
+        // Redeclarations: route.found names the latest visible declaration at the point of use
+        let p1_rt = refs.routes(find_row(ast, sm, 82, RefRole::Type, "Fwd"))[0];
+        let p2_rt = refs.routes(find_row(ast, sm, 84, RefRole::Type, "Fwd"))[0];
+        assert_eq!(line_col(sm, ast.decls.get(p1_rt.found).loc()).0, 81);
+        assert_eq!(line_col(sm, ast.decls.get(p2_rt.found).loc()).0, 83);
+        let ev1_rt = refs.routes(find_row(ast, sm, 89, RefRole::Expr, "ev"))[0];
+        let ev2_rt = refs.routes(find_row(ast, sm, 91, RefRole::Expr, "ev"))[0];
+        assert_eq!(line_col(sm, ast.decls.get(ev1_rt.found).loc()).0, 88);
+        assert_eq!(line_col(sm, ast.decls.get(ev2_rt.found).loc()).0, 90);
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 87, RefRole::Type, "Td"),
+            "Redecl",
+            "Redecl::Td",
+            false,
+            &[],
+        );
+
+        // Template parameter hiding namespace member stays NotInScope
+        for rid in find_rows(ast, sm, 95, RefRole::Type, "T") {
+            assert_eq!(refs.route_state(rid), RouteState::NotInScope);
+        }
+
+        // Typedef hiding outer tag
+        let td_row = find_row(ast, sm, 101, RefRole::Type, "Tag");
+        assert_eq!(ast.decls.get(refs.get(td_row).entity.unwrap()).kind(), DeclKind::Typedef);
+        assert_single_ord_route(
+            ast,
+            td_row,
+            "TypedefHide::Inner",
+            "TypedefHide::Inner::Tag",
+            false,
+            &[],
+        );
+
+        // Implicit/predeclared entities: verified routes (never guessed)
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 104, RefRole::Type, "__builtin_va_list"),
+            "::",
+            "__builtin_va_list",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_rows(ast, sm, 108, RefRole::Type, "align_val_t")[0],
+            "std",
+            "std::align_val_t",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_row(ast, sm, 109, RefRole::Type, "type_info"),
+            "std",
+            "std::type_info",
+            false,
+            &[],
+        );
+    });
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins Group 2 vars/bindings/var-templates/enumerators and all NotInScope exclusions"
+)]
+fn group2_vars_bindings_var_templates_and_all_not_in_scope_exclusions() {
+    let src = "\
+namespace G2 {
+  int gvar = 10;
+  struct Pair { int a; int b; };
+  Pair gpair{1, 2};
+  auto [sb_a, sb_b] = gpair;
+  template<class T> constexpr int vt = 1;
+  template<class T> constexpr int vt<T*> = 2;
+  enum E { EV = 3 };
+  enum class SE { SEV = 4 };
+  using enum SE;
+
+  int from_def_arg(int x = gvar) { return x; }
+  struct WithDmi {
+    int m = gvar;
+    static int sdm;
+    enum ClsEnum { CEV = 5 };
+    int mem_fn() { return sdm + CEV + gvar; }
+  };
+  int from_lambda() {
+    auto lam = [cap = gvar](int param) {
+      int loc = cap + param + gvar;
+      return loc;
+    };
+    return lam(1);
+  }
+  template<class T> concept HasReq = requires { gvar; vt<T>; vt<T*>; };
+  static_assert(HasReq<int>);
+  int use_all() {
+    extern int gvar;
+    int blk_ext_read = gvar;
+    return sb_a + sb_b + vt<int> + vt<int*> + EV + static_cast<int>(SEV) + blk_ext_read;
+  }
+
+  // Exclusions that must stay NotInScope:
+  struct Tag {};
+  union UTag { int x; };
+  struct Tag;
+  struct Tag *elab_p = nullptr;
+  class Tag *elab_c = nullptr;
+  union UTag *elab_u = nullptr;
+  enum E elab_e = EV;
+  struct FriendHost { friend struct Tag; };
+  template<class T> struct SpecTmpl {};
+  template<> struct SpecTmpl<int> {};
+  template struct SpecTmpl<long>;
+  void local_types() {
+    struct LocalT {};
+    typedef int LocalTd;
+    LocalT lt;
+    LocalTd ltd = 0;
+    (void)lt; (void)ltd;
+  }
+}
+";
+    for keys in [false, true] {
+        parse_unit("wp5497_group2_and_exclusions", src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            let refs = &ast.written_refs;
+
+            // Group 2 positives: default arg, DMI, member fn, lambda body, requires-expr,
+            // structured binding, var template primary & partial spec, unscoped enumerator.
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 12, RefRole::Expr, "gvar"),
+                "G2",
+                "G2::gvar",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 14, RefRole::Expr, "gvar"),
+                "G2",
+                "G2::gvar",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 17, RefRole::Expr, "gvar"),
+                "G2",
+                "G2::gvar",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 20, RefRole::Expr, "gvar"),
+                "G2",
+                "G2::gvar",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 21, RefRole::Expr, "gvar"),
+                "G2",
+                "G2::gvar",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 26, RefRole::Expr, "gvar"),
+                "G2",
+                "G2::gvar",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 31, RefRole::Expr, "sb_a"),
+                "G2",
+                "G2::sb_a",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 31, RefRole::Expr, "sb_b"),
+                "G2",
+                "G2::sb_b",
+                false,
+                &[],
+            );
+            let vt_rows = find_rows(ast, sm, 31, RefRole::Expr, "vt");
+            assert_eq!(vt_rows.len(), 2, "expected vt<int> and vt<int*> rows");
+            for rid in vt_rows {
+                assert_single_ord_route(ast, rid, "G2", "G2::vt", false, &[]);
+            }
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 31, RefRole::Expr, "EV"),
+                "G2",
+                "G2::E::EV",
+                false,
+                &[],
+            );
+
+            // Group 2 negatives (must stay NotInScope):
+            // static data member, class-member unscoped enumerator, lambda init-capture, param, local,
+            // block-scope `extern int gvar;`, `using enum SE;` scoped enumerator `SEV`.
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 17, RefRole::Expr, "sdm")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 17, RefRole::Expr, "CEV")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 21, RefRole::Expr, "cap")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 21, RefRole::Expr, "param")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 22, RefRole::Expr, "loc")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 30, RefRole::Expr, "gvar")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 31, RefRole::Expr, "SEV")),
+                RouteState::NotInScope
+            );
+
+            // Elaborated-type-specifiers referring to an existing tag (`struct Tag *p;`, role Type)
+            // MUST stay NotInScope!
+            for (line, sp) in [(38, "Tag"), (39, "Tag"), (40, "UTag"), (41, "E")] {
+                let rid = find_row(ast, sm, line, RefRole::Type, sp);
+                assert_eq!(
+                    refs.route_state(rid),
+                    RouteState::NotInScope,
+                    "elaborated-tag Type row at line {line} ({sp}) must stay NotInScope"
+                );
+            }
+
+            // Declarator-ids (`Elaborated`, `SpecTarget`) MUST stay NotInScope!
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 37, RefRole::Elaborated, "Tag")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 42, RefRole::Elaborated, "Tag")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 44, RefRole::SpecTarget, "SpecTmpl")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 45, RefRole::SpecTarget, "SpecTmpl")),
+                RouteState::NotInScope
+            );
+
+            // Block-local types stay NotInScope
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 49, RefRole::Type, "LocalT")),
+                RouteState::NotInScope
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 50, RefRole::Type, "LocalTd")),
+                RouteState::NotInScope
+            );
+        });
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins template definition-time routes plus real PCH snapshot and C++20 BMI module round-trips"
+)]
+fn template_definition_time_routes_and_pch_bmi_roundtrip() {
+    let shared = "\
+namespace legacy {
+  struct AttributeSet { static int get() { return 7; } };
+  int gval = 3;
+}
+namespace helper {
+  using legacy::AttributeSet;
+  template<class T> int tmpl_use(T x) {
+    AttributeSet a;
+    (void)a;
+    return AttributeSet::get() + legacy::gval + static_cast<int>(x);
+  }
+  inline int direct_use() { return tmpl_use(1) + tmpl_use(2L); }
+}
+namespace plain_ns {
+  struct PType { static int k() { return 5; } };
+  int pvar = 11;
+  inline int pfn() {
+    PType t;
+    (void)t;
+    return PType::k() + pvar;
+  }
+}
+";
+    // 1. Template definition-time route: pattern gets ONE route, instantiations add no duplicate
+    //    pattern entry, dependent names stay NotInScope.
+    let tmpl_src = format!(
+        "{shared}\
+         template<class T> typename T::Inner dep_fn(T);\n\
+         int run_all() {{ return helper::direct_use() + plain_ns::pfn(); }}\n"
+    );
+    for keys in [false, true] {
+        parse_unit("wp5497_templates", &tmpl_src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            let refs = &ast.written_refs;
+            let t_row = find_row(ast, sm, 8, RefRole::Type, "AttributeSet");
+            let n_row = find_row(ast, sm, 10, RefRole::Nns, "AttributeSet");
+            assert_single_ord_route(ast, t_row, "helper", "helper::AttributeSet", false, &[]);
+            assert_single_ord_route(ast, n_row, "helper", "helper::AttributeSet", false, &[]);
+            assert_eq!(refs.specs_of(t_row).count(), 0);
+            assert_eq!(refs.specs_of(n_row).count(), 0);
+            // Dependent `T::Inner` stays NotInScope
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 23, RefRole::Type, "Inner")),
+                RouteState::NotInScope
+            );
+        });
+    }
+
+    // 2. Real PCH snapshot build + native continue_preprocessed restore (keys OFF & ON).
+    let pdir = scratch("wp5497_pch");
+    std::fs::write(pdir.join("h.h"), format!("#pragma once\n{shared}")).unwrap();
+    let main_src = "int u() { return helper::direct_use() + plain_ns::pfn(); }\n";
+    std::fs::write(pdir.join("use.cpp"), main_src).unwrap();
+    for keys in [false, true] {
+        let pch = pdir.join(if keys { "h_keys.pch" } else { "h.pch" });
+        let pch_path = pch.to_str().unwrap();
+        let mut args = vec![
+            "-std=c++20",
+            TARGET_AARCH64,
+            "-fkiln-written-refs",
+            "-fkiln-pch-snapshot",
+            "-x",
+            "c++-header",
+            "h.h",
+            "-o",
+            pch_path,
+        ];
+        if keys {
+            args.push("-fkiln-written-ref-keys");
+        }
+        run_kiln(&pdir, &args);
+
+        let pch_bytes = std::fs::read(&pch).unwrap();
+        let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
+        let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
+        let roots_start =
+            kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+        let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+        let sm: SourceManager = reader.get().expect("SourceManager");
+        let interner: std::sync::Arc<kiln_source::symbol::Interner> =
+            reader.get().expect("Interner");
+        let mut engine = kiln_diag::DiagEngine::new(
+            &sm,
+            &kiln_diag::DiagOptions::default(),
+            kiln_diag::MemorySink::new(),
+        );
+        engine.snap_restore(&mut reader).expect("DiagEngine");
+        let mut pp = kiln_pp::Preprocessor::new(
+            &sm,
+            &engine,
+            &interner,
+            kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
+        );
+        pp.snap_restore(&mut reader).expect("Preprocessor");
+        let popts = kiln_parse::ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            ..kiln_parse::ParseOptions::default()
+        };
+        let target =
+            kiln_sema::target::Target::from_triple("aarch64-unknown-linux-gnu").expect("target");
+        let mut sema = kiln_parse::new_sema(
+            std::sync::Arc::clone(&interner),
+            &engine,
+            target.clone(),
+            &popts,
+            kiln_parse::ConstexprLimits::default(),
+        );
+        sema.snap_restore(&mut reader).expect("Sema");
+        let main_id = sm
+            .add_virtual(pdir.join("use.cpp").to_str().unwrap(), main_src.to_owned())
+            .expect("main file");
+        pp.enter_next_main_file(main_id).expect("enter main file");
+        let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        assert_eq!(engine.error_count(), 0, "PCH restore errors [keys={keys}]");
+        let ast = &tu.ast;
+        // Locate restored header rows by role + entity name (snapshot sm omits disk text lazily).
+        let find_by_entity = |role: RefRole, name: &str| -> WrittenRefId {
+            let hits: Vec<WrittenRefId> = ast
+                .written_refs
+                .iter()
+                .filter(|(_, r)| {
+                    r.role == role
+                        && r.qualifier.link() == kiln_ast::written_refs::QualLink::None
+                        && r.entity.is_some_and(|e| decl_name(ast, e) == name)
+                })
+                .map(|(id, _)| id)
+                .collect();
+            assert_eq!(hits.len(), 1, "PCH restored {role:?} {name}: got {hits:?}");
+            hits[0]
+        };
+        assert_single_ord_route(
+            ast,
+            find_by_entity(RefRole::Nns, "legacy::AttributeSet"),
+            "helper",
+            "helper::AttributeSet",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_by_entity(RefRole::Type, "plain_ns::PType"),
+            "plain_ns",
+            "plain_ns::PType",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_by_entity(RefRole::Nns, "plain_ns::PType"),
+            "plain_ns",
+            "plain_ns::PType",
+            false,
+            &[],
+        );
+        assert_single_ord_route(
+            ast,
+            find_by_entity(RefRole::Expr, "plain_ns::pvar"),
+            "plain_ns",
+            "plain_ns::pvar",
+            false,
+            &[],
+        );
+    }
+
+    // 3. C++20 BMI module-image round-trip (keys OFF & ON).
+    let mdir = scratch("wp5497_bmi");
+    let mod_src = "\
+export module wp5497_m;
+export namespace legacy {
+  struct AttributeSet { static int get() { return 7; } };
+  int gval = 3;
+}
+export namespace helper {
+  using legacy::AttributeSet;
+}
+";
+    let use_src = "\
+import wp5497_m;
+namespace helper {
+  AttributeSet t;
+  int v = AttributeSet::get();
+}
+namespace legacy {
+  AttributeSet t2;
+  int v2 = AttributeSet::get() + gval;
+}
+";
+    std::fs::write(mdir.join("m.cppm"), mod_src).unwrap();
+    std::fs::write(mdir.join("use.cpp"), use_src).unwrap();
+    let pcm = mdir.join("wp5497_m.pcm");
+    let pcm_str = pcm.to_str().unwrap();
+    run_kiln(
+        &mdir,
+        &[
+            "-std=c++20",
+            TARGET_AARCH64,
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m.cppm",
+            "-o",
+            pcm_str,
+        ],
+    );
+    let mod_file = format!("-fmodule-file=wp5497_m={pcm_str}");
+    for keys in [false, true] {
+        let args = [
+            "-std=c++20".to_owned(),
+            TARGET_AARCH64.to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            mod_file.clone(),
+            mdir.join("use.cpp").to_str().unwrap().to_owned(),
+        ];
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.written_ref_keys = keys;
+        let r = run_front_end("kiln++", &args, opts, |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 3, RefRole::Type, "AttributeSet"),
+                "helper",
+                "helper::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 4, RefRole::Nns, "AttributeSet"),
+                "helper",
+                "helper::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 7, RefRole::Type, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 8, RefRole::Nns, "AttributeSet"),
+                "legacy",
+                "legacy::AttributeSet",
+                false,
+                &[],
+            );
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 8, RefRole::Expr, "gval"),
+                "legacy",
+                "legacy::gval",
+                false,
+                &[],
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "BMI consumer[keys={keys}]: {:?}", r.first_error);
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins invariant P sabotage across every covered role and RequalSession route usage"
+)]
+fn invariant_p_catches_sabotaged_covered_roles_and_requal_uses_routes() {
+    // 1. Invariant P sabotage pin on every covered role (Type, Nns, Template, Base, Concept, MemInit, Expr var/enum).
+    let src = "\
+namespace P {
+  struct Base { Base(int) {} };
+  using Alias = Base;
+  struct S { static int get(); };
+  template<class T> struct Box {};
+  template<class T> concept C = __is_same(T, int);
+  int gvar = 1;
+  enum E { EV = 2 };
+
+  S t;
+  int n = S::get();
+  Box<int> b;
+  struct D : Alias { D() : Alias(1) {} };
+  static_assert(C<int>);
+  int e = gvar + EV;
+  struct S *elab_ok = nullptr;
+}
+";
+    let sm = SourceManager::new();
+    let fid = sm.add_virtual("sabotage.cpp", src.to_owned()).expect("file");
+    let interner = std::sync::Arc::new(kiln_source::symbol::Interner::new());
+    let sink = kiln_diag::MemorySink::new();
+    let engine = kiln_diag::DiagEngine::new(&sm, &kiln_diag::DiagOptions::default(), sink.clone());
+    let target =
+        kiln_sema::target::Target::from_triple("aarch64-unknown-linux-gnu").expect("target");
+    let popts = kiln_parse::ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        ..kiln_parse::ParseOptions::default()
+    };
+    let mut pp = kiln_pp::Preprocessor::new(
+        &sm,
+        &engine,
+        &interner,
+        kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
+    );
+    pp.enter_main_file(fid);
+    let (mut sema, _) = kiln_parse::parse_preprocessed_retained(
+        pp,
+        std::sync::Arc::clone(&interner),
+        &engine,
+        target,
+        &popts,
+        kiln_parse::ConstexprLimits::default(),
+        None,
+    );
+    assert_eq!(engine.error_count(), 0);
+    // Clean run: 0 invariant P faults (including elaborated-tag `struct S *elab_ok` staying NotInScope).
+    sema.report_written_ref_faults();
+    let clean_faults: Vec<_> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+        .collect();
+    assert!(clean_faults.is_empty(), "unexpected clean faults: {clean_faults:?}");
+
+    // Sabotage each covered role and confirm invariant P catches EVERY ONE.
+    let targets = [
+        (10, RefRole::Type, "S"),
+        (11, RefRole::Nns, "S"),
+        (12, RefRole::Template, "Box"),
+        (13, RefRole::Base, "Alias"),
+        (13, RefRole::MemInit, "Alias"),
+        (14, RefRole::Concept, "C"),
+        (15, RefRole::Expr, "gvar"),
+        (15, RefRole::Expr, "EV"),
+    ];
+    for (line, role, sp) in targets {
+        let id = find_row(&sema.ast, &sm, line, role, sp);
+        assert_eq!(sema.ast.written_refs.route_state(id), RouteState::Complete);
+        sema.ast.written_refs.clear_routes(id);
+    }
+    sema.report_written_ref_faults();
+    let faults: Vec<String> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+        .map(|d| d.message)
+        .collect();
+    assert_eq!(
+        faults.len(),
+        targets.len(),
+        "expected invariant P fault for every sabotaged role, got: {faults:?}"
+    );
+    for (_, _, sp) in targets {
+        assert!(
+            faults.iter().any(|m| m.contains(&format!("{sp:?}")) && m.contains("invariant P")),
+            "missing invariant P fault for {sp}: {faults:?}"
+        );
+    }
+
+    // 2. RequalSession check on Shape A & Shape B: both rows now have Complete routes
+    //    (exercising the RouteState::Complete path in requal rather than the NotInScope fallback).
+    let requal_src = "\
+namespace legacy { struct AttributeSet { static int get(); }; }
+namespace legacy { AttributeSet a; int v = AttributeSet::get(); }
+namespace helper { using legacy::AttributeSet; AttributeSet b; int w = AttributeSet::get(); }
+";
+    let dir = scratch("wp5497_requal");
+    let main = dir.join("t.cpp");
+    std::fs::write(&main, requal_src).unwrap();
+    let args = [
+        "-std=c++20".to_owned(),
+        TARGET_AARCH64.to_owned(),
+        "-fsyntax-only".to_owned(),
+        main.to_str().unwrap().to_owned(),
+    ];
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.pp_record = true;
+    let r = run_front_end("kiln++", &args, opts, |fe| {
+        let (ast, sm) = (fe.ast, fe.sm);
+        let session = RequalSession::new(ast, sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let legacy_ns = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Namespace && decl_name(ast, d) == "legacy"
+            })
+            .expect("legacy ns");
+        let helper_ns = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Namespace && decl_name(ast, d) == "helper"
+            })
+            .expect("helper ns");
+        let a_nns = find_row(ast, sm, 2, RefRole::Nns, "AttributeSet");
+        let b_nns = find_row(ast, sm, 3, RefRole::Nns, "AttributeSet");
+        assert_eq!(ast.written_refs.route_state(a_nns), RouteState::Complete);
+        assert_eq!(ast.written_refs.route_state(b_nns), RouteState::Complete);
+        assert_eq!(session.projected_ref_owner(a_nns).unwrap(), NsRef::Real(legacy_ns));
+        assert_eq!(session.projected_ref_owner(b_nns).unwrap(), NsRef::Real(legacy_ns));
+        let _ = helper_ns;
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+#[test]
+fn concept_using_shadows_and_partial_spec_friend_injected_name() {
+    let src = "\
+namespace detail {
+  template<class T> concept IsInt = __is_same(T, int);
+}
+namespace pubns {
+  using detail::IsInt;
+  template<IsInt T> int constrained_fn(T x) { return x; }
+  static_assert(IsInt<int>);
+  int blk_use() {
+    using detail::IsInt;
+    if constexpr (IsInt<int>) { return 1; }
+    return 0;
+  }
+}
+namespace ex {
+  template<class T, class E> struct Expected {};
+  template<class E> struct Expected<void, E> {
+    template<class U, class E2>
+    friend constexpr bool operator==(const Expected& a, const Expected<U, E2>& b) {
+      (void)a; (void)b;
+      return true;
+    }
+  };
+}
+";
+    let sm = SourceManager::new();
+    let fid = sm.add_virtual("concept_shadow_and_friend.cpp", src.to_owned()).expect("file");
+    let interner = std::sync::Arc::new(kiln_source::symbol::Interner::new());
+    let sink = kiln_diag::MemorySink::new();
+    let engine = kiln_diag::DiagEngine::new(&sm, &kiln_diag::DiagOptions::default(), sink.clone());
+    let target =
+        kiln_sema::target::Target::from_triple("aarch64-unknown-linux-gnu").expect("target");
+    let popts = kiln_parse::ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        ..kiln_parse::ParseOptions::default()
+    };
+    let mut pp = kiln_pp::Preprocessor::new(
+        &sm,
+        &engine,
+        &interner,
+        kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
+    );
+    pp.enter_main_file(fid);
+    let (sema, _) = kiln_parse::parse_preprocessed_retained(
+        pp,
+        std::sync::Arc::clone(&interner),
+        &engine,
+        target,
+        &popts,
+        kiln_parse::ConstexprLimits::default(),
+        None,
+    );
+    assert_eq!(engine.error_count(), 0);
+    sema.report_written_ref_faults();
+    let faults: Vec<_> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+        .collect();
+    assert!(faults.is_empty(), "unexpected invariant P faults: {faults:?}");
+
+    let ast = &sema.ast;
+    let refs = &ast.written_refs;
+
+    // Namespace-scope `using detail::IsInt;`: both type-constraint (line 6) and concept-id (line 7)
+    // retain `found = pubns::IsInt` (`UsingShadow`) and record `ord(pubns->pubns::IsInt)`.
+    for line in [6, 7] {
+        let rid = find_row(ast, &sm, line, RefRole::Concept, "IsInt");
+        let found = refs.get(rid).found.expect("namespace concept UsingShadow");
+        assert_eq!(ast.decls.get(found).kind(), DeclKind::UsingShadow);
+        assert_eq!(decl_name(ast, found), "pubns::IsInt");
+        assert_single_ord_route(ast, rid, "pubns", "pubns::IsInt", false, &[]);
+        match using_declaration_routes(ast, &sm, rid, None) {
+            UsingDeclarationRoutes::Selected { binding, .. } => {
+                assert_eq!(binding.chain.len(), 1);
+                assert_eq!(decl_name(ast, binding.entity), "detail::IsInt");
+            }
+            other => panic!("expected Selected for line {line}, got {other:?}"),
+        }
+    }
+
+    // Block-scope `using detail::IsInt;` (line 10): retains block-scope `UsingShadow` in `found`
+    // and gets its verified block-scope using-shadow ordinary route (matching block-scope `using`
+    // of types/variables).
+    let blk_concept = find_row(ast, &sm, 10, RefRole::Concept, "IsInt");
+    let blk_found = refs.get(blk_concept).found.expect("block concept UsingShadow");
+    assert_eq!(ast.decls.get(blk_found).kind(), DeclKind::UsingShadow);
+    assert_single_ord_route(ast, blk_concept, "pubns::blk_use", "IsInt", false, &[]);
+    assert!(
+        matches!(
+            using_declaration_routes(ast, &sm, blk_concept, None),
+            UsingDeclarationRoutes::Unknown(_)
+        ),
+        "block-scope using-declaration has no namespace-level declaration key"
+    );
+
+    // Friend inside class template partial specialization `Expected<void, E>` naming
+    // `Expected<U, E2>` (line 18): resolves to the partial spec's injected-class-name in class
+    // scope and stays `NotInScope` with zero invariant P faults.
+    let friend_tmpl = find_row(ast, &sm, 18, RefRole::Template, "Expected");
+    assert_eq!(refs.route_state(friend_tmpl), RouteState::NotInScope);
+}

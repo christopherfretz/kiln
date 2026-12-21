@@ -17,27 +17,27 @@
 36:28-36:35  expr  'declval' -> declval<int>@16:5 found=declval@16:5 spec=ConvNttp<int>::ConvNttp@35:13 adl-ns= routes=ord(::->declval@16:5)
 36:28-36:35  expr  'declval' -> declval<long>@16:5 found=declval@16:5 spec=ConvNttp<long>::ConvNttp@35:13 adl-ns= routes=ord(::->declval@16:5)
 43:40-43:41  type  'U' -> U@42:19 in=(anonymous)@43:53
-43:29-43:39  nns  'StructTarg' -> StructTarg@30:8 in=(anonymous)@43:53
+43:29-43:39  nns  'StructTarg' -> StructTarg@30:8 in=(anonymous)@43:53 routes=ord(::->StructTarg@30:8)
 43:47-43:51  type  'type' -> (dependent) q=43:29 in=(anonymous)@43:53 dep-lookup=type-member
 43:47-43:51  type  'type' -> StructTarg<ConvNttp<int>, ConvNttp<int>{}>::type@31:9 spec=HasNttpClass<int>::test<ConvNttp<int>>@43:15
 46:50-46:51  type  'T' -> T@40:17 in=HasNttpClass::value@46:21
-46:41-46:49  template  'ConvNttp' -> ConvNttp@34:8 in=HasNttpClass::value@46:21
+46:41-46:49  template  'ConvNttp' -> ConvNttp@34:8 in=HasNttpClass::value@46:21 routes=ord(::->ConvNttp@34:8)
 46:36-46:40  expr  'test' -> (dependent) in=HasNttpClass::value@46:21 held def=2
 46:36-46:40  expr  'test' def=HasNttpClass::test@43:15
 46:36-46:40  expr  'test' def=HasNttpClass::test@45:17
 46:36-46:40  expr  'test' -> HasNttpClass<int>::test<ConvNttp<int>>@43:15 found=HasNttpClass<int>::test@43:15 spec=HasNttpClass<int>@41:8 routes=none
 46:36-46:40  expr  'test' -> HasNttpClass<long>::test<ConvNttp<long>>@45:17 found=HasNttpClass<long>::test@45:17 spec=HasNttpClass<long>@41:8 routes=none
 49:45-49:46  type  'T' -> T@48:17 in=UseNttpClass@49:8
-49:32-49:44  nns  'HasNttpClass' -> HasNttpClass@41:8 in=UseNttpClass@49:8
+49:32-49:44  nns  'HasNttpClass' -> HasNttpClass@41:8 in=UseNttpClass@49:8 routes=ord(::->HasNttpClass@41:8)
 49:49-49:54  expr  'value' -> (dependent) q=49:32 in=UseNttpClass@49:8 dep-lookup=type-member
 49:49-49:54  expr  'value' -> HasNttpClass<int>::value@46:21 spec=UseNttpClass<int>@49:8
 49:49-49:54  expr  'value' -> HasNttpClass<long>::value@46:21 spec=UseNttpClass<long>@49:8
 49:49-49:54  expr  'value' -> HasNttpClass<int>::value@46:21 key=base-clause:UseNttpClass@49:8<int>
 49:49-49:54  expr  'value' -> HasNttpClass<long>::value@46:21 key=base-clause:UseNttpClass@49:8<long>
-49:23-49:25  base  'IC' -> IC@11:8 in=UseNttpClass@49:8
-50:15-50:27  nns  'UseNttpClass' -> UseNttpClass@49:8 in=static_assert@50:1
+49:23-49:25  base  'IC' -> IC@11:8 in=UseNttpClass@49:8 routes=ord(::->IC@11:8)
+50:15-50:27  nns  'UseNttpClass' -> UseNttpClass@49:8 in=static_assert@50:1 routes=ord(::->UseNttpClass@49:8)
 50:34-50:39  expr  'value' -> IC<bool, true>::value@12:22 q=50:15 in=static_assert@50:1
-51:16-51:28  nns  'UseNttpClass' -> UseNttpClass@49:8 in=static_assert@51:1
+51:16-51:28  nns  'UseNttpClass' -> UseNttpClass@49:8 in=static_assert@51:1 routes=ord(::->UseNttpClass@49:8)
 51:36-51:41  expr  'value' -> IC<bool, false>::value@12:22 q=51:16 in=static_assert@51:1
 57:53-57:61  expr  'probe_fn' -> (dependent) in=BoolLit::operator bool@57:13 def=2+adl
 57:53-57:61  expr  'probe_fn' def=probe_fn@18:6
@@ -50,10 +50,10 @@
 57:62-57:69  expr  'declval' -> declval<int>@16:5 found=declval@16:5 spec=BoolLit<int>::operator bool@57:13 adl-ns= routes=ord(::->declval@16:5)
 57:62-57:69  expr  'declval' -> declval<long>@16:5 found=declval@16:5 spec=BoolLit<long>::operator bool@57:13 adl-ns= routes=ord(::->declval@16:5)
 59:28-59:29  type  'T' -> T@59:17 in=HasNttpConv@60:8
-59:20-59:27  template  'BoolLit' -> BoolLit@55:8 in=HasNttpConv@60:8
+59:20-59:27  template  'BoolLit' -> BoolLit@55:8 in=HasNttpConv@60:8 routes=ord(::->BoolLit@55:8)
 62:32-62:33  expr  'N' -> N@59:31 in=(anonymous)@62:45 would-be-dep
 62:35-62:36  type  'U' -> U@61:19 in=(anonymous)@62:45
-62:29-62:31  nns  'EI' -> EI@22:8 in=(anonymous)@62:45
+62:29-62:31  nns  'EI' -> EI@22:8 in=(anonymous)@62:45 routes=ord(::->EI@22:8)
 62:39-62:43  type  'type' -> (dependent) q=62:29 in=(anonymous)@62:45 dep-lookup=type-member
 62:39-62:43  type  'type' -> EI<true, int>::type@25:9 spec=HasNttpConv<int, BoolLit<int>{}>::test<int>@62:15
 62:39-62:43  type  'type' -> (unresolved) key=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1 naming=EI<false, int>@22:8 failed
@@ -63,16 +63,16 @@
 65:36-65:40  expr  'test' -> HasNttpConv<int, BoolLit<int>{}>::test<int>@62:15 found=HasNttpConv<int, BoolLit<int>{}>::test@62:15 spec=HasNttpConv<int, BoolLit<int>{}>@60:8 routes=none
 65:36-65:40  expr  'test' -> HasNttpConv<long, BoolLit<long>{}>::test<int>@64:17 found=HasNttpConv<long, BoolLit<long>{}>::test@64:17 spec=HasNttpConv<long, BoolLit<long>{}>@60:8 routes=none
 68:43-68:44  type  'T' -> T@67:17 in=UseNttpConv@68:8
-68:31-68:42  nns  'HasNttpConv' -> HasNttpConv@60:8 in=UseNttpConv@68:8
+68:31-68:42  nns  'HasNttpConv' -> HasNttpConv@60:8 in=UseNttpConv@68:8 routes=ord(::->HasNttpConv@60:8)
 68:50-68:55  expr  'value' -> (dependent) q=68:31 in=UseNttpConv@68:8 dep-lookup=type-member
 68:50-68:55  expr  'value' -> HasNttpConv<int, BoolLit<int>{}>::value@65:21 spec=UseNttpConv<int>@68:8
 68:50-68:55  expr  'value' -> HasNttpConv<long, BoolLit<long>{}>::value@65:21 spec=UseNttpConv<long>@68:8
 68:50-68:55  expr  'value' -> HasNttpConv<int, BoolLit<int>{}>::value@65:21 key=base-clause:UseNttpConv@68:8<int>
 68:50-68:55  expr  'value' -> HasNttpConv<long, BoolLit<long>{}>::value@65:21 key=base-clause:UseNttpConv@68:8<long>
-68:22-68:24  base  'IC' -> IC@11:8 in=UseNttpConv@68:8
-69:15-69:26  nns  'UseNttpConv' -> UseNttpConv@68:8 in=static_assert@69:1
+68:22-68:24  base  'IC' -> IC@11:8 in=UseNttpConv@68:8 routes=ord(::->IC@11:8)
+69:15-69:26  nns  'UseNttpConv' -> UseNttpConv@68:8 in=static_assert@69:1 routes=ord(::->UseNttpConv@68:8)
 69:33-69:38  expr  'value' -> IC<bool, true>::value@12:22 q=69:15 in=static_assert@69:1
-70:16-70:27  nns  'UseNttpConv' -> UseNttpConv@68:8 in=static_assert@70:1
+70:16-70:27  nns  'UseNttpConv' -> UseNttpConv@68:8 in=static_assert@70:1 routes=ord(::->UseNttpConv@68:8)
 70:35-70:40  expr  'value' -> IC<bool, false>::value@12:22 q=70:16 in=static_assert@70:1
 keys  key=base-clause:UseNttpClass@49:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseNttpClass@49:8<int> place=unplaced reason=class-definition

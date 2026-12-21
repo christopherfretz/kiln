@@ -1,5 +1,5 @@
-15:7-15:8  type  'X' -> lib::X@14:8 in=(anonymous)@15:8
-16:7-16:8  type  'X' -> lib::X@14:8 in=(anonymous)@16:8
+15:7-15:8  type  'X' -> lib::X@14:8 in=(anonymous)@15:8 routes=ord(lib@13:11->lib::X@14:8)
+16:7-16:8  type  'X' -> lib::X@14:8 in=(anonymous)@16:8 routes=ord(lib@13:11->lib::X@14:8)
 19:27-19:28  type  'T' -> T@19:17 in=t@19:29
 20:33-20:34  expr  'f' -> (dependent) in=gl(type-parameter-0-0)::(lambda)::operator()@20:12 def=0+adl
 20:33-20:34  expr  'f' -> lib::f@15:5 spec=gl<lib::X>@19:24 how=adl adl-ns=lib@13:11 adl-cls=lib::X@14:8 adl-bring=lib@13:11<-lib::X@14:8 routes=adl-ns(lib@13:11->lib::f@15:5)

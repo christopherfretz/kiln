@@ -10,7 +10,7 @@
 21:64-21:65  expr  'P' -> P@21:18 in=vd@21:59
 22:36-22:37  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=Ad@22:50 routes=ord(::->m@13:40)
 22:57-22:58  expr  'P' -> P@22:18 in=Ad@22:50
-22:55-22:56  template  'C' -> C@16:42 in=Ad@22:50
+22:55-22:56  template  'C' -> C@16:42 in=Ad@22:50 routes=ord(::->C@16:42)
 25:40-25:41  type  'T' -> T@25:22 in=(anonymous)@25:41
 26:52-26:53  type  'T' -> T@26:22 in=(anonymous)@26:53
 26:55-26:56  type  'U' -> U@26:34 in=(anonymous)@26:56
@@ -19,14 +19,14 @@
 31:33-31:34  type  'T' -> T@31:22 in=(anonymous)@31:34
 32:45-32:46  type  'T' -> T@32:22 in=(anonymous)@32:46
 32:48-32:49  type  'U' -> U@32:34 in=(anonymous)@32:49
-34:17-34:18  nns  'M' -> M@30:8 in=km@34:43
-34:46-34:47  type  'M' -> M@30:8 in=o@34:49
+34:17-34:18  nns  'M' -> M@30:8 in=km@34:43 routes=ord(::->M@30:8)
+34:46-34:47  type  'M' -> M@30:8 in=o@34:49 routes=ord(::->M@30:8)
 34:55-34:56  expr  'o' -> o@34:49 in=km@34:43
 34:58-34:59  expr  'P' -> P@34:21 in=km@34:43
-35:17-35:18  nns  'M' -> M@30:8 in=kmd@35:57
-35:40-35:41  nns  'M' -> M@30:8 in=kmd@35:57
+35:17-35:18  nns  'M' -> M@30:8 in=kmd@35:57 routes=ord(::->M@30:8)
+35:40-35:41  nns  'M' -> M@30:8 in=kmd@35:57 routes=ord(::->M@30:8)
 35:43-35:45  expr  'mf' -> M::mf<int, double>@32:42 found=M::mf@32:42 q=35:40 in=kmd@35:57
-35:61-35:62  type  'M' -> M@30:8 in=o@35:64
+35:61-35:62  type  'M' -> M@30:8 in=o@35:64 routes=ord(::->M@30:8)
 35:70-35:71  expr  'o' -> o@35:64 in=kmd@35:57
 35:73-35:74  expr  'P' -> P@35:21 in=kmd@35:57
 38:40-38:41  type  'T' -> T@38:22 in=(anonymous)@38:41
@@ -52,10 +52,10 @@
 44:33-44:34  expr  'm' -> m<int>@12:28 found=m@12:28 key=default:Vary@44:48<int>#1 routes=ord(::->m@12:28) failed
 44:33-44:34  expr  'm' -> m<int>@12:28 found=m@12:28 key=default:Vary@44:48<void (*)(int)>#1 routes=ord(::->m@12:28)
 45:68-45:71  type  'Sig' -> Sig@45:20 in=HasVary@45:33
-45:63-45:67  template  'Vary' -> Vary@44:48 in=HasVary@45:33
-46:15-46:22  concept  'HasVary' -> HasVary@45:33 in=static_assert@46:1
-47:15-47:22  concept  'HasVary' -> HasVary@45:33 in=static_assert@47:1
-48:16-48:23  concept  'HasVary' -> HasVary@45:33 in=static_assert@48:1
+45:63-45:67  template  'Vary' -> Vary@44:48 in=HasVary@45:33 routes=ord(::->Vary@44:48)
+46:15-46:22  concept  'HasVary' -> HasVary@45:33 in=static_assert@46:1 routes=ord(::->HasVary@45:33)
+47:15-47:22  concept  'HasVary' -> HasVary@45:33 in=static_assert@47:1 routes=ord(::->HasVary@45:33)
+48:16-48:23  concept  'HasVary' -> HasVary@45:33 in=static_assert@48:1 routes=ord(::->HasVary@45:33)
 50:38-50:39  type  'A' -> A@50:20 in=(anonymous)@50:39
 50:43-50:44  expr  'm' -> (dependent) in=kd_dep@50:56 def=2
 50:43-50:44  expr  'm' def=m@12:28
@@ -100,10 +100,10 @@
 71:3-71:4  expr  'k' -> k<&m>@14:40 found=k@14:40 in=use@69:6 adl-ns= routes=ord(::->k@14:40)
 72:3-72:5  expr  'kd' -> kd<&m>@15:49 found=kd@15:49 in=use@69:6 adl-ns= routes=ord(::->kd@15:49)
 73:5-73:6  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=c1@73:13 routes=ord(::->m@13:40)
-73:3-73:4  template  'C' -> C@16:42 in=c1@73:13
+73:3-73:4  template  'C' -> C@16:42 in=c1@73:13 routes=ord(::->C@16:42)
 74:6-74:7  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=c2@74:14 routes=ord(::->m@13:40)
-74:3-74:4  template  'C' -> C@16:42 in=c2@74:14
-75:3-75:5  template  'CD' -> CD@17:51 in=cd@75:8
+74:3-74:4  template  'C' -> C@16:42 in=c2@74:14 routes=ord(::->C@16:42)
+75:3-75:5  template  'CD' -> CD@17:51 in=cd@75:8 routes=ord(::->CD@17:51)
 76:6-76:7  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=use@69:6 routes=ord(::->m@13:40)
 76:3-76:5  expr  'kr' -> kr<m>@18:40 found=kr@18:40 in=use@69:6 adl-ns= routes=ord(::->kr@18:40)
 77:6-77:7  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=use@69:6 routes=ord(::->m@13:40)
@@ -111,34 +111,34 @@
 77:3-77:5  expr  'kp' -> kp<&m, &m>@19:44 found=kp@19:44 in=use@69:6 adl-ns= routes=ord(::->kp@19:44)
 78:6-78:7  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=cp@78:23 routes=ord(::->m@13:40)
 78:15-78:16  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=cp@78:23 routes=ord(::->m@13:40)
-78:3-78:5  template  'CP' -> CP@20:46 in=cp@78:23
-79:13-79:15  expr  'vd' -> vd@21:59 found=vd@21:59 in=p1@79:8
-80:3-80:5  template  'Ad' -> Ad@22:50 in=a1@80:8
-81:3-81:4  nns  'S' -> S@24:8 in=use@69:6
+78:3-78:5  template  'CP' -> CP@20:46 in=cp@78:23 routes=ord(::->CP@20:46)
+79:13-79:15  expr  'vd' -> vd@21:59 found=vd@21:59 in=p1@79:8 routes=ord(::->vd@21:59)
+80:3-80:5  template  'Ad' -> Ad@22:50 in=a1@80:8 routes=ord(::->Ad@22:50)
+81:3-81:4  nns  'S' -> S@24:8 in=use@69:6 routes=ord(::->S@24:8)
 81:6-81:7  expr  'k' -> S::k<&S::sm>@27:59 found=S::k@27:59 q=81:3 in=use@69:6
-82:3-82:4  type  'M' -> M@30:8 in=o@82:5
-83:7-83:8  nns  'M' -> M@30:8 in=use@69:6
+82:3-82:4  type  'M' -> M@30:8 in=o@82:5 routes=ord(::->M@30:8)
+83:7-83:8  nns  'M' -> M@30:8 in=use@69:6 routes=ord(::->M@30:8)
 83:10-83:12  expr  'mf' -> M::mf<int, double>@32:42 found=M::mf@32:42 q=83:7 in=use@69:6
 83:3-83:5  expr  'km' -> km<&M::mf>@34:43 found=km@34:43 in=use@69:6 how=both adl-ns=:: adl-cls=M@30:8 adl-bring=::<-M@30:8 routes=ord(::->km@34:43),adl-ns(::->km@34:43)
 83:19-83:20  expr  'o' -> o@82:5 in=use@69:6
 84:3-84:6  expr  'kmd' -> kmd<&M::mf>@35:57 found=kmd@35:57 in=use@69:6 how=both adl-ns=:: adl-cls=M@30:8 adl-bring=::<-M@30:8 routes=ord(::->kmd@35:57),adl-ns(::->kmd@35:57)
 84:9-84:10  expr  'o' -> o@82:5 in=use@69:6
-85:3-85:5  nns  'ST' -> ST@37:30 in=use@69:6
+85:3-85:5  nns  'ST' -> ST@37:30 in=use@69:6 routes=ord(::->ST@37:30)
 85:12-85:13  expr  'k' -> ST<int>::k<&ST<int>::sm>@40:59 found=ST<int>::k@40:59 q=85:3 in=use@69:6
-86:3-86:5  nns  'ST' -> ST@37:30 in=use@69:6
+86:3-86:5  nns  'ST' -> ST@37:30 in=use@69:6 routes=ord(::->ST@37:30)
 86:12-86:18  expr  'kd_dep' -> ST<int>::kd_dep<double, &ST<int>::sm>@41:66 found=ST<int>::kd_dep@41:66 q=86:3 in=use@69:6
-87:3-87:7  template  'Vary' -> Vary@44:48 in=v1@87:23
-88:3-88:7  template  'Vary' -> Vary@44:48 in=v2@88:31
+87:3-87:7  template  'Vary' -> Vary@44:48 in=v1@87:23 routes=ord(::->Vary@44:48)
+88:3-88:7  template  'Vary' -> Vary@44:48 in=v2@88:31 routes=ord(::->Vary@44:48)
 89:3-89:9  expr  'kd_dep' -> kd_dep<double, &m>@50:56 found=kd_dep@50:56 in=use@69:6 adl-ns= routes=ord(::->kd_dep@50:56)
-90:3-90:14  template  'CD_dep_expr' -> CD_dep_expr@51:59 in=cd_dep@90:20
+90:3-90:14  template  'CD_dep_expr' -> CD_dep_expr@51:59 in=cd_dep@90:20 routes=ord(::->CD_dep_expr@51:59)
 91:3-91:12  expr  'pass_nttp' -> pass_nttp<void (*)(int, double)>@54:30 found=pass_nttp@54:30 in=use@69:6 adl-ns= routes=ord(::->pass_nttp@54:30)
 92:6-92:8  expr  'um' -> ub::um<int, double>@57:55 found=ub::um@57:55 in=use@69:6 udir=ub@59:1 routes=ord(::,udir=ub@59:1->ub::um@57:55)
 92:3-92:5  expr  'ku' -> ku<&ub::um>@60:40 found=ku@60:40 in=use@69:6 adl-ns= routes=ord(::->ku@60:40)
 93:7-93:9  expr  'um' -> ub::um<int, double>@57:55 found=ub::um@57:55 in=use@69:6 udir=ub@59:1 routes=ord(::,udir=ub@59:1->ub::um@57:55)
 93:3-93:5  expr  'ku' -> ku<&ub::um>@60:40 found=ku@60:40 in=use@69:6 adl-ns= routes=ord(::->ku@60:40)
 94:3-94:6  expr  'kud' -> kud<&ub::um>@61:50 found=kud@61:50 in=use@69:6 adl-ns= routes=ord(::->kud@61:50)
-95:3-95:8  template  'VaryU' -> VaryU@62:49 in=vu1@95:24
-96:3-96:8  template  'VaryU' -> VaryU@62:49 in=vu2@96:32
+95:3-95:8  template  'VaryU' -> VaryU@62:49 in=vu1@95:24 routes=ord(::->VaryU@62:49)
+96:3-96:8  template  'VaryU' -> VaryU@62:49 in=vu2@96:32 routes=ord(::->VaryU@62:49)
 97:7-97:8  expr  'm' -> m<int>@12:28 found=m@12:28 in=use@69:6 routes=ord(::->m@12:28)
 97:3-97:6  expr  'ovk' -> ovk<&m>@67:32 found=ovk@67:32 in=use@69:6 adl-ns= routes=ord(::->ovk@67:32)
 98:9-98:11  expr  'c1' -> c1@73:13 in=use@69:6
@@ -156,14 +156,14 @@
 106:72-106:73  expr  'P' -> P@106:20 in=MemberTmpl::v@106:68
 107:38-107:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=MemberTmpl::A@107:52 routes=ord(::->m@13:40)
 107:58-107:59  expr  'P' -> P@107:20 in=MemberTmpl::A@107:52
-107:56-107:57  template  'C' -> C@16:42 in=MemberTmpl::A@107:52
+107:56-107:57  template  'C' -> C@16:42 in=MemberTmpl::A@107:52 routes=ord(::->C@16:42)
 108:38-108:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=MemberTmpl::In@108:53 routes=ord(::->m@13:40)
 109:38-109:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=MemberTmpl::f@109:58 routes=ord(::->m@13:40)
 109:64-109:65  expr  'P' -> P@109:20 in=MemberTmpl::f@109:58
 112:30-112:31  expr  'm' -> m<int>@12:28 found=m@12:28 in=MemberTmplKeep::In@112:45 routes=ord(::->m@12:28)
 115:38-115:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=CrossOuter::In@115:53 routes=ord(::->m@13:40)
 118:33-118:34  type  'T' -> T@117:20 in=CrossReach::X@118:9
-118:22-118:32  nns  'CrossOuter' -> CrossOuter@114:30 in=CrossReach::X@118:9
+118:22-118:32  nns  'CrossOuter' -> CrossOuter@114:30 in=CrossReach::X@118:9 routes=ord(::->CrossOuter@114:30)
 118:46-118:48  template  'In' -> (dependent) q=118:22 in=CrossReach::X@118:9 dep-lookup=type-member
 118:46-118:48  template  'In' -> CrossOuter<char>::In@115:53 spec=CrossReach<char>@117:30
 121:40-121:41  type  'A' -> A@121:22 in=(anonymous)@121:41
@@ -179,21 +179,21 @@
 124:38-124:40  expr  'sm' def=MemberDep::sm@122:49
 124:38-124:40  expr  'sm' -> MemberDep<char>::sm<int, double>@122:49 found=MemberDep<char>::sm@122:49 spec=MemberDep<char>@120:30 routes=none
 124:59-124:60  expr  'P' -> P@124:20 in=MemberDep::A@124:53
-124:57-124:58  template  'C' -> C@16:42 in=MemberDep::A@124:53
+124:57-124:58  template  'C' -> C@16:42 in=MemberDep::A@124:53 routes=ord(::->C@16:42)
 125:38-125:40  expr  'sm' -> (dependent) in=MemberDep::In@125:54 def=2
 125:38-125:40  expr  'sm' def=MemberDep::sm@121:37
 125:38-125:40  expr  'sm' def=MemberDep::sm@122:49
 125:38-125:40  expr  'sm' -> MemberDep<char>::sm<int, double>@122:49 found=MemberDep<char>::sm@122:49 spec=MemberDep<char>@120:30 routes=none
 128:32-128:33  type  'T' -> T@127:20 in=CrossDepReach::X@128:9
-128:22-128:31  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::X@128:9
+128:22-128:31  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::X@128:9 routes=ord(::->MemberDep@120:30)
 128:45-128:47  template  'In' -> (dependent) q=128:22 in=CrossDepReach::X@128:9 dep-lookup=type-member
 128:45-128:47  template  'In' -> MemberDep<char>::In@125:54 spec=CrossDepReach<char>@127:30
 129:40-129:41  type  'T' -> T@127:20 in=CrossDepReach::xv@129:25
-129:30-129:39  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::xv@129:25
+129:30-129:39  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::xv@129:25 routes=ord(::->MemberDep@120:30)
 129:53-129:54  expr  'v' -> (dependent) q=129:30 in=CrossDepReach::xv@129:25 dep-lookup=type-member
 129:53-129:54  expr  'v' -> MemberDep<char>::v@123:69 found=MemberDep<char>::v@123:69 spec=CrossDepReach<char>@127:30
 130:33-130:34  type  'T' -> T@127:20 in=CrossDepReach::XA@130:9
-130:23-130:32  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::XA@130:9
+130:23-130:32  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::XA@130:9 routes=ord(::->MemberDep@120:30)
 130:46-130:47  template  'A' -> (dependent) q=130:23 in=CrossDepReach::XA@130:9 dep-lookup=type-member
 130:46-130:47  template  'A' -> MemberDep<char>::A@124:53 spec=CrossDepReach<char>@127:30
 136:37-136:38  type  'T' -> T@136:20 in=(anonymous)@136:38
@@ -203,27 +203,27 @@
 140:33-140:40  expr  'plain_h' -> (dependent) in=PlainOverloadDefault@140:49 def=2
 140:33-140:40  expr  'plain_h' def=plain_h@137:6
 140:33-140:40  expr  'plain_h' def=plain_h@138:6
-143:13-143:23  nns  'MemberTmpl' -> MemberTmpl@105:30 in=mv@143:8
+143:13-143:23  nns  'MemberTmpl' -> MemberTmpl@105:30 in=mv@143:8 routes=ord(::->MemberTmpl@105:30)
 143:30-143:31  expr  'v' -> MemberTmpl<int>::v@106:68 found=MemberTmpl<int>::v@106:68 q=143:13 in=mv@143:8
-144:3-144:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=ma@144:24
+144:3-144:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=ma@144:24 routes=ord(::->MemberTmpl@105:30)
 144:20-144:21  template  'A' -> MemberTmpl<int>::A@107:52 q=144:3 in=ma@144:24
-145:3-145:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=mi@145:34
+145:3-145:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=mi@145:34 routes=ord(::->MemberTmpl@105:30)
 145:29-145:31  template  'In' -> MemberTmpl<int>::In@108:53 q=145:3 in=mi@145:34
-146:3-146:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=use_member_and_controls@142:6
+146:3-146:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=use_member_and_controls@142:6 routes=ord(::->MemberTmpl@105:30)
 146:20-146:21  expr  'f' -> MemberTmpl<int>::f<&m>@109:58 found=MemberTmpl<int>::f@109:58 q=146:3 in=use_member_and_controls@142:6
-147:3-147:17  nns  'MemberTmplKeep' -> MemberTmplKeep@111:30 in=mk@147:38
+147:3-147:17  nns  'MemberTmplKeep' -> MemberTmplKeep@111:30 in=mk@147:38 routes=ord(::->MemberTmplKeep@111:30)
 147:33-147:35  template  'In' -> MemberTmplKeep<int>::In@112:45 q=147:3 in=mk@147:38
-148:3-148:13  nns  'CrossReach' -> CrossReach@117:30 in=cx@148:23
+148:3-148:13  nns  'CrossReach' -> CrossReach@117:30 in=cx@148:23 routes=ord(::->CrossReach@117:30)
 148:21-148:22  type  'X' -> CrossReach<char>::X@118:9 q=148:3 in=cx@148:23
-149:3-149:16  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cdx@149:26
+149:3-149:16  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cdx@149:26 routes=ord(::->CrossDepReach@127:30)
 149:24-149:25  type  'X' -> CrossDepReach<char>::X@128:9 q=149:3 in=cdx@149:26
-150:14-150:27  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cdv@150:8
+150:14-150:27  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cdv@150:8 routes=ord(::->CrossDepReach@127:30)
 150:35-150:37  expr  'xv' -> CrossDepReach<char>::xv@129:25 q=150:14 in=cdv@150:8
-151:3-151:16  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cda@151:27
+151:3-151:16  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cda@151:27 routes=ord(::->CrossDepReach@127:30)
 151:24-151:26  type  'XA' -> CrossDepReach<char>::XA@130:9 q=151:3 in=cda@151:27
-152:3-152:19  template  'SingleTidDefault' -> SingleTidDefault@139:55 in=sw@152:35
-153:3-153:23  template  'PlainOverloadDefault' -> PlainOverloadDefault@140:49 in=pw1@153:39
-154:3-154:23  template  'PlainOverloadDefault' -> PlainOverloadDefault@140:49 in=pw2@154:42
+152:3-152:19  template  'SingleTidDefault' -> SingleTidDefault@139:55 in=sw@152:35 routes=ord(::->SingleTidDefault@139:55)
+153:3-153:23  template  'PlainOverloadDefault' -> PlainOverloadDefault@140:49 in=pw1@153:39 routes=ord(::->PlainOverloadDefault@140:49)
+154:3-154:23  template  'PlainOverloadDefault' -> PlainOverloadDefault@140:49 in=pw2@154:42 routes=ord(::->PlainOverloadDefault@140:49)
 155:9-155:11  expr  'mv' -> mv@143:8 in=use_member_and_controls@142:6
 155:19-155:21  expr  'ma' -> ma@144:24 in=use_member_and_controls@142:6
 155:29-155:31  expr  'mi' -> mi@145:34 in=use_member_and_controls@142:6
