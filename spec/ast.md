@@ -298,6 +298,39 @@ unit, over these lists and links:
 The checker tests the stronger form: every `INVALID` declaration in the
 arena, reachable or not.
 
+**Ownership predicate (`Ast::in_failed_substitution`, WP-5476).**
+`Ast::in_failed_substitution(&self, d: DeclId) -> bool` tests whether `d`
+belongs to one of the no-entity kinds (1, 2, 3, 5: `FunctionSignature`,
+`ExplicitSpecifier`, `VariablePartialAmbiguity`, `LocalOfFailedSignature`):
+it returns `true` iff `d` itself carries one of those kinds, or walking
+`closure_owner` (falling back to lexical `ctx`) reaches a declaration that
+does, walking past kinds 4 (`ClassPartialAmbiguity`) and 6 (`OtherTrapped`).
+It marks declarations whose **types** a client skips (no-entity
+failed-substitution declarations); it does *not* mean a kind 4
+(`ClassPartialAmbiguity`) declaration is dead (a pointer to such an
+incomplete specialization, e.g. `AmbCls<int, int> *p = nullptr;`, remains a
+valid live use). A caller checking a self-mark of kind 4 or 6 reads
+`DeclArena::subst_failed(d)` directly. It covers failed specializations of
+kinds 1–3, their abandoned parameters, closure classes, call operators,
+captures, and nested local classes/members created inside a failed signature
+or default argument, and returns `false` for the template pattern, successful
+sibling specializations, kind 4/6 declarations themselves, and unmarked
+descendants hanging solely under kind 4 or 6. PCH snapshots carry
+`subst_failed` and `closure_owner` so `in_failed_substitution` answers
+identically after restore. When an interface-internal failed trial builds
+declarations, the C++20 BMI module image imports them with their
+`subst_failed` marks and `closure_owner`, and `Ast::in_failed_substitution`
+answers in the consumer identically to the interface: a module consumer
+receives carried `subst_failed` declarations for closures of failed
+signatures (together with the failed `FunctionSignature` specialization and
+`LocalOfFailedSignature` closure marks) and for kind 6 (`OtherTrapped`) trap
+declarations from interface-internal failed `requires`-expression
+statement-expression trials (structured bindings and their hidden `Var`,
+range-for loop variables, `if` init-statement variables with failing
+initializers, and dependent CTAD variables), whereas an interface-internal
+failed function-template signature with no closure and no trap declaration
+carries none.
+
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and
 ownerless. From the declaration, ownership is followed until one of
@@ -10087,7 +10120,81 @@ struct ExprNode {        // 20 bytes
   `Ast::reachable_exprs`) rather than scanning `1..=ast.exprs.len()` raw.
   `Ast::reachable_exprs(&self)` / `Ast::unreachable_exprs(&self)`
   (`crates/kiln_ast/src/reach.rs`) provide the comprehensive root walk for
-  validation. Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
+  validation: its root set is `ast.types.vla_star_bound`, `ast.contract_sites`,
+  and every declaration in `ast.decls.ids()` (failed-substitution declarations
+  included; failed function/method/guide specializations also remain listed in
+  `TemplateTables::specs_of`, and failed-signature closure classes remain in
+  `DeclArena::members(ctx)`), closed over all declaration types, qualifiers,
+  bodies, initializers, default arguments, constraints, contracts, constructor
+  initializers, bases, template parameter lists/arguments, attributes,
+  annotations, cold maps, reachable statements, expressions, types, and
+  constant values.
+
+  - **Error-node reachability contract (WP-5476).** In a complete translation
+    unit with zero errors (`FrontEndReport::errors == 0`, `UnitEnd::Complete`):
+    1. **Expressions:** every `ExprDeps::ERROR` expression (including every
+       `RecoveryExpr`) in `ast.exprs` is unreachable from
+       `Ast::reachable_exprs()` (i.e. lies in `Ast::unreachable_exprs()`). No
+       written-reference row, token-less selection, pending reference map,
+       pattern node (`WrittenRefs::pattern_nodes`, including
+       `PatternNode::ExprRow` / `ExprType` when `-fkiln-written-ref-keys` is on
+       and `Substituter::expr` guards `!is_err_expr(r)`), substitution
+       key/root/deduction-input record, odr-use record, or constant value
+       references an `ExprDeps::ERROR` expression.
+    2. **Types:** an error type (`QualType::ERROR` / `BuiltinType::Error` /
+       `TypeView::Invalid`) is reachable *only* through a declaration `d`
+       with `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+       (§4.1); skipping those declarations sees zero error types. In
+       particular:
+       - a kind 4 (`ClassPartialAmbiguity`) declaration is *not* dead (a
+         pointer to it remains a valid live use of an incomplete type) and
+         carries no error type (its type is `Record(d)`, with no definition,
+         members, or bases, remaining listed in `TemplateTables::specs_of`);
+         `in_failed_substitution` marks declarations whose types a client
+         skips (no-entity kinds 1, 2, 3, 5) and returns `false` for kind 4;
+       - nothing unmarked under a kind 6 (`OtherTrapped`) declaration carries
+         an error type (any declaration given an error type inside a trap is
+         itself invalidated and self-marked `OtherTrapped`), and unmarked
+         descendants hanging solely under kind 6 (such as the call operator,
+         call-operator template, and parameters of a discarded pack-expansion
+         probe closure) are valid and not covered by `in_failed_substitution`.
+    3. **Discarded-probe odr-use edges:** `OdrUses::decl_edges` may name a
+       declaration of a discarded probe (one self-marked kind 6 or owned by
+       one); `Ast::odr_use` `Used` records, written-reference rows, and
+       substitution keys name none.
+
+    Non-error sources of unreachable `ExprDeps::ERROR` / `RecoveryExpr` nodes
+    in clean units include: (a) SFINAE deduction and substitution trials
+    (function/method/member-template/deduction-guide signatures, `decltype`
+    operands, alias/variable/class partial specialization trials and
+    ambiguities, default template arguments, `noexcept(expr)` in function
+    types, `explicit(expr)`, `consteval`/immediate-escalating SFINAE trials,
+    abandoned parameters, lambdas, and statement-expression locals);
+    (b) unsatisfied `requires`-expressions and concept satisfaction checks
+    (simple, type, compound, and nested requirements, and failing `requires`
+    parameters); and (c) false type-trait probes (`__is_constructible`,
+    `__is_nothrow_constructible`, `__is_assignable`, `__is_convertible`,
+    `__is_invocable`). PCH snapshots and C++20 module images preserve both
+    rules on their consumers. A tooling client reads this contract from the
+    unit result's error count (`errors == 0`, `UnitEnd::Complete`) plus a
+    root-reachable walk (skipping declarations where
+    `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+    when inspecting declaration types) — never by scanning `ast.exprs` raw.
+    Behavior on units requiring frontend flags or language extensions not
+    exercised by the tests and standalone conformance corpus sweep is not
+    specified.
+
+    Tests: `crates/kiln_driver/tests/error_node_reachability.rs`
+    (`core_contract_r1_r2_r3_and_positive_control`,
+    `real_libstdcxx_iterator_and_type_traits`,
+    `root_set_abandoned_trial_declarations`,
+    `in_failed_substitution_positives_negatives_and_carry`,
+    `narrowed_in_failed_substitution_and_kinds_4_and_6`,
+    `hunt_non_error_sources_all_candidates`,
+    `hunt_pch_snapshot_and_module_image`,
+    `pattern_node_error_expr_repro_and_variants`,
+    `sweep_conformance_error_reachability`).
+  Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
   (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
   `repro_ordinary_call_callee_no_orphan_casts`,
   `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,
@@ -16466,7 +16573,7 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   `Substituter` outside a specialization (not in `for_each_written_expr`,
   such as partial-specialization self-deduction, out-of-line member
   template return-type rebuilding in the current instantiation, or a
-  discarded SFINAE/constraint `RecoveryExpr`) has no pattern node; the
+  discarded SFINAE/constraint `RecoveryExpr` — §5.1) has no pattern node; the
   parsed pattern node at the same `loc()` holds the entry. A
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
