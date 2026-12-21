@@ -3473,6 +3473,14 @@ impl Sema<'_, '_> {
             s.attempt_keys.iter().chain(s.sfinae_attempt_keys.iter()).filter(|a| a.home == home);
         let mut children: Vec<SubstKeyId> = Vec::new();
         for a in placed {
+            // `BaseClause` keys are placed on every completion request
+            // regardless of `reads_bases` (WP-5479), while their accounting
+            // delegation is governed exclusively by Rule B / Rule L
+            // (`note_base_choice_reads`, §18.14.11). Do not promote a
+            // placement-only `BaseClause` link into a delegation charge.
+            if refs.subst_key(a.key).kind == SubstKind::BaseClause {
+                continue;
+            }
             if !children.contains(&a.key) {
                 children.push(a.key);
             }
@@ -5038,6 +5046,10 @@ impl Sema<'_, '_> {
             SubstKind::ConstexprBody => {
                 matches!(top.kind, FrameKind::FunctionSpec | FrameKind::MemberFunction)
             }
+            SubstKind::BaseClause => {
+                top.kind == FrameKind::ClassInstantiation
+                    && self.ast.spec_info(top.entity).is_some()
+            }
             _ => false,
         }
     }
@@ -5692,6 +5704,13 @@ impl Sema<'_, '_> {
                 found.push(k);
             }
         }
+        if let Some((bc_tmpl, bc_args)) = self.base_clause_key_identity(spec)
+            && let Some(k) =
+                self.ast.written_refs.subst_key_of(SubstKind::BaseClause, bc_tmpl, bc_args, 0)
+            && !found.contains(&k)
+        {
+            found.push(k);
+        }
         if !found.is_empty() {
             self.key_scopes.spec_partial_keys.insert(spec, found);
         }
@@ -6131,13 +6150,46 @@ impl Sema<'_, '_> {
         if reads_bases && !being_defined {
             self.note_completion_base_read(spec);
         }
+        if being_defined {
+            if matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
+                && self.ast.spec_info(spec).is_some()
+            {
+                self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
+            }
+            return;
+        }
+        self.link_spec_completion_keys(spec, site, selected_override, false);
+    }
+
+    /// Links only the committed `BaseClause` key of class specialization `spec`
+    /// into the caller's current home with role [`DelegationRole::Produced`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    pub(crate) fn link_spec_base_clause_key(&mut self, spec: DeclId, site: Option<Performer>) {
+        self.link_spec_completion_keys(spec, site, None, true);
+    }
+
+    fn link_spec_completion_keys(
+        &mut self,
+        spec: DeclId,
+        site: Option<Performer>,
+        selected_override: Option<DeclId>,
+        base_clause_only: bool,
+    ) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let spec = self.ast.first(spec);
         if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
             || self.ast.spec_info(spec).is_none()
         {
             return;
         }
+        let being_defined = self
+            .defining
+            .iter()
+            .chain(&self.suspended_defining)
+            .any(|&x| self.ast.first(x) == spec);
         if being_defined {
-            self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
             return;
         }
         if let SelectionHome::Entity { entity, .. } = self.selection_home() {
@@ -6157,15 +6209,24 @@ impl Sema<'_, '_> {
         if keys.is_empty() {
             return;
         }
-        let selected_partial = selected_override.map(|d| self.ast.first(d)).or_else(|| {
-            self.ast
-                .spec_info(spec)
-                .and_then(|(_, info)| info.from_args.map(|_| self.ast.first(info.from)))
-        });
+        let selected_partial = if base_clause_only {
+            None
+        } else {
+            selected_override.map(|d| self.ast.first(d)).or_else(|| {
+                self.ast
+                    .spec_info(spec)
+                    .and_then(|(_, info)| info.from_args.map(|_| self.ast.first(info.from)))
+            })
+        };
         let mut stamped = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         for k in keys {
             let kv = *self.ast.written_refs.subst_key(k);
-            let role = if kv.outcome == SubstOutcome::Substituted
+            if base_clause_only && kv.kind != SubstKind::BaseClause {
+                continue;
+            }
+            let role = if kv.kind == SubstKind::BaseClause {
+                DelegationRole::Produced
+            } else if kv.outcome == SubstOutcome::Substituted
                 && selected_partial.is_some_and(|sel| {
                     kv.template == sel
                         || self
@@ -6173,7 +6234,8 @@ impl Sema<'_, '_> {
                             .templates
                             .instantiated_from_map(kv.template)
                             .is_some_and(|pat| self.ast.first(pat) == sel)
-                }) {
+                })
+            {
                 DelegationRole::Produced
             } else {
                 DelegationRole::Attempt
@@ -6249,6 +6311,11 @@ impl Sema<'_, '_> {
             .any(|&c| substituted_bases(self, c) && !being_defined(self, c) && self.extent_bit(c))
         {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        if self.ast.written_refs.subst_keys_on() {
+            for &c in classes {
+                self.link_spec_base_clause_key(c, None);
+            }
         }
     }
 
@@ -10823,7 +10890,10 @@ impl Sema<'_, '_> {
             }
         }
         next.extend(
-            refs.subst_attempts_at(SelectionPlace::Subst(id)).iter().copied().filter(|&t| t != id),
+            refs.subst_attempts_at(SelectionPlace::Subst(id))
+                .iter()
+                .copied()
+                .filter(|&t| t != id && refs.subst_key(t).kind != SubstKind::BaseClause),
         );
         stack.push(id);
         let mut ok = true;

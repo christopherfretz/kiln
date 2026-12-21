@@ -2401,9 +2401,12 @@ using Real = my_en_t<true, int>;
 }
 
 /// Pins `KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition)` for
-/// unattached `BaseClause` keys — including a `discarded-only` `base-clause`
-/// instantiated inside a discarded overload trial (proving it stays
-/// `Unplaced(ClassDefinition)`, NOT `EvidenceOnly`).
+/// unattached member-class `BaseClause` keys — including a `discarded-only`
+/// member-class `base-clause` instantiated inside a discarded overload trial
+/// (proving it stays `Unplaced(ClassDefinition)`, NOT `EvidenceOnly`), while
+/// top-level class template specialization `BaseClause` keys are placed at
+/// their completion sites (`InOutcome` for live uses, `EvidenceOnly` when only
+/// reached inside a discarded SFINAE trial).
 #[test]
 fn outcome_membership_unplaced_class_definition_including_discarded_only() {
     let src = r"
@@ -2411,13 +2414,20 @@ template <class T, bool V> struct IC { static constexpr bool value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) > 0); };
 template <class T> struct LiveDer : IC<bool, noexcept(W<T>())> {};
 template <class T> struct DiscardedDer : IC<bool, noexcept(W<T>())> {};
+template <class T> struct LiveWrap { struct LiveMem : IC<bool, noexcept(W<T>())> {}; };
+template <class T> struct DiscardedWrap { struct DiscardedMem : IC<bool, noexcept(W<T>())> {}; };
 
 template <class T>
 auto try_only(T) -> typename DiscardedDer<T>::missing;
+template <class T>
+auto try_mem(T) -> typename DiscardedWrap<T>::DiscardedMem::missing;
 int try_only(...);
+int try_mem(...);
 
 LiveDer<int> live_obj;
-int r = try_only(0);
+LiveWrap<int>::LiveMem live_mem;
+int r1 = try_only(0);
+int r2 = try_mem(0);
 ";
     parse_with_keys("unplaced_class_def", src, |fe| {
         let wr = &fe.ast.written_refs;
@@ -2439,30 +2449,40 @@ int r = try_only(0);
         };
 
         let live_bc = find_base_clause("LiveDer");
-        assert!(idx.key_owners(live_bc).is_empty());
-        assert_eq!(
-            idx.key_membership(live_bc),
-            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition)
-        );
-        assert!(!idx.key_in_outcome(live_bc));
+        assert_eq!(idx.key_membership(live_bc), KeyOutcomeMembership::InOutcome);
+        assert!(idx.key_in_outcome(live_bc));
 
         let disc_bc = find_base_clause("DiscardedDer");
-        assert!(idx.key_owners(disc_bc).is_empty());
-        assert_eq!(
-            idx.key_membership(disc_bc),
-            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition),
-            "discarded-only ClassDefinition base-clause must read Unplaced(ClassDefinition), not EvidenceOnly"
-        );
+        assert_eq!(idx.key_membership(disc_bc), KeyOutcomeMembership::EvidenceOnly);
         assert!(!idx.key_in_outcome(disc_bc));
+
+        let live_mem_bc = find_base_clause("LiveMem");
+        assert!(idx.key_owners(live_mem_bc).is_empty());
+        assert_eq!(
+            idx.key_membership(live_mem_bc),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition)
+        );
+        assert!(!idx.key_in_outcome(live_mem_bc));
+
+        let disc_mem_bc = find_base_clause("DiscardedMem");
+        assert!(idx.key_owners(disc_mem_bc).is_empty());
+        assert_eq!(
+            idx.key_membership(disc_mem_bc),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition),
+            "discarded-only member-class ClassDefinition base-clause must read Unplaced(ClassDefinition), not EvidenceOnly"
+        );
+        assert!(!idx.key_in_outcome(disc_mem_bc));
     });
 }
 
 /// Pins 3-valued least-fixed-point propagation (`InOutcome > Unplaced > EvidenceOnly`)
 /// in real C++:
-/// - An `Alias` produced ONLY under an unattached `ClassDefinition` `base-clause`
-///   key reads `Unplaced(PlaceIncomplete::ClassDefinition)` (not `EvidenceOnly`).
-/// - An `Alias` produced under an unattached `ClassDefinition` `base-clause` key
-///   AND also reached from a real `Written` place reads `InOutcome`.
+/// - An `Alias` produced ONLY under an unattached member-class `ClassDefinition`
+///   `base-clause` key reads `Unplaced(PlaceIncomplete::ClassDefinition)` (not
+///   `EvidenceOnly`).
+/// - An `Alias` produced under an unattached member-class `ClassDefinition`
+///   `base-clause` key AND also reached from a real `Written` place reads
+///   `InOutcome`.
 #[test]
 fn outcome_membership_three_valued_unplaced_propagation_and_precedence() {
     let src = r"
@@ -2472,11 +2492,11 @@ template <class T> struct Box { using type = IC<bool, noexcept(W<T>())>; };
 template <class T> using OnlyInBase = typename Box<T>::type;
 template <class T> using SharedWithReal = typename Box<T>::type;
 
-template <class T> struct Der1 : OnlyInBase<T> {};
-template <class T> struct Der2 : SharedWithReal<T> {};
+template <class T> struct Outer1 { struct Der1 : OnlyInBase<T> {}; };
+template <class T> struct Outer2 { struct Der2 : SharedWithReal<T> {}; };
 
-Der1<int> d1;
-Der2<int> d2;
+Outer1<int>::Der1 d1;
+Outer2<int>::Der2 d2;
 using RealUse = SharedWithReal<int>;
 ";
     parse_with_keys("three_val_prop", src, |fe| {

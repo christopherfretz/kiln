@@ -333,7 +333,13 @@ keys  key=alias:NtInv@148:35<F2, Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtInv@148:35<F2, Src2> place=written:template@157:12
 keys  key=alias:NtInv@148:35<F2, Src2> root[0]=IC<bool, __is_nothrow_invocable(F2, Src2)>
 keys  key=base-clause:H@29:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:H@29:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:H@29:27<long> place=written:base@56:13
+keys  key=base-clause:H@29:27<long> place=written:template@43:19
+keys  key=base-clause:H@29:27<long> place=written:template@50:21
+keys  key=base-clause:H@29:27<long> place=written:template@63:12
+keys  key=base-clause:H@29:27<long> place=written:template@86:20
+keys  key=base-clause:H@29:27<long> place=written:template@87:20
+keys  key=base-clause:H@29:27<long> place=unplaced reason=unswept:hook
 keys  key=base-clause:H@29:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:H@29:27<long> unaccounted-misses=1
 keys  key=partial:PS@135:27<long *> rows=0 unaccounted=0 cert=1

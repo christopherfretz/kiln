@@ -1086,7 +1086,11 @@ impl WrittenRefs {
                 }
             }
             for &t in self.subst_attempts_at(SelectionPlace::Subst(id)) {
-                if t != id {
+                // `BaseClause` reliance is governed by explicit delegations
+                // (Rule B / Rule L, §18.14.11); a completion-only `Subst(id)`
+                // placement does not make a `no_base_read` key rely on the
+                // class's base-clause account.
+                if t != id && self.subst_key(t).kind != SubstKind::BaseClause {
                     relies(i, t.index());
                 }
             }

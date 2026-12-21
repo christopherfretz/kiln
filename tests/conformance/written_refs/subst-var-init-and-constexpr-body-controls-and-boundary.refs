@@ -265,50 +265,50 @@ keys  key=alias:decay_t@65:7<long> made=spec:65:67-65:71 type 'type' -> remove_c
 keys  key=alias:decay_t@65:7<long> place=unplaced reason=class-definition
 keys  key=alias:decay_t@65:7<long> root[0]=typename remove_cv<remove_ref<long>::type>::type
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseBoundaryTypedef@187:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> place=written:nns@188:15
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> root[0]=IC<bool, HasBoundaryTypedef<int>::value>
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> unaccounted-misses=1
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseBoundaryTypedef@187:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> place=written:nns@189:16
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> root[0]=IC<bool, HasBoundaryTypedef<long>::value>
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> unaccounted-misses=1
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> delegation=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...>
-keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> place=unplaced reason=class-definition
+keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> place=written:nns@154:15
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> root[0]=IC<bool, call_nt_libstd<const NtFunctor &, const int &>(Tag{})>
 keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> delegation=constexpr-body:call_nt_libstd@149:16<const ThrowFunctor &, pack<const long &>...>
-keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> place=unplaced reason=class-definition
+keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> place=written:nns@155:16
 keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> root[0]=IC<bool, call_nt_libstd<const ThrowFunctor &, const long &>(Tag{})>
 keys  key=base-clause:UseMultiProvider@99:8<char *const &> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseMultiProvider@99:8<char *const &> delegation=var-init:HasMultiProvider::value@95:21<char *const &>
-keys  key=base-clause:UseMultiProvider@99:8<char *const &> place=unplaced reason=class-definition
+keys  key=base-clause:UseMultiProvider@99:8<char *const &> place=written:nns@101:15
 keys  key=base-clause:UseMultiProvider@99:8<char *const &> root[0]=IC<bool, HasMultiProvider<char *const &>::value>
 keys  key=base-clause:UseMultiProvider@99:8<const int &> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseMultiProvider@99:8<const int &> delegation=var-init:HasMultiProvider::value@95:21<const int &>
-keys  key=base-clause:UseMultiProvider@99:8<const int &> place=unplaced reason=class-definition
+keys  key=base-clause:UseMultiProvider@99:8<const int &> place=written:nns@100:15
 keys  key=base-clause:UseMultiProvider@99:8<const int &> root[0]=IC<bool, HasMultiProvider<const int &>::value>
 keys  key=base-clause:UseMultiProvider@99:8<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseMultiProvider@99:8<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
 keys  key=base-clause:UseMultiProvider@99:8<long> delegation=var-init:HasMultiProvider::value@95:21<long>
-keys  key=base-clause:UseMultiProvider@99:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseMultiProvider@99:8<long> place=written:nns@102:16
 keys  key=base-clause:UseMultiProvider@99:8<long> root[0]=IC<bool, HasMultiProvider<long>::value>
 keys  key=base-clause:UseNtMember@125:8<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseNtMember@125:8<int> delegation=var-init:HasNtMember::value@122:21<int>
-keys  key=base-clause:UseNtMember@125:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseNtMember@125:8<int> place=written:nns@126:15
 keys  key=base-clause:UseNtMember@125:8<int> root[0]=IC<bool, HasNtMember<int>::value>
 keys  key=base-clause:UseNtMember@125:8<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseNtMember@125:8<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
 keys  key=base-clause:UseNtMember@125:8<long> delegation=var-init:HasNtMember::value@122:21<long>
-keys  key=base-clause:UseNtMember@125:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseNtMember@125:8<long> place=written:nns@127:16
 keys  key=base-clause:UseNtMember@125:8<long> root[0]=IC<bool, HasNtMember<long>::value>
 keys  key=base-clause:UseSingleG@169:8<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseSingleG@169:8<int> delegation=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int>
-keys  key=base-clause:UseSingleG@169:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseSingleG@169:8<int> place=written:nns@170:15
 keys  key=base-clause:UseSingleG@169:8<int> root[0]=IC<bool, call_nt_single_g<const BothFunctor &, int>(Tag{})>
 keys  key=base-clause:UseSingleG@169:8<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseSingleG@169:8<long> delegation=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long>
-keys  key=base-clause:UseSingleG@169:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseSingleG@169:8<long> place=written:nns@171:15
 keys  key=base-clause:UseSingleG@169:8<long> root[0]=IC<bool, call_nt_single_g<const BothFunctor &, long>(Tag{})>
 keys  key=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...> rows=3 unaccounted=0 cert=1
 keys  key=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...> place=spec:expr@153:35 in=UseLibstdCallNt<const NtFunctor &, const int &>@153:8

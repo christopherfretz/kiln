@@ -2069,6 +2069,7 @@ impl Sema<'_, '_> {
         let ok = self.instantiate_class_spec_extent(spec, tmpl, args, poi, diagnose, implicit);
         self.end_extent(extent, Some(spec));
         self.dm_bracket_end(dm);
+        self.link_spec_base_clause_key(spec, None);
         ok
     }
 
@@ -3909,7 +3910,23 @@ impl Substituter<'_, '_, '_> {
                     specs.iter().map(|b| kiln_ast::written_refs::RootSlot::ty(b.ty)).collect();
                 self.sema.key_scope_set_root(ks, &root);
             }
-            self.sema.key_scope_close_as(ks, ok, kiln_ast::written_refs::SubstOutcome::Substituted);
+            let base_key = self
+                .sema
+                .key_scope_close_as(ks, ok, kiln_ast::written_refs::SubstOutcome::Substituted)
+                .or_else(|| {
+                    let (template, args) = self.sema.base_clause_key_identity(spec)?;
+                    self.sema.ast.written_refs.subst_key_of(
+                        kiln_ast::written_refs::SubstKind::BaseClause,
+                        template,
+                        args,
+                        0,
+                    )
+                });
+            if let Some(k) = base_key
+                && self.sema.ast.spec_info(spec).is_some()
+            {
+                self.sema.record_spec_partial_attempt(spec, k);
+            }
         }
         (specs, anns, base_places, failed)
     }

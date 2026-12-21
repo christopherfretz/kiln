@@ -1447,7 +1447,61 @@ keys  key=alias:X9d@116:26<char> made=spec:116:56-116:59 expr 'sdt' -> OC<char>:
 keys  key=alias:X9d@116:26<char> root[0]=IC<int, OC<char>::sdt>
 keys  key=alias:X9d@116:26<char> unaccounted-misses=1
 keys  key=base-clause:SN@42:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:SN@42:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SN@42:27<long> place=spec-entry:base@109:58 in=OC<char>::MC<char>@109:53
+keys  key=base-clause:SN@42:27<long> place=written:base@109:58
+keys  key=base-clause:SN@42:27<long> place=written:base@180:13
+keys  key=base-clause:SN@42:27<long> place=written:base@190:13
+keys  key=base-clause:SN@42:27<long> place=written:base@45:14
+keys  key=base-clause:SN@42:27<long> place=written:nns@106:43
+keys  key=base-clause:SN@42:27<long> place=written:nns@112:52
+keys  key=base-clause:SN@42:27<long> place=written:nns@115:62
+keys  key=base-clause:SN@42:27<long> place=written:nns@120:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@124:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@124:46
+keys  key=base-clause:SN@42:27<long> place=written:nns@128:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@133:27
+keys  key=base-clause:SN@42:27<long> place=written:nns@137:31
+keys  key=base-clause:SN@42:27<long> place=written:nns@141:43
+keys  key=base-clause:SN@42:27<long> place=written:nns@145:31
+keys  key=base-clause:SN@42:27<long> place=written:nns@154:36
+keys  key=base-clause:SN@42:27<long> place=written:nns@158:63
+keys  key=base-clause:SN@42:27<long> place=written:nns@161:78
+keys  key=base-clause:SN@42:27<long> place=written:nns@165:37
+keys  key=base-clause:SN@42:27<long> place=written:nns@174:44
+keys  key=base-clause:SN@42:27<long> place=written:nns@198:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@212:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@219:45
+keys  key=base-clause:SN@42:27<long> place=written:nns@227:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@231:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@236:27
+keys  key=base-clause:SN@42:27<long> place=written:nns@237:31
+keys  key=base-clause:SN@42:27<long> place=written:nns@281:23
+keys  key=base-clause:SN@42:27<long> place=written:nns@360:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@366:60
+keys  key=base-clause:SN@42:27<long> place=written:nns@370:20
+keys  key=base-clause:SN@42:27<long> place=written:nns@375:56
+keys  key=base-clause:SN@42:27<long> place=written:nns@381:36
+keys  key=base-clause:SN@42:27<long> place=written:nns@385:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@391:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@395:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@399:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@404:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@410:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@415:35
+keys  key=base-clause:SN@42:27<long> place=written:nns@47:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@52:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@55:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@58:30
+keys  key=base-clause:SN@42:27<long> place=written:nns@77:64
+keys  key=base-clause:SN@42:27<long> place=written:nns@83:45
+keys  key=base-clause:SN@42:27<long> place=written:nns@88:33
+keys  key=base-clause:SN@42:27<long> place=written:nns@92:41
+keys  key=base-clause:SN@42:27<long> place=written:nns@96:34
+keys  key=base-clause:SN@42:27<long> place=written:template@243:40
+keys  key=base-clause:SN@42:27<long> place=written:template@246:40
+keys  key=base-clause:SN@42:27<long> place=written:template@249:40
+keys  key=base-clause:SN@42:27<long> place=written:template@253:32
+keys  key=base-clause:SN@42:27<long> place=written:template@43:27
 keys  key=base-clause:SN@42:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SN@42:27<long> unaccounted-misses=1
 keys  key=constexpr-body:od7@209:43<char, int> rows=0 unaccounted=0 cert=1

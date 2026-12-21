@@ -221,7 +221,7 @@ keys  key=alias:GA@36:55<n::X, char> spelling arg[0]=formed:X
 keys  key=alias:GA@36:55<n::X, char> spelling arg[1]=formed:decltype(g(mk<n::X>()))
 keys  key=base-clause:UsesFmt@72:26<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UsesFmt@72:26<int> delegation=var-init:HasFmt::value@70:21<int>
-keys  key=base-clause:UsesFmt@72:26<int> place=unplaced reason=class-definition
+keys  key=base-clause:UsesFmt@72:26<int> place=written:nns@73:15
 keys  key=base-clause:UsesFmt@72:26<int> root[0]=IC<bool, HasFmt<int>::value>
 keys  key=base-clause:UsesFmt@72:26<int> spelling arg[0]=canonical-only:specialization
 keys  key=constexpr-body:fi@24:57<n::X, '\x06'> rows=0 unaccounted=0 cert=1

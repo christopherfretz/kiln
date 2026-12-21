@@ -55,13 +55,13 @@
 39:23-39:25  type  'P2' -> P2@24:8 in=static_assert@39:1
 39:15-39:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@39:1
 keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> place=unplaced reason=class-definition
+keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> place=written:nns@28:11
 keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> root[0]=F<X, void, P2>
 keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> place=unplaced reason=class-definition
+keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> place=written:nns@33:11
 keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> root[0]=F<X, void, P2>
 keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> place=unplaced reason=class-definition
+keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> place=written:nns@38:11
 keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> root[0]=F<X, void, P2>
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> rows=2 unaccounted=0 failed cert=1
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> fail=sema_no_viable_conversion at=20:25

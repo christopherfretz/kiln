@@ -46,12 +46,12 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typen
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0>@12:45 for=written:expr@15:12@15:12
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> place=spec-entry:base@10:31 in=A<dm::Str>@10:27
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0>@12:45 for=written:expr@15:12@15:12
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> place=unplaced reason=class-definition
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> root[0]=integral_constant<bool, __is_convertible(dm::Str, int)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> place=spec-entry:base@11:31 in=B<dm::Str>@11:27
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0>@13:50 for=written:expr@15:12@15:12
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> place=unplaced reason=class-definition
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> root[0]=integral_constant<bool, __is_convertible(dm::Str, long)>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
