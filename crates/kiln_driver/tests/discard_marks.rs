@@ -176,6 +176,12 @@ fn run_snapshot(
     (report.into_value().unwrap(), diags)
 }
 
+fn assert_matches_snapshot(got: &UnitSnapshot, want: &UnitSnapshot) {
+    assert_eq!(got.marked_len, want.marked_len);
+    assert_eq!(got.dump, want.dump);
+    assert_eq!(got.key_details, want.key_details);
+}
+
 #[test]
 fn front_end_option_precedence_and_cli_parsing() {
     assert_eq!(FrontEndOptions::default().discard_marks, None);
@@ -198,11 +204,12 @@ fn front_end_option_precedence_and_cli_parsing() {
         assert!(!off.any_more);
         assert!(!off.dump.contains(" discarded-only="));
     }
+    assert_eq!(off_over_on.dump, off_opt.dump);
+    assert_eq!(off_over_on.key_details, off_opt.key_details);
 
     // Some(true) overrides CLI =off.
     let (on_over_off, _) = run_snapshot(&dir, &["-fkiln-discard-marks=off"], Some(true));
-    assert_eq!(on_over_off.marked_len, on_default.marked_len);
-    assert_eq!(on_over_off.dump, on_default.dump);
+    assert_matches_snapshot(&on_over_off, &on_default);
 
     // Explicit Some(_) also replaces the hidden two-pass switches
     // (`-fkiln-discard-trials-log=` and `-fkiln-discard-trials-skip=`).
@@ -215,18 +222,16 @@ fn front_end_option_precedence_and_cli_parsing() {
     let (off_over_log, _) = run_snapshot(&dir, &[&flag_log_off], Some(false));
     let (on_over_log, _) = run_snapshot(&dir, &[&flag_log_on], Some(true));
     let (_none_over_log, _) = run_snapshot(&dir, &[&flag_log_none], None);
-    assert_eq!(off_over_log.marked_len, 0);
-    assert_eq!(off_over_log.dump, off_opt.dump);
+    assert_matches_snapshot(&off_over_log, &off_opt);
     assert!(!log_off.exists(), "Some(false) must replace -fkiln-discard-trials-log=");
-    assert_eq!(on_over_log.marked_len, on_default.marked_len);
-    assert_eq!(on_over_log.dump, on_default.dump);
+    assert_matches_snapshot(&on_over_log, &on_default);
     assert!(!log_on.exists(), "Some(true) must replace -fkiln-discard-trials-log=");
     assert!(log_none.exists(), "None must preserve -fkiln-discard-trials-log=");
     let missing_skip = format!("-fkiln-discard-trials-skip={}", dir.join("no-such.log").display());
     let (off_over_skip, _) = run_snapshot(&dir, &[&missing_skip], Some(false));
     let (on_over_skip, _) = run_snapshot(&dir, &[&missing_skip], Some(true));
-    assert_eq!(off_over_skip.marked_len, 0);
-    assert_eq!(on_over_skip.marked_len, on_default.marked_len);
+    assert_matches_snapshot(&off_over_skip, &off_opt);
+    assert_matches_snapshot(&on_over_skip, &on_default);
 
     // None follows CLI: =off, =on, and last-one-wins both ways.
     let (cli_off, _) = run_snapshot(&dir, &["-fkiln-discard-marks=off"], None);
@@ -235,15 +240,10 @@ fn front_end_option_precedence_and_cli_parsing() {
         run_snapshot(&dir, &["-fkiln-discard-marks=off", "-fkiln-discard-marks=on"], None);
     let (cli_on_then_off, _) =
         run_snapshot(&dir, &["-fkiln-discard-marks=on", "-fkiln-discard-marks=off"], None);
-
-    assert_eq!(cli_off.marked_len, 0);
-    assert_eq!(cli_on_then_off.marked_len, 0);
-    assert_eq!(cli_on.marked_len, on_default.marked_len);
-    assert_eq!(cli_off_then_on.marked_len, on_default.marked_len);
-    assert_eq!(cli_on.dump, on_default.dump);
-    assert_eq!(cli_off_then_on.dump, on_default.dump);
-    assert_eq!(cli_off.dump, off_opt.dump);
-    assert_eq!(cli_on_then_off.dump, off_opt.dump);
+    assert_matches_snapshot(&cli_off, &off_opt);
+    assert_matches_snapshot(&cli_on_then_off, &off_opt);
+    assert_matches_snapshot(&cli_on, &on_default);
+    assert_matches_snapshot(&cli_off_then_on, &on_default);
 
     // Full marks-on vs marks-off invariance: keys, rows, attempts, charges,
     // certification, odr-use records, pp records, diagnostics, and dumps
