@@ -108,6 +108,7 @@ fn setup(name: &str) -> Option<scratch::ScratchDir> {
 
 struct Out {
     code: i32,
+    stdout: String,
     stderr: String,
 }
 
@@ -126,13 +127,21 @@ fn run(dir: &Path, args: &[&str]) -> Out {
         .unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
-    Out { code: o.status.code().unwrap_or(-1), stderr }
+    Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr,
+    }
+}
+
+fn ok_out(dir: &Path, args: &[&str]) -> Out {
+    let o = run(dir, args);
+    assert_eq!(o.code, 0, "kiln++ {args:?}:\n{}", o.stderr);
+    o
 }
 
 fn ok(dir: &Path, args: &[&str]) -> String {
-    let o = run(dir, args);
-    assert_eq!(o.code, 0, "kiln++ {args:?}:\n{}", o.stderr);
-    o.stderr
+    ok_out(dir, args).stderr
 }
 
 /// The `module cache:` lines of `-v` output.
@@ -764,4 +773,118 @@ fn prune_flags() {
     let help = String::from_utf8_lossy(&help.stdout);
     assert!(help.contains("-fmodules-prune-interval=<seconds>"), "{help}");
     assert!(help.contains("-fmodules-prune-after=<seconds>"), "{help}");
+}
+
+fn strip_discard_marks(dump: &str) -> String {
+    let mut out = String::with_capacity(dump.len());
+    for line in dump.lines() {
+        if !line.contains(" discarded-only=") && !line.starts_with("census-discarded-only-") {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `-fkiln-discard-marks=on|off` and the hidden two-pass switches
+/// `-fkiln-discard-trials-log=` / `-fkiln-discard-trials-skip=` are outside an
+/// implicit module's cache key (spec/driver.md, spec/ast.md §18.14.14,
+/// WP-5473): a cache entry built with either polarity is reused by the other
+/// (and by the two-pass switches) with no rebuild, and the `=on` and `=off`
+/// dumps match once discarded-only lines are stripped.
+#[test]
+fn discard_marks_outside_module_cache_key() {
+    let Some(d) = setup("discard-marks") else { return };
+    std::fs::write(
+        d.join("u.cpp"),
+        "import std;\n\
+         template <bool B, class T = void> struct enable_if {};\n\
+         template <class T> struct enable_if<true, T> { using type = T; };\n\
+         struct OkTag { static constexpr bool ok = true; };\n\
+         struct BadTag { static constexpr bool ok = false; };\n\
+         template <class T, class = typename enable_if<T::ok>::type>\n\
+         int pick(T) { return std::answer(); }\n\
+         inline int pick(...) { return 0; }\n\
+         int main() { return pick(OkTag{}) + pick(BadTag{}) == 42 ? 0 : 1; }\n",
+    )
+    .unwrap();
+
+    let run_cached = |cache: &str, mode_flag: &str| {
+        let cache_flag = format!("-fmodules-cache-path={cache}");
+        ok_out(
+            &d,
+            &[
+                "-v",
+                &cache_flag,
+                "-fkiln-written-ref-keys",
+                mode_flag,
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "u.cpp",
+            ],
+        )
+    };
+
+    // Order 1: build cache with =on, then hit with =off, -log=, and -skip=.
+    let on1 = run_cached("cache-on-first", "-fkiln-discard-marks=on");
+    let r = remarks(&on1.stderr);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(r[0].starts_with("building 'std' into '"), "{r:?}");
+    assert!(
+        on1.stdout.contains(" discarded-only="),
+        "expected discarded-only lines with =on:\n{}",
+        on1.stdout
+    );
+    let e1 = entries(&d.join("cache-on-first"));
+    assert_eq!(e1.len(), 1, "{e1:?}");
+    let want_use1 = format!("using '{}' for 'std'", e1[0].join("std.pcm").display());
+
+    let off1 = run_cached("cache-on-first", "-fkiln-discard-marks=off");
+    let r = remarks(&off1.stderr);
+    assert_eq!(r, [want_use1.as_str()], "{r:?}");
+    assert!(r.iter().all(|l| !l.starts_with("building ")), "{r:?}");
+    assert!(!off1.stdout.contains(" discarded-only="), "{}", off1.stdout);
+    assert!(!off1.stdout.contains("census-discarded-only-"), "{}", off1.stdout);
+    assert_eq!(strip_discard_marks(&on1.stdout), off1.stdout);
+    assert_eq!(entries(&d.join("cache-on-first")).len(), 1);
+
+    let log_path = d.join("trials.log");
+    let log_flag = format!("-fkiln-discard-trials-log={}", log_path.display());
+    let skip_flag = format!("-fkiln-discard-trials-skip={}", log_path.display());
+    let log_run = run_cached("cache-on-first", &log_flag);
+    let r = remarks(&log_run.stderr);
+    assert_eq!(r, [want_use1.as_str()], "{r:?}");
+    assert!(r.iter().all(|l| !l.starts_with("building ")), "{r:?}");
+    assert!(log_path.is_file(), "expected -fkiln-discard-trials-log= to write log");
+    let log_text = std::fs::read_to_string(&log_path).unwrap();
+    assert!(!log_text.is_empty(), "expected non-empty trials log");
+
+    let skip_run = run_cached("cache-on-first", &skip_flag);
+    let r = remarks(&skip_run.stderr);
+    assert_eq!(r, [want_use1.as_str()], "{r:?}");
+    assert!(r.iter().all(|l| !l.starts_with("building ")), "{r:?}");
+    assert_eq!(entries(&d.join("cache-on-first")).len(), 1);
+
+    // Order 2: fresh empty cache built with =off, then hit with =on.
+    let off2 = run_cached("cache-off-first", "-fkiln-discard-marks=off");
+    let r = remarks(&off2.stderr);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(r[0].starts_with("building 'std' into '"), "{r:?}");
+    assert!(!off2.stdout.contains(" discarded-only="), "{}", off2.stdout);
+    assert!(!off2.stdout.contains("census-discarded-only-"), "{}", off2.stdout);
+    let e2 = entries(&d.join("cache-off-first"));
+    assert_eq!(e2.len(), 1, "{e2:?}");
+    let want_use2 = format!("using '{}' for 'std'", e2[0].join("std.pcm").display());
+
+    let on2 = run_cached("cache-off-first", "-fkiln-discard-marks=on");
+    let r = remarks(&on2.stderr);
+    assert_eq!(r, [want_use2.as_str()], "{r:?}");
+    assert!(r.iter().all(|l| !l.starts_with("building ")), "{r:?}");
+    assert!(
+        on2.stdout.contains(" discarded-only="),
+        "expected discarded-only lines with =on:\n{}",
+        on2.stdout
+    );
+    assert_eq!(strip_discard_marks(&on2.stdout), off2.stdout);
+    assert_eq!(entries(&d.join("cache-off-first")).len(), 1);
 }

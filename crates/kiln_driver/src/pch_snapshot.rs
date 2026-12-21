@@ -2701,6 +2701,11 @@ mod tests {
             ],
         );
         same(BASE, &with(&["-verify"]));
+        same(BASE, &with(&["-fkiln-discard-marks=off"]));
+        same(
+            &with(&["-fkiln-written-ref-keys", "-fkiln-discard-marks=on"]),
+            &with(&["-fkiln-written-ref-keys", "-fkiln-discard-marks=off"]),
+        );
         same(
             &["-std=c++20", "-Wshadow", "-Wunused-variable", "t.cpp"],
             &["-std=c++20", "-Wunused-variable", "-Wshadow", "t.cpp"],

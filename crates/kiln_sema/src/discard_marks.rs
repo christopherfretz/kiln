@@ -36,8 +36,10 @@ use crate::templ::stack::FrameKind;
 /// ([`WrittenRefs::subst_discard_more`](kiln_ast::written_refs::WrittenRefs::subst_discard_more)).
 const NAMED_ROOTS: usize = 16;
 
-/// What the use graph of §18.14.14 does in a unit. Everything but
-/// [`DiscardCheck::Marks`] is a hidden driver switch for the two-pass check
+/// What the use graph of §18.14.14 does in a unit. [`DiscardCheck::Marks`]
+/// and [`DiscardCheck::Off`] are selected by `-fkiln-discard-marks=on|off`
+/// (and `FrontEndOptions::discard_marks`); [`DiscardCheck::Log`] and
+/// [`DiscardCheck::Skip`] are hidden driver switches for the two-pass check
 /// (spec/ast.md §18.14.14): pass 1 logs the outcome of every trial by
 /// identity, pass 2 skips every trial whose identity was discarded each
 /// time it was tried.
