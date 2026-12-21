@@ -386,7 +386,7 @@ impl SelectionCoverageIndex {
         })
     }
 
-    fn classify_spans(&mut self, ast: &Ast, entries: usize) {
+    fn classify_spans(&mut self, refs: &WrittenRefs, ast: &Ast, entries: usize) {
         let spans = &mut self.spans;
         // Widest first, so that painting leaves each entry with its
         // innermost span. An enclosing region can have exactly the same
@@ -411,7 +411,7 @@ impl SelectionCoverageIndex {
                 let mut entities = same_extent
                     .iter()
                     .filter(|p| highest == 4 && priority(p) == highest)
-                    .map(|p| entity_of(ast, p.decl));
+                    .map(|p| entity_of(refs, ast, p.decl));
                 if let Some(first) = entities.next()
                     && entities.any(|d| d != first)
                 {
@@ -441,10 +441,17 @@ fn is_template_parm(ast: &Ast, d: DeclId) -> bool {
     )
 }
 
-/// `d` lifted from a function, template, or `requires`-expression parameter
-/// (and its `RequiresExprBody` scope) to what declares it.
-fn lift_parm(ast: &Ast, mut d: DeclId) -> DeclId {
+/// `d` lifted from a function, function-prototype, template, or
+/// `requires`-expression parameter (and its `RequiresExprBody` scope) to what
+/// declares it. A function-prototype `ParmVar` has no adopting function
+/// declaration and keeps its surrounding lexical scope as its AST `ctx`, so it
+/// lifts through `WrittenRefs::prototype_param_owner` (§18.3.2).
+fn lift_parm(refs: &WrittenRefs, ast: &Ast, mut d: DeclId) -> DeclId {
     for _ in 0..16 {
+        if let Some(owner) = refs.prototype_param_owner(d) {
+            d = owner;
+            continue;
+        }
         match ast.decls.get(d).kind() {
             DeclKind::ParmVar
             | DeclKind::RequiresExprBody
@@ -462,8 +469,8 @@ fn lift_parm(ast: &Ast, mut d: DeclId) -> DeclId {
 
 /// The entity of `d` as one declaration: lifted from a parameter, the
 /// template a pattern describes, then the first declaration.
-fn entity_of(ast: &Ast, d: DeclId) -> DeclId {
-    let d = lift_parm(ast, d);
+fn entity_of(refs: &WrittenRefs, ast: &Ast, d: DeclId) -> DeclId {
+    let d = lift_parm(refs, ast, d);
     ast.first(ast.described_template(d).unwrap_or(d))
 }
 
@@ -1347,7 +1354,7 @@ impl WrittenRefs {
             unit_miss,
             ..SelectionCoverageIndex::default()
         };
-        index.classify_spans(ast, self.len());
+        index.classify_spans(self, ast, self.len());
         index.constraint_roots = index
             .spans
             .iter()
@@ -1364,7 +1371,7 @@ impl WrittenRefs {
                 && let Some(&miss_idx) = index.misses_at.get(&entry.range.lo)
             {
                 if let Some(owner) = self.site_owner(ast, id) {
-                    let entity = entity_of(ast, owner);
+                    let entity = entity_of(self, ast, owner);
                     index
                         .holder_site_misses
                         .entry(entity)
@@ -1372,7 +1379,7 @@ impl WrittenRefs {
                         .or_insert(miss_idx);
                 }
                 if let Some(part) = self.pattern_part_of(&index, id) {
-                    let entity = entity_of(ast, part.decl);
+                    let entity = entity_of(self, ast, part.decl);
                     index
                         .holder_site_misses
                         .entry(entity)
@@ -1389,13 +1396,13 @@ impl WrittenRefs {
                 index.spliced_pattern[id.index()] = true;
             }
             let Some(owner) = self.site_owner(ast, id) else { continue };
-            let entity = entity_of(ast, owner);
+            let entity = entity_of(self, ast, owner);
             if is_uncovered_friend_site(self, ast, sm, owner, id, &uncovered_friends_by_record) {
                 index.member_friend[id.index()] = true;
             }
             let part = self.pattern_part_of(&index, id);
             let lacks_part = Self::redeclared(ast, owner)
-                && part.is_none_or(|p| !Self::part_covers_owner(ast, p, owner));
+                && part.is_none_or(|p| !self.part_covers_owner(ast, p, owner));
             if lacks_part
                 && !index.member_friend[id.index()]
                 && is_decl_attr_site(self, ast, sm, owner, id)
@@ -1562,9 +1569,9 @@ impl WrittenRefs {
     }
 
     /// The declaration that owns entry `id`: its `enclosing`, lifted from a
-    /// function or template parameter to what declares it.
+    /// function, function-prototype, or template parameter to what declares it.
     fn site_owner(&self, ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
-        Some(lift_parm(ast, self.get(id).enclosing?))
+        Some(lift_parm(self, ast, self.get(id).enclosing?))
     }
 
     /// The befriended declaration of a `Friend` wrapper (`FriendTarget::Decl`),
@@ -1585,10 +1592,10 @@ impl WrittenRefs {
     /// its reference entries belong to the declaration taking the head; a
     /// `Friend` wrapper claims entries whose region spans live on its
     /// befriended declaration.
-    fn part_covers_owner(ast: &Ast, part: PatternPart, owner: DeclId) -> bool {
+    fn part_covers_owner(&self, ast: &Ast, part: PatternPart, owner: DeclId) -> bool {
         let target = Self::friend_target_owner(ast, owner);
-        entity_of(ast, part.decl) == entity_of(ast, owner)
-            || target.is_some_and(|t| entity_of(ast, part.decl) == entity_of(ast, t))
+        entity_of(self, ast, part.decl) == entity_of(self, ast, owner)
+            || target.is_some_and(|t| entity_of(self, ast, part.decl) == entity_of(self, ast, t))
             || (part.span.part == RegionPart::DefaultArg
                 && head_of(ast, target.unwrap_or(owner)).is_some_and(|head| {
                     let params = ast.templates.param_list(head).params;
@@ -1775,7 +1782,7 @@ impl WrittenRefs {
         };
         // A span of another entity (an enclosing declaration's) does not
         // classify a site of a redeclared owner.
-        if redeclared && owner.is_none_or(|o| !Self::part_covers_owner(ast, part, o)) {
+        if redeclared && owner.is_none_or(|o| !self.part_covers_owner(ast, part, o)) {
             return Err(unclassified);
         }
         let parts = self
@@ -1823,7 +1830,7 @@ impl WrittenRefs {
             p.span.part == RegionPart::Constraint
                 && self
                     .site_owner(ast, id)
-                    .is_some_and(|owner| Self::part_covers_owner(ast, *p, owner))
+                    .is_some_and(|owner| self.part_covers_owner(ast, *p, owner))
         })
     }
 
@@ -2019,12 +2026,12 @@ impl WrittenRefs {
         if self.suspended_instantiations() != 0 {
             return incomplete(CoverageGap::SuspendedInstantiation);
         }
-        let lifted_d = lift_parm(ast, d);
+        let lifted_d = lift_parm(self, ast, d);
         let mut written = Self::subst_written_decl(ast, lifted_d);
         if let Some((_, info)) = ast.spec_info(written) {
             written = Self::subst_written_decl(ast, info.template);
         }
-        written = lift_parm(ast, written);
+        written = lift_parm(self, ast, written);
         let entity = ast.described_template(written).unwrap_or(written);
         let identity = ast.first(entity);
         if let Some(&owner) = ix.unclassified_holders.get(&identity) {
@@ -2148,10 +2155,10 @@ impl WrittenRefs {
                         ix.spans.iter().any(|&p| {
                             p.span.lo == s.lo
                                 && p.span.hi == s.hi
-                                && Self::part_covers_owner(ast, p, owner)
+                                && self.part_covers_owner(ast, p, owner)
                         })
                     }
-                    Some(n) => Self::part_covers_owner(ast, ix.spans[n], owner),
+                    Some(n) => self.part_covers_owner(ast, ix.spans[n], owner),
                     None => false,
                 };
             if !classified {
@@ -2173,7 +2180,7 @@ impl WrittenRefs {
         if self.unit_errors() || ix.unrecorded_all {
             return Vec::new();
         }
-        evidence::verify_enumeration(ast, &ix.evidence)
+        evidence::verify_enumeration(self, ast, &ix.evidence)
     }
 
     /// The answers for every dependent entry, counted by class
