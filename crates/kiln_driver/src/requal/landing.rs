@@ -31,7 +31,7 @@ use super::{
 use crate::placement::precedes_line_splice;
 
 mod decay;
-pub use decay::{StringizedKind, stringized_literal_kind};
+pub use decay::{StringizedKind, stringized_literal_kind, stringized_literal_kind_in};
 mod header;
 pub(super) use header::HeaderPlan;
 pub use header::RenamedHeader;
@@ -259,7 +259,7 @@ pub fn stringized_argument_certificate(
                 landing.stringized_kind = Some(kind);
                 landing.verdict = match kind {
                     StringizedKind::Decays => Ok(()),
-                    StringizedKind::Unknown => {
+                    StringizedKind::Deferred | StringizedKind::Unknown => {
                         Err(RequalReason::Landing(LandingReason::StringizedUnknown))
                     }
                     StringizedKind::LengthObserved => {
@@ -288,6 +288,7 @@ pub(super) type CertKey =
 #[derive(Default)]
 pub(super) struct LandingState {
     literals: OnceCell<decay::Index>,
+    per_holder: std::cell::RefCell<HashMap<DeclId, decay::HolderIndex>>,
     /// Nesting depth of certified queries: inside one, a row written in a
     /// macro is read from its rows, not refused.
     depth: Cell<u32>,

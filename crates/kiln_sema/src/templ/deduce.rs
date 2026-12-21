@@ -2353,6 +2353,7 @@ impl Sema<'_, '_> {
         let mut found: Vec<(DeclId, QualType)> = Vec::new();
         while let Some(c) = work.pop() {
             let Some(def) = self.ast.definition(c) else { continue };
+            self.link_spec_base_clause_key(c, None);
             let bases: Vec<QualType> =
                 self.ast.decls.bases(def, &self.ast.lists).map(|b| b.ty).collect();
             for b in bases {

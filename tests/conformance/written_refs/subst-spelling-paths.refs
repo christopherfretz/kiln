@@ -221,15 +221,15 @@ keys  key=alias:GA@36:55<n::X, char> spelling arg[0]=formed:X
 keys  key=alias:GA@36:55<n::X, char> spelling arg[1]=formed:decltype(g(mk<n::X>()))
 keys  key=base-clause:UsesFmt@72:26<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UsesFmt@72:26<int> delegation=var-init:HasFmt::value@70:21<int>
-keys  key=base-clause:UsesFmt@72:26<int> place=unplaced reason=class-definition
+keys  key=base-clause:UsesFmt@72:26<int> place=written:nns@73:15
 keys  key=base-clause:UsesFmt@72:26<int> root[0]=IC<bool, HasFmt<int>::value>
 keys  key=base-clause:UsesFmt@72:26<int> spelling arg[0]=canonical-only:specialization
 keys  key=constexpr-body:fi@24:57<n::X, '\x06'> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:fi@24:57<n::X, '\x06'> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:fi@24:57<n::X, '\x06'> place=spec:expr@25:47 in=gi<n::X>@25:33
 keys  key=constexpr-body:fi@24:57<n::X, '\x06'> spelling arg[0]=canonical-only:specialization
 keys  key=constexpr-body:fi@24:57<n::X, '\x06'> spelling arg[1]=canonical-only:specialization
 keys  key=constexpr-body:fn@22:57<n::X, '\x05'> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:fn@22:57<n::X, '\x05'> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:fn@22:57<n::X, '\x05'> place=written:expr@23:15
 keys  key=constexpr-body:fn@22:57<n::X, '\x05'> spelling arg[0]=canonical-only:specialization
 keys  key=constexpr-body:fn@22:57<n::X, '\x05'> spelling arg[1]=canonical-only:specialization
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 rows=2 unaccounted=0 failed cert=1
@@ -370,6 +370,7 @@ keys  key=sat:tc@45:15<n::X> place=written:expr@46:15
 keys  key=sat:tc@45:15<n::X> root[0]=HasType<n::X>
 keys  key=sat:tc@45:15<n::X> spelling arg[0]=canonical-only:deduced
 keys  key=var-init:HasFmt::value@70:21<int> rows=1 unaccounted=0 cert=1
+keys  key=var-init:HasFmt::value@70:21<int> place=subst:base-clause:UsesFmt@72:26<int>
 keys  key=var-init:HasFmt::value@70:21<int> place=unplaced reason=class-definition
 keys  key=var-init:HasFmt::value@70:21<int> spelling arg[0]=canonical-only:specialization
 token-less  20:79  builtin-conversion -> (builtin) in=S::v@20:75 spec=S<n::X, '\x03'>::v@20:75 how=builtin

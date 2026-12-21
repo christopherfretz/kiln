@@ -88,6 +88,7 @@ impl Sema<'_, '_> {
         let s = self.ast.templates.find_spec(tmpl, canonical)?;
         self.dm_use_fn_spec(s);
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
+            self.replay_fn_spec_sig_keys(s);
             return Some(Ok(s));
         }
         // During `replay_alias_key_root` (`-fkiln-written-ref-keys`), the
@@ -218,6 +219,7 @@ impl Sema<'_, '_> {
         let after = self.decl_count();
         // The names its signature resolves are the specialization's
         // (spec/ast.md §18.9.2), though the frames say the template.
+        let sig_key_cap = self.begin_fn_sig_key_capture(spec);
         let depth = self.inst.stack.len() as u32;
         let wkey = self
             .records_written_refs()
@@ -248,6 +250,8 @@ impl Sema<'_, '_> {
         // signature (spec/sema-lambda.md §3.6).
         self.claim_substituted_closures(after, spec, pattern);
         let captured = self.sfinae_errors() > trapped;
+        let sig_ok = r.is_ok() && !captured;
+        self.end_fn_sig_key_capture(sig_key_cap, spec, sig_ok);
         let warnings = self.take_sfinae_warnings(held);
         if !warnings.is_empty() && r.is_ok() && !captured {
             let _ = self.templ.suppressed_diags.insert(spec, warnings);
@@ -365,6 +369,7 @@ impl Sema<'_, '_> {
         let first = self.ast.decls.len();
         // The names its explicit-specifier resolves are the specialization's
         // (spec/ast.md §18.9.2), though the SFINAE frame says the template.
+        let sig_key_cap = self.begin_fn_sig_key_capture(spec);
         let depth = self.inst.stack.len() as u32;
         let wkey = self
             .records_written_refs()
@@ -382,6 +387,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_spec_key(prev);
         }
         let captured = self.sfinae_errors() > trapped;
+        self.end_fn_sig_key_capture(sig_key_cap, spec, r.is_ok() && !captured);
         if r.is_err() || captured {
             self.invalidate_as(spec, SubstFailedKind::ExplicitSpecifier);
             self.claim_failed_locals(first);
@@ -1083,6 +1089,28 @@ impl Sema<'_, '_> {
                     })
                     .collect()
             }
+            Some(q) if self.kind_of(q) == DeclKind::CXXRecord => {
+                let def = self.ast.definition(q).unwrap_or(q);
+                // `.found` leaves shadows unstripped; `function_templates_in` keeps
+                // only `DeclKind::FunctionTemplate`.
+                self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary).found
+            }
+            Some(q)
+                if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) =>
+            {
+                self.lookup_in_dn(q, name, crate::lookup::LookupKind::Ordinary)
+                    .found
+                    .into_iter()
+                    .filter_map(|c| {
+                        if self.kind_of(c) == DeclKind::UsingShadow {
+                            let t = self.ast.strip_shadow(c);
+                            self.decl_in_namespace_or_inline_set(q, t).then_some(t)
+                        } else {
+                            Some(c)
+                        }
+                    })
+                    .collect()
+            }
             Some(_) => self.prev_candidates_dn(name, d.qualifier),
         };
         let templates = self.function_templates_in(&found);
@@ -1770,7 +1798,11 @@ impl Sema<'_, '_> {
         if !in_spec {
             return None;
         }
-        let mut cands = self.prev_candidates_dn(name, Some(q));
+        let def = self.ast.definition(q).unwrap_or(q);
+        // `.found` leaves shadows unstripped; the loop below skips non-functions
+        // and non-templates.
+        let mut cands: Vec<DeclId> =
+            self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary).found;
         // An invalid out-of-line declaration is not found (clang does
         // not add it to its context).
         cands.retain(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID));
