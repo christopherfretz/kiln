@@ -2429,6 +2429,49 @@ impl Ast {
         self.decls.members(ctx)
     }
 
+    /// Whether `d` belongs to a failed silent substitution of one of the
+    /// no-entity kinds (1, 2, 3, 5: `FunctionSignature`, `ExplicitSpecifier`,
+    /// `VariablePartialAmbiguity`, `LocalOfFailedSignature`; spec/ast.md
+    /// §4.1 "Silent failures"): `true` when `d` itself or a declaration on
+    /// its `closure_owner` / lexical `ctx` chain carries one of those kinds,
+    /// walking past kinds 4 (`ClassPartialAmbiguity`) and 6 (`OtherTrapped`).
+    /// This marks declarations whose types a client skips (it does not mean
+    /// a kind 4 `ClassPartialAmbiguity` declaration is dead). A caller
+    /// checking a self-mark of kind 4 or 6 reads
+    /// [`DeclArena::subst_failed`](crate::decl::DeclArena::subst_failed)
+    /// directly.
+    pub fn in_failed_substitution(&self, d: DeclId) -> bool {
+        let is_no_entity = |k: crate::decl::SubstFailedKind| {
+            matches!(
+                k,
+                crate::decl::SubstFailedKind::FunctionSignature
+                    | crate::decl::SubstFailedKind::ExplicitSpecifier
+                    | crate::decl::SubstFailedKind::VariablePartialAmbiguity
+                    | crate::decl::SubstFailedKind::LocalOfFailedSignature
+            )
+        };
+        let mut cur = d;
+        let limit = self.decls.len();
+        let mut steps = 0usize;
+        loop {
+            if self.decls.subst_failed(cur).is_some_and(is_no_entity) {
+                return true;
+            }
+            let Some(parent) = self.closure_owner(cur).or_else(|| self.decls.get(cur).ctx()) else {
+                return false;
+            };
+            steps += 1;
+            debug_assert!(
+                parent != cur && steps < limit,
+                "cycle in closure_owner/ctx chain starting at {d:?}"
+            );
+            if parent == cur || steps >= limit {
+                return false;
+            }
+            cur = parent;
+        }
+    }
+
     // -- classes (spec/sema-class.md §8.1) ------------------------------
 
     /// Whether `d` is a destroying operator delete
@@ -3262,5 +3305,92 @@ impl Drop for AuditQuiet {
     fn drop(&mut self) {
         #[cfg(debug_assertions)]
         crate::trait_read_audit::quiet(false);
+    }
+}
+
+#[cfg(test)]
+mod in_failed_substitution_tests {
+    use std::sync::Arc;
+
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+
+    use crate::Ast;
+    use crate::builder::DeclHead;
+    use crate::decl::{DeclFlags, DeclKind, FnSpec, SubstFailedKind, TagKind, VarSpec};
+    use crate::ids::QualType;
+    use crate::names::DeclName;
+    use crate::types::TypeContext;
+
+    fn make_fn(ast: &mut Ast, ctx: crate::DeclId, name: &str) -> crate::DeclId {
+        let sym = ast.symbols.intern(name);
+        let head = DeclHead::new(ctx, DeclName::ident(sym), Loc::INVALID);
+        ast.builder().function(head, DeclKind::Function, QualType::ERROR, FnSpec::new(), None)
+    }
+
+    fn make_var(ast: &mut Ast, ctx: crate::DeclId, name: &str) -> crate::DeclId {
+        let sym = ast.symbols.intern(name);
+        let head = DeclHead::new(ctx, DeclName::ident(sym), Loc::INVALID);
+        ast.builder().var(head, QualType::INT, VarSpec::new(), None)
+    }
+
+    fn make_record(ast: &mut Ast, ctx: crate::DeclId, name: &str) -> crate::DeclId {
+        let sym = ast.symbols.intern(name);
+        let head = DeclHead::new(ctx, DeclName::ident(sym), Loc::INVALID);
+        ast.builder().record(head, TagKind::Struct, None)
+    }
+
+    fn mark(ast: &mut Ast, d: crate::DeclId, kind: SubstFailedKind) {
+        ast.decls.set_flags(d, DeclFlags::INVALID);
+        ast.decls.set_subst_failed(d, kind);
+    }
+
+    #[test]
+    fn narrows_to_no_entity_kinds_and_walks_past_kinds_4_and_6() {
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let tu = ast.tu;
+
+        // Direct self-marks: {1, 2, 3, 5} -> true; {4, 6} -> false.
+        for k in SubstFailedKind::ALL {
+            let d = make_fn(&mut ast, tu, "self_k");
+            mark(&mut ast, d, k);
+            let want = matches!(
+                k,
+                SubstFailedKind::FunctionSignature
+                    | SubstFailedKind::ExplicitSpecifier
+                    | SubstFailedKind::VariablePartialAmbiguity
+                    | SubstFailedKind::LocalOfFailedSignature
+            );
+            assert_eq!(ast.in_failed_substitution(d), want, "self-mark {k:?}");
+        }
+
+        // Descendant solely under kind 4 or kind 6 -> false.
+        let k4_only = make_record(&mut ast, tu, "K4");
+        mark(&mut ast, k4_only, SubstFailedKind::ClassPartialAmbiguity);
+        let under_k4 = make_var(&mut ast, k4_only, "v4");
+        assert!(!ast.in_failed_substitution(k4_only));
+        assert!(!ast.in_failed_substitution(under_k4));
+
+        let k6_only = make_record(&mut ast, tu, "K6");
+        mark(&mut ast, k6_only, SubstFailedKind::OtherTrapped);
+        let under_k6 = make_var(&mut ast, k6_only, "v6");
+        assert!(!ast.in_failed_substitution(k6_only));
+        assert!(!ast.in_failed_substitution(under_k6));
+
+        // Descendant under kind 1 THROUGH a kind 6 (or kind 4) link on the chain -> true.
+        let k1_root = make_fn(&mut ast, tu, "failed_fn");
+        mark(&mut ast, k1_root, SubstFailedKind::FunctionSignature);
+
+        let k6_mid = make_record(&mut ast, k1_root, "K6Mid");
+        mark(&mut ast, k6_mid, SubstFailedKind::OtherTrapped);
+        let child_via_k6 = make_var(&mut ast, k6_mid, "child6");
+        assert!(ast.in_failed_substitution(k6_mid));
+        assert!(ast.in_failed_substitution(child_via_k6));
+
+        let k4_mid = make_record(&mut ast, k1_root, "K4Mid");
+        mark(&mut ast, k4_mid, SubstFailedKind::ClassPartialAmbiguity);
+        let child_via_k4 = make_var(&mut ast, k4_mid, "child4");
+        assert!(ast.in_failed_substitution(k4_mid));
+        assert!(ast.in_failed_substitution(child_via_k4));
     }
 }

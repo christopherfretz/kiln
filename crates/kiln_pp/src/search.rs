@@ -15,16 +15,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use kiln_source::{
-    CanonicalPathAliases, DirCache, FileId, LoadFailures, Overlay, Resolved, SourceManager, WorkDir,
+    CanonicalPathAliases, DirCache, FileId, FileOrigin, LoadFailures, Overlay, Resolved,
+    SourceManager, WorkDir,
 };
 
-use crate::include::SkippedTargetKey;
+use crate::include::{
+    SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeOrigin, SkippedTargetKey,
+};
 
 /// Maximum size of a single unread skipped `#include` target read for
 /// transitive lex verification (WP-5271). Larger files fail closed.
 const MAX_SKIPPED_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Result of probing one candidate path through a [`SkippedHeaderFs`] (WP-5271).
+/// Result of probing one candidate path through a [`SkippedHeaderFs`] (WP-5271,
+/// WP-5477).
 #[derive(Clone, Debug)]
 pub enum SkippedFsProbe {
     /// Regular file found at this candidate path.
@@ -35,14 +39,27 @@ pub enum SkippedFsProbe {
         sm_file: Option<FileId>,
         /// UTF-8 text when `need_text` was requested; `None` when omitted.
         text: Option<Arc<str>>,
+        /// Storage layer that answered this probe.
+        origin: SkippedProbeOrigin,
+        /// Resolved canonical identity string (canonical disk path,
+        /// `"overlay:<id>"`, or `"memory:<key>"`).
+        identity: String,
     },
     /// Definitively does not exist as a regular file at this candidate path
     /// (missing or directory; header search continues to the next search dir).
-    Missing,
+    Missing {
+        /// Storage layer that answered this probe.
+        origin: SkippedProbeOrigin,
+    },
     /// Existence could not be proved absent or the regular file could not be
     /// safely read/decoded (I/O permission error, special file, oversized file,
     /// invalid UTF-8, overlay loader failure). Callers fail closed.
-    Opaque,
+    Opaque {
+        /// Storage layer that answered this probe.
+        origin: SkippedProbeOrigin,
+        /// Specific reason this probe failed closed.
+        reason: SkippedOpaqueReason,
+    },
 }
 
 /// Read-only, side-effect-free filesystem snapshot for resolving and reading
@@ -52,12 +69,20 @@ pub trait SkippedHeaderFs: std::fmt::Debug + Send + Sync {
     fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe;
 }
 
-fn decode_skipped_utf8(bytes: &[u8]) -> Option<Arc<str>> {
+fn decode_skipped_utf8(bytes: &[u8]) -> Result<Arc<str>, SkippedOpaqueReason> {
     if bytes.len() as u64 > MAX_SKIPPED_FILE_BYTES {
-        return None;
+        return Err(SkippedOpaqueReason::TooLarge);
     }
-    let s = std::str::from_utf8(bytes).ok()?;
-    Some(Arc::from(s))
+    let s = std::str::from_utf8(bytes).map_err(|_| SkippedOpaqueReason::InvalidUtf8)?;
+    Ok(Arc::from(s))
+}
+
+fn sm_file_probe_origin(sm: &SourceManager, sm_file: Option<FileId>) -> SkippedProbeOrigin {
+    match sm_file.map(|fid| sm.file_origin(fid)) {
+        Some(FileOrigin::Overlay) => SkippedProbeOrigin::Overlay,
+        Some(FileOrigin::Virtual) => SkippedProbeOrigin::InMemory,
+        _ => SkippedProbeOrigin::Disk,
+    }
 }
 
 /// The group a search directory was given in (clang
@@ -233,6 +258,11 @@ pub struct SearchDir {
     /// The directory's identity (two specs naming the same directory are
     /// duplicates).
     identity: String,
+    /// Clean canonical directory identity for post-parse probe logging
+    /// (canonical path, `"overlay:<id>"`, or `"memory:<norm>"`).
+    canonical_identity: String,
+    /// Storage layer that resolved this directory during `SearchList::build`.
+    probe_origin: SkippedProbeOrigin,
 }
 
 impl SearchDir {
@@ -243,6 +273,18 @@ impl SearchDir {
     }
 }
 
+/// Self-contained dropped-search-directory dependency record retained on
+/// [`SearchList`] for post-parse skipped-include probe logging (WP-5477),
+/// independent of `record_lookups` and not serialized in PCH snapshots.
+#[derive(Clone, Debug)]
+pub(crate) struct DroppedDirProbe {
+    pub(crate) path: String,
+    pub(crate) group: DirGroup,
+    pub(crate) position: usize,
+    pub(crate) origin: SkippedProbeOrigin,
+    pub(crate) reason: SkippedDroppedDirReason,
+}
+
 /// The realized search list: `"..."` includes search all of it, `<...>`
 /// includes start at [`angled_start`](Self::angled_start).
 #[derive(Clone, Debug, Default)]
@@ -251,6 +293,7 @@ pub struct SearchList {
     angled_start: usize,
     messages: Vec<String>,
     dropped: Vec<DroppedDir>,
+    dropped_probes: Vec<DroppedDirProbe>,
 }
 
 impl SearchList {
@@ -259,13 +302,17 @@ impl SearchList {
     /// `InitHeaderSearch::AddPath` + `Realize`).
     pub fn build(specs: &[SearchDirSpec], cplusplus: bool, fs: &mut dyn HeaderFs) -> SearchList {
         let mut messages = Vec::new();
-        let mut dropped = Vec::new();
+        let mut dropped: Vec<(usize, DropReason, Option<usize>, SkippedProbeOrigin, bool)> =
+            Vec::new();
         let mut existing: Vec<(DirGroup, Entry)> = Vec::new();
         for (i, s) in specs.iter().enumerate() {
-            let Some(identity) = fs.dir_identity(&s.path) else {
-                messages.push(format!("ignoring nonexistent directory \"{}\"", s.path));
-                dropped.push((i, DropReason::Nonexistent, None));
-                continue;
+            let (identity, canonical_identity, probe_origin) = match fs.probe_search_dir(&s.path) {
+                Ok(found) => found,
+                Err((origin, not_a_dir)) => {
+                    messages.push(format!("ignoring nonexistent directory \"{}\"", s.path));
+                    dropped.push((i, DropReason::Nonexistent, None, origin, not_a_dir));
+                    continue;
+                }
             };
             // Clang's FileManager drops one trailing separator from an
             // existing directory's spelling and preserves the root path.
@@ -276,6 +323,8 @@ impl SearchList {
                 characteristic: Characteristic::of_group(s.group),
                 origin: s.origin,
                 identity,
+                canonical_identity,
+                probe_origin,
             };
             existing.push((s.group, Entry { dir, spec: i }));
         }
@@ -293,9 +342,9 @@ impl SearchList {
         list.extend(pick(&[DirGroup::System, DirGroup::ExternCSystem, lang_system]));
         list.extend(pick(&[DirGroup::After]));
         remove_duplicates(&mut list, num_quoted, &mut messages, &mut dropped);
-        let dropped = dropped_dirs(specs, &list, num_quoted, cplusplus, &dropped);
+        let (dropped, dropped_probes) = dropped_dirs(specs, &list, num_quoted, cplusplus, &dropped);
         let dirs = list.into_iter().map(|e| e.dir).collect();
-        SearchList { dirs, angled_start: num_quoted, messages, dropped }
+        SearchList { dirs, angled_start: num_quoted, messages, dropped, dropped_probes }
     }
 
     /// The directories, in search order.
@@ -319,6 +368,12 @@ impl SearchList {
     /// ones, then duplicates (WP-3275, spec/pp.md "Header search").
     pub fn dropped(&self) -> &[DroppedDir] {
         &self.dropped
+    }
+
+    /// Dropped search directories in search-list order for post-parse probe
+    /// logging (WP-5477).
+    pub(crate) fn dropped_probes(&self) -> &[DroppedDirProbe] {
+        &self.dropped_probes
     }
 
     /// clang's `-v` search-list report: the `ignoring ...` notes, then
@@ -385,7 +440,7 @@ fn remove_duplicates(
     list: &mut Vec<Entry>,
     first: usize,
     messages: &mut Vec<String>,
-    dropped: &mut Vec<(usize, DropReason, Option<usize>)>,
+    dropped: &mut Vec<(usize, DropReason, Option<usize>, SkippedProbeOrigin, bool)>,
 ) {
     let mut seen: HashSet<String> = HashSet::new();
     let mut i = first;
@@ -411,7 +466,8 @@ fn remove_duplicates(
             );
             (DropReason::DuplicatesSystem, Some(list[i].spec))
         };
-        dropped.push((list[to_remove].spec, reason, kept));
+        let drop_origin = list[to_remove].dir.probe_origin;
+        dropped.push((list[to_remove].spec, reason, kept, drop_origin, false));
         list.remove(to_remove);
     }
 }
@@ -425,8 +481,8 @@ fn dropped_dirs(
     list: &[Entry],
     num_quoted: usize,
     cplusplus: bool,
-    dropped: &[(usize, DropReason, Option<usize>)],
-) -> Vec<DroppedDir> {
+    dropped: &[(usize, DropReason, Option<usize>, SkippedProbeOrigin, bool)],
+) -> (Vec<DroppedDir>, Vec<DroppedDirProbe>) {
     let lang_system = if cplusplus { DirGroup::CxxSystem } else { DirGroup::CSystem };
     // The search order of a spec: its part of the list, its group's
     // place, its position.
@@ -442,30 +498,92 @@ fn dropped_dirs(
         (g, i)
     };
     let to_u32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    dropped
-        .iter()
-        .map(|&(i, reason, kept)| {
-            let r = rank(i);
-            let position = list.iter().filter(|e| rank(e.spec) < r).count();
-            let kept = kept.and_then(|k| {
-                let mut part = if specs[i].group == DirGroup::Quoted {
-                    0..num_quoted
-                } else {
-                    num_quoted..list.len()
-                };
-                part.find(|&j| list[j].spec == k)
-            });
-            DroppedDir {
+    let mut dirs_out = Vec::with_capacity(dropped.len());
+    let mut probes_out = Vec::with_capacity(dropped.len());
+    for &(i, reason, kept, drop_origin, not_a_dir) in dropped {
+        let r = rank(i);
+        let position = list.iter().filter(|e| rank(e.spec) < r).count();
+        let kept_idx = kept.and_then(|k| {
+            let mut part = if specs[i].group == DirGroup::Quoted {
+                0..num_quoted
+            } else {
+                num_quoted..list.len()
+            };
+            part.find(|&j| list[j].spec == k)
+        });
+        dirs_out.push(DroppedDir {
+            path: specs[i].path.clone(),
+            group: specs[i].group,
+            toolchain: specs[i].is_toolchain(),
+            spec: to_u32(i),
+            position: to_u32(position),
+            reason,
+            kept: kept_idx.map(to_u32),
+        });
+        // Skip the other language's system group (rank 4: never searched).
+        if r.0 < 4 {
+            let (probe_origin, probe_reason) = match reason {
+                DropReason::Nonexistent => (
+                    drop_origin,
+                    if not_a_dir {
+                        SkippedDroppedDirReason::NotADirectory
+                    } else {
+                        SkippedDroppedDirReason::Nonexistent
+                    },
+                ),
+                DropReason::Duplicate | DropReason::DuplicatesSystem => {
+                    let probe_kept_idx = kept_idx.or_else(|| {
+                        // Follow `kept` through any intermediate user dir that was
+                        // later superseded by a system dir with the same identity.
+                        let mut cur = kept;
+                        while let Some(k) = cur {
+                            let mut part = if specs[i].group == DirGroup::Quoted {
+                                0..num_quoted
+                            } else {
+                                num_quoted..list.len()
+                            };
+                            if let Some(j) = part.find(|&j| list[j].spec == k) {
+                                return Some(j);
+                            }
+                            cur = dropped
+                                .iter()
+                                .find(|d| d.0 == k)
+                                .and_then(|d| d.2)
+                                .filter(|&next| next != k);
+                        }
+                        None
+                    });
+                    if let Some(j) = probe_kept_idx {
+                        let kept_dir = &list[j].dir;
+                        let origin = if drop_origin == SkippedProbeOrigin::Overlay
+                            || kept_dir.probe_origin == SkippedProbeOrigin::Overlay
+                        {
+                            SkippedProbeOrigin::Overlay
+                        } else {
+                            drop_origin
+                        };
+                        (
+                            origin,
+                            SkippedDroppedDirReason::Duplicate {
+                                kept: kept_dir.path.clone(),
+                                canonical: kept_dir.canonical_identity.clone(),
+                            },
+                        )
+                    } else {
+                        (drop_origin, SkippedDroppedDirReason::Nonexistent)
+                    }
+                }
+            };
+            probes_out.push(DroppedDirProbe {
                 path: specs[i].path.clone(),
                 group: specs[i].group,
-                toolchain: specs[i].is_toolchain(),
-                spec: to_u32(i),
-                position: to_u32(position),
-                reason,
-                kept: kept.map(to_u32),
-            }
-        })
-        .collect()
+                position,
+                origin: probe_origin,
+                reason: probe_reason,
+            });
+        }
+    }
+    (dirs_out, probes_out)
 }
 
 /// Joins a header name onto a directory the way `llvm::sys::path::append`
@@ -541,6 +659,21 @@ pub trait HeaderFs {
     /// The identity of the directory at `path` (equal for two paths naming
     /// the same directory), or `None` if it does not exist.
     fn dir_identity(&mut self, path: &str) -> Option<String>;
+
+    /// Probes a requested search directory during [`SearchList::build`] in one
+    /// step (WP-5477): returns `Ok((dedup_identity, canonical_display, origin))`
+    /// when `path` is a directory, or `Err((origin, is_not_a_directory))` when
+    /// it is absent or not a directory.
+    #[doc(hidden)]
+    fn probe_search_dir(
+        &mut self,
+        path: &str,
+    ) -> Result<(String, String, SkippedProbeOrigin), (SkippedProbeOrigin, bool)> {
+        match self.dir_identity(path) {
+            Some(id) => Ok((id.clone(), id, SkippedProbeOrigin::Disk)),
+            None => Err((SkippedProbeOrigin::Disk, false)),
+        }
+    }
 
     /// Whether `path` names a directory. [`HeaderSearch`](crate::HeaderSearch)
     /// asks once per directory and caches the answer (clang
@@ -641,17 +774,23 @@ impl RealFs {
     fn disk<'p>(&self, path: &'p str) -> std::borrow::Cow<'p, Path> {
         self.work_dir.join_str(path)
     }
-    /// The canonical path or an already verified spelling of it.
+    /// The canonical path or an already verified spelling of it, paired with
+    /// its clean canonical string for post-parse probe logging.
     #[allow(clippy::unnecessary_debug_formatting)] // preserve non-UTF-8 path bytes
-    fn dir_key(&mut self, path: &Path) -> Option<String> {
+    fn dir_key_with_display(&mut self, path: &Path) -> Option<(String, String)> {
         let canonical = std::fs::canonicalize(path).ok()?;
         if let Some(prior) = self.directories.get(&canonical) {
-            return Some(format!("{prior:?}"));
+            return Some((format!("{prior:?}"), prior.to_string_lossy().into_owned()));
         }
         // Debug formatting keeps arbitrary filesystem path bytes in the key.
         let key = format!("{canonical:?}");
+        let display = canonical.to_string_lossy().into_owned();
         self.directories.insert(canonical.into());
-        Some(key)
+        Some((key, display))
+    }
+
+    fn dir_key(&mut self, path: &Path) -> Option<String> {
+        self.dir_key_with_display(path).map(|(k, _)| k)
     }
 }
 
@@ -660,6 +799,21 @@ impl HeaderFs for RealFs {
         let disk = self.disk(path);
         std::fs::metadata(&disk).ok().filter(std::fs::Metadata::is_dir)?;
         self.dir_key(&disk)
+    }
+
+    fn probe_search_dir(
+        &mut self,
+        path: &str,
+    ) -> Result<(String, String, SkippedProbeOrigin), (SkippedProbeOrigin, bool)> {
+        let disk = self.disk(path);
+        match std::fs::metadata(&disk) {
+            Ok(m) if m.is_dir() => match self.dir_key_with_display(&disk) {
+                Some((key, display)) => Ok((key, display, SkippedProbeOrigin::Disk)),
+                None => Err((SkippedProbeOrigin::Disk, false)),
+            },
+            Ok(_) => Err((SkippedProbeOrigin::Disk, true)),
+            Err(_) => Err((SkippedProbeOrigin::Disk, false)),
+        }
     }
 
     fn is_dir(&mut self, path: &str) -> bool {
@@ -737,45 +891,72 @@ impl SkippedHeaderFs for RealSkippedFs {
             Err(e) => {
                 return if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
                 {
-                    SkippedFsProbe::Missing
+                    SkippedFsProbe::Missing { origin: SkippedProbeOrigin::Disk }
                 } else {
-                    SkippedFsProbe::Opaque
+                    SkippedFsProbe::Opaque {
+                        origin: SkippedProbeOrigin::Disk,
+                        reason: SkippedOpaqueReason::StatError,
+                    }
                 };
             }
         };
         if meta.is_dir() {
-            return SkippedFsProbe::Missing;
+            return SkippedFsProbe::Missing { origin: SkippedProbeOrigin::Disk };
         }
         if !meta.is_file() {
-            return SkippedFsProbe::Opaque;
+            return SkippedFsProbe::Opaque {
+                origin: SkippedProbeOrigin::Disk,
+                reason: SkippedOpaqueReason::NotRegularFile,
+            };
         }
         let sm_file = sm.lookup_regular_file_id(Path::new(path));
-        let key = if let Some(fid) = sm_file {
-            SkippedTargetKey::File(fid)
+        let origin = sm_file_probe_origin(sm, sm_file);
+        let (key, identity) = if let Some(fid) = sm_file {
+            let Ok(canon) = sm
+                .canonical_loaded_path(Path::new(sm.file_name(fid)))
+                .or_else(|_| sm.canonical_loaded_path(Path::new(path)))
+                .or_else(|_| std::fs::canonicalize(&disk).map(Arc::from))
+            else {
+                return SkippedFsProbe::Opaque {
+                    origin,
+                    reason: SkippedOpaqueReason::CanonicalizeFailed,
+                };
+            };
+            (SkippedTargetKey::File(fid), canon.to_string_lossy().into_owned())
         } else {
             let Ok(canon) = std::fs::canonicalize(&disk) else {
-                return SkippedFsProbe::Opaque;
+                return SkippedFsProbe::Opaque {
+                    origin: SkippedProbeOrigin::Disk,
+                    reason: SkippedOpaqueReason::CanonicalizeFailed,
+                };
             };
-            SkippedTargetKey::Disk(canon)
+            let identity = canon.to_string_lossy().into_owned();
+            (SkippedTargetKey::Disk(canon), identity)
         };
         if !need_text {
-            return SkippedFsProbe::Found { key, sm_file, text: None };
+            return SkippedFsProbe::Found { key, sm_file, text: None, origin, identity };
         }
         if let Some(fid) = sm_file
             && sm.is_loaded(fid)
         {
-            return SkippedFsProbe::Found { key, sm_file, text: Some(Arc::from(sm.text(fid))) };
+            return SkippedFsProbe::Found {
+                key,
+                sm_file,
+                text: Some(Arc::from(sm.text(fid))),
+                origin,
+                identity,
+            };
         }
         if meta.len() > MAX_SKIPPED_FILE_BYTES {
-            return SkippedFsProbe::Opaque;
+            return SkippedFsProbe::Opaque { origin, reason: SkippedOpaqueReason::TooLarge };
         }
         let Some(bytes) = read_file_shared(&disk) else {
-            return SkippedFsProbe::Opaque;
+            return SkippedFsProbe::Opaque { origin, reason: SkippedOpaqueReason::ReadError };
         };
-        let Some(text) = decode_skipped_utf8(&bytes) else {
-            return SkippedFsProbe::Opaque;
-        };
-        SkippedFsProbe::Found { key, sm_file, text: Some(text) }
+        match decode_skipped_utf8(&bytes) {
+            Ok(text) => SkippedFsProbe::Found { key, sm_file, text: Some(text), origin, identity },
+            Err(reason) => SkippedFsProbe::Opaque { origin, reason },
+        }
     }
 }
 
@@ -872,6 +1053,71 @@ impl HeaderFs for OverlayFs {
         }
     }
 
+    fn probe_search_dir(
+        &mut self,
+        path: &str,
+    ) -> Result<(String, String, SkippedProbeOrigin), (SkippedProbeOrigin, bool)> {
+        let disk = self.real.disk(path);
+        match std::fs::metadata(&disk) {
+            Ok(meta) => match self.overlay.on_disk(&disk, meta) {
+                Resolved::Disk { meta, redirected, .. } if meta.is_dir() => {
+                    let actual = redirected.as_deref().unwrap_or(&disk);
+                    let origin = if redirected.is_some() {
+                        SkippedProbeOrigin::Overlay
+                    } else {
+                        SkippedProbeOrigin::Disk
+                    };
+                    self.real
+                        .dir_key_with_display(actual)
+                        .map(|(k, d)| (k, d, origin))
+                        .ok_or((origin, false))
+                }
+                Resolved::Disk { redirected, .. } => {
+                    let origin = if redirected.is_some() {
+                        SkippedProbeOrigin::Overlay
+                    } else {
+                        SkippedProbeOrigin::Disk
+                    };
+                    Err((origin, true))
+                }
+                Resolved::Missing => Err((SkippedProbeOrigin::Overlay, false)),
+                Resolved::CreatedDir(d) => {
+                    let id = d.identity();
+                    Ok((id.clone(), format!("overlay:{id}"), SkippedProbeOrigin::Overlay))
+                }
+                Resolved::Created { .. } => Err((SkippedProbeOrigin::Overlay, true)),
+            },
+            Err(_) => match self.overlay.absent_path(&disk, &mut self.cache) {
+                Resolved::Disk { meta, redirected, .. } if meta.is_dir() => {
+                    let actual = redirected.as_deref().unwrap_or(&disk);
+                    let origin = if redirected.is_some() {
+                        SkippedProbeOrigin::Overlay
+                    } else {
+                        SkippedProbeOrigin::Disk
+                    };
+                    self.real
+                        .dir_key_with_display(actual)
+                        .map(|(k, d)| (k, d, origin))
+                        .ok_or((origin, false))
+                }
+                Resolved::Disk { redirected, .. } => {
+                    let origin = if redirected.is_some() {
+                        SkippedProbeOrigin::Overlay
+                    } else {
+                        SkippedProbeOrigin::Disk
+                    };
+                    Err((origin, true))
+                }
+                Resolved::CreatedDir(d) => {
+                    let id = d.identity();
+                    Ok((id.clone(), format!("overlay:{id}"), SkippedProbeOrigin::Overlay))
+                }
+                Resolved::Created { .. } => Err((SkippedProbeOrigin::Overlay, true)),
+                Resolved::Missing => Err((SkippedProbeOrigin::Disk, false)),
+            },
+        }
+    }
+
     fn is_dir(&mut self, path: &str) -> bool {
         match self.resolve(path).1 {
             Resolved::Disk { meta, .. } => meta.is_dir(),
@@ -958,85 +1204,180 @@ struct OverlaySkippedFs {
     overlay: Arc<Overlay>,
 }
 
+impl OverlaySkippedFs {
+    fn probe_created(
+        sm: &SourceManager,
+        path: &str,
+        need_text: bool,
+        key: &kiln_source::CreatedKey,
+        content: &kiln_source::Content,
+    ) -> SkippedFsProbe {
+        let origin = SkippedProbeOrigin::Overlay;
+        let sm_file = sm.lookup_regular_file_id(Path::new(path));
+        let key_id = key.identity();
+        let identity = format!("overlay:{key_id}");
+        let tkey =
+            sm_file.map_or_else(|| SkippedTargetKey::Overlay(key_id), SkippedTargetKey::File);
+        if !need_text {
+            return SkippedFsProbe::Found { key: tkey, sm_file, text: None, origin, identity };
+        }
+        if let Some(fid) = sm_file
+            && sm.is_loaded(fid)
+        {
+            return SkippedFsProbe::Found {
+                key: tkey,
+                sm_file,
+                text: Some(Arc::from(sm.text(fid))),
+                origin,
+                identity,
+            };
+        }
+        let Ok(bytes) = content.bytes() else {
+            return SkippedFsProbe::Opaque {
+                origin,
+                reason: SkippedOpaqueReason::OverlayLoadFailed,
+            };
+        };
+        match decode_skipped_utf8(&bytes) {
+            Ok(text) => {
+                SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text), origin, identity }
+            }
+            Err(reason) => SkippedFsProbe::Opaque { origin, reason },
+        }
+    }
+
+    fn probe_disk(
+        sm: &SourceManager,
+        path: &str,
+        need_text: bool,
+        disk: &Path,
+        meta: &std::fs::Metadata,
+        replaced: Option<&kiln_source::Content>,
+        redirected: Option<&Path>,
+    ) -> SkippedFsProbe {
+        let from_overlay = replaced.is_some() || redirected.is_some();
+        let dir_origin =
+            if from_overlay { SkippedProbeOrigin::Overlay } else { SkippedProbeOrigin::Disk };
+        if meta.is_dir() {
+            return SkippedFsProbe::Missing { origin: dir_origin };
+        }
+        if !meta.is_file() {
+            return SkippedFsProbe::Opaque {
+                origin: dir_origin,
+                reason: SkippedOpaqueReason::NotRegularFile,
+            };
+        }
+        let actual = redirected.unwrap_or(disk);
+        let sm_file = sm.lookup_regular_file_id(Path::new(path));
+        let origin = if from_overlay {
+            SkippedProbeOrigin::Overlay
+        } else {
+            sm_file_probe_origin(sm, sm_file)
+        };
+        let (tkey, identity) = if let Some(fid) = sm_file {
+            let Ok(canon) = sm
+                .canonical_loaded_path(Path::new(sm.file_name(fid)))
+                .or_else(|_| std::fs::canonicalize(actual).map(Arc::from))
+            else {
+                return SkippedFsProbe::Opaque {
+                    origin,
+                    reason: SkippedOpaqueReason::CanonicalizeFailed,
+                };
+            };
+            (SkippedTargetKey::File(fid), canon.to_string_lossy().into_owned())
+        } else {
+            let Ok(canon) = std::fs::canonicalize(actual) else {
+                return SkippedFsProbe::Opaque {
+                    origin,
+                    reason: SkippedOpaqueReason::CanonicalizeFailed,
+                };
+            };
+            let identity = canon.to_string_lossy().into_owned();
+            (SkippedTargetKey::Disk(canon), identity)
+        };
+        if !need_text {
+            return SkippedFsProbe::Found { key: tkey, sm_file, text: None, origin, identity };
+        }
+        if let Some(fid) = sm_file
+            && sm.is_loaded(fid)
+        {
+            return SkippedFsProbe::Found {
+                key: tkey,
+                sm_file,
+                text: Some(Arc::from(sm.text(fid))),
+                origin,
+                identity,
+            };
+        }
+        let bytes = if let Some(c) = replaced {
+            let Ok(b) = c.bytes() else {
+                return SkippedFsProbe::Opaque {
+                    origin,
+                    reason: SkippedOpaqueReason::OverlayLoadFailed,
+                };
+            };
+            b
+        } else {
+            if meta.len() > MAX_SKIPPED_FILE_BYTES {
+                return SkippedFsProbe::Opaque { origin, reason: SkippedOpaqueReason::TooLarge };
+            }
+            let Some(b) = read_file_shared(actual) else {
+                return SkippedFsProbe::Opaque { origin, reason: SkippedOpaqueReason::ReadError };
+            };
+            b
+        };
+        match decode_skipped_utf8(&bytes) {
+            Ok(text) => {
+                SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text), origin, identity }
+            }
+            Err(reason) => SkippedFsProbe::Opaque { origin, reason },
+        }
+    }
+}
+
 impl SkippedHeaderFs for OverlaySkippedFs {
     fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
         let disk = self.work_dir.join_str(path);
         let mut cache = DirCache::default();
-        match self.overlay.resolve(&disk, &mut cache) {
-            Resolved::Missing | Resolved::CreatedDir(_) => SkippedFsProbe::Missing,
+        // Inspect `metadata` directly before falling back to `absent_path` so
+        // non-NotFound/NotADirectory stat errors (such as EACCES or ELOOP)
+        // fail closed as `Opaque(StatError)` like `RealSkippedFs`, and files
+        // removed by the overlay report `Missing` with `Overlay` origin
+        // without changing `Overlay::resolve` during live parsing (WP-5477).
+        let (resolved, removed_by_overlay) = match std::fs::metadata(&disk) {
+            Ok(meta) => {
+                let r = self.overlay.on_disk(&disk, meta);
+                let removed = matches!(r, Resolved::Missing);
+                (r, removed)
+            }
+            Err(e)
+                if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
+            {
+                (self.overlay.absent_path(&disk, &mut cache), false)
+            }
+            Err(_) => {
+                return SkippedFsProbe::Opaque {
+                    origin: SkippedProbeOrigin::Disk,
+                    reason: SkippedOpaqueReason::StatError,
+                };
+            }
+        };
+        match resolved {
+            Resolved::Missing => SkippedFsProbe::Missing {
+                origin: if removed_by_overlay {
+                    SkippedProbeOrigin::Overlay
+                } else {
+                    SkippedProbeOrigin::Disk
+                },
+            },
+            Resolved::CreatedDir(_) => {
+                SkippedFsProbe::Missing { origin: SkippedProbeOrigin::Overlay }
+            }
             Resolved::Created { key, content } => {
-                let sm_file = sm.lookup_regular_file_id(Path::new(path));
-                let tkey = sm_file.map_or_else(
-                    || SkippedTargetKey::Overlay(key.identity()),
-                    SkippedTargetKey::File,
-                );
-                if !need_text {
-                    return SkippedFsProbe::Found { key: tkey, sm_file, text: None };
-                }
-                if let Some(fid) = sm_file
-                    && sm.is_loaded(fid)
-                {
-                    return SkippedFsProbe::Found {
-                        key: tkey,
-                        sm_file,
-                        text: Some(Arc::from(sm.text(fid))),
-                    };
-                }
-                let Ok(bytes) = content.bytes() else {
-                    return SkippedFsProbe::Opaque;
-                };
-                let Some(text) = decode_skipped_utf8(&bytes) else {
-                    return SkippedFsProbe::Opaque;
-                };
-                SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text) }
+                Self::probe_created(sm, path, need_text, &key, content)
             }
             Resolved::Disk { meta, replaced, redirected } => {
-                if meta.is_dir() {
-                    return SkippedFsProbe::Missing;
-                }
-                if !meta.is_file() {
-                    return SkippedFsProbe::Opaque;
-                }
-                let actual = redirected.as_deref().unwrap_or(&disk);
-                let sm_file = sm.lookup_regular_file_id(Path::new(path));
-                let tkey = if let Some(fid) = sm_file {
-                    SkippedTargetKey::File(fid)
-                } else {
-                    let Ok(canon) = std::fs::canonicalize(actual) else {
-                        return SkippedFsProbe::Opaque;
-                    };
-                    SkippedTargetKey::Disk(canon)
-                };
-                if !need_text {
-                    return SkippedFsProbe::Found { key: tkey, sm_file, text: None };
-                }
-                if let Some(fid) = sm_file
-                    && sm.is_loaded(fid)
-                {
-                    return SkippedFsProbe::Found {
-                        key: tkey,
-                        sm_file,
-                        text: Some(Arc::from(sm.text(fid))),
-                    };
-                }
-                let bytes = if let Some(c) = replaced {
-                    let Ok(b) = c.bytes() else {
-                        return SkippedFsProbe::Opaque;
-                    };
-                    b
-                } else {
-                    if meta.len() > MAX_SKIPPED_FILE_BYTES {
-                        return SkippedFsProbe::Opaque;
-                    }
-                    let Some(b) = read_file_shared(actual) else {
-                        return SkippedFsProbe::Opaque;
-                    };
-                    b
-                };
-                let Some(text) = decode_skipped_utf8(&bytes) else {
-                    return SkippedFsProbe::Opaque;
-                };
-                SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text) }
+                Self::probe_disk(sm, path, need_text, &disk, &meta, replaced, redirected.as_deref())
             }
         }
     }
@@ -1150,6 +1491,20 @@ impl HeaderFs for MemoryFs {
         self.dirs.contains(&n).then_some(n)
     }
 
+    fn probe_search_dir(
+        &mut self,
+        path: &str,
+    ) -> Result<(String, String, SkippedProbeOrigin), (SkippedProbeOrigin, bool)> {
+        self.stats += 1;
+        let n = normalize(path);
+        if self.dirs.contains(&n) {
+            let display = format!("memory:{n}");
+            Ok((n, display, SkippedProbeOrigin::InMemory))
+        } else {
+            Err((SkippedProbeOrigin::InMemory, self.files.contains_key(&n)))
+        }
+    }
+
     fn open(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
         self.opens += 1;
         let n = normalize(path);
@@ -1225,9 +1580,10 @@ struct MemorySkippedFs {
 
 impl SkippedHeaderFs for MemorySkippedFs {
     fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
+        let origin = SkippedProbeOrigin::InMemory;
         let n = normalize(path);
         let Some(bytes) = self.files.get(&n) else {
-            return SkippedFsProbe::Missing;
+            return SkippedFsProbe::Missing { origin };
         };
         let sm_file = self
             .loaded
@@ -1238,14 +1594,15 @@ impl SkippedHeaderFs for MemorySkippedFs {
             .or_else(|| {
                 sm.file_ids().find(|&f| sm.is_virtual(f) && normalize(sm.file_name(f)) == n)
             });
+        let identity = format!("memory:{n}");
         let key = sm_file.map_or_else(|| SkippedTargetKey::Memory(0, n), SkippedTargetKey::File);
         if !need_text {
-            return SkippedFsProbe::Found { key, sm_file, text: None };
+            return SkippedFsProbe::Found { key, sm_file, text: None, origin, identity };
         }
-        let Some(text) = decode_skipped_utf8(bytes) else {
-            return SkippedFsProbe::Opaque;
-        };
-        SkippedFsProbe::Found { key, sm_file, text: Some(text) }
+        match decode_skipped_utf8(bytes) {
+            Ok(text) => SkippedFsProbe::Found { key, sm_file, text: Some(text), origin, identity },
+            Err(reason) => SkippedFsProbe::Opaque { origin, reason },
+        }
     }
 }
 

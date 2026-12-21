@@ -18225,11 +18225,13 @@ int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b));
     }
 }
 
-/// WP-4761 (F8, `[over.ref]/1`, `[temp.deduct.general]/8`): sibling
+/// WP-4761 (`[over.ref]/1`, `[temp.deduct.general]/8`): sibling
 /// still-dependent carries on one member access (`'tm'` and `'->'`) must stay
 /// independent when overloaded `operator->` resolves during explicit-argument
 /// substitution (`arrowop`, chained `P1 -> P2 -> Mem*`, and alias route
-/// `aliasB`), so `'->'` is never dropped after `'tm'` keeps its own miss.
+/// `aliasB`), so `'->'` is never dropped — its resolved `operator->` link(s)
+/// are held by recorded concrete rows under the rejected deduction key (and on
+/// the alias specialization for `aliasB`) while `'tm'` keeps its own miss.
 #[test]
 fn wp4761_sibling_arrow_member_carries_fail_closed() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -18275,7 +18277,14 @@ int f(tup<int, long>& t) { return h<0>(t); }
     };
 
     for clang_compat in [19, 22] {
-        for (label, src) in [("arrowop.cpp", ARROWOP), ("arrowop_chain.cpp", ARROWOP_CHAIN)] {
+        for (label, src, expected_arrows) in [
+            ("arrowop.cpp", ARROWOP, &["Sel<0>::P::operator->@3:93"][..]),
+            (
+                "arrowop_chain.cpp",
+                ARROWOP_CHAIN,
+                &["Sel<0>::P1::operator->@6:18", "Sel<0>::P2::operator->@5:20"][..],
+            ),
+        ] {
             let (_, _, off) = parse_written_refs_checked(label, src, clang_compat, false);
             let (tu, sm, on) = parse_written_refs_checked(label, src, clang_compat, true);
             assert_eq!(off, on, "{label} compat {clang_compat}");
@@ -18288,15 +18297,44 @@ int f(tup<int, long>& t) { return h<0>(t); }
                 .collect();
             assert_eq!(deduce.len(), 1, "{label} compat {clang_compat}:\n{on}");
             let (kid, key) = deduce[0];
-            assert_eq!(key.unaccounted(), Some(2), "{label} compat {clang_compat}:\n{on}");
-            assert_eq!(refs.subst_misses(kid), 2, "{label} compat {clang_compat}:\n{on}");
-            assert!(has_miss(&tu, &sm, "->"), "{label} missing '->' miss:\n{on}");
+            assert_eq!(key.unaccounted(), Some(1), "{label} compat {clang_compat}:\n{on}");
+            assert_eq!(refs.subst_misses(kid), 1, "{label} compat {clang_compat}:\n{on}");
+            assert_eq!(
+                count_concrete_arrow_rows(&tu, &sm, kid),
+                expected_arrows.len(),
+                "{label} compat {clang_compat}:\n{on}"
+            );
+            let arrow_lines: Vec<&str> = on
+                .lines()
+                .filter(|l| l.contains("  operator  '->' -> ") && l.contains("key=deduce:h("))
+                .collect();
+            assert_eq!(
+                arrow_lines.len(),
+                expected_arrows.len(),
+                "{label} compat {clang_compat}:\n{on}"
+            );
+            for (line, target) in arrow_lines.iter().zip(expected_arrows) {
+                assert!(
+                    line.contains(&format!("  operator  '->' -> {target} key=deduce:h("))
+                        && line.contains("#deduce/e1 ")
+                        && line.ends_with(" how=member routes=none rejected"),
+                    "{label} compat {clang_compat}: unexpected arrow row: {line}\n{on}"
+                );
+            }
+            assert!(!has_miss(&tu, &sm, "->"), "{label} unexpected '->' miss:\n{on}");
             assert!(has_miss(&tu, &sm, "tm"), "{label} missing 'tm' miss:\n{on}");
         }
 
         let (_, _, off) = parse_written_refs_checked("aliasB.cpp", ALIAS_B, clang_compat, false);
         let (tu, sm, on) = parse_written_refs_checked("aliasB.cpp", ALIAS_B, clang_compat, true);
         assert_eq!(off, on, "aliasB compat {clang_compat}");
+        assert!(
+            on.lines().any(|l| {
+                l.contains("  operator  '->' -> Sel<0>::P::operator->@3:93 spec=A@4:32 ")
+                    && l.ends_with(" how=member routes=none search=operator->:member")
+            }),
+            "aliasB compat {clang_compat} missing concrete '->' row on alias A:\n{on}"
+        );
         assert!(has_miss(&tu, &sm, "->"), "aliasB missing '->' miss:\n{on}");
         assert!(has_miss(&tu, &sm, "tm"), "aliasB missing 'tm' miss:\n{on}");
     }

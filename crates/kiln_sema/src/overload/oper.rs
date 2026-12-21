@@ -1487,6 +1487,21 @@ impl Sema<'_, '_> {
         loc: Loc,
         end: Loc,
     ) -> Option<ExprId> {
+        self.build_operator_call_in(f, found, op, ops, brs, loc, end, false)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the call's parts")]
+    pub(crate) fn build_operator_call_in(
+        &mut self,
+        f: DeclId,
+        found: DeclId,
+        op: OO,
+        ops: &[ExprId],
+        brs: &mut [Option<InitList>],
+        loc: Loc,
+        end: Loc,
+        per_instantiation_access: bool,
+    ) -> Option<ExprId> {
         if !self.in_template() && self.is_defaulted_cmp(f) {
             // The exception specification is part of the type the callee
             // names (clang `CreateFunctionRefExpr`, C++17): a defaulted
@@ -1560,7 +1575,11 @@ impl Sema<'_, '_> {
         }
         if method && let Some(c) = self.operand_class(ops[0]) {
             let def = self.ast.definition(c).unwrap_or(c);
-            self.check_member_access(found, def, Some(def), loc);
+            if per_instantiation_access {
+                self.check_member_access_per_instantiation(found, def, Some(def), loc);
+            } else {
+                self.check_member_access(found, def, Some(def), loc);
+            }
         }
         if self.unevaluated == 0 {
             self.mark_function_referenced(f, loc);

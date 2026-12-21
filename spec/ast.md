@@ -298,6 +298,39 @@ unit, over these lists and links:
 The checker tests the stronger form: every `INVALID` declaration in the
 arena, reachable or not.
 
+**Ownership predicate (`Ast::in_failed_substitution`, WP-5476).**
+`Ast::in_failed_substitution(&self, d: DeclId) -> bool` tests whether `d`
+belongs to one of the no-entity kinds (1, 2, 3, 5: `FunctionSignature`,
+`ExplicitSpecifier`, `VariablePartialAmbiguity`, `LocalOfFailedSignature`):
+it returns `true` iff `d` itself carries one of those kinds, or walking
+`closure_owner` (falling back to lexical `ctx`) reaches a declaration that
+does, walking past kinds 4 (`ClassPartialAmbiguity`) and 6 (`OtherTrapped`).
+It marks declarations whose **types** a client skips (no-entity
+failed-substitution declarations); it does *not* mean a kind 4
+(`ClassPartialAmbiguity`) declaration is dead (a pointer to such an
+incomplete specialization, e.g. `AmbCls<int, int> *p = nullptr;`, remains a
+valid live use). A caller checking a self-mark of kind 4 or 6 reads
+`DeclArena::subst_failed(d)` directly. It covers failed specializations of
+kinds 1–3, their abandoned parameters, closure classes, call operators,
+captures, and nested local classes/members created inside a failed signature
+or default argument, and returns `false` for the template pattern, successful
+sibling specializations, kind 4/6 declarations themselves, and unmarked
+descendants hanging solely under kind 4 or 6. PCH snapshots carry
+`subst_failed` and `closure_owner` so `in_failed_substitution` answers
+identically after restore. When an interface-internal failed trial builds
+declarations, the C++20 BMI module image imports them with their
+`subst_failed` marks and `closure_owner`, and `Ast::in_failed_substitution`
+answers in the consumer identically to the interface: a module consumer
+receives carried `subst_failed` declarations for closures of failed
+signatures (together with the failed `FunctionSignature` specialization and
+`LocalOfFailedSignature` closure marks) and for kind 6 (`OtherTrapped`) trap
+declarations from interface-internal failed `requires`-expression
+statement-expression trials (structured bindings and their hidden `Var`,
+range-for loop variables, `if` init-statement variables with failing
+initializers, and dependent CTAD variables), whereas an interface-internal
+failed function-template signature with no closure and no trap declaration
+carries none.
+
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and
 ownerless. From the declaration, ownership is followed until one of
@@ -5120,6 +5153,140 @@ The position must satisfy each step in order.
    with a precompiled prefix that does not include it answers
    `Precompiled` too, or `RecordGap` when the prefix's record was not
    carried. Neither is `NotEntered`.
+
+   *Files a placement answer depends on (WP-5477).* Step-7 placement,
+   external-macro neutrality, `macro_name_status`, and `paste_closure`
+   queries can resolve and read non-entered headers reachable through
+   skipped `#include` directives (including transitive children) without
+   entering them into `SourceManager`, `FrontEnd::consulted`, or
+   `FrontEnd::lookups`. To let a tooling client build a self-contained,
+   exact dependency key for its post-parse answers (without requiring
+   `record_lookups` or `LookupLog::dropped`), kiln keeps one cumulative
+   per-unit probe log behind `PpRecord`'s `SkippedIncludeLookup`, read as a
+   snapshot via `FrontEnd::skipped_probes()`, `PpRecord::skipped_probes()`,
+   and `SkippedIncludeLookup::skipped_probes()` ->
+   `Option<Vec<SkippedProbeEntry>>` (all types `#[non_exhaustive]`,
+   re-exported from `kiln_pp`, `kiln_driver::front_end`, and
+   `kiln_driver`):
+
+   - *Coverage and identity space.* Every filesystem decision made by kiln's
+     own skipped-include resolution (`resolve_skipped`,
+     `resolve_skipped_readable`, transitive closure walks, A2'
+     platform-system checks, and dropped search directories passed during
+     header search) is recorded in the exact same spelling / identity space
+     as `SourceManager::file_name` and `Consulted::path` (relative to
+     `SourceManager::work_dir()`, or absolute). Each `SkippedProbeEntry`
+     records `{ path, origin, outcome }` with `origin: SkippedProbeOrigin`
+     (`Disk`, `Overlay`, `InMemory`) distinguishing disk probes from entries
+     served by an active `Overlay` or in-memory resolver/buffer.
+   - *Per-outcome dependency semantics.* If every entry in `skipped_probes()`
+     still holds (in addition to the unit's entered files, options, and
+     main-file inputs), every queried post-parse answer is unchanged:
+     - `Found { text_read: true, identity }`: depends on existence as a
+       regular file at `path`, its resolved `identity` (canonical real path
+       on disk, `"overlay:<id>"` for an overlay-created file, or
+       `"memory:<key>"` for an in-memory file), **and** its file bytes. For
+       on-disk files, `Found.identity` is the probed path's canonical real
+       path on disk, except when the probed path aliases an already-entered
+       file by device and inode (for example, a hard link), in which case it
+       is the entered file's canonical path. A client must key on `(path,
+       outcome, identity, bytes)`: a path whose resolved `identity` changes
+       with equal bytes (for example, replacing a symlink cycle with a real
+       directory holding a byte-identical header, or retargeting a symlink
+       to a different file with equal bytes) invalidates the entry.
+     - `Found { text_read: false, identity }`: depends on existence as a
+       regular file at `path` **and** its resolved `identity`, **not** its
+       file bytes (used when A2' probes an angled platform/system header for
+       existence without reading its text).
+     - `Missing`: depends on `path` staying absent as a regular file
+       (remaining nonexistent, a directory at that candidate path, or
+       missing an ancestor directory along `path`).
+     - `Opaque(reason)` (`StatError`, `NotRegularFile`,
+       `CanonicalizeFailed`, `TooLarge`, `ReadError`, `OverlayLoadFailed`,
+       `InvalidUtf8`): depends on `path` remaining opaque (still failing
+       stat/canonicalization/read/UTF-8, remaining over the size limit, or
+       remaining a non-regular file).
+     - `DroppedSearchDir(reason)`: self-contained dependency on a search
+       directory dropped when `SearchList` was built, recorded lazily when
+       a skipped-include search walks past that directory's search-order
+       position (regardless of whether `record_lookups` is enabled):
+       - `Nonexistent`: `path` remains nonexistent (does not become a
+         directory).
+       - `NotADirectory`: `path` remains a non-directory.
+       - `Duplicate { kept, canonical }`: **both** `path` and `kept`
+         continue resolving to the same `canonical` directory identity
+         (replacing `path` with a distinct directory, or repointing `kept`
+         away from `canonical`, invalidates the entry).
+   - *Laziness, cumulative semantics, mixed-outcome merging, and per-unit
+     caches.* The log is lazy: when no post-parse query runs (or when no
+     skipped include is probed), it performs zero allocations, takes no
+     lock, and issues zero system calls (`skipped_probes()` returns
+     `Some(Vec::new())`). It is cumulative across all queries on the unit,
+     recovers from mutex poisoning without panicking or dropping entries,
+     and returns entries sorted in ascending `SkippedProbeEntry` order
+     (`path` bytes, then `origin`, then `outcome`). Repeat probes of the
+     same `path` merge monotonically only when one dependency strictly
+     implies the other (`Missing < Found { text_read: false, .. } < Found
+     { text_read: true, .. }`); incomparable dependency facets on the same
+     `path` are preserved as distinct entries rather than overwriting one
+     another:
+     - an existence-only `Found { text_read: false, identity }` (for
+       example under A2') and a later text-read `Opaque(_)` on the same
+       `path` are both retained so retargeting a symlink to another opaque
+       file still invalidates `identity`;
+     - a `DroppedSearchDir(_)` entry (for example `Duplicate { kept,
+       canonical }` or `Nonexistent`) and a candidate file probe
+       (`Missing`, `Found`, or `Opaque`) at the same `path` are both
+       retained so neither overwrites the other's dependency.
+     Per-unit caches — specifically `PlacementIndex`, `SkippedHeaderCache`,
+     and `StdintClosureCache` — cannot hide a probe from
+     `skipped_probes()`: every underlying filesystem probe is recorded in
+     the lookup's cumulative log on first execution **before** any of those
+     caches stores its file summary or verdict, and later queries (or
+     queries at other positions on the same unit) that hit a cached summary
+     or verdict still observe every probe that populated the cache in the
+     unit's cumulative snapshot. When no `PpRecord` or
+     `SkippedIncludeLookup` is attached (in which case queries fail closed
+     without reading any non-entered file), `skipped_probes()` returns
+     `Some(Vec::new())`. A custom `SkippedIncludeLookup` that does not
+     override `skipped_probes()` returns `None` so callers never mistake an
+     unlogged resolver for "no probes".
+   - *PCH snapshots and module images.* `PpRecord::skipped_lookup` stays
+     `#[snap(skip)]` (no PCH `FORMAT_VERSION`, `SCHEMA_HASH`, or
+     `MODULE_IMAGE_VERSION` change). A PCH consumer restored via
+     `Preprocessor::snap_restore_record` attaches a fresh logging lookup
+     from the consumer's `HeaderSearch`, so every skipped-include probe
+     performed on the consumer unit (including skipped includes in prefix
+     headers) is logged on the consumer. A C++20 module consumer likewise
+     logs any consumer-side skipped-include probes before `has_bmi_image`
+     refuses step 7.
+   - *Separate file-identity dependence of `file_entry_liveness`.*
+     `skipped_probes()` covers every non-entered file a query reaches by
+     kiln's own include resolution; it does **not** record
+     `file_entry_liveness` (WP-5422). `file_entry_liveness(path, content)`
+     additionally depends on the caller-supplied `path` (existence and
+     bytes) and on **file identity** (device, inode, and canonical path)
+     of the queried path and of every read buffer, read straight from disk
+     (not through an `Overlay`); a content hash alone does not capture
+     file identity (pinned in
+     `crates/kiln_driver/tests/placement/wp5422_file_entry.rs`:
+     `symlink_alias_is_unknown`, `hard_link_alias_is_unknown`,
+     `same_path_other_content_is_unknown`,
+     `absent_query_path_and_vanished_buffers`).
+   - *Not specified.* The following are intentionally left unspecified:
+     - the temporal order in which probes execute within or across queries
+       (only the final snapshot's ascending `(path, origin, outcome)` order
+       is specified);
+     - per-query attribution (which individual query triggered which probe);
+     - collapsing distinct path spellings that resolve to the same target
+       (two spellings such as `"./a.h"` and `"./sub/a.h"` appear as
+       separate entries carrying the same `Found.identity`);
+     - which specific `SkippedOpaqueReason` is reported when multiple
+       opaque failure conditions hold simultaneously on an OS/filesystem;
+     - behavior when the filesystem is mutated concurrently during a single
+       unit's parse and post-parse queries (for example, the same path
+       observed as `Found` and `Missing` within one run; kiln assumes a
+       stable filesystem snapshot for the duration of one unit).
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every
@@ -10087,7 +10254,81 @@ struct ExprNode {        // 20 bytes
   `Ast::reachable_exprs`) rather than scanning `1..=ast.exprs.len()` raw.
   `Ast::reachable_exprs(&self)` / `Ast::unreachable_exprs(&self)`
   (`crates/kiln_ast/src/reach.rs`) provide the comprehensive root walk for
-  validation. Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
+  validation: its root set is `ast.types.vla_star_bound`, `ast.contract_sites`,
+  and every declaration in `ast.decls.ids()` (failed-substitution declarations
+  included; failed function/method/guide specializations also remain listed in
+  `TemplateTables::specs_of`, and failed-signature closure classes remain in
+  `DeclArena::members(ctx)`), closed over all declaration types, qualifiers,
+  bodies, initializers, default arguments, constraints, contracts, constructor
+  initializers, bases, template parameter lists/arguments, attributes,
+  annotations, cold maps, reachable statements, expressions, types, and
+  constant values.
+
+  - **Error-node reachability contract (WP-5476).** In a complete translation
+    unit with zero errors (`FrontEndReport::errors == 0`, `UnitEnd::Complete`):
+    1. **Expressions:** every `ExprDeps::ERROR` expression (including every
+       `RecoveryExpr`) in `ast.exprs` is unreachable from
+       `Ast::reachable_exprs()` (i.e. lies in `Ast::unreachable_exprs()`). No
+       written-reference row, token-less selection, pending reference map,
+       pattern node (`WrittenRefs::pattern_nodes`, including
+       `PatternNode::ExprRow` / `ExprType` when `-fkiln-written-ref-keys` is on
+       and `Substituter::expr` guards `!is_err_expr(r)`), substitution
+       key/root/deduction-input record, odr-use record, or constant value
+       references an `ExprDeps::ERROR` expression.
+    2. **Types:** an error type (`QualType::ERROR` / `BuiltinType::Error` /
+       `TypeView::Invalid`) is reachable *only* through a declaration `d`
+       with `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+       (§4.1); skipping those declarations sees zero error types. In
+       particular:
+       - a kind 4 (`ClassPartialAmbiguity`) declaration is *not* dead (a
+         pointer to it remains a valid live use of an incomplete type) and
+         carries no error type (its type is `Record(d)`, with no definition,
+         members, or bases, remaining listed in `TemplateTables::specs_of`);
+         `in_failed_substitution` marks declarations whose types a client
+         skips (no-entity kinds 1, 2, 3, 5) and returns `false` for kind 4;
+       - nothing unmarked under a kind 6 (`OtherTrapped`) declaration carries
+         an error type (any declaration given an error type inside a trap is
+         itself invalidated and self-marked `OtherTrapped`), and unmarked
+         descendants hanging solely under kind 6 (such as the call operator,
+         call-operator template, and parameters of a discarded pack-expansion
+         probe closure) are valid and not covered by `in_failed_substitution`.
+    3. **Discarded-probe odr-use edges:** `OdrUses::decl_edges` may name a
+       declaration of a discarded probe (one self-marked kind 6 or owned by
+       one); `Ast::odr_use` `Used` records, written-reference rows, and
+       substitution keys name none.
+
+    Non-error sources of unreachable `ExprDeps::ERROR` / `RecoveryExpr` nodes
+    in clean units include: (a) SFINAE deduction and substitution trials
+    (function/method/member-template/deduction-guide signatures, `decltype`
+    operands, alias/variable/class partial specialization trials and
+    ambiguities, default template arguments, `noexcept(expr)` in function
+    types, `explicit(expr)`, `consteval`/immediate-escalating SFINAE trials,
+    abandoned parameters, lambdas, and statement-expression locals);
+    (b) unsatisfied `requires`-expressions and concept satisfaction checks
+    (simple, type, compound, and nested requirements, and failing `requires`
+    parameters); and (c) false type-trait probes (`__is_constructible`,
+    `__is_nothrow_constructible`, `__is_assignable`, `__is_convertible`,
+    `__is_invocable`). PCH snapshots and C++20 module images preserve both
+    rules on their consumers. A tooling client reads this contract from the
+    unit result's error count (`errors == 0`, `UnitEnd::Complete`) plus a
+    root-reachable walk (skipping declarations where
+    `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+    when inspecting declaration types) — never by scanning `ast.exprs` raw.
+    Behavior on units requiring frontend flags or language extensions not
+    exercised by the tests and standalone conformance corpus sweep is not
+    specified.
+
+    Tests: `crates/kiln_driver/tests/error_node_reachability.rs`
+    (`core_contract_r1_r2_r3_and_positive_control`,
+    `real_libstdcxx_iterator_and_type_traits`,
+    `root_set_abandoned_trial_declarations`,
+    `in_failed_substitution_positives_negatives_and_carry`,
+    `narrowed_in_failed_substitution_and_kinds_4_and_6`,
+    `hunt_non_error_sources_all_candidates`,
+    `hunt_pch_snapshot_and_module_image`,
+    `pattern_node_error_expr_repro_and_variants`,
+    `sweep_conformance_error_reachability`).
+  Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
   (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
   `repro_ordinary_call_callee_no_orphan_casts`,
   `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,
@@ -15040,7 +15281,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   for the operator token of a dependent operator expression `e` (§18.13.6;
   slot 1 is a binary fold's second token, else 0), apart from
   `Expr(e)` because a dependent `t->m` is the node of both `->` and
-  `m`, and `PatternNode::Template(n, loc)` for a dependent template name
+  `m` (whereas `s->f<T>()` / `s->template f<T>()` / `s->v<T>` on a
+  non-type-dependent class object `s` resolves its `operator->` chain at
+  the definition and keeps that `CXXOperatorCallExpr` chain as the
+  `CXXDependentScopeMemberExpr`'s base, so `->` is recorded once at the
+  definition with no `PatternNode::Oper` and the member name carries its
+  definition-time found set or variable template alongside its
+  per-specialization rows, WP-5475; and a call to a non-static member
+  function template-id on implicit `this`, qualified base `B::f<A>()`,
+  explicit `this->f<A>()` / `(*this).f<A>()`, or another type-dependent
+  object inside a class template stays a `DEPENDENT` pattern entry with
+  its definition-time found set and no `routes=none`, retargeting
+  `PatternNode::Expr` onto the rebuilt `CXXDependentScopeMemberExpr` so
+  each instantiation records its specialization row with zero `spec-miss`
+  regardless of whether the explicit template arguments are dependent,
+  WP-5492), and `PatternNode::Template(n, loc)` for a dependent template name
   `n` (`nns::template name`, interned) written as a template template
   argument or a template template parameter's default (`Def<T::template
   Z>`, `template <class> class Tm = T::template Z`; WP-3919), at its
@@ -16452,7 +16707,7 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   `Substituter` outside a specialization (not in `for_each_written_expr`,
   such as partial-specialization self-deduction, out-of-line member
   template return-type rebuilding in the current instantiation, or a
-  discarded SFINAE/constraint `RecoveryExpr`) has no pattern node; the
+  discarded SFINAE/constraint `RecoveryExpr` — §5.1) has no pattern node; the
   parsed pattern node at the same `loc()` holds the entry. A
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
@@ -17821,12 +18076,24 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   and gets a `(builtin)` row, so that "a row exists exactly when the
   token was reached" holds for folds too (the design's "no row" for
   this case is replaced).
-- **`->` chains.** `t->m` with a type-dependent `t` is an entry at
-  `->`. A specialization whose `t` is a class applies `operator->`
-  repeatedly ([over.ref]/1, [over.match.oper]/2): one row per
-  `operator->`, pushed in application order (the dump sorts them, the
-  API `specs_of` keeps the order). A pointer `t` gets one `(builtin)`
-  row. An erroneous result records nothing.
+- **`->` chains.** `t->m` with a type-dependent `t` (including a
+  dependent-type member such as `Ptr<Inner<T>>` or a class of the current
+  instantiation) is a `DEPENDENT` entry at `->`. A specialization whose
+  `t` is a class applies `operator->` repeatedly ([over.ref]/1,
+  [over.match.oper]/2): one row per `operator->`, pushed in application
+  order (the dump sorts them, the API `specs_of` keeps the order). A
+  pointer `t` gets one `(builtin)` row. An erroneous result records
+  nothing. When the object expression is not type-dependent and names a
+  class with an overloaded `operator->`, even if the member is a
+  template-id with dependent explicit arguments (`s->get<T>()`,
+  `s->template isA<E>()`, `s->v<T>`), `operator->` is resolved at the
+  definition and kept on the `CXXDependentScopeMemberExpr`'s base
+  (matching clang's `UnresolvedMemberExpr` / `CXXDependentScopeMemberExpr`
+  over `CXXOperatorCallExpr`), recording one non-dependent `operator '->'`
+  entry per link in application order at the definition (`how=member`, no
+  per-specialization `->` row) and letting the member name record its
+  definition-time found set (or member variable template) and
+  per-specialization rows (WP-5475).
 - **The `(` rule.** A `DEPENDENT` entry at `(` is made when the callee
   is not a function name (not an `UnresolvedLookupExpr`,
   `UnresolvedMemberExpr`, `DependentScopeDeclRefExpr`,
