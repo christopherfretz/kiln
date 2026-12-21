@@ -673,7 +673,7 @@ int main() {
 ";
 
 #[test]
-fn dependent_bases_refuse_while_concrete_template_bases_certify() {
+fn dependent_bases_refuse_simulated_lookup_while_recorded_route_certifies_rooted() {
     let sources = Sources::new(DEPENDENT_BASE_HEADER, EMPTY_MAIN);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {
@@ -697,12 +697,12 @@ fn dependent_bases_refuse_while_concrete_template_bases_certify() {
                 assert_eq!(
                     respell_admissible_projected(&session, id, 0, false),
                     Err(R::NoEvidence),
-                    "{compat}, {label}: dependent base must refuse unrooted"
+                    "{compat}, {label}: dependent base must refuse unrooted simulated lookup"
                 );
                 assert_eq!(
                     respell_admissible_projected(&session, id, 0, true),
-                    Err(R::NoEvidence),
-                    "{compat}, {label}: dependent base must refuse original unqualified lookup"
+                    Ok(acme.clone()),
+                    "{compat}, {label}: recorded Complete route certifies rooted spelling"
                 );
             }
 

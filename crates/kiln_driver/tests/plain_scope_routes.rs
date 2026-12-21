@@ -1719,3 +1719,401 @@ namespace ex {
     let friend_tmpl = find_row(ast, &sm, 18, RefRole::Template, "Expected");
     assert_eq!(refs.route_state(friend_tmpl), RouteState::NotInScope);
 }
+
+/// Ten included-file scope-walk shapes reduced from real code (WP-5497):
+/// pins `route_state`, `route_flags`, route kind/scope/found/selected across
+/// enclosing namespace, nested namespace, file/block using-directives, inline
+/// namespace through directive, and block-local/param/tparam/local-class hiding.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn included_file_ten_scope_shapes() {
+    let cases: &[(&str, &str, &str, &str, RefRole, &str)] = &[
+        (
+            "1_plain_type_inside_old_ns",
+            "namespace legacy {",
+            "AttributeSet v;",
+            "}",
+            RefRole::Type,
+            "AttributeSet",
+        ),
+        (
+            "2_qualifier_inside_old_ns",
+            "namespace legacy {",
+            "int x=AttributeSet::get();",
+            "}",
+            RefRole::Nns,
+            "AttributeSet",
+        ),
+        (
+            "3_plain_type_file_directive",
+            "using namespace legacy;",
+            "AttributeSet v;",
+            "",
+            RefRole::Type,
+            "AttributeSet",
+        ),
+        (
+            "4_block_directive",
+            "void f(){ using namespace legacy;",
+            "AttributeSet v;",
+            "}",
+            RefRole::Type,
+            "AttributeSet",
+        ),
+        (
+            "5_local_var_in_old_ns_fn",
+            "namespace legacy { inline int f(){ int AttributeSet=0;",
+            "int y=AttributeSet;",
+            "return y; } }",
+            RefRole::Expr,
+            "AttributeSet",
+        ),
+        (
+            "6_param_in_old_ns_fn",
+            "namespace legacy { inline int f(int AttributeSet){",
+            "int y=AttributeSet;",
+            "return y; } }",
+            RefRole::Expr,
+            "AttributeSet",
+        ),
+        (
+            "7_tparam_in_old_ns",
+            "namespace legacy { template<class AttributeSet> int f(){",
+            "AttributeSet v{};",
+            "return 0; } }",
+            RefRole::Type,
+            "AttributeSet",
+        ),
+        (
+            "8_local_class_in_old_ns_fn",
+            "namespace legacy { inline int f(){ struct AttributeSet {};",
+            "AttributeSet v;",
+            "return 0; } }",
+            RefRole::Type,
+            "AttributeSet",
+        ),
+        (
+            "9_nested_ns_inside_old",
+            "namespace legacy { namespace inner {",
+            "AttributeSet v;",
+            "} }",
+            RefRole::Type,
+            "AttributeSet",
+        ),
+        (
+            "10_inline_ns_member",
+            "namespace legacy { inline namespace v1 { struct Other {}; } } using namespace legacy;",
+            "Other v;",
+            "",
+            RefRole::Type,
+            "Other",
+        ),
+    ];
+
+    for &(name, prefix, inc_line, suffix, role, spelling) in cases {
+        let main_src = format!(
+            "namespace legacy {{ struct AttributeSet {{ static int get(); }}; }}\n\
+             {prefix}\n\
+             #include \"gen.inc\"\n\
+             {suffix}\n"
+        );
+        let inc_content = format!("{inc_line}\n");
+        parse_unit(
+            &format!("ten_shapes_{name}"),
+            &main_src,
+            "-std=c++20",
+            false,
+            &[("gen.inc", inc_content.as_str())],
+            |fe| {
+                let (ast, sm) = (fe.ast, fe.sm);
+                let refs = &ast.written_refs;
+                let matches: Vec<WrittenRefId> = ast
+                    .written_refs
+                    .iter()
+                    .filter(|(_, r)| {
+                        let Some(lc) = sm.line_col(sm.spelling_loc(r.range.lo)) else {
+                            return false;
+                        };
+                        sm.file_name(lc.file).ends_with("gen.inc")
+                            && r.role == role
+                            && sm.span_text(r.range) == Some(spelling)
+                    })
+                    .map(|(id, _)| id)
+                    .collect();
+                assert_eq!(matches.len(), 1, "{name}: expected 1 row in gen.inc");
+                let id = matches[0];
+                let state = refs.route_state(id);
+                let flags = refs.route_flags(id);
+                match name {
+                    "1_plain_type_inside_old_ns"
+                    | "2_qualifier_inside_old_ns"
+                    | "9_nested_ns_inside_old" => {
+                        assert_single_ord_route(
+                            ast,
+                            id,
+                            "legacy",
+                            "legacy::AttributeSet",
+                            false,
+                            &[],
+                        );
+                    }
+                    "3_plain_type_file_directive" | "4_block_directive" => {
+                        assert_single_ord_route(
+                            ast,
+                            id,
+                            "::",
+                            "legacy::AttributeSet",
+                            true,
+                            &["udir:legacy"],
+                        );
+                    }
+                    "5_local_var_in_old_ns_fn"
+                    | "6_param_in_old_ns_fn"
+                    | "7_tparam_in_old_ns"
+                    | "8_local_class_in_old_ns_fn" => {
+                        assert_eq!(state, RouteState::NotInScope, "{name}");
+                        assert_eq!(flags, 0, "{name}");
+                        assert!(refs.routes(id).is_empty(), "{name}");
+                    }
+                    "10_inline_ns_member" => {
+                        assert_single_ord_route(
+                            ast,
+                            id,
+                            "::",
+                            "legacy::Other",
+                            true,
+                            &["udir:legacy", "inline:legacy::v1"],
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+            },
+        );
+    }
+}
+
+/// Rows whose target did NOT come from a plain namespace scope walk —
+/// specifically (1) a specialization injected-class-name inside an explicit
+/// instantiation's parameter list (both valid and errored) and (2) a
+/// typo-corrected template name (`struct v<int> *p;` -> `a::v`) — stay
+/// `NotInScope` with zero invariant P faults (WP-5497).
+#[test]
+fn non_plain_walk_errored_explicit_inst_and_typo_template_stay_not_in_scope() {
+    let check_error_tu = |name: &str, src: &str, expect_errors: bool, line: u32, sp: &str| {
+        let sm = SourceManager::new();
+        let fid = sm.add_virtual(name, src.to_owned()).expect("file");
+        let interner = std::sync::Arc::new(kiln_source::symbol::Interner::new());
+        let sink = kiln_diag::MemorySink::new();
+        let engine =
+            kiln_diag::DiagEngine::new(&sm, &kiln_diag::DiagOptions::default(), sink.clone());
+        let target =
+            kiln_sema::target::Target::from_triple("aarch64-unknown-linux-gnu").expect("target");
+        let popts = kiln_parse::ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            ..kiln_parse::ParseOptions::default()
+        };
+        let mut pp = kiln_pp::Preprocessor::new(
+            &sm,
+            &engine,
+            &interner,
+            kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
+        );
+        pp.enter_main_file(fid);
+        let (sema, _) = kiln_parse::parse_preprocessed_retained(
+            pp,
+            std::sync::Arc::clone(&interner),
+            &engine,
+            target,
+            &popts,
+            kiln_parse::ConstexprLimits::default(),
+            None,
+        );
+        if expect_errors {
+            assert!(engine.error_count() > 0, "{name}: expected parse/sema errors");
+        } else {
+            assert_eq!(engine.error_count(), 0, "{name}: expected 0 errors");
+        }
+        let _ = sink.take();
+        sema.report_written_ref_faults();
+        let faults: Vec<_> = sink
+            .take()
+            .into_iter()
+            .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            .collect();
+        assert!(faults.is_empty(), "{name}: unexpected invariant P faults: {faults:?}");
+
+        let rows = find_rows(&sema.ast, &sm, line, RefRole::Template, sp);
+        assert!(!rows.is_empty(), "{name}: missing Template row {sp} at line {line}");
+        let param_row = *rows.last().unwrap();
+        assert_eq!(
+            sema.ast.written_refs.route_state(param_row),
+            RouteState::NotInScope,
+            "{name}: non-plain-walk row {sp} at line {line} must stay NotInScope"
+        );
+    };
+
+    // 1a. Errored explicit instantiation of implicitly-declared operator=:
+    //     parameter `const ImpC<int>&` is parsed in ImpC<int>'s class scope,
+    //     while its ParmVar stays at TU scope after the explicit-inst error.
+    let err_expl = "\
+template<class T> struct ImpC {
+  template<class U> ImpC& operator=(const U&) { return *this; }
+};
+template ImpC<int>& ImpC<int>::operator=(const ImpC<int>&);
+";
+    check_error_tu("err_expl_inst.cpp", err_expl, true, 4, "ImpC");
+
+    // 1b. Valid explicit instantiation of a member function taking `const ImpC<int>&`.
+    let ok_expl = "\
+template<class T> struct ImpC {
+  void f(const ImpC&);
+};
+template<class T> void ImpC<T>::f(const ImpC<T>&) {}
+template void ImpC<int>::f(const ImpC<int>&);
+";
+    check_error_tu("ok_expl_inst.cpp", ok_expl, false, 5, "ImpC");
+
+    // 2. Typo-corrected template name (`struct v<int> *p;` in namespace c -> `a::v`):
+    //    no scope walk found `a::v`, so no route may be invented and invariant P stays quiet.
+    let typo_src = "\
+namespace a { template<class T> struct v {}; }
+namespace c {
+struct v<int> *p;
+}
+";
+    check_error_tu("typo_template.cpp", typo_src, true, 3, "v");
+}
+
+/// Reduced from real code: an included file containing both a file-scope
+/// function (using a file-level `using namespace llvm;`) and an out-of-line
+/// qualified function definition `AttributeList Intrinsic::getAttributes(...)`.
+/// Pre-declarator-id rows keep `udir=llvm@3:1`, while post-declarator-id
+/// parameter and body rows (looked up from inside `llvm::Intrinsic`) carry
+/// `Complete` plain scope-walk routes (`ord(llvm->...)` / `ord(llvm::Intrinsic->...)`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn included_file_qualified_declarator_suffix_routes() {
+    let main_src = "\
+namespace llvm { struct LLVMContext {}; struct AttributeSet {}; struct AttributeList {};
+namespace Intrinsic { typedef unsigned ID; AttributeList getAttributes(LLVMContext &C, ID id); } }
+using namespace llvm;
+#include \"gen.inc\"
+";
+    let gen_inc = "\
+static AttributeSet f(LLVMContext &C, unsigned ID) { return AttributeSet(); }
+AttributeList Intrinsic::getAttributes(LLVMContext &C, ID id) { AttributeSet s; return AttributeList(); }
+";
+    for keys in [false, true] {
+        parse_unit(
+            "wp5497_shape11_qual_suffix",
+            main_src,
+            "-std=c++20",
+            keys,
+            &[("gen.inc", gen_inc)],
+            |fe| {
+                let (ast, sm) = (fe.ast, fe.sm);
+                let find_inc = |line: u32, col: u32, role: RefRole, sp: &str| -> WrittenRefId {
+                    let hits: Vec<WrittenRefId> = ast
+                        .written_refs
+                        .iter()
+                        .filter(|(_, r)| {
+                            let Some(lc) = sm.line_col(sm.spelling_loc(r.range.lo)) else {
+                                return false;
+                            };
+                            sm.file_name(lc.file).ends_with("gen.inc")
+                                && lc.line == line
+                                && lc.col == col
+                                && r.role == role
+                                && sm.span_text(r.range) == Some(sp)
+                        })
+                        .map(|(id, _)| id)
+                        .collect();
+                    assert_eq!(
+                        hits.len(),
+                        1,
+                        "expected 1 gen.inc row at {line}:{col} {role:?} '{sp}', got {hits:?}"
+                    );
+                    hits[0]
+                };
+
+                // Pre-declarator-id rows keep file-scope using-directive routes.
+                assert_single_ord_route(
+                    ast,
+                    find_inc(1, 8, RefRole::Type, "AttributeSet"),
+                    "::",
+                    "llvm::AttributeSet",
+                    true,
+                    &["udir:llvm"],
+                );
+                assert_single_ord_route(
+                    ast,
+                    find_inc(1, 23, RefRole::Type, "LLVMContext"),
+                    "::",
+                    "llvm::LLVMContext",
+                    true,
+                    &["udir:llvm"],
+                );
+                assert_single_ord_route(
+                    ast,
+                    find_inc(1, 61, RefRole::Type, "AttributeSet"),
+                    "::",
+                    "llvm::AttributeSet",
+                    true,
+                    &["udir:llvm"],
+                );
+                assert_single_ord_route(
+                    ast,
+                    find_inc(2, 1, RefRole::Type, "AttributeList"),
+                    "::",
+                    "llvm::AttributeList",
+                    true,
+                    &["udir:llvm"],
+                );
+                assert_single_ord_route(
+                    ast,
+                    find_inc(2, 15, RefRole::Nns, "Intrinsic"),
+                    "::",
+                    "llvm::Intrinsic",
+                    true,
+                    &["udir:llvm"],
+                );
+
+                // Post-declarator-id parameter and body rows (inside llvm::Intrinsic):
+                // Complete plain scope-walk routes naming the supplying enclosing namespace.
+                assert_single_ord_route(
+                    ast,
+                    find_inc(2, 40, RefRole::Type, "LLVMContext"),
+                    "llvm",
+                    "llvm::LLVMContext",
+                    false,
+                    &[],
+                );
+                assert_single_ord_route(
+                    ast,
+                    find_inc(2, 56, RefRole::Type, "ID"),
+                    "llvm::Intrinsic",
+                    "llvm::Intrinsic::ID",
+                    false,
+                    &[],
+                );
+                assert_single_ord_route(
+                    ast,
+                    find_inc(2, 65, RefRole::Type, "AttributeSet"),
+                    "llvm",
+                    "llvm::AttributeSet",
+                    false,
+                    &[],
+                );
+                assert_single_ord_route(
+                    ast,
+                    find_inc(2, 88, RefRole::Type, "AttributeList"),
+                    "llvm",
+                    "llvm::AttributeList",
+                    false,
+                    &[],
+                );
+            },
+        );
+    }
+}

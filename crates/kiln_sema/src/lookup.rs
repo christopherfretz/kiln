@@ -305,6 +305,12 @@ pub(crate) struct WrittenWalkScratch {
     /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
     /// outside plain scope-walk route recording (WP-5497).
     pub in_elaborated_tag_ref: bool,
+    /// Unqualified namespace-scope non-function rows whose parse-time scope
+    /// walk did not resolve at namespace scope (for example, class-scope
+    /// injected-class-name lookups inside an errored qualified declarator or
+    /// typo-corrected template names), which stay `NotInScope` and must not
+    /// trigger invariant P (WP-5497).
+    pub non_plain_walk_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

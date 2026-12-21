@@ -9219,8 +9219,15 @@ and C++20 module visibility:
   `DeclFlags::INVALID`), or whose base search encounters a dependent base
   (template parameter, dependent template-id, dependent member, pack expansion,
   or a base declared in a `DEPENDENT_CTX`), a non-record base, an incomplete or
-  invalid base, or a depth/leaf-limit truncation, fails closed with
-  `NsViewError::Unanswerable` (reported by requalification as `NoEvidence`).
+  invalid base, or a depth/leaf-limit truncation, fails closed in the simulated
+  class-scope walk (`NamespaceLookupAt`) with `NsViewError::Unanswerable`
+  (reported by requalification as `NoEvidence`). When a written reference row
+  carries a `RouteState::Complete` route set recorded by the compiler's own
+  definition-time lookup (WP-5497), requalification uses that recorded route
+  for the original side rather than simulating the pre-edit walk; an unrooted
+  post-edit spelling still runs `NamespaceLookupAt` and fails closed under a
+  dependent base, while a rooted spelling (`::...`) needs no post-edit
+  class-scope lookup and certifies.
   Concrete non-dependent complete bases — including concrete class-template
   specializations and non-dependent bases of class templates — are searched
   normally. When the queried location lies strictly before the class's opening

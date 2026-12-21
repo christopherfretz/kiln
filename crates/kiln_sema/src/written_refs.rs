@@ -2308,6 +2308,7 @@ impl Sema<'_, '_> {
                 && self.in_namespace_scope(target)
                 && self.in_namespace_scope(key)
                 && Self::is_plain_ns_nonfn_role(r.role, key_kind)
+                && !self.written_walk_prov.non_plain_walk_entries.contains(&w)
                 && !self.is_enclosing_spec_template(r.enclosing, key)
                 && !(r.role == RefRole::Type
                     && crate::lookup::is_tag_kind(key_kind)
@@ -5411,6 +5412,10 @@ impl Sema<'_, '_> {
     /// the current scopes, believed only when it finds `r`'s entity
     /// (spec/ast.md §18.7.1). `None` when neither can apply or the lookup
     /// disagrees.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles class/namespace walk provenance, shadow selection, and non-plain-walk exemptions in one pass"
+    )]
     fn written_lookup_provenance(
         &mut self,
         id: WrittenRefId,
@@ -5463,8 +5468,13 @@ impl Sema<'_, '_> {
                 return None;
             }
             self.lookup_qualified_walk(qual_ns?, name, kind, true)
+        } else if let Some(walk) = self.written_walk(r, name, kind) {
+            walk
         } else {
-            self.written_walk(r, name, kind)?
+            if plain_ns_nonfn {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+            return None;
         };
         // A class template's injected-class-name is found as its pattern
         // ([temp.local]/1).
@@ -5473,7 +5483,7 @@ impl Sema<'_, '_> {
         // of a base specialization (`TO<int, int>` in a class derived from
         // `TO<C, short>`, [temp.local]/1, /4; WP-5069).
         let names_template = self.kind_of(key) == DeclKind::ClassTemplate;
-        let hit = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
+        let Some(hit) = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
             let f = self.ast.first(d);
             f == key
                 || (p.in_class
@@ -5482,7 +5492,15 @@ impl Sema<'_, '_> {
                             && self.is_injected_found(f)
                             && self.injected_template_of(f) == Some(key)
                             && self.is_strict_base_of_scope(p.scope, f))))
-        })?;
+        }) else {
+            if plain_ns_nonfn {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+            return None;
+        };
+        if plain_ns_nonfn && (p.in_class || p.in_block || p.scope.is_none()) {
+            self.written_walk_prov.non_plain_walk_entries.insert(id);
+        }
         if let Some(ns) = qual_ns
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
