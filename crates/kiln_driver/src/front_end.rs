@@ -111,6 +111,19 @@ pub struct FrontEndOptions {
     /// `-fkiln-written-ref-marks` on the command line does; implies
     /// `written_refs`. Off by default (WP-3918).
     pub written_ref_marks: bool,
+    /// Record discarded-only marks on substitution keys
+    /// (`ParseOptions::discard_check`, spec/ast.md §18.14.14), as
+    /// `-fkiln-discard-marks=on|off` on the command line does (WP-5473).
+    /// `None` (the default) follows the command line (on by default when
+    /// substitution keys are recorded). `Some(false)` turns marks off even
+    /// when the command line omits the flag or passes `=on`; `Some(true)`
+    /// turns marks on even when the command line passes `=off`. An explicit
+    /// `Some(_)` replaces whatever the command line selected, the two hidden
+    /// two-pass switches (`-fkiln-discard-trials-log=` and
+    /// `-fkiln-discard-trials-skip=`) included. Has no
+    /// effect when substitution keys are not recorded, and no effect in
+    /// [`run_preprocess`] (no semantic analysis).
+    pub discard_marks: Option<bool>,
     /// Record the declaration-extent table (`ParseOptions::decl_extents`,
     /// spec/ast.md §19), as `-fkiln-decl-extents` on the command line does,
     /// and print nothing: the closure reads it as `fe.ast.decl_extents`.
@@ -223,6 +236,7 @@ impl Default for FrontEndOptions {
             written_refs: false,
             written_ref_keys: false,
             written_ref_marks: false,
+            discard_marks: None,
             decl_extents: false,
             ns_layout: true,
             clause_extents: false,
@@ -257,6 +271,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
             .field("written_ref_marks", &self.written_ref_marks)
+            .field("discard_marks", &self.discard_marks)
             .field("decl_extents", &self.decl_extents)
             .field("ns_layout", &self.ns_layout)
             .field("clause_extents", &self.clause_extents)
@@ -1600,6 +1615,10 @@ fn run_here<R>(
         options.written_refs || options.written_ref_keys || options.written_ref_marks;
     args.written_ref_keys |= options.written_ref_keys;
     args.written_ref_marks |= options.written_ref_marks;
+    if let Some(on) = options.discard_marks {
+        args.discard_check =
+            if on { kiln_sema::DiscardCheck::Marks } else { kiln_sema::DiscardCheck::Off };
+    }
     args.decl_extents |= options.decl_extents;
     args.no_ns_layout |= !options.ns_layout;
     args.clause_extents |= options.clause_extents;
