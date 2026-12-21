@@ -1057,6 +1057,31 @@ translation unit that fails costs about what it costs clang:
     using-declaration target in that namespace or its inline namespaces with
     `sema_using_decl_conflict_reverse` (`declaration conflicts with target of
     using declaration already in scope`).
+  In addition (WP-4597):
+  - under `[dcl.meaning.general]/3` and `[basic.scope.scope]/7`, a qualified
+    function or function-template declaration or definition in a namespace
+    (`find_prev_function` / `diagnose_qualified_fn_using_conflict`) cannot
+    redeclare a target brought into the qualifier namespace only by a
+    using-declaration: when the matching declaration came through a
+    `UsingShadow` whose target (including its redeclaration chain, such as an
+    `extern "C"` redeclaration) does not belong to the nominated namespace or
+    its inline namespace set, it is diagnosed with
+    `sema_using_decl_conflict_reverse` (`declaration conflicts with target of
+    using declaration already in scope`) with notes at the target and the
+    using-declaration, and marked invalid without a cascading no-match error;
+    the hidden-friend fallback in `find_prev_function` skips `UsingShadow`
+    entries so a non-matching overload signature reports
+    `sema_member_def_no_match` / `sema_member_decl_no_match` rather than a
+    kind conflict;
+  - under `[dcl.meaning.general]/3`, `[temp.expl.spec]/3`,
+    `[temp.explicit]/3`, and `[class.mfct]/3`, qualified explicit
+    specializations and explicit instantiations of function templates
+    (`match_function_spec`), explicit specializations of class-template
+    members (`member_of_spec_candidate`), and out-of-line member function
+    definitions (`member_redecl_prev`) ignore `UsingShadow` /
+    `ConstructorUsingShadow` entries unless (for a namespace qualifier) the
+    stripped target belongs to the nominated namespace or its inline
+    namespace set.
   In addition (WP-3819):
   - under `[temp.inst]/4` and `[basic.def.odr]/1`, instantiating a class
     template (or partial specialization / nested class of one) that defines a
@@ -1088,6 +1113,13 @@ translation unit that fails costs about what it costs clang:
   `dcl.meaning/qualified-redecl-using-directive-errors.cpp`,
   `dcl.meaning/qualified-expl-spec-using-directive.cpp`,
   `dcl.meaning/qualified-var-using-errors.cpp`,
+  `dcl.meaning/qualified-function-using-errors.cpp`,
+  `dcl.meaning/qualified-function-using-spec-inst-errors.cpp`,
+  `dcl.meaning/qualified-class-using-member-errors.cpp`,
+  `dcl.meaning/qualified-class-using-member-errors-clang19.cpp`,
+  `dcl.meaning/qualified-function-using-ok.cpp`,
+  `dcl.meaning/qualified-function-using-pch-errors.cpp`,
+  `dcl.meaning/qualified-function-using-header-unit-errors.cpp`,
   `crates/kiln_parse/tests/friend_forms.rs`
   (`qualified_friend_inline_namespace_row_and_written_refs`). A qualified *variable* declarator whose lookup finds
   more than one variable or function entity (`int Z::t;` with `t` in
