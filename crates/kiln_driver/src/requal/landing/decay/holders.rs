@@ -174,7 +174,7 @@ pub fn stringized_literal_holders_at(
             let mut imported = false;
             for lit in many {
                 if let Some(e) = index.by_literal.get(lit) {
-                    imported |= e.imported;
+                    imported |= e.inexact_bits & INEXACT_IMPORTED != 0;
                     for h in &e.holders {
                         merged
                             .entry(h.holder)
@@ -210,24 +210,26 @@ fn merge_holder_kind(a: StringizedKind, b: StringizedKind) -> StringizedKind {
     }
 }
 
+const INEXACT_IMPORTED: u8 = 1 << 0;
+const INEXACT_DUP_LOC: u8 = 1 << 1;
+const INEXACT_DISALLOWED: u8 = 1 << 2;
+const INEXACT_NON_BODY: u8 = 1 << 3;
+
 #[derive(Default)]
 struct LiteralEntry {
     holders: Vec<StringizedHolder>,
-    imported: bool,
-    duplicate_loc: bool,
-    disallowed_holder: bool,
-    non_body: bool,
+    inexact_bits: u8,
 }
 
 impl LiteralEntry {
     fn inexact_reason(&self) -> Option<HoldersInexactReason> {
-        if self.imported {
+        if self.inexact_bits & INEXACT_IMPORTED != 0 {
             Some(HoldersInexactReason::ImportedUnit)
-        } else if self.duplicate_loc {
+        } else if self.inexact_bits & INEXACT_DUP_LOC != 0 {
             Some(HoldersInexactReason::DuplicateDeliveredLoc)
-        } else if self.disallowed_holder {
+        } else if self.inexact_bits & INEXACT_DISALLOWED != 0 {
             Some(HoldersInexactReason::DisallowedHolder)
-        } else if self.non_body {
+        } else if self.inexact_bits & INEXACT_NON_BODY != 0 {
             Some(HoldersInexactReason::NonBodyOccurrence)
         } else {
             None
@@ -245,6 +247,10 @@ pub(in crate::requal::landing) struct LiteralHoldersIndex {
 }
 
 impl LiteralHoldersIndex {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "two-phase AST attribution over bodies and non-body roots"
+    )]
     fn new(session: &RequalSession<'_, '_>) -> Self {
         let ast = session.ast;
         let reachable = ast.reachable_exprs();
@@ -253,8 +259,8 @@ impl LiteralHoldersIndex {
         // any delivered token location carried by more than one reachable literal.
         let mut by_literal: HashMap<ExprId, LiteralEntry> = HashMap::new();
         let mut by_loc: HashMap<Loc, Vec<ExprId>> = HashMap::new();
-        for idx in 1..=ast.exprs.len() {
-            if !reachable[idx] {
+        for (idx, &is_reach) in reachable.iter().enumerate().take(ast.exprs.len() + 1).skip(1) {
+            if !is_reach {
                 continue;
             }
             let Ok(raw) = u32::try_from(idx) else { break };
@@ -281,7 +287,7 @@ impl LiteralHoldersIndex {
             if lits.len() > 1 {
                 for lit in lits {
                     if let Some(entry) = by_literal.get_mut(lit) {
-                        entry.duplicate_loc = true;
+                        entry.inexact_bits |= INEXACT_DUP_LOC;
                     }
                 }
             }
@@ -317,7 +323,7 @@ impl LiteralHoldersIndex {
             if d_imported {
                 for &lit in body_lits.keys() {
                     if let Some(entry) = by_literal.get_mut(&lit) {
-                        entry.imported = true;
+                        entry.inexact_bits |= INEXACT_IMPORTED;
                     }
                 }
             }
@@ -360,7 +366,7 @@ impl LiteralHoldersIndex {
             } else {
                 for &lit in body_lits.keys() {
                     if let Some(entry) = by_literal.get_mut(&lit) {
-                        entry.disallowed_holder = true;
+                        entry.inexact_bits |= INEXACT_DISALLOWED;
                     }
                 }
             }
@@ -378,8 +384,10 @@ impl LiteralHoldersIndex {
         // `ast.reachable_exprs()`; if neither Phase 1 nor Phase 2 attributed it,
         // treat it as a non-body occurrence rather than falsely claiming exact.
         for entry in by_literal.values_mut() {
-            if entry.holders.is_empty() && !entry.disallowed_holder && !entry.non_body {
-                entry.non_body = true;
+            if entry.holders.is_empty()
+                && entry.inexact_bits & (INEXACT_DISALLOWED | INEXACT_NON_BODY) == 0
+            {
+                entry.inexact_bits |= INEXACT_NON_BODY;
             }
         }
 
@@ -744,6 +752,10 @@ fn collect_direct_body_lits(
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm per expression kind with type/template/NNS operands"
+)]
 fn push_expr_type_non_body_roots(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
     use kiln_ast::expr::{GenericControl, TypeidOperand};
     use kiln_ast::ids::{NnsId, QualType};
@@ -1157,9 +1169,9 @@ fn collect_non_body_lits(
                 continue;
             }
             if let Some(entry) = by_literal.get_mut(&e) {
-                entry.non_body = true;
+                entry.inexact_bits |= INEXACT_NON_BODY;
                 if imp {
-                    entry.imported = true;
+                    entry.inexact_bits |= INEXACT_IMPORTED;
                 }
             }
             let n = *ast.exprs.get(e);
@@ -1302,19 +1314,19 @@ mod tests {
 
         let mut e = LiteralEntry {
             holders: vec![decays],
-            imported: true,
-            duplicate_loc: true,
-            disallowed_holder: true,
-            non_body: true,
+            inexact_bits: INEXACT_IMPORTED
+                | INEXACT_DUP_LOC
+                | INEXACT_DISALLOWED
+                | INEXACT_NON_BODY,
         };
         assert_eq!(e.inexact_reason(), Some(HoldersInexactReason::ImportedUnit));
-        e.imported = false;
+        e.inexact_bits &= !INEXACT_IMPORTED;
         assert_eq!(e.inexact_reason(), Some(HoldersInexactReason::DuplicateDeliveredLoc));
-        e.duplicate_loc = false;
+        e.inexact_bits &= !INEXACT_DUP_LOC;
         assert_eq!(e.inexact_reason(), Some(HoldersInexactReason::DisallowedHolder));
-        e.disallowed_holder = false;
+        e.inexact_bits &= !INEXACT_DISALLOWED;
         assert_eq!(e.inexact_reason(), Some(HoldersInexactReason::NonBodyOccurrence));
-        e.non_body = false;
+        e.inexact_bits &= !INEXACT_NON_BODY;
         assert_eq!(e.inexact_reason(), None);
     }
 
@@ -1331,8 +1343,7 @@ mod tests {
             l1,
             LiteralEntry {
                 holders: vec![StringizedHolder { holder: d1, kind: StringizedKind::Decays }],
-                duplicate_loc: true,
-                ..LiteralEntry::default()
+                inexact_bits: INEXACT_DUP_LOC,
             },
         );
         by_literal.insert(
@@ -1342,8 +1353,7 @@ mod tests {
                     holder: d2,
                     kind: StringizedKind::LengthObserved,
                 }],
-                duplicate_loc: true,
-                ..LiteralEntry::default()
+                inexact_bits: INEXACT_DUP_LOC,
             },
         );
         let r1 = by_literal[&l1].to_result();
