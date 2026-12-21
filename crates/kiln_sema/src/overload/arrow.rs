@@ -121,7 +121,7 @@ impl Sema<'_, '_> {
     /// runs again on the substituted operand). A chain is one such call
     /// per link, so each link is rebuilt by its own node.
     pub(crate) fn rebuild_operator_arrow(&mut self, base: ExprId, loc: Loc) -> Option<ExprId> {
-        match self.overloaded_arrow(base, loc) {
+        match self.overloaded_arrow_in(base, loc, true) {
             Step::Call(e, _) => Some(e),
             Step::NotFound => {
                 let m = self.diag(DiagId::sema_ovl_no_viable_oper, loc).arg("operator->");
@@ -192,11 +192,19 @@ impl Sema<'_, '_> {
     /// `base.operator->()` (clang `BuildOverloadedArrowExpr`): the member
     /// candidates only ([over.ref]/1, [over.match.oper]/3.1).
     fn overloaded_arrow(&mut self, base: ExprId, loc: Loc) -> Step {
+        self.overloaded_arrow_in(base, loc, false)
+    }
+
+    /// `per_instantiation`: rebuilding a resolved `operator->` call during
+    /// template instantiation marks its member-access diagnostic
+    /// `per_instantiation` (spec/diag.md §7.4) so it prints per instantiation
+    /// alongside the definition-time diagnostic, matching clang's rebuild.
+    fn overloaded_arrow_in(&mut self, base: ExprId, loc: Loc, per_instantiation: bool) -> Step {
         // The first `operator->` of a chain is the `->` token's lookup
         // (spec/ast.md §18.17.1), marked once it ran.
         let collecting = self.push_attempt_collector();
         self.lmarks.suspend(true);
-        let step = self.overloaded_arrow_set(base, loc);
+        let step = self.overloaded_arrow_set(base, loc, per_instantiation);
         self.lmarks.suspend(false);
         let attempts = if collecting {
             self.pop_attempt_collector()
@@ -213,7 +221,7 @@ impl Sema<'_, '_> {
         step
     }
 
-    fn overloaded_arrow_set(&mut self, base: ExprId, loc: Loc) -> Step {
+    fn overloaded_arrow_set(&mut self, base: ExprId, loc: Loc, per_instantiation: bool) -> Step {
         let mut set = self.begin_set(SetKind::Normal, loc);
         self.defer_templates(&mut set);
         set.oper = true;
@@ -229,7 +237,7 @@ impl Sema<'_, '_> {
                 let c = set.cand(b);
                 let (f, found) = (c.func(), c.found);
                 self.end_set(set);
-                return match self.build_operator_call(
+                return match self.build_operator_call_in(
                     f,
                     found,
                     OO::Arrow,
@@ -237,6 +245,7 @@ impl Sema<'_, '_> {
                     &mut [None],
                     loc,
                     Loc::INVALID,
+                    per_instantiation,
                 ) {
                     Some(e) => Step::Call(e, f),
                     None => Step::Err,

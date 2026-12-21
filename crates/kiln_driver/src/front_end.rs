@@ -24,11 +24,15 @@ pub use kiln_diag::{
 };
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
+pub use kiln_pp::{
+    SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin,
+    SkippedProbeOutcome,
+};
 use kiln_sema::Oven;
 use kiln_sema::stack_guard::StackGuard;
 use kiln_sema::target::Target;
 use kiln_source::symbol::Interner;
-use kiln_source::{FileId, Overlay, SourceManager, Span, WorkDir};
+use kiln_source::{FileId, Loc, Overlay, SourceManager, Span, WorkDir};
 
 use crate::args::{Action, Args, ModuleHeaderJob};
 use crate::env::Environment;
@@ -111,6 +115,19 @@ pub struct FrontEndOptions {
     /// `-fkiln-written-ref-marks` on the command line does; implies
     /// `written_refs`. Off by default (WP-3918).
     pub written_ref_marks: bool,
+    /// Record discarded-only marks on substitution keys
+    /// (`ParseOptions::discard_check`, spec/ast.md §18.14.14), as
+    /// `-fkiln-discard-marks=on|off` on the command line does (WP-5473).
+    /// `None` (the default) follows the command line (on by default when
+    /// substitution keys are recorded). `Some(false)` turns marks off even
+    /// when the command line omits the flag or passes `=on`; `Some(true)`
+    /// turns marks on even when the command line passes `=off`. An explicit
+    /// `Some(_)` replaces whatever the command line selected, the two hidden
+    /// two-pass switches (`-fkiln-discard-trials-log=` and
+    /// `-fkiln-discard-trials-skip=`) included. Has no
+    /// effect when substitution keys are not recorded, and no effect in
+    /// [`run_preprocess`] (no semantic analysis).
+    pub discard_marks: Option<bool>,
     /// Record the declaration-extent table (`ParseOptions::decl_extents`,
     /// spec/ast.md §19), as `-fkiln-decl-extents` on the command line does,
     /// and print nothing: the closure reads it as `fe.ast.decl_extents`.
@@ -223,6 +240,7 @@ impl Default for FrontEndOptions {
             written_refs: false,
             written_ref_keys: false,
             written_ref_marks: false,
+            discard_marks: None,
             decl_extents: false,
             ns_layout: true,
             clause_extents: false,
@@ -257,6 +275,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
             .field("written_ref_marks", &self.written_ref_marks)
+            .field("discard_marks", &self.discard_marks)
             .field("decl_extents", &self.decl_extents)
             .field("ns_layout", &self.ns_layout)
             .field("clause_extents", &self.clause_extents)
@@ -349,6 +368,24 @@ pub struct FrontEnd<'r, 'sm> {
     pub unit_end: &'r UnitEnd,
 }
 
+impl FrontEnd<'_, '_> {
+    /// Cumulative, deterministically sorted (by `path` bytes) snapshot of all
+    /// candidate paths probed outside entered files during post-parse queries
+    /// on this unit (WP-5477, `spec/ast.md` §4.3.1).
+    ///
+    /// Returns `Some(Vec::new())` when no post-parse query has probed any
+    /// skipped header (including when the unit was parsed without a
+    /// preprocessing record), and `None` only if a custom
+    /// [`kiln_pp::SkippedIncludeLookup`] does not record probes.
+    #[must_use]
+    pub fn skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>> {
+        match self.pp.record() {
+            Some(pp) => pp.skipped_probes(),
+            None => Some(Vec::new()),
+        }
+    }
+}
+
 impl std::fmt::Debug for FrontEnd<'_, '_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FrontEnd")
@@ -356,6 +393,64 @@ impl std::fmt::Debug for FrontEnd<'_, '_> {
             .field("main_file", &self.main_file)
             .field("tokens", &self.tokens)
             .field("token_table", &self.token_table.map(TokenTable::len))
+            .field("consulted", &self.consulted)
+            .field("lookups", &self.lookups.is_some())
+            .field("unit_end", &self.unit_end)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What [`run_preprocess`]'s closure sees: the state of one preprocessed unit
+/// once the preprocessor has drained to end of file. References only, valid
+/// inside the call.
+#[non_exhaustive]
+pub struct PreprocessUnit<'r, 'sm> {
+    /// The unit's source manager: every file read, every macro expansion.
+    pub sm: &'sm SourceManager,
+    /// The interner of the unit's identifiers.
+    pub interner: &'r Arc<Interner>,
+    /// The job's diagnostics engine (what it reported so far; more may be
+    /// emitted through it).
+    pub diags: &'r DiagEngine<'sm>,
+    /// The preprocessor at the end of the unit (its macro table, the files it
+    /// entered, and [`Preprocessor::record`] when recording was enabled).
+    pub pp: &'r Preprocessor<'sm, 'r>,
+    /// The target.
+    pub target: &'r Target,
+    /// The language standard of the input.
+    pub lang: &'r LangStd,
+    /// Whether the input ran in assembler-with-cpp mode (`.S`, `.sx`,
+    /// `-x assembler-with-cpp`).
+    pub asm: bool,
+    /// The main file, once entered.
+    pub main_file: Option<FileId>,
+    /// Tokens the preprocessor delivered before end of file.
+    pub tokens: u64,
+    /// Macro-expanded output tokens `(location, spelling)` collected while
+    /// draining when a `Full`-scope preprocessing record is enabled (empty
+    /// otherwise), matching `-E -fkiln-dump-pp-record`.
+    pub macro_tokens: &'r [(Loc, String)],
+    /// Paths the result depends on: every `#embed` read (even when the
+    /// preprocessor also entered the file) and every `__has_include` /
+    /// `__has_embed` hit of a file the preprocessor did not enter, in the
+    /// order met (same types and rule as [`FrontEnd::consulted`]).
+    pub consulted: &'r [Consulted],
+    /// The lookup log, when `FrontEndOptions::record_lookups` was set
+    /// (same type as [`FrontEnd::lookups`]).
+    pub lookups: Option<&'r LookupLog>,
+    /// How far the unit got: [`UnitEnd::Complete`], unless
+    /// [`FrontEndOptions::call_on_cut_short`] is set.
+    pub unit_end: &'r UnitEnd,
+}
+
+impl std::fmt::Debug for PreprocessUnit<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreprocessUnit")
+            .field("files", &self.sm.file_count())
+            .field("asm", &self.asm)
+            .field("main_file", &self.main_file)
+            .field("tokens", &self.tokens)
+            .field("macro_tokens", &self.macro_tokens.len())
             .field("consulted", &self.consulted)
             .field("lookups", &self.lookups.is_some())
             .field("unit_end", &self.unit_end)
@@ -636,6 +731,59 @@ pub enum CutCause {
     /// short it wins over the others; a unit not parsed (the main file's
     /// loader failed) stays [`UnitEnd::NotParsed`].
     OverlayLoad,
+    /// Preprocessing emitted a non-fatal error diagnostic ([`run_preprocess`]):
+    /// the id of the first error (such as `#error` or an unterminated `#if`).
+    Error(Option<DiagId>),
+    /// The preprocessing record carries one or more disqualifying
+    /// coverage-gap flags ([`run_preprocess`], [`RecordGap`]):
+    /// `TRUNCATED`, `LOC_SPACE_EXHAUSTED`, or `RESTORED`.
+    /// `SHADOW_INCOMPLETE` alone is not a disqualifying gap.
+    RecordGap(RecordGap),
+}
+
+/// Disqualifying coverage-gap flags on a preprocessing record
+/// ([`CutCause::RecordGap`], [`run_preprocess`]).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecordGap {
+    /// [`kiln_pp::RecordFlags::TRUNCATED`] was set on the record.
+    pub truncated: bool,
+    /// [`kiln_pp::RecordFlags::LOC_SPACE_EXHAUSTED`] was set on the record.
+    pub loc_space_exhausted: bool,
+    /// [`kiln_pp::RecordFlags::RESTORED`] was set on the record (a restored
+    /// PCH prefix or preprocessor state without a complete carried record).
+    pub restored: bool,
+    /// Why [`Self::restored`] was set ([`kiln_pp::PpRecord::restored_why`]);
+    /// empty when [`Self::restored`] is `false`.
+    pub restored_why: kiln_pp::RestoredWhy,
+}
+
+impl RecordGap {
+    /// The disqualifying coverage-gap flags of `rec`, or `None` when none is
+    /// set. [`kiln_pp::RecordFlags::SHADOW_INCOMPLETE`] alone is excluded.
+    pub fn from_record(rec: &kiln_pp::PpRecord) -> Option<RecordGap> {
+        Self::from_flags(rec.gaps(), rec.restored_why())
+    }
+
+    /// The disqualifying coverage-gap flags in `(flags, restored_why)`, or
+    /// `None` when none is set. [`kiln_pp::RecordFlags::SHADOW_INCOMPLETE`]
+    /// alone is excluded.
+    pub fn from_flags(
+        flags: kiln_pp::RecordFlags,
+        restored_why: kiln_pp::RestoredWhy,
+    ) -> Option<RecordGap> {
+        let gap = RecordGap {
+            truncated: flags.contains(kiln_pp::RecordFlags::TRUNCATED),
+            loc_space_exhausted: flags.contains(kiln_pp::RecordFlags::LOC_SPACE_EXHAUSTED),
+            restored: flags.contains(kiln_pp::RecordFlags::RESTORED),
+            restored_why: if flags.contains(kiln_pp::RecordFlags::RESTORED) {
+                restored_why
+            } else {
+                kiln_pp::RestoredWhy::empty()
+            },
+        };
+        (gap.truncated || gap.loc_space_exhausted || gap.restored).then_some(gap)
+    }
 }
 
 /// Where parsing stopped ([`CutShort::at`]).
@@ -671,6 +819,8 @@ pub enum FrontEndError {
     NotOneInput,
     /// The command line's action is not `-fsyntax-only`.
     NotSyntaxOnly,
+    /// The command line's action is not `-E`.
+    NotPreprocess,
     /// An `@file` of the command line failed to expand
     /// (`FrontEndOptions::response_files`; the driver prints this text
     /// and exits with 1).
@@ -692,6 +842,7 @@ impl std::fmt::Display for FrontEndError {
             FrontEndError::Thread(e) => write!(f, "cannot create the front-end thread: {e}"),
             FrontEndError::NotOneInput => f.write_str("the command line has not one source input"),
             FrontEndError::NotSyntaxOnly => f.write_str("the command line is not -fsyntax-only"),
+            FrontEndError::NotPreprocess => f.write_str("the command line is not -E"),
             FrontEndError::ResponseFile(e) => write!(f, "{e}"),
             FrontEndError::WorkingDirectory { path, source } => {
                 write!(f, "cannot use working directory '{}': {source}", path.display())
@@ -737,17 +888,27 @@ pub fn run_front_end<R: Send>(
     mut options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
+    let (base, command_line) = prepare_entry_command_line(argv0, command_line, &mut options)?;
+    run_front_end_with_fixed_clock(argv0, &command_line, options, &base, None, f)
+}
+
+/// Resolves the base working directory and expands GNU `@file` response files
+/// when `options.response_files` is set. Shared by [`run_front_end`] and
+/// [`run_preprocess`].
+fn prepare_entry_command_line<'a>(
+    argv0: &str,
+    command_line: &'a [String],
+    options: &mut FrontEndOptions,
+) -> Result<(WorkDir, std::borrow::Cow<'a, [String]>), FrontEndError> {
     let base = options.base_work_dir()?;
-    let expanded;
-    let command_line = if options.response_files {
-        expanded = crate::rsp::expand_driver_args(argv0, command_line, &base)
+    if options.response_files {
+        let expanded = crate::rsp::expand_driver_args(argv0, command_line, &base)
             .map_err(FrontEndError::ResponseFile)?;
         options.response_files = expanded.expanded;
-        &expanded.words
+        Ok((base, std::borrow::Cow::Owned(expanded.words)))
     } else {
-        command_line
-    };
-    run_front_end_with_fixed_clock(argv0, command_line, options, &base, None, f)
+        Ok((base, std::borrow::Cow::Borrowed(command_line)))
+    }
 }
 
 /// Crate-internal variant of [`run_front_end`] that injects a fixed
@@ -764,11 +925,78 @@ pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
     fixed_date_time: Option<(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    if !options.own_thread {
-        return panic::catch_unwind(AssertUnwindSafe(|| {
-            run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
-        }))
-        .unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))));
+    run_on_worker(command_line, options.own_thread, || {
+        run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
+    })
+}
+
+/// Runs the one `-E` preprocessing job of `command_line` (the arguments after
+/// the program name, GNU `@file`s expanded unless `options.response_files` is
+/// off) without parsing, drains the preprocessor to end of file, and calls `f`
+/// with the finished [`PreprocessUnit`] while everything it borrows is still
+/// alive (spec/driver.md "Preprocessing library entry", WP-5469).
+///
+/// Accepts one input of kind C, C++ (including headers), or assembler-with-cpp
+/// (`.S`, `.sx`, `-x assembler-with-cpp`). Output options (`-o`, `-MD`, `-MMD`,
+/// `-MF`, `-MT`, `-MQ`, `-MP`, etc.) are ignored: no file is written and no
+/// `-E` text is printed to standard output or standard error.
+///
+/// # Errors
+///
+/// [`FrontEndError::NotPreprocess`] / [`FrontEndError::NotOneInput`] for a
+/// command line that is not one `-E` preprocessing job on one eligible input
+/// (refuses non-`-E` actions, `-M`/`-MM`, `--help`, `-###`, `--version`,
+/// toolchain probes, plain `.s` / `-x assembler`, `-`, zero inputs, or more
+/// than one input before anything runs);
+/// [`FrontEndError::WorkingDirectory`] when `options.working_directory` is set
+/// and cannot be resolved or is not an existing directory;
+/// [`FrontEndError::ResponseFile`] for an `@file` that cannot be read;
+/// [`FrontEndError::Panicked`] when preprocessing or `f` panicked;
+/// [`FrontEndError::Thread`] when `own_thread` could not start one. A command
+/// line the driver rejects is not an error: the report says so.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "matches run_front_end: the options belong to the call and own the overlay"
+)]
+pub fn run_preprocess<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    mut options: FrontEndOptions,
+    f: impl FnOnce(&PreprocessUnit<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
+    let (base, command_line) = prepare_entry_command_line(argv0, command_line, &mut options)?;
+    run_preprocess_with_fixed_clock(argv0, &command_line, options, &base, None, f)
+}
+
+/// Crate-internal variant of [`run_preprocess`] that injects a fixed
+/// `(__DATE__, __TIME__)` pair into the preprocessor when the command line did
+/// not already fix reproducible time. The caller has already expanded
+/// `command_line` against `base` when `options.response_files` is true.
+#[allow(clippy::needless_pass_by_value, reason = "matches run_preprocess: options own the overlay")]
+pub(crate) fn run_preprocess_with_fixed_clock<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    options: FrontEndOptions,
+    base: &WorkDir,
+    fixed_date_time: Option<(String, String)>,
+    f: impl FnOnce(&PreprocessUnit<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
+    run_on_worker(command_line, options.own_thread, || {
+        run_preprocess_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
+    })
+}
+
+/// Runs `work` on the calling thread (`own_thread == false`, catching panics)
+/// or on a scoped `kiln-front-end` worker thread with stack guard and CPU
+/// accounting (`own_thread == true`).
+fn run_on_worker<R: Send>(
+    command_line: &[String],
+    own_thread: bool,
+    work: impl FnOnce() -> Result<FrontEndReport<R>, FrontEndError> + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
+    if !own_thread {
+        return panic::catch_unwind(AssertUnwindSafe(work))
+            .unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))));
     }
     let size = crate::templ_opts::stack_size_of(command_line);
     std::thread::scope(|s| {
@@ -777,8 +1005,7 @@ pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
             .stack_size(size)
             .spawn_scoped(s, || {
                 StackGuard::install(size);
-                let mut result =
-                    run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f);
+                let mut result = work();
                 // The compiler state and any unused callback have been dropped.
                 if let Ok(report) = &mut result {
                     report.thread_cpu = worker_cpu_nanos();
@@ -962,6 +1189,105 @@ impl Hooks<'_> {
     }
 }
 
+/// What [`crate::pp_cmd::Job::run_preprocess_hooked`] hands [`PreprocessHooks`].
+pub(crate) struct PreprocessedUnit<'u, 'sm> {
+    pub(crate) sm: &'sm SourceManager,
+    pub(crate) interner: &'u Arc<Interner>,
+    pub(crate) engine: &'u DiagEngine<'sm>,
+    pub(crate) target: &'u Target,
+    pub(crate) lang: &'u LangStd,
+    pub(crate) asm: bool,
+    pub(crate) main: Option<FileId>,
+    pub(crate) tokens: u64,
+    pub(crate) macro_tokens: &'u [(Loc, String)],
+}
+
+/// The preprocessing entry's hooks in [`crate::pp_cmd::Job::run_preprocess_hooked`].
+pub(crate) struct PreprocessHooks<'h> {
+    pub(crate) pp: PpHooks,
+    first_error: Arc<Mutex<Option<FirstError>>>,
+    call_on_cut_short: bool,
+    unit_end: Option<UnitEnd>,
+    see: &'h mut dyn FnMut(&PreprocessUnit<'_, '_>),
+}
+
+impl PreprocessHooks<'_> {
+    /// Evaluates completeness and calls the closure on `unit` and `pp` when
+    /// complete (or when `call_on_cut_short` is set).
+    pub(crate) fn see<'sm>(
+        &mut self,
+        unit: &PreprocessedUnit<'_, 'sm>,
+        pp: &mut Preprocessor<'sm, '_>,
+    ) {
+        let first_error = self.first_error.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let outcome = preprocess_unit_end(unit.sm, unit.engine, first_error.as_ref(), pp.record());
+        let end = self.unit_end.insert(unit_end(Some(outcome), &unit.sm.overlay_failures().list()));
+        if !end.is_complete() && !self.call_on_cut_short {
+            return;
+        }
+        let end = end.clone();
+        let lookups = if self.pp.record_lookups { pp.take_lookup_log() } else { None };
+        let consulted = consulted(unit.sm, pp, &self.pp.events.borrow(), self.pp.consulted_bytes);
+        let view = PreprocessUnit {
+            sm: unit.sm,
+            interner: unit.interner,
+            diags: unit.engine,
+            pp,
+            target: unit.target,
+            lang: unit.lang,
+            asm: unit.asm,
+            main_file: unit.main,
+            tokens: unit.tokens,
+            macro_tokens: unit.macro_tokens,
+            consulted: &consulted,
+            lookups: lookups.as_ref(),
+            unit_end: &end,
+        };
+        (self.see)(&view);
+    }
+}
+
+/// How far a [`run_preprocess`] unit got once drained to end of file, the
+/// overlay aside: complete iff no error or fatal diagnostic was emitted and
+/// its record (when enabled) has no disqualifying [`RecordGap`] (`TRUNCATED`,
+/// `LOC_SPACE_EXHAUSTED`, or `RESTORED`; `SHADOW_INCOMPLETE` alone is
+/// excluded).
+fn preprocess_unit_end(
+    sm: &SourceManager,
+    engine: &DiagEngine<'_>,
+    first_error: Option<&FirstError>,
+    record: Option<&kiln_pp::PpRecord>,
+) -> UnitEnd {
+    if let Some(fatal) = engine.fatal_stop() {
+        let cause = match fatal.limited {
+            Some(error) => CutCause::ErrorLimit { error },
+            None => CutCause::Fatal(fatal.id),
+        };
+        return UnitEnd::CutShort(CutShort {
+            cause,
+            at: cut_point(sm, fatal.span),
+            instantiation_cut: false,
+        });
+    }
+    if engine.error_count() > 0 {
+        let id = first_error.and_then(|e| e.id);
+        let at = first_error.map_or(CutPoint::Unlocated, |e| cut_point_of_physical(&e.physical));
+        return UnitEnd::CutShort(CutShort {
+            cause: CutCause::Error(id),
+            at,
+            instantiation_cut: false,
+        });
+    }
+    if let Some(gap) = record.and_then(RecordGap::from_record) {
+        return UnitEnd::CutShort(CutShort {
+            cause: CutCause::RecordGap(gap),
+            at: CutPoint::Unlocated,
+            instantiation_cut: false,
+        });
+    }
+    UnitEnd::Complete
+}
+
 /// How far a parsed unit got (WP-5444), the overlay aside: the job
 /// engine's first fatal error ([`DiagEngine::fatal_stop`]) and what the
 /// parser says it stopped ([`kiln_parse::ParsedTu::stop`]).
@@ -982,17 +1308,27 @@ fn parsed_unit_end(
     UnitEnd::CutShort(CutShort { cause, at, instantiation_cut: stop.instantiation_cut })
 }
 
-/// The [`CutPoint`] of a fatal error reported at `span`: its physical
-/// position, the outermost expansion's site inside a macro expansion.
-fn cut_point(sm: &SourceManager, span: Span) -> CutPoint {
-    match kiln_diag::physical_loc(sm, span.lo) {
-        Physical::Known { loc, macro_chain } => {
-            CutPoint::At(macro_chain.and_then(|c| c.expansions.last().cloned()).unwrap_or(loc))
-        }
+/// The [`CutPoint`] of a diagnostic's physical location: its physical
+/// position, or the outermost expansion's site inside a macro expansion.
+fn cut_point_of_physical(physical: &Physical) -> CutPoint {
+    match physical {
+        Physical::Known { loc, macro_chain } => CutPoint::At(
+            macro_chain
+                .as_ref()
+                .and_then(|c| c.expansions.last())
+                .cloned()
+                .unwrap_or_else(|| loc.clone()),
+        ),
         Physical::Builtin | Physical::NoLocation | Physical::Ambiguous { .. } => {
             CutPoint::Unlocated
         }
     }
+}
+
+/// The [`CutPoint`] of a fatal error reported at `span`: its physical
+/// position, the outermost expansion's site inside a macro expansion.
+fn cut_point(sm: &SourceManager, span: Span) -> CutPoint {
+    cut_point_of_physical(&kiln_diag::physical_loc(sm, span.lo))
 }
 
 /// The report's [`UnitEnd`]: `parsed` as the parse left it (`None`: no
@@ -1218,6 +1554,26 @@ fn structural_checks(args: &Args) -> Result<(), FrontEndError> {
     Ok(())
 }
 
+/// The command line is one `-E` preprocessing job on one eligible input
+/// (C, C++, including headers, or assembler-with-cpp).
+fn preprocess_structural_checks(args: &Args) -> Result<(), FrontEndError> {
+    if args.action != Action::Preprocess
+        || args.help
+        || args.version
+        || args.probe.any()
+        || args.print_resource_dir
+        || args.print_commands
+        || args.deps.only.is_some()
+    {
+        return Err(FrontEndError::NotPreprocess);
+    }
+    let [input] = args.inputs.as_slice() else { return Err(FrontEndError::NotOneInput) };
+    if input.path == "-" || input.asm == Some(crate::args::AsmKind::Plain) {
+        return Err(FrontEndError::NotOneInput);
+    }
+    Ok(())
+}
+
 impl FrontEndOptions {
     /// The run's working directory before the command line's
     /// `-working-directory`: [`FrontEndOptions::working_directory`]
@@ -1281,6 +1637,10 @@ fn run_here<R>(
         options.written_refs || options.written_ref_keys || options.written_ref_marks;
     args.written_ref_keys |= options.written_ref_keys;
     args.written_ref_marks |= options.written_ref_marks;
+    if let Some(on) = options.discard_marks {
+        args.discard_check =
+            if on { kiln_sema::DiscardCheck::Marks } else { kiln_sema::DiscardCheck::Off };
+    }
     args.decl_extents |= options.decl_extents;
     args.no_ns_layout |= !options.ns_layout;
     args.clause_extents |= options.clause_extents;
@@ -1362,6 +1722,89 @@ fn run_here<R>(
     })
 }
 
+/// [`run_preprocess`] on the current thread, panics not caught.
+fn run_preprocess_here<R>(
+    argv0: &str,
+    command_line: &[String],
+    options: &FrontEndOptions,
+    base: &WorkDir,
+    fixed_date_time: Option<&(String, String)>,
+    f: impl FnOnce(&PreprocessUnit<'_, '_>) -> R,
+) -> Result<FrontEndReport<R>, FrontEndError> {
+    let mut args =
+        entry_args(argv0, command_line, &options.environment, base, options.response_files);
+    if crate::unsupported_clang_command(&args).is_none() {
+        preprocess_structural_checks(&args)?;
+    }
+    crate::crash_for_testing(&args);
+    let host = Host::new(options.stderr.clone());
+    let mut f = Some(f);
+    let mut value = None;
+    let mut see = |u: &PreprocessUnit<'_, '_>| {
+        if let Some(f) = f.take() {
+            value = Some(f(u));
+        }
+    };
+    let stderr = options.stderr.clone().unwrap_or_else(|| SharedWriter::new(std::io::sink()));
+    let rules = EntryRules { pch_probe: options.pch_probe };
+    if let Some(n) = options.error_limit {
+        // After the command line's: the last `-ferror-limit=` wins.
+        args.diag_args.push(format!("-ferror-limit={n}"));
+    }
+    let mut driver_errors = None;
+    let mut overlay_failures = Vec::new();
+    let mut parsed = None;
+    let overlay = options.overlay.as_ref().filter(|o| !o.is_empty());
+    prepare(&args, rules, overlay.map(|o| &**o), &host, &stderr, |job| {
+        driver_errors = Some(host.errors.get());
+        let events = SearchEvents::default();
+        let pp = PpHooks {
+            record_lookups: options.record_lookups,
+            pp_record: options.pp_record || options.pp_record_resolve_skipped,
+            pp_record_scope: options.pp_record_scope,
+            pp_shadow: options.pp_shadow.clone(),
+            pp_record_resolve_skipped: options.pp_record_resolve_skipped,
+            consulted_bytes: options.consulted_bytes,
+            events,
+            overlay: overlay.cloned(),
+            overlay_failures: Vec::new(),
+            fixed_date_time: fixed_date_time.cloned(),
+        };
+        let mut hooks = PreprocessHooks {
+            pp,
+            first_error: Arc::clone(&host.first),
+            call_on_cut_short: options.call_on_cut_short,
+            unit_end: None,
+            see: &mut see,
+        };
+        job.run_preprocess_hooked(&host, &mut hooks);
+        overlay_failures = std::mem::take(&mut hooks.pp.overlay_failures);
+        parsed = hooks.unit_end.take();
+    });
+    // Final now: a loader that failed while the closure read a file
+    // voids the value it returned.
+    let unit_end = unit_end(parsed, &overlay_failures);
+    if !unit_end.is_complete() && !options.call_on_cut_short {
+        value = None;
+    }
+    debug_assert!(
+        options.call_on_cut_short || value.is_some() == unit_end.is_complete(),
+        "a report's value is Some exactly on a complete unit: {unit_end:?}"
+    );
+    Ok(FrontEndReport {
+        value,
+        errors: host.errors.get(),
+        warnings: host.warnings.get(),
+        fatal: host.fatal.get(),
+        driver_errors: driver_errors.unwrap_or_else(|| host.errors.get()),
+        first_error: host.first_error(),
+        diagnostics: host.diagnostics(),
+        overlay_failures,
+        unit_end,
+        thread_cpu: 0,
+    })
+}
+
 /// The driver's part of `kiln -fsyntax-only` for the first input of a
 /// library entry's command line (spec/driver.md "Front-end library
 /// entry"), in the stages [`crate::run_as`] and its jobs share with it:
@@ -1424,7 +1867,8 @@ pub(crate) fn prepare<R>(
     let args: &Args = job_args.as_ref().unwrap_or(args);
     let input = *inputs.first()?;
     let std = crate::job_std(args, input, &diag_opts, engines)?;
-    let unit_args = crate::header_unit_args(args, input);
+    let unit_args =
+        (args.action != Action::Preprocess).then(|| crate::header_unit_args(args, input)).flatten();
     let job = Job {
         args: unit_args.as_ref().unwrap_or(args),
         toolchain: &tc,
@@ -1433,7 +1877,7 @@ pub(crate) fn prepare<R>(
         stdin_text: None,
         diag_opts: &diag_opts,
         stderr: stderr.clone(),
-        asm: false,
+        asm: input.asm == Some(crate::args::AsmKind::Cpp),
     };
     Some(run(job))
 }
@@ -1593,4 +2037,120 @@ fn config_of(job: Job<'_>, engine: &DiagEngine<'_>) -> Option<JobConfig> {
     let target = sj.target(engine)?;
     let parse_options = sj.parse_options();
     Some(JobConfig { lang, target, parse_options, pp_options, if_eval, features, search })
+}
+
+#[cfg(test)]
+mod preprocess_tests {
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_lex::{Interner, Std, TokKind};
+    use kiln_pp::{PpOptions, Preprocessor, RecordFlags, RestoredWhy};
+    use kiln_source::{SourceManager, WorkDir};
+
+    use super::{
+        CutCause, CutPoint, FrontEndOptions, RecordGap, UnitEnd, preprocess_unit_end,
+        run_preprocess_with_fixed_clock,
+    };
+
+    #[test]
+    fn record_gap_distinguishes_flags_and_allows_shadow_incomplete_alone() {
+        assert_eq!(RecordGap::from_flags(RecordFlags::empty(), RestoredWhy::empty()), None);
+        assert_eq!(
+            RecordGap::from_flags(RecordFlags::SHADOW_INCOMPLETE, RestoredWhy::empty()),
+            None,
+            "SHADOW_INCOMPLETE alone does not disqualify completeness"
+        );
+        assert_eq!(
+            RecordGap::from_flags(RecordFlags::TRUNCATED, RestoredWhy::empty()),
+            Some(RecordGap {
+                truncated: true,
+                loc_space_exhausted: false,
+                restored: false,
+                restored_why: RestoredWhy::empty(),
+            })
+        );
+        assert_eq!(
+            RecordGap::from_flags(RecordFlags::LOC_SPACE_EXHAUSTED, RestoredWhy::empty()),
+            Some(RecordGap {
+                truncated: false,
+                loc_space_exhausted: true,
+                restored: false,
+                restored_why: RestoredWhy::empty(),
+            })
+        );
+        for (why, label) in RestoredWhy::ALL {
+            let gap = RecordGap::from_flags(RecordFlags::RESTORED, why)
+                .unwrap_or_else(|| panic!("expected RecordGap for RESTORED ({label})"));
+            assert!(gap.restored && !gap.truncated && !gap.loc_space_exhausted);
+            assert_eq!(gap.restored_why, why);
+        }
+    }
+
+    #[test]
+    fn preprocess_unit_end_checks_clean_and_restored_record() {
+        let sm = SourceManager::new();
+        let interner = Interner::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+
+        assert_eq!(preprocess_unit_end(&sm, &engine, None, None), UnitEnd::Complete);
+
+        // A preprocessor-state install without a carried record sets RESTORED (STATE_RECORD).
+        let f_prefix = sm.add_virtual("prefix.h", "#define FROM_STATE 1\n".to_owned()).unwrap();
+        let mut pp_state = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx20));
+        let base = pp_state.state_baseline();
+        pp_state.enter_main_file(f_prefix);
+        while pp_state.next().kind != TokKind::Eof {}
+        let state = pp_state.state_snapshot(&base);
+
+        let f_main = sm.add_virtual("main.c", "int y = FROM_STATE;\n".to_owned()).unwrap();
+        let mut opts2 = PpOptions::new(Std::Cxx20);
+        opts2.pp_record = true;
+        let mut pp2 = Preprocessor::new(&sm, &engine, &interner, opts2);
+        pp2.install_state(&state, kiln_source::Loc::INVALID);
+        pp2.enter_main_file(f_main);
+        while pp2.next().kind != TokKind::Eof {}
+        let end = preprocess_unit_end(&sm, &engine, None, pp2.record());
+        let cut = end.cut_short().expect("RESTORED record must be CutShort");
+        assert_eq!(cut.at, CutPoint::Unlocated);
+        assert!(!cut.instantiation_cut);
+        let CutCause::RecordGap(gap) = cut.cause else {
+            panic!("expected RecordGap, got {:?}", cut.cause);
+        };
+        assert!(gap.restored && !gap.truncated && !gap.loc_space_exhausted);
+        assert!(gap.restored_why.contains(RestoredWhy::STATE_RECORD), "{gap:?}");
+        assert!(gap.restored_why.contains(RestoredWhy::UNSEEN_DEFINITION), "{gap:?}");
+    }
+
+    #[test]
+    fn fixed_clock_variant_pins_date_and_time() {
+        let dir = std::env::temp_dir().join(format!(
+            "kiln-pp-fixed-clock-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("main").replace('/', "_")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("dt.c");
+        std::fs::write(&main, "const char *d = __DATE__;\nconst char *t = __TIME__;\n").unwrap();
+        let base = WorkDir::at(&dir).unwrap();
+        let cl = vec![
+            "-E".to_owned(),
+            "--target=x86_64-unknown-linux-gnu".to_owned(),
+            main.to_str().unwrap().to_owned(),
+        ];
+        let opts = FrontEndOptions { pp_record: true, ..FrontEndOptions::default() };
+        let fixed = Some(("Jan  1 2000".to_owned(), "01:02:03".to_owned()));
+        let r = run_preprocess_with_fixed_clock("kiln", &cl, opts, &base, fixed, |u| {
+            let mut spellings: Vec<String> =
+                u.macro_tokens.iter().map(|(_, s)| s.clone()).collect();
+            spellings.sort();
+            (u.pp.date_time().cloned(), spellings)
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(r.unit_end, UnitEnd::Complete, "{:?}", r.first_error);
+        let (dt, spellings) = r.into_value().unwrap();
+        assert_eq!(dt, Some(("Jan  1 2000".to_owned(), "01:02:03".to_owned())));
+        assert!(spellings.iter().any(|s| s == "\"Jan  1 2000\""), "{spellings:?}");
+        assert!(spellings.iter().any(|s| s == "\"01:02:03\""), "{spellings:?}");
+    }
 }

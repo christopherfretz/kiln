@@ -39,6 +39,10 @@ pub mod exact_path;
 pub mod features;
 pub mod fp_flags;
 pub mod front_end;
+pub use front_end::{
+    SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin,
+    SkippedProbeOutcome,
+};
 mod help;
 pub mod hod;
 mod host_test;

@@ -1160,6 +1160,86 @@ impl Job<'_> {
         true
     }
 
+    /// The target of this job with the driver's adjustments
+    /// (`-f[no-]signed-char`, `-fnew-alignment=`, 128-bit atomics).
+    pub(crate) fn sema_target(&self, engine: &DiagEngine<'_>) -> Option<kiln_sema::target::Target> {
+        let a = self.args;
+        let Ok(mut target) = kiln_sema::target::Target::from_triple(self.toolchain.target.triple)
+        else {
+            Diag::new(DiagId::drv_unsupported_target, Span::INVALID)
+                .arg(self.toolchain.target.triple)
+                .emit(engine);
+            return None;
+        };
+        target.types.char_signed = a.predef.char_signed.unwrap_or(target.types.char_signed);
+        // WP-1487: `-fnew-alignment=N` / `-faligned-new=N`.
+        target.default_new_align = a.predef.new_alignment.unwrap_or(target.default_new_align);
+        // WP-630: `cx16` makes 128-bit atomics lock-free (clang
+        // `X86TargetInfo::setMaxAtomicWidth`).
+        let feats = crate::features::resolve(a, &self.toolchain.target).0;
+        if feats.x86_cx16() {
+            target.types.max_atomic_inline_bytes = 16;
+        }
+        Some(target)
+    }
+
+    /// The preprocessing library entry's job ([`crate::front_end::run_preprocess`]):
+    /// shares [`Self::pp_inputs`], [`Self::build_preprocessor_with`] (with
+    /// `staged = false`, matching `-E`) and [`drain_to_eof`] with
+    /// [`Self::preprocess`], writes no file and prints no `-E` text, and calls
+    /// `hooks` once the preprocessor reaches end of file.
+    pub(crate) fn run_preprocess_hooked(
+        &self,
+        engines: &dyn crate::Engines,
+        hooks: &mut crate::front_end::PreprocessHooks<'_>,
+    ) {
+        let sm = SourceManager::new();
+        if let Some(o) = &hooks.pp.overlay {
+            sm.set_overlay(Arc::clone(o));
+        }
+        let interner = Arc::new(Interner::new());
+        let mut diag_opts = self.diag_opts.clone();
+        diag_opts.pending.clear();
+        let engine = engines.make(&sm, &diag_opts, None);
+        if let Some(inputs) = self.pp_inputs(&sm, &engine)
+            && let Some(target) = self.sema_target(&engine)
+            && let Some((mut pp, _deps)) = self.build_preprocessor_with(
+                &sm,
+                &engine,
+                &interner,
+                inputs,
+                false,
+                Some(&hooks.pp),
+            )
+        {
+            let main = pp.main_file();
+            let collect_toks = pp.record().is_some_and(|r| r.scope().is_full());
+            let (tokens, macro_tokens, _) = drain_to_eof(&sm, &mut pp, collect_toks, false);
+            let done = crate::front_end::PreprocessedUnit {
+                sm: &sm,
+                interner: &interner,
+                engine: &engine,
+                target: &target,
+                lang: &self.std,
+                asm: self.asm,
+                main,
+                tokens,
+                macro_tokens: &macro_tokens,
+            };
+            hooks.see(&done, &mut pp);
+            drop(pp);
+        }
+        engine.flush();
+        if let Some(s) = engine.summary()
+            && diag_opts.format == kiln_diag::Format::Text
+        {
+            let mut err = self.stderr.clone();
+            let _ = writeln!(err, "{s}");
+        }
+        engines.done(&engine);
+        hooks.pp.overlay_failures = sm.overlay_failures().list();
+    }
+
     fn preprocess<'a>(
         &self,
         sm: &'a SourceManager,
@@ -1185,22 +1265,9 @@ impl Job<'_> {
         } else if a.dump_pp_record {
             // The origins of the output's macro-expanded tokens (full scope
             // only), then the record (spec/pp.md "Preprocessing record").
-            let mut toks = Vec::new();
-            let mut received = Vec::new();
             let collect_toks = a.pp_record_scope.is_full();
-            loop {
-                let t = pp.next();
-                if t.kind == TokKind::Eof {
-                    break;
-                }
-                if a.dump_pp_record_fates {
-                    received.push(t.span.lo);
-                }
-                if collect_toks && sm.is_macro_loc(t.span.lo) {
-                    let sp = kiln_lex::spelling(sm, &t, pp.lex_options()).into_owned();
-                    toks.push((t.span.lo, sp));
-                }
-            }
+            let (_, toks, received) =
+                drain_to_eof(sm, &mut pp, collect_toks, a.dump_pp_record_fates);
             if let Some(r) = pp.record() {
                 result.output.push_str(&r.dump_with(
                     sm,
@@ -1223,6 +1290,37 @@ impl Job<'_> {
         drop(pp);
         result.deps = deps.map(|d| d.borrow().files().to_vec());
     }
+}
+
+/// Drains `pp` to end of file, counting delivered tokens and collecting
+/// macro-expanded token spellings (`collect_macro_tokens`) and/or all
+/// delivered token locations (`collect_received`). Shared by
+/// [`Job::preprocess`] (`-E -fkiln-dump-pp-record`) and
+/// [`Job::run_preprocess_hooked`].
+fn drain_to_eof(
+    sm: &SourceManager,
+    pp: &mut Preprocessor<'_, '_>,
+    collect_macro_tokens: bool,
+    collect_received: bool,
+) -> (u64, Vec<(Loc, String)>, Vec<Loc>) {
+    let mut tokens = 0u64;
+    let mut toks = Vec::new();
+    let mut received = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        tokens += 1;
+        if collect_received {
+            received.push(t.span.lo);
+        }
+        if collect_macro_tokens && sm.is_macro_loc(t.span.lo) {
+            let sp = kiln_lex::spelling(sm, &t, pp.lex_options()).into_owned();
+            toks.push((t.span.lo, sp));
+        }
+    }
+    (tokens, toks, received)
 }
 
 /// `<stem of path>.pcm`, the module file named after its source.

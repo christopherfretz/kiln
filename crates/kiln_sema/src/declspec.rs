@@ -866,6 +866,10 @@ pub struct Declarator {
     /// The written-reference ranges of declarator chunks in a leading
     /// return type, apart from its base type specifier.
     pub returned_type_refs: Vec<std::ops::Range<usize>>,
+    /// The written-reference ranges of type-bearing chunks (member pointers,
+    /// array bounds, nested function parameter lists) on a non-function
+    /// declarator, recorded with keys on for `RegionPart::DeclType` (§18.19).
+    pub declarator_type_refs: Vec<std::ops::Range<usize>>,
     /// The width of a bit-field member.
     pub bit_width: Option<ExprId>,
     /// Attributes appertaining to the declarator.
@@ -1225,6 +1229,7 @@ impl Declarator {
             partial_args_refs: None,
             chunks: Vec::new(),
             returned_type_refs: Vec::new(),
+            declarator_type_refs: Vec::new(),
             bit_width: None,
             attrs: Vec::new(),
             loc,
