@@ -448,6 +448,7 @@ impl Sema<'_, '_> {
                         continue;
                     }
                     let mut set = self.begin_set(SetKind::ConvToRef { lvalue }, Loc::INVALID);
+                    set.enable_if_loc = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
                     set.target = to;
                     set.args.push(*a);
                     for (found, f) in self.conversion_functions_all(a.ty) {
@@ -477,6 +478,7 @@ impl Sema<'_, '_> {
         let kind = if class_dst { SetKind::CopyInit } else { SetKind::ConvToNonClass };
         let opts = if class_dst { opts } else { ref_opts };
         let mut set = self.begin_set(kind, Loc::INVALID);
+        set.enable_if_loc = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
         set.target = target;
         self.build_conversion_set(&mut set, a, target, opts);
         self.order_template_candidates(&mut set);

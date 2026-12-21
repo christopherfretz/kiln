@@ -96,6 +96,20 @@ impl Sema<'_, '_> {
         rhs: Quals,
         lhs: Quals,
     ) -> Selected {
+        self.select_special_at(class, k, rhs, lhs, Loc::INVALID)
+    }
+
+    /// [`Self::select_special`] with an explicit point of instantiation
+    /// `enable_if_loc` for `enable_if` deferred-default checks (`Loc::INVALID`
+    /// uses the class declaration's location).
+    pub(crate) fn select_special_at(
+        &mut self,
+        class: DeclId,
+        k: SpecialKind,
+        rhs: Quals,
+        lhs: Quals,
+        enable_if_loc: Loc,
+    ) -> Selected {
         use SpecialKind as K;
         // G6 (spec/ast.md §18.14.11, WP-5055): before any cached answer.
         self.note_class_read(class);
@@ -129,6 +143,8 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let cty = self.class_type(c);
         let mut set = self.begin_set(SetKind::Normal, Loc::INVALID);
+        set.enable_if_loc =
+            if enable_if_loc.is_valid() { enable_if_loc } else { self.ast.decls.get(c).loc() };
         self.defer_templates(&mut set);
         if k != K::DefaultCtor {
             let vk = if k.is_move() { ValueCategory::XValue } else { ValueCategory::LValue };

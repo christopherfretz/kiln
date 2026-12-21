@@ -12280,8 +12280,24 @@ These refine or replace the text above where they differ; each says why.
          defaults read `(Some, clear)`;
       6. failed default-argument instantiation (`reset_failed_default_arg`):
          restores `(None, set)` and always emits an error diagnostic (even
-         inside SFINAE `decltype` or `requires` per [temp.deduct]/8), so a
-         later use omitting that argument instantiates and reports it again.
+         inside SFINAE `decltype` or `requires` per [temp.deduct]/8, and
+         during `enable_if` checks), so a later use omitting that argument
+         instantiates and reports it again.
+    - *`enable_if` deferred-default instantiation (WP-5494):* during
+      `__attribute__((enable_if(...)))` candidate checking
+      (`Sema::check_enable_if`, mirroring clang's `CheckEnableIf` /
+      `convertArgsForAvailabilityChecks`), arguments are converted in
+      parameter order; on the first failed argument conversion (or missing
+      non-defaulted argument on the strict explicit-object path), checking
+      stops immediately before instantiating any subsequent deferred default,
+      suppresses speculative conversion diagnostics, and disables the
+      candidate by its first `enable_if` attribute. Otherwise, any omitted
+      parameter with a deferred default is instantiated at the call or
+      initialization point of instantiation (recorded separately from
+      `OverloadCandidateSet::loc` where needed), leaving `(Some, set)` on
+      success (even if the candidate subsequently loses overload resolution)
+      or restoring `(None, set)` and disabling the candidate by its first
+      `enable_if` attribute on failure.
     - *Generic-lambda split by closure scope:* a generic lambda's
       call-operator specialization is deferred (`(None, set)` unused,
       `(Some, set)` used, matching clang 19/22) when the closure is written
@@ -12297,16 +12313,14 @@ These refine or replace the text above where they differ; each says why.
       parameter has a deferred default argument that was never materialized:
       no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
       `requires`-expression, constant evaluation, constructor call,
-      inheriting-constructor call, or allocation lookup needed it; or the
-      parameter belongs to an instantiated `CXXDeductionGuide`
-      specialization (whose placeholder default is never evaluated, matching
-      clang 19/22) or an instantiated member function template pattern
-      (`S<int>::m<U>`, whose specializations materialize defaults on use).
-      *Exception (known defect, WP-5494):* an `__attribute__((enable_if(...)))`
-      condition that reads a deferred default does not instantiate it, so the
-      pair stays `(None, set)` with zero errors even though the check needed
-      the value (differs from clang 19/22, which instantiates the deferred
-      default during the `enable_if` check).
+      inheriting-constructor call, allocation lookup, or `enable_if`
+      attribute check needed it (including an `enable_if` candidate rejected
+      by an earlier failed argument conversion before reaching that
+      parameter); or the parameter belongs to an instantiated
+      `CXXDeductionGuide` specialization (whose placeholder default is never
+      evaluated, matching clang 19/22) or an instantiated member function
+      template pattern (`S<int>::m<U>`, whose specializations materialize
+      defaults on use).
     - *Not specified:* cut-short units, units with prior unrelated errors,
       and any other redeclaration/inheritance path not pinned above. Tests:
       `crates/kiln_driver/tests/default_arg_pending.rs`.

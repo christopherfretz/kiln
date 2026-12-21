@@ -191,15 +191,16 @@ impl Sema<'_, '_> {
         oper_fn: bool,
         explicit_obj: bool,
     ) {
+        let loc = if set.enable_if_loc.is_valid() { set.enable_if_loc } else { set.loc };
         let mut args = std::mem::take(&mut set.args);
         match set.object {
             Some(o) if oper_fn => {
                 args.insert(0, o);
-                self.check_enable_if(cand, &args, params, 0, false, set.loc);
+                self.check_enable_if(cand, &args, params, 0, false, loc);
                 args.remove(0);
             }
-            _ if explicit_obj => self.check_enable_if(cand, &args, params, 0, true, set.loc),
-            _ => self.check_enable_if(cand, &args, params, 0, false, set.loc),
+            _ if explicit_obj => self.check_enable_if(cand, &args, params, 0, true, loc),
+            _ => self.check_enable_if(cand, &args, params, 0, false, loc),
         }
         set.args = args;
     }

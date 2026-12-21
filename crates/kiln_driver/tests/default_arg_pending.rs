@@ -910,25 +910,766 @@ fn hunt_7_8_10_11_ctad_inhctor_new_constexpr() {
 }
 
 #[test]
-fn hunt_9_enable_if_deferred_default_known_gap() {
-    // Known defect (WP-5494): an `__attribute__((enable_if(...)))` condition
-    // that reads a deferred default argument does not instantiate it, so the
-    // template candidate is rejected in favour of `f(...)` (`r == 2`) and the
-    // specialization's parameter stays `(None, true)` with 0 errors.
-    // Both clang++-19 and clang++-22 instantiate the deferred default and
-    // choose the template (`r == 1`); tracked and fixed in WP-5494.
+fn hunt_9_enable_if_deferred_default_instantiated() {
+    // WP-5494: an `__attribute__((enable_if(...)))` condition that reads a
+    // deferred default argument instantiates it (matching clang 19/22),
+    // selects the template overload (`r == 1`), and leaves `(Some, true)`
+    // with 0 errors.
     let src = "template <class T>\n\
                constexpr int f(T, int x = 1) __attribute__((enable_if(x == 1, \"\"))) { return x; }\n\
                constexpr int f(...) { return 2; }\n\
                constexpr int r = f(0);\n\
-               static_assert(r == 2);\n";
+               static_assert(r == 1);\n";
     let (errs, msgs, rows) =
-        parse_unit("hunt9-enable-if-known-gap", src, &[], |ast| params_of_named_fn(ast, "f"));
+        parse_unit("hunt9-enable-if-instantiated", src, &[], |ast| params_of_named_fn(ast, "f"));
     assert_eq!(errs, 0, "msgs={msgs:?}");
     assert_eq!(
         spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // Dependent `sizeof(T)` default without fallback.
+    let sizeof_src = "template <class T>\n\
+                      constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"x must be 4\"))) { return x; }\n\
+                      static_assert(f(0) == 4);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-sizeof", sizeof_src, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // Default naming an earlier parameter (`sizeof(a)`, unevaluated).
+    let earlier_param = "template <class T>\n\
+                         constexpr int f(T a, int x = sizeof(a)) __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                         constexpr int f(...) { return 2; }\n\
+                         static_assert(f(0) == 1);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-earlier", earlier_param, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    // Member function of a class template specialization.
+    let cls_member = "template <class T> struct S {\n\
+                        constexpr int m(int x = sizeof(T)) const __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                        constexpr int m(...) const { return 2; }\n\
+                      };\n\
+                      constexpr S<int> s;\n\
+                      static_assert(s.m() == 1);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-member", cls_member, &[], |ast| params_of_named_fn(ast, "m"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, None, Some(SpecKind::ImplicitInstantiation), 0).pair,
+        (true, true)
+    );
+
+    // Explicit specialization inheriting the primary's deferred default.
+    let explicit_spec = "template <class T>\n\
+                         constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"cond\"))) { return 1; }\n\
+                         template <>\n\
+                         constexpr int f<int>(int, int x) __attribute__((enable_if(x == 4, \"cond\"))) { return 10; }\n\
+                         static_assert(f(0) == 10);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-explicit", explicit_spec, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ExplicitSpecialization), None, 1).pair,
+        (true, true)
+    );
+
+    // Second call reuses the already-materialized default.
+    let two_calls = "template <class T>\n\
+                     constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"cond\"))) { return x; }\n\
+                     static_assert(f(0) + f(1) == 8);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-two-calls", two_calls, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+}
+
+#[test]
+fn enable_if_losing_candidate_sfinae_and_unevaluated() {
+    // Candidate that instantiates its default during `enable_if` checking and
+    // then LOSES overload resolution (both via false condition and via a more
+    // specialized template): pair remains `(Some, true)`.
+    let loses_false = "template <class T>\n\
+                       constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 99, \"\"))) { return 1; }\n\
+                       constexpr int f(...) { return 2; }\n\
+                       static_assert(f(0) == 2);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-loses-false", loses_false, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    let loses_better = "template <class T>\n\
+                        constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == sizeof(int*), \"\"))) { return 1; }\n\
+                        template <class T>\n\
+                        constexpr int f(T*) { return 2; }\n\
+                        constexpr int *p = nullptr;\n\
+                        static_assert(f(p) == 2);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-loses-better", loses_better, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    let loser_x: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            !r.is_pattern && r.spec_kind == Some(SpecKind::ImplicitInstantiation) && r.idx == 1
+        })
+        .collect();
+    assert_eq!(loser_x.len(), 1, "rows={rows:?}");
+    assert_eq!(loser_x[0].pair, (true, true));
+
+    // SFINAE trial and unevaluated operands (`decltype`, `noexcept`, `sizeof`).
+    let sfinae = "template <class T>\n\
+                  int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"\"))) { return x; }\n\
+                  template <class T>\n\
+                  auto probe(T t) -> decltype(f(t), typename T::missing{});\n\
+                  int probe(...) { return 0; }\n\
+                  int r = probe(1);\n";
+    let (errs, msgs, rows) =
+        parse_unit("hunt9-sfinae", sfinae, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (true, true)
+    );
+
+    for (tag, use_line) in [
+        ("hunt9-decltype", "using R = decltype(f(1));\n"),
+        ("hunt9-noexcept", "constexpr bool b = noexcept(f(1));\n"),
+        ("hunt9-sizeof-op", "constexpr unsigned long n = sizeof(f(1));\n"),
+    ] {
+        let uneval = format!(
+            "template <class T>\n\
+             int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"\"))) {{ return x; }}\n\
+             {use_line}"
+        );
+        let (errs, msgs, rows) = parse_unit(tag, &uneval, &[], |ast| params_of_named_fn(ast, "f"));
+        assert_eq!(errs, 0, "{tag}: msgs={msgs:?}");
+        assert_eq!(
+            spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+            (true, true),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn enable_if_constructor_init_poi_shapes() {
+    let inst_note_locs = |rep: &FrontEndReport<Vec<ParamRow>>| -> Vec<(u32, u32)> {
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .filter(|n| n.message.contains("in instantiation of default function argument"))
+            .map(|n| {
+                let loc = n.location.as_ref().expect("instantiation note must carry a location");
+                (loc.line, loc.column)
+            })
+            .collect()
+    };
+
+    let hdr = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> struct S {
+  constexpr S(int a, int x = T::old) __attribute__((enable_if(a == 1, \"\"))) {}
+};
+";
+
+    // All 9 constructor initialization shapes + direct-paren, verified against
+    // both clang++-19 and clang++-22.
+    for (tag, body, want_loc) in [
+        ("poi-ctor-1-direct-list", "S<D> s{1};\n", (5, 6)),
+        ("poi-ctor-2-temp-copy", "S<D> s = S<D>(1);\n", (5, 10)),
+        ("poi-ctor-3-return-list", "S<D> h() { return {1}; }\n", (5, 19)),
+        ("poi-ctor-4-agg-nested", "struct Q { S<D> s; }; Q q = {{1}};\n", (5, 30)),
+        ("poi-ctor-5-param-list", "void k(const S<D>&); void m() { k({1}); }\n", (5, 35)),
+        ("poi-ctor-6-copy-list", "S<D> s = {1};\n", (5, 6)),
+        ("poi-ctor-7-agg-elide", "struct Q { S<D> s; }; Q q = {1};\n", (5, 30)),
+        ("poi-ctor-8-param-conv", "void k(const S<D>&); void m() { k(1); }\n", (5, 35)),
+        ("poi-ctor-9-copy-init", "S<D> s = 1;\n", (5, 6)),
+        ("poi-ctor-direct-paren", "S<D> s(1);\n", (5, 6)),
+    ] {
+        let src = format!("{hdr}{body}");
+        let rep =
+            parse_unit_report(tag, &src, &[], |ast| params_of_kind(ast, DeclKind::CXXConstructor));
+        assert_eq!(rep.errors, 0, "{tag}: diags={:?}", rep.diagnostics);
+        assert!(
+            rep.diagnostics.iter().any(|d| d.message.contains("'old' is deprecated")),
+            "{tag}: expected deprecation warning, got {:?}",
+            rep.diagnostics
+        );
+        assert_eq!(inst_note_locs(&rep), vec![want_loc], "{tag}: diags={:?}", rep.diagnostics);
+        let ctors = rep.value.unwrap();
+        assert_eq!(
+            spec_param(&ctors, None, Some(SpecKind::ImplicitInstantiation), 1).pair,
+            (true, true),
+            "{tag}"
+        );
+    }
+
+    // Default initialization `S<D> s;` -> note at `s` (5:6), matching clang 19/22.
+    let def_init = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> struct S {
+  constexpr S(int x = T::old) __attribute__((enable_if(x == 1, \"\"))) {}
+};
+S<D> s;
+";
+    let rep = parse_unit_report("poi-ctor-default-init", def_init, &[], |ast| {
+        params_of_kind(ast, DeclKind::CXXConstructor)
+    });
+    assert_eq!(rep.errors, 0, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(5, 6)], "diags={:?}", rep.diagnostics);
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), None, Some(SpecKind::ImplicitInstantiation), 0).pair,
+        (true, true)
+    );
+}
+
+#[test]
+fn enable_if_function_and_member_poi_shapes() {
+    let inst_note_locs = |rep: &FrontEndReport<Vec<ParamRow>>| -> Vec<(u32, u32)> {
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .filter(|n| n.message.contains("in instantiation of default function argument"))
+            .map(|n| {
+                let loc = n.location.as_ref().expect("instantiation note must carry a location");
+                (loc.line, loc.column)
+            })
+            .collect()
+    };
+
+    // Free function, member of class template spec, member template, explicit-object member.
+    let free_fn = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> int f(int a, int x = T::old) __attribute__((enable_if(a == 1, \"\"))) { return x; }
+int r = f<D>(1);
+";
+    let rep = parse_unit_report("poi-free-fn", free_fn, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(rep.errors, 0, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(3, 9)], "diags={:?}", rep.diagnostics);
+
+    let mem_fn = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> struct S {
+  int f(int a, int x = T::old) __attribute__((enable_if(a == 1, \"\"))) { return x; }
+};
+int r = S<D>().f(1);
+";
+    let rep19 = parse_unit_report("poi-mem-fn-19", mem_fn, &["-fclang-compat=19"], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep19.errors, 0, "diags={:?}", rep19.diagnostics);
+    assert_eq!(inst_note_locs(&rep19), vec![(5, 9)], "diags={:?}", rep19.diagnostics);
+    let rep22 = parse_unit_report("poi-mem-fn-22", mem_fn, &["-fclang-compat=22"], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep22.errors, 0, "diags={:?}", rep22.diagnostics);
+    assert_eq!(inst_note_locs(&rep22), vec![(5, 16)], "diags={:?}", rep22.diagnostics);
+
+    let mem_tmpl = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+struct S {
+  template <class T> int f(int a, int x = T::old) __attribute__((enable_if(a == 1, \"\"))) { return x; }
+};
+int r = S().f<D>(1);
+";
+    let rep = parse_unit_report("poi-mem-tmpl", mem_tmpl, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(rep.errors, 0, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(5, 13)], "diags={:?}", rep.diagnostics);
+
+    let exp_obj = "\
+struct D { [[deprecated]] static constexpr int old = 1; };
+template <class T> struct S {
+  int f(this S, int a, int x = T::old) __attribute__((enable_if(a == 1, \"\"))) { return x; }
+};
+int r = S<D>().f(1);
+";
+    let rep = parse_unit_report("poi-exp-obj", exp_obj, &["-std=c++23"], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep.errors, 0, "diags={:?}", rep.diagnostics);
+    assert_eq!(inst_note_locs(&rep), vec![(5, 16)], "diags={:?}", rep.diagnostics);
+}
+
+#[test]
+fn enable_if_failed_arg_conversion_stops_before_default() {
+    // 1. Strict path (explicit-object member in class template, C++23):
+    //    shifted argument fails to convert to `this C self`, stopping before
+    //    `T::value` is instantiated -> 0 errors, fallback chosen, `(None, true)`.
+    let strict_cls = "\
+template <class T> struct C {
+  int f(this C self, int a, int x = T::value) __attribute__((enable_if(a == 0, \"a\"))) { return x; }
+  long f(...) { return 2; }
+};
+long r = C<int>().f(0);
+static_assert(sizeof(C<int>().f(0)) == sizeof(long));
+";
+    let (errs, msgs, rows) = parse_unit("argconv-strict-cls", strict_cls, &["-std=c++23"], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, None, Some(SpecKind::ImplicitInstantiation), 2).pair,
         (false, true)
     );
+
+    // 2. Strict path (explicit-object member template, C++23).
+    let strict_mft = "\
+struct C {
+  template <class T> int f(this C self, T a, int x = T::value) __attribute__((enable_if(a == 0, \"a\"))) { return x; }
+  long f(...) { return 2; }
+};
+long r = C().f(0);
+static_assert(sizeof(C().f(0)) == sizeof(long));
+";
+    let (errs, msgs, rows) = parse_unit("argconv-strict-mft", strict_mft, &["-std=c++23"], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 2).pair,
+        (false, true)
+    );
+
+    // Strict path where shifted 1st arg converts to `C` but 2nd param has no
+    // arg and no default: stops before 3rd param's ill-formed default.
+    let strict_missing = "\
+template <class T> struct C {
+  int f(this C self, int a, int x = T::value) __attribute__((enable_if(a == 0, \"a\"))) { return x; }
+  long f(...) { return 2; }
+};
+long r = C<int>().f(C<int>{});
+";
+    let (errs, msgs, rows) =
+        parse_unit("argconv-strict-missing", strict_missing, &["-std=c++23"], |ast| {
+            params_of_named_fn(ast, "f")
+        });
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, None, Some(SpecKind::ImplicitInstantiation), 2).pair,
+        (false, true)
+    );
+
+    // 3. Non-strict path (deleted converting constructor, well-formed default):
+    //    conversion of `1` to `P` fails -> stops before instantiating `x`,
+    //    disables candidate -> `f(...)` wins with 0 errors, `(None, true)`.
+    let nonstrict_ok_def = "\
+struct P { P(int) = delete; };
+template <class T> int f(T t, P p, int x = sizeof(T)) __attribute__((enable_if(true, \"\"))) { return 1; }
+long f(...) { return 2; }
+static_assert(sizeof(f(0, 1)) == sizeof(long));
+";
+    let (errs, msgs, rows) = parse_unit("argconv-nonstrict-ok", nonstrict_ok_def, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 2).pair,
+        (false, true)
+    );
+
+    // 4. Non-strict path with ill-formed deferred default `T::nope`:
+    //    stops before instantiating `T::nope` -> 0 errors, `(None, true)`.
+    let nonstrict_bad_def = "\
+struct P { P(int) = delete; };
+template <class T> int f(T t, P p, int x = T::nope) __attribute__((enable_if(true, \"\"))) { return 1; }
+long f(...) { return 2; }
+static_assert(sizeof(f(0, 1)) == sizeof(long));
+";
+    let (errs, msgs, rows) = parse_unit("argconv-nonstrict-bad", nonstrict_bad_def, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(errs, 0, "msgs={msgs:?}");
+    assert_eq!(
+        spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 2).pair,
+        (false, true)
+    );
+}
+
+#[test]
+fn enable_if_failed_default_disables_candidate() {
+    // Single candidate: 2 errors (hard default error + no matching function),
+    // candidate disabled with its `enable_if` message, pair restored to `(None, true)`.
+    let single = "\
+template <class T>
+int f(T a, int x = T::value) __attribute__((enable_if(a == 0, \"a must be 0\"))) { return x; }
+int r = f(0);
+";
+    let rep =
+        parse_unit_report("fail-disables-single", single, &[], |ast| params_of_named_fn(ast, "f"));
+    assert_eq!(rep.errors, 2, "diags={:?}", rep.diagnostics);
+    assert!(
+        rep.diagnostics
+            .iter()
+            .any(|d| d.message.contains("type 'int' cannot be used prior to '::'")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    assert!(
+        rep.diagnostics.iter().any(|d| d.message.contains("no matching function for call to 'f'")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    assert!(
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .any(|n| n.message.contains("candidate disabled: a must be 0")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (false, true)
+    );
+
+    // Fallback overload `long f(...)`: 1 hard default error, fallback wins, `(None, true)`.
+    let with_fallback = "\
+template <class T>
+int f(T a, int x = T::value) __attribute__((enable_if(a == 0, \"a\"))) { return x; }
+long f(...);
+using R = decltype(f(0));
+static_assert(sizeof(R) == sizeof(long));
+";
+    let rep = parse_unit_report("fail-disables-fallback", with_fallback, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep.errors, 1, "diags={:?}", rep.diagnostics);
+    assert!(
+        rep.diagnostics
+            .iter()
+            .any(|d| d.message.contains("type 'int' cannot be used prior to '::'")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (false, true)
+    );
+
+    // Multiple `enable_if` attributes: failure disables by the FIRST attribute.
+    let two_attrs = "\
+template <class T>
+int f(T a, int x = T::value)
+  __attribute__((enable_if(a == 0, \"first attr\")))
+  __attribute__((enable_if(a == 1, \"second attr\"))) { return x; }
+int r = f(0);
+";
+    let rep = parse_unit_report("fail-disables-first-attr", two_attrs, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep.errors, 2, "diags={:?}", rep.diagnostics);
+    assert!(
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .any(|n| n.message.contains("candidate disabled: first attr")),
+        "diags={:?}",
+        rep.diagnostics
+    );
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+        (false, true)
+    );
+}
+
+#[test]
+fn enable_if_failed_default_member_functions() {
+    // Member functions (both single non-overloaded and overloaded with fallback).
+    let mem_single = "\
+template <class T> struct S {
+  int f(int a, int x = T::value) __attribute__((enable_if(a == 0, \"m\"))) { return x; }
+};
+int r = S<int>().f(0);
+";
+    let rep = parse_unit_report("fail-disables-mem-single", mem_single, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    assert_eq!(rep.errors, 1, "diags={:?}", rep.diagnostics);
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), None, Some(SpecKind::ImplicitInstantiation), 1).pair,
+        (false, true)
+    );
+
+    let mem_overloaded = "\
+template <class T> struct S {
+  int f(int a, int x = T::value) __attribute__((enable_if(a == 0, \"m\"))) { return x; }
+  long f(...) { return 2; }
+};
+long r = S<int>().f(0);
+static_assert(sizeof(S<int>().f(0)) == sizeof(long));
+";
+    let rep = parse_unit_report("fail-disables-mem-ovl", mem_overloaded, &[], |ast| {
+        params_of_named_fn(ast, "f")
+    });
+    // Two calls omitting `x`: each re-instantiates and reports the failed default once.
+    assert_eq!(rep.errors, 2, "diags={:?}", rep.diagnostics);
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), None, Some(SpecKind::ImplicitInstantiation), 1).pair,
+        (false, true)
+    );
+}
+
+#[test]
+fn enable_if_is_constructible_no_spurious_constraint_note() {
+    let all_notes = |rep: &FrontEndReport<Vec<ParamRow>>| -> Vec<(u32, u32, String)> {
+        rep.diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .map(|n| {
+                let loc = n.location.as_ref().expect("note location");
+                (loc.line, loc.column, n.message.clone())
+            })
+            .collect()
+    };
+
+    // Direct `__is_constructible(S<int>)`: no spurious constraint-substitution note;
+    // note points at `__is_constructible` (4:20); pair restored to `(None, true)`.
+    let direct = "\
+template <class T> struct S {
+  S(int x = T::nope) __attribute__((enable_if(x == 1, \"\"))) {}
+};
+constexpr bool b = __is_constructible(S<int>);
+";
+    let rep = parse_unit_report("is-ctor-direct", direct, &[], |ast| {
+        params_of_kind(ast, DeclKind::CXXConstructor)
+    });
+    assert_eq!(rep.errors, 1, "diags={:?}", rep.diagnostics);
+    let notes = all_notes(&rep);
+    assert!(
+        !notes.iter().any(|(_, _, m)| m.contains("constraint expression")),
+        "unexpected constraint note: {notes:?}"
+    );
+    assert_eq!(notes.len(), 1, "notes={notes:?}");
+    assert_eq!((notes[0].0, notes[0].1), (4, 20), "notes={notes:?}");
+    assert!(notes[0].2.contains("in instantiation of default function argument"));
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), None, Some(SpecKind::ImplicitInstantiation), 0).pair,
+        (false, true)
+    );
+
+    // Subobject `__is_constructible(A)` where `A` has member `S<int> s;`:
+    // matches clang 19/22 exactly: 1 error, note at `S` (1:27) followed by
+    // implicit default constructor note at `A` (4:8), no constraint note.
+    let subobj = "\
+template <class T> struct S {
+  S(int x = T::nope) __attribute__((enable_if(x == 1, \"\"))) {}
+};
+struct A { S<int> s; };
+constexpr bool b = __is_constructible(A);
+";
+    let rep = parse_unit_report("is-ctor-subobj", subobj, &[], |ast| {
+        params_of_kind(ast, DeclKind::CXXConstructor)
+    });
+    assert_eq!(rep.errors, 1, "diags={:?}", rep.diagnostics);
+    let notes = all_notes(&rep);
+    assert!(
+        !notes.iter().any(|(_, _, m)| m.contains("constraint expression")),
+        "unexpected constraint note: {notes:?}"
+    );
+    assert_eq!(notes.len(), 2, "notes={notes:?}");
+    assert_eq!((notes[0].0, notes[0].1), (1, 27), "notes={notes:?}");
+    assert!(notes[0].2.contains("in instantiation of default function argument"));
+    assert_eq!((notes[1].0, notes[1].1), (4, 8), "notes={notes:?}");
+    assert!(notes[1].2.contains("while declaring the implicit default constructor for 'A'"));
+    assert_eq!(
+        spec_param(&rep.value.unwrap(), None, Some(SpecKind::ImplicitInstantiation), 0).pair,
+        (false, true)
+    );
+}
+
+#[test]
+fn enable_if_written_refs_parity() {
+    // Written-ref rows and keys of a default instantiated via `enable_if`
+    // match the ordinary first-use path with keys ON and OFF and 0 `spec-miss`.
+    let dir = scratch("enable-if-wrefs");
+    let wref_src = "struct Tag { static constexpr int k = 7; };\n\
+                    template <class T>\n\
+                    constexpr int f(T, int x = T::k) __attribute__((enable_if(x == 7, \"cond\"))) { return x; }\n\
+                    constexpr int r = f(Tag{});\n\
+                    static_assert(r == 7);\n";
+    let plain_src = "struct Tag { static constexpr int k = 7; };\n\
+                     template <class T>\n\
+                     constexpr int f(T, int x = T::k) { return x; }\n\
+                     constexpr int r = f(Tag{});\n\
+                     static_assert(r == 7);\n";
+    let wref_path = dir.join("w.cpp");
+    let plain_path = dir.join("p.cpp");
+    std::fs::write(&wref_path, wref_src).unwrap();
+    std::fs::write(&plain_path, plain_src).unwrap();
+    for (tag, extra) in [
+        ("keys-off", &["-fkiln-dump-written-refs"][..]),
+        ("keys-on", &["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"][..]),
+    ] {
+        let run_dump = |path: &std::path::Path| {
+            let mut argv: Vec<String> = vec![
+                "-fsyntax-only".into(),
+                "--target=aarch64-unknown-linux-gnu".into(),
+                "-std=c++20".into(),
+            ];
+            argv.extend(extra.iter().map(|s| (*s).to_owned()));
+            argv.push(path.to_str().unwrap().to_owned());
+            let (code, stdout, stderr) = run_driver(&argv);
+            assert_eq!(code, 0, "{tag} {}:\n{stderr}", path.display());
+            assert!(
+                !stdout.contains("spec-miss"),
+                "{tag} {}: unexpected spec-miss:\n{stdout}",
+                path.display()
+            );
+            stdout
+        };
+        let en_out = run_dump(&wref_path);
+        let pl_out = run_dump(&plain_path);
+        let default_rows = |out: &str| -> Vec<String> {
+            out.lines()
+                .filter(|l| l.contains("spec=f<Tag>") && l.contains("Tag::k"))
+                .map(|l| l.replace("w.cpp", "F.cpp").replace("p.cpp", "F.cpp"))
+                .collect()
+        };
+        let en_rows = default_rows(&en_out);
+        let pl_rows = default_rows(&pl_out);
+        assert!(
+            !en_rows.is_empty(),
+            "{tag}: expected default argument written-ref row for f<Tag>:\n{en_out}"
+        );
+        assert_eq!(
+            en_rows, pl_rows,
+            "{tag}: enable_if default-arg rows should match ordinary call rows"
+        );
+    }
+}
+
+#[test]
+fn enable_if_pch_snapshot() {
+    // PCH snapshot write/check/load with deferred default instantiated via `enable_if`.
+    let pdir = scratch("enable-if-pch");
+    let hdr = "\
+template <class T>
+constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"\"))) { return 1; }
+constexpr int f(...) { return 2; }
+inline int touch_pch() { return f(1, 4); }
+";
+    std::fs::write(pdir.join("p.h"), hdr).unwrap();
+    std::fs::write(pdir.join("used.cpp"), "static_assert(f(0) == 1);\n").unwrap();
+    std::fs::write(pdir.join("unused.cpp"), "static_assert(f(0, 4) == 1);\n").unwrap();
+    let wd = pdir.to_string_lossy().into_owned();
+    let prod: Vec<String> = vec![
+        "-working-directory".into(),
+        wd.clone(),
+        "--target=aarch64-unknown-linux-gnu".into(),
+        "-std=c++20".into(),
+        "-fkiln-pch-snapshot=write".into(),
+        "-v".into(),
+        "-x".into(),
+        "c++-header".into(),
+        "p.h".into(),
+        "-o".into(),
+        "p.pch".into(),
+    ];
+    let (code, _, err) = run_driver(&prod);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("snapshot written"), "{err}");
+    for (file, expect_sizeof) in [("used.cpp", true), ("unused.cpp", false)] {
+        let check: Vec<String> = vec![
+            "-working-directory".into(),
+            wd.clone(),
+            "--target=aarch64-unknown-linux-gnu".into(),
+            "-std=c++20".into(),
+            "-include-pch".into(),
+            "p.pch".into(),
+            "-fkiln-pch-snapshot=check".into(),
+            "-v".into(),
+            "-fsyntax-only".into(),
+            file.into(),
+        ];
+        let (code, _, err) = run_driver(&check);
+        assert_eq!(code, 0, "{file}:\n{err}");
+        assert!(err.contains("snapshot matches; restoring it"), "{file}:\n{err}");
+        let dump: Vec<String> = vec![
+            "-working-directory".into(),
+            wd.clone(),
+            "--target=aarch64-unknown-linux-gnu".into(),
+            "-std=c++20".into(),
+            "-include-pch".into(),
+            "p.pch".into(),
+            "-fkiln-pch-snapshot=load".into(),
+            "-v".into(),
+            "-fsyntax-only".into(),
+            "-fdump-ast".into(),
+            file.into(),
+        ];
+        let (code, out, err) = run_driver(&dump);
+        assert_eq!(code, 0, "{file}:\n{err}");
+        assert_eq!(out.contains("sizeof 'int'"), expect_sizeof, "{file}:\n{out}");
+    }
+}
+
+#[test]
+fn enable_if_module_image() {
+    // C++20 module declaration image with deferred default instantiated via `enable_if`.
+    let mdir = scratch("enable-if-mod");
+    let munit = "\
+export module mo_eif;
+export template <class T>
+constexpr int f(T, int x = sizeof(T)) __attribute__((enable_if(x == 4, \"\"))) { return 1; }
+export constexpr int f(...) { return 2; }
+export inline int touch_mod() { return f(1, 4); }
+";
+    std::fs::write(mdir.join("mo_eif.cppm"), munit).unwrap();
+    std::fs::write(mdir.join("used.cpp"), "import mo_eif;\nstatic_assert(f(0) == 1);\n").unwrap();
+    std::fs::write(mdir.join("unused.cpp"), "import mo_eif;\nstatic_assert(f(0, 4) == 1);\n")
+        .unwrap();
+    let mbuild: Vec<String> = vec![
+        "-working-directory".into(),
+        mdir.to_string_lossy().into_owned(),
+        "--target=aarch64-unknown-linux-gnu".into(),
+        "-std=c++20".into(),
+        "-v".into(),
+        "-fkiln-bmi-image".into(),
+        "--precompile".into(),
+        "-x".into(),
+        "c++-module".into(),
+        "mo_eif.cppm".into(),
+        "-o".into(),
+        "mo_eif.pcm".into(),
+    ];
+    let (code, _, err) = run_driver(&mbuild);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("with a declaration image of "), "{err}");
+    let mod_img = format!("-fmodule-file=mo_eif={}", mdir.join("mo_eif.pcm").to_str().unwrap());
+    for (file, want) in [("used.cpp", true), ("unused.cpp", false)] {
+        let cl: Vec<String> = vec![
+            "-fsyntax-only".into(),
+            "--target=aarch64-unknown-linux-gnu".into(),
+            "-std=c++20".into(),
+            "-fkiln-bmi-image".into(),
+            mod_img.clone(),
+            mdir.join(file).to_str().unwrap().to_owned(),
+        ];
+        let rep = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
+            params_of_named_fn(fe.ast, "f")
+        })
+        .expect("module run_front_end");
+        assert_eq!(rep.errors, 0, "{file}: diags={:?}", rep.diagnostics);
+        assert_eq!(
+            spec_param(&rep.value.unwrap(), Some(SpecKind::ImplicitInstantiation), None, 1).pair,
+            (want, true),
+            "{file}"
+        );
+    }
 }
 
 #[test]

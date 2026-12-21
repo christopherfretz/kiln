@@ -49,49 +49,65 @@ impl Sema<'_, '_> {
         args: &[ExprId],
         style: InitStyle,
     ) -> Selected {
-        self.resolve_ctor_ex(class, args, style, false)
+        self.resolve_ctor_at(class, args, style, Loc::INVALID)
+    }
+
+    /// [`Sema::resolve_ctor`] with an explicit point of instantiation
+    /// `enable_if_loc` for `enable_if` deferred-default checks.
+    pub(crate) fn resolve_ctor_at(
+        &mut self,
+        class: DeclId,
+        args: &[ExprId],
+        style: InitStyle,
+        enable_if_loc: Loc,
+    ) -> Selected {
+        self.resolve_ctor_ex_at(class, args, style, false, enable_if_loc)
     }
 
     /// [`Sema::resolve_ctor`]; `actual_ctor` drops the CWG2327
     /// conversion-function candidates, as for a base subobject or a
     /// delegating constructor's target (clang `RequireActualConstructor`).
-    pub(crate) fn resolve_ctor_ex(
+    pub(crate) fn resolve_ctor_ex_at(
         &mut self,
         class: DeclId,
         args: &[ExprId],
         style: InitStyle,
         actual_ctor: bool,
+        enable_if_loc: Loc,
     ) -> Selected {
-        self.resolve_ctor_opts(class, args, style, actual_ctor, false)
+        self.resolve_ctor_opts_at(class, args, style, actual_ctor, false, enable_if_loc)
     }
 
-    /// [`Sema::resolve_ctor_ex`]; `no_udc` gives the argument no
+    /// [`Sema::resolve_ctor_ex_at`]; `no_udc` gives the argument no
     /// user-defined conversion, for the copy of the temporary in the
     /// second step of a C++11/14 copy-initialization by user-defined
     /// conversion ([over.best.ics]/4 there: "13.3.1.3 when the argument is
     /// the temporary in the second step of a class copy-initialization";
     /// clang's `SuppressUserConversions` for the final copy).
-    pub(crate) fn resolve_ctor_opts(
+    pub(crate) fn resolve_ctor_opts_at(
         &mut self,
         class: DeclId,
         args: &[ExprId],
         style: InitStyle,
         actual_ctor: bool,
         no_udc: bool,
+        enable_if_loc: Loc,
     ) -> Selected {
-        let (set, out) = self.ctor_overload(class, args, style, actual_ctor, no_udc);
+        let (set, out) =
+            self.ctor_overload_at(class, args, style, actual_ctor, no_udc, enable_if_loc);
         self.selected_of(set, out)
     }
 
-    /// The resolved candidate set of [`Sema::resolve_ctor_opts`], kept for
+    /// The resolved candidate set of [`Sema::resolve_ctor_opts_at`], kept for
     /// its notes (the caller ends it).
-    pub(crate) fn ctor_overload(
+    pub(crate) fn ctor_overload_at(
         &mut self,
         class: DeclId,
         args: &[ExprId],
         style: InitStyle,
         actual_ctor: bool,
         no_udc: bool,
+        enable_if_loc: Loc,
     ) -> (OverloadCandidateSet, OvlOutcome) {
         let c = self.class_def(class);
         let loc = args.first().map_or(Loc::INVALID, |&a| self.begin_loc(a));
@@ -125,6 +141,8 @@ impl Sema<'_, '_> {
             (SetKind::Normal, IcsOptions::NONE, true)
         };
         let mut set = self.begin_set(kind, loc);
+        set.enable_if_loc =
+            if enable_if_loc.is_valid() { enable_if_loc } else { self.ast.decls.get(c).loc() };
         // An initialization by constructor (clang `CSK_InitByConstructor`;
         // not one by user-defined conversion) defers its constructor
         // templates (clang 21+).

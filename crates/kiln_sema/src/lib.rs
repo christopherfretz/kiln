@@ -2357,7 +2357,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let inner = self
             .synth
             .last()
-            .map_or(0, |c| self.inst.stack.len().saturating_sub(c.inst_depth))
+            .map_or(0, |c| {
+                self.inst
+                    .stack
+                    .frames
+                    .get(c.inst_depth..)
+                    .map_or(0, |fs| fs.iter().filter(|f| !f.local_trial).count())
+            })
             .min(inst_notes.len());
         let outer = inst_notes.split_off(inner);
         inst_notes.extend(synth_notes);
