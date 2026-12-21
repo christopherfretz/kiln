@@ -2854,3 +2854,141 @@ long r = f(D());
         }
     }
 }
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins four ADL enable_if default-arg variants across compat 19/22"
+)]
+fn enable_if_adl_default_arg_selection_and_ir_parity() {
+    // Reduced from real code (WP-5494): an `enable_if` condition reads a
+    // deferred default whose `sizeof(fresh(T{}))` changes under ADL from
+    // `M::fresh(long)` (size 1, enabling the template) to `::fresh(int)`
+    // (size 4, disabling the template in favor of `M::f(...)`). Pin both
+    // dependent and plain return types at compat 19 and 22 for:
+    // (a) selected callee of `M::f(PM{})` in written-refs and emitted LLVM IR,
+    // (b) instantiated default's `fresh` written-refs row (including when the
+    //     template candidate ends disabled), and
+    // (c) `(Some, true)` on specialization parameter `x`.
+    let variants = [
+        (
+            "dep-ret",
+            "template<class T> struct id { using type = int; };\n\
+             template<class T> typename id<T>::type f(T, int x = sizeof(fresh(T{})))\n\
+                 __attribute__((enable_if(x == 1, \"\"))) { return 1; }\n",
+            "M::f@8:12",
+            "_ZN1M1fI2PMEEUa9enable_ifIXeqfL0p0_Li1EEENS_2idIT_E4typeES3_i",
+        ),
+        (
+            "plain-ret",
+            "template<class T> int f(T, int x = sizeof(fresh(T{})))\n\
+                 __attribute__((enable_if(x == 1, \"\"))) { return 1; }\n",
+            "M::f@7:12",
+            "_ZN1M1fI2PMEEUa9enable_ifIXeqfL0p0_Li1EEEiT_i",
+        ),
+    ];
+
+    for (vtag, fn_decl, fallback_loc, mangled_tmpl) in variants {
+        for (with_global_fresh, mtag) in [(false, "local-fresh"), (true, "adl-fresh")] {
+            let decl = if with_global_fresh {
+                "extern \"C\" int fresh(int x) { return x; }\n"
+            } else {
+                "extern \"C\" int old(int x) { return x; }\n"
+            };
+            let src = format!(
+                "{decl}\
+                 struct PM {{ operator int() const {{ return 0; }} }};\n\
+                 namespace M {{\n\
+                   char fresh(long) {{ return 0; }}\n\
+                   {fn_decl}\
+                   inline int f(...) {{ return 2; }}\n\
+                 }}\n\
+                 int use() {{ return M::f(PM{{}}); }}\n"
+            );
+            for compat in [19u32, 22u32] {
+                let tag = format!("adl-enable-if-{vtag}-{mtag}-c{compat}");
+                let compat_flag = format!("-fclang-compat={compat}");
+                let dir = scratch(&tag);
+                let path = dir.join("t.cpp");
+                std::fs::write(&path, &src).unwrap();
+                let path_s = path.to_str().unwrap().to_owned();
+
+                // (a) written-refs callee + (b) default-arg `fresh` row + (c) pair on `x`.
+                let mut opts = FrontEndOptions::default();
+                opts.written_refs = true;
+                opts.written_ref_keys = true;
+                let cl = vec![
+                    "-fsyntax-only".into(),
+                    "--target=aarch64-unknown-linux-gnu".into(),
+                    "-std=c++20".into(),
+                    compat_flag.clone(),
+                    path_s.clone(),
+                ];
+                let rep = run_front_end("kiln++", &cl, opts, |fe| {
+                    let dump = fe.ast.written_refs.dump(fe.ast, fe.sm, fe.main_file);
+                    let rows = params_of_named_fn(fe.ast, "f");
+                    (dump, rows)
+                })
+                .expect("run_front_end");
+                assert_eq!(rep.errors, 0, "{tag}: diags={:?}", rep.diagnostics);
+                let (dump, rows) = rep.value.expect("complete unit");
+
+                let p = spec_param(&rows, Some(SpecKind::ImplicitInstantiation), None, 1);
+                assert_eq!(p.name, "x", "{tag}");
+                assert_eq!(p.pair, (true, true), "{tag}: x must be materialized (Some, true)");
+
+                if with_global_fresh {
+                    assert!(
+                        dump.lines().any(|l| {
+                            l.contains("expr  'f' -> ")
+                                && l.contains(fallback_loc)
+                                && !l.contains("M::f<PM>")
+                        }),
+                        "{tag}: expected fallback `{fallback_loc}` in dump:\n{dump}"
+                    );
+                    assert!(
+                        dump.lines().any(|l| {
+                            l.contains("expr  'fresh' -> fresh@1:16 spec=M::f<PM>@")
+                                && l.contains("how=adl")
+                                && l.contains("routes=adl-ns(::->fresh@1:16)")
+                        }),
+                        "{tag}: expected ADL `::fresh` default-arg row in dump:\n{dump}"
+                    );
+                } else {
+                    assert!(
+                        dump.lines().any(|l| {
+                            l.contains("expr  'f' -> M::f<PM>@") && l.contains("in=use@")
+                        }),
+                        "{tag}: expected template `M::f<PM>` in dump:\n{dump}"
+                    );
+                    assert!(
+                        dump.lines().any(|l| {
+                            l.contains("expr  'fresh' -> M::fresh@4:6 spec=M::f<PM>@")
+                                && l.contains("routes=ord(M@3:11->M::fresh@4:6)")
+                        }),
+                        "{tag}: expected `M::fresh` default-arg row in dump:\n{dump}"
+                    );
+                }
+
+                // (a) LLVM IR call target in `use()`.
+                let ir_args = vec![
+                    "--target=aarch64-unknown-linux-gnu".into(),
+                    "-std=c++20".into(),
+                    compat_flag,
+                    "-S".into(),
+                    "-emit-llvm".into(),
+                    "-o".into(),
+                    "-".into(),
+                    path_s,
+                ];
+                let (code, ir, stderr) = run_driver(&ir_args);
+                assert_eq!(code, 0, "{tag}: IR emit failed: {stderr}");
+                let expected_callee = if with_global_fresh { "@_ZN1M1fEz" } else { mangled_tmpl };
+                assert!(
+                    ir.contains(expected_callee),
+                    "{tag}: expected IR call to `{expected_callee}`:\n{ir}"
+                );
+            }
+        }
+    }
+}
