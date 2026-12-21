@@ -3170,14 +3170,13 @@ fn wp5507_bmi_carry_property_across_export_and_reference_shapes() {
                     // Only non-specialization patterns / non-template constructors (like `ExplS(...)`,
                     // `vt` primary pattern, `AmbCls` primary/partial patterns) may be unmarked;
                     // any specialization of vt, AmbCls, or ExplS's template ctor must be marked.
-                    let is_failed_spec = match n.kind() {
-                        DeclKind::Var => ast.spec_info(d).is_some(),
-                        DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                            ast.spec_info(d).is_some()
-                        }
-                        DeclKind::CXXConstructor => ast.spec_info(d).is_some(),
-                        _ => false,
-                    };
+                    let is_failed_spec = matches!(
+                        n.kind(),
+                        DeclKind::Var
+                            | DeclKind::CXXRecord
+                            | DeclKind::ClassTemplateSpecialization
+                            | DeclKind::CXXConstructor
+                    ) && ast.spec_info(d).is_some();
                     assert!(
                         !is_failed_spec,
                         "{tag}: unmarked failed specialization {d:?} ({:?}) leaked into consumer",
