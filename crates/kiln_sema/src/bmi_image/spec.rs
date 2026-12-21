@@ -445,7 +445,8 @@ impl Writer<'_, '_, '_> {
                 m.instantiated_from
             }
             None if ast.decls.get(class).kind() == DeclKind::CXXRecord
-                && ast.spec_info(ast.first(class)).is_some() =>
+                && ast.spec_info(ast.first(class)).is_some()
+                && ast.closure_lambda(d).is_none() =>
             {
                 match ast.templates.instantiated_from_map(d) {
                     Some(p) => p,
@@ -1011,5 +1012,68 @@ fn tname_form(n: TemplateName) -> &'static str {
         }
         TemplateName::Using { .. } => "a template named through a using-declaration",
         _ => "a template named through a qualifier or parameter",
+    }
+}
+
+#[cfg(test)]
+mod closure_member_rec_tests {
+    use std::sync::Arc;
+
+    use kiln_ast::Ast;
+    use kiln_ast::builder::DeclHead;
+    use kiln_ast::decl::{DeclFlags, DeclKind, TagKind};
+    use kiln_ast::ids::ArgListId;
+    use kiln_ast::lambda::LambdaData;
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::TypeContext;
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    use super::super::Writer;
+    use crate::Sema;
+    use crate::target::{Arch, Target};
+
+    #[test]
+    fn closure_in_class_spec_is_not_member_rec() {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("m.cppm", "export module m;\n".to_owned()).unwrap();
+        let loc = sm.loc(file, 0);
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let target = Target::for_arch(Arch::AArch64);
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &engine, target);
+        let tu = s.ast.tu;
+
+        let c_sym = s.ast.symbols().intern("C");
+        let pat_c = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(c_sym), loc),
+            TagKind::Struct,
+            None,
+        );
+        let plist = s.ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+        let tmpl = s.ast.builder().template_decl(DeclKind::ClassTemplate, pat_c, plist, None);
+        let spec_c =
+            s.ast.builder().class_spec(tmpl, ArgListId::EMPTY, ArgListId::EMPTY, TagKind::Struct);
+
+        let pat_cls = s.ast.builder().closure_record(
+            DeclHead::new(pat_c, DeclName::EMPTY, loc).flags(DeclFlags::IMPLICIT),
+            false,
+        );
+        let plid = s.ast.exprs.lambdas.push(LambdaData::new(pat_cls, loc));
+        s.ast.decls.set_closure(pat_cls, plid);
+
+        let inst_cls = s.ast.builder().closure_record(
+            DeclHead::new(spec_c, DeclName::EMPTY, loc).flags(DeclFlags::IMPLICIT),
+            true,
+        );
+        let ilid = s.ast.exprs.lambdas.push(LambdaData::new(inst_cls, loc));
+        s.ast.decls.set_closure(inst_cls, ilid);
+        s.ast.templates.set_instantiated_from(inst_cls, pat_cls);
+
+        let mut w = Writer::new(&s, file, false).unwrap();
+        assert_eq!(w.member_rec(inst_cls), Ok(None));
     }
 }

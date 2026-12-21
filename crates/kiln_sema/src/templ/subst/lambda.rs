@@ -143,12 +143,14 @@ impl Substituter<'_, '_, '_> {
         // Mapped before the declarator, where they are in scope (P2036).
         let caps = self.sema.ast.exprs.lambdas.get(lambda).captures.clone();
         let mut news = caps.iter().filter(|c| c.init).filter_map(|c| c.var);
+        let mut init_var_links = Vec::new();
         for (v, n) in init_vars {
             let vars: Vec<kiln_ast::DeclId> = news.by_ref().take(n.unwrap_or(1)).collect();
             match n {
                 Some(_) => {
                     for &x in &vars {
                         self.sema.note_verified_inst_pattern(x, v);
+                        init_var_links.push((x, v));
                     }
                     let l = self.sema.ast.lists.push(&vars);
                     self.locals.insert(v, DeclOrPack::Pack(l));
@@ -156,6 +158,7 @@ impl Substituter<'_, '_, '_> {
                 None => {
                     if let Some(&x) = vars.first() {
                         self.sema.note_verified_inst_pattern(x, v);
+                        init_var_links.push((x, v));
                         self.locals.insert(v, DeclOrPack::Decl(x));
                     }
                 }
@@ -274,7 +277,132 @@ impl Substituter<'_, '_, '_> {
             return Err(SubstFail);
         }
         self.finish_leading_expr(data.lbracket, rbrace);
-        Ok(self.sema.act_on_lambda_end(lambda, b, rbrace))
+        let expr = self.sema.act_on_lambda_end(lambda, b, rbrace);
+        self.link_closure_patterns(
+            &data,
+            call_op,
+            head.map(|h| h.0),
+            lambda,
+            closure,
+            new_op,
+            &init_var_links,
+        );
+        Ok(expr)
+    }
+
+    /// Records pattern-origin links (`Ast::instantiated_from`, spec/ast.md
+    /// §8.2) for a substituted closure type and its members in the sparse
+    /// map, leaving `TemplLink` unchanged so closure members are never
+    /// treated as class-template member specializations.
+    #[allow(clippy::too_many_arguments, reason = "pattern and rebuilt lambda parts")]
+    fn link_closure_patterns(
+        &mut self,
+        pat_data: &kiln_ast::lambda::LambdaData,
+        pat_op: kiln_ast::DeclId,
+        pat_op_tmpl: Option<kiln_ast::DeclId>,
+        new_lambda: LambdaId,
+        new_closure: kiln_ast::DeclId,
+        new_op: kiln_ast::DeclId,
+        init_var_links: &[(kiln_ast::DeclId, kiln_ast::DeclId)],
+    ) {
+        if new_closure == pat_data.closure {
+            return;
+        }
+        self.sema.ast.templates.set_instantiated_from(new_closure, pat_data.closure);
+        if new_op != pat_op {
+            self.sema.ast.templates.set_instantiated_from(new_op, pat_op);
+        }
+        if let (Some(pt), Some(nt)) = (pat_op_tmpl, self.sema.ast.described_template(new_op))
+            && nt != pt
+        {
+            self.sema.ast.templates.set_instantiated_from(nt, pt);
+        }
+        let closure_conv = |ast: &kiln_ast::Ast, r: kiln_ast::DeclId| {
+            ast.members(ast.first(r)).find_map(|m| match ast.decls.get(m).kind() {
+                DeclKind::CXXConversion => Some((m, None)),
+                DeclKind::FunctionTemplate => {
+                    let p = ast.template_info(m)?.pattern?;
+                    (ast.decls.get(p).kind() == DeclKind::CXXConversion).then_some((p, Some(m)))
+                }
+                _ => None,
+            })
+        };
+        if let (Some((pc, pct)), Some((nc, nct))) = (
+            closure_conv(&self.sema.ast, pat_data.closure),
+            closure_conv(&self.sema.ast, new_closure),
+        ) {
+            if nc != pc {
+                self.sema.ast.templates.set_instantiated_from(nc, pc);
+            }
+            if let (Some(pt), Some(nt)) = (pct, nct)
+                && nt != pt
+            {
+                self.sema.ast.templates.set_instantiated_from(nt, pt);
+            }
+        }
+        if let (Some(pi), Some(ni)) = (
+            self.sema.ast.closure_invoker(pat_data.closure),
+            self.sema.ast.closure_invoker(new_closure),
+        ) {
+            if ni != pi {
+                self.sema.ast.templates.set_instantiated_from(ni, pi);
+            }
+            if let (Some(pt), Some(nt)) =
+                (self.sema.ast.described_template(pi), self.sema.ast.described_template(ni))
+                && nt != pt
+            {
+                self.sema.ast.templates.set_instantiated_from(nt, pt);
+            }
+        }
+        for &(nx, pv) in init_var_links {
+            if nx != pv {
+                self.sema.ast.templates.set_instantiated_from(nx, pv);
+            }
+        }
+        let new_caps = self.sema.ast.exprs.lambdas.get(new_lambda).captures.clone();
+        for c in &new_caps {
+            let Some(nf) = c.field else { continue };
+            let pat_cap = match c.kind {
+                kiln_ast::lambda::CaptureKind::This | kiln_ast::lambda::CaptureKind::StarThis => {
+                    pat_data.this_capture()
+                }
+                _ if c.init => c.var.and_then(|nv| {
+                    let &(_, pv) = init_var_links.iter().find(|&&(x, _)| x == nv)?;
+                    pat_data.captures.iter().find(|pc| pc.init && pc.var == Some(pv))
+                }),
+                _ => c.var.and_then(|nv| {
+                    pat_data.captures.iter().find(|pc| {
+                        !pc.init && pc.var.is_some_and(|pv| self.capture_var_matches(pv, nv))
+                    })
+                }),
+            };
+            if let Some(pf) = pat_cap.and_then(|pc| pc.field)
+                && nf != pf
+            {
+                self.sema.ast.templates.set_instantiated_from(nf, pf);
+            }
+        }
+    }
+
+    /// Whether instantiated captured variable `nv` came from pattern captured
+    /// variable `pv` (directly, through `self.locals` including expanded
+    /// parameter packs, or through `Ast::instantiated_from`).
+    fn capture_var_matches(&self, pv: kiln_ast::DeclId, nv: kiln_ast::DeclId) -> bool {
+        if pv == nv {
+            return true;
+        }
+        match self.locals.get(&pv) {
+            Some(&DeclOrPack::Decl(v)) if v == nv => return true,
+            Some(&DeclOrPack::Pack(l))
+                if self.sema.ast.lists.iter::<kiln_ast::DeclId>(l).any(|v| v == nv) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        let ast = &self.sema.ast;
+        ast.instantiated_from(nv) == Some(pv)
+            || ast.instantiated_from(ast.first(nv)).map(|p| ast.first(p)) == Some(ast.first(pv))
     }
 
     /// The explicit captures of the pattern into `intro`; the

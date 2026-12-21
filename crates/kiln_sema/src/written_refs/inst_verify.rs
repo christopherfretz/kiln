@@ -601,7 +601,9 @@ impl Sema<'_, '_> {
                         {
                             specs.push(s);
                         }
-                    } else if self.ast.instantiated_from(d).is_none() {
+                    } else if self.ast.instantiated_from(d).is_none()
+                        || self.lambda_of_call_op(d).is_some()
+                    {
                         *non_recording_only = true;
                     }
                     return Some(pat);
@@ -736,11 +738,13 @@ impl Sema<'_, '_> {
                     }
                     return Some((ast.first(cur), first_record));
                 }
-                DeclKind::CXXRecord => {
+                DeclKind::CXXRecord if ast.closure_lambda(cur).is_none() => {
                     // An unnamed member class (an anonymous union or struct,
                     // or `struct { .. } m;`) is instantiated with its
                     // enclosing class (`unnamed_member_class`), so its
-                    // members' rows are keyed by that enclosing class.
+                    // members' rows are keyed by that enclosing class. A
+                    // closure type is unnamed too, but its members' rows
+                    // belong to the enclosing instantiation, not the closure.
                     let unnamed = ast.decls.get(cur).name().is_empty();
                     match first_record {
                         None if ast.instantiated_from(cur).is_some() => {
@@ -2633,5 +2637,87 @@ mod tests {
         );
         set_from(&mut s, spec_primary_only_empty, partial, partial_no_pack);
         assert!(s.collect_spec_empty_packs(&[spec_primary_only_empty]).is_empty());
+    }
+
+    #[test]
+    fn closure_nonrecording_and_spec_owner_guards() {
+        use kiln_ast::decl::{DeclFlags, DeclKind, FnSpec};
+        use kiln_ast::lambda::LambdaData;
+        use kiln_ast::names::OverloadedOperator;
+
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", "int x;\n".to_owned()).unwrap();
+        let loc = sm.loc(file, 0);
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let target = Target::for_arch(Arch::AArch64);
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &engine, target);
+        s.ast.written_refs.set_on(true);
+        s.set_verify_written_refs(true);
+        let tu = s.ast.tu;
+
+        let c_sym = s.ast.symbols().intern("C");
+        let pat_c = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(c_sym), loc),
+            TagKind::Struct,
+            None,
+        );
+        let plist = s.ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+        let tmpl = s.ast.builder().template_decl(DeclKind::ClassTemplate, pat_c, plist, None);
+        let spec_c =
+            s.ast.builder().class_spec(tmpl, ArgListId::EMPTY, ArgListId::EMPTY, TagKind::Struct);
+        if let Some((i, _)) = s.ast.spec_info(spec_c) {
+            s.ast.templates.update_spec(i, |info| info.from = pat_c);
+        }
+
+        let fn_ty = s.ast.types.function(QualType::INT, &[], FuncInfo::default(), ExcSpec::None);
+        let make_closure = |s: &mut Sema<'_, '_>, ctx| {
+            let cls = s.ast.builder().closure_record(
+                DeclHead::new(ctx, DeclName::EMPTY, loc).flags(DeclFlags::IMPLICIT),
+                true,
+            );
+            let lid = s.ast.exprs.lambdas.push(LambdaData::new(cls, loc));
+            s.ast.decls.set_closure(cls, lid);
+            let op = s.ast.builder().function(
+                DeclHead::new(cls, DeclName::operator(OverloadedOperator::Call), loc),
+                DeclKind::CXXMethod,
+                fn_ty,
+                FnSpec::new().with_inline(true),
+                None,
+            );
+            s.ast.exprs.lambdas.get_mut(lid).call_op = Some(op);
+            let field = s.ast.builder().field(
+                DeclHead::new(cls, DeclName::EMPTY, loc).flags(DeclFlags::IMPLICIT),
+                QualType::INT,
+                None,
+                0,
+            );
+            (cls, op, field)
+        };
+
+        let (pat_cls, pat_op, pat_field) = make_closure(&mut s, pat_c);
+        let (inst_cls, inst_op, inst_field) = make_closure(&mut s, spec_c);
+        s.ast.templates.set_instantiated_from(inst_cls, pat_cls);
+        s.ast.templates.set_instantiated_from(inst_op, pat_op);
+        s.ast.templates.set_instantiated_from(inst_field, pat_field);
+
+        // A call operator recorded in a non-recording frame (`written_spec_key() == None`)
+        // must still return `None` from `written_pattern_and_specs_for`.
+        s.note_verified_inst_pattern(inst_op, pat_op);
+        assert_eq!(
+            s.written_pattern_and_specs_for(inst_op),
+            None,
+            "non-recording lambda call_op must return None"
+        );
+
+        // `inst_spec_owner` walking up from a closure capture field inside
+        // a class template specialization must attribute the owner to `spec_c`, NOT `inst_cls`.
+        assert_eq!(
+            s.inst_spec_owner(inst_field, pat_field, inst_cls),
+            Some((spec_c, None)),
+            "closure must not be misclassified as an unnamed member class in inst_spec_owner"
+        );
     }
 }

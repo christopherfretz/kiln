@@ -952,7 +952,21 @@ impl Sema<'_, '_> {
     /// when `d`'s return type is deduced (or was not a placeholder),
     /// `false` if it remains undeduced.
     pub(crate) fn try_deduce_return_type(&mut self, d: DeclId, loc: Loc) -> bool {
+        // A non-generic closure's call operator is substituted eagerly inside
+        // `Substituter::lambda_expr` (together with its return-type deduction)
+        // in the enclosing instantiation/key scope — never as an on-demand
+        // function body instantiation — even though its `instantiated_from`
+        // points to the pattern closure's call operator. A generic lambda's
+        // call operator specialization has `spec_info(d).is_some()` and still
+        // deduces on demand.
+        let is_non_generic_closure_member = |s: &Self, decl: DeclId| {
+            s.ast.spec_info(decl).is_none()
+                && s.ast.decls.get(decl).ctx().is_some_and(|c| s.ast.closure_lambda(c).is_some())
+        };
         let pat_has_placeholder = |s: &Self, decl: DeclId| {
+            if is_non_generic_closure_member(s, decl) {
+                return None;
+            }
             let pat = s.ast.instantiated_from(decl)?;
             let pty = s.ast.decls.get(pat).ty()?;
             let pret = s.ast.types.proto(pty).map(kiln_ast::types::FuncProto::ret)?;
@@ -977,6 +991,7 @@ impl Sema<'_, '_> {
             // in its pattern that was already deduced earlier in the TU, this
             // use still depends on `d`'s definition for return-type deduction.
             if self.inst.anon_window.tracking
+                && !is_non_generic_closure_member(self, d)
                 && let Some(pat) = self.ast.instantiated_from(d)
                 && let Some(pty) = self.ast.decls.get(pat).ty()
                 && let Some(pret) = self.ast.types.proto(pty).map(kiln_ast::types::FuncProto::ret)
@@ -986,7 +1001,7 @@ impl Sema<'_, '_> {
             }
             return true;
         }
-        if self.ast.instantiated_from(d).is_some() {
+        if !is_non_generic_closure_member(self, d) && self.ast.instantiated_from(d).is_some() {
             self.instantiate_function_definition(d, loc);
             if undeduced(self).is_none() {
                 return true;

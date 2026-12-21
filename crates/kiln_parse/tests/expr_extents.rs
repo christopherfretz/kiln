@@ -2927,15 +2927,13 @@ fn known_gap_wp5465(
 /// body (every specialization of a generic lambda's too) has, for every
 /// expression and statement, the written extent of its pattern node (of an
 /// expanded element, its pattern operand's; of a fold's combination, the
-/// §21.2 fold extent), and (with `odr_uses`) `pattern_end` of its call
-/// operator is the written closure's. A pattern node with no instantiated
-/// node is one [`PackRule`] allows, listed in [`LambdaCase::lost`].
-/// Returns the lambdas by the line and column of their `[`.
+/// §21.2 fold extent), and `pattern_end` of its call operator is the
+/// written closure's (both with and without `odr_uses`). A pattern node
+/// with no instantiated node is one [`PackRule`] allows, listed in
+/// [`LambdaCase::lost`]. Returns the lambdas by the line and column of
+/// their `[`.
 #[allow(clippy::too_many_lines, reason = "one check per clause of the contract")]
-fn check_lambda_bodies(
-    p: &Parsed,
-    odr_uses: bool,
-) -> std::collections::BTreeMap<(u32, u32), LambdaCase> {
+fn check_lambda_bodies(p: &Parsed) -> std::collections::BTreeMap<(u32, u32), LambdaCase> {
     use kiln_ast::expr::ExprKind;
     use kiln_ast::ids::LambdaId;
     use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -2992,6 +2990,8 @@ fn check_lambda_bodies(
             .filter_map(|&l| ast.exprs.lambdas.get(l).call_op)
             .map(|op| ast.first(op))
             .collect();
+        let group_closures: Vec<_> =
+            ls.iter().map(|&l| ast.first(ast.exprs.lambdas.get(l).closure)).collect();
         // The written closure's call operator ends every chain: its own is
         // empty.
         let pat_chain = kiln_ast::odr_uses::pattern_chain(ast, ast.first(pat_op));
@@ -3019,22 +3019,34 @@ fn check_lambda_bodies(
             assert_ne!(lambda, pat_lambda, "{label}: a lambda-expression is rebuilt");
             assert_eq!(tree.get(lambda), tree.get(pat_lambda), "{label}: lambda extent");
             assert_eq!(text_of(lambda), text_of(pat_lambda), "{label}: lambda text");
-            // From the instantiated closure's call operator to the written
-            // closure's: no `instantiated_from` link. With odr-use
-            // recording, `pattern_step` goes back one rebuild level and
-            // `pattern_end` (the last entry of `pattern_chain`) is the
-            // written closure's call operator, however many rebuilds lie
+            // Every rebuilt closure and its call operator carry an
+            // `instantiated_from` link back one rebuild level within this
+            // lambda's group, so `pattern_step` / `pattern_chain` /
+            // `pattern_end` reach the written closure's call operator both
+            // with and without odr-use recording, however many rebuilds lie
             // between (a lambda in a generic lambda is rebuilt in the
             // rebuilt call operator template, then in its specialization).
-            assert_eq!(ast.instantiated_from(op), None, "{label}: call operator link");
-            assert_eq!(ast.instantiated_from(data.closure), None, "{label}: closure link");
+            let op_origin = ast.instantiated_from(op).unwrap_or_else(|| {
+                panic!("{label}: rebuilt call operator missing instantiated_from link")
+            });
+            assert!(
+                group_ops.contains(&ast.first(op_origin)),
+                "{label}: call operator link {op_origin:?} leaves {group_ops:?}"
+            );
+            let closure_origin = ast.instantiated_from(data.closure).unwrap_or_else(|| {
+                panic!("{label}: rebuilt closure missing instantiated_from link")
+            });
+            assert!(
+                group_closures.contains(&ast.first(closure_origin)),
+                "{label}: closure link {closure_origin:?} leaves {group_closures:?}"
+            );
             for (f, body) in call_op_bodies(ast, l) {
                 // The bodies of all the rebuilt closures of this `[`.
                 let at = format!("{label} body {}", bodies.len());
                 let f1 = ast.first(f);
                 let chain = kiln_ast::odr_uses::pattern_chain(ast, f1);
                 let end = kiln_ast::odr_uses::pattern_end(ast, f1);
-                if odr_uses && end != ast.first(pat_op) {
+                if end != ast.first(pat_op) {
                     problems.push(format!(
                         "{at}: pattern_end {end:?} is not the written call operator {:?} \
                          (chain {chain:?})",
@@ -3047,11 +3059,6 @@ fn check_lambda_bodies(
                     problems.push(format!(
                         "{at}: chain {chain:?} leaves the call operators {group_ops:?}"
                     ));
-                }
-                // Without odr-use recording, a chain is a specialization's
-                // link to its call operator template only.
-                if !odr_uses && chain.len() != usize::from(f != op) {
-                    problems.push(format!("{at}: chain {chain:?} without odr-use recording"));
                 }
                 chains.push(chain.len());
                 let mut body_lost = Vec::new();
@@ -3167,37 +3174,32 @@ fn assert_lambda_node(
 
 /// Pins the `pattern_chain` length of each instantiated call operator body
 /// of [`LAMBDA_BODIES`], by `[`, and how many `LambdaData`s share a `[`.
-fn assert_lambda_chains(
-    name: &str,
-    odr_uses: bool,
-    lambdas: &std::collections::BTreeMap<(u32, u32), LambdaCase>,
-) {
+fn assert_lambda_chains(name: &str, lambdas: &std::collections::BTreeMap<(u32, u32), LambdaCase>) {
     // The `pattern_chain` length of each instantiated call operator
-    // body, by `[`: with odr-use recording, one per rebuild level (a
-    // generic lambda's specialization one more than its template);
-    // without it, only a specialization's link to its template.
-    let gen_chains = if odr_uses { [1, 2] } else { [0, 1] };
-    let one = usize::from(odr_uses);
+    // body, by `[`: one per rebuild level (a generic lambda's
+    // specialization one more than its template), both with and
+    // without odr-use recording.
+    let gen_chains = [1, 2];
     let want_chains: &[((u32, u32), Vec<usize>)] = &[
-        ((5, 47), vec![one]),
+        ((5, 47), vec![1]),
         ((7, 55), gen_chains.to_vec()),
-        ((11, 15), vec![one]),
-        ((15, 15), vec![one]),
-        ((15, 41), vec![one]),
-        ((19, 36), vec![one]),
+        ((11, 15), vec![1]),
+        ((15, 15), vec![1]),
+        ((15, 41), vec![1]),
+        ((19, 36), vec![1]),
         ((24, 17), vec![]),
-        ((26, 17), vec![one]),
-        ((31, 24), vec![one]),
+        ((26, 17), vec![1]),
+        ((31, 24), vec![1]),
         // `p_gg`: the outer generic lambda, then the lambda in it,
         // rebuilt in the rebuilt call operator template (one level),
         // then in its specialization `operator()<int, int>` (two
         // levels; its own specialization three).
         ((35, 15), gen_chains.to_vec()),
-        ((35, 43), if odr_uses { vec![1, 2, 3] } else { vec![0, 0, 1] }),
+        ((35, 43), vec![1, 2, 3]),
         // `p_ggg`: one level deeper.
         ((39, 15), gen_chains.to_vec()),
-        ((40, 12), if odr_uses { vec![1, 2, 3] } else { vec![0, 0, 1] }),
-        ((40, 40), if odr_uses { vec![1, 2, 3, 4] } else { vec![0, 0, 0, 1] }),
+        ((40, 12), vec![1, 2, 3]),
+        ((40, 40), vec![1, 2, 3, 4]),
     ];
     let got: Vec<_> = lambdas.iter().map(|(&k, c)| (k, c.chains.clone())).collect();
     assert_eq!(got, want_chains, "{name}: pattern_chain lengths by `[`");
@@ -3224,13 +3226,13 @@ fn instantiated_lambda_bodies_keep_pattern_written_extents() {
     for (name, opts) in configs {
         let p = parse_src_with(LAMBDA_BODIES, &opts);
         let ast = &p.tu.ast;
-        let lambdas = check_lambda_bodies(&p, opts.odr_uses);
+        let lambdas = check_lambda_bodies(&p);
         let at = |line: u32, col: u32| -> &[LambdaBodyNodes] {
             let case = &lambdas[&(line, col)];
             assert!(case.ids.len() >= 2, "{name}: the lambda at {line}:{col} is not rebuilt");
             &case.bodies
         };
-        assert_lambda_chains(name, opts.odr_uses, &lambdas);
+        assert_lambda_chains(name, &lambdas);
         // The lambdas of a `[` are allocated in the same order whatever
         // the options: the written one (the end of every chain) first.
         // Nothing of a lambda body without packs or branches is lost, and
@@ -3508,12 +3510,11 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
         for (n, uses) in PACK_LAMBDA_USES {
             let name = format!("{name} n={n}");
             let p = parse_src_with(&format!("{PACK_LAMBDA_TEMPLATES}{uses}"), &opts);
-            let lambdas = check_lambda_bodies(&p, opts.odr_uses);
+            let lambdas = check_lambda_bodies(&p);
             let case = |line: u32, col: u32| &lambdas[&(line, col)];
             // `[` -> (`LambdaData`s sharing it, abandoned ones, the
             // `pattern_chain` length of each instantiated call operator
-            // body with odr-use recording; without it, the checker holds a
-            // chain to a specialization's link to its template). The
+            // body, both with and without odr-use recording). The
             // abandoned counts, and so the `LambdaData` counts, are
             // observed values, not promised (spec/ast.md §21.2: how many
             // abandoned `LambdaData`s a `[` gets is unspecified); a change
@@ -3595,11 +3596,7 @@ fn instantiated_pack_lambda_bodies_keep_pattern_written_extents() {
             assert_eq!(lambdas.len(), want.len(), "{name}: the `[`s");
             let got: Vec<_> = lambdas
                 .iter()
-                .zip(&want)
-                .map(|((&k, c), w)| {
-                    let chains = if opts.odr_uses { c.chains.clone() } else { w.1.2.clone() };
-                    (k, (c.ids.len(), c.abandoned, chains))
-                })
+                .map(|(&k, c)| (k, (c.ids.len(), c.abandoned, c.chains.clone())))
                 .collect();
             assert_eq!(got, want, "{name}: LambdaDatas, abandoned, chains by `[`");
 

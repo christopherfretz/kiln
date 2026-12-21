@@ -733,6 +733,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// during a speculative fold.
     fn instantiate_for_oven(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId> {
         let poi = self.inst.eval_loc?;
+        if self.ast.closure_thunk(f).is_some() {
+            return None;
+        }
         let pattern = self.ast.instantiated_from(f)?;
         if self.inst.fatal {
             return None;

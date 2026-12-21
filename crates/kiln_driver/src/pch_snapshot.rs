@@ -3992,6 +3992,100 @@ void caller() {
             let _ = std::fs::remove_dir_all(&d);
         }
     }
+
+    #[test]
+    fn closure_pattern_links_survive_real_pch_restore() {
+        use kiln_ast::ids::LambdaId;
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5495-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let header = d.join("p.h");
+        let pch = d.join("p.pch");
+        let source = d.join("m.cpp");
+        let pch_src = "\
+#pragma once
+template <class... T> int each(int a) {
+  return [](auto v) { return int(sizeof...(T)) + int(v); }(a);
+}
+template <class T> int cap(T a) {
+  auto l = [a](int y) { return int(a) + y; };
+  return l(1);
+}
+inline int pre = each<int, long>(1) + cap<int>(2);
+";
+        let use_src = "int post() { return pre + each<short>(3) + cap<long>(4); }\n";
+        std::fs::write(&header, pch_src).unwrap();
+        std::fs::write(&source, use_src).unwrap();
+        let (header_s, pch_s, source_s) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        let flags = ["--target=aarch64-unknown-linux-gnu", "-fkiln-pch-snapshot"];
+        let _ = produce_pch_layout(header_s, pch_s, &flags, true);
+        with_restored_pch(pch_s, source_s, &flags, |sm, _interner, ast, _pp| {
+            let lc = |d| {
+                let p = sm.line_col(ast.decls.get(d).loc()).expect("valid loc");
+                (p.line, p.col)
+            };
+            let closures: Vec<(LambdaId, kiln_ast::DeclId)> = (1..=ast.exprs.lambdas.len())
+                .map(|i| {
+                    let l = LambdaId::new(u32::try_from(i).unwrap());
+                    (l, ast.exprs.lambdas.get(l).closure)
+                })
+                .collect();
+            // 2 written patterns + 2 pre-snapshot insts + 2 post-restore insts = 6.
+            assert_eq!(closures.len(), 6);
+
+            let pat_each = closures
+                .iter()
+                .copied()
+                .find(|&(_, c)| lc(c) == (3, 10) && ast.instantiated_from(c).is_none())
+                .unwrap();
+            let inst_each: Vec<_> = closures
+                .iter()
+                .copied()
+                .filter(|&(_, c)| lc(c) == (3, 10) && ast.instantiated_from(c).is_some())
+                .collect();
+            assert_eq!(inst_each.len(), 2, "pre-snapshot and post-restore each insts");
+            let p_op = ast.exprs.lambdas.get(pat_each.0).call_op.unwrap();
+            let p_tmpl = ast.described_template(p_op).unwrap();
+            for (il, ic) in inst_each {
+                assert_eq!(ast.instantiated_from(ic), Some(pat_each.1));
+                let i_op = ast.exprs.lambdas.get(il).call_op.unwrap();
+                let i_tmpl = ast.described_template(i_op).unwrap();
+                assert_eq!(ast.instantiated_from(i_op), Some(p_op));
+                assert_eq!(ast.instantiated_from(i_tmpl), Some(p_tmpl));
+                let specs = ast.templates.specs_of(ast.first(i_tmpl));
+                assert_eq!(specs.len(), 1);
+                let (_, si) = ast.spec_info(specs[0]).unwrap();
+                assert_eq!(si.template, i_tmpl);
+                assert_eq!(ast.instantiated_from(si.template), Some(p_tmpl));
+                assert_eq!(lc(p_tmpl), (3, 10));
+            }
+
+            let pat_cap = closures
+                .iter()
+                .copied()
+                .find(|&(_, c)| lc(c) == (6, 12) && ast.instantiated_from(c).is_none())
+                .unwrap();
+            let inst_cap: Vec<_> = closures
+                .iter()
+                .copied()
+                .filter(|&(_, c)| lc(c) == (6, 12) && ast.instantiated_from(c).is_some())
+                .collect();
+            assert_eq!(inst_cap.len(), 2, "pre-snapshot and post-restore cap insts");
+            let p_field = ast.exprs.lambdas.get(pat_cap.0).captures[0].field.unwrap();
+            for (il, ic) in inst_cap {
+                assert_eq!(ast.instantiated_from(ic), Some(pat_cap.1));
+                assert_eq!(
+                    ast.instantiated_from(ast.exprs.lambdas.get(il).call_op.unwrap()),
+                    ast.exprs.lambdas.get(pat_cap.0).call_op
+                );
+                let i_field = ast.exprs.lambdas.get(il).captures[0].field.unwrap();
+                assert_eq!(ast.instantiated_from(i_field), Some(p_field));
+                assert_eq!(lc(p_field), (6, 13));
+            }
+        });
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(test)]

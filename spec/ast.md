@@ -10894,6 +10894,26 @@ name of its own (WP-3273). The implicit member object of an anonymous
 struct or union and its injected `IndirectField`s reach theirs through
 the sparse map.
 
+An instantiated lambda closure type and its members reach their pattern
+closure and corresponding members through the sparse `instantiated_from`
+map, never through `MemberOfSpecialization` (leaving `TemplLink` as
+`None` or `Pattern`, so closure members are never treated as
+class-template member specializations; WP-5495): the closure `CXXRecord`,
+its call operator (`CXXMethod`) and (for a generic lambda) its
+`FunctionTemplate`, its conversion function to function pointer
+(`CXXConversion`) and static invoker (`__invoke`) together with their
+`FunctionTemplate`s when generic, its capture `Field`s (by-copy, by-ref,
+init-captures including expanded packs, and `this`/`*this`), and its
+init-capture `Var`s. A specialization of a generic lambda's call
+operator still links via `SpecInfo` to the instantiated closure's
+`FunctionTemplate` and pattern `CXXMethod`, and walking
+`Ast::instantiated_from` from either hops one level per enclosing
+instantiation back to the written template's lambda. Links survive PCH
+snapshot restore (both pre-snapshot and post-restore instantiations)
+and C++20 native module declaration images (`-fkiln-bmi-image`) carrying
+the pattern (or an enclosing specialization re-instantiated on import),
+with no format version change.
+
 ### 8.3 Specialization keys
 One global `specializations: FxHashMap<(DeclId /*first decl of template*/,
 ArgListId /*canonical*/), DeclId>` for class, function, variable, alias
