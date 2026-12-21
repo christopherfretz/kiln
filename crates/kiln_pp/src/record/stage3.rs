@@ -2030,6 +2030,44 @@ record_methods! {
         Some(m)
     }
 
+    /// For an [`MadeKind::InvalidPaste`] entry's location `loc` (the caret
+    /// location of `DiagId::pp_paste_invalid_token`, or any location within
+    /// its two-byte `##` entry), returns the paired invalid [`MadeKind::Paste`]
+    /// row (`kind == MadeKind::Paste`, `invalid == true`) that records the
+    /// operands of that paste (spec/pp.md "Preprocessing record", WP-5496).
+    ///
+    /// Derived in O(log n) from entry order with no additional stored fields:
+    /// the preprocessor records the `InvalidPaste` entry and its paired
+    /// `Paste` entry back-to-back within the same expansion before leaving the
+    /// paste loop.
+    ///
+    /// Returns `None` for any non-`InvalidPaste` location (file locations,
+    /// valid `Paste` rows, `Stringize`, `Origin::Arg`, `Loc::INVALID`), on a
+    /// [`crate::PpRecordScope::Structure`] record, or if the paired invalid
+    /// `Paste` row was not recorded (e.g. location-space exhaustion or
+    /// truncation).
+    pub fn invalid_paste_row(&self, sm: &SourceManager, loc: Loc) -> Option<Made<'_>> {
+        // Fast path: a Structure record stores no entries.
+        if !self.is_full() {
+            return None;
+        }
+        let base = sm.entry_bounds(loc)?.0;
+        let idx = self.entries.binary_search_by_key(&base, |&(b, _)| b).ok()?;
+        let v = self.entries[idx].1;
+        if EntryKind::from_bits(v >> 28) != EntryKind::InvalidPaste {
+            return None;
+        }
+        let &(next_base, next_v) = self.entries.get(idx + 1)?;
+        // Next-entry `EntryKind::Paste` and `m.kind == MadeKind::Paste` below imply each other.
+        if EntryKind::from_bits(next_v >> 28) != EntryKind::Paste
+            || (next_v & IX_MASK) != (v & IX_MASK)
+        {
+            return None;
+        }
+        let m = self.made(sm, next_base)?;
+        (m.kind == MadeKind::Paste && m.invalid).then_some(m)
+    }
+
     /// The base of every made entry, in order (each answers
     /// [`Self::made`]).
     pub fn mades(&self) -> impl Iterator<Item = Loc> + '_ {
@@ -2555,5 +2593,86 @@ impl Dumper<'_, '_> {
         }
         let key = self.file_loc(hash);
         self.write_read_list(out, &key, Some(hash), list);
+    }
+}
+
+#[cfg(test)]
+mod invalid_paste_row_tests {
+    use kiln_source::{ExpansionKind, SourceManager, Span};
+
+    use super::*;
+
+    fn mk_exp(sm: &SourceManager, f_loc: Loc, len: u32) -> Loc {
+        sm.add_expansion(
+            f_loc,
+            len,
+            Span::new(f_loc, f_loc.with_offset(len)),
+            ExpansionKind::Macro { name: Span::new(f_loc, f_loc.with_offset(1)) },
+        )
+        .expect("expansion entry")
+    }
+
+    #[test]
+    fn missing_or_mismatched_paired_paste_returns_none() {
+        let interner = Interner::new();
+        let va_opt = interner.intern("__VA_OPT__");
+        let sm = SourceManager::new();
+        let fid = sm.add_virtual("t.cpp", "## a b c".to_owned()).unwrap();
+        let f0 = sm.unique_file_loc(fid, 0).unwrap();
+        let inv = mk_exp(&sm, f0, 2);
+        let next = mk_exp(&sm, f0, 1);
+
+        // 1. Orphan `InvalidPaste` at end of `entries` (no following entry).
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::InvalidPaste, NONE);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
+
+        // 2. Following entry is `Paste` in a DIFFERENT expansion.
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::InvalidPaste, 0);
+        rec.entry(next, EntryKind::Paste, 1);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(next, true, false);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
+
+        // 3. Following entry is a VALID `Paste` (`invalid == false`) in same expansion.
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::InvalidPaste, NONE);
+        rec.entry(next, EntryKind::Paste, NONE);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(next, false, false);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
+
+        // 4. Following entry is `Paste` with no `s3.made` row (e.g. truncated).
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::InvalidPaste, NONE);
+        rec.entry(next, EntryKind::Paste, NONE);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
+
+        // 5. Location-space exhaustion drops the 2-byte `InvalidPaste` entry so an earlier
+        //    `Body` entry of the same expansion directly precedes the invalid `Paste` entry:
+        //    `invalid_paste_row` at the `Body` entry must return `None`.
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::Body, NONE);
+        rec.entry(next, EntryKind::Paste, NONE);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(next, true, false);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
+
+        // 6. Same adjacency with a valid `Paste` entry directly preceding an invalid `Paste`
+        //    entry in the same expansion: `invalid_paste_row` at the valid `Paste` must return `None`.
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::Paste, NONE);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(inv, false, false);
+        rec.entry(next, EntryKind::Paste, NONE);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(next, true, false);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
     }
 }

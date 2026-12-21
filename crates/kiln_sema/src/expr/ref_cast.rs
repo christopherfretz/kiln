@@ -411,6 +411,13 @@ impl Sema<'_, '_> {
         }
         let d = self.ast.types.as_record(QualType::unqual(fcls))?;
         let b = self.ast.types.as_record(QualType::unqual(tcls))?;
+        if conv::bases::same_class(self, d, b) {
+            return None;
+        }
+        // [expr.static.cast]/12 (clang `TryStaticMemberPointerUpcast`):
+        // complete the derived class specialization ([temp.inst]/2) and link
+        // its `BaseClause` key before reading its bases.
+        let _ = self.require_complete_silent(QualType::unqual(fcls), loc);
         let p = match find_base(self, d, b) {
             BaseSearch::Unique(p) => p,
             BaseSearch::Ambiguous(paths) => {

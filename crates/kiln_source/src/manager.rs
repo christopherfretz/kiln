@@ -2905,6 +2905,16 @@ impl SourceManager {
         (offset <= r.len).then(|| Loc(r.start + offset))
     }
 
+    /// The `(FileId, byte_offset)` of `loc` within its buffer, or `None` when
+    /// `loc` is not a file location (e.g. [`Loc::INVALID`] or an unexpanded
+    /// macro location; pass [`Self::spelling_loc`] first to resolve macros).
+    ///
+    /// Scratch and built-in buffers have a [`FileId`] and return `Some`.
+    #[must_use]
+    pub fn file_and_offset(&self, loc: Loc) -> Option<(FileId, u32)> {
+        self.find_range(loc).map(|(r, off)| (r.file, off))
+    }
+
     fn find_file(&self, loc: Loc) -> Option<(FileId, &FileEntry, u32)> {
         let (r, off) = self.find_range(loc)?;
         Some((r.file, self.file(r.file), off))

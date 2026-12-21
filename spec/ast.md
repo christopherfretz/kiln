@@ -7486,6 +7486,97 @@ There is no attempt to predict overload selection at the new bound.
 All other uses refuse. The caller remains responsible for changes in
 runtime output and computations that examine the message contents.
 
+WP-5503 adds the per-owner query `stringized_literal_kind_in(session, holder, literal)`
+and marks `StringizedKind` `#[non_exhaustive]` with a new variant `Deferred`.
+The location-only `stringized_literal_kind` and its certificate callers are
+unchanged: template patterns and instantiations still read `Unknown` there,
+and non-template units keep their existing answers. Because template
+substitution shares one `StringLiteral` `ExprId` between a pattern and its
+instantiations, `stringized_literal_kind_in` judges one enclosing function-like
+entity at a time, normalizing a function `DeclId` to its defining redeclaration
+(so an in-class declaration of an out-of-line member works) and refusing
+non-function, bodyless, invalid, deduction-guide, local-class, or mismatched
+inputs as `Unknown`.
+
+- **`Deferred` in a template pattern**. `StringizedKind::Deferred` is answered
+  **only** for a `holder` that is itself a template pattern (a non-`constexpr`,
+  non-`consteval`, non-immediate-escalating function template, member of a class
+  template or nested class within one, member function template, or partial
+  specialization, or a non-`consteval`, non-immediate lambda call operator that
+  is itself a pattern—a generic lambda or a lambda lexically inside a pattern's
+  evaluated runtime body). A non-pattern holder (an ordinary function, a
+  function template specialization, a member of a class template specialization,
+  or a lambda call-operator specialization) never answers `Deferred`: if it
+  reaches `literal` only through a generic lambda's call-operator pattern, it
+  answers `Unknown` (the generic lambda's call-operator pattern and each of its
+  specializations remain askable as holders of their own). Within a pattern
+  holder, `stringized_literal_kind_in` returns `Deferred` when `literal` is an
+  ordinary string literal whose sole use in the holder is as a direct argument
+  of a call deferred to instantiation:
+  (1) a deferred `CallExpr` (type-dependent call or argument, or unresolved /
+  dependent callee, including dependent member calls and qualified static
+  member template calls, excluding compiler builtins and lambda callees; only
+  `ParenExpr` is peeled); (2) a non-braced `CXXUnresolvedConstructExpr`
+  `T(#x)` (`list == false`; `ParenExpr` peeled; braced `T{#x}` stays `Unknown`);
+  or (3) a dependent `BinaryOperator(Shl)` `os << #x` with type-dependent left
+  operand and direct unparenthesized ordinary string literal right operand.
+  A non-deferred (already resolved) call in a non-lambda pattern runs the
+  existing D1–D3 and bound checks (`Decays`, `LengthObserved`, or `Unknown`).
+  Direct `sizeof(#x)` and resolved array-reference bindings in a pattern still
+  read `LengthObserved`. Parenthesized variable direct-initialization
+  `T v(#x);`, braced initialization, `auto&`/`auto&&`/`decltype(auto)`
+  bindings, range-for, structured bindings, `alignof`/`decltype`/`noexcept`,
+  template arguments, non-ordinary literals, conditional arms, comma operands,
+  casts, subscripts, address-of, default arguments, default member
+  initializers, `if constexpr`/`if consteval`, `requires`-expressions,
+  explicit `constexpr`/`consteval` templates, and duplicate non-bound uses
+  stay `Unknown`.
+- **Contract and what `Deferred` does not prove**. `stringized_literal_kind_in`
+  answers `Unknown` both when `literal` does not appear in `holder` and when it
+  appears there with no proof; the query does not enumerate holders, so a caller
+  must judge the pattern and every instantiation or lambda specialization it
+  finds on its own. `Deferred` proves only that the pattern holds no observer of
+  the literal's array type or bound. It proves nothing about any
+  instantiation—an instantiation may still observe the bound (e.g., via an
+  array-reference overload or deduced `const T&` parameter) and must be judged
+  on its own. A never-instantiated pattern still answers `Deferred`.
+- **Concrete bodies and specializations**. When `holder` is a concrete
+  runtime body (an ordinary function, an explicit specialization, or a concrete
+  instantiation of a function template, class template member, nested class
+  member, or member function template; still excluding `constexpr`, `consteval`,
+  immediate-escalating, and local-class bodies), `stringized_literal_kind_in`
+  runs the existing D1–D3 proof (keeping D1/D3 callee `ordinary_context` rules
+  unchanged so template callees and template-class constructors still read
+  `Unknown`) and also records `LengthObserved` for a non-decayed literal
+  argument of a `CXXMemberCallExpr`. A concrete body's `Unknown` is not a
+  refutation of decay—it means only that the D1–D3 rules did not prove runtime
+  pointer decay for that call shape (for instance, member calls, template
+  callees, overloaded or attributed callees, or converting constructors).
+- **Lambdas**. A lambda call operator's implicit `constexpr` ([expr.prim.lambda.closure]/5)
+  does not block `Deferred` in a pattern because `Deferred` makes no claim
+  about constant evaluation; the `constexpr` and immediate-function gate stays
+  for `Decays`, so a lambda body never answers `Decays` (concrete and
+  instantiated lambda bodies answer `LengthObserved` for direct `sizeof` or
+  array-reference bindings and `Unknown` otherwise, including for decayed
+  calls). For a literal inside a non-generic lambda's evaluated body (including
+  nested non-generic lambdas), passing either the closure's call operator or any
+  enclosing function-like holder up the lexical chain answers according to the
+  innermost lexical body containing the literal (folding through the
+  instantiated body for concrete specializations). For a generic lambda inside a
+  non-pattern enclosing holder (an ordinary function or a specialization), the
+  enclosing non-pattern holder answers `Unknown` (never `Deferred`), while the
+  generic lambda's call-operator pattern answers `Deferred` and each of its
+  specializations answers `LengthObserved` or `Unknown` on its own.
+  Lambdas in default arguments, default member initializers, `if constexpr`,
+  `requires`-expressions, `constexpr` local/namespace variables, non-namespace
+  variables (such as `static inline` class data members), `consteval` or
+  immediate-escalated lambdas, and lambdas inside explicit `constexpr`/`consteval`
+  functions stay `Unknown`.
+- **Format and restore**. `stringized_literal_kind_in` reads only the existing
+  AST and requires no PCH snapshot, module image, or AST format change; it
+  returns identical answers after PCH snapshot and C++20 module declaration
+  image restore.
+
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
 is `placement_admissible` ("Namespace paste positions"), which admits a
@@ -22881,7 +22972,11 @@ special-member, type-trait, and partial-specialization match attempts:
     '<text>' -> <row>`, where `<row>` is the row's full `specs()` line tail
     (entity, `found=`, `spec=`, routes and the other fields that make rows
     distinct), or `made=tokenless:<row>` with the token-less row's dump line.
-  - *Census:* `census-nested-place` counts the nested keys by chain end;
+  - *Census:* `census-nested-place` counts the nested keys by chain end (an
+    entity-part key — `BaseClause`, `VarInit`, or `ConstexprBody` — whose
+    use-site attachments are all `Subst(...)` under a reason-ended parent
+    therefore counts as nested `reason`, whereas an unplaced key with no places
+    is uncounted there);
     `census-operand-rows` counts the template-keyed rows that bind a
     declaration or a builtin as `made`, `unkeyed` or `unattributed`; a row
     of a template declaration that binds but no path noted as template-keyed
@@ -22990,6 +23085,341 @@ special-member, type-trait, and partial-specialization match attempts:
     prints one deterministic line per live `DeductionInput` record (with place,
     template, optional key/spec, completeness bit, and per-parameter operand
     `ExprId`s) without altering `-fkiln-dump-written-refs` output.
+- **Outcome subset vs. evidence, delegation/place roles, and handle-level views (WP-5479):**
+  a substitution key's raw record mixes two distinct layers: the key's semantic
+  **outcome** and the **evidence** collected while reaching it (candidate
+  attempts, lookup candidate lists, and search sets). A consumer mapping
+  entities across two images by handle correspondence reads the **handle-level
+  outcome selection view** (`SubstKeyOutcomeHandles`) and three-valued
+  **recursive outcome membership** (`KeyOutcomeMembership` via
+  `SubstOutcomeIndex` / `SubstOutcomeContext`); the pre-formatted
+  `SubstKeyOutcome` types remain the Display / single-image `Eq`/`Ord`/`Hash`
+  form (useful for dump-free tests, triples, and same-image comparison).
+
+  | Layer | Contents |
+  | --- | --- |
+  | **Outcome subset** (`SubstKeyOutcomeHandles` / Display form `SubstKeyOutcome`) | Key identity (`SubstKeyId` / `SubstKind` / `template: DeclId` / `specialization: Option<DeclId>`, or printed `SubstKeyIdentity`); `outcome` (`SubstOutcome`); canonical `converted_args` (`ArgListId`) and optional `deduced_args` (`Option<ArgListId>`); substituted `root` slots (`wr.subst_root(key)`); `fail` summary (`OutcomeFailHandles` / `OutcomeFail`: coarse `OutcomeFailReason`, optional `entry` / `entry_loc`, and failed child by `SubstDelegation` / `SubstKeyId` rather than raw index into `subst_delegations`); recorded `rows` (`OutcomeRowRef { row: SubstRefId, routes_in_outcome }` / `OutcomeRow`, with unresolved-row routes excluded as evidence and resolved-row routes filtered to selected winner routes only); and `DelegationRole::Produced` delegations only (`produced_delegations`). |
+  | **Evidence** | `DelegationRole::Attempt` delegations (`subst_key_attempts` / `SubstOutcomeContext::key_attempts`); `DelegationRole::Attempt` place attachments and keys with `KeyOutcomeMembership::EvidenceOnly`; candidate routes on `Unresolved` rows (`OutcomeRowRef::routes_in_outcome == false`); `spec_search` found sets (kept as a side table); selection places; and the exact diagnostic spelling behind `OutcomeFailReason::NoViableCallee` (`OutcomeFailHandles::diag` / `SubstOutcomeContext::fail_diagnostic`). |
+
+  - *Handle-level selection view (`SubstKeyOutcomeHandles`, `OutcomeRowRef`,
+    `OutcomeFailHandles`, `SubstRefId`):* every handle handed out by
+    `WrittenRefs::subst_key_outcome_handles(id, ast, sm)` and
+    `SubstOutcomeContext::key_outcome_handles(id)` (`SubstKeyId`, `DeclId`,
+    `Loc`, `ArgListId`, `SubstRefId`, `WrittenRefId`, `SubstDelegation`) is
+    reused verbatim without inventing a new argument or type encoding, and is
+    directly valid for the existing views (`WrittenRefs::subst_root`,
+    `WrittenRefs::subst_row`, `WrittenRefs::get`, `TypeContext::args` /
+    `ArgView`, `WrittenRefs::subst_routes` / `subst_route_selected`, and
+    `SourceManager`).
+    - *`specialization: Option<DeclId>`:* `Some(decl)` (equal to the selecting
+      row's canonical first-declaration `entity`) when
+      `outcome == SubstOutcome::Substituted` and the key produces or defines a
+      specialization entity (a selected `PartialMatch`, `BaseClause`, `VarInit`,
+      or `ConstexprBody`), and `None` when the key failed, was an unselected
+      partial specialization, or produces no specialization entity (`Alias`,
+      `DefaultArg`, `NttpType`, `Satisfaction`, `Deduction`).
+    - *Row order rule (`SubstKeyOutcomeHandles::rows`):* rows are ordered by
+      spelling `(FileId, byte_offset)` computed via
+      `SourceManager::file_and_offset(sm.spelling_loc(wr.get(wr.subst_row(r.row).entry).range.lo))`
+      with `None` sorting before `Some`:
+      1. The order is deterministic **within one image** from source and options
+         and is **not** promised to agree across two independent images
+         (`FileId`s and byte offsets are image-local).
+      2. Ties at one `(FileId, byte_offset)` form a **sequence** in recorded
+         push order within `subst_rows(id)` (no `WrittenRefId` or hash-order
+         tie-break). The three sources of ties at one spelling offset are pack
+         expansion (`0..N`), chained `operator->`, and repeated substitution of
+         a shared pattern expression; none of them depends on memo or
+         instantiation order.
+      3. Each row's full `Loc` (including macro expansion chains) remains
+         readable through the existing row view
+         (`wr.get(wr.subst_row(r.row).entry).range`).
+      4. `SourceManager::file_and_offset(loc)` returns `None` only for
+         `Loc::INVALID` (or an unmapped macro location when `spelling_loc` was
+         not applied first); scratch and built-in buffers have a `FileId` and
+         return `Some`.
+    - *Printed Display form (`SubstKeyOutcome` et al.):* `SubstKeyOutcome`,
+      `OutcomeRow`, `OutcomeDecl`, `OutcomePos`, `OutcomeFail`,
+      `OutcomeRootSlot`, and `SubstKeyIdentity` are the pre-formatted Display /
+      single-image `Eq`/`Ord`/`Hash` form (and cross-image string projection
+      when entity names are identical).
+  - *Delegation and place-attachment roles (`DelegationRole`):* stored parallel
+    to `subst_delegations` (`Produced = 0`, `Attempt = 1`, 1 byte per edge) and
+    parallel to selection-place attachments (`subst_place_attempt_role`,
+    `subst_attempts_at_with_roles`, `subst_attempt_places_with_roles`; zero
+    allocation when keys are off). Role is a property of the edge's meaning,
+    not of the child key's content:
+    - A `Produced` delegation or place attachment records a substitution whose
+      result was actually used by that holder or row (alias evaluation, NTTP
+      type, default argument, selected partial specialization, satisfaction
+      check used for its own result such as `static_assert` / `if constexpr` /
+      concept-id or winning constrained overload, base clause / constexpr /
+      variable-initializer extent read, or a delegated `CHILD` failure).
+    - An `Attempt` delegation or place attachment records candidate or trial
+      work carried for completeness accounting (discarded `Deduction`
+      candidates, unselected or failed `PartialMatch` candidates, `Satisfaction`
+      or other keys evaluated only inside a non-viable or losing overload
+      candidate, caller-event replays, withheld extent forwards, and
+      succeeded-deduction handoffs `hand_off_deduction` /
+      `end_deduced_default_attempt` / `note_accepted_default_miss`).
+    - *Partial-match rule:* a selected `PartialMatch` edge (delegation or
+      place attachment) is always `Produced`; an unselected or failed
+      `PartialMatch` edge is always `Attempt`.
+    - *Lattice join:* if the same delegation edge or `(place, key)` pair is
+      recorded more than once, roles join by `Produced | Attempt = Produced`.
+    - *Verifier invariant (`KILN_VERIFY_WRITTEN_REFS=1`):*
+      `subst_delegation_roles(id).len() == subst_delegations(id).len()`, and
+      every `FailReason::CHILD` failure's `SubstFail::child` points to a
+      `DelegationRole::Produced` delegation.
+  - *Three-valued recursive outcome membership (`KeyOutcomeMembership`,
+    `SubstKeyOwner`, `SubstOutcomeIndex`):* computed on demand in O(V + E) via
+    `WrittenRefs::subst_outcome_index()` (and exposed on `SubstOutcomeContext`)
+    without persisted reverse tables:
+    - `key_owners(id) -> &[(SubstKeyOwner, DelegationRole)]` lists every direct
+      owner (`SubstKeyOwner::Key(holder)` from `subst_delegations` and
+      `SubstKeyOwner::Place(place)` from `subst_attempt_places`), sorted by
+      owner with `Produced | Attempt = Produced` lattice join.
+    - `key_role(id) -> DelegationRole` is the local attachment role
+      (`Produced` if any direct owner attaches `id` as `Produced`, else
+      `Attempt`).
+    - `key_membership(id) -> KeyOutcomeMembership` is the **three-valued least
+      fixed point** (`InOutcome > Unplaced > EvidenceOnly`) over
+      `DelegationRole::Produced` attachments:
+      - *Use-site placement and entity-part keys:* every use of a committed key
+        records an attachment in the user's current home. Entity-part keys
+        (`VarInit`, `ConstexprBody`, and class-template-specialization
+        `BaseClause`) are **not** stamped `PlaceIncomplete` when their key scope
+        closes in the entity's own instantiation frame (`StaticDataMember`,
+        `VarTemplateInit`, `FunctionSpec`, `MemberFunction`, or
+        `ClassInstantiation`): instead, `VarInit` and `ConstexprBody` keys are
+        placed with role `DelegationRole::Produced` at variable references,
+        instantiation/explicit-instantiation triggers, function-use
+        instantiations, and constant-evaluation triggers (stamping
+        `PlaceIncomplete::ConstEval` inside constant evaluation). A bare
+        id-expression reference to a variable template or static data member
+        outside a row-bearing construct (for example `static_assert(v<A, B>)` or
+        a plain initializer expression with no enclosing call/operator
+        performer) has no selection row of its own and reads
+        `Unplaced(UnsweptHook)`; uses inside row-bearing expression forms
+        (unary/binary/overloaded operator expressions such as `!v<A, B>`,
+        function calls, and member/template-id expressions with an open
+        performer) attach directly to that row and read `InOutcome`.
+        Class-template-specialization `BaseClause` keys are placed with role
+        `DelegationRole::Produced` at every class completion request
+        (`link_completion` / `link_completion_no_base_read`, regardless of
+        whether the caller reads bases and without promoting placement-only
+        `BaseClause` links into accounting reliance under §18.14.11 Rule B), at
+        ADL base walks (`overload/adl.rs` -> `note_adl_bases_read`), and during
+        template argument deduction from bases
+        (`templ/deduce.rs:deduce_from_bases` -> `link_spec_base_clause_key`).
+        Every other reader of an already-complete class template
+        specialization's base list passes one of those completion forms first or
+        needs no separate sema linker:
+        1. `dynamic_cast` (`class/virtual/cast.rs:act_on_dynamic_cast` ->
+           `require_complete`), `static_cast` reference/pointer upcasts and
+           downcasts (`expr/ref_cast.rs:class_relation`, `is_static_downcast`,
+           `static_downcast` -> `require_complete_silent`;
+           `conv/scs.rs:pointer_conversion`, `member_pointer_conversion` ->
+           `derived_from_at` -> `require_complete_silent`), and `static_cast` /
+           C-style member-pointer upcasts (`expr/ref_cast.rs:static_mp_upcast`
+           -> `require_complete_silent`).
+        2. Exception handler matching (`try_stmt.rs:act_on_exception_decl` ->
+           `require_complete`; `act_on_try`, `throw_caught`, and
+           `except.rs:is_public_unambiguous_base` compare handler, thrown, and
+           exception-specification types already completed when checked).
+        3. Base-relation and layout type traits
+           (`templ/builtins/traits.rs:eval_binary_trait` for `__is_base_of`,
+           `traits/cxx26.rs:is_virtual_base_of`,
+           `traits/special.rs:eval_pointer_interconvertible_base` and
+           `eval_layout_compatible` -> `trait_complete` ->
+           `require_complete` / `require_complete_silent`; `__is_convertible`
+           and `__is_constructible` -> `derived_from_at` / `complete_derived` /
+           `instantiate_for_init`; `__is_invocable` in `traits/invocable.rs` ->
+           `require_complete_silent`).
+        4. Aggregate initialization with base elements
+           (`init.rs:init_from_list`, `init_paren_aggregate`,
+           `overload/ics.rs:aggregate_elements` -> `require_complete` /
+           `require_complete_silent` on the aggregate; base-element derived
+           conversions -> `derived_from_at` / `complete_derived`).
+        5. Implicit special-member generation
+           (`class/special/{declare,define,deletion,excspec}.rs`) — entered only
+           after the caller required the class complete via
+           `instantiate_for_init` or `require_complete*`.
+        6. Layout and codegen — every semantic layout query (`sizeof`,
+           `alignof`, `__datasizeof`, layout traits) calls `require_complete*`
+           before entering `layout.rs` / `kiln_abi::layout`; post-sema
+           `kiln_codegen` and ABI lowering run after sema on already-completed
+           types and do not mutate `WrittenRefs`.
+        7. Member lookup into bases (`lookup.rs:lookup_in_class_with`) —
+           preceded by `require_complete_no_base_read`, `require_complete_nns`,
+           or `instantiation_fails_no_base_read` (`link_completion_no_base_read`
+           links `BaseClause` as `Produced`).
+        8. Access checks along a base path (`class/access.rs`) — entered only
+           after a lookup, conversion, cast, or derived-class query that already
+           called `require_complete*`.
+        For a function template specialization `S`, the
+        table records `L(S)` — the `Produced` substitution keys handed on by
+        `S`'s signature (and deferred explicit-specifier) substitution — and
+        replays `L(S)` with role `DelegationRole::Produced` into the caller's
+        home on every specialization memo hit (carried in PCH snapshots and BMI
+        module declaration images), where overload candidate-bracket demotion
+        demotes losing candidates to `Attempt` while winning calls retain
+        `Produced`.
+      - *`InOutcome` seeds & propagation:* every key with a `Produced`
+        attachment at a non-`Subst` `SelectionPlace` (`Written`, `Spec`,
+        `TokenLess`, `SpecEntry`) is an `InOutcome` seed; if holder key `h` is
+        `InOutcome`, every key `k` attached to `h` via a `Produced` delegation
+        (`Key(h)`) or a `Produced` `SelectionPlace::Subst(h)` attachment is
+        `InOutcome`.
+      - *`Unplaced` (unknown) seeds & propagation:* every non-`InOutcome` key
+        with a use-site `PlaceIncomplete` reason (`subst_place_incomplete(id).is_some()`,
+        regardless of any `Attempt` or key attachments it may also have, since a
+        place of it was not recorded) — and, fail-closed, any non-`InOutcome`
+        key with zero owners — is an `Unplaced` seed. `Unplaced` propagates
+        along the same `Produced` attachments (`Key(h)` and
+        `SelectionPlace::Subst(h)`). A non-`InOutcome` key reached by `Unplaced`
+        reads `KeyOutcomeMembership::Unplaced(pi)`, where `pi` is its own
+        `subst_place_incomplete(id)` when present, or else the minimum
+        `PlaceIncomplete` discriminant (`as u8`) among all `Unplaced` seeds that
+        reach it. Unknown stays unknown — a key with incomplete placement or
+        produced under an unplaced holder is **never** misclassified as
+        `EvidenceOnly`, and a consumer comparing two images compares `Unplaced`
+        keys as part of the outcome. Keys that remain `Unplaced` are:
+        - class-definition sub-keys evaluated directly inside a class definition
+          replay (`Alias`, `DefaultArg`, `NttpType`, in-class `VarInit` closed
+          in a class frame, and member-class `BaseClause`, carrying
+          `PlaceIncomplete::ClassDefinition`),
+        - uses with no written row to attach to (`UnsweptHook`,
+          `UnsweptSpecReplay`, `UnsweptAmbient`),
+        - constant-evaluation triggers (`ConstEval`), and
+        - non-call selection attempts whose row records no selection
+          (`Deduction` or `PartialMatch` with `UnrecordedSelection`).
+      - *`EvidenceOnly`:* everything else (attempt-only attachments without
+        `PlaceIncomplete`, keys reachable only through `Attempt` edges or
+        `Attempt` holders such as `enable_if_t`, `VarInit`, `ConstexprBody`,
+        `BaseClause`, or memoized function-signature keys reached only inside
+        failed `Deduction` attempts, and unreachable memo cycles without
+        `PlaceIncomplete`). A cycle that *is* reachable from an `InOutcome`
+        seed via `Produced` attachments is `InOutcome`.
+      - *Verifier invariant (`KILN_VERIFY_WRITTEN_REFS=1`):* every committed key
+        with zero owners (zero incoming delegations and zero place attachments)
+        carries `subst_place_incomplete(id).is_some()` (strictly enforced by
+        the verifier's completeness check that every key with no selection
+        place carries `PlaceIncomplete`).
+    - `key_in_outcome(id) -> bool` returns `true` **only** for
+      `KeyOutcomeMembership::InOutcome`; `Unplaced(_)` returns `false` because
+      membership is unknown, not because the key is known to be evidence only.
+  - *Coarse `OutcomeFailReason` and exact diagnostic evidence:*
+    `OutcomeFailReason` classifies `FailReason` for `Eq`/`Ord`/`Hash` into
+    `Mismatch`, `Constraint`, `Child`, `Memo`, `NoViableCallee`, and
+    `Diagnostic(&'static str)`. Failures of the same call or call-operator
+    expression that differ only in finding `0` candidates versus `>= 1`
+    non-viable candidates (`sema_ovl_no_viable_function_in_call`,
+    `sema_no_call_operator`, `sema_ovl_no_viable_object_call`, and
+    call-callee-position `sema_undeclared_var_use` / `sema_undeclared_use`,
+    identified by `RefRole::Expr` with `REF_DEPENDENT_CALL`, definition-time
+    ADL, or an ADL `SubstRef` on the failing entry) collapse to
+    `OutcomeFailReason::NoViableCallee`. An undeclared name that is **not** a
+    call callee never maps to `NoViableCallee` and remains
+    `OutcomeFailReason::Diagnostic("sema_undeclared_var_use")` (or
+    `"sema_undeclared_use"`). Every other diagnostic remains distinct by its
+    stable diagnostic id, and the exact underlying diagnostic id remains
+    readable as evidence via `OutcomeFailHandles::diag` and
+    `SubstOutcomeContext::fail_diagnostic(id)`.
+  - *Printed positions and namespace identity (`OutcomePos`, `OutcomeDecl`):*
+    every field of the printed `SubstKeyOutcome` is free of arena ids (`DeclId`,
+    `ExprId`, `TypeId`, `FileId`, `SubstKeyId`, `WrittenRefId`, raw `Loc`
+    offsets) and recording-order indices. `OutcomePos` records `(file, line,
+    col)` with `file: None` for the main translation-unit file and
+    `Some(basename)` for included headers. For `DeclKind::Namespace` (and
+    `DeclKind::TranslationUnit`), `OutcomeDecl::pos` is `None` and
+    `OutcomeDecl::name` is the full canonical qualified namespace name without
+    eliding enclosing inline namespaces: the global namespace reads `"::"`, an
+    unnamed namespace reads `"(anonymous namespace)"` (e.g.
+    `"outer::(anonymous namespace)"`), an inline namespace reads its own
+    qualified name (e.g. `"outer::v1"`), and a namespace nested inside an inline
+    namespace preserves the inline segment (e.g. `"outer::v1::inner"`). Reopened
+    namespaces resolve to their primary context and compare equal regardless of
+    declaration position.
+  - *Succeeded function template deduction (no key) — outcome of record:*
+    a function template deduction that succeeds commits no `Deduction` key.
+    When comparing two images for a succeeded function template deduction, the
+    **canonical outcome of record** is the **selecting call, operator, or
+    conversion row** (`WrittenRef`, `SpecRef`, `SubstRef`, or
+    `TokenLessSelection`) together with its resolved specialization `entity`
+    (canonical first declaration of the selected function template
+    specialization). `subst_deduction_inputs_at(place)` is provenance for how
+    the template arguments were supplied, and the specialization's `specs()`
+    rows are its instantiated signature/body rows; clients comparing outcomes
+    check the selecting row's resolved specialization `entity` as the single
+    canonical outcome of record.
+  - *Queries, whole-record stability, dump invariance, and carriage:*
+    low-level additive accessors on `WrittenRefs` (forwarded on `Ast`) are
+    `subst_delegation_roles(id)`, `subst_delegations_with_roles(id)`,
+    `subst_produced_delegations(id)`, `subst_attempt_delegations(id)`,
+    `subst_key_attempts(id)`, `subst_fail_child(id)`, `subst_fail_child_key(id)`,
+    `subst_place_attempt_role(place, key)`, `subst_attempts_at_with_roles(place)`,
+    `subst_attempt_places_with_roles(key)`, `selection_attempt_links_with_roles()`,
+    `sorted_selection_attempt_links_with_roles()`, `subst_row(id)`,
+    `subst_row_ids(id)`, `subst_outcome_index()`, and
+    `subst_key_outcome_handles(id, ast, sm)`. Composed printed accessors are
+    `WrittenRefs::subst_outcome_context(ast, sm, main) -> SubstOutcomeContext`,
+    `WrittenRefs::subst_key_outcome(id, ast, sm, main) -> SubstKeyOutcome`,
+    `SubstOutcomeContext::key_outcome_handles(id)`, `key_outcome(id)`,
+    `key_owners(id)`, `key_role(id)`, `key_membership(id)`,
+    `key_in_outcome(id)`, `index()`, `key_identity(id)`,
+    `delegation_identity(d)`, `fail_diagnostic(id)`, `key_attempts(id)`,
+    `place_attempts(place)`, and `outcome_decl(d)`. Each key's own local
+    `unaccounted` count is unchanged, and a partial-specialization match used
+    through a type/NNS name remains `PlaceIncomplete::UnrecordedSelection`.
+    `subst_delegations(k)` gains a `DelegationRole::Attempt` delegation edge
+    whenever a closing recording key scope `k` (`KeyMode::Record`, including
+    keys whose own `unaccounted == 0`, across `close_attempt_key` and
+    `Failed`/`Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
+    child key `c` — from (i) a key-homed non-attempt key routed back into `k`
+    instead of `UnsweptHook` when a site sheds non-attempt keys, (ii) a
+    replayed `Produced` signature/explicit-specifier key of a reused memoized
+    function template specialization, or (iii) a `VarInit` or `ConstexprBody`
+    entity-part key placed at a use inside `k` — that is not already reachable
+    from `k`'s existing delegations (within the 256-node BFS bound) and whose
+    delegation closure is charged (`subst_closures_charged`: reaches a key with
+    `unaccounted() != Some(0)`, a `Failed` deduction, a `Rejected` default-arg
+    deduction, or exceeds the closure limit). Such promoted edges appear in
+    `subst_delegations(k)` and `subst_attempt_delegations(k)` (never in
+    `subst_produced_delegations(k)` unless `k` already carried a `Produced`
+    edge to that target), while the `SelectionPlace::Subst(k)` place link
+    retains the child's stamped role (`Produced` or `Attempt`). When an
+    `unaccounted == 0` receiving key gains such a placement/edge to an
+    uncertified child, `subst_certified(k)` flips fail-closed from `true` to
+    `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
+    summary, `unaccounted=`, `root`, and `fail=` line unchanged, while
+    entity-part use-site placement, key-homed non-attempt shedding, and
+    function-specialization signature-key replay move `place=` lines (across
+    100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,
+    1,120 `place=` lines added) and add promoted `delegation=` lines (3 across
+    those goldens). Carried in PCH snapshots
+    (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
+    `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
+    declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed
+    into the existing delegation tag byte and `PLACE_PRODUCED = 0x80` packed
+    into the existing place-attempt tag byte).
+  - *Explicitly not specified:*
+    - Equality of `subst_key_attempts` / `key_attempts` / `place_attempts`
+      across memo or instantiation order (cold vs. warm reuse of a cached
+      specialization may elide or change handoff attempt edges; `SubstKeyOutcome`
+      and `SubstKeyOutcomeHandles` are invariant across memo order).
+    - Cross-image agreement of `SubstKeyOutcomeHandles::rows` order (order is
+      deterministic within one image from source and options, not across two
+      images with different `FileId`s or byte offsets).
+    - Stability of raw `SubstFail::child` indices or raw `subst_delegations`
+      order when unrelated candidate attempts are added or removed (clients
+      use `OutcomeFailHandles::child` / `child_key` or `OutcomeFail::child` and
+      `produced_delegations`).
+    - Equality of the exact diagnostic id inside `OutcomeFailReason::NoViableCallee`
+      when candidate counts shift between `0` and `>= 1`.
+    - Edit-stable declaration identity hashes across source line-number shifts
+      (omitted from `OutcomeDecl` to avoid a `kiln_ast -> kiln_sema` layering
+      inversion).
 
 #### 18.14.13 Spellings (WP-5118)
 

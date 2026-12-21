@@ -149,7 +149,17 @@ keys  key=alias:XV2@32:26<int> made=tokenless:32:46  builtin-conversion -> (buil
 keys  key=alias:XV2@32:26<int> root[0]=IC<int, vbase + sizeof(int)>
 keys  key=alias:XV2@32:26<int> unaccounted-misses=1
 keys  key=base-clause:SN@27:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:SN@27:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SN@27:27<long> place=written:nns@31:23
+keys  key=base-clause:SN@27:27<long> place=written:nns@34:11
+keys  key=base-clause:SN@27:27<long> place=written:nns@38:1
+keys  key=base-clause:SN@27:27<long> place=written:nns@41:1
+keys  key=base-clause:SN@27:27<long> place=written:nns@41:24
+keys  key=base-clause:SN@27:27<long> place=written:nns@44:9
+keys  key=base-clause:SN@27:27<long> place=written:nns@48:20
+keys  key=base-clause:SN@27:27<long> place=written:nns@55:11
+keys  key=base-clause:SN@27:27<long> place=written:nns@58:1
+keys  key=base-clause:SN@27:27<long> place=written:nns@62:12
+keys  key=base-clause:SN@27:27<long> place=written:nns@65:38
 keys  key=base-clause:SN@27:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:SN@27:27<long> unaccounted-misses=1
 keys  key=partial:Pick@18:37<false, Meta, Other> rows=0 unaccounted=0 cert=1

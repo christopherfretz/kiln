@@ -75,23 +75,23 @@
 70:16-70:27  nns  'UseNttpConv' -> UseNttpConv@68:8 in=static_assert@70:1
 70:35-70:40  expr  'value' -> IC<bool, false>::value@12:22 q=70:16 in=static_assert@70:1
 keys  key=base-clause:UseNttpClass@49:8<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseNttpClass@49:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseNttpClass@49:8<int> place=written:nns@50:15
 keys  key=base-clause:UseNttpClass@49:8<int> root[0]=IC<bool, HasNttpClass<int>::value>
 keys  key=base-clause:UseNttpClass@49:8<int> unaccounted-misses=1
 keys  key=base-clause:UseNttpClass@49:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseNttpClass@49:8<long> delegation=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1
-keys  key=base-clause:UseNttpClass@49:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseNttpClass@49:8<long> place=written:nns@51:16
 keys  key=base-clause:UseNttpClass@49:8<long> root[0]=IC<bool, HasNttpClass<long>::value>
 keys  key=base-clause:UseNttpClass@49:8<long> unaccounted-misses=1
 keys  key=base-clause:UseNttpConv@68:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseNttpConv@68:8<int> delegation=nttp-type:HasNttpConv@60:8<int>#1
-keys  key=base-clause:UseNttpConv@68:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseNttpConv@68:8<int> place=written:nns@69:15
 keys  key=base-clause:UseNttpConv@68:8<int> root[0]=IC<bool, HasNttpConv<int, 0>::value>
 keys  key=base-clause:UseNttpConv@68:8<int> unaccounted-misses=1
 keys  key=base-clause:UseNttpConv@68:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseNttpConv@68:8<long> delegation=nttp-type:HasNttpConv@60:8<long>#1
 keys  key=base-clause:UseNttpConv@68:8<long> delegation=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1
-keys  key=base-clause:UseNttpConv@68:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseNttpConv@68:8<long> place=written:nns@70:16
 keys  key=base-clause:UseNttpConv@68:8<long> root[0]=IC<bool, HasNttpConv<long, 0>::value>
 keys  key=base-clause:UseNttpConv@68:8<long> unaccounted-misses=1
 keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 rows=0 unaccounted=1 failed cert=0
