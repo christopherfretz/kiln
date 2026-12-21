@@ -7486,6 +7486,97 @@ There is no attempt to predict overload selection at the new bound.
 All other uses refuse. The caller remains responsible for changes in
 runtime output and computations that examine the message contents.
 
+WP-5503 adds the per-owner query `stringized_literal_kind_in(session, holder, literal)`
+and marks `StringizedKind` `#[non_exhaustive]` with a new variant `Deferred`.
+The location-only `stringized_literal_kind` and its certificate callers are
+unchanged: template patterns and instantiations still read `Unknown` there,
+and non-template units keep their existing answers. Because template
+substitution shares one `StringLiteral` `ExprId` between a pattern and its
+instantiations, `stringized_literal_kind_in` judges one enclosing function-like
+entity at a time, normalizing a function `DeclId` to its defining redeclaration
+(so an in-class declaration of an out-of-line member works) and refusing
+non-function, bodyless, invalid, deduction-guide, local-class, or mismatched
+inputs as `Unknown`.
+
+- **`Deferred` in a template pattern**. `StringizedKind::Deferred` is answered
+  **only** for a `holder` that is itself a template pattern (a non-`constexpr`,
+  non-`consteval`, non-immediate-escalating function template, member of a class
+  template or nested class within one, member function template, or partial
+  specialization, or a non-`consteval`, non-immediate lambda call operator that
+  is itself a pattern—a generic lambda or a lambda lexically inside a pattern's
+  evaluated runtime body). A non-pattern holder (an ordinary function, a
+  function template specialization, a member of a class template specialization,
+  or a lambda call-operator specialization) never answers `Deferred`: if it
+  reaches `literal` only through a generic lambda's call-operator pattern, it
+  answers `Unknown` (the generic lambda's call-operator pattern and each of its
+  specializations remain askable as holders of their own). Within a pattern
+  holder, `stringized_literal_kind_in` returns `Deferred` when `literal` is an
+  ordinary string literal whose sole use in the holder is as a direct argument
+  of a call deferred to instantiation:
+  (1) a deferred `CallExpr` (type-dependent call or argument, or unresolved /
+  dependent callee, including dependent member calls and qualified static
+  member template calls, excluding compiler builtins and lambda callees; only
+  `ParenExpr` is peeled); (2) a non-braced `CXXUnresolvedConstructExpr`
+  `T(#x)` (`list == false`; `ParenExpr` peeled; braced `T{#x}` stays `Unknown`);
+  or (3) a dependent `BinaryOperator(Shl)` `os << #x` with type-dependent left
+  operand and direct unparenthesized ordinary string literal right operand.
+  A non-deferred (already resolved) call in a non-lambda pattern runs the
+  existing D1–D3 and bound checks (`Decays`, `LengthObserved`, or `Unknown`).
+  Direct `sizeof(#x)` and resolved array-reference bindings in a pattern still
+  read `LengthObserved`. Parenthesized variable direct-initialization
+  `T v(#x);`, braced initialization, `auto&`/`auto&&`/`decltype(auto)`
+  bindings, range-for, structured bindings, `alignof`/`decltype`/`noexcept`,
+  template arguments, non-ordinary literals, conditional arms, comma operands,
+  casts, subscripts, address-of, default arguments, default member
+  initializers, `if constexpr`/`if consteval`, `requires`-expressions,
+  explicit `constexpr`/`consteval` templates, and duplicate non-bound uses
+  stay `Unknown`.
+- **Contract and what `Deferred` does not prove**. `stringized_literal_kind_in`
+  answers `Unknown` both when `literal` does not appear in `holder` and when it
+  appears there with no proof; the query does not enumerate holders, so a caller
+  must judge the pattern and every instantiation or lambda specialization it
+  finds on its own. `Deferred` proves only that the pattern holds no observer of
+  the literal's array type or bound. It proves nothing about any
+  instantiation—an instantiation may still observe the bound (e.g., via an
+  array-reference overload or deduced `const T&` parameter) and must be judged
+  on its own. A never-instantiated pattern still answers `Deferred`.
+- **Concrete bodies and specializations**. When `holder` is a concrete
+  runtime body (an ordinary function, an explicit specialization, or a concrete
+  instantiation of a function template, class template member, nested class
+  member, or member function template; still excluding `constexpr`, `consteval`,
+  immediate-escalating, and local-class bodies), `stringized_literal_kind_in`
+  runs the existing D1–D3 proof (keeping D1/D3 callee `ordinary_context` rules
+  unchanged so template callees and template-class constructors still read
+  `Unknown`) and also records `LengthObserved` for a non-decayed literal
+  argument of a `CXXMemberCallExpr`. A concrete body's `Unknown` is not a
+  refutation of decay—it means only that the D1–D3 rules did not prove runtime
+  pointer decay for that call shape (for instance, member calls, template
+  callees, overloaded or attributed callees, or converting constructors).
+- **Lambdas**. A lambda call operator's implicit `constexpr` ([expr.prim.lambda.closure]/5)
+  does not block `Deferred` in a pattern because `Deferred` makes no claim
+  about constant evaluation; the `constexpr` and immediate-function gate stays
+  for `Decays`, so a lambda body never answers `Decays` (concrete and
+  instantiated lambda bodies answer `LengthObserved` for direct `sizeof` or
+  array-reference bindings and `Unknown` otherwise, including for decayed
+  calls). For a literal inside a non-generic lambda's evaluated body (including
+  nested non-generic lambdas), passing either the closure's call operator or any
+  enclosing function-like holder up the lexical chain answers according to the
+  innermost lexical body containing the literal (folding through the
+  instantiated body for concrete specializations). For a generic lambda inside a
+  non-pattern enclosing holder (an ordinary function or a specialization), the
+  enclosing non-pattern holder answers `Unknown` (never `Deferred`), while the
+  generic lambda's call-operator pattern answers `Deferred` and each of its
+  specializations answers `LengthObserved` or `Unknown` on its own.
+  Lambdas in default arguments, default member initializers, `if constexpr`,
+  `requires`-expressions, `constexpr` local/namespace variables, non-namespace
+  variables (such as `static inline` class data members), `consteval` or
+  immediate-escalated lambdas, and lambdas inside explicit `constexpr`/`consteval`
+  functions stay `Unknown`.
+- **Format and restore**. `stringized_literal_kind_in` reads only the existing
+  AST and requires no PCH snapshot, module image, or AST format change; it
+  returns identical answers after PCH snapshot and C++20 module declaration
+  image restore.
+
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
 is `placement_admissible` ("Namespace paste positions"), which admits a
