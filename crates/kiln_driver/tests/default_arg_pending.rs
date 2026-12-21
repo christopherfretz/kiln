@@ -2999,6 +2999,10 @@ fn enable_if_adl_default_arg_selection_and_ir_parity() {
 /// the `enable_if` check (unsatisfied `requires`-clause, arity mismatch) also
 /// keep `(None, set)` in zero-error units (spec/ast.md §16.10).
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins C-variadic and pre-check dropped enable_if shapes at compat 19 and 22"
+)]
 fn enable_if_c_variadic_skips_defaults_and_pre_check_dropped_candidates_keep_pending() {
     let var_a = "\
 template <class T> constexpr int f(T, int x = sizeof(T), ...) __attribute__((enable_if(x == 4, \"\"))) { return 1; }
