@@ -22481,7 +22481,11 @@ special-member, type-trait, and partial-specialization match attempts:
     '<text>' -> <row>`, where `<row>` is the row's full `specs()` line tail
     (entity, `found=`, `spec=`, routes and the other fields that make rows
     distinct), or `made=tokenless:<row>` with the token-less row's dump line.
-  - *Census:* `census-nested-place` counts the nested keys by chain end;
+  - *Census:* `census-nested-place` counts the nested keys by chain end (an
+    entity-part key — `BaseClause`, `VarInit`, or `ConstexprBody` — whose
+    use-site attachments are all `Subst(...)` under a reason-ended parent
+    therefore counts as nested `reason`, whereas an unplaced key with no places
+    is uncounted there);
     `census-operand-rows` counts the template-keyed rows that bind a
     declaration or a builtin as `made`, `unkeyed` or `unattributed`; a row
     of a template declaration that binds but no path noted as template-keyed
@@ -22877,8 +22881,13 @@ special-member, type-trait, and partial-specialization match attempts:
     `place_attempts(place)`, and `outcome_decl(d)`. Whole-record queries
     (`unaccounted`, `subst_certified`, `subst_delegations`) are unchanged;
     a partial-specialization match used through a type/NNS name remains
-    `PlaceIncomplete::UnrecordedSelection`; `-fkiln-dump-written-refs` is
-    unchanged (byte-identical, no role token). Carried in PCH snapshots
+    `PlaceIncomplete::UnrecordedSelection`; `-fkiln-dump-written-refs` adds no
+    role token and keeps every row, summary, `unaccounted=`, `cert=`, `root`,
+    and `fail=` line unchanged, while entity-part use-site placement and
+    function-specialization signature-key replay move `place=` lines (across
+    100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,
+    1,120 `place=` lines added) and add 3 `delegation=` lines where a replayed
+    charged signature key is promoted into its caller key. Carried in PCH snapshots
     (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
     `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
     declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed

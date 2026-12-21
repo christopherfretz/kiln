@@ -29802,14 +29802,18 @@ fn wp4790_single_link_attempt_sink_census() {
     let mut files = Vec::new();
     walk_rs(&sema_src, &mut files);
     let mut single_hits = Vec::new();
+    let mut plain_hits = Vec::new();
     let mut batch_hits = Vec::new();
     for path in files {
         let text = std::fs::read_to_string(&path).expect("read file");
         let non_test = text.split("\n#[cfg(test)]").next().unwrap_or(&text);
         for (idx, line) in non_test.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
-            if code.contains(".link_attempt(") {
+            if code.contains(".link_attempt_as(") {
                 single_hits.push(format!("{}:{}", path.display(), idx + 1));
+            }
+            if code.contains(".link_attempt(") {
+                plain_hits.push(format!("{}:{}", path.display(), idx + 1));
             }
             if code.contains(".link_attempts(") {
                 batch_hits.push(format!("{}:{}", path.display(), idx + 1));
@@ -29819,7 +29823,11 @@ fn wp4790_single_link_attempt_sink_census() {
     assert_eq!(
         single_hits.len(),
         1,
-        "expected exactly 1 `.link_attempt(` in kiln_sema/src outside tests, got {single_hits:?}"
+        "expected exactly 1 `.link_attempt_as(` in kiln_sema/src outside tests, got {single_hits:?}"
+    );
+    assert!(
+        plain_hits.is_empty(),
+        "expected 0 `.link_attempt(` in kiln_sema/src outside tests, got {plain_hits:?}"
     );
     assert!(
         batch_hits.is_empty(),
@@ -42110,7 +42118,14 @@ struct check {
 struct node;
 ";
 
-    let key_lines = |src: &str, clang_compat: u32| -> Vec<String> {
+    // `drop_b_live_use` optionally specifies `(line_range, expected_key_prefix, expected_drops)`
+    // for Program B's extra live-use statement that Program A lacks (WP-5479:
+    // a live use only B has records its own `place=written:` attachment on the
+    // entity-part key, just as `discarded-only=` is already skipped).
+    let key_lines = |src: &str,
+                     clang_compat: u32,
+                     drop_b_live_use: Option<(std::ops::RangeInclusive<u32>, &str, usize)>|
+     -> Vec<String> {
         let opts = ParseOptions {
             std: kiln_lex::Std::Cxx17,
             written_refs: true,
@@ -42127,12 +42142,26 @@ struct node;
                 !dump.contains(" diverged"),
                 "compat={clang_compat}: unexpected divergence\n{dump}"
             );
+            let mut dropped_expected = 0usize;
             for line in dump.lines() {
                 // Discarded-only marks (§18.14.14) are left out: Program B's
                 // keyless declaration is a live use, so the keys it shares
                 // with the discarded `operator=` trials are rightly unmarked
                 // there.
                 if !line.starts_with("keys ") || line.contains(" discarded-only=") {
+                    continue;
+                }
+                if let Some((ref lines, key_prefix, _)) = drop_b_live_use
+                    && let Some((head, tail)) = line.split_once(" place=written:")
+                    && let Some((_, loc)) = tail.split_once('@')
+                    && let Some(line_no) = loc.split(':').nth(1).and_then(|s| s.parse::<u32>().ok())
+                    && lines.contains(&line_no)
+                {
+                    assert!(
+                        head.starts_with(key_prefix),
+                        "compat={clang_compat}: unexpected Program-B-only place dropped on `{line}` (expected prefix `{key_prefix}`)"
+                    );
+                    dropped_expected += 1;
                     continue;
                 }
                 // Normalize non-template place line numbers (`written:` and
@@ -42151,11 +42180,17 @@ struct node;
                 };
                 out.push(normalized);
             }
+            if let Some((_, key_prefix, expected_drops)) = drop_b_live_use {
+                assert_eq!(
+                    dropped_expected, expected_drops,
+                    "compat={clang_compat}: expected {expected_drops} Program-B-only place drop(s) on `{key_prefix}`, got {dropped_expected}\n{dump}"
+                );
+            }
         });
         out
     };
 
-    let pairs: &[(&str, &str, &str)] = &[
+    let pairs: &[(&str, &str, &str, Option<(std::ops::RangeInclusive<u32>, &str, usize)>)] = &[
         (
             "class_def",
             "struct opt {
@@ -42173,6 +42208,7 @@ static_assert(!and_<is_int<const char *&>>::value, \"\");
 void a(opt& r, const char* v) { r = v; }
 void b(opt& r, const char* v) { r = v; }
 ",
+            Some((18..=18, "keys  key=base-clause:and_@", 1)),
         ),
         (
             "var_init",
@@ -42191,6 +42227,7 @@ static_assert(!and_v<is_int<int*>>, \"\");
 void a(opt& r, int* v) { r = v; }
 void b(opt& r, int* v) { r = v; }
 ",
+            Some((18..=18, "keys  key=var-init:and_v@", 1)),
         ),
         (
             "fn_body",
@@ -42209,6 +42246,7 @@ static_assert(!check::ok<node*&>(), \"\");
 void a(node* n) { pr p(n); }
 void b(node* n) { pr p(n); }
 ",
+            None,
         ),
         (
             "nested_keyless_reuse",
@@ -42228,6 +42266,7 @@ static_assert(!wrap<is_int<const char*&>>::value, \"\");
 void a(opt& r, const char* v) { r = v; }
 void b(opt& r, const char* v) { r = v; }
 ",
+            Some((18..=19, "keys  key=base-clause:and_@", 1)),
         ),
         (
             "ns_constexpr_var_init",
@@ -42246,6 +42285,7 @@ constexpr bool cv = !and_<is_int<const char *&>>::value;
 void a(opt& r, const char* v) { r = v; }
 void b(opt& r, const char* v) { r = v; }
 ",
+            Some((18..=18, "keys  key=base-clause:and_@", 1)),
         ),
         (
             "explicit_inst_def",
@@ -42264,6 +42304,7 @@ template struct and_<is_int<const char *&>>;
 void a(opt& r, const char* v) { r = v; }
 void b(opt& r, const char* v) { r = v; }
 ",
+            Some((18..=18, "keys  key=base-clause:and_@", 1)),
         ),
         (
             "fn_body_keyless_and_disambig_rollback",
@@ -42286,15 +42327,16 @@ bool warm() {
 void a(opt& r, const char* v) { r = v; }
 void b(opt& r, const char* v) { r = v; }
 ",
+            Some((18..=22, "keys  key=base-clause:and_@", 1)),
         ),
     ];
 
     for clang_compat in [19, 22] {
-        for &(name, body_a, body_b) in pairs {
+        for &(name, body_a, body_b, ref drop_b) in pairs {
             let src_a = format!("{prelude}{body_a}");
             let src_b = format!("{prelude}{body_b}");
-            let keys_a = key_lines(&src_a, clang_compat);
-            let keys_b = key_lines(&src_b, clang_compat);
+            let keys_a = key_lines(&src_a, clang_compat, None);
+            let keys_b = key_lines(&src_b, clang_compat, drop_b.clone());
             assert!(
                 keys_b.iter().any(|l| {
                     l.contains(" delegation=deduce:and_fn(int)") && l.contains("#signature/e1")
@@ -42326,6 +42368,36 @@ void b(opt& r, const char* v) { r = v; }
                 "{name} compat={clang_compat}: Program A and Program B keys must match"
             );
         }
+
+        // True order-independence pair (WP-5479): identical uses in both
+        // programs, with the live `static_assert` placed BEFORE `a`/`b` vs
+        // AFTER `a`/`b`. Every key, delegation, failure, root, and ALL `place=`
+        // lines match byte-identically with no dropped lines.
+        let order_live_first = format!(
+            "{prelude}struct opt {{
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+}};
+static_assert(!and_<is_int<const char *&>>::value, \"\");
+void a(opt& r, const char* v) {{ r = v; }}
+void b(opt& r, const char* v) {{ r = v; }}
+"
+        );
+        let order_attempt_first = format!(
+            "{prelude}struct opt {{
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+}};
+void a(opt& r, const char* v) {{ r = v; }}
+void b(opt& r, const char* v) {{ r = v; }}
+static_assert(!and_<is_int<const char *&>>::value, \"\");
+"
+        );
+        assert_eq!(
+            key_lines(&order_live_first, clang_compat, None),
+            key_lines(&order_attempt_first, clang_compat, None),
+            "compat={clang_compat}: live-first and attempt-first order must match with no filter"
+        );
     }
 
     // Partial specialization reuse inside a keyless wrapper: `opt::operator=`
@@ -42351,7 +42423,7 @@ struct opt {
     );
     for clang_compat in [19, 22] {
         let opt_only = |src: &str| -> Vec<String> {
-            key_lines(src, clang_compat)
+            key_lines(src, clang_compat, None)
                 .into_iter()
                 .filter(|l| l.starts_with("keys  key=deduce:opt::operator="))
                 .collect()

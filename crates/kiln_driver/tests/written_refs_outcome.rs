@@ -3754,3 +3754,88 @@ static_assert(!outer<S>::value);
         );
     });
 }
+
+/// Entity-part key placed under a `ClassDefinition`-unplaced parent (WP-5479):
+/// `base-clause:Trait<int>` is placed at `subst:default:Elem<int>#1` (no own
+/// `place_incomplete`), while `default:Elem<int>#1` carries
+/// `PlaceIncomplete::ClassDefinition`, so `base-clause:Trait<int>` counts as
+/// `NestedPlaceEnd::Reason` and keeps `KeyOutcomeMembership::Unplaced(ClassDefinition)`
+/// at both compat 19 and 22.
+#[test]
+fn outcome_entity_part_under_class_definition_parent_is_nested_reason() {
+    let src = "\
+template <bool B> struct bc { static constexpr bool value = B; };
+template <class T> struct Trait : bc<__is_final(T)> {};
+template <class T, bool = Trait<T>::value> struct Elem {};
+template <class T> struct Box { Elem<T> e; };
+Box<int> b;
+";
+    for compat in [19u32, 22u32] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        parse_with_keys_args(
+            &format!("entity_part_nested_reason_c{compat}"),
+            src,
+            &[compat_flag],
+            |fe| {
+                let wr = &fe.ast.written_refs;
+                let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+                let trait_k = wr
+                    .subst_keys()
+                    .find(|(_, k)| {
+                        k.kind == SubstKind::BaseClause
+                            && fe
+                                .ast
+                                .decls
+                                .get(k.template)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|s| s.as_str(fe.ast.symbols()) == "Trait")
+                    })
+                    .unwrap_or_else(|| panic!("compat={compat}: missing Trait BaseClause\n{dump}"))
+                    .0;
+                let elem_k = wr
+                    .subst_keys()
+                    .find(|(_, k)| {
+                        k.kind == SubstKind::DefaultArg
+                            && fe
+                                .ast
+                                .decls
+                                .get(k.template)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|s| s.as_str(fe.ast.symbols()) == "Elem")
+                    })
+                    .unwrap_or_else(|| panic!("compat={compat}: missing Elem DefaultArg\n{dump}"))
+                    .0;
+
+                assert_eq!(
+                    wr.subst_attempt_places_with_roles(trait_k).collect::<Vec<_>>(),
+                    vec![(SelectionPlace::Subst(elem_k), DelegationRole::Produced)],
+                    "compat={compat}: Trait<int> must be placed under default:Elem<int>#1\n{dump}"
+                );
+                assert_eq!(
+                    wr.subst_place_incomplete(trait_k),
+                    None,
+                    "compat={compat}: Trait<int> has no own place_incomplete\n{dump}"
+                );
+                assert_eq!(
+                    wr.subst_place_incomplete(elem_k),
+                    Some(PlaceIncomplete::ClassDefinition),
+                    "compat={compat}: Elem<int>#1 must carry ClassDefinition\n{dump}"
+                );
+                let ends = wr.nested_place_ends();
+                assert_eq!(
+                    ends[trait_k.index()],
+                    Some(kiln_ast::written_refs::NestedPlaceEnd::Reason),
+                    "compat={compat}: Trait<int> must count as nested-place Reason\n{dump}"
+                );
+                let idx = wr.subst_outcome_index();
+                assert_eq!(
+                    idx.key_membership(trait_k),
+                    KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition),
+                    "compat={compat}: Trait<int> membership must propagate ClassDefinition\n{dump}"
+                );
+            },
+        );
+    }
+}
