@@ -189,7 +189,6 @@ impl Sema<'_, '_> {
         // The converted arguments, by parameter index (`None`: no value).
         let mut conv_args: Vec<Option<ExprId>> = Vec::with_capacity(params.len());
         let mut unbound = false;
-        let mut default_failed = false;
         for (j, &p) in params.iter().enumerate().skip(skip) {
             let i = j - skip;
             let arg = if let Some(a) = args.get(i) {
@@ -205,16 +204,14 @@ impl Sema<'_, '_> {
                 });
                 unbound |= r.is_none();
                 r
-            } else if let Ok(r) = self.enable_if_default_arg(f, j, loc) {
+            } else {
+                let r = self.enable_if_default_arg(f, j);
                 unbound |= r.is_none() && !self.nth_param_has_default(f, j);
                 r
-            } else {
-                default_failed = true;
-                break;
             };
             conv_args.push(arg);
         }
-        if default_failed || (strict && unbound) {
+        if strict && unbound {
             let first = self
                 .ast
                 .lists
@@ -313,32 +310,21 @@ impl Sema<'_, '_> {
     }
 
     /// The default argument of parameter `j` of `f` as a call omitting
-    /// it would use it, instantiating a deferred default ([temp.inst]/12)
-    /// at `loc` if needed (as clang's `CheckEnableIf` does). Returns `Err(())`
-    /// when instantiating a deferred default fails with an error so the
-    /// candidate can be disabled with its first `enable_if` attribute.
-    fn enable_if_default_arg(
-        &mut self,
-        f: DeclId,
-        j: usize,
-        loc: Loc,
-    ) -> Result<Option<ExprId>, ()> {
-        let Some(p) =
-            self.ast.decls.function(f).and_then(|x| self.ast.lists.iter::<DeclId>(x.params).nth(j))
-        else {
-            return Ok(None);
-        };
-        let poi = if loc.is_valid() { loc } else { self.decl_loc(f) };
-        if self.inst.lazy_defaults.contains_key(&p) && !self.instantiate_lazy_default(f, p, poi) {
-            return Err(());
+    /// it would use it, if it has one that is instantiated.
+    fn enable_if_default_arg(&mut self, f: DeclId, j: usize) -> Option<ExprId> {
+        let p = self
+            .ast
+            .decls
+            .function(f)
+            .and_then(|x| self.ast.lists.iter::<DeclId>(x.params).nth(j))?;
+        if self.inst.lazy_defaults.contains_key(&p) {
+            return None;
         }
-        let Some(e) = self.ast.decls.param(p).and_then(|x| x.default_arg) else {
-            return Ok(None);
-        };
+        let e = self.ast.decls.param(p)?.default_arg?;
         self.probe_default_part_extent(p);
         let x = *self.ast.exprs.get(e);
         let used = self.ctx;
-        Ok(Some(self.builder().default_arg(p, used, x.ty(), x.value_category(), Loc::INVALID)))
+        Some(self.builder().default_arg(p, used, x.ty(), x.value_category(), Loc::INVALID))
     }
 
     /// Whether condition `cond` of an `enable_if` attribute written on

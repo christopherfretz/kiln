@@ -128,7 +128,7 @@ impl Sema<'_, '_> {
         // conversions, and for an assignment an lvalue object.
         let collecting = self.push_attempt_collector();
         let cty = self.class_type(c);
-        let mut set = self.begin_set(SetKind::Normal, self.ast.decls.get(c).loc());
+        let mut set = self.begin_set(SetKind::Normal, Loc::INVALID);
         self.defer_templates(&mut set);
         if k != K::DefaultCtor {
             let vk = if k.is_move() { ValueCategory::XValue } else { ValueCategory::LValue };
