@@ -15040,7 +15040,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   for the operator token of a dependent operator expression `e` (§18.13.6;
   slot 1 is a binary fold's second token, else 0), apart from
   `Expr(e)` because a dependent `t->m` is the node of both `->` and
-  `m`, and `PatternNode::Template(n, loc)` for a dependent template name
+  `m` (whereas `s->f<T>()` / `s->template f<T>()` / `s->v<T>` on a
+  non-type-dependent class object `s` resolves its `operator->` chain at
+  the definition and keeps that `CXXOperatorCallExpr` chain as the
+  `CXXDependentScopeMemberExpr`'s base, so `->` is recorded once at the
+  definition with no `PatternNode::Oper` and the member name carries its
+  definition-time found set or variable template alongside its
+  per-specialization rows, WP-5475; and a call to a non-static member
+  function template-id on implicit `this`, qualified base `B::f<A>()`,
+  explicit `this->f<A>()` / `(*this).f<A>()`, or another type-dependent
+  object inside a class template stays a `DEPENDENT` pattern entry with
+  its definition-time found set and no `routes=none`, retargeting
+  `PatternNode::Expr` onto the rebuilt `CXXDependentScopeMemberExpr` so
+  each instantiation records its specialization row with zero `spec-miss`
+  regardless of whether the explicit template arguments are dependent,
+  WP-5492), and `PatternNode::Template(n, loc)` for a dependent template name
   `n` (`nns::template name`, interned) written as a template template
   argument or a template template parameter's default (`Def<T::template
   Z>`, `template <class> class Tm = T::template Z`; WP-3919), at its
@@ -17821,12 +17835,24 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   and gets a `(builtin)` row, so that "a row exists exactly when the
   token was reached" holds for folds too (the design's "no row" for
   this case is replaced).
-- **`->` chains.** `t->m` with a type-dependent `t` is an entry at
-  `->`. A specialization whose `t` is a class applies `operator->`
-  repeatedly ([over.ref]/1, [over.match.oper]/2): one row per
-  `operator->`, pushed in application order (the dump sorts them, the
-  API `specs_of` keeps the order). A pointer `t` gets one `(builtin)`
-  row. An erroneous result records nothing.
+- **`->` chains.** `t->m` with a type-dependent `t` (including a
+  dependent-type member such as `Ptr<Inner<T>>` or a class of the current
+  instantiation) is a `DEPENDENT` entry at `->`. A specialization whose
+  `t` is a class applies `operator->` repeatedly ([over.ref]/1,
+  [over.match.oper]/2): one row per `operator->`, pushed in application
+  order (the dump sorts them, the API `specs_of` keeps the order). A
+  pointer `t` gets one `(builtin)` row. An erroneous result records
+  nothing. When the object expression is not type-dependent and names a
+  class with an overloaded `operator->`, even if the member is a
+  template-id with dependent explicit arguments (`s->get<T>()`,
+  `s->template isA<E>()`, `s->v<T>`), `operator->` is resolved at the
+  definition and kept on the `CXXDependentScopeMemberExpr`'s base
+  (matching clang's `UnresolvedMemberExpr` / `CXXDependentScopeMemberExpr`
+  over `CXXOperatorCallExpr`), recording one non-dependent `operator '->'`
+  entry per link in application order at the definition (`how=member`, no
+  per-specialization `->` row) and letting the member name record its
+  definition-time found set (or member variable template) and
+  per-specialization rows (WP-5475).
 - **The `(` rule.** A `DEPENDENT` entry at `(` is made when the callee
   is not a function name (not an `UnresolvedLookupExpr`,
   `UnresolvedMemberExpr`, `DependentScopeDeclRefExpr`,
