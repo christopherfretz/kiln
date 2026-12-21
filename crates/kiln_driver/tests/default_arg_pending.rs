@@ -3185,10 +3185,9 @@ static_assert(sizeof(C<int>().f(C<int>(), 2)) == sizeof(long));
                 (3usize, "x", (false, true)),
             ];
             for (idx, name, want_pair) in expected {
-                let row = inst_params
-                    .iter()
-                    .find(|r| r.idx == idx)
-                    .unwrap_or_else(|| panic!("{tag} compat {compat}: missing param {idx} ({name}) in {inst_params:?}"));
+                let row = inst_params.iter().find(|r| r.idx == idx).unwrap_or_else(|| {
+                    panic!("{tag} compat {compat}: missing param {idx} ({name}) in {inst_params:?}")
+                });
                 assert_eq!(row.name, name, "{tag} compat {compat} param {idx}");
                 assert_eq!(row.pair, want_pair, "{tag} compat {compat} param {idx} ({name})");
             }
