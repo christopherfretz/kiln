@@ -23387,12 +23387,22 @@ special-member, type-trait, and partial-specialization match attempts:
     deduction, or exceeds the closure limit). Such promoted edges appear in
     `subst_delegations(k)` and `subst_attempt_delegations(k)` (never in
     `subst_produced_delegations(k)` unless `k` already carried a `Produced`
-    edge to that target), while the `SelectionPlace::Subst(k)` place link
-    retains the child's stamped role (`Produced` or `Attempt`). When an
-    `unaccounted == 0` receiving key gains such a placement/edge to an
-    uncertified child, `subst_certified(k)` flips fail-closed from `true` to
-    `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
-    summary, `unaccounted=`, `root`, and `fail=` line unchanged, while
+    edge to that target), while each place link recorded for the child under
+    `k` — at `SelectionPlace::Subst(k)` (for `attempt_keys`, and additionally
+    for `sfinae_attempt_keys` when `k` closes `Failed`/`Rejected` or the child
+    has no other place) or at a fresh `SelectionPlace::Spec` or
+    `SelectionPlace::TokenLess` row that `k` recorded (never
+    `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains the
+    child's stamped role (`Produced` or `Attempt`). When an `unaccounted == 0`
+    receiving key gains such a placement/edge to an uncertified child,
+    `subst_certified(k)` flips fail-closed from `true` to `false`.
+    `-fkiln-dump-written-refs` adds no role token and keeps every row,
+    `unaccounted=`, `root`, and `fail=` line unchanged; on each key's summary
+    line (`key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`),
+    every token before `cert=` stays unchanged while `cert=` can flip `1 -> 0`
+    (never `0 -> 1`) when an `unaccounted == 0` receiving key gains a placement
+    or promoted `Attempt` edge to an uncertified child (0 `cert=` moves across
+    the 100 moved `written_refs` conformance goldens), while
     entity-part use-site placement, key-homed non-attempt shedding, and
     function-specialization signature-key replay move `place=` lines (across
     100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,

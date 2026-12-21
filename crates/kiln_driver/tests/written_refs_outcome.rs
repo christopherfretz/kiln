@@ -4429,18 +4429,31 @@ double (*p)(int) = &g;
 
 /// Pins promoted charged-child delegation edges in `subst_delegations`
 /// (§18.14.12):
-/// 1. When a recording key scope with `unaccounted == 0` reuses a memoized
-///    function specialization whose captured signature key has a charged
-///    closure (here, `TA<int>` delegates to a failed deduction), closing the
-///    scope promotes `TA<int>` into `subst_delegations(caller)` with
-///    `DelegationRole::Attempt`, while the `Subst(caller)` place link keeps
-///    `DelegationRole::Produced`.
-/// 2. When a recording key scope sheds a key-homed non-attempt `Satisfaction`
-///    key whose closure is charged (e.g. a constrained constructor checked
-///    under `__is_constructible`), closing the scope promotes that key into
-///    `subst_delegations(caller)` with `DelegationRole::Attempt`.
+/// 1. Path (ii): when a recording key scope with `unaccounted == 0` reuses a
+///    memoized function specialization whose captured signature key has a
+///    charged closure (here, `TA<int>` delegates to a failed deduction),
+///    closing the scope promotes `TA<int>` into `subst_delegations(caller)`
+///    with `DelegationRole::Attempt` (not in `subst_produced_delegations`),
+///    while `TA<int>`'s row-linked `SelectionPlace::Spec` place link inside
+///    `CleanCaller<int>` keeps `DelegationRole::Produced` (and no
+///    `SelectionPlace::Subst(caller)` link exists).
+/// 2. Path (i): when a recording key scope sheds a key-homed non-attempt
+///    `Satisfaction` key whose closure is charged (e.g. a constrained
+///    constructor checked under `__is_constructible`), closing the scope
+///    promotes that key into `subst_delegations(caller)` with
+///    `DelegationRole::Attempt`, while its `SelectionPlace::Subst(caller)`
+///    place link retains its stamped role.
+/// 3. Path (iii): when a recording key scope with `unaccounted == 0` places a
+///    charged `VarInit` entity-part key at a use inside `k`
+///    (`note_part_key_use`), closing the scope promotes that `VarInit` key
+///    into `subst_delegations(k)` with `DelegationRole::Attempt`, while its
+///    `SelectionPlace::Subst(k)` place link keeps `DelegationRole::Produced`
+///    and its `key_membership` stays `KeyOutcomeMembership::InOutcome`.
 #[test]
-#[allow(clippy::too_many_lines, reason = "pins both replay and shed promoted delegation paths")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins replay, shed, and entity-part promoted delegation paths"
+)]
 fn outcome_promoted_charged_child_adds_attempt_delegation_edge() {
     // Part 1: receiving key has unaccounted == 0, reuses memoized `sigf<int>`
     // whose signature key `TA<int>` is charged by a failed deduction child.
@@ -4506,6 +4519,16 @@ using r = CleanCaller<int>;
                 == DelegationRole::Produced),
             "Spec call-row place link for TA<int> inside CleanCaller<int> must remain Produced\n{dump}"
         );
+        assert!(
+            !wr.subst_attempt_places_with_roles(ta_k)
+                .any(|(p, _)| p == SelectionPlace::Subst(caller_k)),
+            "TA<int> must have no Subst(CleanCaller<int>) link (only the Spec call-row link)\n{dump}"
+        );
+        assert!(
+            !wr.subst_produced_delegations(caller_k)
+                .any(|d| wr.subst_delegation_key(d) == Some(ta_k)),
+            "promoted Attempt edge to TA<int> must not appear in subst_produced_delegations\n{dump}"
+        );
     });
 
     // Part 2: receiving key sheds a key-homed charged Satisfaction key inside
@@ -4557,6 +4580,245 @@ using r = DC<VC<long>>;
             role_in_deleg,
             Some(DelegationRole::Attempt),
             "DC<VC<long>> must gain a promoted DelegationRole::Attempt edge to sat:VC<long>::VC\n{dump}"
+        );
+        assert!(
+            wr.subst_attempt_places_with_roles(sat_k)
+                .any(|(p, r)| p == SelectionPlace::Subst(dc_k) && r == DelegationRole::Attempt),
+            "shed Satisfaction key must retain its Subst(DC) place link\n{dump}"
+        );
+    });
+
+    // Part 3: path (iii) — a charged `VarInit` entity-part key newly placed at
+    // a use inside `UseWarm<Missing>` (`unaccounted == 0`) via
+    // `note_part_key_use` gains a promoted `DelegationRole::Attempt` edge while
+    // its `SelectionPlace::Subst(UseWarm)` place link retains
+    // `DelegationRole::Produced` and its `key_membership` stays `InOutcome`.
+    let src_var_init = "\
+template <class T, T> struct SameType;
+template <class T> struct fp;
+struct Missing {};
+template <class T> class has_fp {
+ public:
+  typedef void (*Sig)(const T &);
+  template <class U> static char test(SameType<Sig, &U::format> *);
+  template <class U> static double test(...);
+  static bool const value = (sizeof(test<fp<T>>(0)) == 1);
+};
+static_assert(!has_fp<Missing>::value);
+template <class T> using UseWarm = decltype(has_fp<T>::value);
+using r = UseWarm<Missing>;
+";
+    parse_with_keys("promoted_var_init_entity_part", src_var_init, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+        let use_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "UseWarm")
+            })
+            .unwrap_or_else(|| panic!("missing UseWarm key\n{dump}"))
+            .0;
+        let var_init_k = wr
+            .subst_keys()
+            .find(|(_, k)| k.kind == SubstKind::VarInit)
+            .unwrap_or_else(|| panic!("missing VarInit key\n{dump}"))
+            .0;
+        assert_eq!(
+            wr.subst_key(use_k).unaccounted(),
+            Some(0),
+            "UseWarm<Missing> must have unaccounted == 0\n{dump}"
+        );
+        let role_in_deleg = wr
+            .subst_delegations_with_roles(use_k)
+            .find(|&(d, _)| wr.subst_delegation_key(d) == Some(var_init_k))
+            .map(|(_, role)| role);
+        assert_eq!(
+            role_in_deleg,
+            Some(DelegationRole::Attempt),
+            "UseWarm<Missing> must gain a promoted DelegationRole::Attempt edge to var-init\n{dump}"
+        );
+        assert!(
+            !wr.subst_produced_delegations(use_k)
+                .any(|d| wr.subst_delegation_key(d) == Some(var_init_k)),
+            "promoted Attempt edge to var-init must not appear in subst_produced_delegations\n{dump}"
+        );
+        assert!(
+            wr.subst_attempt_places_with_roles(var_init_k).any(|(p, r)| {
+                p == SelectionPlace::Subst(use_k) && r == DelegationRole::Produced
+            }),
+            "Subst(UseWarm) place link for var-init must retain DelegationRole::Produced\n{dump}"
+        );
+        assert_eq!(
+            ctx.key_membership(var_init_k),
+            KeyOutcomeMembership::InOutcome,
+            "var-init placed with Produced role must remain KeyOutcomeMembership::InOutcome\n{dump}"
+        );
+    });
+}
+
+/// Pins the `subst_certified(k)` `true -> false` flip and summary-line `cert=`
+/// `1 -> 0` move (§18.14.12): when an `unaccounted == 0` receiving key
+/// `CleanCaller<M>` gains a promoted `DelegationRole::Attempt` edge to an
+/// uncertified child (`var-init:v<M>`, `unaccounted == 1`, `cert=0`) placed
+/// only at `SelectionPlace::Spec` (not `SelectionPlace::Subst(CleanCaller<M>)`),
+/// `subst_certified(CleanCaller<M>)` flips to `false` (`cert=0`), whereas a
+/// control program without `v<T>` in `g`'s signature leaves
+/// `subst_certified(CleanCaller<M>) == true` (`cert=1`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "pins certified flip and control unit")]
+fn outcome_promoted_charged_child_flips_subst_certified_false() {
+    let src_cert_flip = "\
+template <class T, T> struct SameType;
+template <class T> struct fp;
+struct M {};
+template <class T> class has_fp {
+ public:
+  typedef void (*Sig)(const T &);
+  template <class U> static char test(SameType<Sig, &U::format> *);
+  template <class U> static double test(...);
+  static bool const value = (sizeof(test<fp<T>>(0)) == 1);
+};
+template <class T> constexpr bool v = has_fp<T>::value;
+static_assert(!v<M>);
+template <> struct fp<M> { static void format(const M &); };
+using late_div = decltype(has_fp<M>::template test<fp<M>>(0));
+template <class T> decltype(v<T>) *g(T);
+using warm_g = decltype(g(M{}));
+template <class T> using CleanCaller = decltype(g(T{}));
+using r = CleanCaller<M>;
+";
+    parse_with_keys("promoted_cert_flip_uncertified_child", src_cert_flip, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let cert = wr.subst_certified(fe.ast);
+        let caller_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "CleanCaller")
+            })
+            .unwrap_or_else(|| panic!("missing CleanCaller key\n{dump}"))
+            .0;
+        let v_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::VarInit
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "v")
+            })
+            .unwrap_or_else(|| panic!("missing var-init:v key\n{dump}"))
+            .0;
+        assert_eq!(
+            wr.subst_key(caller_k).unaccounted(),
+            Some(0),
+            "CleanCaller<M> itself must have unaccounted == 0\n{dump}"
+        );
+        assert!(!cert[v_k.index()], "child var-init:v<M> must be uncertified\n{dump}");
+        assert!(
+            !cert[caller_k.index()],
+            "promoted edge to uncertified var-init:v<M> must flip subst_certified(CleanCaller<M>) to false\n{dump}"
+        );
+        let role_in_deleg = wr
+            .subst_delegations_with_roles(caller_k)
+            .find(|&(d, _)| wr.subst_delegation_key(d) == Some(v_k))
+            .map(|(_, role)| role);
+        assert_eq!(
+            role_in_deleg,
+            Some(DelegationRole::Attempt),
+            "CleanCaller<M> must gain a promoted DelegationRole::Attempt edge to var-init:v<M>\n{dump}"
+        );
+        assert!(
+            wr.subst_attempt_places_with_roles(v_k).any(|(p, r)| {
+                matches!(p, SelectionPlace::Spec(_)) && r == DelegationRole::Produced
+            }),
+            "var-init:v<M> must retain its Spec call-row place link with Produced role\n{dump}"
+        );
+        assert!(
+            !wr.subst_attempt_places_with_roles(v_k)
+                .any(|(p, _)| p == SelectionPlace::Subst(caller_k)),
+            "var-init:v<M> must not carry a Subst(CleanCaller<M>) link\n{dump}"
+        );
+        assert!(
+            dump.lines().any(|l| {
+                l.contains("key=alias:CleanCaller") && l.contains("rows=1 unaccounted=0 cert=0")
+            }),
+            "dump summary line for CleanCaller<M> must show unaccounted=0 cert=0\n{dump}"
+        );
+    });
+
+    // Control: removing `v<T>` from `g`'s signature removes the placement and
+    // promoted edge, leaving `CleanCaller<M>` certified (`cert=1`).
+    let src_cert_control = "\
+template <class T, T> struct SameType;
+template <class T> struct fp;
+struct M {};
+template <class T> class has_fp {
+ public:
+  typedef void (*Sig)(const T &);
+  template <class U> static char test(SameType<Sig, &U::format> *);
+  template <class U> static double test(...);
+  static bool const value = (sizeof(test<fp<T>>(0)) == 1);
+};
+template <class T> constexpr bool v = has_fp<T>::value;
+static_assert(!v<M>);
+template <> struct fp<M> { static void format(const M &); };
+using late_div = decltype(has_fp<M>::template test<fp<M>>(0));
+template <class T> bool *g(T);
+using warm_g = decltype(g(M{}));
+template <class T> using CleanCaller = decltype(g(T{}));
+using r = CleanCaller<M>;
+";
+    parse_with_keys("promoted_cert_flip_control", src_cert_control, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let cert = wr.subst_certified(fe.ast);
+        let caller_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "CleanCaller")
+            })
+            .unwrap_or_else(|| panic!("missing CleanCaller key in control\n{dump}"))
+            .0;
+        assert_eq!(
+            wr.subst_key(caller_k).unaccounted(),
+            Some(0),
+            "control CleanCaller<M> must have unaccounted == 0\n{dump}"
+        );
+        assert!(
+            cert[caller_k.index()],
+            "control CleanCaller<M> without child placement must be certified\n{dump}"
+        );
+        assert!(
+            dump.lines().any(|l| {
+                l.contains("key=alias:CleanCaller") && l.contains("rows=1 unaccounted=0 cert=1")
+            }),
+            "control dump summary line for CleanCaller<M> must show unaccounted=0 cert=1\n{dump}"
         );
     });
 }
