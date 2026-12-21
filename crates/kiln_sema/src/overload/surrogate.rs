@@ -34,7 +34,9 @@ impl Sema<'_, '_> {
                 continue;
             }
             let Some(proto) = self.surrogate_proto(f) else { continue };
+            let cm = self.begin_cand_attempt_bracket(set);
             self.add_surrogate(set, f, found, &proto);
+            self.end_cand_attempt_bracket(cm, set);
         }
     }
 

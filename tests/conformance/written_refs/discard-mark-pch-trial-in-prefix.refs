@@ -75,17 +75,19 @@ keys  key=alias:dm::result_t@discard_mark.h:10:26<unit_call()::(lambda #1)> made
 keys  key=alias:dm::result_t@discard_mark.h:10:26<unit_call()::(lambda #1)> made=spec:discard_mark.h:10:60-discard_mark.h:10:61 operator '(' -> unit_call()::(lambda)::operator()@10:31 spec=dm::result_t@discard_mark.h:10:26 how=member routes=none search=operator():member+conversions
 keys  key=alias:dm::result_t@discard_mark.h:10:26<unit_call()::(lambda #1)> root[0]=decltype(declval<(lambda) &>()())
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> place=tokenless:converting-ctor@10:31
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> place=written:expr@10:20
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Meta, dm::Meta)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> place=subst:deduce:ref<dm::Str ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><unit_call()::(lambda #1)>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> discarded-only=candidate:begin(const char *, ref<dm::Str ()>)@discard_mark_pch_trial.h:9:6 for=written:expr@10:20@10:20
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> place=unplaced reason=class-definition
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> root[0]=integral_constant<bool, __is_convertible(dm::Meta, dm::Str)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=subst:deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><prefix_call()::(lambda #1)>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@discard_mark_pch_trial.h:11:40
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@discard_mark_pch_trial.h:11:29
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Str)>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><prefix_call()::(lambda #1)>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><prefix_call()::(lambda #1)>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>

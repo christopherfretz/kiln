@@ -58,11 +58,11 @@ use super::template_id::TemplateIdTable;
 use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
     DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
-    DeductionParamKind, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder, FailReason,
-    FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling, KnownDivergence,
-    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
-    QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
-    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
+    DeductionParamKind, DelegationRole, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder,
+    FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling,
+    KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete,
+    QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT,
+    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
     REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
     RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
     RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace, SmallIds, SpecMiss, SpecRef,
@@ -132,6 +132,8 @@ pub struct WrittenRefsSection {
     /// Per key, its delegations' run of `subst_delegations` (WP-4245 D1a).
     subst_delegation_spans: Vec<(u32, u32)>,
     subst_delegations: Vec<SubstDelegation>,
+    /// Per-delegation role tag parallel to `subst_delegations` (§18.14.12, WP-5479).
+    subst_delegation_roles: Vec<DelegationRole>,
     /// Parse-time region spans per written declaration (sorted by `DeclId`).
     subst_regions: Vec<(DeclId, (u32, u16))>,
     subst_region_spans: Vec<RegionSpan>,
@@ -166,9 +168,12 @@ pub struct WrittenRefsSection {
     /// Sparse per-key reach-short runs (sorted by `SubstKeyId`, WP-4245 D8).
     subst_key_reach_short_spans: Vec<(SubstKeyId, (u32, u32))>,
     subst_key_reach_short: Vec<WrittenRefId>,
-    /// Selection-place to `Deduction`/`PartialMatch` key links, strictly sorted
-    /// by `(place, key)` (§18.14.12, WP-4790).
+    /// Selection-place to key links, strictly sorted by `(place, key)`
+    /// (§18.14.12, WP-4790, WP-4981).
     subst_place_attempts: Vec<(SelectionPlace, SubstKeyId)>,
+    /// Per-link [`DelegationRole`] parallel to `subst_place_attempts`
+    /// (§18.14.12, WP-5479).
+    subst_place_attempt_roles: Vec<DelegationRole>,
     /// Function-template deduction-input provenance records, live records only,
     /// compacted (§18.14.12, WP-5232).
     subst_deduction_inputs: Vec<DeductionInput>,
@@ -196,6 +201,11 @@ pub struct WrittenRefsSection {
     /// `(entity, reach)`, each list non-empty and in the order given, an
     /// edge at most once (§18.9.3, WP-4987).
     subst_inst_caller_events: Vec<((DeclId, InstReach), Vec<CallerEvent>)>,
+    /// Produced substitution keys handed on by each function template
+    /// specialization's signature substitution, strictly sorted by
+    /// specialization `DeclId`, each list non-empty and duplicate-free
+    /// (§18.14.12, WP-5479).
+    subst_fn_sig_keys: Vec<(DeclId, Vec<SubstKeyId>)>,
     /// Sorted.
     expanded_nodes: Vec<PatternNode>,
     /// Token-less selections (§18.15, WP-3706), live rows only.
@@ -307,8 +317,10 @@ impl WrittenRefs {
             }
         }
         let mut subst_place_attempts = Vec::new();
+        let mut subst_place_attempt_roles: Vec<DelegationRole> = Vec::new();
         if !self.subst.attempts_by_place.is_empty() {
-            for (place, key) in self.selection_attempt_links() {
+            let mut pairs: Vec<(SelectionPlace, SubstKeyId, DelegationRole)> = Vec::new();
+            for (place, key, role) in self.selection_attempt_links_with_roles() {
                 let mapped = match place {
                     SelectionPlace::TokenLess(id) => {
                         let Some(new_id) = tl_remap.get(id.index()).copied().flatten() else {
@@ -318,10 +330,19 @@ impl WrittenRefs {
                     }
                     other => other,
                 };
-                subst_place_attempts.push((mapped, key));
+                pairs.push((mapped, key, role));
             }
-            subst_place_attempts.sort_unstable();
-            subst_place_attempts.dedup();
+            pairs.sort_unstable_by_key(|&(place, key, _)| (place, key));
+            for (place, key, role) in pairs {
+                if subst_place_attempts.last() == Some(&(place, key)) {
+                    if let Some(last_role) = subst_place_attempt_roles.last_mut() {
+                        *last_role = last_role.join(role);
+                    }
+                } else {
+                    subst_place_attempts.push((place, key));
+                    subst_place_attempt_roles.push(role);
+                }
+            }
         }
         let mut subst_deduction_inputs = Vec::new();
         let mut subst_deduction_input_params = Vec::new();
@@ -412,6 +433,7 @@ impl WrittenRefs {
             subst_root_slots: self.subst.root_slots.clone(),
             subst_delegation_spans: self.subst.delegation_spans.clone(),
             subst_delegations: self.subst.delegations.clone(),
+            subst_delegation_roles: self.subst.delegation_roles.clone(),
             subst_regions: sorted(&self.subst.regions),
             subst_region_spans: self.subst.region_spans.clone(),
             subst_outer_bound: sorted(&self.subst.outer_bound),
@@ -434,6 +456,7 @@ impl WrittenRefs {
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
             subst_key_reach_short: self.subst.key_reach_short.clone(),
             subst_place_attempts,
+            subst_place_attempt_roles,
             subst_deduction_inputs,
             subst_deduction_input_params,
             subst_deduction_input_operands,
@@ -446,6 +469,7 @@ impl WrittenRefs {
             subst_token_less_made_by,
             subst_pattern_heads: self.sorted_pattern_heads(),
             subst_inst_caller_events: self.sorted_inst_caller_events(),
+            subst_fn_sig_keys: self.sorted_fn_sig_keys(),
             expanded_nodes: {
                 let mut v: Vec<PatternNode> = self.subst.expanded_nodes.iter().copied().collect();
                 v.sort_unstable();
@@ -582,6 +606,9 @@ impl WrittenRefs {
         if end != s.subst_delegations.len() {
             return Err("a delegation of no substitution key");
         }
+        if s.subst_delegation_roles.len() != s.subst_delegations.len() {
+            return Err("delegation roles do not match delegations");
+        }
         // Regions: sorted by DeclId, spans within `subst_region_spans`, each
         // span `lo <= hi <= entries.len()`.
         if !s.subst_regions.windows(2).all(|w| w[0].0 < w[1].0) {
@@ -666,6 +693,9 @@ impl WrittenRefs {
         if !s.keys_on && !s.subst_place_attempts.is_empty() {
             return Err("selection attempt links present while substitution keys are off");
         }
+        if s.subst_place_attempt_roles.len() != s.subst_place_attempts.len() {
+            return Err("selection attempt role count disagrees with selection attempt link count");
+        }
         if !s.subst_place_attempts.windows(2).all(|w| w[0] < w[1]) {
             return Err("selection attempt links out of order or duplicate");
         }
@@ -673,7 +703,11 @@ impl WrittenRefs {
             FxHashMap::default();
         let mut places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>> =
             FxHashMap::default();
-        for &(place, key) in &s.subst_place_attempts {
+        let mut produced_place_links: FxHashSet<(SelectionPlace, SubstKeyId)> =
+            FxHashSet::default();
+        for (&(place, key), &role) in
+            s.subst_place_attempts.iter().zip(s.subst_place_attempt_roles.iter())
+        {
             if key.index() >= s.subst_keys.len() {
                 return Err("a selection attempt link names a key out of range");
             }
@@ -700,6 +734,9 @@ impl WrittenRefs {
                 .entry(key)
                 .and_modify(|list| list.push_unchecked(place))
                 .or_insert(SmallIds::One(place));
+            if role == DelegationRole::Produced {
+                produced_place_links.insert((place, key));
+            }
         }
         if !s.keys_on
             && (!s.subst_deduction_inputs.is_empty()
@@ -830,6 +867,26 @@ impl WrittenRefs {
             }
         }
         let inst_caller_events = s.subst_inst_caller_events.drain(..).collect();
+        if !s.keys_on && !s.subst_fn_sig_keys.is_empty() {
+            return Err("function signature keys present while substitution keys are off");
+        }
+        if !s.subst_fn_sig_keys.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("function signature keys out of order or duplicate");
+        }
+        for (_, keys) in &s.subst_fn_sig_keys {
+            if keys.is_empty() {
+                return Err("function signature keys list empty");
+            }
+            for (i, &k) in keys.iter().enumerate() {
+                if k.index() >= s.subst_keys.len() {
+                    return Err("function signature key out of range");
+                }
+                if keys[..i].contains(&k) {
+                    return Err("function signature keys list has duplicate key");
+                }
+            }
+        }
+        let fn_sig_keys = s.subst_fn_sig_keys.drain(..).collect();
         let attempt_keys = u32::try_from(
             s.subst_keys
                 .iter()
@@ -853,6 +910,7 @@ impl WrittenRefs {
             root_slots: std::mem::take(&mut s.subst_root_slots),
             delegation_spans: std::mem::take(&mut s.subst_delegation_spans),
             delegations: std::mem::take(&mut s.subst_delegations),
+            delegation_roles: std::mem::take(&mut s.subst_delegation_roles),
             regions: s.subst_regions.drain(..).collect(),
             region_spans: std::mem::take(&mut s.subst_region_spans),
             outer_bound: s.subst_outer_bound.drain(..).collect(),
@@ -896,6 +954,7 @@ impl WrittenRefs {
             expr_row_nodes: FxHashMap::default(),
             attempts_by_place,
             places_by_attempt,
+            produced_place_links,
             deduction_inputs: std::mem::take(&mut s.subst_deduction_inputs),
             deduction_input_params: std::mem::take(&mut s.subst_deduction_input_params),
             deduction_input_operands: std::mem::take(&mut s.subst_deduction_input_operands),
@@ -904,6 +963,7 @@ impl WrittenRefs {
             spec_made_by: FxHashMap::default(),
             token_less_made_by: FxHashMap::default(),
             key_place_incomplete,
+            fn_sig_keys,
             pattern_heads,
             inst_caller_events,
             inst_caller_seen,
@@ -1870,6 +1930,9 @@ impl Ast {
         }
         if !tagged(&s.subst_deduction_failed_regions, false) {
             return Err("a failed deduction region out of order or out of range");
+        }
+        if !s.subst_fn_sig_keys.iter().all(|(d, _)| in_space(space::DECL, d.index())) {
+            return Err("a function signature key's specialization declaration out of range");
         }
         let slots_ok = s.subst_root_slots.iter().all(|x| {
             (x.reserved() == 0 || x.tag == RootTag::NotReached)
@@ -3208,6 +3271,7 @@ mod tests {
                     misses: 2,
                     region_decl: None,
                     delegations: &[deleg],
+                    delegation_roles: &[DelegationRole::Produced],
                     not_reached: &[e1],
                     after_failure: &[],
                     failure: None,
@@ -3227,6 +3291,7 @@ mod tests {
         assert_eq!(wr.subst_region_spans(tu), &[span]);
         assert_eq!(wr.subst_outer_bound_of(tu), &[ob]);
         assert_eq!(wr.subst_delegations(key), &[deleg]);
+        assert_eq!(wr.subst_delegation_roles(key), &[DelegationRole::Produced]);
         assert_eq!(wr.subst_not_reached(key), &[e1]);
         assert_eq!(wr.subst_reach_short(key), &[e0]);
 
@@ -3236,6 +3301,7 @@ mod tests {
             ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
             ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
             ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
+            ("delegation roles len mismatch", |s| s.subst_delegation_roles.clear()),
             ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
             ("misses zero", |s| s.subst_key_misses[0].1 = 0),
             ("outer_bound entry out of range", |s| {
@@ -4448,26 +4514,34 @@ mod tests {
             let dup = s.subst_place_attempts[0];
             s.subst_place_attempts.insert(0, dup);
         });
+        check_bad("role count mismatch", &|s| {
+            let _ = s.subst_place_attempt_roles.pop();
+        });
         check_bad("self-link", &|s| {
             s.subst_place_attempts = vec![(SelectionPlace::Subst(ded_key), ded_key)];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range written place", &|s| {
             s.subst_place_attempts =
                 vec![(SelectionPlace::Written(WrittenRefId::from_index(99)), ded_key)];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range spec-entry place", &|s| {
             s.subst_place_attempts = vec![(
                 SelectionPlace::SpecEntry { spec: spec_decl, entry: WrittenRefId::from_index(99) },
                 ded_key,
             )];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range token_less place", &|s| {
             s.subst_place_attempts =
                 vec![(SelectionPlace::TokenLess(TokenLessId::from_index(99)), ded_key)];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("out-of-range key", &|s| {
             s.subst_place_attempts =
                 vec![(SelectionPlace::Written(w0), SubstKeyId::from_index(99))];
+            s.subst_place_attempt_roles = vec![DelegationRole::Attempt];
         });
         check_bad("place-incomplete out of order", &|s| s.subst_place_incomplete.swap(0, 1));
         check_bad("place-incomplete out-of-range key", &|s| {
@@ -4477,12 +4551,20 @@ mod tests {
         // A key of another kind than an attempt carries its places and
         // reason too (WP-4981), including `ClassDefinition` (tag 8).
         let mut other_kind = section.clone();
-        other_kind.subst_place_attempts.push((SelectionPlace::Written(w1), alias_key));
-        other_kind.subst_place_attempts.sort_unstable();
+        let insert_at = other_kind
+            .subst_place_attempts
+            .binary_search(&(SelectionPlace::Written(w1), alias_key))
+            .unwrap_or_else(|i| i);
+        other_kind.subst_place_attempts.insert(insert_at, (SelectionPlace::Written(w1), alias_key));
+        other_kind.subst_place_attempt_roles.insert(insert_at, DelegationRole::Produced);
         other_kind.subst_place_incomplete.push((alias_key, PlaceIncomplete::ClassDefinition as u8));
         other_kind.subst_place_incomplete.sort_unstable();
         let decoded = WrittenRefs::from_section(other_kind, true).unwrap();
         assert_eq!(decoded.subst_attempt_places(alias_key), &[SelectionPlace::Written(w1)]);
+        assert_eq!(
+            decoded.subst_place_attempt_role(SelectionPlace::Written(w1), alias_key),
+            Some(DelegationRole::Produced)
+        );
         assert_eq!(
             decoded.subst_place_incomplete(alias_key),
             Some(PlaceIncomplete::ClassDefinition)

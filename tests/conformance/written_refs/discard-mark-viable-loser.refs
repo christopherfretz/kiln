@@ -31,7 +31,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:ex
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> made=spec:discard_mark.h:7:81-discard_mark.h:7:85 type 'type' -> dm::enable_if<true>::type@discard_mark.h:6:54 spec=dm::enable_if_t@discard_mark.h:7:41
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> root[0]=typename enable_if<true, void>::type
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=written:expr@12:14
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> root[0]=integral_constant<bool, __is_convertible(int, long)>
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> place=subst:alias:dm::enable_if_t@discard_mark.h:7:41<true, void>

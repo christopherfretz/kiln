@@ -170,6 +170,7 @@ keys  key=alias:dm::result_t@discard_mark.h:10:26<MakeStr> made=spec:discard_mar
 keys  key=alias:dm::result_t@discard_mark.h:10:26<MakeStr> made=spec:discard_mark.h:10:60-discard_mark.h:10:61 operator '(' -> MakeStr::operator()@15:22 spec=dm::result_t@discard_mark.h:10:26 how=member routes=none search=operator():member+conversions
 keys  key=alias:dm::result_t@discard_mark.h:10:26<MakeStr> root[0]=decltype(declval<MakeStr &>()())
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=subst:deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@18:15@18:15
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@19:15@19:15
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@20:15@20:15
@@ -186,10 +187,42 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> d
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@31:16@31:16
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@32:16@32:16
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@33:16@33:16 more=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=unplaced reason=class-definition
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@18:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@19:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@20:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@21:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@22:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@23:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@24:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@25:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@26:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@27:26
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@28:27
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@29:27
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@30:27
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@31:27
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@32:27
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@33:27
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@34:27
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@18:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@19:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@20:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@21:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@22:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@23:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@24:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@25:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@26:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@27:15
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@28:16
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@29:16
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@30:16
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@31:16
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@32:16
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@33:16
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@34:16
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Str)>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>

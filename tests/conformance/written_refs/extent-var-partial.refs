@@ -123,12 +123,12 @@ keys  key=alias:AP@40:26<short> place=written:nns@48:34
 keys  key=alias:AP@40:26<short> root[0]=IC<bool, vp>
 keys  key=base-clause:Bc@29:27<int> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Bc@29:27<int> delegation=partial:vs@26:35<int, void>
-keys  key=base-clause:Bc@29:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:Bc@29:27<int> place=written:nns@45:15
 keys  key=base-clause:Bc@29:27<int> root[0]=IC<bool, vs>
 keys  key=base-clause:Bc@29:27<int> unaccounted-misses=1
 keys  key=base-clause:Bc@29:27<long> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Bc@29:27<long> delegation=partial:vs@26:35<long, void>
-keys  key=base-clause:Bc@29:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Bc@29:27<long> place=written:nns@45:34
 keys  key=base-clause:Bc@29:27<long> root[0]=IC<bool, vs>
 keys  key=base-clause:Bc@29:27<long> unaccounted-misses=1
 keys  key=default:D@28:43<int>#1 rows=0 unaccounted=1 cert=0

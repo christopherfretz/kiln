@@ -176,22 +176,22 @@ keys  key=alias:AliasTag2@38:26<long> root[0]=typename Prov<long>::tag
 keys  key=alias:AliasTag2@38:26<long> unaccounted-misses=1
 keys  key=base-clause:BaseTag1@39:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTag1@39:27<int> delegation=partial:Prov@19:8<int, void>
-keys  key=base-clause:BaseTag1@39:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTag1@39:27<int> place=written:nns@53:15
 keys  key=base-clause:BaseTag1@39:27<int> root[0]=Prov<int>::tag
 keys  key=base-clause:BaseTag1@39:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseTag1@39:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTag1@39:27<long> delegation=partial:Prov@19:8<long, void>
-keys  key=base-clause:BaseTag1@39:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTag1@39:27<long> place=written:nns@53:40
 keys  key=base-clause:BaseTag1@39:27<long> root[0]=Prov<long>::tag
 keys  key=base-clause:BaseTag1@39:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseTag2@40:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTag2@40:27<int> delegation=partial:Prov@19:8<int, void>
-keys  key=base-clause:BaseTag2@40:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTag2@40:27<int> place=written:nns@54:15
 keys  key=base-clause:BaseTag2@40:27<int> root[0]=Prov<int>::tag
 keys  key=base-clause:BaseTag2@40:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseTag2@40:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTag2@40:27<long> delegation=partial:Prov@19:8<long, void>
-keys  key=base-clause:BaseTag2@40:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTag2@40:27<long> place=written:nns@54:40
 keys  key=base-clause:BaseTag2@40:27<long> root[0]=Prov<long>::tag
 keys  key=base-clause:BaseTag2@40:27<long> unaccounted-misses=1
 keys  key=default:Def1@29:48<int>#1 rows=1 unaccounted=1 cert=0

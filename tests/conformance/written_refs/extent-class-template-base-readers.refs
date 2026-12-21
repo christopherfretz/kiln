@@ -1251,153 +1251,256 @@ keys  key=alias:KVc@67:26<Vcw<long>> made=spec:67:40-67:45 expr 'vcall' -> vcall
 keys  key=alias:KVc@67:26<Vcw<long>> root[0]=IC<int, vcall(Vcw<long>{})>
 keys  key=alias:KVc@67:26<Vcw<long>> unaccounted-misses=1
 keys  key=base-clause:Agc@131:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Agc@131:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Agc@131:27<long> place=written:type@57:46
 keys  key=base-clause:Agc@131:27<long> root[0]=Pick<__is_same(long, long), Ag2, Ag1>::type
 keys  key=base-clause:Agi@125:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Agi@125:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Agi@125:27<long> place=written:template@126:22
+keys  key=base-clause:Agi@125:27<long> place=written:type@57:46
 keys  key=base-clause:Agi@125:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agi@125:27<long> unaccounted-misses=1
 keys  key=base-clause:Agk@123:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Agk@123:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Agk@123:27<long> place=written:type@57:46
 keys  key=base-clause:Agk@123:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agk@123:27<long> unaccounted-misses=1
 keys  key=base-clause:Agw@128:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Agw@128:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Agw@128:27<long> place=written:concept@129:16
 keys  key=base-clause:Agw@128:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agw@128:27<long> unaccounted-misses=1
 keys  key=base-clause:Alc@96:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Alc@96:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Alc@96:27<long> place=subst:alias:KAl@52:26<Alc<long>>
 keys  key=base-clause:Alc@96:27<long> root[0]=Pick<__is_same(long, long), Al1, Al8>::type
 keys  key=base-clause:Ali@90:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Ali@90:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Ali@90:27<long> place=subst:alias:KAl@52:26<Ali<long>>
+keys  key=base-clause:Ali@90:27<long> place=written:template@91:22
 keys  key=base-clause:Ali@90:27<long> root[0]=Pick<noexcept(W<long>()), Al1, Al8>::type
 keys  key=base-clause:Ali@90:27<long> unaccounted-misses=1
 keys  key=base-clause:Alk@88:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Alk@88:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Alk@88:27<long> place=subst:alias:KAl@52:26<Alk<long>>
 keys  key=base-clause:Alk@88:27<long> root[0]=Pick<noexcept(W<long>()), Al1, Al8>::type
 keys  key=base-clause:Alk@88:27<long> unaccounted-misses=1
 keys  key=base-clause:Alw@93:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Alw@93:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Alw@93:27<long> place=subst:alias:KAl@52:26<Alw<long>>
+keys  key=base-clause:Alw@93:27<long> place=written:template@94:24
 keys  key=base-clause:Alw@93:27<long> root[0]=Pick<noexcept(W<long>()), Al1, Al8>::type
 keys  key=base-clause:Alw@93:27<long> unaccounted-misses=1
 keys  key=base-clause:Csc@145:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Csc@145:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Csc@145:27<long> place=spec-entry:type@60:84 in=via_static<Csc<long>>@60:34
+keys  key=base-clause:Csc@145:27<long> place=spec-entry:type@61:67 in=via_implicit<Csc<long>>@61:34
+keys  key=base-clause:Csc@145:27<long> place=spec:expr@62:41 in=KCsS@62:26
+keys  key=base-clause:Csc@145:27<long> place=spec:expr@63:41 in=KCsI@63:26
+keys  key=base-clause:Csc@145:27<long> place=spec:operator@61:77 in=via_implicit<Csc<long>>@61:34
+keys  key=base-clause:Csc@145:27<long> place=subst:alias:KCsI@63:26<Csc<long>>
+keys  key=base-clause:Csc@145:27<long> place=subst:alias:KCsS@62:26<Csc<long>>
+keys  key=base-clause:Csc@145:27<long> place=subst:alias:KCsS@62:26<DCsC>
+keys  key=base-clause:Csc@145:27<long> place=written:base@221:15
 keys  key=base-clause:Csc@145:27<long> root[0]=Pick<__is_same(long, long), RA, RB>::type
 keys  key=base-clause:Csi@136:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Csi@136:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Csi@136:27<long> place=spec-entry:type@60:84 in=via_static<Csi<long>>@60:34
+keys  key=base-clause:Csi@136:27<long> place=spec-entry:type@61:67 in=via_implicit<Csi<long>>@61:34
+keys  key=base-clause:Csi@136:27<long> place=spec:expr@62:41 in=KCsS@62:26
+keys  key=base-clause:Csi@136:27<long> place=spec:expr@63:41 in=KCsI@63:26
+keys  key=base-clause:Csi@136:27<long> place=spec:operator@61:77 in=via_implicit<Csi<long>>@61:34
+keys  key=base-clause:Csi@136:27<long> place=subst:alias:KCsI@63:26<Csi<long>>
+keys  key=base-clause:Csi@136:27<long> place=subst:alias:KCsS@62:26<Csi<long>>
+keys  key=base-clause:Csi@136:27<long> place=subst:alias:KCsS@62:26<DCs>
+keys  key=base-clause:Csi@136:27<long> place=written:base@220:14
+keys  key=base-clause:Csi@136:27<long> place=written:template@137:22
 keys  key=base-clause:Csi@136:27<long> root[0]=Pick<noexcept(W<long>()), RA, RB>::type
 keys  key=base-clause:Csi@136:27<long> unaccounted-misses=1
 keys  key=base-clause:Csk@133:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Csk@133:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Csk@133:27<long> place=spec-entry:type@60:84 in=via_static<Csk<long>>@60:34
+keys  key=base-clause:Csk@133:27<long> place=spec-entry:type@61:67 in=via_implicit<Csk<long>>@61:34
+keys  key=base-clause:Csk@133:27<long> place=spec:expr@62:41 in=KCsS@62:26
+keys  key=base-clause:Csk@133:27<long> place=spec:expr@63:41 in=KCsI@63:26
+keys  key=base-clause:Csk@133:27<long> place=spec:operator@61:77 in=via_implicit<Csk<long>>@61:34
+keys  key=base-clause:Csk@133:27<long> place=subst:alias:KCsI@63:26<Csk<long>>
+keys  key=base-clause:Csk@133:27<long> place=subst:alias:KCsS@62:26<Csk<long>>
 keys  key=base-clause:Csk@133:27<long> root[0]=Pick<noexcept(W<long>()), RA, RB>::type
 keys  key=base-clause:Csk@133:27<long> unaccounted-misses=1
 keys  key=base-clause:Csw@140:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Csw@140:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Csw@140:27<long> place=spec-entry:type@60:84 in=via_static<Csw<long>>@60:34
+keys  key=base-clause:Csw@140:27<long> place=spec-entry:type@61:67 in=via_implicit<Csw<long>>@61:34
+keys  key=base-clause:Csw@140:27<long> place=spec:expr@62:41 in=KCsS@62:26
+keys  key=base-clause:Csw@140:27<long> place=spec:expr@63:41 in=KCsI@63:26
+keys  key=base-clause:Csw@140:27<long> place=spec:operator@61:77 in=via_implicit<Csw<long>>@61:34
+keys  key=base-clause:Csw@140:27<long> place=subst:alias:KCsI@63:26<Csw<long>>
+keys  key=base-clause:Csw@140:27<long> place=subst:alias:KCsS@62:26<Csw<long>>
+keys  key=base-clause:Csw@140:27<long> place=written:expr@141:16
+keys  key=base-clause:Csw@140:27<long> place=written:expr@142:16
+keys  key=base-clause:Csw@140:27<long> place=written:template@141:27
+keys  key=base-clause:Csw@140:27<long> place=written:template@142:29
 keys  key=base-clause:Csw@140:27<long> root[0]=Pick<noexcept(W<long>()), RA, RB>::type
 keys  key=base-clause:Csw@140:27<long> unaccounted-misses=1
 keys  key=base-clause:Dcc@156:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Dcc@156:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Dcc@156:27<long> place=spec-entry:type@64:105 in=is_pa<Dcc<long>>@64:35
+keys  key=base-clause:Dcc@156:27<long> place=spec:expr@65:41 in=KDc@65:26
+keys  key=base-clause:Dcc@156:27<long> place=spec:operator@64:114 in=is_pa<Dcc<long>>@64:35
+keys  key=base-clause:Dcc@156:27<long> place=subst:alias:KDc@65:26<Dcc<long>>
 keys  key=base-clause:Dcc@156:27<long> root[0]=Pick<__is_same(long, long), PA, PB>::type
 keys  key=base-clause:Dci@150:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Dci@150:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Dci@150:27<long> place=spec-entry:type@64:105 in=is_pa<Dci<long>>@64:35
+keys  key=base-clause:Dci@150:27<long> place=spec:expr@65:41 in=KDc@65:26
+keys  key=base-clause:Dci@150:27<long> place=spec:operator@64:114 in=is_pa<Dci<long>>@64:35
+keys  key=base-clause:Dci@150:27<long> place=subst:alias:KDc@65:26<Dci<long>>
+keys  key=base-clause:Dci@150:27<long> place=written:template@151:22
 keys  key=base-clause:Dci@150:27<long> root[0]=Pick<noexcept(W<long>()), PA, PB>::type
 keys  key=base-clause:Dci@150:27<long> unaccounted-misses=1
 keys  key=base-clause:Dck@148:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Dck@148:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Dck@148:27<long> place=spec-entry:type@64:105 in=is_pa<Dck<long>>@64:35
+keys  key=base-clause:Dck@148:27<long> place=spec:expr@65:41 in=KDc@65:26
+keys  key=base-clause:Dck@148:27<long> place=spec:operator@64:114 in=is_pa<Dck<long>>@64:35
+keys  key=base-clause:Dck@148:27<long> place=subst:alias:KDc@65:26<Dck<long>>
 keys  key=base-clause:Dck@148:27<long> root[0]=Pick<noexcept(W<long>()), PA, PB>::type
 keys  key=base-clause:Dck@148:27<long> unaccounted-misses=1
 keys  key=base-clause:Dcw@153:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Dcw@153:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Dcw@153:27<long> place=spec-entry:type@64:105 in=is_pa<Dcw<long>>@64:35
+keys  key=base-clause:Dcw@153:27<long> place=spec:expr@65:41 in=KDc@65:26
+keys  key=base-clause:Dcw@153:27<long> place=spec:operator@64:114 in=is_pa<Dcw<long>>@64:35
+keys  key=base-clause:Dcw@153:27<long> place=subst:alias:KDc@65:26<Dcw<long>>
+keys  key=base-clause:Dcw@153:27<long> place=written:expr@154:16
+keys  key=base-clause:Dcw@153:27<long> place=written:template@154:22
 keys  key=base-clause:Dcw@153:27<long> root[0]=Pick<noexcept(W<long>()), PA, PB>::type
 keys  key=base-clause:Dcw@153:27<long> unaccounted-misses=1
 keys  key=base-clause:Emc@191:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Emc@191:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Emc@191:27<long> place=subst:alias:KEm@70:26<Emc<long>>
+keys  key=base-clause:Emc@191:27<long> place=written:base@217:15
 keys  key=base-clause:Emc@191:27<long> root[0]=Pick<__is_same(long, long), Emp, NEmp>::type
 keys  key=base-clause:Emi@185:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Emi@185:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Emi@185:27<long> place=subst:alias:KEm@70:26<Emi<long>>
+keys  key=base-clause:Emi@185:27<long> place=written:base@216:14
+keys  key=base-clause:Emi@185:27<long> place=written:template@186:22
 keys  key=base-clause:Emi@185:27<long> root[0]=Pick<noexcept(W<long>()), Emp, NEmp>::type
 keys  key=base-clause:Emi@185:27<long> unaccounted-misses=1
 keys  key=base-clause:Emk@183:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Emk@183:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Emk@183:27<long> place=tokenless:type-query@70:41 in=KEm@70:26
 keys  key=base-clause:Emk@183:27<long> root[0]=Pick<noexcept(W<long>()), Emp, NEmp>::type
 keys  key=base-clause:Emk@183:27<long> unaccounted-misses=1
 keys  key=base-clause:Emw@188:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Emw@188:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Emw@188:27<long> place=subst:alias:KEm@70:26<Emw<long>>
+keys  key=base-clause:Emw@188:27<long> place=written:template@189:27
 keys  key=base-clause:Emw@188:27<long> root[0]=Pick<noexcept(W<long>()), Emp, NEmp>::type
 keys  key=base-clause:Emw@188:27<long> unaccounted-misses=1
 keys  key=base-clause:Nxc@118:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Nxc@118:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Nxc@118:27<long> place=subst:alias:KNxCopy@54:26<Nxc<long>>
+keys  key=base-clause:Nxc@118:27<long> place=subst:alias:KNxDef@53:26<Nxc<long>>
+keys  key=base-clause:Nxc@118:27<long> place=subst:alias:KNxDtor@56:26<Nxc<long>>
+keys  key=base-clause:Nxc@118:27<long> place=subst:alias:KNxMove@55:26<Nxc<long>>
+keys  key=base-clause:Nxc@118:27<long> place=written:template@210:15
 keys  key=base-clause:Nxc@118:27<long> root[0]=Pick<__is_same(long, long), NxA, NxB>::type
 keys  key=base-clause:Nxi@103:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Nxi@103:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Nxi@103:27<long> place=subst:alias:KNxCopy@54:26<Nxi<long>>
+keys  key=base-clause:Nxi@103:27<long> place=subst:alias:KNxDef@53:26<Nxi<long>>
+keys  key=base-clause:Nxi@103:27<long> place=subst:alias:KNxDtor@56:26<Nxi<long>>
+keys  key=base-clause:Nxi@103:27<long> place=subst:alias:KNxMove@55:26<Nxi<long>>
+keys  key=base-clause:Nxi@103:27<long> place=written:template@104:22
+keys  key=base-clause:Nxi@103:27<long> place=written:template@209:14
 keys  key=base-clause:Nxi@103:27<long> root[0]=Pick<noexcept(W<long>()), NxA, NxB>::type
 keys  key=base-clause:Nxi@103:27<long> unaccounted-misses=1
 keys  key=base-clause:Nxk@98:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Nxk@98:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Nxk@98:27<long> place=subst:alias:KNxCopy@54:26<Nxk<long>>
+keys  key=base-clause:Nxk@98:27<long> place=subst:alias:KNxDef@53:26<Nxk<long>>
+keys  key=base-clause:Nxk@98:27<long> place=subst:alias:KNxDtor@56:26<Nxk<long>>
+keys  key=base-clause:Nxk@98:27<long> place=subst:alias:KNxMove@55:26<Nxk<long>>
 keys  key=base-clause:Nxk@98:27<long> root[0]=Pick<noexcept(W<long>()), NxA, NxB>::type
 keys  key=base-clause:Nxk@98:27<long> unaccounted-misses=1
 keys  key=base-clause:Nxw@109:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Nxw@109:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Nxw@109:27<long> place=subst:alias:KNxCopy@54:26<Nxw<long>>
+keys  key=base-clause:Nxw@109:27<long> place=subst:alias:KNxDef@53:26<Nxw<long>>
+keys  key=base-clause:Nxw@109:27<long> place=subst:alias:KNxDtor@56:26<Nxw<long>>
+keys  key=base-clause:Nxw@109:27<long> place=subst:alias:KNxMove@55:26<Nxw<long>>
+keys  key=base-clause:Nxw@109:27<long> place=written:member@113:49
+keys  key=base-clause:Nxw@109:27<long> place=written:template@110:25
+keys  key=base-clause:Nxw@109:27<long> place=written:template@111:25
+keys  key=base-clause:Nxw@109:27<long> place=written:template@112:25
 keys  key=base-clause:Nxw@109:27<long> root[0]=Pick<noexcept(W<long>()), NxA, NxB>::type
 keys  key=base-clause:Nxw@109:27<long> unaccounted-misses=1
 keys  key=base-clause:Slc@201:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Slc@201:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Slc@201:27<long> place=subst:alias:KSl@71:26<Slc<long>>
 keys  key=base-clause:Slc@201:27<long> root[0]=Pick<__is_same(long, long), SL, NSL>::type
 keys  key=base-clause:Sli@195:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Sli@195:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Sli@195:27<long> place=subst:alias:KSl@71:26<Sli<long>>
+keys  key=base-clause:Sli@195:27<long> place=written:template@196:22
 keys  key=base-clause:Sli@195:27<long> root[0]=Pick<noexcept(W<long>()), SL, NSL>::type
 keys  key=base-clause:Sli@195:27<long> unaccounted-misses=1
 keys  key=base-clause:Slk@193:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Slk@193:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Slk@193:27<long> place=tokenless:type-query@71:41 in=KSl@71:26
 keys  key=base-clause:Slk@193:27<long> root[0]=Pick<noexcept(W<long>()), SL, NSL>::type
 keys  key=base-clause:Slk@193:27<long> unaccounted-misses=1
 keys  key=base-clause:Slw@198:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Slw@198:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Slw@198:27<long> place=subst:alias:KSl@71:26<Slw<long>>
+keys  key=base-clause:Slw@198:27<long> place=written:template@199:37
 keys  key=base-clause:Slw@198:27<long> root[0]=Pick<noexcept(W<long>()), SL, NSL>::type
 keys  key=base-clause:Slw@198:27<long> unaccounted-misses=1
 keys  key=base-clause:Szc@85:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Szc@85:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Szc@85:27<long> place=spec-entry:type@49:34 in=Hold<Szc<long>>@49:27
+keys  key=base-clause:Szc@85:27<long> place=subst:alias:KSz@48:26<Szc<long>>
+keys  key=base-clause:Szc@85:27<long> place=written:template@205:15
 keys  key=base-clause:Szc@85:27<long> root[0]=Pick<__is_same(long, long), Small, Big>::type
 keys  key=base-clause:Szi@76:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Szi@76:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Szi@76:27<long> place=spec-entry:type@49:34 in=Hold<Szi<long>>@49:27
+keys  key=base-clause:Szi@76:27<long> place=subst:alias:KSz@48:26<Szi<long>>
+keys  key=base-clause:Szi@76:27<long> place=written:template@204:14
+keys  key=base-clause:Szi@76:27<long> place=written:template@77:22
 keys  key=base-clause:Szi@76:27<long> root[0]=Pick<noexcept(W<long>()), Small, Big>::type
 keys  key=base-clause:Szi@76:27<long> unaccounted-misses=1
 keys  key=base-clause:Szk@73:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Szk@73:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Szk@73:27<long> place=spec-entry:type@49:34 in=Hold<Szk<long>>@49:27
+keys  key=base-clause:Szk@73:27<long> place=subst:alias:KSz@48:26<Szk<long>>
 keys  key=base-clause:Szk@73:27<long> root[0]=Pick<noexcept(W<long>()), Small, Big>::type
 keys  key=base-clause:Szk@73:27<long> unaccounted-misses=1
 keys  key=base-clause:Szw@80:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Szw@80:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Szw@80:27<long> place=spec-entry:type@49:34 in=Hold<Szw<long>>@49:27
+keys  key=base-clause:Szw@80:27<long> place=subst:alias:KSz@48:26<Szw<long>>
+keys  key=base-clause:Szw@80:27<long> place=written:template@81:23
 keys  key=base-clause:Szw@80:27<long> root[0]=Pick<noexcept(W<long>()), Small, Big>::type
 keys  key=base-clause:Szw@80:27<long> unaccounted-misses=1
 keys  key=base-clause:Trc@180:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Trc@180:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Trc@180:27<long> place=subst:alias:KTrC@68:26<Trc<long>>
+keys  key=base-clause:Trc@180:27<long> place=subst:alias:KTrCp@69:26<Trc<long>>
 keys  key=base-clause:Trc@180:27<long> root[0]=Pick<__is_same(long, long), Triv, NTriv>::type
 keys  key=base-clause:Tri@171:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Tri@171:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Tri@171:27<long> place=subst:alias:KTrC@68:26<Tri<long>>
+keys  key=base-clause:Tri@171:27<long> place=subst:alias:KTrCp@69:26<Tri<long>>
+keys  key=base-clause:Tri@171:27<long> place=written:template@172:22
 keys  key=base-clause:Tri@171:27<long> root[0]=Pick<noexcept(W<long>()), Triv, NTriv>::type
 keys  key=base-clause:Tri@171:27<long> unaccounted-misses=1
 keys  key=base-clause:Trk@168:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Trk@168:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Trk@168:27<long> place=subst:alias:KTrCp@69:26<Trk<long>>
+keys  key=base-clause:Trk@168:27<long> place=tokenless:type-query@68:42 in=KTrC@68:26
 keys  key=base-clause:Trk@168:27<long> root[0]=Pick<noexcept(W<long>()), Triv, NTriv>::type
 keys  key=base-clause:Trk@168:27<long> unaccounted-misses=1
 keys  key=base-clause:Trw@175:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Trw@175:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Trw@175:27<long> place=subst:alias:KTrC@68:26<Trw<long>>
+keys  key=base-clause:Trw@175:27<long> place=subst:alias:KTrCp@69:26<Trw<long>>
+keys  key=base-clause:Trw@175:27<long> place=written:template@176:45
+keys  key=base-clause:Trw@175:27<long> place=written:template@177:40
 keys  key=base-clause:Trw@175:27<long> root[0]=Pick<noexcept(W<long>()), Triv, NTriv>::type
 keys  key=base-clause:Trw@175:27<long> unaccounted-misses=1
 keys  key=base-clause:Vcc@166:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Vcc@166:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Vcc@166:27<long> place=spec-entry:type@66:60 in=vcall<Vcc<long>>@66:34
+keys  key=base-clause:Vcc@166:27<long> place=spec:expr@67:40 in=KVc@67:26
+keys  key=base-clause:Vcc@166:27<long> place=subst:alias:KVc@67:26<Vcc<long>>
 keys  key=base-clause:Vcc@166:27<long> root[0]=Pick<__is_same(long, long), PA, PB>::type
 keys  key=base-clause:Vci@160:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Vci@160:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Vci@160:27<long> place=spec-entry:type@66:60 in=vcall<Vci<long>>@66:34
+keys  key=base-clause:Vci@160:27<long> place=spec:expr@67:40 in=KVc@67:26
+keys  key=base-clause:Vci@160:27<long> place=subst:alias:KVc@67:26<Vci<long>>
+keys  key=base-clause:Vci@160:27<long> place=written:base@224:14
+keys  key=base-clause:Vci@160:27<long> place=written:template@161:22
 keys  key=base-clause:Vci@160:27<long> root[0]=Pick<noexcept(W<long>()), PA, PB>::type
 keys  key=base-clause:Vci@160:27<long> unaccounted-misses=1
 keys  key=base-clause:Vck@158:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Vck@158:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Vck@158:27<long> place=spec-entry:type@66:60 in=vcall<Vck<long>>@66:34
+keys  key=base-clause:Vck@158:27<long> place=spec:expr@67:40 in=KVc@67:26
+keys  key=base-clause:Vck@158:27<long> place=subst:alias:KVc@67:26<Vck<long>>
 keys  key=base-clause:Vck@158:27<long> root[0]=Pick<noexcept(W<long>()), PA, PB>::type
 keys  key=base-clause:Vck@158:27<long> unaccounted-misses=1
 keys  key=base-clause:Vcw@163:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Vcw@163:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Vcw@163:27<long> place=spec-entry:type@66:60 in=vcall<Vcw<long>>@66:34
+keys  key=base-clause:Vcw@163:27<long> place=spec:expr@67:40 in=KVc@67:26
+keys  key=base-clause:Vcw@163:27<long> place=subst:alias:KVc@67:26<Vcw<long>>
+keys  key=base-clause:Vcw@163:27<long> place=written:expr@164:16
+keys  key=base-clause:Vcw@163:27<long> place=written:template@164:22
 keys  key=base-clause:Vcw@163:27<long> root[0]=Pick<noexcept(W<long>()), PA, PB>::type
 keys  key=base-clause:Vcw@163:27<long> unaccounted-misses=1
 keys  key=partial:Pick@22:37<false, Ag2, Ag1> rows=0 unaccounted=0 cert=1

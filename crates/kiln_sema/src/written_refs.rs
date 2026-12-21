@@ -2860,6 +2860,17 @@ impl Sema<'_, '_> {
                     ),
                 );
             }
+            if wr.subst_delegation_roles(id).len() != wr.subst_delegations(id).len() {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} delegation role count ({}) differs from delegation count ({})",
+                        id.index(),
+                        wr.subst_delegation_roles(id).len(),
+                        wr.subst_delegations(id).len()
+                    ),
+                );
+            }
             if let Some(f) = fail {
                 if f.reason == FailReason::CHILD {
                     if f.entry.is_some()
@@ -2874,6 +2885,17 @@ impl Sema<'_, '_> {
                                 f.entry,
                                 f.child,
                                 wr.subst_delegations(id).len()
+                            ),
+                        );
+                    } else if wr.subst_delegation_roles(id)[usize::from(f.child)]
+                        != kiln_ast::written_refs::DelegationRole::Produced
+                    {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} CHILD failure point references non-Produced delegation {}",
+                                id.index(),
+                                f.child
                             ),
                         );
                     }
@@ -2954,6 +2976,10 @@ impl Sema<'_, '_> {
                         ),
                     );
                 }
+                // Also strictly enforces the 0-owner invariant of
+                // `SubstOutcomeIndex` (§18.14.12): `owners.is_empty()` implies
+                // `attempt_places.is_empty()`, so every 0-owner committed key
+                // must carry `PlaceIncomplete`.
                 if attempt_places.is_empty()
                     && wr.subst_place_incomplete(id).is_none()
                     && wr.subst_keys_complete()

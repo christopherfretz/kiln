@@ -285,7 +285,11 @@ impl Sema<'_, '_> {
                 self.record_spec_partial_attempt(spec, a.key());
             }
             self.recycle_attempt_vec(partial_attempts);
-            self.link_completion(spec, None);
+            self.link_completion_with_selected(
+                spec,
+                None,
+                matched.as_ref().ok().and_then(|o| o.map(|m| m.partial)),
+            );
         }
         let (print, defaulted) = self.suppress_default_args(tmpl, args, written, poi);
         let i = self.ast.spec_info(spec).map(|(i, _)| i);
@@ -436,6 +440,7 @@ impl Sema<'_, '_> {
             self.note_anon_inst_entry(v);
         }
         if self.member_def_not_pending(v) {
+            self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
             return;
         }
         // [temp.explicit]/12: an explicit instantiation declaration
@@ -499,6 +504,7 @@ impl Sema<'_, '_> {
         ) = saved_mangle;
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
+        self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
 
     /// [dcl.spec.auto.general]/4: implicit specialization `v`, whose

@@ -116,9 +116,11 @@ keys  key=partial:HasPairGate@58:8<int, int, void> root[0]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[1]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[2]=VoidT<PairGate<int, int>>
 keys  key=var-init:IsDef::value@20:27<NoDef> rows=0 unaccounted=0 cert=1
-keys  key=var-init:IsDef::value@20:27<NoDef> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:IsDef::value@20:27<NoDef> place=subst:deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0
 keys  key=var-init:IsDef::value@20:27<int> rows=0 unaccounted=0 cert=1
-keys  key=var-init:IsDef::value@20:27<int> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:IsDef::value@20:27<int> place=subst:deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0
+keys  key=var-init:IsDef::value@20:27<int> place=tokenless:selected-ctor@67:11
+keys  key=var-init:IsDef::value@20:27<int> place=written:template@71:34
 token-less  67:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@32:15 found=PairLike<int, int>::PairLike@32:15 in=p0@67:30 how=member
 token-less  68:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@39:15 found=PairLike<int, int>::PairLike@39:15 in=p1@68:30 how=member
 token-less  69:11  selected-ctor -> PairLike<int, NoDef>::PairLike<int, NoDef, true>@39:15 found=PairLike<int, NoDef>::PairLike@39:15 in=p2@69:32 how=member

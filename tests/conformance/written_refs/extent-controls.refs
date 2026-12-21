@@ -191,11 +191,11 @@ keys  key=alias:AliasStaticAssert@53:26<long> place=written:template@83:67
 keys  key=alias:AliasStaticAssert@53:26<long> made=spec:53:76-53:80 type 'type' -> WithStaticAssert<long>::type@51:9 spec=AliasStaticAssert@53:26
 keys  key=alias:AliasStaticAssert@53:26<long> root[0]=typename WithStaticAssert<long>::type
 keys  key=base-clause:Bc@27:27<int> rows=0 unaccounted=1 cert=0
-keys  key=base-clause:Bc@27:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:Bc@27:27<int> place=subst:default:DefBcReader@28:50<int>#1
 keys  key=base-clause:Bc@27:27<int> root[0]=IC<bool, noexcept(W<int>())>
 keys  key=base-clause:Bc@27:27<int> unaccounted-misses=1
 keys  key=base-clause:Bc@27:27<long> rows=0 unaccounted=1 cert=0
-keys  key=base-clause:Bc@27:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Bc@27:27<long> place=subst:default:DefBcReader@28:50<long>#1
 keys  key=base-clause:Bc@27:27<long> root[0]=IC<bool, noexcept(W<long>())>
 keys  key=base-clause:Bc@27:27<long> unaccounted-misses=1
 keys  key=default:DefBcReader@28:50<int>#1 rows=1 unaccounted=0 cert=0

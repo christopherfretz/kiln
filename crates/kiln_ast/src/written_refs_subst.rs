@@ -18,14 +18,15 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
-    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DiscardMarks,
-    DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
+    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DelegationRole,
+    DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
+    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
+    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
+    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
+    dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId, ExprId};
@@ -139,11 +140,7 @@ impl WrittenRefs {
         let slots = u32::try_from(root.len()).expect("root table exhausted");
         self.subst.root_slots.extend_from_slice(root);
         self.subst.root_spans.push((slot, slots));
-        let dstart =
-            u32::try_from(self.subst.delegations.len()).expect("delegation table exhausted");
-        let dlen = u32::try_from(account.delegations.len()).expect("delegation table exhausted");
-        self.subst.delegations.extend_from_slice(account.delegations);
-        self.subst.delegation_spans.push((dstart, dlen));
+        self.push_subst_delegations(account.delegations, account.delegation_roles);
         let id = SubstKeyId::from_index(self.subst.keys.len());
         self.subst.keys.push(SubstKey {
             kind,
@@ -210,6 +207,29 @@ impl WrittenRefs {
             self.mark_subst_diverged(id);
         }
         Some(id)
+    }
+
+    fn push_subst_delegations(
+        &mut self,
+        delegations: &[SubstDelegation],
+        roles: &[DelegationRole],
+    ) {
+        let dstart =
+            u32::try_from(self.subst.delegations.len()).expect("delegation table exhausted");
+        let dlen = u32::try_from(delegations.len()).expect("delegation table exhausted");
+        debug_assert!(
+            roles.is_empty() || roles.len() == delegations.len(),
+            "delegation_roles must be empty or parallel to delegations"
+        );
+        self.subst.delegations.extend_from_slice(delegations);
+        if roles.is_empty() {
+            self.subst
+                .delegation_roles
+                .resize(self.subst.delegations.len(), DelegationRole::Produced);
+        } else {
+            self.subst.delegation_roles.extend_from_slice(roles);
+        }
+        self.subst.delegation_spans.push((dstart, dlen));
     }
 
     /// Whether a recorded passed step contradicts `Deduction` key `id`
@@ -591,6 +611,63 @@ impl WrittenRefs {
         let (start, len) = self.subst.delegation_spans[id.index()];
         let lo = start as usize;
         &self.subst.delegations[lo..lo + len as usize]
+    }
+
+    /// The per-delegation role tags parallel to [`Self::subst_delegations`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_delegation_roles(&self, id: SubstKeyId) -> &[DelegationRole] {
+        let (start, len) = self.subst.delegation_spans[id.index()];
+        let lo = start as usize;
+        &self.subst.delegation_roles[lo..lo + len as usize]
+    }
+
+    /// Key `id`'s delegations paired with their [`DelegationRole`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_delegations_with_roles(
+        &self,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = (SubstDelegation, DelegationRole)> + '_ {
+        self.subst_delegations(id)
+            .iter()
+            .copied()
+            .zip(self.subst_delegation_roles(id).iter().copied())
+    }
+
+    /// Key `id`'s [`DelegationRole::Produced`] delegations (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_produced_delegations(
+        &self,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = SubstDelegation> + '_ {
+        self.subst_delegations_with_roles(id)
+            .filter_map(|(d, role)| (role == DelegationRole::Produced).then_some(d))
+    }
+
+    /// Key `id`'s [`DelegationRole::Attempt`] delegations (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_attempt_delegations(
+        &self,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = SubstDelegation> + '_ {
+        self.subst_delegations_with_roles(id)
+            .filter_map(|(d, role)| (role == DelegationRole::Attempt).then_some(d))
+    }
+
+    /// The failed child delegation of `Failed` key `id` by identity rather than
+    /// raw index into [`Self::subst_delegations`] (spec/ast.md §18.14.12,
+    /// WP-5479).
+    pub fn subst_fail_child(&self, id: SubstKeyId) -> Option<SubstDelegation> {
+        let f = self.subst_fail(id)?;
+        if f.child == SubstFail::NO_CHILD {
+            return None;
+        }
+        self.subst_delegations(id).get(usize::from(f.child)).copied()
+    }
+
+    /// The committed key of [`Self::subst_fail_child`], when committed
+    /// (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_fail_child_key(&self, id: SubstKeyId) -> Option<SubstKeyId> {
+        self.subst_fail_child(id).and_then(|d| self.subst_delegation_key(d))
     }
 
     /// The recorded `region_decl` override for key `id`, if different from
@@ -1009,7 +1086,11 @@ impl WrittenRefs {
                 }
             }
             for &t in self.subst_attempts_at(SelectionPlace::Subst(id)) {
-                if t != id {
+                // `BaseClause` reliance is governed by explicit delegations
+                // (Rule B / Rule L, §18.14.11); a completion-only `Subst(id)`
+                // placement does not make a `no_base_read` key rely on the
+                // class's base-clause account.
+                if t != id && self.subst_key(t).kind != SubstKind::BaseClause {
                     relies(i, t.index());
                 }
             }
@@ -1224,6 +1305,23 @@ impl WrittenRefs {
         &self.subst.rows[lo..lo + len as usize]
     }
 
+    /// The keyed substitution row at handle `id` (§18.14.12, WP-5479).
+    #[inline]
+    pub fn subst_row(&self, id: super::SubstRefId) -> &SubstRef {
+        &self.subst.rows[id.index()]
+    }
+
+    /// Handles to the recorded [`SubstRef`] rows of committed key `id`, in
+    /// recorded push order (§18.14.12, WP-5479).
+    pub fn subst_row_ids(
+        &self,
+        id: SubstKeyId,
+    ) -> impl ExactSizeIterator<Item = super::SubstRefId> + DoubleEndedIterator + '_ {
+        let (start, len) = self.subst.keys[id.index()].rows;
+        let lo = start as usize;
+        (lo..lo + len as usize).map(super::SubstRefId::from_index)
+    }
+
     /// The root of key `id` (§18.14.10): its slots, in the order of the
     /// key's pattern (one per written argument for a `PartialMatch`).
     pub fn subst_root(&self, id: SubstKeyId) -> &[RootSlot] {
@@ -1345,6 +1443,21 @@ impl WrittenRefs {
         first: impl Fn(DeclId) -> DeclId,
         parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
     ) -> bool {
+        self.link_attempt_as(place, key, owner, DelegationRole::Attempt, first, parent_ctx)
+    }
+
+    /// Checked sink recording `(place, key)` with edge role `role` (§18.14.12,
+    /// WP-5479). Repeated links of the same `(place, key)` join roles by
+    /// `Produced | Attempt = Produced`.
+    pub fn link_attempt_as(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        owner: AttemptOwner,
+        role: DelegationRole,
+        first: impl Fn(DeclId) -> DeclId,
+        parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    ) -> bool {
         if !self.subst_keys_on() {
             return false;
         }
@@ -1359,7 +1472,7 @@ impl WrittenRefs {
             self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
             return false;
         }
-        self.insert_selection_attempt_unchecked(place, key);
+        self.insert_selection_attempt_unchecked(place, key, role);
         true
     }
 
@@ -1416,6 +1529,17 @@ impl WrittenRefs {
     /// Loader-only helper used by BMI image import to restore a validated
     /// `(place, key)` link (§18.14.12). Producers MUST use [`Self::link_attempt`].
     pub fn restore_selection_attempt_link(&mut self, place: SelectionPlace, key: SubstKeyId) {
+        self.restore_selection_attempt_link_as(place, key, DelegationRole::Attempt);
+    }
+
+    /// Loader-only helper restoring a validated `(place, key)` link with its
+    /// [`DelegationRole`] (§18.14.12, WP-5479).
+    pub fn restore_selection_attempt_link_as(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        role: DelegationRole,
+    ) {
         if !self.subst_keys_on() {
             return;
         }
@@ -1425,7 +1549,7 @@ impl WrittenRefs {
         {
             return;
         }
-        self.insert_selection_attempt_unchecked(place, key);
+        self.insert_selection_attempt_unchecked(place, key, role);
     }
 
     fn place_matches_owner(
@@ -1629,6 +1753,64 @@ impl WrittenRefs {
         !self.subst.inst_caller_events.is_empty()
     }
 
+    /// Produced substitution keys handed on by function template
+    /// specialization `spec`'s (first declaration) signature substitution
+    /// (§18.14.12, WP-5479).
+    #[inline]
+    pub fn fn_sig_keys(&self, spec: DeclId) -> &[SubstKeyId] {
+        self.subst.fn_sig_keys.get(&spec).map_or(&[], Vec::as_slice)
+    }
+
+    /// Appends `keys` (deduplicated in insertion order) to the signature-key
+    /// list of function template specialization `spec` (first declaration;
+    /// §18.14.12, WP-5479). Ignored when keys are off or `keys` is empty.
+    pub fn record_fn_sig_keys(&mut self, spec: DeclId, keys: &[SubstKeyId]) {
+        if !self.subst_keys_on() || keys.is_empty() {
+            return;
+        }
+        let dst = self.subst.fn_sig_keys.entry(spec).or_default();
+        for &k in keys {
+            if k.index() < self.subst.keys.len() && !dst.contains(&k) {
+                dst.push(k);
+            }
+        }
+        if dst.is_empty() {
+            let _ = self.subst.fn_sig_keys.remove(&spec);
+        }
+    }
+
+    /// Restores a carried signature-key list for function specialization `spec`
+    /// (first declaration) from a PCH snapshot or BMI image (§18.14.12,
+    /// WP-5479).
+    pub fn restore_fn_sig_keys(&mut self, spec: DeclId, keys: Vec<SubstKeyId>) {
+        if !self.subst_keys_on() || keys.is_empty() {
+            return;
+        }
+        let dst = self.subst.fn_sig_keys.entry(spec).or_default();
+        for k in keys {
+            if k.index() < self.subst.keys.len() && !dst.contains(&k) {
+                dst.push(k);
+            }
+        }
+        if dst.is_empty() {
+            let _ = self.subst.fn_sig_keys.remove(&spec);
+        }
+    }
+
+    /// Every carried function specialization signature-key list, sorted by
+    /// specialization `DeclId` (§18.14.12, WP-5479).
+    pub fn sorted_fn_sig_keys(&self) -> Vec<(DeclId, Vec<SubstKeyId>)> {
+        let mut out: Vec<(DeclId, Vec<SubstKeyId>)> = self
+            .subst
+            .fn_sig_keys
+            .iter()
+            .filter(|(_, ks)| !ks.is_empty())
+            .map(|(&d, ks)| (d, ks.clone()))
+            .collect();
+        out.sort_unstable_by_key(|&(d, _)| d);
+        out
+    }
+
     /// The caller events the instantiation of `entity` (a first
     /// declaration) gave at `reach`, in the order given (§18.9.3, WP-4987).
     #[inline]
@@ -1819,14 +2001,18 @@ impl WrittenRefs {
 
     /// Inserts `(place, key)` into both forward and reverse indices if not
     /// already present (deduplicating against the shorter side in O(1)
-    /// amortized time).
+    /// amortized time), joining roles by `Produced | Attempt = Produced`.
     pub(super) fn insert_selection_attempt_unchecked(
         &mut self,
         place: SelectionPlace,
         key: SubstKeyId,
+        role: DelegationRole,
     ) {
         if matches!(place, SelectionPlace::Subst(_)) {
             self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        }
+        if role == DelegationRole::Produced {
+            self.subst.produced_place_links.insert((place, key));
         }
         let already = match (
             self.subst.attempts_by_place.get(&place),
@@ -1866,6 +2052,7 @@ impl WrittenRefs {
     pub(super) fn drop_selection_place(&mut self, place: SelectionPlace) {
         if let Some(keys) = self.subst.attempts_by_place.remove(&place) {
             for &key in keys.as_slice() {
+                self.subst.produced_place_links.remove(&(place, key));
                 if let std::collections::hash_map::Entry::Occupied(mut e) =
                     self.subst.places_by_attempt.entry(key)
                     && e.get_mut().remove_item(place)
@@ -1897,13 +2084,18 @@ impl WrittenRefs {
         }
         if let Some(keys) = self.subst.attempts_by_place.remove(&from) {
             for &key in keys.as_slice() {
+                let role = if self.subst.produced_place_links.remove(&(from, key)) {
+                    DelegationRole::Produced
+                } else {
+                    DelegationRole::Attempt
+                };
                 if let std::collections::hash_map::Entry::Occupied(mut e) =
                     self.subst.places_by_attempt.entry(key)
                     && e.get_mut().remove_item(from)
                 {
                     e.remove();
                 }
-                self.insert_selection_attempt_unchecked(to, key);
+                self.insert_selection_attempt_unchecked(to, key, role);
             }
         }
         if let Some(dids) = self.subst.deduction_inputs_by_place.remove(&from) {
@@ -2127,6 +2319,55 @@ impl WrittenRefs {
         self.subst.places_by_attempt.get(&key).map_or(&[], SmallIds::as_slice)
     }
 
+    /// The [`DelegationRole`] of the `(place, key)` attachment, or `None` if
+    /// `key` is not linked to `place` (§18.14.12, WP-5479).
+    #[inline]
+    #[must_use]
+    pub fn subst_place_attempt_role(
+        &self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) -> Option<DelegationRole> {
+        if !self.subst_attempts_at(place).contains(&key) {
+            return None;
+        }
+        Some(if self.subst.produced_place_links.contains(&(place, key)) {
+            DelegationRole::Produced
+        } else {
+            DelegationRole::Attempt
+        })
+    }
+
+    /// The `(key, role)` attachments recorded at `place` (§18.14.12, WP-5479).
+    pub fn subst_attempts_at_with_roles(
+        &self,
+        place: SelectionPlace,
+    ) -> impl Iterator<Item = (SubstKeyId, DelegationRole)> + '_ {
+        self.subst_attempts_at(place).iter().map(move |&key| {
+            let role = if self.subst.produced_place_links.contains(&(place, key)) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            (key, role)
+        })
+    }
+
+    /// The `(place, role)` attachments recorded for `key` (§18.14.12, WP-5479).
+    pub fn subst_attempt_places_with_roles(
+        &self,
+        key: SubstKeyId,
+    ) -> impl Iterator<Item = (SelectionPlace, DelegationRole)> + '_ {
+        self.subst_attempt_places(key).iter().map(move |&place| {
+            let role = if self.subst.produced_place_links.contains(&(place, key)) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            (place, role)
+        })
+    }
+
     /// Every `(SelectionPlace, SubstKeyId)` link in the table (unordered;
     /// §18.14.12, WP-4790).
     pub fn selection_attempt_links(
@@ -2136,6 +2377,31 @@ impl WrittenRefs {
             .attempts_by_place
             .iter()
             .flat_map(|(&place, keys)| keys.as_slice().iter().map(move |&key| (place, key)))
+    }
+
+    /// Every `(SelectionPlace, SubstKeyId, DelegationRole)` link in the table
+    /// (unordered; §18.14.12, WP-5479).
+    pub fn selection_attempt_links_with_roles(
+        &self,
+    ) -> impl Iterator<Item = (SelectionPlace, SubstKeyId, DelegationRole)> + '_ {
+        self.selection_attempt_links().map(|(place, key)| {
+            let role = if self.subst.produced_place_links.contains(&(place, key)) {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            (place, key, role)
+        })
+    }
+
+    /// All `(SelectionPlace, SubstKeyId, DelegationRole)` links, sorted by
+    /// `(place, key)` for deterministic serialization (§18.14.12, WP-5479).
+    pub fn sorted_selection_attempt_links_with_roles(
+        &self,
+    ) -> Vec<(SelectionPlace, SubstKeyId, DelegationRole)> {
+        let mut links: Vec<_> = self.selection_attempt_links_with_roles().collect();
+        links.sort_unstable_by_key(|&(place, key, _)| (place, key));
+        links
     }
 
     /// True when `place` is in bounds and refers to a live entry/row/key.
@@ -2316,6 +2582,7 @@ impl WrittenRefs {
             let mut slots = Vec::with_capacity(t.root_slots.len());
             let mut dspans = Vec::with_capacity(t.delegation_spans.len());
             let mut delegs = Vec::with_capacity(t.delegations.len());
+            let mut droles = Vec::with_capacity(t.delegation_roles.len());
             let mut key_region_decl = HashMap::new();
             let mut key_spelling = FxHashMap::default();
             let mut key_foreign = HashMap::new();
@@ -2366,6 +2633,7 @@ impl WrittenRefs {
                 slots.extend_from_slice(&t.root_slots[lo as usize..(lo + len) as usize]);
                 dspans.push((delegs.len() as u32, dlen));
                 delegs.extend_from_slice(edges);
+                droles.extend_from_slice(&t.delegation_roles[dlo as usize..(dlo + dlen) as usize]);
                 if let Some(&rd) = t.key_region_decl.get(&old_id) {
                     key_region_decl.insert(new_id, rd);
                 }
@@ -2434,6 +2702,7 @@ impl WrittenRefs {
             t.root_slots = slots;
             t.delegation_spans = dspans;
             t.delegations = delegs;
+            t.delegation_roles = droles;
             t.key_region_decl = key_region_decl;
             t.key_spelling = key_spelling;
             t.key_foreign = key_foreign;
@@ -2470,6 +2739,7 @@ impl WrittenRefs {
             && (key_remap.is_some() || entries_truncated || tl_truncated)
         {
             let old_by_place = std::mem::take(&mut self.subst.attempts_by_place);
+            let old_produced = std::mem::take(&mut self.subst.produced_place_links);
             self.subst.places_by_attempt.clear();
             for (old_place, old_keys) in old_by_place {
                 let new_place = match old_place {
@@ -2503,8 +2773,38 @@ impl WrittenRefs {
                     if let Some(key) = new_key
                         && place != SelectionPlace::Subst(key)
                     {
-                        self.insert_selection_attempt_unchecked(place, key);
+                        let role = if old_produced.contains(&(old_place, old_key)) {
+                            DelegationRole::Produced
+                        } else {
+                            DelegationRole::Attempt
+                        };
+                        self.insert_selection_attempt_unchecked(place, key, role);
                     }
+                }
+            }
+        }
+        if !self.subst.fn_sig_keys.is_empty()
+            && (key_remap.is_some() || self.subst.fn_sig_keys.keys().any(|d| d.index() > m.decls))
+        {
+            let old_fn_sig = std::mem::take(&mut self.subst.fn_sig_keys);
+            for (spec, old_keys) in old_fn_sig {
+                if spec.index() > m.decls {
+                    continue;
+                }
+                let mut kept = Vec::with_capacity(old_keys.len());
+                for old_k in old_keys {
+                    let new_k = match key_remap.as_deref() {
+                        Some(map) => map.get(old_k.index()).copied().flatten(),
+                        None => (old_k.index() < self.subst.keys.len()).then_some(old_k),
+                    };
+                    if let Some(k) = new_k
+                        && !kept.contains(&k)
+                    {
+                        kept.push(k);
+                    }
+                }
+                if !kept.is_empty() {
+                    self.subst.fn_sig_keys.insert(spec, kept);
                 }
             }
         }
@@ -2635,6 +2935,7 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, (WrittenRefId, super::ScopeRef))>() as u64) * 2;
         let dspan = size_of::<(u32, u32)>() as u64;
         let deleg = size_of::<SubstDelegation>() as u64;
+        let drole = size_of::<DelegationRole>() as u64;
         let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
         let obe = size_of::<OuterBoundEntry>() as u64;
         let kdecl = (size_of::<(SubstKeyId, DeclId)>() as u64) * 2;
@@ -2647,6 +2948,7 @@ impl WrittenRefs {
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
         let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
         let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
+        let prod_place_slot = (size_of::<(SelectionPlace, SubstKeyId)>() as u64) * 2;
         let kpi_slot = (size_of::<(SubstKeyId, PlaceIncomplete)>() as u64) * 2;
         let decl_node_slot = (size_of::<(DeclId, WrittenRefId)>() as u64) * 2;
         let expr_node_slot = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
@@ -2676,6 +2978,7 @@ impl WrittenRefs {
             });
         let (rlive, rres) = self.regions_mem();
         let (caller_live, caller_res) = self.inst_caller_events_mem();
+        let (fn_sig_live, fn_sig_res) = self.fn_sig_keys_mem();
         let (ded_live, ded_res) = self.deduction_inputs_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
@@ -2684,6 +2987,7 @@ impl WrittenRefs {
             + t.pending.len() as u64 * pend
             + t.delegation_spans.len() as u64 * dspan
             + t.delegations.len() as u64 * deleg
+            + t.delegation_roles.len() as u64 * drole
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
@@ -2701,6 +3005,7 @@ impl WrittenRefs {
             + t.deduction_failed_regions.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
             + t.places_by_attempt.len() as u64 * by_attempt_slot
+            + t.produced_place_links.len() as u64 * prod_place_slot
             + t.key_place_incomplete.len() as u64 * kpi_slot
             + t.decl_type_nodes.len() as u64 * decl_node_slot
             + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
@@ -2709,6 +3014,7 @@ impl WrittenRefs {
             + place_many_live
             + attempt_many_live
             + caller_live
+            + fn_sig_live
             + ded_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
@@ -2718,6 +3024,7 @@ impl WrittenRefs {
             + t.pending.capacity() as u64 * pend
             + t.delegation_spans.capacity() as u64 * dspan
             + t.delegations.capacity() as u64 * deleg
+            + t.delegation_roles.capacity() as u64 * drole
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl
@@ -2735,6 +3042,7 @@ impl WrittenRefs {
             + t.deduction_failed_regions.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
             + t.places_by_attempt.capacity() as u64 * by_attempt_slot
+            + t.produced_place_links.capacity() as u64 * prod_place_slot
             + t.key_place_incomplete.capacity() as u64 * kpi_slot
             + t.decl_type_nodes.capacity() as u64 * decl_node_slot
             + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot
@@ -2743,6 +3051,7 @@ impl WrittenRefs {
             + place_many_res
             + attempt_many_res
             + caller_res
+            + fn_sig_res
             + ded_res
             + rres;
         (live, reserved)
@@ -2783,6 +3092,23 @@ impl WrittenRefs {
                 + t.deduction_inputs_by_key.capacity() as u64 * key_slot
                 + place_res
                 + key_res,
+        )
+    }
+
+    /// Live and reserved bytes of function specialization signature key lists
+    /// (WP-5479).
+    fn fn_sig_keys_mem(&self) -> (u64, u64) {
+        let t = &self.subst;
+        if t.fn_sig_keys.is_empty() {
+            return (0, 0);
+        }
+        let slot = (size_of::<(DeclId, Vec<SubstKeyId>)>() + 1) as u64;
+        let elem = size_of::<SubstKeyId>() as u64;
+        let vec_live: u64 = t.fn_sig_keys.values().map(|v| v.len() as u64 * elem).sum();
+        let vec_res: u64 = t.fn_sig_keys.values().map(|v| v.capacity() as u64 * elem).sum();
+        (
+            t.fn_sig_keys.len() as u64 * slot + vec_live,
+            t.fn_sig_keys.capacity() as u64 * slot + vec_res,
         )
     }
 
@@ -3068,7 +3394,7 @@ impl WrittenRefs {
         Self::write_key_identity((k.kind, k.template, k.args, k.extra), ast, names, pos, out);
     }
 
-    fn write_key_identity(
+    pub(super) fn write_key_identity(
         (kind, template, args, extra): (SubstKind, DeclId, ArgListId, u32),
         ast: &crate::Ast,
         names: &crate::diag_names::DiagNames<'_>,
@@ -3983,7 +4309,7 @@ impl WrittenRefs {
     /// written (not canonical), comma-separated, `<empty>` for none; `-`
     /// for `NotReached`, `failed` for `Failed`; an `Expr` or `Type` slot
     /// as written. No source position.
-    fn write_root_slot(
+    pub(super) fn write_root_slot(
         slot: &RootSlot,
         ast: &crate::Ast,
         names: &crate::diag_names::DiagNames<'_>,

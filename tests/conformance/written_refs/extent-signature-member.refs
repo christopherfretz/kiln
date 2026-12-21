@@ -247,27 +247,27 @@ keys  key=alias:AliasSig@39:26<long> made=spec:39:46-39:56 expr 'sig_member' -> 
 keys  key=alias:AliasSig@39:26<long> root[0]=decltype(sig_member(long{}))
 keys  key=alias:AliasSig@39:26<long> unaccounted-misses=1
 keys  key=base-clause:BaseDirect@44:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseDirect@44:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseDirect@44:27<int> place=written:nns@73:15
 keys  key=base-clause:BaseDirect@44:27<int> root[0]=IC<bool, Holder<int>::value>
 keys  key=base-clause:BaseDirect@44:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseDirect@44:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseDirect@44:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseDirect@44:27<long> place=written:nns@73:42
 keys  key=base-clause:BaseDirect@44:27<long> root[0]=IC<bool, Holder<long>::value>
 keys  key=base-clause:BaseDirect@44:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseEnum@45:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseEnum@45:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseEnum@45:27<int> place=written:nns@74:15
 keys  key=base-clause:BaseEnum@45:27<int> root[0]=IC<int, Holder<int>::flag>
 keys  key=base-clause:BaseEnum@45:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseEnum@45:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseEnum@45:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseEnum@45:27<long> place=written:nns@74:44
 keys  key=base-clause:BaseEnum@45:27<long> root[0]=IC<int, Holder<long>::flag>
 keys  key=base-clause:BaseEnum@45:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseSig@43:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseSig@43:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseSig@43:27<int> place=written:nns@72:15
 keys  key=base-clause:BaseSig@43:27<int> root[0]=decltype(sig_member(int{}))
 keys  key=base-clause:BaseSig@43:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseSig@43:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseSig@43:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseSig@43:27<long> place=written:nns@72:39
 keys  key=base-clause:BaseSig@43:27<long> root[0]=decltype(sig_member(long{}))
 keys  key=base-clause:BaseSig@43:27<long> unaccounted-misses=1
 keys  key=default:DefDirect@27:54<int>#1 rows=1 unaccounted=1 cert=0

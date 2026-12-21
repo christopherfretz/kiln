@@ -741,12 +741,12 @@ keys  key=alias:f4_var_call_A@155:26<int> root[0]=IC<int, decltype(f4_var_call_g
 keys  key=alias:f4_var_call_A@155:26<int> unaccounted-misses=1
 keys  key=base-clause:f4_base_B@72:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:f4_base_B@72:27<int> delegation=partial:PS@40:38<int, f4_base, void>
-keys  key=base-clause:f4_base_B@72:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:f4_base_B@72:27<int> place=subst:alias:f4_base_A@73:26<int>
 keys  key=base-clause:f4_base_B@72:27<int> root[0]=IC<int, PS<int, f4_base>::value>
 keys  key=base-clause:f4_base_B@72:27<int> unaccounted-misses=1
 keys  key=base-clause:f4_base_call_B@133:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:f4_base_call_B@133:27<int> delegation=partial:PS@40:38<int, f4_base_call, void>
-keys  key=base-clause:f4_base_call_B@133:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:f4_base_call_B@133:27<int> place=subst:alias:f4_base_call_A@135:26<int>
 keys  key=base-clause:f4_base_call_B@133:27<int> root[0]=IC<int, PS<int, f4_base_call>::value>
 keys  key=base-clause:f4_base_call_B@133:27<int> unaccounted-misses=1
 keys  key=partial:PS@40:38<int, f4_base, void> rows=1 unaccounted=0 failed cert=0

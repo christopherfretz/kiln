@@ -814,6 +814,7 @@ fn discard_marks_outside_module_cache_key() {
         ok_out(
             &d,
             &[
+                "--target=aarch64-unknown-linux-gnu",
                 "-v",
                 &cache_flag,
                 "-fkiln-written-ref-keys",

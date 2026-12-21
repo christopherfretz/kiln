@@ -405,29 +405,31 @@ keys  key=alias:traits::remove_cv_t@38:25<const int> place=unplaced reason=class
 keys  key=alias:traits::remove_cv_t@38:25<const int> root[0]=typename remove_cv<const int>::type
 keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> delegation=sat:soundness::HasBar@112:27<soundness::N::X>
-keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> place=unplaced reason=class-definition
+keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> place=spec-entry:base@123:36 in=soundness::Wrapper<soundness::BaseTrait<soundness::N::X>>@123:26
 keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> root[0]=Cond<HasBar<soundness::N::X>, Yes, No>::type
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> delegation=sat:soundness::HasBar@112:27<soundness::N::X>
-keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> place=unplaced reason=class-definition
+keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> place=subst:partial:soundness::MatchSibling@127:26<soundness::N::X, void>
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> root[0]=PureBase<soundness::N::X>
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> root[1]=Cond<HasBar<soundness::N::X>, Yes, No>::type
 keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> place=unplaced reason=class-definition
+keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2
 keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> root[0]=list<unsigned short, unsigned int>
 keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> place=unplaced reason=class-definition
+keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> place=spec-entry:base@50:54 in=traits::list<unsigned short, unsigned int>@50:38
+keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2
 keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> root[0]=list<>
 keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> place=unplaced reason=class-definition
+keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> place=spec-entry:base@50:54 in=traits::list<unsigned char, unsigned short, unsigned int>@50:38
+keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2
 keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> root[0]=list<unsigned int>
 keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> delegation=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2
-keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> place=unplaced reason=class-definition
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> place=written:nns@61:25
 keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[0]=pick<4UL, list<unsigned short, unsigned int>>
 keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> delegation=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2
-keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> place=unplaced reason=class-definition
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> place=spec-entry:base@57:42 in=traits::pick<4, traits::list<unsigned char, unsigned short, unsigned int>>@57:8
 keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[0]=pick<4UL, list<unsigned int>>
 keys  key=default:UseCond@89:53<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:UseCond@89:53<int>#1 place=written:nns@90:15

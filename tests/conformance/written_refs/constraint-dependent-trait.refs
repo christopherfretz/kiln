@@ -151,12 +151,12 @@ constraint-dependent-trait.h:62:25-62:26  type  'X' -> N::X@constraint-dependent
 constraint-dependent-trait.h:62:15-62:21  concept  'Stable' -> Stable@constraint-dependent-trait.h:59:27 in=static_assert@constraint-dependent-trait.h:62:1 routes=ord(::->Stable@constraint-dependent-trait.h:59:27)
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> delegation=sat:HasBar@constraint-dependent-trait.h:2:27<N::X>
+keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> place=subst:sat:b@constraint-dependent-trait.h:21:54<N::X>
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> discarded-only=candidate:b(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((BaseTrait<type-parameter-0-0>::value))@constraint-dependent-trait.h:21:54 for=subst:sat:B@constraint-dependent-trait.h:32:27<N::X>@constraint-dependent-trait.h:32:47
-keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> root[0]=Cond<HasBar<N::X>, Yes, No>::type
 keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> delegation=sat:HasBar@constraint-dependent-trait.h:2:27<N::X>
-keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> place=unplaced reason=class-definition
+keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> place=subst:sat:Stable@constraint-dependent-trait.h:59:27<N::X>
 keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> root[0]=Cond<HasBar<N::X>, Yes, No>::type
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> delegation=sat:b@constraint-dependent-trait.h:21:54<N::X>

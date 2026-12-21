@@ -596,11 +596,11 @@ keys  key=alias:G17@210:26<int> made=tokenless:210:45  builtin-conversion -> (bu
 keys  key=alias:G17@210:26<int> root[0]=IC<int, fx() + 0 * sizeof(int)>
 keys  key=alias:G17@210:26<int> unaccounted-misses=1
 keys  key=base-clause:HB@63:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:HB@63:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HB@63:27<long> place=written:base@65:13
 keys  key=base-clause:HB@63:27<long> root[0]=Pick<noexcept(W<long>()), Meta, OB>::type
 keys  key=base-clause:HB@63:27<long> unaccounted-misses=1
 keys  key=base-clause:HBC@64:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:HBC@64:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HBC@64:27<long> place=written:base@66:14
 keys  key=base-clause:HBC@64:27<long> root[0]=Pick<__is_same(long, long), Meta, OB>::type
 keys  key=partial:Pick@37:37<false, Meta, OB> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@37:37<false, Meta, OB> place=subst:base-clause:HB@63:27<long>

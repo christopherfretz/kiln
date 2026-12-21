@@ -412,19 +412,19 @@ keys  key=alias:AliasVarDecl2@50:26<long> place=written:nns@88:45
 keys  key=alias:AliasVarDecl2@50:26<long> root[0]=decltype(var_decl)
 keys  key=alias:AliasVarDecl2@50:26<long> unaccounted-misses=1
 keys  key=base-clause:BaseTypedef1@75:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseTypedef1@75:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTypedef1@75:27<int> place=written:nns@99:15
 keys  key=base-clause:BaseTypedef1@75:27<int> root[0]=TypedefHolder<int>::type
 keys  key=base-clause:BaseTypedef1@75:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseTypedef1@75:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseTypedef1@75:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTypedef1@75:27<long> place=written:nns@99:44
 keys  key=base-clause:BaseTypedef1@75:27<long> root[0]=TypedefHolder<long>::type
 keys  key=base-clause:BaseTypedef1@75:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseTypedef2@76:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseTypedef2@76:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTypedef2@76:27<int> place=written:nns@100:15
 keys  key=base-clause:BaseTypedef2@76:27<int> root[0]=TypedefHolder<int>::type
 keys  key=base-clause:BaseTypedef2@76:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseTypedef2@76:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:BaseTypedef2@76:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseTypedef2@76:27<long> place=written:nns@100:44
 keys  key=base-clause:BaseTypedef2@76:27<long> root[0]=TypedefHolder<long>::type
 keys  key=base-clause:BaseTypedef2@76:27<long> unaccounted-misses=1
 keys  key=default:DefMemberClass1@68:66<int>#1 rows=3 unaccounted=1 cert=0

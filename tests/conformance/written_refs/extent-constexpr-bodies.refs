@@ -535,7 +535,7 @@ keys  key=alias:Tag@130:26<N9> made=spec:130:59-130:62 type 'tag' -> N9::tag@124
 keys  key=alias:Tag@130:26<N9> made=tokenless:130:40  builtin-conversion -> (builtin) in=Tag@130:26 spec=Tag@130:26 how=builtin
 keys  key=alias:Tag@130:26<N9> root[0]=IC<int, sizeof(typename N9::tag)>
 keys  key=constexpr-body:Arr::size@147:22<int, 3U> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:Arr::size@147:22<int, 3U> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:Arr::size@147:22<int, 3U> place=written:member@176:88
 keys  key=partial:Pick@26:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@26:37<false, Meta, Other> place=spec-entry:nns@30:55 in=TrB<long>@30:27
 keys  key=partial:Pick@26:37<false, Meta, Other> place=written:nns@99:76

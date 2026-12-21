@@ -311,9 +311,9 @@ keys  key=alias:R@77:26<long> made=spec:77:39-77:40 expr 'f' -> f@41:6 spec=R@77
 keys  key=alias:R@77:26<long> root[0]=decltype(f(long()))
 keys  key=alias:R@77:26<long> unaccounted-misses=1
 keys  key=constexpr-body:cfn@100:34<int> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:cfn@100:34<int> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:cfn@100:34<int> place=spec:expr@101:46 in=b3<int>@101:25
 keys  key=constexpr-body:cfn@100:34<long> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:cfn@100:34<long> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:cfn@100:34<long> place=subst:deduce:b3(type-parameter-0-0) -> typename EI<(<dependent type>)cfn<type-parameter-0-0>() == 1, int>::type template<type-parameter-0-0><long>#signature/e0
 keys  key=deduce:b3(type-parameter-0-0) -> typename EI<(<dependent type>)cfn<type-parameter-0-0>() == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:b3(type-parameter-0-0) -> typename EI<(<dependent type>)cfn<type-parameter-0-0>() == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=101:67
 keys  key=deduce:b3(type-parameter-0-0) -> typename EI<(<dependent type>)cfn<type-parameter-0-0>() == 1, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=constexpr-body:cfn@100:34<long>
@@ -443,8 +443,9 @@ keys  key=partial:vbp@111:34<long, void> discarded-only=candidate:fbp(type-param
 keys  key=partial:vbp@111:34<long, void> root[0]=long
 keys  key=partial:vbp@111:34<long, void> root[1]=typename Tr<long>::type
 keys  key=var-init:SVd::value@94:55<NoDef> rows=0 unaccounted=0 cert=1
-keys  key=var-init:SVd::value@94:55<NoDef> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:SVd::value@94:55<NoDef> place=subst:deduce:fd(Tag<type-parameter-0-0>) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)SVd<type-parameter-0-0>::value, bool>::type)value-parameter-0-1><NoDef>#default1/e0
+keys  key=var-init:SVd::value@94:55<NoDef> place=subst:deduce:fs(Tag<type-parameter-0-0>) -> typename EI<(<dependent type>)SVd<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><NoDef>#signature/e0
 keys  key=var-init:SVd::value@94:55<int> rows=0 unaccounted=0 cert=1
-keys  key=var-init:SVd::value@94:55<int> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:SVd::value@94:55<int> place=written:expr@106:34
 token-less  105:48  converting-ctor -> NoDef::NoDef@93:16 in=static_assert@105:1 how=member
 token-less  107:48  converting-ctor -> NoDef::NoDef@93:16 in=static_assert@107:1 how=member

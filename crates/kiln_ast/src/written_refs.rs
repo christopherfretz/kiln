@@ -33,6 +33,8 @@ mod made_by;
 mod marks;
 #[path = "written_refs_ns_layout.rs"]
 mod ns_layout;
+#[path = "written_refs_outcome.rs"]
+mod outcome;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_selcov.rs"]
@@ -57,6 +59,12 @@ pub use marks::{
 };
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub(crate) use ns_layout::{MacroDestination, NsLayout};
+pub use outcome::{
+    KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailHandles, OutcomeFailReason,
+    OutcomePos, OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind,
+    OutcomeRouteStep, OutcomeRoutes, OutcomeRow, OutcomeRowRef, SubstKeyIdentity, SubstKeyOutcome,
+    SubstKeyOutcomeHandles, SubstKeyOwner, SubstOutcomeContext, SubstOutcomeIndex,
+};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
@@ -132,7 +140,7 @@ pub struct RefLead {
 /// The syntactic role of a written name (spec/ast.md §18.4). The full
 /// set; stage 1 fills `Expr`, `Member` and `Nns`, stage 2 `Type`,
 /// `Template`, `Base` and `MemInit`, stage 3 the declarative roles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum RefRole {
     /// An id-expression, enumerator, `&f`, `case E:`, lambda capture.
@@ -485,7 +493,7 @@ pub struct DeclGroupRec {
 }
 
 /// How lookup found a written name (spec/ast.md §18.7.2, WP-2130).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, kiln_snap::Snap)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum RefLookup {
     /// No entity: a dependent name or a failed resolution.
@@ -2108,6 +2116,8 @@ struct SubstTable {
     delegation_spans: Vec<(u32, u32)>,
     /// Explicit delegation records naming sub-substitutions run by keys.
     delegations: Vec<SubstDelegation>,
+    /// Per-delegation role (parallel to `delegations`; §18.14.12, WP-5479).
+    delegation_roles: Vec<DelegationRole>,
     /// Per written declaration (first declaration or redeclaration; for
     /// `DefaultArg`, the template parameter), its run of [`RegionSpan`]s
     /// in `region_spans`. Presence in this map means the declaration's
@@ -2240,6 +2250,11 @@ struct SubstTable {
     /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// Sparse set of `(place, key)` links whose edge role is
+    /// [`DelegationRole::Produced`] (§18.14.12, WP-5479). Links present in
+    /// `attempts_by_place` and absent here have [`DelegationRole::Attempt`].
+    /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
+    produced_place_links: FxHashSet<(SelectionPlace, SubstKeyId)>,
     /// Recorded function-template deduction-input provenance entries
     /// (§18.14.12, WP-5232). Empty (0 bytes allocated) when
     /// `-fkiln-written-ref-keys` is off.
@@ -2270,6 +2285,11 @@ struct SubstTable {
     /// Carried `PLACE_INCOMPLETE` flags per key (§18.14.12, WP-4790,
     /// WP-4981). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
+    /// Produced substitution keys handed on by each function template
+    /// specialization's signature substitution, keyed by first declaration so
+    /// specialization memo hits replay them into the caller's home (§18.14.12,
+    /// WP-5479). Sparse: empty when keys are off or no signature handed on keys.
+    fn_sig_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
     /// Carried AST/token head locations for pattern-place nodes
     /// (`PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`), written
     /// only from the performer's token/node head location (§18.14.12, WP-4790).
@@ -2706,6 +2726,24 @@ impl SubstKeyId {
     pub(crate) fn from_index(i: usize) -> Self {
         let n = u32::try_from(i + 1).expect("substitution key table exhausted");
         SubstKeyId(NonZeroU32::new(n).expect("index + 1 is never 0"))
+    }
+}
+
+/// Handle to one recorded [`SubstRef`] row inside a committed substitution key
+/// (`WrittenRefs::subst_row`, spec/ast.md §18.14.12, WP-5479).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, kiln_snap::Snap)]
+pub struct SubstRefId(NonZeroU32);
+
+impl SubstRefId {
+    /// The row's index in the keyed row pool.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("keyed row table exhausted");
+        SubstRefId(NonZeroU32::new(n).expect("index + 1 is never 0"))
     }
 }
 
@@ -3784,6 +3822,52 @@ pub struct RegionSpan {
     pub index: u16,
 }
 
+/// Whether a delegation edge on a substitution key was produced directly by
+/// the key's own pattern substitution or recorded only because an attempt /
+/// candidate bookkeeping path ran under it (spec/ast.md §18.14.12, WP-5479).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum DelegationRole {
+    /// Direct sub-substitution produced by the key's own pattern evaluation
+    /// (alias expansion, default template argument, NTTP type, satisfaction
+    /// check, selected partial specialization, dependent value or base-clause
+    /// read used by the key's bindings, or failed-child replay target).
+    Produced = 0,
+    /// Candidate attempt or bookkeeping edge (discarded `Deduction` or
+    /// `PartialMatch` attempt, unselected partial, instantiation-propagated
+    /// attempt event, charged placed child, or succeeded-deduction handoff).
+    Attempt = 1,
+}
+
+impl DelegationRole {
+    /// The role with discriminant `b`.
+    pub const fn from_u8(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(Self::Produced),
+            1 => Some(Self::Attempt),
+            _ => None,
+        }
+    }
+
+    /// Stable textual spelling of the role.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Produced => "produced",
+            Self::Attempt => "attempt",
+        }
+    }
+
+    /// Lattice join of two roles (`Produced | Attempt = Produced`).
+    #[must_use]
+    pub const fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Produced, _) | (_, Self::Produced) => Self::Produced,
+            (Self::Attempt, Self::Attempt) => Self::Attempt,
+        }
+    }
+}
+
 /// Explicit delegation record persisted on a substitution key naming a
 /// sub-substitution (alias expansion, default template argument, or
 /// satisfaction check) that the key's substitution ran (spec/ast.md §18.14,
@@ -3890,6 +3974,9 @@ pub struct SubstAccountCommit<'a> {
     pub region_decl: Option<DeclId>,
     /// Explicit delegation records for sub-substitutions run by this key.
     pub delegations: &'a [SubstDelegation],
+    /// Role tag parallel to `delegations` (empty slice defaults every edge to
+    /// [`DelegationRole::Produced`]; §18.14.12, WP-5479).
+    pub delegation_roles: &'a [DelegationRole],
     /// Region entries positively marked not-reached on this key.
     pub not_reached: &'a [WrittenRefId],
     /// Region entries skipped after the failure point.
@@ -3910,6 +3997,7 @@ impl Default for SubstAccountCommit<'_> {
             misses: 0,
             region_decl: None,
             delegations: &[],
+            delegation_roles: &[],
             not_reached: &[],
             after_failure: &[],
             failure: None,
@@ -8557,6 +8645,70 @@ impl crate::Ast {
     /// in O(1) (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.written_refs.subst_attempt_places(key)
+    }
+
+    /// The [`DelegationRole`] of the `(place, key)` link, or `None` if `key`
+    /// is not linked to `place` (spec/ast.md §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_place_attempt_role(
+        &self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) -> Option<DelegationRole> {
+        self.written_refs.subst_place_attempt_role(place, key)
+    }
+
+    /// The `(key, role)` attachments recorded at `place` (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_attempts_at_with_roles(
+        &self,
+        place: SelectionPlace,
+    ) -> impl Iterator<Item = (SubstKeyId, DelegationRole)> + '_ {
+        self.written_refs.subst_attempts_at_with_roles(place)
+    }
+
+    /// The `(place, role)` attachments recorded for `key` (spec/ast.md
+    /// §18.14.12, WP-5479).
+    pub fn subst_attempt_places_with_roles(
+        &self,
+        key: SubstKeyId,
+    ) -> impl Iterator<Item = (SelectionPlace, DelegationRole)> + '_ {
+        self.written_refs.subst_attempt_places_with_roles(key)
+    }
+
+    /// Builds an on-demand [`SubstOutcomeIndex`] computing each committed
+    /// key's owners, local role, and recursive [`KeyOutcomeMembership`]
+    /// (spec/ast.md §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_outcome_index(&self) -> SubstOutcomeIndex {
+        self.written_refs.subst_outcome_index()
+    }
+
+    /// The keyed substitution row at handle `id` (spec/ast.md §18.14.12,
+    /// WP-5479).
+    #[inline]
+    pub fn subst_row(&self, id: SubstRefId) -> &SubstRef {
+        self.written_refs.subst_row(id)
+    }
+
+    /// Handles to the recorded [`SubstRef`] rows of committed key `id`, in
+    /// recorded push order (spec/ast.md §18.14.12, WP-5479).
+    pub fn subst_row_ids(
+        &self,
+        id: SubstKeyId,
+    ) -> impl ExactSizeIterator<Item = SubstRefId> + DoubleEndedIterator + '_ {
+        self.written_refs.subst_row_ids(id)
+    }
+
+    /// Handle-level outcome selection view of committed key `id` (spec/ast.md
+    /// §18.14.12, WP-5479).
+    #[must_use]
+    pub fn subst_key_outcome_handles(
+        &self,
+        id: SubstKeyId,
+        sm: &SourceManager,
+    ) -> SubstKeyOutcomeHandles {
+        self.written_refs.subst_key_outcome_handles(id, self, sm)
     }
 
     /// The `PLACE_INCOMPLETE` reason recorded for `key`, if any

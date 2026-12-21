@@ -297,6 +297,7 @@ keys  key=nttp-type:N@43:69<long>#1 root[0]=IC<bool, decltype(g(long{}))::value>
 keys  key=nttp-type:N@43:69<long>#1 unaccounted-misses=1
 keys  key=partial:EI@12:27<true, IC<int, 1>> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@12:27<true, IC<int, 1>> place=spec:expr@34:37 in=R@34:60
+keys  key=partial:EI@12:27<true, IC<int, 1>> place=spec:expr@46:41 in=C@46:28
 keys  key=partial:EI@12:27<true, IC<int, 1>> root[0]=true
 keys  key=partial:EI@12:27<true, IC<int, 1>> root[1]=IC<int, 1>
 keys  key=sat:C@46:28<int> rows=3 unaccounted=1 cert=0
