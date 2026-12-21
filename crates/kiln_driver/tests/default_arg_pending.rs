@@ -910,10 +910,13 @@ fn hunt_7_8_10_11_ctad_inhctor_new_constexpr() {
 
 #[test]
 fn hunt_9_enable_if_deferred_default_instantiated() {
-    // WP-5494: an `__attribute__((enable_if(...)))` condition that reads a
-    // deferred default argument instantiates it (matching clang 19/22),
-    // selects the template overload (`r == 1`), and leaves `(Some, true)`
-    // with 0 errors.
+    // WP-5494: during `__attribute__((enable_if(...)))` candidate checking
+    // (`Sema::check_enable_if`, matching clang 19/22's `CheckEnableIf` /
+    // `convertArgsForAvailabilityChecks`), every omitted parameter carrying a
+    // deferred default is instantiated once earlier arguments convert —
+    // whether or not the condition reads that parameter, evaluates to false,
+    // or the candidate later loses overload resolution — leaving `(Some, true)`
+    // on success or restoring `(None, true)` with an error on failure.
     let src = "template <class T>\n\
                constexpr int f(T, int x = 1) __attribute__((enable_if(x == 1, \"\"))) { return x; }\n\
                constexpr int f(...) { return 2; }\n\
@@ -2661,4 +2664,193 @@ void use() {
         &[(7, 31, "'g<int>'"), (10, 5, "'f<int>'")],
         &[],
     );
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "pins all four unread-default enable_if candidate shapes")]
+fn enable_if_instantiates_unread_omitted_defaults_for_every_candidate() {
+    // WP-5494: `Sema::check_enable_if` (mirroring clang's `CheckEnableIf` /
+    // `convertArgsForAvailabilityChecks`) instantiates every omitted deferred
+    // default of an `enable_if` candidate once earlier arguments convert —
+    // even when no `enable_if` condition reads that parameter, when the
+    // condition evaluates to `false`, or when the candidate later loses
+    // overload resolution.
+    //
+    // Four shapes, each pinned at both `-fclang-compat=19` and `22` for exact
+    // diagnostics (line:col) and `(default_arg.is_some(), DEFAULT_ARG_PENDING)`:
+    // 1. Unread failing default on a candidate that loses overload resolution.
+    // 2. Unread deprecated default on a candidate that loses overload resolution.
+    // 3. Unread failing default when the `enable_if` condition evaluates to false.
+    // 4. Unread deprecated default when the `enable_if` condition evaluates to false.
+    struct Case<'a> {
+        tag: &'a str,
+        src: &'a str,
+        param_idx: u16,
+        expected_errors: u32,
+        primary_loc: (u32, u32),
+        primary_substr: &'a str,
+        inst_note_loc: (u32, u32),
+        inst_note_substr: &'a str,
+        extra_note: Option<(u32, u32, &'a str)>,
+        expected_pair: (bool, bool),
+    }
+
+    let losing_err = "\
+template <class T> int f(T a, long b, int x = T::nope) __attribute__((enable_if(a == 0, \"a\"))) { return x; }
+int f(int a, int b) { return 1; }
+int r = f(0, (short)1);
+";
+    let losing_dep = "\
+struct D { [[deprecated]] static constexpr int old = 1; constexpr D() {} };
+template <class T> int f(T a, long b, int x = T::old) __attribute__((enable_if(true, \"\"))) { return x; }
+int f(D a, int b) { return 1; }
+int r = f(D(), (short)1);
+";
+    let false_cond_err = "\
+template <class T> int f(T a, int x = T::nope) __attribute__((enable_if(a == 1, \"a\"))) { return x; }
+long f(...) { return 2; }
+static_assert(sizeof(f(0)) == sizeof(long));
+";
+    let false_cond_dep = "\
+struct D { [[deprecated]] static constexpr int old = 1; constexpr D() {} };
+template <class T> int f(T a, int x = T::old) __attribute__((enable_if(false, \"no\"))) { return x; }
+long f(...) { return 2; }
+long r = f(D());
+";
+
+    let cases = [
+        Case {
+            tag: "unread-losing-err",
+            src: losing_err,
+            param_idx: 2,
+            expected_errors: 1,
+            primary_loc: (1, 47),
+            primary_substr: "cannot be used prior to '::'",
+            inst_note_loc: (3, 9),
+            inst_note_substr: "in instantiation of default function argument expression for 'f<int>'",
+            extra_note: None,
+            expected_pair: (false, true),
+        },
+        Case {
+            tag: "unread-losing-dep",
+            src: losing_dep,
+            param_idx: 2,
+            expected_errors: 0,
+            primary_loc: (2, 50),
+            primary_substr: "'old' is deprecated",
+            inst_note_loc: (4, 9),
+            inst_note_substr: "in instantiation of default function argument expression for 'f<D>'",
+            extra_note: Some((1, 14, "'old' has been explicitly marked deprecated here")),
+            expected_pair: (true, true),
+        },
+        Case {
+            tag: "unread-false-cond-err",
+            src: false_cond_err,
+            param_idx: 1,
+            expected_errors: 1,
+            primary_loc: (1, 39),
+            primary_substr: "cannot be used prior to '::'",
+            inst_note_loc: (3, 22),
+            inst_note_substr: "in instantiation of default function argument expression for 'f<int>'",
+            extra_note: None,
+            expected_pair: (false, true),
+        },
+        Case {
+            tag: "unread-false-cond-dep",
+            src: false_cond_dep,
+            param_idx: 1,
+            expected_errors: 0,
+            primary_loc: (2, 42),
+            primary_substr: "'old' is deprecated",
+            inst_note_loc: (4, 10),
+            inst_note_substr: "in instantiation of default function argument expression for 'f<D>'",
+            extra_note: Some((1, 14, "'old' has been explicitly marked deprecated here")),
+            expected_pair: (true, true),
+        },
+    ];
+
+    for c in &cases {
+        for compat in [19u32, 22u32] {
+            let compat_flag = format!("-fclang-compat={compat}");
+            let rep = parse_unit_report(
+                &format!("{}-c{compat}", c.tag),
+                c.src,
+                &["-std=c++20", &compat_flag],
+                |ast| params_of_named_fn(ast, "f"),
+            );
+            assert_eq!(
+                rep.errors, c.expected_errors,
+                "{} compat={compat}: diags={:?}",
+                c.tag, rep.diagnostics
+            );
+            assert_eq!(
+                rep.diagnostics.len(),
+                1,
+                "{} compat={compat}: expected 1 primary diagnostic, got {:?}",
+                c.tag,
+                rep.diagnostics
+            );
+            let diag = &rep.diagnostics[0];
+            let loc = diag.location.as_ref().expect("primary diagnostic location");
+            assert_eq!(
+                (loc.line, loc.column),
+                c.primary_loc,
+                "{} compat={compat}: primary loc mismatch: diag={diag:?}",
+                c.tag
+            );
+            assert!(
+                diag.message.contains(c.primary_substr),
+                "{} compat={compat}: expected `{}` in `{}`",
+                c.tag,
+                c.primary_substr,
+                diag.message
+            );
+            let expected_notes = if c.extra_note.is_some() { 2 } else { 1 };
+            assert_eq!(
+                diag.notes.len(),
+                expected_notes,
+                "{} compat={compat}: notes={:?}",
+                c.tag,
+                diag.notes
+            );
+            let inst_note = &diag.notes[0];
+            let inst_loc = inst_note.location.as_ref().expect("inst note location");
+            assert_eq!(
+                (inst_loc.line, inst_loc.column),
+                c.inst_note_loc,
+                "{} compat={compat}: inst note loc mismatch: note={inst_note:?}",
+                c.tag
+            );
+            assert!(
+                inst_note.message.contains(c.inst_note_substr),
+                "{} compat={compat}: expected `{}` in `{}`",
+                c.tag,
+                c.inst_note_substr,
+                inst_note.message
+            );
+            if let Some((eline, ecol, esub)) = c.extra_note {
+                let extra = &diag.notes[1];
+                let eloc = extra.location.as_ref().expect("extra note location");
+                assert_eq!(
+                    (eloc.line, eloc.column),
+                    (eline, ecol),
+                    "{} compat={compat}: extra note loc mismatch: note={extra:?}",
+                    c.tag
+                );
+                assert!(
+                    extra.message.contains(esub),
+                    "{} compat={compat}: expected `{esub}` in `{}`",
+                    c.tag,
+                    extra.message
+                );
+            }
+            let rows = rep.value.as_ref().expect("AST rows");
+            let p = spec_param(rows, Some(SpecKind::ImplicitInstantiation), None, c.param_idx);
+            assert_eq!(
+                p.pair, c.expected_pair,
+                "{} compat={compat}: wrong (default_arg, DEFAULT_ARG_PENDING) pair",
+                c.tag
+            );
+        }
+    }
 }

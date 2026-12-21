@@ -12283,21 +12283,25 @@ These refine or replace the text above where they differ; each says why.
          inside SFINAE `decltype` or `requires` per [temp.deduct]/8, and
          during `enable_if` checks), so a later use omitting that argument
          instantiates and reports it again.
-    - *`enable_if` deferred-default instantiation (WP-5494):* during
-      `__attribute__((enable_if(...)))` candidate checking
-      (`Sema::check_enable_if`, mirroring clang's `CheckEnableIf` /
-      `convertArgsForAvailabilityChecks`), arguments are converted in
-      parameter order; on the first failed argument conversion (or missing
-      non-defaulted argument on the strict explicit-object path), checking
-      stops immediately before instantiating any subsequent deferred default,
-      suppresses speculative conversion diagnostics, and disables the
-      candidate by its first `enable_if` attribute. Otherwise, any omitted
-      parameter with a deferred default is instantiated at the call or
-      initialization point of instantiation (recorded separately from
-      `OverloadCandidateSet::loc` where needed), leaving `(Some, set)` on
-      success (even if the candidate subsequently loses overload resolution)
-      or restoring `(None, set)` and disabling the candidate by its first
-      `enable_if` attribute on failure.
+    - *`enable_if` deferred-default instantiation (WP-5494; the WP-5474
+      known-gap exception is gone):* during `__attribute__((enable_if(...)))`
+      candidate checking (`Sema::check_enable_if`, mirroring clang's
+      `CheckEnableIf` / `convertArgsForAvailabilityChecks`), arguments are
+      converted in parameter order; on the first failed argument conversion
+      (or missing non-defaulted argument on the strict explicit-object path),
+      checking stops immediately before instantiating any subsequent deferred
+      default, suppresses speculative conversion diagnostics, and disables the
+      candidate by its first `enable_if` attribute (leaving any later omitted
+      deferred default unmaterialized as `(None, set)`). Otherwise, **every**
+      omitted parameter with a deferred default on an `enable_if` candidate is
+      instantiated at the call or initialization point of instantiation
+      (recorded separately from `OverloadCandidateSet::loc` where needed) —
+      whether or not any `enable_if` condition reads that parameter, whether
+      the condition evaluates to `false`, and whether the candidate later loses
+      overload resolution — leaving `(Some, set)` on success (even on a losing
+      or disabled candidate) or restoring `(None, set)` with an error
+      diagnostic and disabling the candidate by its first `enable_if` attribute
+      on failure.
     - *Generic-lambda split by closure scope:* a generic lambda's
       call-operator specialization is deferred (`(None, set)` unused,
       `(Some, set)` used, matching clang 19/22) when the closure is written
@@ -12314,9 +12318,13 @@ These refine or replace the text above where they differ; each says why.
       no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
       `requires`-expression, constant evaluation, constructor call,
       inheriting-constructor call, allocation lookup, or `enable_if`
-      attribute check needed it (including an `enable_if` candidate rejected
-      by an earlier failed argument conversion before reaching that
-      parameter); or the parameter belongs to an instantiated
+      attribute check reached it (for an `enable_if` candidate whose earlier
+      argument conversions succeed, every omitted deferred default is
+      materialized even when unread, when the condition is `false`, or when
+      the candidate loses, leaving `(Some, set)` in a zero-error unit;
+      `(None, set)` remains only when the argument was explicitly supplied or
+      an earlier argument conversion failed before reaching that parameter);
+      or the parameter belongs to an instantiated
       `CXXDeductionGuide` specialization (whose placeholder default is never
       evaluated, matching clang 19/22) or an instantiated member function
       template pattern (`S<int>::m<U>`, whose specializations materialize
