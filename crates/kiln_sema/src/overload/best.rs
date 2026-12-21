@@ -552,6 +552,11 @@ impl Sema<'_, '_> {
     pub(crate) fn best_viable(&mut self, set: &mut OverloadCandidateSet) -> OvlOutcome {
         Self::dm_check_selection(set);
         let r = self.best_viable_of(set);
+        let winner = match r {
+            OvlOutcome::Success(b) | OvlOutcome::Deleted(b) => Some(b),
+            OvlOutcome::NoViable | OvlOutcome::Ambiguous => None,
+        };
+        self.finish_ovl_cand_attempts(set, winner);
         #[cfg(feature = "op-stats")]
         {
             let win = match r {

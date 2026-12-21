@@ -65,11 +65,11 @@ keys  key=alias:S2@29:26<int> made=tokenless:29:42  builtin-conversion -> (built
 keys  key=alias:S2@29:26<int> root[0]=IC<int, n2 + 0 * sizeof(int)>
 keys  key=alias:S2@29:26<int> unaccounted-misses=1
 keys  key=base-clause:HB@19:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:HB@19:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HB@19:27<long> place=written:base@21:13
 keys  key=base-clause:HB@19:27<long> root[0]=Pick<noexcept(W<long>()), Meta, OB>::type
 keys  key=base-clause:HB@19:27<long> unaccounted-misses=1
 keys  key=base-clause:HBC@20:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:HBC@20:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HBC@20:27<long> place=written:base@22:14
 keys  key=base-clause:HBC@20:27<long> root[0]=Pick<__is_same(long, long), Meta, OB>::type
 keys  key=partial:Pick@15:37<false, Meta, OB> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@15:37<false, Meta, OB> place=subst:base-clause:HB@19:27<long>

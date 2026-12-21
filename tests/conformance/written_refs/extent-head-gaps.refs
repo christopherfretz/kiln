@@ -1223,7 +1223,52 @@ keys  key=alias:TA@35:26<long> made=spec:35:48-35:52 type 'type' -> TrB<long>::t
 keys  key=alias:TA@35:26<long> root[0]=typename TrB<long>::type
 keys  key=alias:TA@35:26<long> unaccounted-misses=1
 keys  key=base-clause:SN@33:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:SN@33:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SN@33:27<long> place=written:base@105:14
+keys  key=base-clause:SN@33:27<long> place=written:base@42:13
+keys  key=base-clause:SN@33:27<long> place=written:base@75:14
+keys  key=base-clause:SN@33:27<long> place=written:nns@112:23
+keys  key=base-clause:SN@33:27<long> place=written:nns@134:23
+keys  key=base-clause:SN@33:27<long> place=written:nns@159:24
+keys  key=base-clause:SN@33:27<long> place=written:nns@166:32
+keys  key=base-clause:SN@33:27<long> place=written:nns@172:24
+keys  key=base-clause:SN@33:27<long> place=written:nns@177:32
+keys  key=base-clause:SN@33:27<long> place=written:nns@181:34
+keys  key=base-clause:SN@33:27<long> place=written:nns@185:35
+keys  key=base-clause:SN@33:27<long> place=written:nns@192:41
+keys  key=base-clause:SN@33:27<long> place=written:nns@197:28
+keys  key=base-clause:SN@33:27<long> place=written:nns@236:25
+keys  key=base-clause:SN@33:27<long> place=written:nns@242:32
+keys  key=base-clause:SN@33:27<long> place=written:nns@247:24
+keys  key=base-clause:SN@33:27<long> place=written:nns@252:44
+keys  key=base-clause:SN@33:27<long> place=written:nns@259:32
+keys  key=base-clause:SN@33:27<long> place=written:nns@265:32
+keys  key=base-clause:SN@33:27<long> place=written:nns@269:24
+keys  key=base-clause:SN@33:27<long> place=written:nns@275:42
+keys  key=base-clause:SN@33:27<long> place=written:nns@277:38
+keys  key=base-clause:SN@33:27<long> place=written:nns@283:34
+keys  key=base-clause:SN@33:27<long> place=written:nns@287:34
+keys  key=base-clause:SN@33:27<long> place=written:nns@291:25
+keys  key=base-clause:SN@33:27<long> place=written:nns@295:35
+keys  key=base-clause:SN@33:27<long> place=written:nns@303:35
+keys  key=base-clause:SN@33:27<long> place=written:nns@310:44
+keys  key=base-clause:SN@33:27<long> place=written:nns@324:41
+keys  key=base-clause:SN@33:27<long> place=written:nns@325:34
+keys  key=base-clause:SN@33:27<long> place=written:nns@326:53
+keys  key=base-clause:SN@33:27<long> place=written:nns@336:19
+keys  key=base-clause:SN@33:27<long> place=written:nns@337:19
+keys  key=base-clause:SN@33:27<long> place=written:nns@345:53
+keys  key=base-clause:SN@33:27<long> place=written:nns@350:28
+keys  key=base-clause:SN@33:27<long> place=written:nns@356:29
+keys  key=base-clause:SN@33:27<long> place=written:nns@360:29
+keys  key=base-clause:SN@33:27<long> place=written:nns@363:35
+keys  key=base-clause:SN@33:27<long> place=written:nns@367:35
+keys  key=base-clause:SN@33:27<long> place=written:nns@415:32
+keys  key=base-clause:SN@33:27<long> place=written:nns@46:30
+keys  key=base-clause:SN@33:27<long> place=written:nns@51:30
+keys  key=base-clause:SN@33:27<long> place=written:nns@94:45
+keys  key=base-clause:SN@33:27<long> place=written:nns@97:35
+keys  key=base-clause:SN@33:27<long> place=written:template@34:27
+keys  key=base-clause:SN@33:27<long> place=written:template@402:31
 keys  key=base-clause:SN@33:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SN@33:27<long> unaccounted-misses=1
 keys  key=partial:GR1@190:27<char, Meta> rows=0 unaccounted=0 cert=1

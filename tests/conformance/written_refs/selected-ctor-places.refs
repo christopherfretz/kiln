@@ -99,7 +99,7 @@
 124:9-124:11  expr  'dm' -> dm@116:13 in=use@104:6
 125:9-125:10  expr  'p' -> p@117:9 in=use@104:6
 keys  key=base-clause:Multi@70:31<pack<M, N>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:Multi@70:31<pack<M, N>...> place=unplaced reason=class-definition
+keys  key=base-clause:Multi@70:31<pack<M, N>...> place=written:template@108:3
 keys  key=base-clause:Multi@70:31<pack<M, N>...> root[0]=M
 keys  key=base-clause:Multi@70:31<pack<M, N>...> root[1]=N
 keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1
