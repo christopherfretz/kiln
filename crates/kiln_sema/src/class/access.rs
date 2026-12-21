@@ -652,7 +652,21 @@ impl Sema<'_, '_> {
         object: Option<DeclId>,
         loc: Loc,
     ) -> bool {
-        self.check_member_access_at(found, naming, object, loc, false, false)
+        self.check_member_access_at(found, naming, object, loc, false, false, false)
+    }
+
+    /// [`Sema::check_member_access`] for a rebuilt `operator->` call during
+    /// template instantiation: marks the diagnostic `per_instantiation`
+    /// (spec/diag.md §7.4) so it is not suppressed by a definition-time
+    /// error at the same `->` token, matching clang's rebuild.
+    pub(crate) fn check_member_access_per_instantiation(
+        &mut self,
+        found: DeclId,
+        naming: DeclId,
+        object: Option<DeclId>,
+        loc: Loc,
+    ) -> bool {
+        self.check_member_access_at(found, naming, object, loc, false, false, true)
     }
 
     /// [`Sema::check_member_access`] for a check that may share its
@@ -665,9 +679,10 @@ impl Sema<'_, '_> {
         naming: DeclId,
         loc: Loc,
     ) -> bool {
-        self.check_member_access_at(found, naming, None, loc, true, false)
+        self.check_member_access_at(found, naming, None, loc, true, false, false)
     }
 
+    #[allow(clippy::too_many_arguments, reason = "internal member-access check options")]
     fn check_member_access_at(
         &mut self,
         found: DeclId,
@@ -676,6 +691,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         distinct: bool,
         reflected: bool,
+        per_instantiation: bool,
     ) -> bool {
         // A public member named in its own class is accessible; through a
         // base its access is that along the path ([class.access.base]/1).
@@ -728,7 +744,7 @@ impl Sema<'_, '_> {
             self.delayed_access.push((seq, check));
             return true;
         }
-        self.run_access_check(check)
+        self.run_access_check_in(check, per_instantiation)
     }
 
     /// The access check of a name lookup `found` found by class member
@@ -752,7 +768,7 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(naming) = found.naming else { return true };
         let Some(&via) = found.found.first().or(found.decls.first()) else { return true };
-        self.check_member_access_at(via, naming, None, loc, false, true)
+        self.check_member_access_at(via, naming, None, loc, false, true, false)
     }
 
     /// The access check of a type or template name `name` that
@@ -1079,6 +1095,10 @@ impl Sema<'_, '_> {
     }
 
     fn run_access_check(&mut self, c: AccessCheck) -> bool {
+        self.run_access_check_in(c, false)
+    }
+
+    fn run_access_check_in(&mut self, c: AccessCheck, per_instantiation: bool) -> bool {
         let t = self.injected_target(c.member, c.naming_class);
         let Some(mut t) = t.or_else(|| self.member_target(c.member, c.object_class)) else {
             return true;
@@ -1126,7 +1146,14 @@ impl Sema<'_, '_> {
             .arg(u8::from(unpriv == Access::Protected))
             .arg(self.ty_arg(self.tag_type(t.declaring)));
         let msg = self.access_path_notes(msg, &ec, &t, naming);
-        self.emit(if c.repeat { msg.allow_duplicate() } else { msg });
+        let msg = if c.repeat {
+            msg.allow_duplicate()
+        } else if per_instantiation {
+            msg.per_instantiation()
+        } else {
+            msg
+        };
+        self.emit(msg);
         false
     }
 

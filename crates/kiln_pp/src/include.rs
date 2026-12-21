@@ -6,11 +6,202 @@
 //! (`#include`) and WP-016 (`#embed`); they plug in by implementing
 //! this trait. [`MemoryResolver`] is an in-memory resolver for tests.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use kiln_source::{FileId, SourceManager, Span};
+
+/// Storage layer that answered a post-parse skipped-header probe (WP-5477).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SkippedProbeOrigin {
+    /// Probed against the real filesystem on disk.
+    Disk,
+    /// Answered by an active [`kiln_source::Overlay`] (created, replaced, or
+    /// removed entry).
+    Overlay,
+    /// Answered by an in-memory buffer or resolver (`MemoryFs`,
+    /// `MemoryResolver`, or a virtual `SourceManager` file).
+    InMemory,
+}
+
+/// Reason a skipped-header probe returned [`SkippedProbeOutcome::Opaque`]
+/// (WP-5477).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SkippedOpaqueReason {
+    /// `metadata` failed with an error other than `NotFound` or
+    /// `NotADirectory` (for example `EACCES` or `ELOOP`).
+    StatError,
+    /// Target exists but is neither a regular file nor a directory (for
+    /// example a device, FIFO, or socket).
+    NotRegularFile,
+    /// `canonicalize` failed on an existing regular file.
+    CanonicalizeFailed,
+    /// File exceeds the 4 MiB skipped-header read limit.
+    TooLarge,
+    /// Opening or reading the regular file failed.
+    ReadError,
+    /// Overlay lazy loader failed when reading the entry's bytes.
+    OverlayLoadFailed,
+    /// File bytes are not valid UTF-8.
+    InvalidUtf8,
+}
+
+/// Why a search directory skipped during post-parse include resolution was
+/// dropped when [`crate::SearchList`] was built (WP-5477).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SkippedDroppedDirReason {
+    /// The search directory did not exist.
+    Nonexistent,
+    /// A filesystem entry existed at the path, but it was not a directory.
+    NotADirectory,
+    /// The directory resolved to the same canonical directory as `kept` and
+    /// was deduplicated away (`DropReason::Duplicate` or
+    /// `DropReason::DuplicatesSystem`).
+    Duplicate {
+        /// The kept search directory spelling that remained in the search list.
+        kept: String,
+        /// The shared canonical directory identity of both this path and `kept`.
+        canonical: String,
+    },
+}
+
+/// Outcome of probing one candidate path during post-parse skipped-include
+/// analysis (WP-5477).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SkippedProbeOutcome {
+    /// Regular file found at this candidate path.
+    Found {
+        /// `true` if file text was read (or served from `SourceManager` /
+        /// overlay / memory); `false` if only existence was checked
+        /// (`need_text == false`).
+        text_read: bool,
+        /// Resolved canonical identity of the target (canonical disk path,
+        /// `"overlay:<id>"` for an overlay-created file, or `"memory:<key>"`
+        /// for an in-memory header). Two spellings reaching the same target
+        /// report the same `identity`.
+        identity: String,
+    },
+    /// Definitively no regular file at this path (missing, non-directory
+    /// ancestor, or directory).
+    Missing,
+    /// Probe could not prove absence or could not safely read/decode (callers
+    /// fail closed).
+    Opaque(SkippedOpaqueReason),
+    /// A search directory preceding a searched slot in the include search list
+    /// was dropped when the search list was built.
+    DroppedSearchDir(SkippedDroppedDirReason),
+}
+
+/// One candidate path probed outside entered files during post-parse queries
+/// on a translation unit (WP-5477).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub struct SkippedProbeEntry {
+    /// Candidate path in the same spelling/identity space as
+    /// `SourceManager::file_name` and `Consulted::path` (or the requested
+    /// search directory spelling for [`SkippedProbeOutcome::DroppedSearchDir`]).
+    pub path: String,
+    /// Storage layer that answered this probe.
+    pub origin: SkippedProbeOrigin,
+    /// Probe outcome (`Found { text_read, identity }`, `Missing`, `Opaque`, or
+    /// `DroppedSearchDir`).
+    pub outcome: SkippedProbeOutcome,
+}
+
+/// Independent dependency facet recorded in [`SkippedProbeLog`] so mixed
+/// outcomes on the same path never overwrite an incomparable dependency fact
+/// (WP-5477):
+/// - `File`: existence / text-read probe (`Missing < Found(false) < Found(true)`).
+/// - `FileOpaque`: opaque file-probe failure (`Opaque(_)`), kept alongside any
+///   existence-only `Found { text_read: false, identity }` so retargeting a
+///   symlink to another opaque file still invalidates `identity`.
+/// - `DroppedDir`: dropped search directory (`DroppedSearchDir(_)`), kept
+///   alongside any file candidate probe at the same path so `Missing`, `Found`,
+///   or `Opaque` never erases `Duplicate { kept, canonical }` or `Nonexistent` /
+///   `NotADirectory`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ProbeFacet {
+    File,
+    FileOpaque,
+    DroppedDir,
+}
+
+type ProbeLogMap = BTreeMap<(String, ProbeFacet), (SkippedProbeOrigin, SkippedProbeOutcome)>;
+
+/// Lazy, thread-safe, monotone per-unit log of post-parse skipped-header
+/// probes (WP-5477).
+///
+/// Allocates nothing and takes no lock until the first probe is recorded.
+/// Recovers from mutex poisoning rather than panicking a query or dropping
+/// recorded entries.
+#[derive(Debug, Default)]
+pub(crate) struct SkippedProbeLog {
+    entries: OnceLock<Mutex<ProbeLogMap>>,
+}
+
+impl SkippedProbeLog {
+    pub(crate) const fn new() -> Self {
+        Self { entries: OnceLock::new() }
+    }
+
+    pub(crate) fn record(
+        &self,
+        path: &str,
+        origin: SkippedProbeOrigin,
+        outcome: SkippedProbeOutcome,
+    ) {
+        let facet = match &outcome {
+            SkippedProbeOutcome::Missing | SkippedProbeOutcome::Found { .. } => ProbeFacet::File,
+            SkippedProbeOutcome::Opaque(_) => ProbeFacet::FileOpaque,
+            SkippedProbeOutcome::DroppedSearchDir(_) => ProbeFacet::DroppedDir,
+        };
+        let map = self.entries.get_or_init(|| Mutex::new(BTreeMap::new()));
+        let mut guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = (path.to_owned(), facet);
+        if let Some((cur_origin, cur_outcome)) = guard.get_mut(&key) {
+            if file_outcome_rank(&outcome) > file_outcome_rank(cur_outcome) {
+                *cur_origin = origin;
+                *cur_outcome = outcome;
+            }
+        } else {
+            guard.insert(key, (origin, outcome));
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<SkippedProbeEntry> {
+        let Some(map) = self.entries.get() else {
+            return Vec::new();
+        };
+        let guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut out: Vec<SkippedProbeEntry> = guard
+            .iter()
+            .map(|((path, _), (origin, outcome))| SkippedProbeEntry {
+                path: path.clone(),
+                origin: *origin,
+                outcome: outcome.clone(),
+            })
+            .collect();
+        out.sort();
+        out
+    }
+}
+
+/// Monotone rank within [`ProbeFacet::File`]:
+/// `Missing < Found { text_read: false, .. } < Found { text_read: true, .. }`.
+fn file_outcome_rank(outcome: &SkippedProbeOutcome) -> u8 {
+    match outcome {
+        SkippedProbeOutcome::Found { text_read: false, .. } => 1,
+        SkippedProbeOutcome::Found { text_read: true, .. } => 2,
+        SkippedProbeOutcome::Missing
+        | SkippedProbeOutcome::Opaque(_)
+        | SkippedProbeOutcome::DroppedSearchDir(_) => 0,
+    }
+}
 
 /// Canonical identity of a resolved skipped `#include` target (WP-5271).
 /// Used for cycle detection, memoization, and matching against live `FileId`s
@@ -91,6 +282,24 @@ pub trait SkippedIncludeLookup: std::fmt::Debug + Send + Sync {
         includer_search_name: Option<&str>,
     ) -> SkippedLookupResult {
         self.resolve_skipped(sm, name, angled, includer_search_name)
+    }
+
+    /// Resolves a header already identified by its `SourceManager` search path
+    /// (as recorded by `SourceManager::include_search_name`) without prepending
+    /// a redundant `./` prefix (WP-5477).
+    #[doc(hidden)]
+    fn resolve_skipped_path(&self, sm: &SourceManager, path: &str) -> SkippedLookupResult {
+        let trimmed = path.strip_prefix("./").unwrap_or(path);
+        self.resolve_skipped_readable(sm, trimmed, path.starts_with('/'), None)
+    }
+
+    /// Cumulative, deterministically sorted (by `path` bytes) snapshot of all
+    /// candidate paths probed through this lookup so far (WP-5477).
+    ///
+    /// Returns `None` if this lookup implementation does not track probes so
+    /// callers never mistake an unlogged custom resolver for "no probes".
+    fn skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>> {
+        None
     }
 }
 
@@ -420,6 +629,7 @@ struct MemorySkippedLookup {
     headers: HashMap<String, Arc<str>>,
     system_headers: HashSet<String>,
     loaded: Arc<Mutex<HashMap<(u8, String), FileId>>>,
+    log: SkippedProbeLog,
 }
 
 impl SkippedIncludeLookup for MemorySkippedLookup {
@@ -431,6 +641,14 @@ impl SkippedIncludeLookup for MemorySkippedLookup {
         _includer_search_name: Option<&str>,
     ) -> SkippedLookupResult {
         if let Some(text) = self.headers.get(name) {
+            self.log.record(
+                name,
+                SkippedProbeOrigin::InMemory,
+                SkippedProbeOutcome::Found {
+                    text_read: true,
+                    identity: format!("memory:0:{name}"),
+                },
+            );
             let sm_file = self
                 .loaded
                 .lock()
@@ -450,6 +668,14 @@ impl SkippedIncludeLookup for MemorySkippedLookup {
             });
         }
         if angled && self.system_headers.contains(name) {
+            self.log.record(
+                name,
+                SkippedProbeOrigin::InMemory,
+                SkippedProbeOutcome::Found {
+                    text_read: false,
+                    identity: format!("memory:1:{name}"),
+                },
+            );
             let sm_file = self
                 .loaded
                 .lock()
@@ -458,7 +684,12 @@ impl SkippedIncludeLookup for MemorySkippedLookup {
                 .copied();
             return SkippedLookupResult::PlatformSystem { sm_file };
         }
+        self.log.record(name, SkippedProbeOrigin::InMemory, SkippedProbeOutcome::Missing);
         SkippedLookupResult::NotFound
+    }
+
+    fn skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>> {
+        Some(self.log.snapshot())
     }
 }
 
@@ -570,6 +801,237 @@ impl IncludeResolver for MemoryResolver {
                 .collect(),
             system_headers: self.system_headers.keys().cloned().collect(),
             loaded: Arc::clone(&self.loaded),
+            log: SkippedProbeLog::new(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct UnloggedLookup;
+
+    impl SkippedIncludeLookup for UnloggedLookup {
+        fn resolve_skipped(
+            &self,
+            _sm: &SourceManager,
+            _name: &str,
+            _angled: bool,
+            _includer_search_name: Option<&str>,
+        ) -> SkippedLookupResult {
+            SkippedLookupResult::NotFound
+        }
+    }
+
+    #[test]
+    fn probe_log_is_lazy_monotone_sorted_and_poison_tolerant() {
+        let log = SkippedProbeLog::new();
+        assert!(log.entries.get().is_none());
+        assert!(log.snapshot().is_empty());
+        assert!(log.entries.get().is_none(), "snapshot on empty log allocates nothing");
+
+        // Record out of order and exercise the file-facet monotone merge lattice.
+        log.record("z.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
+        log.record(
+            "a.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: false, identity: "/id/a.h".to_owned() },
+        );
+        log.record("a.h", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
+        log.record(
+            "m.h",
+            SkippedProbeOrigin::Overlay,
+            SkippedProbeOutcome::Found { text_read: false, identity: "overlay:m.h".to_owned() },
+        );
+        log.record(
+            "m.h",
+            SkippedProbeOrigin::Overlay,
+            SkippedProbeOutcome::Found { text_read: true, identity: "overlay:m.h".to_owned() },
+        );
+        log.record(
+            "m.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: false, identity: "/disk/m.h".to_owned() },
+        );
+
+        // Poison the mutex and verify snapshot and record both recover without panicking.
+        let lock = log.entries.get().expect("initialized");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = lock.lock().unwrap();
+            panic!("intentional poison");
+        }));
+        log.record(
+            "z.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: true, identity: "/id/z.h".to_owned() },
+        );
+
+        assert_eq!(
+            log.snapshot(),
+            vec![
+                SkippedProbeEntry {
+                    path: "a.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Found {
+                        text_read: false,
+                        identity: "/id/a.h".to_owned(),
+                    },
+                },
+                SkippedProbeEntry {
+                    path: "m.h".to_owned(),
+                    origin: SkippedProbeOrigin::Overlay,
+                    outcome: SkippedProbeOutcome::Found {
+                        text_read: true,
+                        identity: "overlay:m.h".to_owned(),
+                    },
+                },
+                SkippedProbeEntry {
+                    path: "z.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Found {
+                        text_read: true,
+                        identity: "/id/z.h".to_owned(),
+                    },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn probe_log_preserves_incomparable_mixed_facets_on_same_path() {
+        let log = SkippedProbeLog::new();
+        // Found(false, identity) + Opaque(TooLarge) on the same path keep BOTH.
+        log.record(
+            "b.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Found { text_read: false, identity: "/id/b.h".to_owned() },
+        );
+        log.record(
+            "b.h",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
+        );
+        // DroppedSearchDir(Nonexistent) + Missing on the same path keep BOTH.
+        log.record("d_dir", SkippedProbeOrigin::Disk, SkippedProbeOutcome::Missing);
+        log.record(
+            "d_dir",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Nonexistent),
+        );
+        // DroppedSearchDir(Duplicate) + Opaque(NotRegularFile) keep BOTH regardless of order.
+        log.record(
+            "dup_dir",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::Opaque(SkippedOpaqueReason::NotRegularFile),
+        );
+        log.record(
+            "dup_dir",
+            SkippedProbeOrigin::Disk,
+            SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Duplicate {
+                kept: "d1".to_owned(),
+                canonical: "/abs/d1".to_owned(),
+            }),
+        );
+
+        assert_eq!(
+            log.snapshot(),
+            vec![
+                SkippedProbeEntry {
+                    path: "b.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Found {
+                        text_read: false,
+                        identity: "/id/b.h".to_owned(),
+                    },
+                },
+                SkippedProbeEntry {
+                    path: "b.h".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Opaque(SkippedOpaqueReason::TooLarge),
+                },
+                SkippedProbeEntry {
+                    path: "d_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Missing,
+                },
+                SkippedProbeEntry {
+                    path: "d_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::DroppedSearchDir(
+                        SkippedDroppedDirReason::Nonexistent,
+                    ),
+                },
+                SkippedProbeEntry {
+                    path: "dup_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::Opaque(SkippedOpaqueReason::NotRegularFile),
+                },
+                SkippedProbeEntry {
+                    path: "dup_dir".to_owned(),
+                    origin: SkippedProbeOrigin::Disk,
+                    outcome: SkippedProbeOutcome::DroppedSearchDir(
+                        SkippedDroppedDirReason::Duplicate {
+                            kept: "d1".to_owned(),
+                            canonical: "/abs/d1".to_owned(),
+                        },
+                    ),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn memory_skipped_lookup_logs_in_memory_probes_and_unlogged_returns_none() {
+        let sm = SourceManager::new();
+        let unlogged = UnloggedLookup;
+        assert_eq!(unlogged.skipped_probes(), None);
+
+        let resolver = MemoryResolver::new()
+            .with_header("u.h", "int u;\n")
+            .with_system_header("sys.h", "int s;\n");
+        let lookup = resolver.skipped_include_lookup().expect("memory skipped lookup");
+        assert_eq!(lookup.skipped_probes(), Some(Vec::new()));
+
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "missing.h", false, None),
+            SkippedLookupResult::NotFound
+        ));
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "sys.h", true, None),
+            SkippedLookupResult::PlatformSystem { .. }
+        ));
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "u.h", false, None),
+            SkippedLookupResult::Found(_)
+        ));
+
+        assert_eq!(
+            lookup.skipped_probes(),
+            Some(vec![
+                SkippedProbeEntry {
+                    path: "missing.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Missing,
+                },
+                SkippedProbeEntry {
+                    path: "sys.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Found {
+                        text_read: false,
+                        identity: "memory:1:sys.h".to_owned(),
+                    },
+                },
+                SkippedProbeEntry {
+                    path: "u.h".to_owned(),
+                    origin: SkippedProbeOrigin::InMemory,
+                    outcome: SkippedProbeOutcome::Found {
+                        text_read: true,
+                        identity: "memory:0:u.h".to_owned(),
+                    },
+                },
+            ])
+        );
     }
 }

@@ -2895,7 +2895,7 @@ unit tests/conformance/templates/ctad/over.match.class.deduct-new.cpp 380c2fb576
 unit tests/conformance/templates/ctad/over.match.class.deduct-var-forms.cpp 48679e3478214534 CXXConstructExpr=1/8
 unit tests/conformance/templates/ctad/temp.deduct.guide-explicit.cpp fb24ac1b597f149f
 unit tests/conformance/templates/ctad/temp.deduct.guide-parse.cpp 401a1adae93b221b
-unit tests/conformance/templates/deduce/temp.arg.explicit-member.cpp e06b8324b49c22b3 CXXThisExpr=1/4 InitListExpr=1/13
+unit tests/conformance/templates/deduce/temp.arg.explicit-member.cpp e06b8324b49c22b3 CXXThisExpr=1/4 DeclRefExpr=2/23 ImplicitCastExpr=2/27 InitListExpr=1/13
 unit tests/conformance/templates/deduce/temp.arg.explicit-nttp.cpp 62736ff7ead31c99
 unit tests/conformance/templates/deduce/temp.arg.explicit-partial.cpp 6cce11452436f5e5
 unit tests/conformance/templates/deduce/temp.deduct.call-basic.cpp c4a1907bc9f93376
