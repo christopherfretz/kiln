@@ -711,9 +711,6 @@ impl Sema<'_, '_> {
             self.keep_template_id_end(ule, e);
             let Some(x) = self.member_overload(e) else {
                 // `this` is type-dependent: resolved at instantiation.
-                if let Some(begin) = self.ast.templates.expr_begin.get(ule).copied() {
-                    let _ = self.ast.templates.expr_begin.insert(e, begin);
-                }
                 return ControlFlow::Break(Some(UnresolvedCall::Dependent(e)));
             };
             self.retarget_written_ref(ule, x);
@@ -820,7 +817,7 @@ impl Sema<'_, '_> {
         // them, for the non-dependent parameters deduction checks. The
         // buffers are reused across candidates (a deduction may resolve
         // calls of its own, so one pair per nesting level).
-        let (mut args, mut opts) = self.cand_scratch.pop().unwrap_or_default();
+        let (mut args, mut opts) = self.cand_scratch.args.pop().unwrap_or_default();
         args.clear();
         opts.clear();
         if lead && let Some(o) = set.object {
@@ -837,8 +834,9 @@ impl Sema<'_, '_> {
             opts.push(o.with(IcsOptions::CANDIDATE_ARG));
         }
         let mark = self.ovl.nondep_ics.len();
-        let r = self.deduce_call(ft, explicit, &args, &opts, loc);
-        self.cand_scratch.push((args, opts));
+        let r = self
+            .with_enable_if_loc(Loc::INVALID, |s| s.deduce_call(ft, explicit, &args, &opts, loc));
+        self.cand_scratch.args.push((args, opts));
         #[cfg(feature = "op-stats")]
         let tdk = r.as_ref().map_or_else(|f| f.tdk, |_| crate::templ::deduce::Tdk::Success);
         self.add_template_candidate_with(set, ft, found, kind, first_opts, pattern, lead, r);
