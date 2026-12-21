@@ -23046,8 +23046,16 @@ their return type get distinct designators,
 `discard-mark-return-type-designators.cpp`),
 `subst_discard_marked_len()`.
 
-**Driver.** On whenever keys are (`-fkiln-written-ref-keys`); the hidden
-`-fkiln-discard-marks=off` turns it off. The two-pass check runs with
+**Driver and library entry.** On whenever keys are
+(`-fkiln-written-ref-keys`); `-fkiln-discard-marks=on|off` (last one wins;
+default `on` when keys are recorded; any other value is `invalid value`)
+and `FrontEndOptions::discard_marks` (`Option<bool>`, default `None`
+following the command line; `Some(false)` / `Some(true)` overriding it
+either way; WP-5473) control it. Without `-fkiln-written-ref-keys`,
+`-fkiln-discard-marks=on|off` (and `FrontEndOptions::discard_marks`) has
+no effect and emits no diagnostic. The switch is outside both the PCH
+identity and an implicit module's cache key. The hidden two-pass check
+runs with
 `-fkiln-discard-trials-log=<path>` (the first pass writes the identity
 of every trial, `D|` when it was discarded and `V|` when it was viable,
 sorted) and `-fkiln-discard-trials-skip=<path>` (the second pass reads
@@ -23055,6 +23063,27 @@ the log and skips every trial that was discarded and never viable,
 leaving a non-viable placeholder candidate in its set); a key marked by
 the first pass must be absent from the second (`cargo xtask
 written-refs discard-check`).
+
+**Marks-off contract (WP-5473).** When discarded-only marks are turned off
+(`-fkiln-discard-marks=off` or `FrontEndOptions::discard_marks = Some(false)`),
+the use graph is not built and `subst_discard_marks(key)` is empty for
+every key (`subst_discard_marked_len() == 0`). A consumer may rely on:
+
+- **(a) `spec_misses` identity:** `spec_misses()` and each entry's
+  `SpecMissFrame` class — `DiscardedNoKey`, `CommittedRepeat`, and
+  `Instantiation` included (§18.9.4) — are identical with marks on and
+  with marks off.
+- **(b) PCH-restored vs textual equality:** a unit that restores a PCH
+  snapshot and the same unit including the header textually produce
+  byte-identical key dumps with marks off (whereas with marks on they
+  differ only by the discarded-only marks a snapshot does not carry).
+- **(c) Cross-consumption of PCH snapshots and module images:** a PCH
+  snapshot or module declaration image produced with marks on is consumed
+  unchanged by a run with marks off, and one produced with marks off is
+  consumed unchanged by a run with marks on — no refusal, no warning, and
+  identical rows.
+
+Tests: `crates/kiln_driver/tests/discard_marks.rs`.
 
 **Verifier.** A marked key exists; every named root has a candidate
 declaration at or below the table's declarations and a live place; no
