@@ -5152,12 +5152,15 @@ The position must satisfy each step in order.
      - `Found { text_read: true, identity }`: depends on existence as a
        regular file at `path`, its resolved `identity` (canonical real path
        on disk, `"overlay:<id>"` for an overlay-created file, or
-       `"memory:<key>"` for an in-memory file), **and** its file bytes. A
-       client must key on `(path, outcome, identity, bytes)`: a path whose
-       resolved `identity` changes with equal bytes (for example, replacing
-       a symlink cycle with a real directory holding a byte-identical
-       header, or retargeting a symlink to a different file with equal
-       bytes) invalidates the entry.
+       `"memory:<key>"` for an in-memory file), **and** its file bytes. For
+       on-disk files, `Found.identity` is the probed path's canonical real
+       path on disk, except when the probed path aliases an already-entered
+       file by device and inode (for example, a hard link), in which case it
+       is the entered file's canonical path. A client must key on `(path,
+       outcome, identity, bytes)`: a path whose resolved `identity` changes
+       with equal bytes (for example, replacing a symlink cycle with a real
+       directory holding a byte-identical header, or retargeting a symlink
+       to a different file with equal bytes) invalidates the entry.
      - `Found { text_read: false, identity }`: depends on existence as a
        regular file at `path` **and** its resolved `identity`, **not** its
        file bytes (used when A2' probes an angled platform/system header for

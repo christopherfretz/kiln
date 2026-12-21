@@ -22,9 +22,9 @@ use kiln_driver::{
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed};
 use kiln_pp::{
-    HeaderSearch, IncludeRequest, IncludeResolver, NoIncludes, PpOptions, PpRecordScope,
-    Preprocessor, RealFs, RecordCarry, ResolvedInclude, SearchList, SkippedIncludeLookup,
-    SkippedLookupResult,
+    DirGroup, HeaderSearch, IncludeRequest, IncludeResolver, MemoryFs, NoIncludes, PpOptions,
+    PpRecordScope, Preprocessor, RealFs, RecordCarry, ResolvedInclude, SearchDirSpec, SearchList,
+    SkippedIncludeLookup, SkippedLookupResult,
 };
 use kiln_sema::target::Target;
 use kiln_source::symbol::Interner;
@@ -2024,4 +2024,280 @@ fn same_path_dropped_duplicate_dir_and_file_probe_preserves_both() {
         "DroppedSearchDir(Duplicate) entry no longer holds"
     );
     assert_unlogged_mutations_keep_answers(&dir, &v2, &p2, &["d3/dep.h"], run_once);
+}
+
+/// A nonexistent search directory at the end of the search list is recorded as
+/// `DroppedSearchDir(Nonexistent)` when a skipped include exhausts the search
+/// list without a hit; creating the header inside that tail directory flips
+/// placement.
+#[test]
+fn end_of_list_dropped_search_dir_recorded_and_flips_on_creation() {
+    let dir = ScratchDir::new("end_of_list_dropped");
+    dir.mkdir("late");
+    let main_src = "\
+#ifdef ALT
+#include \"dep_missing_tail.h\"
+#endif
+namespace legacy {
+int move();
+int stay();
+}
+";
+    dir.write("main.cpp", main_src);
+    let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+    let argv = argv_cpp(&["-UALT", "-nostdinc", "-I", "late", "-I", "tail", "main.cpp"]);
+
+    let run_once = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (v1, p1) = run_once();
+    assert!(v1.is_ok(), "missing skipped include admits under A1: {v1:?}");
+    assert_sorted_unique(&p1);
+    assert_eq!(find_entry(&p1, "./dep_missing_tail.h").origin, SkippedProbeOrigin::Disk);
+    assert_eq!(find_entry(&p1, "./dep_missing_tail.h").outcome, SkippedProbeOutcome::Missing);
+    assert_eq!(find_entry(&p1, "late/dep_missing_tail.h").origin, SkippedProbeOrigin::Disk);
+    assert_eq!(find_entry(&p1, "late/dep_missing_tail.h").outcome, SkippedProbeOutcome::Missing);
+    let tail_e = find_entry(&p1, "tail");
+    assert_eq!(tail_e.origin, SkippedProbeOrigin::Disk);
+    assert_eq!(
+        tail_e.outcome,
+        SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Nonexistent)
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v1, &p1, &[], run_once);
+
+    let tail_dep = dir.write("tail/dep_missing_tail.h", "namespace hijack {\n");
+    let (v2, p2) = run_once();
+    assert!(
+        matches!(v2, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+        "creating tail/dep_missing_tail.h must flip placement: {v2:?}"
+    );
+    assert_sorted_unique(&p2);
+    assert_found(
+        find_entry(&p2, "tail/dep_missing_tail.h"),
+        SkippedProbeOrigin::Disk,
+        true,
+        &canon_str(&tail_dep),
+    );
+    assert!(!p2.iter().any(|e| e.path == "tail"), "tail is no longer dropped once created");
+    assert_unlogged_mutations_keep_answers(&dir, &v2, &p2, &[], run_once);
+}
+
+/// Dropped `-iquote` directories are skipped for angled `#include <...>`
+/// searches and recorded for quoted `#include "..."` searches.
+#[test]
+fn iquote_dropped_dir_skipped_for_angled_but_logged_for_quoted() {
+    let dir = ScratchDir::new("iquote_filter");
+    let late_dep = dir.write("late/dep.h", "int ok();\n");
+    let argv = argv_cpp(&["-UALT", "-iquote", "missing_q", "-I", "late", "main.cpp"]);
+
+    // 1. Angled `#include <dep.h>`: `missing_q` is NOT searched or logged.
+    let angled_src = "\
+#ifdef ALT
+#include <dep.h>
+#endif
+namespace legacy {
+int stay();
+}
+";
+    dir.write("main.cpp", angled_src);
+    let angled_off = u32::try_from(angled_src.find("int stay();").unwrap()).unwrap();
+    let run_angled = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, angled_off), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (v_ang, p_ang) = run_angled();
+    assert!(v_ang.is_ok(), "angled #include <dep.h> hits inert late/dep.h: {v_ang:?}");
+    assert_sorted_unique(&p_ang);
+    assert!(
+        !p_ang.iter().any(|e| e.path == "missing_q"),
+        "angled include must NOT log dropped -iquote dir: {p_ang:#?}"
+    );
+    assert_found(
+        find_entry(&p_ang, "late/dep.h"),
+        SkippedProbeOrigin::Disk,
+        true,
+        &canon_str(&late_dep),
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v_ang, &p_ang, &["missing_q/dep.h"], run_angled);
+
+    // 2. Quoted `#include "dep.h"`: `missing_q` IS logged as DroppedSearchDir(Nonexistent).
+    let quoted_src = "\
+#ifdef ALT
+#include \"dep.h\"
+#endif
+namespace legacy {
+int stay();
+}
+";
+    dir.write("main.cpp", quoted_src);
+    let quoted_off = u32::try_from(quoted_src.find("int stay();").unwrap()).unwrap();
+    let run_quoted = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, quoted_off), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    let (v_quo, p_quo) = run_quoted();
+    assert!(v_quo.is_ok(), "quoted #include \"dep.h\" hits inert late/dep.h: {v_quo:?}");
+    assert_sorted_unique(&p_quo);
+    assert_eq!(find_entry(&p_quo, "./dep.h").outcome, SkippedProbeOutcome::Missing);
+    let mq = find_entry(&p_quo, "missing_q");
+    assert_eq!(mq.origin, SkippedProbeOrigin::Disk);
+    assert_eq!(
+        mq.outcome,
+        SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Nonexistent)
+    );
+    assert_found(
+        find_entry(&p_quo, "late/dep.h"),
+        SkippedProbeOrigin::Disk,
+        true,
+        &canon_str(&late_dep),
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v_quo, &p_quo, &[], run_quoted);
+
+    dir.write("missing_q/dep.h", "namespace hijack {\n");
+    let (v_quo_flip, p_quo_flip) = run_quoted();
+    assert!(
+        matches!(v_quo_flip, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+        "materializing dropped -iquote dir must flip quoted placement: {v_quo_flip:?}"
+    );
+    assert!(!p_quo_flip.iter().any(|e| e.path == "missing_q"));
+}
+
+/// Dropped search directories belonging to the other language's system group
+/// (`DirGroup::CSystem` in C++ mode, `DirGroup::CxxSystem` in C mode) are
+/// never searched and never recorded as `DroppedSearchDir` probe entries.
+#[test]
+fn other_language_system_group_dropped_dir_never_logged() {
+    for (cplusplus, inactive_group, inactive_dir, active_group, active_dir) in [
+        (true, DirGroup::CSystem, "missing_c_sys", DirGroup::CxxSystem, "missing_cxx_sys"),
+        (false, DirGroup::CxxSystem, "missing_cxx_sys", DirGroup::CSystem, "missing_c_sys"),
+    ] {
+        let sm = SourceManager::new();
+        let mut fs = MemoryFs::new().with_dir("inc");
+        let list = SearchList::build(
+            &[
+                SearchDirSpec::new("inc", DirGroup::Angled),
+                SearchDirSpec::new(inactive_dir, inactive_group),
+                SearchDirSpec::new(active_dir, active_group),
+            ],
+            cplusplus,
+            &mut fs,
+        );
+        assert!(
+            list.dropped().iter().any(|d| d.path == inactive_dir),
+            "inactive system group dir is still tracked in SearchList::dropped()"
+        );
+        let search = HeaderSearch::new(fs, list);
+        let lookup = search.skipped_include_lookup().expect("lookup");
+
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "absent.h", true, None),
+            SkippedLookupResult::NotFound
+        ));
+        assert!(matches!(
+            lookup.resolve_skipped(&sm, "absent.h", false, None),
+            SkippedLookupResult::NotFound
+        ));
+
+        let probes = lookup.skipped_probes().expect("tracked probe log");
+        assert_sorted_unique(&probes);
+        assert!(
+            !probes.iter().any(|e| e.path == inactive_dir),
+            "other-language system group `{inactive_dir}` (cplusplus={cplusplus}) must NOT be logged: {probes:#?}"
+        );
+        let active_entry = find_entry(&probes, active_dir);
+        assert_eq!(active_entry.origin, SkippedProbeOrigin::InMemory);
+        assert_eq!(
+            active_entry.outcome,
+            SkippedProbeOutcome::DroppedSearchDir(SkippedDroppedDirReason::Nonexistent)
+        );
+    }
+}
+
+/// When a probed skipped header is a hard link to an already-entered file,
+/// `Found.identity` is the entered file's canonical path; replacing the hard
+/// link with a byte-identical separate copy changes `Found.identity` to the
+/// probed path's canonical path.
+#[test]
+fn hard_link_to_entered_header_records_entered_canonical_identity() {
+    let dir = ScratchDir::new("hard_link_identity");
+    let x_src = "#pragma once\n}\nnamespace inner {\n";
+    let x_path = dir.write("x.h", x_src);
+    let p_path = dir.path().join("p.h");
+    std::fs::hard_link(&x_path, &p_path).expect("hard link p.h -> x.h");
+
+    let main_src = "\
+namespace outer {
+#include \"x.h\"
+}
+#ifdef ALT
+#include \"p.h\"
+#endif
+int before_legacy();
+namespace legacy {
+int move();
+int stay();
+}
+";
+    dir.write("main.cpp", main_src);
+    let offset = u32::try_from(main_src.find("int stay();").unwrap()).unwrap();
+    let argv = argv_cpp(&["-UALT", "main.cpp"]);
+
+    let run_once = || {
+        run_front_end("kiln++", &argv, no_lookups_options(dir.path()), |fe| {
+            let mf = fe.main_file.unwrap();
+            (fe.placement_admissible(mf, offset), fe.skipped_probes().unwrap())
+        })
+        .unwrap()
+        .into_value()
+        .unwrap()
+    };
+
+    // Case A: p.h is a hard link to already-entered x.h (#pragma once).
+    let (v1, p1) = run_once();
+    assert!(
+        matches!(v1, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+        "scope-changing body refuses conservatively: {v1:?}"
+    );
+    assert_sorted_unique(&p1);
+    let x_canon = canon_str(&x_path);
+    assert_found(find_entry(&p1, "./p.h"), SkippedProbeOrigin::Disk, true, &x_canon);
+    assert_unlogged_mutations_keep_answers(&dir, &v1, &p1, &[], run_once);
+
+    // Case B: p.h is a byte-identical separate copy of x.h.
+    std::fs::remove_file(&p_path).expect("remove hard link p.h");
+    dir.write("p.h", x_src);
+    let (v2, p2) = run_once();
+    assert!(
+        matches!(v2, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+        "separate byte-identical copy p.h refuses placement: {v2:?}"
+    );
+    assert_sorted_unique(&p2);
+    let p_canon = canon_str(&p_path);
+    assert_ne!(x_canon, p_canon, "distinct files must have distinct canonical paths");
+    assert_found(find_entry(&p2, "./p.h"), SkippedProbeOrigin::Disk, true, &p_canon);
+    assert_ne!(
+        find_entry(&p1, "./p.h").outcome,
+        find_entry(&p2, "./p.h").outcome,
+        "replacing hard link with byte-identical copy must change Found.identity"
+    );
+    assert_unlogged_mutations_keep_answers(&dir, &v2, &p2, &[], run_once);
 }
