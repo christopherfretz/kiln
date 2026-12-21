@@ -3061,11 +3061,11 @@ long r = S<int>().f(0, 1, 2);
                 .filter(|r| r.spec_kind == Some(SpecKind::ImplicitInstantiation) && r.idx == 1)
                 .collect();
             if tag == "var-b" && compat == 22 {
-                // Compat 22 skips the template by perfect match (so 0 or 1 spec);
-                // if instantiated, its deferred default must stay (None, set).
-                for s in &specs {
-                    assert_eq!(s.pair, (false, true), "{tag} compat {compat}");
-                }
+                // Compat 22 skips the template by perfect match and never deduces f<int>.
+                assert!(
+                    specs.is_empty(),
+                    "{tag} compat 22: expected no f<int> specialization, got rows={rows:?}"
+                );
             } else {
                 assert_eq!(specs.len(), 1, "{tag} compat {compat}: rows={rows:?}");
                 assert_eq!(
@@ -3118,6 +3118,80 @@ long r = S<int>().f(0, 1, 2);
                 (false, true),
                 "{tag} compat {compat}: pre-check dropped candidate must keep (None, set)"
             );
+        }
+    }
+}
+
+/// WP-5513: on the strict explicit-object `enable_if` path, a missing
+/// non-defaulted parameter stops checking before reaching later omitted
+/// deferred defaults, leaving `self`/`a`/`b` as `(None, clear)` and `x` as
+/// `(None, set)` in a zero-error unit at both compat 19 and 22 (for both
+/// `T::nope` and `sizeof(T)`; spec/ast.md §16.10).
+#[test]
+fn enable_if_strict_explicit_object_missing_non_defaulted_keeps_pending() {
+    let cases = [
+        (
+            "strict-eo-nope",
+            "\
+template <class T> struct C {
+  operator int() const { return 0; }
+  int f(this C self, int a, int b, int x = T::nope) __attribute__((enable_if(true, \"\"))) { return 1; }
+  long f(...) { return 2; }
+};
+static_assert(sizeof(C<int>().f(C<int>(), 2)) == sizeof(long));
+",
+        ),
+        (
+            "strict-eo-sizeof",
+            "\
+template <class T> struct C {
+  operator int() const { return 0; }
+  int f(this C self, int a, int b, int x = sizeof(T)) __attribute__((enable_if(true, \"\"))) { return 1; }
+  long f(...) { return 2; }
+};
+static_assert(sizeof(C<int>().f(C<int>(), 2)) == sizeof(long));
+",
+        ),
+    ];
+
+    for compat in [19, 22] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        for (tag, src) in cases {
+            let rep = parse_unit_report(
+                &format!("wp5513-{tag}-c{compat}"),
+                src,
+                &["-std=c++26", &compat_flag],
+                |ast| params_of_named_fn(ast, "f"),
+            );
+            assert_eq!(rep.errors, 0, "{tag} compat {compat}: diags={:?}", rep.diagnostics);
+            assert!(
+                rep.diagnostics.is_empty(),
+                "{tag} compat {compat}: expected 0 diagnostics, got {:?}",
+                rep.diagnostics
+            );
+            let rows = rep.value.unwrap();
+            let inst_params: Vec<_> = rows
+                .iter()
+                .filter(|r| {
+                    r.spec_kind.is_none()
+                        && r.member_spec_kind == Some(SpecKind::ImplicitInstantiation)
+                })
+                .collect();
+            assert_eq!(inst_params.len(), 4, "{tag} compat {compat}: rows={rows:?}");
+            let expected = [
+                (0usize, "self", (false, false)),
+                (1usize, "a", (false, false)),
+                (2usize, "b", (false, false)),
+                (3usize, "x", (false, true)),
+            ];
+            for (idx, name, want_pair) in expected {
+                let row = inst_params
+                    .iter()
+                    .find(|r| r.idx == idx)
+                    .unwrap_or_else(|| panic!("{tag} compat {compat}: missing param {idx} ({name}) in {inst_params:?}"));
+                assert_eq!(row.name, name, "{tag} compat {compat} param {idx}");
+                assert_eq!(row.pair, want_pair, "{tag} compat {compat} param {idx} ({name})");
+            }
         }
     }
 }
