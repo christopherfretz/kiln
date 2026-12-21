@@ -323,6 +323,12 @@ impl Sema<'_, '_> {
         }
         let scope = self.templ.member_scope.take();
         let chain = self.templ.member_dependent_chain.take();
+        let dep_member_qual = prefix.is_none()
+            && match scope {
+                Some(MemberScope::Dependent) => true,
+                Some(MemberScope::Class(c)) => self.is_dependent_type(self.tag_type(c)),
+                None => false,
+            };
         if prefix.is_none()
             && let Some(scope) = scope
             && let Some(r) = self.member_qualifier_first(scope, name, loc)
@@ -377,6 +383,9 @@ impl Sema<'_, '_> {
         }
         if in_chain {
             self.templ.member_dependent_chain = Some(n);
+        }
+        if dep_member_qual {
+            self.written_walk_prov.nns_member_class_found = true;
         }
         Some((ctx, n))
     }

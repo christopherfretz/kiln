@@ -32,7 +32,7 @@
 63:17-63:18  type  'T' -> T@62:16 in=PMemQual@63:8
 63:39-63:40  type  'T' -> T@62:16 in=PMemQual@63:8
 63:50-63:51  type  'T' -> T@62:16 in=PMemQual@63:8
-63:45-63:49  nns  'Base' -> Base@11:26 in=PMemQual@63:8 routes=ord(::->Base@11:26)
+63:45-63:49  nns  'Base' -> Base@11:26 in=PMemQual@63:8
 63:72-63:73  nns  'T' -> T@62:16 in=PMemQual@63:8
 63:75-63:79  type  'conv' -> (dependent) q=63:72 in=PMemQual@63:8 dep-lookup=type-member
 63:75-63:79  type  'conv' -> (unresolved) key=partial:PMemQual@63:8<X, void> naming=X@13:8 failed

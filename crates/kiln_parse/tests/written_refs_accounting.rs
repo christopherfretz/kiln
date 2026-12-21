@@ -2627,12 +2627,23 @@ fn verify_routes_and_bringers_with(
                     }
                 }
             }
-            if r.role == RefRole::Nns {
+            if matches!(r.role, RefRole::Nns | RefRole::Type) {
+                if r.role == RefRole::Type && refs.tilde(w).is_some() {
+                    return false;
+                }
                 let sp = sm.spelling_loc(r.range.lo);
                 if let Some((fid, off)) = sm.offset_of(sp)
                     && let Some(prefix) = sm.text(fid).get(..off as usize)
                 {
-                    let trimmed = prefix.trim_end();
+                    let mut trimmed = prefix.trim_end();
+                    if let Some(before) = trimmed.strip_suffix("template")
+                        && !before
+                            .as_bytes()
+                            .last()
+                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    {
+                        trimmed = before.trim_end();
+                    }
                     if trimmed.ends_with('.') || trimmed.ends_with("->") {
                         return false;
                     }

@@ -23761,8 +23761,10 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   namespace or translation-unit scope (excluding class, block, prototype,
   template-parameter, and scoped-enum finds, declarator-ids `Elaborated` /
   `SpecTarget` / `Redecl`, elaborated-type-specifiers referring to an existing
-  tag such as `struct S *p;` in role `Type`, and member-access class qualifiers
-  resolved in the object's class; WP-5497);
+  tag such as `struct S *p;` in role `Type`, and member-access qualifiers or
+  destructor names after `.`/`->` resolved in the object's class or on a
+  type-dependent object where object-class lookup is deferred to instantiation;
+  WP-5497);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
@@ -23864,7 +23866,9 @@ Declarator-ids (`Elaborated`, `SpecTarget`, `Redecl`), elaborated-type-specifier
 referring to an existing tag (`struct S *p;`, role `Type`), class-scope finds
 (including injected-class-names of primary classes, bases, and explicit/partial
 specializations, class-member types/templates/static data members, class-scope
-using-shadows, and member-access qualifiers resolved in the object's class),
+using-shadows, and member-access qualifiers or destructor names after `.`/`->`
+resolved in the object's class or on a type-dependent object where object-class
+lookup is deferred to instantiation),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 (including `using enum` of a scoped enumeration) stay `NotInScope`.

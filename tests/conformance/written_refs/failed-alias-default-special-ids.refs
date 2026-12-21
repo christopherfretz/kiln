@@ -31,14 +31,14 @@
 78:56-78:57  type  'M' -> (unresolved) found=WrongTmpl::M@65:26 key=alias:ADtorTmpl@78:25<WrongTmpl> naming=WrongTmpl@61:8 failed
 81:48-81:49  type  'T' -> T@81:16 in=AMemConv@81:25
 81:59-81:60  type  'T' -> T@81:16 in=AMemConv@81:25
-81:54-81:58  nns  'Base' -> Base@9:26 in=AMemConv@81:25 routes=ord(::->Base@9:26)
+81:54-81:58  nns  'Base' -> Base@9:26 in=AMemConv@81:25
 81:81-81:82  nns  'T' -> T@81:16 in=AMemConv@81:25
 81:84-81:85  type  'R' -> (dependent) q=81:81 in=AMemConv@81:25 dep-lookup=type-member
 81:84-81:85  type  'R' -> (unresolved) key=alias:AMemConv@81:25<Missing> naming=Missing@13:8 failed
 81:63-81:85  member  'operator typename T::R' -> (dependent) q=81:54 in=AMemConv@81:25 dep-lookup=type-member held
 82:41-82:42  type  'T' -> T@82:16 in=WMemConv@83:8
 82:52-82:53  type  'T' -> T@82:16 in=WMemConv@83:8
-82:47-82:51  nns  'Base' -> Base@9:26 in=WMemConv@83:8 routes=ord(::->Base@9:26)
+82:47-82:51  nns  'Base' -> Base@9:26 in=WMemConv@83:8
 82:74-82:75  nns  'T' -> T@82:16 in=WMemConv@83:8
 82:77-82:78  type  'R' -> (dependent) q=82:74 in=WMemConv@83:8 dep-lookup=type-member
 82:77-82:78  type  'R' -> (unresolved) key=default:WMemConv@83:8<Missing>#1 naming=Missing@13:8 failed

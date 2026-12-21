@@ -6,7 +6,7 @@
 11:43-11:45  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 spec=K@11:28 adl-ns= routes=ord(::->dv@9:24)
 11:43-11:45  expr  'dv' -> dv<X &>@9:24 found=dv@9:24 key=sat:K@11:28<X> adl-ns= routes=ord(::->dv@9:24)
 11:43-11:45  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 key=sat:K@11:28<int> adl-ns= routes=ord(::->dv@9:24) unsatisfied
-11:54-11:55  type  'X' -> X@10:8 tilde=11:53 in=K@11:28 routes=ord(::->X@10:8)
+11:54-11:55  type  'X' -> X@10:8 tilde=11:53 in=K@11:28
 12:17-12:18  type  'X' -> X@10:8 in=static_assert@12:1 routes=ord(::->X@10:8)
 12:15-12:16  concept  'K' -> K@11:28 in=static_assert@12:1 routes=ord(::->K@11:28)
 13:16-13:17  concept  'K' -> K@11:28 in=static_assert@13:1 routes=ord(::->K@11:28)

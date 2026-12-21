@@ -2117,3 +2117,147 @@ AttributeList Intrinsic::getAttributes(LLVMContext &C, ID id) { AttributeSet s; 
         );
     }
 }
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins dependent member-access qualifiers, destructors, concrete twins, and friend-type Elaborated exclusions"
+)]
+fn dependent_member_access_qualifiers_and_friend_type_elaborated_stay_not_in_scope() {
+    // 1. All six dependent member-access qualifier / destructor spellings stay
+    //    `RouteState::NotInScope` (both with keys off and on), while concrete
+    //    object controls keep their existing behavior (`d.Base::m()` resolved
+    //    in `Der` stays `NotInScope`; `p->::A::Base::m()` rooted keeps qualified route).
+    let dep_src = "\
+namespace A {
+  struct Base { int m() { return 1; } };
+  using Alias = Base;
+  template<class U> struct TB { int k() { return 3; } };
+  struct Der : Base, TB<int> {};
+
+  template<class T> int call_base(T* p) {
+    return p->Base::m() + p->Alias::m();
+  }
+  template<class T> int call_tb(T& r, T* p) {
+    return r.TB<int>::k() + p->template TB<int>::k();
+  }
+  template<class T> void call_dtor_qual(T* p) {
+    p->Base::~Base();
+  }
+  template<class T> void call_dtor_unqual(T* p) {
+    p->~Base();
+  }
+
+  int concrete_twin(Der& d, Der* p) {
+    return d.Base::m() + p->::A::Base::m();
+  }
+}
+struct OB { int m() { return 2; } };
+struct Other : OB {
+  typedef OB Base;
+  typedef OB Alias;
+};
+int main() {
+  Other o;
+  A::Der d;
+  A::Base b;
+  A::call_dtor_unqual(&b);
+  A::call_dtor_qual(&d);
+  return A::call_base(&d) + A::call_base(&o) + A::call_tb(d, &d) + A::concrete_twin(d, &d);
+}
+";
+    for keys in [false, true] {
+        parse_unit("wp5497_dep_member_qual_not_in_scope", dep_src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            let refs = &ast.written_refs;
+
+            // Line 8: p->Base::m() + p->Alias::m()
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 8, RefRole::Nns, "Base")),
+                RouteState::NotInScope,
+                "p->Base::m() must stay NotInScope (keys={keys})"
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 8, RefRole::Nns, "Alias")),
+                RouteState::NotInScope,
+                "p->Alias::m() must stay NotInScope (keys={keys})"
+            );
+            // Line 11: r.TB<int>::k() + p->template TB<int>::k()
+            let tb_rows = find_rows(ast, sm, 11, RefRole::Nns, "TB");
+            assert_eq!(tb_rows.len(), 2, "expected both TB<int> Nns rows on line 11");
+            for rid in tb_rows {
+                assert_eq!(
+                    refs.route_state(rid),
+                    RouteState::NotInScope,
+                    "TB<int>::k() must stay NotInScope (keys={keys})"
+                );
+            }
+            // Line 14: p->Base::~Base() (both `F` and `~Base` are RefRole::Type)
+            let line14_base = find_rows(ast, sm, 14, RefRole::Type, "Base");
+            assert_eq!(line14_base.len(), 2, "expected F and ~Base Type rows on line 14");
+            for rid in line14_base {
+                assert_eq!(
+                    refs.route_state(rid),
+                    RouteState::NotInScope,
+                    "p->Base::~Base() row must stay NotInScope (keys={keys})"
+                );
+            }
+            // Line 17: p->~Base()
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 17, RefRole::Type, "Base")),
+                RouteState::NotInScope,
+                "p->~Base() must stay NotInScope (keys={keys})"
+            );
+
+            // Concrete twin line 21: d.Base::m() resolved in Der stays NotInScope;
+            // p->::A::Base::m() starts at global scope `::` and keeps its qualified route.
+            let line21_base = find_rows(ast, sm, 21, RefRole::Nns, "Base");
+            assert_eq!(line21_base.len(), 2);
+            assert_eq!(refs.route_state(line21_base[0]), RouteState::NotInScope);
+            assert_eq!(refs.route_state(line21_base[1]), RouteState::Complete);
+        });
+    }
+
+    // 2. Keyword-less friend type declarations (`friend X;`, `friend T<int>;`)
+    //    re-roled to `RefRole::Elaborated` stay `RouteState::NotInScope`, while
+    //    a friend type reached through a `using namespace` keeps its udir route.
+    let friend_src = "\
+namespace A {
+  struct X {};
+  template<class> struct T {};
+  struct C {
+    friend X;
+    friend T<int>;
+  };
+}
+namespace B {
+  using namespace A;
+  struct D {
+    friend X;
+  };
+}
+";
+    for keys in [false, true] {
+        parse_unit("wp5497_friend_type_elaborated", friend_src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            let refs = &ast.written_refs;
+
+            let fx = find_row(ast, sm, 5, RefRole::Elaborated, "X");
+            assert_eq!(
+                refs.route_state(fx),
+                RouteState::NotInScope,
+                "plain friend X; must stay NotInScope (keys={keys})"
+            );
+            let ft = find_row(ast, sm, 6, RefRole::Elaborated, "T");
+            assert_eq!(
+                refs.route_state(ft),
+                RouteState::NotInScope,
+                "plain friend T<int>; must stay NotInScope (keys={keys})"
+            );
+            // Control: friend X; reached through `using namespace A;` keeps its udir route
+            // (nearest common enclosing namespace of `B` and `A` is `::`).
+            let udir_fx = find_row(ast, sm, 12, RefRole::Elaborated, "X");
+            assert_single_ord_route(ast, udir_fx, "::", "A::X", true, &["udir:A"]);
+        });
+    }
+}

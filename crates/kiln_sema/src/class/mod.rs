@@ -357,6 +357,19 @@ impl Sema<'_, '_> {
         {
             if matches!(self.ast.written_refs.get(id).role, RefRole::Type | RefRole::Template) {
                 self.ast.written_refs.set_role(id, RefRole::Elaborated);
+                let has_udir_route = self.ast.written_refs.routes(id).iter().any(|r| {
+                    matches!(
+                        r.kind,
+                        kiln_ast::written_refs::RouteKind::Ordinary { udir: Some(_), .. }
+                    )
+                });
+                let row = self.ast.written_refs.get(id);
+                if !has_udir_route
+                    && row.found.is_none()
+                    && row.qualifier.link() == kiln_ast::written_refs::QualLink::None
+                {
+                    self.ast.written_refs.clear_routes(id);
+                }
             }
             self.ast.written_refs.set_declared(id, friend);
         }

@@ -372,7 +372,20 @@ impl Sema<'_, '_> {
                     early_ule.and_then(|u| self.qualified_written_udir(&r, u, has_multi_templates))
                 })
                 .or_else(|| e.and_then(|x| self.take_qualified_written_udir(&r, x)));
+            let dep_pseudo_dtor = peeled_expr.is_some_and(|x| {
+                self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+                    && self.ast.types.is_dependent(self.ety(self.ast.exprs.pseudo_destructor(x).0))
+            });
+            let prev_member_class = if dep_pseudo_dtor {
+                Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
+            } else {
+                None
+            };
             self.fill_written_provenance_with_udir(id, udir);
+            if let Some(prev) = prev_member_class {
+                self.written_walk_prov.nns_member_class_found = prev;
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
             if let Some(x) = peeled_expr {
                 self.note_forwarded_member_routes(id, x);
             }
@@ -512,6 +525,7 @@ impl Sema<'_, '_> {
         let x = self.peel_written_expr(e);
         let lookup = self.written_walk_prov.dtor_lookup.remove(&x);
         let n = self.ast.exprs.get(x);
+        let base_raw = n.a();
         if n.kind() != ExprKind::MemberExpr
             || self.kind_of(self.ast.exprs.decl(x)) != DeclKind::CXXDestructor
         {
@@ -546,9 +560,21 @@ impl Sema<'_, '_> {
             crate::lookup::DtorLookupOrigin::InObjectClass => (RefQualifier::NONE, REF_MEMBER),
             crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
         };
-        let Some(type_id) =
-            self.push_written_ref_at(at, entity, found, RefRole::Type, type_q, type_flags)
-        else {
+        let dep_member_dtor = origin == crate::lookup::DtorLookupOrigin::Lexical
+            && ExprId::try_new(base_raw).is_some_and(|b| self.ast.types.is_dependent(self.ety(b)));
+        let prev_member_class = if dep_member_dtor {
+            Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
+        } else {
+            None
+        };
+        let pushed = self.push_written_ref_at(at, entity, found, RefRole::Type, type_q, type_flags);
+        if let Some(prev) = prev_member_class {
+            self.written_walk_prov.nns_member_class_found = prev;
+            if let Some(id) = pushed {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+        }
+        let Some(type_id) = pushed else {
             return;
         };
         if let QualLink::Entry(prev) = q.link()
@@ -1266,6 +1292,33 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the first type-name `F` of a pseudo-destructor `p->[S::]F::~Q`
+    /// (`parse_pseudo_dtor_first`), suppressing plain scope-walk routes when
+    /// `dependent_member_object` is true (object-class lookup deferred to
+    /// instantiation; WP-5497).
+    pub fn note_written_pseudo_dtor_first_type(
+        &mut self,
+        range: Span,
+        ty: Option<QualType>,
+        q: RefQualifier,
+        lookup: Option<(kiln_source::symbol::Symbol, Option<DeclId>)>,
+        dependent_member_object: bool,
+    ) -> Option<WrittenRefId> {
+        let prev = if dependent_member_object {
+            Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
+        } else {
+            None
+        };
+        let id = self.note_written_type_found(range, ty, None, RefRole::Type, q, lookup);
+        if let Some(prev) = prev {
+            self.written_walk_prov.nns_member_class_found = prev;
+            if let Some(id) = id {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+        }
+        id
+    }
+
     /// Records the nested-name-specifier component written at `range`
     /// that produced `n` (a template-id component names template
     /// `tmpl`), with qualifier `q`; returns the link for the next
@@ -1281,7 +1334,16 @@ impl Sema<'_, '_> {
             return q;
         }
         let nns_shadow = self.written_walk_prov.nns_found_shadow.take();
-        let nns_member_class = std::mem::take(&mut self.written_walk_prov.nns_member_class_found);
+        let dep_member_scope = q.link() == QualLink::None
+            && match self.templ.member_scope {
+                Some(crate::templ::MemberScope::Dependent) => true,
+                Some(crate::templ::MemberScope::Class(c)) => {
+                    self.is_dependent_type(self.tag_type(c))
+                }
+                None => false,
+            };
+        let nns_member_class =
+            std::mem::take(&mut self.written_walk_prov.nns_member_class_found) || dep_member_scope;
         let component = self.ast.types.nns_view(n);
         let (entity, found, flags) = match component {
             Nns::Namespace { ns, .. } => (Some(ns), None, 0),
@@ -1314,6 +1376,9 @@ impl Sema<'_, '_> {
         let Some(id) = id else {
             return q;
         };
+        if nns_member_class {
+            self.written_walk_prov.non_plain_walk_entries.insert(id);
+        }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
             Nns::Type { ty, .. } => self.ast.types.is_dependent(ty),
@@ -5532,6 +5597,7 @@ impl Sema<'_, '_> {
                     .iter()
                     .any(|hit| self.ast.first(self.ast.strip_shadow(hit.decl)) == key));
         if r.qualifier.link() == QualLink::None
+            && !self.written_walk_prov.nns_member_class_found
             && (has_shadow
                 || udir.path != RefUdirPath::Absent
                 || candidate_through_directive
@@ -5622,13 +5688,19 @@ impl Sema<'_, '_> {
     }
 
     /// True when `loc` in its spelling buffer is immediately preceded by `.` or
-    /// `->` (a member-access qualifier whose first component is looked up in
-    /// the object's class first, `[basic.lookup.qual.general]/2`).
+    /// `->` (with an optional `template` keyword), i.e., a member-access
+    /// qualifier or pseudo-destructor first type name whose lookup starts in
+    /// the object's class (`[basic.lookup.qual.general]/2`).
     fn preceded_by_member_access(sm: &SourceManager, loc: Loc) -> bool {
         let sp = sm.spelling_loc(loc);
         let Some((fid, off)) = sm.offset_of(sp) else { return false };
         let prefix = sm.text(fid).get(..off as usize).unwrap_or("");
-        let trimmed = prefix.trim_end();
+        let mut trimmed = prefix.trim_end();
+        if let Some(before) = trimmed.strip_suffix("template")
+            && !before.as_bytes().last().is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            trimmed = before.trim_end();
+        }
         trimmed.ends_with('.') || trimmed.ends_with("->")
     }
 
