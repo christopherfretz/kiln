@@ -413,13 +413,18 @@ impl Sema<'_, '_> {
         let mut ok = true;
         {
             let collecting = self.push_attempt_collector();
-            let first_sel =
-                self.select_special(class, SpecialKind::DefaultCtor, Quals::NONE, Quals::NONE);
+            let first_sel = self.select_special_at(
+                class,
+                SpecialKind::DefaultCtor,
+                Quals::NONE,
+                Quals::NONE,
+                loc,
+            );
             let sel = if let Selected::Missing = first_sel {
                 // No usable default constructor: clang's "no matching
                 // constructor for initialization" with the candidates of
                 // [over.match.ctor] for no arguments, kept in `ovl.failed`.
-                self.resolve_ctor(class, &[], CtorStyle::Direct)
+                self.resolve_ctor_at(class, &[], CtorStyle::Direct, loc)
             } else {
                 first_sel
             };

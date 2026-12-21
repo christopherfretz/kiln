@@ -12612,8 +12612,32 @@ These refine or replace the text above where they differ; each says why.
          defaults read `(Some, clear)`;
       6. failed default-argument instantiation (`reset_failed_default_arg`):
          restores `(None, set)` and always emits an error diagnostic (even
-         inside SFINAE `decltype` or `requires` per [temp.deduct]/8), so a
-         later use omitting that argument instantiates and reports it again.
+         inside SFINAE `decltype` or `requires` per [temp.deduct]/8, and
+         during `enable_if` checks), so a later use omitting that argument
+         instantiates and reports it again.
+    - *`enable_if` deferred-default instantiation (WP-5494; the WP-5474
+      known-gap exception is gone):* during `__attribute__((enable_if(...)))`
+      candidate checking (`Sema::check_enable_if`, mirroring clang's
+      `CheckEnableIf` / `convertArgsForAvailabilityChecks`), arguments are
+      converted in parameter order; on the first failed argument conversion
+      (or missing non-defaulted argument on the strict explicit-object path),
+      checking stops immediately before instantiating any subsequent deferred
+      default, suppresses speculative conversion diagnostics, and disables the
+      candidate by its first `enable_if` attribute (leaving any later omitted
+      deferred default unmaterialized as `(None, set)`). For a C-variadic
+      `enable_if` candidate, no default argument is pushed during the check
+      (matching clang's `!Function->isVariadic()` gate), leaving omitted
+      deferred defaults unmaterialized as `(None, set)`. Otherwise, for a
+      non-C-variadic `enable_if` candidate, **every**
+      omitted parameter with a deferred default is
+      instantiated at the call or initialization point of instantiation
+      (recorded separately from `OverloadCandidateSet::loc` where needed) —
+      whether or not any `enable_if` condition reads that parameter, whether
+      the condition evaluates to `false`, and whether the candidate later loses
+      overload resolution — leaving `(Some, set)` on success (even on a losing
+      or disabled candidate) or restoring `(None, set)` with an error
+      diagnostic and disabling the candidate by its first `enable_if` attribute
+      on failure.
     - *Generic-lambda split by closure scope:* a generic lambda's
       call-operator specialization is deferred (`(None, set)` unused,
       `(Some, set)` used, matching clang 19/22) when the closure is written
@@ -12629,16 +12653,22 @@ These refine or replace the text above where they differ; each says why.
       parameter has a deferred default argument that was never materialized:
       no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
       `requires`-expression, constant evaluation, constructor call,
-      inheriting-constructor call, or allocation lookup needed it; or the
-      parameter belongs to an instantiated `CXXDeductionGuide`
-      specialization (whose placeholder default is never evaluated, matching
-      clang 19/22) or an instantiated member function template pattern
-      (`S<int>::m<U>`, whose specializations materialize defaults on use).
-      *Exception (known defect, WP-5494):* an `__attribute__((enable_if(...)))`
-      condition that reads a deferred default does not instantiate it, so the
-      pair stays `(None, set)` with zero errors even though the check needed
-      the value (differs from clang 19/22, which instantiates the deferred
-      default during the `enable_if` check).
+      inheriting-constructor call, allocation lookup, or `enable_if`
+      attribute check reached it (for a non-C-variadic `enable_if` candidate
+      whose earlier argument conversions succeed, every omitted deferred
+      default is materialized even when unread, when the condition is `false`,
+      or when the candidate loses, leaving `(Some, set)` in a zero-error unit;
+      `(None, set)` on an `enable_if` candidate's parameter remains when the
+      argument was explicitly supplied, when an earlier argument conversion
+      failed before reaching that parameter, when the candidate was dropped
+      before the check — arity mismatch, unsatisfied `requires`-clause,
+      deduction failure, or a non-viable conversion — or when the candidate is
+      C-variadic so no default is pushed);
+      or the parameter belongs to an instantiated
+      `CXXDeductionGuide` specialization (whose placeholder default is never
+      evaluated, matching clang 19/22) or an instantiated member function
+      template pattern (`S<int>::m<U>`, whose specializations materialize
+      defaults on use).
     - *Not specified:* cut-short units, units with prior unrelated errors,
       and any other redeclaration/inheritance path not pinned above. Tests:
       `crates/kiln_driver/tests/default_arg_pending.rs`.

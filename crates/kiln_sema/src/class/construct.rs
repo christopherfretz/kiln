@@ -146,7 +146,7 @@ impl Sema<'_, '_> {
         // lists them.
         let style = if direct { InitStyle::Direct } else { InitStyle::Copy };
         let collecting = self.push_attempt_collector();
-        let sel = self.resolve_ctor(class, std::slice::from_ref(&e), style);
+        let sel = self.resolve_ctor_at(class, std::slice::from_ref(&e), style, sites.deleted);
         let loc = if direct { entity_at } else { at };
         let attempts = if collecting {
             self.pop_attempt_collector()
@@ -205,7 +205,7 @@ impl Sema<'_, '_> {
             (InitEntity::Base { .. }, _) | (_, ConstructionKind::Delegating)
         );
         let collecting = self.push_attempt_collector();
-        let sel = self.resolve_ctor_ex(class, args, style, actual);
+        let sel = self.resolve_ctor_ex_at(class, args, style, actual, site.sites.deleted);
         let attempts = if collecting {
             self.pop_attempt_collector()
         } else {
@@ -340,8 +340,14 @@ impl Sema<'_, '_> {
         // an explicit copy constructor is a candidate.
         let style = if direct || second_step { InitStyle::Direct } else { InitStyle::Copy };
         let collecting = self.push_attempt_collector();
-        let sel =
-            self.resolve_ctor_opts(class, std::slice::from_ref(&e), style, false, second_step);
+        let sel = self.resolve_ctor_opts_at(
+            class,
+            std::slice::from_ref(&e),
+            style,
+            false,
+            second_step,
+            sites.deleted,
+        );
         let loc = if direct { entity_at } else { at };
         let attempts = if collecting {
             self.pop_attempt_collector()
@@ -389,7 +395,7 @@ impl Sema<'_, '_> {
         let class = conv::bases::complete_class(self, class)?;
         let (entity, kind) = self.take_ctor_entity();
         let collecting = self.push_attempt_collector();
-        let sel = self.resolve_ctor(class, &[], InitStyle::Direct);
+        let sel = self.resolve_ctor_at(class, &[], InitStyle::Direct, loc);
         let attempts = if collecting {
             self.pop_attempt_collector()
         } else {
