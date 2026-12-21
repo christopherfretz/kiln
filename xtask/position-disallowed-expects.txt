@@ -30,6 +30,7 @@ crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
 crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
 crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
 crates/kiln_ast/src/written_refs_marks.rs	position: written-refs mark filter
+crates/kiln_ast/src/written_refs_outcome.rs	position: cross-image written-refs outcome
 crates/kiln_codegen/src/annotate.rs	position: logged in kiln_sema::annotate_attr
 crates/kiln_codegen/src/class_b.rs	position: sanitizer ignorelist
 crates/kiln_codegen/src/class_b.rs	position: sanitizer ignorelist

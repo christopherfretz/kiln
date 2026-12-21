@@ -392,11 +392,11 @@ keys  key=alias:AV@60:26<long> place=written:nns@108:34
 keys  key=alias:AV@60:26<long> root[0]=IC<bool, static_cast<const B &>(o<long>).f()>
 keys  key=alias:AV@60:26<long> unaccounted-misses=1
 keys  key=base-clause:Bc@30:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Bc@30:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:Bc@30:27<int> place=written:nns@102:15
 keys  key=base-clause:Bc@30:27<int> root[0]=IC<bool, dm<int>.b>
 keys  key=base-clause:Bc@30:27<int> unaccounted-misses=1
 keys  key=base-clause:Bc@30:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Bc@30:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Bc@30:27<long> place=written:nns@102:34
 keys  key=base-clause:Bc@30:27<long> root[0]=IC<bool, dm<long>.b>
 keys  key=base-clause:Bc@30:27<long> unaccounted-misses=1
 keys  key=default:D@29:45<int>#1 rows=1 unaccounted=1 cert=0

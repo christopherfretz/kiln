@@ -766,214 +766,214 @@ keys  key=alias:tr_t@84:26<unsigned long> rows=0 unaccounted=0 cert=1
 keys  key=alias:tr_t@84:26<unsigned long> place=unplaced reason=class-definition
 keys  key=alias:tr_t@84:26<unsigned long> root[0]=Cond<true, unsigned long, unsigned long>
 keys  key=base-clause:UseByAlias@46:27<unsigned char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByAlias@46:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByAlias@46:27<unsigned char> place=written:template@48:1
 keys  key=base-clause:UseByAlias@46:27<unsigned char> root[0]=Probe<unsigned char, ByAlias<unsigned char>::npos>
 keys  key=base-clause:UseByAlias@46:27<unsigned long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByAlias@46:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByAlias@46:27<unsigned long> place=written:template@47:1
 keys  key=base-clause:UseByAlias@46:27<unsigned long> root[0]=Probe<unsigned long, ByAlias<unsigned long>::npos>
 keys  key=base-clause:UseByArg@57:27<A64> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByArg@57:27<A64> place=unplaced reason=class-definition
+keys  key=base-clause:UseByArg@57:27<A64> place=written:template@59:1
 keys  key=base-clause:UseByArg@57:27<A64> root[0]=Probe<A64, ByArg<A64>::npos>
 keys  key=base-clause:UseByArg@57:27<A8> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByArg@57:27<A8> place=unplaced reason=class-definition
+keys  key=base-clause:UseByArg@57:27<A8> place=written:template@58:1
 keys  key=base-clause:UseByArg@57:27<A8> root[0]=Probe<A8, ByArg<A8>::npos>
 keys  key=base-clause:UseByArg@57:27<DerA8> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByArg@57:27<DerA8> place=unplaced reason=class-definition
+keys  key=base-clause:UseByArg@57:27<DerA8> place=written:template@141:1
 keys  key=base-clause:UseByArg@57:27<DerA8> root[0]=Probe<DerA8, ByArg<DerA8>::npos>
 keys  key=base-clause:UseByArg@57:27<DerA8> unaccounted-misses=1
 keys  key=base-clause:UseByArg@57:27<DerT<char>> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByArg@57:27<DerT<char>> place=unplaced reason=class-definition
+keys  key=base-clause:UseByArg@57:27<DerT<char>> place=written:template@140:1
 keys  key=base-clause:UseByArg@57:27<DerT<char>> root[0]=Probe<DerT<char>, ByArg<DerT<char>>::npos>
 keys  key=base-clause:UseByArg@57:27<DerT<char>> unaccounted-misses=1
 keys  key=base-clause:UseByBase@136:27<char> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByBase@136:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByBase@136:27<char> place=written:template@137:1
 keys  key=base-clause:UseByBase@136:27<char> root[0]=Probe<char, ByBase<char>::npos>
 keys  key=base-clause:UseByBase@136:27<char> unaccounted-misses=1
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByDefTraits@242:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> place=written:template@244:1
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> root[0]=Probe<NoThrow, ByDefTraits<NoThrow>::npos>
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByDefTraits@242:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> place=written:template@243:1
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> root[0]=Probe<Thrower, ByDefTraits<Thrower>::npos>
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByDefault@232:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByDefault@232:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefault@232:27<NoThrow> place=written:template@234:1
 keys  key=base-clause:UseByDefault@232:27<NoThrow> root[0]=Probe<NoThrow, ByDefault<NoThrow>::npos>
 keys  key=base-clause:UseByDefault@232:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByDefault@232:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByDefault@232:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefault@232:27<Thrower> place=written:template@233:1
 keys  key=base-clause:UseByDefault@232:27<Thrower> root[0]=Probe<Thrower, ByDefault<Thrower>::npos>
 keys  key=base-clause:UseByDefault@232:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> place=written:template@268:1
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> root[0]=Probe<NoThrow, ByDfltAlias<NoThrow>::npos>
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByDfltAlias@266:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> place=written:template@267:1
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> root[0]=Probe<Thrower, ByDfltAlias<Thrower>::npos>
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByEarlier@284:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlier@284:27<unsigned char> place=written:template@285:1
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> root[0]=Probe<unsigned char, ByEarlier<unsigned char>::npos>
 keys  key=base-clause:UseByEarlier@284:27<unsigned long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByEarlier@284:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlier@284:27<unsigned long> place=written:template@286:1
 keys  key=base-clause:UseByEarlier@284:27<unsigned long> root[0]=Probe<unsigned long, ByEarlier<unsigned long>::npos>
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> place=written:template@296:1
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> root[0]=Probe<NoThrow, ByEarlierMiss<NoThrow>::npos>
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> place=written:template@295:1
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> root[0]=Probe<Thrower, ByEarlierMiss<Thrower>::npos>
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByEnum@159:27<Small> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByEnum@159:27<Small> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEnum@159:27<Small> place=written:template@160:1
 keys  key=base-clause:UseByEnum@159:27<Small> root[0]=Probe<Small, (unsigned long)ByEnum<Small>::npos>
 keys  key=base-clause:UseByEnum@159:27<Small> unaccounted-misses=1
 keys  key=base-clause:UseByForeign@169:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByForeign@169:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeign@169:27<NoThrow> place=written:template@171:1
 keys  key=base-clause:UseByForeign@169:27<NoThrow> root[0]=Probe<NoThrow, ByForeign<NoThrow>::npos>
 keys  key=base-clause:UseByForeign@169:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByForeign@169:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByForeign@169:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeign@169:27<Thrower> place=written:template@170:1
 keys  key=base-clause:UseByForeign@169:27<Thrower> root[0]=Probe<Thrower, ByForeign<Thrower>::npos>
 keys  key=base-clause:UseByForeign@169:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> place=written:template@342:1
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> root[0]=Probe<NoThrow, ByForeignDefault<NoThrow>::npos>
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByForeignDefault@340:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> place=written:template@341:1
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> root[0]=Probe<Thrower, ByForeignDefault<Thrower>::npos>
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByForeignOk@180:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeignOk@180:27<unsigned char> place=written:template@182:1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> root[0]=Probe<unsigned char, ByForeignOk<unsigned char>::npos>
 keys  key=base-clause:UseByForeignOk@180:27<unsigned long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByForeignOk@180:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeignOk@180:27<unsigned long> place=written:template@181:1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned long> root[0]=Probe<unsigned long, ByForeignOk<unsigned long>::npos>
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> place=written:template@102:1
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> root[0]=Probe<unsigned char, ByMemberAlias<unsigned char>::npos>
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> place=written:template@101:1
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> root[0]=Probe<unsigned long, ByMemberAlias<unsigned long>::npos>
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> place=written:template@332:1
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> root[0]=Probe<NoThrow, ByMemberDefault<NoThrow>::npos>
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByMemberDefault@330:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> place=written:template@331:1
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> root[0]=Probe<Thrower, ByMemberDefault<Thrower>::npos>
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> place=written:template@113:1
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> root[0]=Probe<NoThrow, ByMemberMiss<NoThrow>::npos>
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByMemberMiss@111:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberMiss@111:27<Thrower> place=written:template@112:1
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> root[0]=Probe<Thrower, ByMemberMiss<Thrower>::npos>
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByMissAlias@79:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMissAlias@79:27<NoThrow> place=written:template@81:1
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> root[0]=Probe<NoThrow, ByMissAlias<NoThrow>::npos>
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByMissAlias@79:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMissAlias@79:27<Thrower> place=written:template@80:1
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> root[0]=Probe<Thrower, ByMissAlias<Thrower>::npos>
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByMissPartial@125:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMissPartial@125:27<NoThrow> place=written:template@127:1
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> root[0]=Probe<NoThrow, ByMissPartial<NoThrow>::npos>
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> delegation=partial:TrM@118:27<Thrower, void>
-keys  key=base-clause:UseByMissPartial@125:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMissPartial@125:27<Thrower> place=written:template@126:1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> root[0]=Probe<Thrower, ByMissPartial<Thrower>::npos>
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByNested@218:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByNested@218:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNested@218:27<NoThrow> place=written:template@220:1
 keys  key=base-clause:UseByNested@218:27<NoThrow> root[0]=Probe<NoThrow, ByNested<NoThrow>::npos>
 keys  key=base-clause:UseByNested@218:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByNested@218:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByNested@218:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNested@218:27<Thrower> place=written:template@219:1
 keys  key=base-clause:UseByNested@218:27<Thrower> root[0]=Probe<Thrower, ByNested<Thrower>::npos>
 keys  key=base-clause:UseByNested@218:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> place=written:template@319:1
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> root[0]=Probe<NoThrow, ByNestedDefault<NoThrow>::npos>
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByNestedDefault@317:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> place=written:template@318:1
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> root[0]=Probe<Thrower, ByNestedDefault<Thrower>::npos>
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByNonDep@277:27<char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByNonDep@277:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNonDep@277:27<char> place=written:template@278:1
 keys  key=base-clause:UseByNonDep@277:27<char> root[0]=Probe<char, ByNonDep<char>::npos>
 keys  key=base-clause:UseByPartial@69:27<char *> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByPartial@69:27<char *> place=unplaced reason=class-definition
+keys  key=base-clause:UseByPartial@69:27<char *> place=written:template@71:1
 keys  key=base-clause:UseByPartial@69:27<char *> root[0]=Probe<char *, ByPartial<char *>::npos>
 keys  key=base-clause:UseByPartial@69:27<char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByPartial@69:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByPartial@69:27<char> place=written:template@70:1
 keys  key=base-clause:UseByPartial@69:27<char> root[0]=Probe<char, ByPartial<char>::npos>
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> place=written:template@308:1
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> root[0]=Probe<NoThrow, ByPartialDefault<NoThrow>::npos>
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByPartialDefault@306:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> place=written:template@307:1
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> root[0]=Probe<Thrower, ByPartialDefault<Thrower>::npos>
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByQualAlias@89:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByQualAlias@89:27<unsigned char> place=written:template@91:1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> root[0]=Probe<unsigned char, ByQualAlias<unsigned char>::npos>
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> unaccounted-misses=1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByQualAlias@89:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByQualAlias@89:27<unsigned long> place=written:template@90:1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> root[0]=Probe<unsigned long, ByQualAlias<unsigned long>::npos>
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> unaccounted-misses=1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseBySameAlias@359:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseBySameAlias@359:27<unsigned char> place=written:template@360:1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> root[0]=Probe<unsigned char, BySameAlias<unsigned char>::npos>
 keys  key=base-clause:UseBySameAlias@359:27<unsigned long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseBySameAlias@359:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseBySameAlias@359:27<unsigned long> place=written:template@361:1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned long> root[0]=Probe<unsigned long, BySameAlias<unsigned long>::npos>
 keys  key=base-clause:UseBySizeof@148:27<char> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseBySizeof@148:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseBySizeof@148:27<char> place=written:template@149:1
 keys  key=base-clause:UseBySizeof@148:27<char> root[0]=Probe<char, BySizeof<char>::npos>
 keys  key=base-clause:UseBySizeof@148:27<char> unaccounted-misses=1
 keys  key=base-clause:UseBySizeof@148:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseBySizeof@148:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseBySizeof@148:27<int> place=written:template@150:1
 keys  key=base-clause:UseBySizeof@148:27<int> root[0]=Probe<int, BySizeof<int>::npos>
 keys  key=base-clause:UseBySizeof@148:27<int> unaccounted-misses=1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> place=written:template@352:1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> root[0]=Probe<unsigned char, ByTrivialDefault<unsigned char>::npos>
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> place=written:template@353:1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> root[0]=Probe<unsigned long, ByTrivialDefault<unsigned long>::npos>
 keys  key=base-clause:UseByWrap@254:27<NoThrow> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByWrap@254:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByWrap@254:27<NoThrow> place=written:template@256:1
 keys  key=base-clause:UseByWrap@254:27<NoThrow> root[0]=Probe<NoThrow, ByWrap<NoThrow>::npos>
 keys  key=base-clause:UseByWrap@254:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByWrap@254:27<Thrower> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:UseByWrap@254:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByWrap@254:27<Thrower> place=written:template@255:1
 keys  key=base-clause:UseByWrap@254:27<Thrower> root[0]=Probe<Thrower, ByWrap<Thrower>::npos>
 keys  key=base-clause:UseByWrap@254:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseStr@36:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseStr@36:27<char> delegation=default:Str@30:47<char>#1
-keys  key=base-clause:UseStr@36:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseStr@36:27<char> place=written:template@37:1
 keys  key=base-clause:UseStr@36:27<char> root[0]=Probe<char, Str<char>::npos>
 keys  key=base-clause:UseStr@36:27<wchar_t> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseStr@36:27<wchar_t> delegation=default:Str@30:47<wchar_t>#1
-keys  key=base-clause:UseStr@36:27<wchar_t> place=unplaced reason=class-definition
+keys  key=base-clause:UseStr@36:27<wchar_t> place=written:template@38:1
 keys  key=base-clause:UseStr@36:27<wchar_t> root[0]=Probe<wchar_t, Str<wchar_t>::npos>
 keys  key=base-clause:UseStrB@204:27<char> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseStrB@204:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseStrB@204:27<char> place=written:template@205:1
 keys  key=base-clause:UseStrB@204:27<char> root[0]=Probe<char, StrB<char>::npos>
 keys  key=base-clause:UseStrB@204:27<wchar_t> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UseStrB@204:27<wchar_t> place=unplaced reason=class-definition
+keys  key=base-clause:UseStrB@204:27<wchar_t> place=written:template@206:1
 keys  key=base-clause:UseStrB@204:27<wchar_t> root[0]=Probe<wchar_t, StrB<wchar_t>::npos>
 keys  key=default:NestD@312:65<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:NestD@312:65<NoThrow>#1 delegation=default:TrD@227:8<NoThrow>#1

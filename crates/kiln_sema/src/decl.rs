@@ -4348,7 +4348,12 @@ impl Sema<'_, '_> {
         found.iter().copied().find(|&d| {
             !is_tag_kind(self.kind_of(d))
                 && !self.ast.decls.get(d).has(DeclFlags::INVALID)
-                && self.kind_of(d) != DeclKind::UsingShadow
+                && !matches!(
+                    self.kind_of(d),
+                    DeclKind::UsingShadow
+                        | DeclKind::UnresolvedUsingValue
+                        | DeclKind::UnresolvedUsingTypename
+                )
         })
     }
 
@@ -4595,9 +4600,6 @@ impl Sema<'_, '_> {
             self.ast.first(target) == first
         });
         let Some(shadow) = shadow else { return false };
-        if self.is_invalid_decl(prev) {
-            return false;
-        }
         if self.decl_in_namespace_or_inline_set(qualifier, prev) {
             return false;
         }
@@ -4703,16 +4705,11 @@ impl Sema<'_, '_> {
         let found = match qualifier {
             Some(q) if self.kind_of(q) == DeclKind::CXXRecord => {
                 let def = self.ast.definition(q).unwrap_or(q);
-                self.lookup_in_dn(def, dname, LookupKind::Ordinary)
-                    .found
-                    .into_iter()
-                    .filter(|&d| {
-                        !matches!(
-                            self.kind_of(d),
-                            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
-                        )
-                    })
-                    .collect()
+                // `.found` leaves `UsingShadow` / `ConstructorUsingShadow` unstripped
+                // (`PayloadClass::None`), so neither `pick_prev_function` nor
+                // `non_function_member` treats a base using-declaration as the
+                // class's own member.
+                self.lookup_in_dn(def, dname, LookupKind::Ordinary).found
             }
             _ => self.prev_candidates_dn(dname, qualifier),
         };
