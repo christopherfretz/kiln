@@ -314,7 +314,7 @@ impl<'a> AuditWalk<'a> {
         self.mark_reflectee(r, prov);
     }
 
-    fn mark_func_proto(&mut self, p: &FuncProto, prov: &Provenance) {
+    fn mark_func_proto(&mut self, ty: TypeId, p: &FuncProto, prov: &Provenance) {
         self.mark_qual(p.ret(), prov.clone());
         for &param in self.ast.types.params(p) {
             self.mark_qual(param, prov.clone());
@@ -329,6 +329,9 @@ impl<'a> AuditWalk<'a> {
                 }
             }
             ExcSpec::DependentNoexcept(exc_prof) => {
+                if let Some(e) = self.ast.types.expr_origin(ty, exc_prof) {
+                    self.mark_expr_new(e, prov.clone());
+                }
                 if let Some(e) = self.ast.types.profile_expr(exc_prof) {
                     self.mark_expr_new(e, prov.clone());
                 }
@@ -1017,13 +1020,18 @@ impl<'a> AuditWalk<'a> {
     #[allow(clippy::too_many_lines, reason = "mirrors reach.rs visit_type")]
     fn visit_type(&mut self, t: TypeId, prov: &Provenance) {
         let types = &self.ast.types;
-        if let Some(&proto) = types.proto(QualType::unqual(t)) {
-            self.mark_func_proto(&proto, prov);
+        if matches!(
+            types.view(t),
+            TypeView::Function(p) if !matches!(types.exc_spec(&p), ExcSpec::None)
+        ) && types.without_exc_sugar(QualType::unqual(t)) != QualType::unqual(t)
+            && let Some(&proto) = types.proto(QualType::unqual(t))
+        {
+            self.mark_func_proto(t, &proto, prov);
         }
         if let Some(args) = types.arg_origin(t) {
             self.mark_args(args, prov);
         }
-        if let Some(c) = types.alias_converted_info(t) {
+        if let Some(c) = types.alias_converted_entry(t) {
             self.mark_args(c.args, prov);
         }
         let mark_operand = |r: &mut Self, o: ExprOperand| match o {
@@ -1086,7 +1094,7 @@ impl<'a> AuditWalk<'a> {
                 self.mark_qual(elem, prov.clone());
                 mark_operand(self, size);
             }
-            TypeView::Function(p) => self.mark_func_proto(&p, prov),
+            TypeView::Function(p) => self.mark_func_proto(t, &p, prov),
             TypeView::Elaborated { nns, named, .. } => {
                 if let Some(n) = nns {
                     self.mark_nns(n, prov);
@@ -1331,6 +1339,26 @@ fn audit_ast(ast: &Ast, sm: &SourceManager) -> AuditReport {
     let mut walk_all = AuditWalk::new(ast, false);
     walk_all.seed_roots();
     walk_all.drain();
+
+    // Parity check: AuditWalk must reach the exact same expression set as
+    // `Ast::reachable_exprs()` in both directions, so adding a root to
+    // `reach.rs` without updating `AuditWalk` fails immediately.
+    let mut mirror_only = Vec::new();
+    let mut official_only = Vec::new();
+    for (i, &in_official) in official_reach.iter().enumerate().take(ast.exprs.len() + 1).skip(1) {
+        let e = ExprId::new(i as u32);
+        let in_mirror = walk_all.expr_prov.contains_key(&e);
+        if in_mirror && !in_official {
+            mirror_only.push(describe_expr(ast, sm, e));
+        } else if in_official && !in_mirror {
+            official_only.push(describe_expr(ast, sm, e));
+        }
+    }
+    assert_eq!(
+        (mirror_only.len(), official_only.len()),
+        (0, 0),
+        "AuditWalk drifted from Ast::reachable_exprs():\n  mirror_only={mirror_only:?}\n  official_only={official_only:?}"
+    );
 
     for &e in &error_exprs {
         let is_reach = official_reach[e.index() as usize];
@@ -1706,20 +1734,32 @@ fn real_libstdcxx_iterator_and_type_traits() {
     let dir = scratch("libstdcxx_probe");
     let probe = dir.join("probe.cpp");
     std::fs::write(&probe, "#include <iterator>\n#include <type_traits>\n").unwrap();
-    let probe_cl: Vec<String> = [
-        "-fsyntax-only",
-        "-std=c++20",
-        "-stdlib=libstdc++",
-        "--target=aarch64-unknown-linux-gnu",
-        probe.to_str().unwrap(),
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let probe_cl: Vec<String> =
+        ["-fsyntax-only", "-std=c++20", "-stdlib=libstdc++", probe.to_str().unwrap()]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
     let probe_res = run_front_end("kiln++", &probe_cl, FrontEndOptions::default(), |_| ()).unwrap();
     if probe_res.errors > 0 || probe_res.unit_end != UnitEnd::Complete {
-        eprintln!("libstdc++ <iterator>/<type_traits> unavailable on this host; skipping");
-        return;
+        let missing_header = probe_res.first_error.as_ref().is_some_and(|e| {
+            e.id == Some(kiln_diag::DiagId::pp_file_not_found)
+                && e.message.contains("file not found")
+                && (e.message.contains("'iterator'") || e.message.contains("'type_traits'"))
+        });
+        if missing_header && std::env::var_os("CI").is_none() {
+            eprintln!(
+                "libstdc++ <iterator>/<type_traits> not found on this host ({:?}); skipping",
+                probe_res.first_error
+            );
+            return;
+        }
+        panic!(
+            "libstdc++ <iterator>/<type_traits> probe failed (errors={}, unit_end={:?}, CI={:?}): {:?}",
+            probe_res.errors,
+            probe_res.unit_end,
+            std::env::var_os("CI"),
+            probe_res.first_error
+        );
     }
 
     let src = "#include <iterator>\n\
@@ -1730,7 +1770,7 @@ fn real_libstdcxx_iterator_and_type_traits() {
     let rep = check_clean_both_key_modes(
         "r3_real_libstdcxx",
         src,
-        &["-std=c++20", "-stdlib=libstdc++", "--target=aarch64-unknown-linux-gnu"],
+        &["-std=c++20", "-stdlib=libstdc++"],
         "cpp",
         1,
     );
@@ -2140,11 +2180,11 @@ int use_def() { return with_def_lam(1); }
         assert_eq!(r2.errors, 0, "{:?}", r2.first_error);
     }
 
-    // C++20 module image: failed-substitution declarations formed inside the
-    // module interface are NOT carried into the BMI image; a consumer that
-    // imports the module without triggering a new failure sees zero
-    // `subst_failed` declarations, while a consumer that triggers its own
-    // SFINAE failure marks only the consumer's new specialization.
+    // C++20 module image (lambda-free interface-internal failed trial): carries
+    // no failed-substitution declarations; a consumer that imports the module
+    // without triggering a new failure sees zero `subst_failed` declarations,
+    // while a consumer that triggers its own SFINAE failure marks only the
+    // consumer's new specialization.
     {
         let mdir = scratch("in_failed_subst_mod");
         let mod_src = "\
@@ -2184,8 +2224,8 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         assert_eq!(code, 0, "module precompile failed:\n{err}");
         let mod_file = format!("-fmodule-file=failed_subst_mod={pcm_str}");
 
-        // Consumer that only succeeds: module image did NOT carry the interface's
-        // internal failed specialization.
+        // Consumer that only succeeds: lambda-free interface-internal trial
+        // carried no failed-substitution declarations.
         let cl_clean: Vec<String> = [
             "-fsyntax-only",
             "-std=c++20",
@@ -2200,7 +2240,7 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         let rc = run_front_end("kiln++", &cl_clean, FrontEndOptions::default(), |fe| {
             assert!(
                 fe.ast.decls.subst_failed_decls().is_empty(),
-                "BMI image must not carry interface-internal subst_failed decls: {:?}",
+                "lambda-free BMI image must carry no interface-internal subst_failed decls: {:?}",
                 fe.ast.decls.subst_failed_decls()
             );
             for d in fe.ast.decls.ids() {
@@ -2252,6 +2292,169 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         })
         .unwrap();
         assert_eq!(rf.errors, 0, "{:?}", rf.first_error);
+    }
+
+    // C++20 module image & PCH snapshot carrying an interface-internal failed
+    // trial that builds a lambda closure: the BMI module image and PCH snapshot
+    // both carry `lam<int>` (`FunctionSignature`) and its closure
+    // (`LocalOfFailedSignature`) with `closure_owner`, `in_failed_substitution`
+    // answers `true` for them and their parameters, and `audit_ast` passes both
+    // rules (i)/(ii) cleanly with keys off and on.
+    {
+        let check_failed_lam_ast = |ast: &Ast, sm: &SourceManager, tag: &str| {
+            let name_of = |d: DeclId| -> Option<&str> {
+                ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s))
+            };
+            let failed = ast.decls.subst_failed_decls();
+            let lam_spec = failed
+                .iter()
+                .find(|&&(d, k)| {
+                    k == SubstFailedKind::FunctionSignature && name_of(d) == Some("lam")
+                })
+                .map_or_else(
+                    || {
+                        panic!(
+                            "{tag}: expected imported failed lam<int> FunctionSignature: {failed:?}"
+                        )
+                    },
+                    |&(d, _)| d,
+                );
+            let closure = failed
+                .iter()
+                .find(|&&(d, k)| {
+                    k == SubstFailedKind::LocalOfFailedSignature
+                        && ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast.closure_owner(d) == Some(lam_spec)
+                })
+                .map_or_else(
+                    || {
+                        panic!(
+                            "{tag}: expected imported LocalOfFailedSignature closure owned by lam<int>: {failed:?}"
+                        )
+                    },
+                    |&(d, _)| d,
+                );
+            assert!(ast.in_failed_substitution(lam_spec), "{tag}: lam_spec");
+            assert!(ast.in_failed_substitution(closure), "{tag}: closure");
+            let mut saw_param = false;
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).kind() == DeclKind::ParmVar {
+                    let ctx = ast.decls.get(d).ctx();
+                    if ctx == Some(lam_spec)
+                        || ctx.is_some_and(|c| ast.decls.get(c).ctx() == Some(closure))
+                    {
+                        saw_param = true;
+                        assert!(
+                            ast.in_failed_substitution(d),
+                            "{tag}: parameter {d:?} of failed lam/closure"
+                        );
+                    }
+                }
+            }
+            assert!(saw_param, "{tag}: expected parameter(s) under failed lam/closure");
+            for m in ast.decls.members(closure) {
+                assert!(ast.in_failed_substitution(m), "{tag}: closure member {m:?}");
+            }
+            let rep = audit_ast(ast, sm);
+            assert_contract_clean(tag, &rep);
+            assert!(
+                rep.reachable_error_types_via_failed >= 1,
+                "{tag}: expected reachable error type via failed lam<int>"
+            );
+        };
+
+        // Module image producer + consumer (keys OFF and ON).
+        let mdir = scratch("in_failed_subst_mod_lam");
+        let mod_src = "\
+export module m_failed_lam;
+template<class T> auto lam(T x) -> decltype([](T y) -> decltype(y.nope()) { return 0; }(x));
+int lam(...);
+export int internal_trigger() { int a = 0; return lam(a); }
+";
+        let use_src = "\
+import m_failed_lam;
+int u() { return internal_trigger(); }
+";
+        std::fs::write(mdir.join("m.cppm"), mod_src).unwrap();
+        std::fs::write(mdir.join("use.cpp"), use_src).unwrap();
+        let pcm = mdir.join("m_failed_lam.pcm");
+        let pcm_str = pcm.to_str().unwrap();
+        let (code, _, err) = kiln(
+            &mdir,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "m.cppm",
+                "-o",
+                pcm_str,
+            ],
+        );
+        assert_eq!(code, 0, "m_failed_lam precompile failed:\n{err}");
+        let mod_file = format!("-fmodule-file=m_failed_lam={pcm_str}");
+        for keys in [false, true] {
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                &mod_file,
+                mdir.join("use.cpp").to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                check_failed_lam_ast(fe.ast, fe.sm, &format!("module_failed_lam[keys={keys}]"));
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "module_failed_lam[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
+
+        // PCH snapshot round-trip of the same shape (keys OFF and ON).
+        let pdir = scratch("in_failed_subst_pch_lam");
+        let hdr_src = "\
+#pragma once
+template<class T> auto lam(T x) -> decltype([](T y) -> decltype(y.nope()) { return 0; }(x));
+int lam(...);
+inline int internal_trigger() { int a = 0; return lam(a); }
+";
+        let main_src = "int u() { return internal_trigger(); }\n";
+        std::fs::write(pdir.join("h.h"), hdr_src).unwrap();
+        std::fs::write(pdir.join("use.cpp"), main_src).unwrap();
+        for keys in [false, true] {
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-include",
+                pdir.join("h.h").to_str().unwrap(),
+                pdir.join("use.cpp").to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                let bytes = kiln_snap::to_bytes(fe.ast);
+                let restored: Ast = kiln_snap::from_bytes(&bytes).expect("Ast snapshot decode");
+                check_failed_lam_ast(&restored, fe.sm, &format!("pch_failed_lam[keys={keys}]"));
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "pch_failed_lam[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
     }
 }
 
@@ -2382,29 +2585,48 @@ fn narrowed_in_failed_substitution_and_kinds_4_and_6() {
 
     // 3. Kind 4 (`ClassPartialAmbiguity`): nameable incomplete type `Record(d)`,
     //    no definition/members/bases, in `specs_of`, 0 error types, 0 descendants,
-    //    `in_failed_substitution == false`.
+    //    `in_failed_substitution == false`; pointer live-use (`AmbCls<int, int> *p`)
+    //    remains valid and non-dead.
     run_both(
         "kind4_class_partial_ambiguity",
-        "template<class T, class U> struct X { using t = int; };\n\
-         template<class T> struct X<T, int> { using t = int; };\n\
-         template<class U> struct X<int, U> { using t = int; };\n\
-         template<class T> auto f(T) -> typename X<T, int>::t;\n\
-         long f(...);\n\
-         long y = f(1);\n\
-         template<class T> concept HasX = requires { sizeof(X<T, int>); };\n\
-         static_assert(!HasX<int>);\n\
-         X<int, int>* ptr = nullptr;\n",
+        "template<class T, class U> struct AmbCls {};\n\
+         template<class T> struct AmbCls<T, int> {};\n\
+         template<class U> struct AmbCls<int, U> {};\n\
+         template<class T> concept HasAmbCls = requires { sizeof(AmbCls<T, int>); };\n\
+         static_assert(!HasAmbCls<int>);\n\
+         AmbCls<int, int> *p = nullptr;\n",
         &|ast, _sm, _keys| {
-            let k4s: Vec<DeclId> = ast
+            let p_decl = ast
                 .decls
-                .subst_failed_decls()
-                .into_iter()
-                .filter(|&(_, k)| k == SubstFailedKind::ClassPartialAmbiguity)
-                .map(|(d, _)| d)
-                .collect();
-            assert_eq!(k4s.len(), 1, "expected 1 ClassPartialAmbiguity spec");
-            let x = k4s[0];
-            assert!(!ast.in_failed_substitution(x), "kind 4 is outside in_failed_substitution");
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Var
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "p")
+                })
+                .expect("expected live pointer variable p");
+            let p_ty = ast.types.canonical(ast.decls.get(p_decl).ty().expect("p type"));
+            let pointee = match ast.types.view(p_ty.ty()) {
+                TypeView::Pointer(inner) => ast.types.canonical(inner),
+                other => panic!("expected Pointer type on p, got {other:?}"),
+            };
+            let x = match ast.types.view(pointee.ty()) {
+                TypeView::Record(decl) => decl,
+                other => panic!("expected Record pointee on p, got {other:?}"),
+            };
+            assert_eq!(
+                ast.decls.subst_failed(x),
+                Some(SubstFailedKind::ClassPartialAmbiguity),
+                "AmbCls<int, int> named by live pointer p must carry ClassPartialAmbiguity"
+            );
+            assert!(
+                !ast.in_failed_substitution(x),
+                "kind 4 is outside in_failed_substitution (live incomplete type, not dead)"
+            );
             let ty = ast.decls.get(x).ty().expect("kind 4 record type");
             assert!(
                 matches!(ast.types.view(ty.ty()), TypeView::Record(decl) if decl == x),
@@ -2984,6 +3206,24 @@ template<typename T> constexpr auto nested_nested_req() {
 static_assert(!nested_nested_req<int>()(0)(HasX{}));
 static_assert(nested_nested_req<int>()(HasX{})(HasX{}));
 
+struct NoConv {};
+struct Incomplete;
+template<typename T> constexpr auto nested_expr_type_cast() {
+  return [](auto a) {
+    return [](auto b) {
+      return requires {
+        static_cast<T>(a);
+        (T)a;
+        sizeof(T);
+        b.x;
+      };
+    };
+  };
+}
+static_assert(!nested_expr_type_cast<int>()(NoConv{})(HasX{}));
+static_assert(!nested_expr_type_cast<Incomplete>()(0)(HasX{}));
+static_assert(nested_expr_type_cast<int>()(1)(HasX{}));
+
 // 2. Plain generic lambda inside function template (failing + satisfied).
 template<typename T> constexpr auto plain_generic() {
   return [](auto u) { return requires { u.x; { u.x } -> Small; typename S<T>::type; }; };
@@ -3044,12 +3284,19 @@ static_assert(HasSmallX<Good>);
                     matches!(n, PatternNode::ExprRow(e) if !ast.exprs.get(*e).deps().contains(ExprDeps::ERROR))
                 })
                 .count();
-            (rep, misses, key_summary, non_err_expr_rows)
+            let non_err_expr_types = ast
+                .written_refs
+                .pattern_nodes()
+                .filter(|(n, _)| {
+                    matches!(n, PatternNode::ExprType(e) if !ast.exprs.get(*e).deps().contains(ExprDeps::ERROR))
+                })
+                .count();
+            (rep, misses, key_summary, non_err_expr_rows, non_err_expr_types)
         })
         .unwrap();
         assert_eq!(r.errors, 0, "keys={keys}: {:?}", r.first_error);
         assert_eq!(r.unit_end, UnitEnd::Complete);
-        let (rep, misses, key_summary, non_err_expr_rows) = r.value.unwrap();
+        let (rep, misses, key_summary, non_err_expr_rows, non_err_expr_types) = r.value.unwrap();
         assert!(rep.total_recovery_exprs >= 4, "keys={keys}: expected RecoveryExprs");
         assert_eq!(misses, 0, "keys={keys}: unexpected spec_misses");
         assert_contract_clean(&format!("pattern_node_variants[keys={keys}]"), &rep);
@@ -3065,7 +3312,11 @@ static_assert(HasSmallX<Good>);
             );
             assert!(
                 non_err_expr_rows > 0,
-                "keys=true: satisfied instantiations must still get further pattern nodes"
+                "keys=true: satisfied instantiations must still get further ExprRow pattern nodes"
+            );
+            assert!(
+                non_err_expr_types > 0,
+                "keys=true: satisfied instantiations must still get further ExprType pattern nodes"
             );
         } else {
             assert!(key_summary.is_empty());

@@ -2420,10 +2420,12 @@ impl Ast {
     /// Whether `d` belongs to a failed silent substitution of one of the
     /// no-entity kinds (1, 2, 3, 5: `FunctionSignature`, `ExplicitSpecifier`,
     /// `VariablePartialAmbiguity`, `LocalOfFailedSignature`; spec/ast.md
-    /// §4.1 "Silent failures"): `true` when `d` itself (or `self.first(d)`)
-    /// or a declaration on its `closure_owner` / lexical `ctx` chain carries
-    /// one of those kinds, walking past kinds 4 (`ClassPartialAmbiguity`) and
-    /// 6 (`OtherTrapped`). A caller checking a self-mark of kind 4 or 6 reads
+    /// §4.1 "Silent failures"): `true` when `d` itself or a declaration on
+    /// its `closure_owner` / lexical `ctx` chain carries one of those kinds,
+    /// walking past kinds 4 (`ClassPartialAmbiguity`) and 6 (`OtherTrapped`).
+    /// This marks declarations whose types a client skips (it does not mean
+    /// a kind 4 `ClassPartialAmbiguity` declaration is dead). A caller
+    /// checking a self-mark of kind 4 or 6 reads
     /// [`DeclArena::subst_failed`](crate::decl::DeclArena::subst_failed)
     /// directly.
     pub fn in_failed_substitution(&self, d: DeclId) -> bool {
@@ -2440,9 +2442,7 @@ impl Ast {
         let limit = self.decls.len();
         let mut steps = 0usize;
         loop {
-            if self.decls.subst_failed(cur).is_some_and(is_no_entity)
-                || self.decls.subst_failed(self.first(cur)).is_some_and(is_no_entity)
-            {
+            if self.decls.subst_failed(cur).is_some_and(is_no_entity) {
                 return true;
             }
             let Some(parent) = self.closure_owner(cur).or_else(|| self.decls.get(cur).ctx()) else {

@@ -290,9 +290,9 @@ impl Substituter<'_, '_, '_> {
         if let Ok(r) = r {
             self.inherit_written_extent(e, r);
             if r != e
-                && !self.sema.is_err_expr(r)
                 && self.sema.ast.written_refs.subst_keys_on()
                 && self.sema.in_template()
+                && !self.sema.is_err_expr(r)
                 && self
                     .sema
                     .ast
@@ -333,9 +333,9 @@ impl Substituter<'_, '_, '_> {
                 }
             }
             if r != e
-                && !self.sema.is_err_expr(r)
                 && self.sema.ast.written_refs.subst_keys_on()
                 && self.sema.in_template()
+                && !self.sema.is_err_expr(r)
                 && self
                     .sema
                     .ast

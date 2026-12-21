@@ -302,10 +302,14 @@ arena, reachable or not.
 `Ast::in_failed_substitution(&self, d: DeclId) -> bool` tests whether `d`
 belongs to one of the no-entity kinds (1, 2, 3, 5: `FunctionSignature`,
 `ExplicitSpecifier`, `VariablePartialAmbiguity`, `LocalOfFailedSignature`):
-it returns `true` iff `d` itself (or `self.first(d)`) carries one of those
-kinds, or walking `closure_owner` (falling back to lexical `ctx`) reaches a
-declaration that does, walking past kinds 4 (`ClassPartialAmbiguity`) and 6
-(`OtherTrapped`). A caller checking a self-mark of kind 4 or 6 reads
+it returns `true` iff `d` itself carries one of those kinds, or walking
+`closure_owner` (falling back to lexical `ctx`) reaches a declaration that
+does, walking past kinds 4 (`ClassPartialAmbiguity`) and 6 (`OtherTrapped`).
+It marks declarations whose **types** a client skips (no-entity
+failed-substitution declarations); it does *not* mean a kind 4
+(`ClassPartialAmbiguity`) declaration is dead (a pointer to such an
+incomplete specialization, e.g. `AmbCls<int, int> *p = nullptr;`, remains a
+valid live use). A caller checking a self-mark of kind 4 or 6 reads
 `DeclArena::subst_failed(d)` directly. It covers failed specializations of
 kinds 1–3, their abandoned parameters, closure classes, call operators,
 captures, and nested local classes/members created inside a failed signature
@@ -313,8 +317,11 @@ or default argument, and returns `false` for the template pattern, successful
 sibling specializations, kind 4/6 declarations themselves, and unmarked
 descendants hanging solely under kind 4 or 6. PCH snapshots carry
 `subst_failed` and `closure_owner` so `in_failed_substitution` answers
-identically after restore; C++20 module images do not carry
-interface-internal failed-substitution declarations.
+identically after restore; when an interface-internal failed trial builds
+declarations (such as a lambda closure), the C++20 BMI module image imports
+those declarations with their `subst_failed` marks and `closure_owner`, and
+`Ast::in_failed_substitution` answers in the consumer identically to the
+interface (while lambda-free failed trials carry no such declarations).
 
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and
@@ -10131,9 +10138,12 @@ struct ExprNode {        // 20 bytes
        with `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
        (§4.1); skipping those declarations sees zero error types. In
        particular:
-       - a kind 4 (`ClassPartialAmbiguity`) declaration carries no error type
-         (its type is `Record(d)`, with no definition, members, or bases,
-         remaining listed in `TemplateTables::specs_of`);
+       - a kind 4 (`ClassPartialAmbiguity`) declaration is *not* dead (a
+         pointer to it remains a valid live use of an incomplete type) and
+         carries no error type (its type is `Record(d)`, with no definition,
+         members, or bases, remaining listed in `TemplateTables::specs_of`);
+         `in_failed_substitution` marks declarations whose types a client
+         skips (no-entity kinds 1, 2, 3, 5) and returns `false` for kind 4;
        - nothing unmarked under a kind 6 (`OtherTrapped`) declaration carries
          an error type (any declaration given an error type inside a trap is
          itself invalidated and self-marked `OtherTrapped`), and unmarked
