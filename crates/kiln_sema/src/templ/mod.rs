@@ -3383,7 +3383,18 @@ impl Sema<'_, '_> {
         }
         let (lo, hi) = (ds.type_specifier_refs.start as u32, ds.type_specifier_refs.end as u32);
         let mut spans = vec![RegionSpan { lo, hi, part: RegionPart::DeclType, index: 0 }];
+        for r in &declarator.declarator_type_refs {
+            if r.start < r.end {
+                spans.push(RegionSpan {
+                    lo: r.start as u32,
+                    hi: r.end as u32,
+                    part: RegionPart::DeclType,
+                    index: 0,
+                });
+            }
+        }
         spans.extend(self.member_partial_args_span(declarator));
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         self.append_coverage_spans(var, &spans);
     }
 

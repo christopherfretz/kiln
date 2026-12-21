@@ -2938,13 +2938,24 @@ impl Sema<'_, '_> {
         let Some(x) = self.member_overload(e) else { return e };
         let Some(m) = self.ovl.members.remove(&x) else { return e };
         let loc = self.ast.exprs.get(x).loc();
-        // `p->f<T>` through `operator->` ([over.ref]/1): the chain is
-        // formed again from the class object at instantiation.
-        let base = if m.arrow { self.arrow_chain_object(m.base) } else { m.base };
+        // `p->f<T>` through `operator->` ([over.ref]/1): keep the resolved
+        // `operator->` chain on the base (matching clang's
+        // `UnresolvedMemberExpr` / `CXXDependentScopeMemberExpr` over
+        // `CXXOperatorCallExpr`) so the `->` written-reference row and
+        // definition-time member lookup see the resolved pointee class, and
+        // each link is rebuilt at instantiation (`rebuild_operator_arrow`).
         // `this->Base::g<T>()` keeps its qualifier: at instantiation `g`
         // is looked up in `Base`, not in the object's class, which may
         // declare a non-template `g` of its own ([basic.lookup.qual]/1;
         // lld's `ObjFile<ELFT>::getObj`).
-        self.builder().dependent_member(Some(base), m.arrow, m.name, false, m.nns, Some(targs), loc)
+        self.builder().dependent_member(
+            Some(m.base),
+            m.arrow,
+            m.name,
+            false,
+            m.nns,
+            Some(targs),
+            loc,
+        )
     }
 }

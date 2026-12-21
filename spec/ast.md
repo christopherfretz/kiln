@@ -112,7 +112,7 @@ After a node is created its header and side record are immutable, except:
 | `LetData.value` (`LifetimeExtendedTemporary`) | once | Oven via bridge |
 | `FnSpec::deleted` | once, at `}` (`= default` members found deleted; part of `FnSpec::LATE`) | sema |
 | `FnSpec` `defaulted` (`Explicit`), `constexpr` (`Constexpr`) | once, at `= default` after the declarator (WP-067a; part of `FnSpec::LATE`, ORed in from `No`/`None` only) | sema |
-| `ParamData::DEFAULT_ARG_PENDING`, `ParamData.default_arg` | the flag set at the declaration; the argument once, when the late-parsed tokens are parsed ([class.mem]/7) | parser / sema |
+| `ParamData::DEFAULT_ARG_PENDING`, `ParamData.default_arg` | the flag set when the default is deferred (late-parsed in-class member [class.mem]/7, deferred template/explicit specialization default [temp.inst]/12, deferred local-class member default, or reset after a failed instantiation); `default_arg` set when parsed or instantiated at a use, and reset to `None` with the flag kept on instantiation failure; the flag persists once set (§16.10) | parser / sema / module-image importer |
 | `DeclNode.ty` | re-pointed for deduced return types and resolved exception specs | sema |
 | `RedeclGroup.latest/definition` | on each redeclaration / definition | sema |
 | `DeclFlags::{USED, REFERENCED, INVALID}` | monotone set | sema |
@@ -297,6 +297,39 @@ unit, over these lists and links:
 
 The checker tests the stronger form: every `INVALID` declaration in the
 arena, reachable or not.
+
+**Ownership predicate (`Ast::in_failed_substitution`, WP-5476).**
+`Ast::in_failed_substitution(&self, d: DeclId) -> bool` tests whether `d`
+belongs to one of the no-entity kinds (1, 2, 3, 5: `FunctionSignature`,
+`ExplicitSpecifier`, `VariablePartialAmbiguity`, `LocalOfFailedSignature`):
+it returns `true` iff `d` itself carries one of those kinds, or walking
+`closure_owner` (falling back to lexical `ctx`) reaches a declaration that
+does, walking past kinds 4 (`ClassPartialAmbiguity`) and 6 (`OtherTrapped`).
+It marks declarations whose **types** a client skips (no-entity
+failed-substitution declarations); it does *not* mean a kind 4
+(`ClassPartialAmbiguity`) declaration is dead (a pointer to such an
+incomplete specialization, e.g. `AmbCls<int, int> *p = nullptr;`, remains a
+valid live use). A caller checking a self-mark of kind 4 or 6 reads
+`DeclArena::subst_failed(d)` directly. It covers failed specializations of
+kinds 1–3, their abandoned parameters, closure classes, call operators,
+captures, and nested local classes/members created inside a failed signature
+or default argument, and returns `false` for the template pattern, successful
+sibling specializations, kind 4/6 declarations themselves, and unmarked
+descendants hanging solely under kind 4 or 6. PCH snapshots carry
+`subst_failed` and `closure_owner` so `in_failed_substitution` answers
+identically after restore. When an interface-internal failed trial builds
+declarations, the C++20 BMI module image imports them with their
+`subst_failed` marks and `closure_owner`, and `Ast::in_failed_substitution`
+answers in the consumer identically to the interface: a module consumer
+receives carried `subst_failed` declarations for closures of failed
+signatures (together with the failed `FunctionSignature` specialization and
+`LocalOfFailedSignature` closure marks) and for kind 6 (`OtherTrapped`) trap
+declarations from interface-internal failed `requires`-expression
+statement-expression trials (structured bindings and their hidden `Var`,
+range-for loop variables, `if` init-statement variables with failing
+initializers, and dependent CTAD variables), whereas an interface-internal
+failed function-template signature with no closure and no trap declaration
+carries none.
 
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and
@@ -10221,7 +10254,81 @@ struct ExprNode {        // 20 bytes
   `Ast::reachable_exprs`) rather than scanning `1..=ast.exprs.len()` raw.
   `Ast::reachable_exprs(&self)` / `Ast::unreachable_exprs(&self)`
   (`crates/kiln_ast/src/reach.rs`) provide the comprehensive root walk for
-  validation. Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
+  validation: its root set is `ast.types.vla_star_bound`, `ast.contract_sites`,
+  and every declaration in `ast.decls.ids()` (failed-substitution declarations
+  included; failed function/method/guide specializations also remain listed in
+  `TemplateTables::specs_of`, and failed-signature closure classes remain in
+  `DeclArena::members(ctx)`), closed over all declaration types, qualifiers,
+  bodies, initializers, default arguments, constraints, contracts, constructor
+  initializers, bases, template parameter lists/arguments, attributes,
+  annotations, cold maps, reachable statements, expressions, types, and
+  constant values.
+
+  - **Error-node reachability contract (WP-5476).** In a complete translation
+    unit with zero errors (`FrontEndReport::errors == 0`, `UnitEnd::Complete`):
+    1. **Expressions:** every `ExprDeps::ERROR` expression (including every
+       `RecoveryExpr`) in `ast.exprs` is unreachable from
+       `Ast::reachable_exprs()` (i.e. lies in `Ast::unreachable_exprs()`). No
+       written-reference row, token-less selection, pending reference map,
+       pattern node (`WrittenRefs::pattern_nodes`, including
+       `PatternNode::ExprRow` / `ExprType` when `-fkiln-written-ref-keys` is on
+       and `Substituter::expr` guards `!is_err_expr(r)`), substitution
+       key/root/deduction-input record, odr-use record, or constant value
+       references an `ExprDeps::ERROR` expression.
+    2. **Types:** an error type (`QualType::ERROR` / `BuiltinType::Error` /
+       `TypeView::Invalid`) is reachable *only* through a declaration `d`
+       with `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+       (§4.1); skipping those declarations sees zero error types. In
+       particular:
+       - a kind 4 (`ClassPartialAmbiguity`) declaration is *not* dead (a
+         pointer to it remains a valid live use of an incomplete type) and
+         carries no error type (its type is `Record(d)`, with no definition,
+         members, or bases, remaining listed in `TemplateTables::specs_of`);
+         `in_failed_substitution` marks declarations whose types a client
+         skips (no-entity kinds 1, 2, 3, 5) and returns `false` for kind 4;
+       - nothing unmarked under a kind 6 (`OtherTrapped`) declaration carries
+         an error type (any declaration given an error type inside a trap is
+         itself invalidated and self-marked `OtherTrapped`), and unmarked
+         descendants hanging solely under kind 6 (such as the call operator,
+         call-operator template, and parameters of a discarded pack-expansion
+         probe closure) are valid and not covered by `in_failed_substitution`.
+    3. **Discarded-probe odr-use edges:** `OdrUses::decl_edges` may name a
+       declaration of a discarded probe (one self-marked kind 6 or owned by
+       one); `Ast::odr_use` `Used` records, written-reference rows, and
+       substitution keys name none.
+
+    Non-error sources of unreachable `ExprDeps::ERROR` / `RecoveryExpr` nodes
+    in clean units include: (a) SFINAE deduction and substitution trials
+    (function/method/member-template/deduction-guide signatures, `decltype`
+    operands, alias/variable/class partial specialization trials and
+    ambiguities, default template arguments, `noexcept(expr)` in function
+    types, `explicit(expr)`, `consteval`/immediate-escalating SFINAE trials,
+    abandoned parameters, lambdas, and statement-expression locals);
+    (b) unsatisfied `requires`-expressions and concept satisfaction checks
+    (simple, type, compound, and nested requirements, and failing `requires`
+    parameters); and (c) false type-trait probes (`__is_constructible`,
+    `__is_nothrow_constructible`, `__is_assignable`, `__is_convertible`,
+    `__is_invocable`). PCH snapshots and C++20 module images preserve both
+    rules on their consumers. A tooling client reads this contract from the
+    unit result's error count (`errors == 0`, `UnitEnd::Complete`) plus a
+    root-reachable walk (skipping declarations where
+    `ast.in_failed_substitution(d) || ast.decls.subst_failed(d) == Some(SubstFailedKind::OtherTrapped)`
+    when inspecting declaration types) — never by scanning `ast.exprs` raw.
+    Behavior on units requiring frontend flags or language extensions not
+    exercised by the tests and standalone conformance corpus sweep is not
+    specified.
+
+    Tests: `crates/kiln_driver/tests/error_node_reachability.rs`
+    (`core_contract_r1_r2_r3_and_positive_control`,
+    `real_libstdcxx_iterator_and_type_traits`,
+    `root_set_abandoned_trial_declarations`,
+    `in_failed_substitution_positives_negatives_and_carry`,
+    `narrowed_in_failed_substitution_and_kinds_4_and_6`,
+    `hunt_non_error_sources_all_candidates`,
+    `hunt_pch_snapshot_and_module_image`,
+    `pattern_node_error_expr_repro_and_variants`,
+    `sweep_conformance_error_reachability`).
+  Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
   (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
   `repro_ordinary_call_callee_no_orphan_casts`,
   `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,
@@ -11354,12 +11461,30 @@ costs nothing for the constructors that are no patterns. The empty
 list is a record too because a tooling client must see that the
 definition writes no ctor-initializer without reading the source again
 (the client request), and an absent record already means "no pattern".
-A constructor
-that is no pattern (a non-template class's non-template constructor, or
-any instantiation) does not get a record: its resolved initializers,
-implicit ones included, are `ColdDeclData::ctor_inits` (§2.4,
-`Ast::ctor_inits`), as before. A failed constructor whose definition is
-`INVALID` keeps no list.
+
+Contract (both ways, WP-5466):
+- A constructor definition has a `PatternMemInits` record if and only if
+  it is a user-written definition with a body written in a template (its
+  mem-initializers are unresolved and its resolved `Ast::ctor_inits` list
+  is empty) — `= default` in a template/pattern has no `PatternMemInits`
+  record — with the `INVALID` exception stated above (an `INVALID`
+  pattern definition gets a record only when a mem-initializer failed,
+  and keeps no resolved list).
+- With no `PatternMemInits` record, `Ast::ctor_inits`
+  (`ColdDeclData::ctor_inits`, §2.4) of a defined constructor (it has a
+  body) is the complete resolved list, implicit initializers included,
+  with two exceptions: a failed mem-initializer is left out of
+  `ctor_inits` while the other initializers stay resolved (so the list
+  is not complete and the constructor is not `INVALID`, whether written
+  directly or instantiated from a pattern with a failed initializer),
+  and an `INVALID` constructor definition keeps no resolved `ctor_inits`
+  list even when it has a body.
+- Implicit, explicitly defaulted, and inheriting constructors never have
+  a `PatternMemInits` record and have an empty `Ast::ctor_inits` list
+  until their first odr-use defines them (gives them a body).
+- A delegating constructor's resolved `Ast::ctor_inits` list is its
+  single `CtorInitKind::Delegating` initializer (no base or member
+  initializers alongside it).
 
 Carriage: PCH snapshots carry the map with the `Ast` (§17; snapshot
 format 166, 171 since `colon` is an `Option`). Module images carry the
@@ -11381,7 +11506,10 @@ resolved list per pattern constructor.
 
 Tests: `crates/kiln_parse/tests/pattern_mem_inits.rs` (every kind, a
 failed and an unresolved one, the empty list of every kind of pattern
-constructor, the record after a prefix snapshot round trip), `crates/kiln_driver/tests/front_end.rs`
+constructor, the two-way `PatternMemInits` / `ctor_inits` contract
+across pattern, instantiation, non-template, implicit, defaulted,
+inheriting and delegating constructors, and the record after a prefix
+snapshot round trip), `crates/kiln_driver/tests/front_end.rs`
 (`pattern_mem_inits_through_a_module_image`).
 
 ### 8.7 Pattern syntax and the AST (WP-3027)
@@ -12341,6 +12469,88 @@ These refine or replace the text above where they differ; each says why.
     enclosing its own (clang's `getFunctionScopeDepth`; `scope_depth()`,
     `scope_depth_flags(depth)`; WP-305, used by the `fL` mangling and the
     canonical profile of a parameter reference, spec/abi.md §8.15).
+
+    **`DEFAULT_ARG_PENDING` and `default_arg` contract (WP-5474).** Readers
+    must inspect the **pair** `(param.default_arg, param.flags &
+    ParamData::DEFAULT_ARG_PENDING != 0)`, never the flag bit alone. Setting
+    `default_arg` (`set_default_arg`) does **not** clear
+    `DEFAULT_ARG_PENDING`.
+
+    | `default_arg` | `DEFAULT_ARG_PENDING` | Meaning (at the end of a complete unit) |
+    |---|---|---|
+    | `None` | set | **Pending**: deferred and not yet materialized, or reset after a failed default-argument instantiation (which always emits an error diagnostic). |
+    | `Some(expr)` | set | **Was deferred, since materialized**: late-parsed in-class default after class replay ([class.mem]/7), local-class member default materialized at local-class completion, or deferred template / explicit-specialization default materialized on demand (the bit persists once set). |
+    | `Some(expr)` | clear | **Never deferred on that declaration**: parsed in place (e.g. primary function template pattern), imported already materialized on a pattern from a module declaration image, copied already materialized onto a written explicit specialization after an earlier unevaluated use materialized the implicit match, or eagerly instantiated on a function-scoped generic lambda's call-operator specialization (block scope or function template body). |
+    | `None` | clear | **No default on this declaration**: parameter with no default written or inherited, or a later redeclaration (including a separate out-of-line definition) of a function or member explicit specialization whose first declaration carries the inherited default. |
+
+    - *Pinned setters of `DEFAULT_ARG_PENDING`:*
+      1. late-parsed in-class member defaults (`DefaultArg::Unparsed`,
+         [class.mem]/7, spec/sema-class.md §2.7), materialized at class
+         replay (`(Some, set)`);
+      2. deferred template defaults (`defer_default_args`, [temp.inst]/12)
+         on implicit instantiations, explicit instantiation declarations and
+         definitions, class-template member functions, member function
+         templates (including parameters shifted after an expanded pack),
+         instantiated member-template patterns (`S<int>::m<U>`), CTAD
+         deduction-guide specializations, and non-function-scoped generic
+         lambda call-operator specializations (closures at namespace scope,
+         in an in-class default member initializer, or in a variable
+         template initializer; matching clang 19/22);
+      3. explicit specializations inheriting a primary template's deferred
+         default (`carry_function_spec_params`, both explicit template
+         arguments and deduced `<>`, and class-template member explicit
+         specializations on their in-class declaration): **only the first
+         declaration** of a function or member explicit specialization
+         carries the inherited `(None, set)` / `(Some, set)` pair;
+         subsequent redeclarations (including a separate out-of-line
+         definition) read `(None, clear)` both when called and when uncalled
+         (differs from clang 19/22, which merges/instantiates the inherited
+         default onto later redeclarations / the latest declaration). If an
+         earlier unevaluated use already materialized the default on the
+         implicit match before the explicit specialization is written,
+         `carry_function_spec_params` copies `default_arg` without setting
+         `DEFAULT_ARG_PENDING`, so the written explicit specialization reads
+         `(Some, clear)`;
+      4. deferred local-class member defaults inside a function template
+         (`defer_local_default_args`), materialized eagerly at local-class
+         completion (`(Some, set)` even when every call supplies every
+         argument, matching clang `isInLocalScopeForInstantiation`);
+      5. module declaration-image import (`image_spec_defaults_and_messages`,
+         `protoparams.rs`, spec/modules.md §11.11), matching capsule replay
+         on specializations while imported patterns with materialized
+         defaults read `(Some, clear)`;
+      6. failed default-argument instantiation (`reset_failed_default_arg`):
+         restores `(None, set)` and always emits an error diagnostic (even
+         inside SFINAE `decltype` or `requires` per [temp.deduct]/8), so a
+         later use omitting that argument instantiates and reports it again.
+    - *Generic-lambda split by closure scope:* a generic lambda's
+      call-operator specialization is deferred (`(None, set)` unused,
+      `(Some, set)` used, matching clang 19/22) when the closure is written
+      at namespace scope, in an in-class default member initializer, or in a
+      variable template's initializer; when the closure is written in a
+      function scope (block scope of a non-template function or inside a
+      function template body), `decl_in_local_scope` instantiates the
+      default eagerly and the specialization reads `(Some, clear)` both
+      unused and used (differs from clang 19/22, which defers generic lambda
+      call-operator defaults in all five closure scopes).
+    - *End-of-unit meaning with zero errors:* in a complete translation unit
+      with zero error diagnostics, `(None, set)` on a parameter means the
+      parameter has a deferred default argument that was never materialized:
+      no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
+      `requires`-expression, constant evaluation, constructor call,
+      inheriting-constructor call, or allocation lookup needed it; or the
+      parameter belongs to an instantiated `CXXDeductionGuide`
+      specialization (whose placeholder default is never evaluated, matching
+      clang 19/22) or an instantiated member function template pattern
+      (`S<int>::m<U>`, whose specializations materialize defaults on use).
+      *Exception (known defect, WP-5494):* an `__attribute__((enable_if(...)))`
+      condition that reads a deferred default does not instantiate it, so the
+      pair stays `(None, set)` with zero errors even though the check needed
+      the value (differs from clang 19/22, which instantiates the deferred
+      default during the `enable_if` check).
+    - *Not specified:* cut-short units, units with prior unrelated errors,
+      and any other redeclaration/inheritance path not pinned above. Tests:
+      `crates/kiln_driver/tests/default_arg_pending.rs`.
 11. **`DeclRefExpr`/`MemberExpr` `aux` = `NonOdrUse`** ([basic.def.odr]/5
     classification, filled by sema).
 12. **String literals:** `AstBuilder::string_literal` takes an already
@@ -15071,7 +15281,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   for the operator token of a dependent operator expression `e` (§18.13.6;
   slot 1 is a binary fold's second token, else 0), apart from
   `Expr(e)` because a dependent `t->m` is the node of both `->` and
-  `m`, and `PatternNode::Template(n, loc)` for a dependent template name
+  `m` (whereas `s->f<T>()` / `s->template f<T>()` / `s->v<T>` on a
+  non-type-dependent class object `s` resolves its `operator->` chain at
+  the definition and keeps that `CXXOperatorCallExpr` chain as the
+  `CXXDependentScopeMemberExpr`'s base, so `->` is recorded once at the
+  definition with no `PatternNode::Oper` and the member name carries its
+  definition-time found set or variable template alongside its
+  per-specialization rows, WP-5475; and a call to a non-static member
+  function template-id on implicit `this`, qualified base `B::f<A>()`,
+  explicit `this->f<A>()` / `(*this).f<A>()`, or another type-dependent
+  object inside a class template stays a `DEPENDENT` pattern entry with
+  its definition-time found set and no `routes=none`, retargeting
+  `PatternNode::Expr` onto the rebuilt `CXXDependentScopeMemberExpr` so
+  each instantiation records its specialization row with zero `spec-miss`
+  regardless of whether the explicit template arguments are dependent,
+  WP-5492), and `PatternNode::Template(n, loc)` for a dependent template name
   `n` (`nns::template name`, interned) written as a template template
   argument or a template template parameter's default (`Def<T::template
   Z>`, `template <class> class Tm = T::template Z`; WP-3919), at its
@@ -16483,7 +16707,7 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   `Substituter` outside a specialization (not in `for_each_written_expr`,
   such as partial-specialization self-deduction, out-of-line member
   template return-type rebuilding in the current instantiation, or a
-  discarded SFINAE/constraint `RecoveryExpr`) has no pattern node; the
+  discarded SFINAE/constraint `RecoveryExpr` — §5.1) has no pattern node; the
   parsed pattern node at the same `loc()` holds the entry. A
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
@@ -17852,12 +18076,24 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   and gets a `(builtin)` row, so that "a row exists exactly when the
   token was reached" holds for folds too (the design's "no row" for
   this case is replaced).
-- **`->` chains.** `t->m` with a type-dependent `t` is an entry at
-  `->`. A specialization whose `t` is a class applies `operator->`
-  repeatedly ([over.ref]/1, [over.match.oper]/2): one row per
-  `operator->`, pushed in application order (the dump sorts them, the
-  API `specs_of` keeps the order). A pointer `t` gets one `(builtin)`
-  row. An erroneous result records nothing.
+- **`->` chains.** `t->m` with a type-dependent `t` (including a
+  dependent-type member such as `Ptr<Inner<T>>` or a class of the current
+  instantiation) is a `DEPENDENT` entry at `->`. A specialization whose
+  `t` is a class applies `operator->` repeatedly ([over.ref]/1,
+  [over.match.oper]/2): one row per `operator->`, pushed in application
+  order (the dump sorts them, the API `specs_of` keeps the order). A
+  pointer `t` gets one `(builtin)` row. An erroneous result records
+  nothing. When the object expression is not type-dependent and names a
+  class with an overloaded `operator->`, even if the member is a
+  template-id with dependent explicit arguments (`s->get<T>()`,
+  `s->template isA<E>()`, `s->v<T>`), `operator->` is resolved at the
+  definition and kept on the `CXXDependentScopeMemberExpr`'s base
+  (matching clang's `UnresolvedMemberExpr` / `CXXDependentScopeMemberExpr`
+  over `CXXOperatorCallExpr`), recording one non-dependent `operator '->'`
+  entry per link in application order at the definition (`how=member`, no
+  per-specialization `->` row) and letting the member name record its
+  definition-time found set (or member variable template) and
+  per-specialization rows (WP-5475).
 - **The `(` rule.** A `DEPENDENT` entry at `(` is made when the callee
   is not a function name (not an `UnresolvedLookupExpr`,
   `UnresolvedMemberExpr`, `DependentScopeDeclRefExpr`,
@@ -23077,8 +23313,16 @@ their return type get distinct designators,
 `discard-mark-return-type-designators.cpp`),
 `subst_discard_marked_len()`.
 
-**Driver.** On whenever keys are (`-fkiln-written-ref-keys`); the hidden
-`-fkiln-discard-marks=off` turns it off. The two-pass check runs with
+**Driver and library entry.** On whenever keys are
+(`-fkiln-written-ref-keys`); `-fkiln-discard-marks=on|off` (last one wins;
+default `on` when keys are recorded; any other value is `invalid value`)
+and `FrontEndOptions::discard_marks` (`Option<bool>`, default `None`
+following the command line; `Some(false)` / `Some(true)` overriding it
+either way; WP-5473) control it. Without `-fkiln-written-ref-keys`,
+`-fkiln-discard-marks=on|off` (and `FrontEndOptions::discard_marks`) has
+no effect and emits no diagnostic. The switch is outside both the PCH
+identity and an implicit module's cache key. The hidden two-pass check
+runs with
 `-fkiln-discard-trials-log=<path>` (the first pass writes the identity
 of every trial, `D|` when it was discarded and `V|` when it was viable,
 sorted) and `-fkiln-discard-trials-skip=<path>` (the second pass reads
@@ -23086,6 +23330,27 @@ the log and skips every trial that was discarded and never viable,
 leaving a non-viable placeholder candidate in its set); a key marked by
 the first pass must be absent from the second (`cargo xtask
 written-refs discard-check`).
+
+**Marks-off contract (WP-5473).** When discarded-only marks are turned off
+(`-fkiln-discard-marks=off` or `FrontEndOptions::discard_marks = Some(false)`),
+the use graph is not built and `subst_discard_marks(key)` is empty for
+every key (`subst_discard_marked_len() == 0`). A consumer may rely on:
+
+- **(a) `spec_misses` identity:** `spec_misses()` and each entry's
+  `SpecMissFrame` class — `DiscardedNoKey`, `CommittedRepeat`, and
+  `Instantiation` included (§18.9.4) — are identical with marks on and
+  with marks off.
+- **(b) PCH-restored vs textual equality:** a unit that restores a PCH
+  snapshot and the same unit including the header textually produce
+  byte-identical key dumps with marks off (whereas with marks on they
+  differ only by the discarded-only marks a snapshot does not carry).
+- **(c) Cross-consumption of PCH snapshots and module images:** a PCH
+  snapshot or module declaration image produced with marks on is consumed
+  unchanged by a run with marks off, and one produced with marks off is
+  consumed unchanged by a run with marks on — no refusal, no warning, and
+  identical rows.
+
+Tests: `crates/kiln_driver/tests/discard_marks.rs`.
 
 **Verifier.** A marked key exists; every named root has a candidate
 declaration at or below the table's declarations and a live place; no
@@ -25404,9 +25669,9 @@ keys read, keys on records (on the declaration itself, never read by a key:
 - `FunctionDefault`, a written function default argument on its parameter,
   including one parsed after the enclosing class definition. A default
   template argument stays on its writing template parameter.
-- `DeclType`, the decl-specifier-seq's type entries of a templated
-  variable at namespace or class scope (a static data member, a variable
-  template);
+- `DeclType`, the decl-specifier-seq's and declarator chunks' type entries
+  of a templated variable at namespace or class scope (a static data member,
+  a variable template);
 - `EnumBase`, the enum-base of a templated enumeration;
 - `Contract(i)`, the predicate of the `i`th function contract specifier of
   a templated function, on the function template it describes;
@@ -25531,6 +25796,10 @@ the entity pairs or does not write the part, and open when one has no
 region table (`NoRegion`) or fails a leg (`NotEquivalent`, `Shape`,
 `Found{at}`). A site in a unique part, or whose owner (its `enclosing`,
 lifted from a parameter) has one declaration, is a closed group of one.
+For a parameter of a nested function type that does not declare a function
+or lambda (whose AST `ctx` remains the surrounding lexical scope, §18.3.2),
+the lift follows `WrittenRefs::prototype_param_owner` to its canonical
+text-owning declaration before walking `Decl::ctx`.
 Kiln substitutes one copy of a part per specialization or key and does not
 say which (the first declaration's head and trailing requires-clause, the
 named declaration's class template head, the definition's partial
